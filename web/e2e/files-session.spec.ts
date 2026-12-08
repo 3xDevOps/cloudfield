@@ -8,7 +8,6 @@ import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
-const task = 'tidy the docs'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -18,17 +17,19 @@ test('Files uploads, replaces, renames, moves and deletes in a session checkout'
   await seedWorkspace(alice, aether.server.addr, repo)
   aether.installAgent(await memberID(alice), 'claude', 'while :; do sleep 1; done')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task })
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'tidy the docs' })
   const at = { workspace_id: workspaces[0].id, run_id: run.id }
   const read = (path: string) =>
     alice.api.rpc<{ content: string }>('files.read', { ...at, path }).then(({ content }) => content, (err: Error) => err.message)
   await expect.poll(() => read('README.md'), { timeout: 3 * 60 * 1000 }).toBe('# project\n')
+  // A session may be titled after launch, so its location is found by its branch.
+  const { run: { branch } } = await alice.api.rpc<{ run: { branch: string } }>('run.get', { run_id: run.id })
 
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Files', exact: true }).click()
   await page.getByRole('combobox', { name: 'Location' }).click()
-  await page.getByRole('option', { name: new RegExp(`^${task}`) }).click()
+  await page.getByRole('option').filter({ hasText: branch }).click()
   const tree = page.getByRole('tree')
   const row = (name: string) => tree.getByRole('treeitem', { name, exact: true })
   const item = (name: string) => page.getByRole('menuitem', { name, exact: true })

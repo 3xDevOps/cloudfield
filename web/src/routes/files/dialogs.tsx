@@ -1,4 +1,4 @@
-import { type MouseEvent, useState } from 'react'
+import { type MouseEvent, useRef, useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import {
   AlertDialog,
@@ -32,7 +32,7 @@ const Paths = ({ paths }: { paths: string[] }) => (
 
 const named = (paths: string[]) => (paths.length === 1 ? baseName(paths[0]!) : `${paths.length} items`)
 
-export function DeleteDialog({ ops, paths, folder, onDelete, onClose }: { ops: FileOps; paths: string[]; folder: boolean; onDelete: () => Promise<void>; onClose: () => void }) {
+export function DeleteDialog({ ops, paths, folder, onDelete, focusAfter, onClose }: { ops: FileOps; paths: string[]; folder: boolean; onDelete: () => Promise<void>; focusAfter: () => void; onClose: () => void }) {
   const unsaved = useStore((s) => {
     const deleted = paths.map((path) => ({ from: ops.key(path) }))
     return s.fileTabs.filter((tab) => {
@@ -56,6 +56,7 @@ export function DeleteDialog({ ops, paths, folder, onDelete, onClose }: { ops: F
       }
       action="Delete"
       onConfirm={onDelete}
+      focusAfter={focusAfter}
       onClose={onClose}
     >
       {!one && <Paths paths={paths.map(ops.shown)} />}
@@ -73,13 +74,22 @@ export function DeleteDialog({ ops, paths, folder, onDelete, onClose }: { ops: F
 }
 
 /** Moves to a folder typed as a path; folders it names that do not exist are made. */
-export function MoveDialog({ ops, paths, onMove, onClose }: { ops: FileOps; paths: string[]; onMove: (dir: string) => Promise<void>; onClose: () => void }) {
+export function MoveDialog({ ops, paths, onMove, focusAfter, onClose }: { ops: FileOps; paths: string[]; onMove: (dir: string) => Promise<void>; focusAfter: () => void; onClose: () => void }) {
   const [value, setValue] = useState(ops.shown(parentPath(paths[0]!)))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const returnFocus = useReturnFocus()
+  const moved = useRef(false)
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent>
+      <DialogContent
+        {...returnFocus}
+        onCloseAutoFocus={(event) => {
+          if (!moved.current) return returnFocus.onCloseAutoFocus(event)
+          event.preventDefault()
+          focusAfter()
+        }}
+      >
         <form
           className="contents"
           onSubmit={(event) => {
@@ -87,7 +97,10 @@ export function MoveDialog({ ops, paths, onMove, onClose }: { ops: FileOps; path
             setBusy(true)
             setError(null)
             const dir = value.trim().replace(/^~(?=\/|$)/, '').replace(/^\/+|\/+$/g, '')
-            onMove(dir).then(onClose, (err) => {
+            onMove(dir).then(() => {
+              moved.current = true
+              onClose()
+            }, (err) => {
               setBusy(false)
               setError(errorSentence(err))
             })

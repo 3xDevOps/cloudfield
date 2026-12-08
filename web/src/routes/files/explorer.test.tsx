@@ -6,6 +6,7 @@ import { Toaster } from '@/components/ui/toast'
 import { ApiError } from '@/lib/api'
 import type { FileRead, FileTreeEntry } from '@/lib/types'
 import { FilesRoute } from '@/routes/files'
+import { baseName, parentPath } from '@/routes/files/sources'
 import { useStore } from '@/store'
 import { homeKey } from '@/store/files'
 import { fakeApi } from '@/test/fixtures'
@@ -24,8 +25,33 @@ function homeApi(overrides: Parameters<typeof fakeApi>[0] = {}) {
   return fakeApi({
     homeTree: vi.fn(async (path: string) => ({ entries: listings[path] ?? [] })),
     homeRead: vi.fn(async () => ({ content: 'text\n', truncated: false, binary: false, size: 5, revision: 'r1', writable: true })),
+    // Like memberhome: home.mkdir makes one folder in one that exists, and home.rename makes none.
+    homeMkdir: vi.fn(async (path: string) => {
+      if (listings[path]) throw new ApiError(409, `home.mkdir: ${path} already exists`)
+      if (!listings[parentPath(path)]) throw new ApiError(404, `home.mkdir: ${parentPath(path)} was not found`)
+      listings[path] = []
+      listings[parentPath(path)]!.push(dir(baseName(path)))
+      return {}
+    }),
+    homeRename: vi.fn(async (_from: string, to: string) => {
+      if (!listings[parentPath(to)]) throw new ApiError(404, `home.rename: ${parentPath(to)} was not found`)
+      return {}
+    }),
     ...overrides,
   })
+}
+
+/** Moves the entry in `listings` as the server would. */
+async function renameListed(from: string, to: string) {
+  const entry = listings[parentPath(from)]!.find((item) => item.name === baseName(from))!
+  listings[parentPath(from)] = listings[parentPath(from)]!.filter((item) => item !== entry)
+  listings[parentPath(to)] = [...(listings[parentPath(to)] ?? []), { ...entry, name: baseName(to) }]
+  return {}
+}
+
+async function removeListed(path: string) {
+  listings[parentPath(path)] = listings[parentPath(path)]!.filter((item) => item.name !== baseName(path))
+  return {}
 }
 
 const tree = () => within(screen.getByRole('tree'))
@@ -149,6 +175,34 @@ describe('My files', () => {
     expect(client.homeDownload).not.toHaveBeenCalled()
   })
 
+  it('says a zip would hold no files instead of saving an empty one', async () => {
+    const saved = saves()
+    render(<Toaster />)
+    await openHome(homeApi())
+
+    fireEvent.click(row(/^Symlink ?shortcut$/))
+    fireEvent.click(toolbar().getByRole('button', { name: 'Download' }))
+    expect(await screen.findByText('No files to zip. Empty folders, symlinks and credential files are left out.')).toBeDefined()
+    expect(saved).toEqual([])
+  })
+
+  it('hides a cancelled zip at once and drops what arrives after it', async () => {
+    const fetched = Promise.withResolvers<{ content_base64: string; size: number }>()
+    const client = homeApi({ homeDownload: vi.fn(() => fetched.promise) })
+    const saved = saves()
+    await openHome(client)
+
+    await menu('notes')
+    await choose('Download as zip')
+    await waitFor(() => expect(client.homeDownload).toHaveBeenCalledWith('notes/plan.md'))
+    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('status')).toBeNull()
+
+    await act(async () => fetched.resolve({ content_base64: btoa('x'), size: 1 }))
+    expect(saved).toEqual([])
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('shows the server refusal when a credential file is opened', async () => {
     const refusal = 'home.read: .netrc is a credential file; read it in the Environment terminal'
     const client = homeApi({ homeRead: vi.fn(async () => Promise.reject(new ApiError(403, refusal))) })
@@ -183,6 +237,13 @@ describe('Selection and keyboard', () => {
     await userEvent.keyboard('{End}')
     expect(document.activeElement).toBe(row('todo.md'))
     expect(tree().getAllByRole('treeitem').filter((item) => item.tabIndex === 0)).toEqual([row('todo.md')])
+  })
+
+  it('gives the keyboard back to the row when its menu closes', async () => {
+    await openHome(homeApi())
+    await menu('todo.md')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(row('todo.md')))
   })
 })
 
@@ -222,6 +283,16 @@ describe('Naming', () => {
 
     await userEvent.keyboard('{Escape}')
     expect(tree().queryByRole('textbox')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(row('notes')))
+  })
+
+  it('gives the keyboard to the tree’s tab stop when a new entry at the root is cancelled', async () => {
+    await openHome(homeApi())
+    fireEvent.click(toolbar().getByRole('button', { name: 'New file' }))
+    const field = await tree().findByRole('textbox', { name: 'New file name' })
+    await waitFor(() => expect(document.activeElement).toBe(field))
+
+    await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(document.activeElement).toBe(row('notes')))
   })
 
@@ -324,6 +395,34 @@ describe('Delete', () => {
     const state = useStore.getState()
     expect(state.fileTabs).toEqual([])
     expect(state.drafts[homeKey('notes/plan.md')]).toBeUndefined()
+  })
+
+  it('gives the keyboard to the row above a deleted one', async () => {
+    await openHome(homeApi({ homeRemove: vi.fn(removeListed) }))
+    row('todo.md').focus()
+    await userEvent.keyboard('{Delete}')
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Delete todo.md?' })).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(document.querySelector('[data-path="todo.md"]')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(row(/^Symlink ?shortcut$/)))
+  })
+
+  it('lists only what is left after a delete fails part-way, and confirming again goes on with it', async () => {
+    const homeRemove = vi.fn(async (path: string) => {
+      if (path === 'todo.md') throw new ApiError(403, 'home.remove: todo.md is refused')
+      return removeListed(path)
+    })
+    await openHome(homeApi({ homeRemove }))
+    fireEvent.click(row(/^Symlink ?shortcut$/))
+    fireEvent.click(row('todo.md'), { ctrlKey: true })
+    row('todo.md').focus()
+    await userEvent.keyboard('{Delete}')
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Delete 2 items?' })).getByRole('button', { name: 'Delete' }))
+
+    const left = within(await screen.findByRole('alertdialog', { name: 'Delete todo.md?' }))
+    expect((await left.findByRole('alert')).textContent).toBe('home.remove: todo.md is refused')
+    await waitFor(() => expect(document.querySelector('[data-path="shortcut"]')).toBeNull())
+    fireEvent.click(left.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(homeRemove.mock.calls).toEqual([['shortcut'], ['todo.md'], ['todo.md']]))
   })
 
   it('deletes every selected row after listing each path', async () => {
@@ -449,6 +548,39 @@ describe('Upload', () => {
     expect(planned.closest('[data-dir]')?.className).not.toContain('bg-accent-soft')
   })
 
+  it('says nothing was sent when a drop is cancelled while its folders are read, and reads no further', async () => {
+    const homeUpload = vi.fn(async () => ({}))
+    await openHome(homeApi({ homeUpload }))
+    const first = Promise.withResolvers<unknown[]>()
+    const batches = [first.promise, Promise.resolve([])]
+    const read = vi.fn((done: (file: File) => void) => done(named('a.png')))
+    const folder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'pics',
+      createReader: () => ({ readEntries: (done: (entries: unknown[]) => void) => void batches.shift()!.then(done) }),
+    }
+    fireEvent.drop(screen.getByRole('tree'), { dataTransfer: { types: ['Files'], items: [{ kind: 'file', webkitGetAsEntry: () => folder }] } })
+    const status = within(await screen.findByRole('status'))
+    expect(status.getByText('Reading dropped files…')).toBeDefined()
+
+    fireEvent.click(status.getByRole('button', { name: 'Cancel' }))
+    first.resolve([{ isFile: true, isDirectory: false, name: 'a.png', file: read }])
+    expect(await screen.findByText('Upload cancelled. Nothing was sent.')).toBeDefined()
+    expect(read).not.toHaveBeenCalled()
+    expect(homeUpload).not.toHaveBeenCalled()
+  })
+
+  it('uploads files dropped on the toolbar into the root', async () => {
+    const homeUpload = vi.fn(async () => ({}))
+    await openHome(homeApi({ homeUpload }))
+    fireEvent.click(row('notes'))
+    fireEvent.drop(screen.getByRole('toolbar', { name: 'File actions' }), {
+      dataTransfer: { types: ['Files'], items: [{ kind: 'file', webkitGetAsEntry: () => null, getAsFile: () => named('d.txt') }] },
+    })
+    await waitFor(() => expect(homeUpload).toHaveBeenCalledWith('d.txt', 'eA==', false, expect.any(AbortSignal)))
+  })
+
   it('unfolds a folder the drag rests on', async () => {
     await openHome(homeApi())
     fireEvent.dragOver(row('notes'), { dataTransfer: { types: ['Files'], dropEffect: 'none' } })
@@ -505,7 +637,33 @@ describe('Move', () => {
     await waitFor(() => expect(client.homeRename).toHaveBeenLastCalledWith('notes/todo.md', 'todo.md'))
   })
 
-  it('moves to a typed folder, made when it does not exist', async () => {
+  it('drops a moved-back row from the selection on Undo, so Download waits for a new one and Tab still reaches the tree', async () => {
+    const saved = saves()
+    const client = homeApi({ homeRename: vi.fn(renameListed) })
+    render(<Toaster />)
+    await openHome(client)
+    fireEvent.click(row('notes'))
+    await tree().findByRole('treeitem', { name: 'plan.md' })
+    const dataTransfer = drag()
+    const shortcut = row(/^Symlink ?shortcut$/)
+    fireEvent.dragStart(shortcut, { dataTransfer })
+    fireEvent.dragOver(row('notes'), { dataTransfer })
+    fireEvent.drop(row('notes'), { dataTransfer })
+    fireEvent.dragEnd(shortcut, { dataTransfer })
+
+    const moved = (await screen.findByText('Moved shortcut to ~/notes/')).closest<HTMLElement>('[data-sonner-toast]')!
+    fireEvent.click(within(moved).getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(client.homeRename).toHaveBeenLastCalledWith('notes/shortcut', 'shortcut'))
+    await waitFor(() => expect(document.querySelector('[data-path="notes/shortcut"]')).toBeNull())
+
+    const download = toolbar().getByRole('button', { name: 'Download' })
+    expect(download.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(download)
+    expect(saved).toEqual([])
+    expect(tree().getAllByRole('treeitem').filter((item) => item.tabIndex === 0)).toEqual([row('notes')])
+  })
+
+  it('moves to a typed folder, made when it does not exist, and gives the keyboard to where it went', async () => {
     const client = homeApi()
     await openHome(client)
 
@@ -517,6 +675,27 @@ describe('Move', () => {
     await userEvent.clear(field)
     await userEvent.type(field, '~/archive/old/{Enter}')
     await waitFor(() => expect(client.homeRename).toHaveBeenCalledWith('todo.md', 'archive/old/todo.md'))
+    expect(vi.mocked(client.homeMkdir).mock.calls).toEqual([['archive'], ['archive/old']])
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(row('archive')))
+  })
+
+  it('gives the keyboard back to the row when Move to… is cancelled', async () => {
+    await openHome(homeApi())
+    await menu('todo.md')
+    await choose('Move to…')
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Move todo.md' })).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(row('todo.md')))
+  })
+
+  it('keeps Move to… open when a folder would go into itself', async () => {
+    const client = homeApi()
+    await openHome(client)
+    await menu('notes')
+    await choose('Move to…')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Move notes' }))
+    await userEvent.type(dialog.getByRole('textbox', { name: 'To folder' }), '/notes/drafts{Enter}')
+    expect(await dialog.findByText('notes cannot be moved into itself')).toBeDefined()
+    expect(client.homeRename).not.toHaveBeenCalled()
   })
 })

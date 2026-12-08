@@ -81,8 +81,13 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
   const scope = scopes.find((item) => item.id === wanted) ?? scopes.find((item) => item.id === `base:${activeWorkspace}`) ?? scopes.find((item) => item.id !== 'home') ?? scopes[0]
   const ops = useFileOps(scope?.source ?? homeSource, client)
 
+  const pick = (id: string) => {
+    setFilesScope(id)
+    if (params.home) useStore.getState().navigate('files')
+  }
+
   const select = (source: FileSource, path: string) => {
-    setFilesScope(scopeID(source))
+    pick(scopeID(source))
     openFileTab(fileTabFromSource(source, path, sourceKey(source, path)))
     setMode('file')
     setBrowsing(false)
@@ -90,10 +95,6 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
 
   if (!scope) return null
 
-  const pick = (id: string) => {
-    setFilesScope(id)
-    if (params.home) useStore.getState().navigate('files')
-  }
   const tree = (
     <>
       {scopes.length > 1 && <ScopePicker scopes={scopes} value={scope} onChange={pick} />}

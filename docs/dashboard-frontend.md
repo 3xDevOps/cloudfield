@@ -7604,7 +7604,9 @@ because its checkout changed; a save into a session's checkout causes one too.
 The tree and the editor keep what they last read until the reread lands
 (`useListing`, `FileEditor`), and `EditableDocument` then replaces only
 the span that differs, so an open folder does not blink and the caret, the
-scroll position and the marked line stay where they were. A draft started
+scroll position and the marked line stay where they were. What `useListing`
+keeps belongs to one folder of one location, so another location or repo
+shows **Loading files…** until its own listing lands. A draft started
 during the reread is still based on the revision that was on screen.
 
 ### The explorer
@@ -7645,9 +7647,10 @@ coarse pointer gets **Upload files** without the folder picker and no
 download.
 
 The tree is a `role="tree"` with `aria-multiselectable`, one tab stop on the
-selected or open row, or on the folded folder that hides it. A click selects
-and opens; Ctrl/Cmd-click adds or removes a row and Shift-click selects the
-visible rows from the last one picked. The arrow keys move and select
+selected or open row, or on the folded folder that hides it, or on the first
+row once that row is gone. A click selects and opens; Ctrl/Cmd-click adds or
+removes a row and Shift-click selects the visible rows from the last one
+picked. A selected path that a reread no longer lists leaves the selection. The arrow keys move and select
 (Shift extends), Right and Left open, close and climb, Home and End jump,
 F2 renames, Delete deletes, Escape clears the selection, and Shift+F10 or
 the menu key opens the row's menu. A folder lists 500 entries, then **Show
@@ -7689,9 +7692,11 @@ then opens in the editor. Escape or leaving the field cancels. A name is one
 path segment: an empty one, one with `/`, `.` and `..` are refused before any
 request, and a server refusal such as `notes/drafts already exists` shows
 under the field, which stays open. When naming ends, focus returns to the
-row (`takeFocus`). A menu item that opens the field does so from the menu's
-`onCloseAutoFocus`: a closing menu returns focus to its button, which would
-otherwise blur the new field and cancel it.
+row, to the folder a new entry was named in, or for one at the root to the
+tree's tab stop (`takeFocus`). A menu item that opens the field does so from
+the menu's `onCloseAutoFocus`: a closing menu returns focus to its button,
+which would otherwise blur the new field and cancel it. That button, which
+a closing menu or a dialog it opened focuses, hands focus on to its row.
 
 A session has no empty folders: git does not keep them. **New folder** there
 adds a pending folder, kept in the explorer and shown in italics, titled
@@ -7702,14 +7707,22 @@ explorer, and the folder is gone when the explorer unmounts.
 **Delete**, or the Delete key, opens an `AlertDialog` titled **Delete
 <name>?**, or **Delete N items?** listing them, that says a folder goes with
 everything in it and when open files under it have unsaved edits. Confirming
-calls `remove` once per topmost path. A refusal stays in the dialog. There
-is no trash.
+calls `remove` once per topmost path and rereads the folders that held what
+was deleted. A refusal stays in the dialog, which then lists only the paths
+left, so confirming again goes on with them. Focus then goes to the row
+above the first deleted one (`focusAfter`). There is no trash.
 
 Dragging rows onto a folder, or onto the root, moves them at once with
 `rename`, then shows **Moved <name> to <folder>/** with **Undo** for 8
-seconds, which moves them back. A row cannot land on itself, inside itself,
-or in the folder it is already in. **Move to…** in the menu asks for the
-folder by path in a dialog, for keyboards and touch.
+seconds, which moves them back; a pending folder moves, and moves back, in
+the explorer only. A row cannot land on itself, inside itself, or in the
+folder it is already in. **Move to…** in the menu asks for the folder by
+path in a dialog, for keyboards and touch. Folders in that path that do not
+exist are made: `files.rename` makes them, and in **My files**, where
+`home.rename` does not, the explorer first calls `home.mkdir` for each,
+taking an already-exists answer as done. A folder typed into itself keeps
+the dialog open with **<name> cannot be moved into itself**. Focus then goes
+to the moved row, or to the folded folder that hides it.
 
 Open tabs stay truthful in every scope. After a rename or a move,
 `movePath` rekeys the tabs, documents, drafts and listings of that path and
@@ -7745,11 +7758,15 @@ refused, so it cannot replace the dashboard.
 files…** while a drop is walked, and **Reading folders…** then **Zipping**
 for a zip. **Cancel** stops after the file in flight and says **Upload
 cancelled. <name> may still have landed; the files after it were not
-sent.** A file downloads with `download` and saves through an object URL.
+sent.**, or **Upload cancelled. Nothing was sent.** before the first file,
+which also stops the walk of dropped folders. Cancelling a download hides
+its status at once and drops its answer. A file downloads with `download` and saves through an object URL.
 Several rows or a folder download as one zip built in the browser
 (`zipItems`, fflate): it lists the folders first, leaves out symlinks and
 credential files, and refuses past 256 MiB with **These files are over the
-256 MiB a zip download holds. Download fewer at a time.** Nothing watches a
+256 MiB a zip download holds. Download fewer at a time.**, or with nothing
+to put in it with **No files to zip. Empty folders, symlinks and credential
+files are left out.** Nothing watches a
 checkout or the home: a file an agent writes shows after a **Refresh**, or
 in a session after its next `run.diff`.
 

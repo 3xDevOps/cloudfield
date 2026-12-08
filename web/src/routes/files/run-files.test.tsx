@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Markdown } from '@/components/ui/markdown'
 import { OutputTail } from '@/components/ui/session-blocks'
 import { preloadChunks } from '@/components/lazy-chunk'
+import { Toaster } from '@/components/ui/toast'
 import { api, ApiError } from '@/lib/api'
 import type { FileTreeEntry } from '@/lib/types'
 import { openInFiles } from '@/routes/files/open'
@@ -237,6 +238,51 @@ describe('a run’s Files view', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'New file' }))
     await userEvent.type(await tree.findByRole('textbox', { name: 'New file name' }), 'guide.md{Enter}')
     await waitFor(() => expect(client.filesWrite).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'docs/guide.md', content: '', revision: '' }))
+  })
+
+  it('moves a dragged pending folder back in the explorer only on Undo', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['file-ops'] }, capabilities: { gateway: 'server', methods: ['*', 'files.ops'], ws: [] } })
+    const client = checkout()
+    render(<><Toaster /><RunFiles run={run()} shown client={client} /></>, { wrapper: RouteParams })
+    const tree = within(screen.getByRole('tree'))
+    await tree.findByRole('treeitem', { name: 'README.md' })
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'File actions' })).getByRole('button', { name: 'New folder' }))
+    await userEvent.type(await tree.findByRole('textbox', { name: 'New folder name' }), 'docs{Enter}')
+    const docs = await tree.findByRole('treeitem', { name: 'docs' })
+
+    const data: Record<string, string> = {}
+    const dataTransfer = {
+      get types() {
+        return Object.keys(data)
+      },
+      setData: (type: string, value: string) => {
+        data[type] = value
+      },
+      dropEffect: 'none',
+    }
+    fireEvent.dragStart(docs, { dataTransfer })
+    fireEvent.dragOver(tree.getByRole('treeitem', { name: 'src' }), { dataTransfer })
+    fireEvent.drop(tree.getByRole('treeitem', { name: 'src' }), { dataTransfer })
+    fireEvent.dragEnd(docs, { dataTransfer })
+    const moved = (await screen.findByText('Moved docs to src/')).closest<HTMLElement>('[data-sonner-toast]')!
+    fireEvent.click(within(moved).getByRole('button', { name: 'Undo' }))
+
+    await waitFor(() => expect(document.querySelector('[data-path="docs"]')?.getAttribute('title')).toBe('Empty folder: saved when a file is added'))
+    expect(client.filesRename).not.toHaveBeenCalled()
+  })
+
+  it('keeps a tab stop in the tree after the selected pending folder is discarded', async () => {
+    useStore.setState({ capabilities: { gateway: 'server', methods: ['files.tree', 'files.write', 'files.upload'], ws: [] } })
+    render(<RunFiles run={run()} shown client={checkout()} />, { wrapper: RouteParams })
+    const tree = within(screen.getByRole('tree'))
+    await tree.findByRole('treeitem', { name: 'README.md' })
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'File actions' })).getByRole('button', { name: 'New folder' }))
+    await userEvent.type(await tree.findByRole('textbox', { name: 'New folder name' }), 'docs{Enter}')
+    await userEvent.click(await tree.findByRole('button', { name: 'Actions for docs' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Discard' }))
+
+    await waitFor(() => expect(tree.queryByRole('treeitem', { name: 'docs' })).toBeNull())
+    expect(tree.getAllByRole('treeitem').filter((item) => item.tabIndex === 0)).toEqual([tree.getByRole('treeitem', { name: 'src' })])
   })
 
   it('renames and deletes in a session on a server with file operations, and the open tab follows', async () => {

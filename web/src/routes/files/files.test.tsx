@@ -56,6 +56,22 @@ describe('Files page', () => {
     expect(useStore.getState().filesScope).toBe('run:run_1')
   })
 
+  it('shows nothing of the location it left while the new one is read', async () => {
+    const read = Promise.withResolvers<Entries>()
+    const client = fakeApi({ filesTree: vi.fn(async (params) => (params.run_id ? read.promise : { entries: [file('README.md')] })) })
+    render(<FilesRoute params={{}} client={client} />)
+    await tree().findByRole('treeitem', { name: 'README.md' })
+
+    await userEvent.click(picker())
+    await userEvent.click((await screen.findAllByRole('option'))[2]!)
+    await waitFor(() => expect(screen.getByRole('tree', { name: 'aether/run-1-checkout' })).toBeDefined())
+    expect(tree().queryAllByRole('treeitem')).toEqual([])
+    expect(tree().getByText('Loading files…')).toBeDefined()
+
+    read.resolve({ entries: [file('run.txt')] })
+    expect(await tree().findByRole('treeitem', { name: 'run.txt' })).toBeDefined()
+  })
+
   it('opens My files when a link asks for it', async () => {
     const client = fakeApi({ homeTree: vi.fn(async () => ({ entries: [{ name: '.claude', kind: 'dir' as const, size: 0 }] })) })
     render(<FilesRoute params={{ home: 'open' }} client={client} />)
@@ -63,6 +79,24 @@ describe('Files page', () => {
     expect(await tree().findByRole('treeitem', { name: '.claude' })).toBeDefined()
     expect(picker().textContent).toBe('My files~')
     await waitFor(() => expect(useStore.getState().filesScope).toBe('home'))
+  })
+
+  it('leaves My files for the scope of a tab picked after a link asked for the home', async () => {
+    const client = fakeApi({
+      filesTree: vi.fn(async () => ({ entries: [file('README.md')] })),
+      homeTree: vi.fn(async () => ({ entries: [file('notes.md')] })),
+    })
+    const Routed = () => <FilesRoute params={useStore((s) => s.route.params)} client={client} />
+    act(() => useStore.getState().navigate('files'))
+    render(<Routed />)
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
+    await screen.findByRole('tab', { name: /README\.md/ })
+
+    act(() => useStore.getState().navigate('files', { home: 'open' }))
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'notes.md' }))
+    await screen.findByRole('tab', { name: /notes\.md/ })
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /README\.md/ }))
+    await waitFor(() => expect(picker().textContent).toBe('main (base branch)'))
   })
 
   it('does not strand a pending My files listing when another run invalidates', async () => {

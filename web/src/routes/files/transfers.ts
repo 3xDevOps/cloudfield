@@ -50,7 +50,7 @@ function entryFile(entry: FileSystemFileEntry): Promise<File> {
   return new Promise((resolve, reject) => entry.file(resolve, reject))
 }
 
-async function walk(entry: FileSystemEntry, dir: string, out: Upload[]): Promise<void> {
+async function walk(entry: FileSystemEntry, dir: string, out: Upload[], signal: AbortSignal): Promise<void> {
   const path = childPath(dir, entry.name)
   if (entry.isFile) {
     out.push({ file: await entryFile(entry as FileSystemFileEntry), path })
@@ -60,26 +60,30 @@ async function walk(entry: FileSystemEntry, dir: string, out: Upload[]): Promise
   // readEntries returns a directory in batches and an empty one at its end.
   for (;;) {
     const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject))
-    if (batch.length === 0) return
-    for (const child of batch) await walk(child, path, out)
+    if (batch.length === 0 || signal.aborted) return
+    for (const child of batch) await walk(child, path, out, signal)
   }
 }
 
 /** The files of a drop, with dropped folders walked so their structure is
- * kept. A file dragged out of another application has no entry, only its
- * bytes. Both are taken before the first await: a drop's items are gone once
- * its handler returns. */
-export async function droppedUploads(data: DataTransfer): Promise<Upload[]> {
+ * kept; the walk stops once `signal` aborts. A file dragged out of another
+ * application has no entry, only its bytes. Both are taken before the walk: a
+ * drop's items are gone once its handler returns. */
+export function droppedUploads(data: DataTransfer): (signal: AbortSignal) => Promise<Upload[]> {
   const dropped = [...data.items]
     .filter((item) => item.kind === 'file')
     .map((item) => item.webkitGetAsEntry() ?? item.getAsFile())
-  const out: Upload[] = []
-  for (const item of dropped) {
-    if (item instanceof File) out.push({ file: item, path: item.name })
-    else if (item) await walk(item, '', out)
+  return async (signal) => {
+    const out: Upload[] = []
+    for (const item of dropped) {
+      if (item instanceof File) out.push({ file: item, path: item.name })
+      else if (item) await walk(item, '', out, signal)
+    }
+    return out
   }
-  return out
 }
+
+type Batch = Upload[] | ReturnType<typeof droppedUploads>
 
 const conflict = (err: unknown) => err instanceof ApiError && err.status === 409
 
@@ -107,7 +111,7 @@ export function useTransfers() {
     return abort.current.signal
   }
 
-  const send = async (ops: FileOps, dir: string, pending: Upload[] | Promise<Upload[]>, mode: 'new' | 'replace' | 'keep') => {
+  const send = async (ops: FileOps, dir: string, batch: Batch, mode: 'new' | 'replace' | 'keep') => {
     // Walking a folder and reading a file both outlast a change of member,
     // and the bytes must not follow to the next one's files.
     const same = sameIdentity()
@@ -116,7 +120,7 @@ export function useTransfers() {
     const failures: string[] = []
     let uploads: Upload[] = []
     try {
-      uploads = await pending
+      uploads = typeof batch === 'function' ? await batch(signal) : batch
     } catch (err) {
       failures.push(errorSentence(err))
     }
@@ -150,7 +154,7 @@ export function useTransfers() {
       progress: null,
       conflicts: !signal.aborted && conflicts.length > 0 ? { ops, dir, uploads: conflicts } : null,
       failures: [...s.failures, ...failures],
-      notice: signal.aborted ? `Upload cancelled. ${current} may still have landed; the files after it were not sent.` : null,
+      notice: !signal.aborted ? null : current ? `Upload cancelled. ${current} may still have landed; the files after it were not sent.` : 'Upload cancelled. Nothing was sent.',
     }))
   }
 
@@ -167,7 +171,7 @@ export function useTransfers() {
     } catch (err) {
       if (same() && !signal.aborted) toast.error(errorSentence(err))
     } finally {
-      setState((s) => ({ ...s, progress: null }))
+      if (!signal.aborted) setState((s) => ({ ...s, progress: null }))
     }
   }
 
@@ -175,8 +179,8 @@ export function useTransfers() {
     state,
     busy,
     /** Takes the batch at once, before a dropped folder has been walked. */
-    upload: (ops: FileOps, dir: string, uploads: Upload[] | Promise<Upload[]>) => {
-      if (!busy) void send(ops, dir, uploads, 'new')
+    upload: (ops: FileOps, dir: string, batch: Batch) => {
+      if (!busy) void send(ops, dir, batch, 'new')
     },
     resolve: (choice: Resolution) => {
       const { conflicts } = state
@@ -187,7 +191,11 @@ export function useTransfers() {
     download: (ops: FileOps, items: Item[]) => {
       if (!busy) void download(ops, items)
     },
-    cancel: () => abort.current?.abort(),
+    cancel: () => {
+      abort.current?.abort()
+      // A download cannot stop the call in flight, so its status goes at once and the answer is dropped.
+      if (state.progress?.verb !== 'Uploading') setState((s) => ({ ...s, progress: null }))
+    },
     dismiss: () => setState((s) => ({ ...s, failures: [], notice: null })),
   }
 }

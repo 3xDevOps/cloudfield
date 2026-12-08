@@ -52,6 +52,7 @@ export async function zipItems(ops: FileOps, items: Item[], signal: AbortSignal,
     if (item.kind === 'dir') await walk(item.path)
     else take(item)
   }
+  if (files.length === 0) throw new Error('No files to zip. Empty folders, symlinks and credential files are left out.')
   const base = commonParent(items.map((item) => item.path))
   const chunks: Uint8Array<ArrayBuffer>[] = []
   const zip = new Zip((err, data) => {

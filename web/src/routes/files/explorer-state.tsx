@@ -53,14 +53,14 @@ export function touchedPaths(runID: string): Set<string> {
 }
 
 /** Reads one directory while it is expanded and whenever its cached listing
- * is dropped. The last listing this member read stays up while the next is
- * read, so an open folder does not blink. */
+ * is dropped. The last listing this member read of the same key stays up
+ * while it is reread, so an open folder does not blink. */
 export function useListing(ops: FileOps, path: string, expanded: boolean): FileTreeState | undefined {
   const key = ops.key(path)
   const cached = useStore((s) => s.trees[key])
   const identityEpoch = useStore((s) => s.identityEpoch)
-  const read = useRef<{ identity: number; tree: FileTreeState } | null>(null)
-  if (cached && !cached.loading) read.current = { identity: identityEpoch, tree: cached }
+  const read = useRef<{ key: string; identity: number; tree: FileTreeState } | null>(null)
+  if (cached && !cached.loading) read.current = { key, identity: identityEpoch, tree: cached }
   const setTree = useStore((s) => s.setTree)
   const requestID = useRef(0)
   // The key names the source and the path, so the listing it asks for is the same whichever ops render.
@@ -82,5 +82,5 @@ export function useListing(ops: FileOps, path: string, expanded: boolean): FileT
         if (!stale()) setTree(key, { entries: [], loading: false, error: message(err) })
       })
   }, [cached, expanded, identityEpoch, key, setTree])
-  return (!cached || cached.loading) && read.current?.identity === identityEpoch ? read.current.tree : cached
+  return (!cached || cached.loading) && read.current?.key === key && read.current.identity === identityEpoch ? read.current.tree : cached
 }

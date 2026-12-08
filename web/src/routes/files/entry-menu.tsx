@@ -64,8 +64,9 @@ export function EntryMenu({ entry, open, onOpenChange }: { entry: Entry; open: b
   const shown = groups.map((group) => group.filter(Boolean)).filter((group) => group.length > 0)
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
+      {/* A closing menu, or a dialog it opened, focuses this button; the row takes it, since the tree's keys act on rows. */}
       <MenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" tabIndex={-1} label={`Actions for ${entry.name}`}>
+        <Button variant="ghost" size="icon-sm" tabIndex={-1} label={`Actions for ${entry.name}`} onFocus={() => explorer.focusRow(path)}>
           <Ellipsis />
         </Button>
       </MenuTrigger>

@@ -1,5 +1,5 @@
 import { androidShell } from '@/lib/android-push'
-import type { Api } from '@/lib/api'
+import { type Api, ApiError } from '@/lib/api'
 import { allowed } from '@/lib/permissions'
 import type { FileDownload, FileRead, FileTreeEntry } from '@/lib/types'
 import { type FileSource, isLiveRun, sourceKey, tildePath, type WorkspaceSource } from '@/routes/files/sources'
@@ -48,7 +48,16 @@ function homeOps(shared: Shared, client: Api, download: boolean): FileOps {
     download: client.homeDownload,
     upload: client.homeUpload,
     mkdir: client.homeMkdir,
-    rename: client.homeRename,
+    // home.rename makes no folders, so the ones `to` needs are made first.
+    rename: async (from, to) => {
+      const parts = to.split('/')
+      for (let end = 1; end < parts.length; end++) {
+        await client.homeMkdir(parts.slice(0, end).join('/')).catch((err) => {
+          if (!(err instanceof ApiError && err.status === 409)) throw err
+        })
+      }
+      return client.homeRename(from, to)
+    },
     remove: client.homeRemove,
     refresh: () => useStore.getState().refreshTrees(shared.key('')),
   }

@@ -24,7 +24,7 @@ const noPaths = new Set<string>()
 interface View {
   openPath: string | null
   touched: Set<string>
-  /** The one row Tab reaches. Empty: the first row. */
+  /** The one row Tab reaches. Empty: the first row, also when this path has no row. */
   tabStop: string
   coarse: boolean
 }
@@ -37,9 +37,8 @@ export function Explorer({ openPath, touched = noPaths }: { openPath: string | n
   const expansion = useExpansion()
   const coarse = useMediaQuery(coarsePointer)
   const focusPath = explorer.anchor ?? openPath
-  const above = (path: string) => path.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join('/'))
-  // The selected or open row, or the folded folder it is hidden in.
-  const tabStop = focusPath === null ? '' : (above(focusPath).find((dir) => !expansion.open(ops.key(dir), false)) ?? focusPath)
+  const stop = focusPath === null ? '' : explorer.rowOf(focusPath)
+  const tabStop = useStore((s) => (stop && explorer.isListed(s.trees, stop) ? stop : ''))
 
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const row = event.target as HTMLElement
@@ -86,17 +85,15 @@ export function Explorer({ openPath, touched = noPaths }: { openPath: string | n
   }
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div data-dir="" className="flex min-h-full flex-col" {...explorer.dropHandlers}>
       <ExplorerToolbar />
       <div
         ref={explorer.tree}
         role="tree"
         aria-label={ops.rootLabel}
         aria-multiselectable
-        data-dir=""
         className={cn('flex-1 rounded-control px-1 pb-2', explorer.dropTarget === '' && dropTargetClass)}
         onKeyDown={keys}
-        {...explorer.dropHandlers}
       >
         <Directory path="" depth={-1} view={{ openPath, touched, tabStop, coarse }} />
       </div>

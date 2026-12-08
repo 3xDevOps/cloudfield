@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { toast } from 'sonner'
+import { useShallow } from 'zustand/react/shallow'
 import { useRefuseStrayFileDrops } from '@/lib/file-drag'
 import type { FileTreeEntry } from '@/lib/types'
 import { errorSentence } from '@/lib/format'
@@ -10,12 +11,16 @@ import { baseName, childPath, parentPath } from '@/routes/files/sources'
 import { droppedUploads, useTransfers } from '@/routes/files/transfers'
 import type { Item } from '@/routes/files/zip'
 import { sameIdentity, useStore } from '@/store'
+import type { FileTreeState } from '@/store/files'
 
 /** What the tree's inline field is naming: a new entry in `parent`, or `path`. */
 type Naming = { kind: 'file' | 'dir'; parent: string } | { kind: 'rename'; path: string }
 
 /** A row's entry; `pending` marks a session folder no file has been written into yet. */
 export type Entry = Item & { pending?: boolean }
+
+/** One path a move takes; `pending` when it was a pending folder then, so Undo moves it back in the explorer only. */
+type Step = { from: string; to: string; pending: boolean }
 
 /** Marks a drag of a row, as opposed to files dragged from the desktop. */
 const rowDrag = 'application/x-cloudfield-path'
@@ -48,13 +53,23 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
   const pickedFor = useRef('')
   const dragged = useRef<string[] | null>(null)
   const focus = useRef<string | null>(null)
+  // The row a confirmed move or delete gives the keyboard to once its dialog is gone.
+  const after = useRef<string | null>(null)
   // What each folder shows, which stays up while a changed checkout is reread.
   const shown = useRef(new Map<string, FileTreeEntry[]>())
 
   const naming = namingState?.scope === scope ? namingState.naming : null
   const current = selection.scope === scope ? selection : { scope, paths: [], anchor: null }
-  const selected: ReadonlySet<string> = new Set(current.paths)
   const pendingHere = pending[scope] ?? []
+
+  /** False once a listing that was read lacks `path` or a folder above it. */
+  const isListed = (trees: Record<string, FileTreeState>, path: string) =>
+    [...folders(path).slice(1), path].every((at) => {
+      const listing = trees[ops.key(parentPath(at))]
+      return !listing || listing.loading || pendingHere.includes(at) || listing.entries.some((item) => item.name === baseName(at))
+    })
+  const live = useStore(useShallow((s) => current.paths.filter((path) => isListed(s.trees, path))))
+  const selected: ReadonlySet<string> = new Set(live)
 
   useEffect(() => {
     if (dropTarget === null) return
@@ -73,6 +88,18 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
   }
 
   const select = (paths: string[], anchor: string | null = paths.at(-1) ?? null) => setSelection({ scope, paths, anchor })
+
+  const rows = () => [...(tree.current?.querySelectorAll<HTMLElement>('[role=treeitem]') ?? [])]
+
+  /** `path`'s row, or the row of the folded folder that hides it. */
+  const rowOf = (path: string) => folders(path).slice(1).find((dir) => !expansion.open(ops.key(dir), false)) ?? path
+
+  /** Gives `path`'s row the keyboard now, or once it is listed. */
+  const focusRow = (path: string | null) => {
+    const row = rows().find((item) => item.dataset.path === path)
+    if (row) row.focus()
+    else focus.current = path
+  }
 
   const endNaming = (focusPath: string | null) => {
     focus.current = focusPath
@@ -93,35 +120,40 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
 
   const where = (dir: string) => (dir ? `${ops.shown(dir)}/` : ops.rootLabel)
 
-  const relocate = async (from: string, to: string) => {
-    if (!entry(from)?.pending) await ops.rename!(from, to)
+  const relocate = async ({ from, to, pending }: Step) => {
+    if (!pending) await ops.rename!(from, to)
     moved(from, to)
   }
 
-  /** Moves `paths` into `dir` and offers Undo. A path already there, or
-   * `dir` itself or a folder inside it, stays where it is. */
+  /** Moves `paths` into `dir` and offers Undo. A path already there stays
+   * where it is; `dir` inside a moved folder refuses the move. */
   const move = async (paths: string[], dir: string) => {
+    after.current = null
+    const tops = topmost(paths)
+    const into = tops.find((from) => within(dir, from))
+    if (into) throw new Error(`${baseName(into)} cannot be moved into itself`)
     const same = sameIdentity()
-    const moves = topmost(paths)
-      .filter((from) => parentPath(from) !== dir && !within(dir, from))
-      .map((from) => ({ from, to: childPath(dir, baseName(from)) }))
-    const done: typeof moves = []
+    const moves = tops
+      .filter((from) => parentPath(from) !== dir)
+      .map((from): Step => ({ from, to: childPath(dir, baseName(from)), pending: Boolean(entry(from)?.pending) }))
+    const done: Step[] = []
     try {
       for (const step of moves) {
-        await relocate(step.from, step.to)
+        await relocate(step)
         if (!same()) return
         done.push(step)
       }
     } finally {
       if (done.length > 0 && same()) {
         select(done.map((step) => step.to))
+        after.current = rowOf(done.at(-1)!.to)
         toast(`Moved ${named(done.map((step) => step.from))} to ${where(dir)}`, {
           duration: undoMs,
           action: {
             label: 'Undo',
             onClick: () =>
               void (async () => {
-                for (const step of [...done].reverse()) await relocate(step.to, step.from)
+                for (const step of [...done].reverse()) await relocate({ ...step, from: step.to, to: step.from })
               })().catch((err) => toast.error(errorSentence(err))),
           },
         })
@@ -134,9 +166,10 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
     const same = sameIdentity()
     if (naming.kind === 'rename') {
       const to = childPath(parentPath(naming.path), name)
-      if (entry(naming.path)?.pending && entry(to)) throw new Error(`${name} already exists`)
+      const pending = Boolean(entry(naming.path)?.pending)
+      if (pending && entry(to)) throw new Error(`${name} already exists`)
       if (to !== naming.path) {
-        await relocate(naming.path, to)
+        await relocate({ from: naming.path, to, pending })
         if (!same()) return
       }
       select([to])
@@ -193,13 +226,16 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
     where,
     entry,
     open: onOpen,
+    isListed,
+    rowOf,
+    focusRow,
     show: (dir: string, entries: FileTreeEntry[]) => shown.current.set(ops.key(dir), entries),
     pendingIn: (dir: string) => pendingHere.filter((path) => parentPath(path) === dir).map(baseName),
     /** `range` selects every visible row from the anchor; `toggle` adds or removes one. */
     select: (path: string, how: 'only' | 'toggle' | 'range' = 'only') => {
-      const order = [...(tree.current?.querySelectorAll<HTMLElement>('[role=treeitem]') ?? [])].map((row) => row.dataset.path!)
+      const order = rows().map((row) => row.dataset.path!)
       const from = current.anchor === null ? -1 : order.indexOf(current.anchor)
-      if (how === 'toggle') select(selected.has(path) ? current.paths.filter((item) => item !== path) : [...current.paths, path], path)
+      if (how === 'toggle') select(selected.has(path) ? live.filter((item) => item !== path) : [...live, path], path)
       else if (how === 'range' && from >= 0) {
         const to = order.indexOf(path)
         select(order.slice(Math.min(from, to), Math.max(from, to) + 1), current.anchor)
@@ -212,12 +248,19 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
       setNaming({ scope, naming: { kind, parent } })
     },
     rename: (path: string) => setNaming({ scope, naming: { kind: 'rename', path } }),
-    cancelNaming: () => endNaming(naming === null ? null : naming.kind === 'rename' ? naming.path : naming.parent || null),
+    cancelNaming: () => {
+      if (!naming) return
+      const tabStop = rows().find((row) => row.tabIndex === 0)?.dataset.path ?? null
+      endNaming(naming.kind === 'rename' ? naming.path : naming.parent || tabStop)
+    },
     commitName,
     remove: (paths: string[]) => setRemoving(topmost(paths)),
     discard: dropped,
     moveTo: (paths: string[]) => setMoving(paths),
-    download: (paths: string[]) => transfers.download(ops, topmost(paths).flatMap((path) => entry(path) ?? [])),
+    download: (paths: string[]) => {
+      const items = topmost(paths).flatMap((path) => entry(path) ?? [])
+      if (items.length > 0) transfers.download(ops, items)
+    },
     pickUpload: (dir: string, folder: boolean) => pick(folder ? folderPicker.current : filePicker.current, dir),
     /** True once, for the row that gets the keyboard back after naming ends. */
     takeFocus: (path: string) => {
@@ -286,19 +329,32 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
           paths={removing}
           folder={removing.some((path) => entry(path)?.kind === 'dir')}
           onClose={() => setRemoving(null)}
+          focusAfter={() => focusRow(after.current)}
           onDelete={async () => {
             const same = sameIdentity()
-            for (const path of removing) {
-              if (!entry(path)?.pending) await ops.remove!(path)
-              if (!same()) return
-              dropped(path)
+            const order = rows().map((row) => row.dataset.path!)
+            const gone = (path: string) => removing.some((dir) => within(path, dir))
+            const first = order.findIndex(gone)
+            after.current = (first > 0 ? order[first - 1] : order.find((path) => !gone(path))) ?? null
+            const done: string[] = []
+            try {
+              for (const path of removing) {
+                if (!entry(path)?.pending) await ops.remove!(path)
+                if (!same()) return
+                dropped(path)
+                done.push(path)
+              }
+              select([], null)
+            } finally {
+              if (same()) {
+                ops.changed(done.map(parentPath))
+                if (done.length < removing.length) setRemoving(removing.filter((path) => !done.includes(path)))
+              }
             }
-            ops.changed(removing.map(parentPath))
-            select([], null)
           }}
         />
       )}
-      {moving && <MoveDialog ops={ops} paths={moving} onMove={(dir) => move(moving, dir)} onClose={() => setMoving(null)} />}
+      {moving && <MoveDialog ops={ops} paths={moving} onMove={(dir) => move(moving, dir)} focusAfter={() => focusRow(after.current)} onClose={() => setMoving(null)} />}
       {transfers.state.conflicts && <ReplaceDialog conflicts={transfers.state.conflicts} onResolve={transfers.resolve} />}
     </>
   )
