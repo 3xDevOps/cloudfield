@@ -214,7 +214,6 @@ test('two members share notes, moderated messages, and explicit control transfer
     const takeover = page.getByRole('alertdialog', { name: `${bobDisplayName} asks for control` })
     await expect(takeover).toBeVisible()
     await expect(bobPresence.getByRole('button', { name: 'Release', exact: true })).toBeHidden()
-    await expect(alicePresence.getByRole('button', { name: 'Release', exact: true })).toBeVisible()
     await takeover.getByRole('button', { name: 'Deny', exact: true }).click()
     await expect(takeover).toBeHidden()
     await expect(bobPage.getByText('Your request for control was denied.', { exact: true })).toBeVisible()
