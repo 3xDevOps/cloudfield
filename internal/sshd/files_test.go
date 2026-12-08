@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,14 @@ func (f *fakeFiles) FilesRename(context.Context, domain.WorkspaceID, domain.RunI
 
 func (f *fakeFiles) FilesRemove(context.Context, domain.WorkspaceID, domain.RunID, string) error {
 	return f.writeErr
+}
+
+func (f *fakeFiles) FilesFind(context.Context, domain.WorkspaceID, domain.RunID, string) ([]string, bool, error) {
+	return nil, false, f.treeErr
+}
+
+func (f *fakeFiles) FilesSearch(context.Context, domain.WorkspaceID, domain.RunID, string, gitengine.SearchQuery) ([]gitengine.SearchMatch, bool, error) {
+	return nil, false, f.treeErr
 }
 
 func (f *fakeFiles) FileDiff(context.Context, domain.RunID, string) (gitengine.Patch, error) {
@@ -258,5 +267,64 @@ func TestFileChangesToAVMCheckoutHoldItsSessionAwake(t *testing.T) {
 	defer e.runs.mu.Unlock()
 	if len(e.runs.held) != 3 || e.runs.held[0] != e.run.ID || e.runs.held[1] != e.run.ID || e.runs.held[2] != e.run.ID {
 		t.Fatalf("held awake %v, want the changed run three times", e.runs.held)
+	}
+}
+
+func TestFindAndSearchAnswerWhomFilesTreeAnswers(t *testing.T) {
+	t.Parallel()
+	e := newAccessEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{} })
+	ws := string(e.wsA.ID)
+	owner, outsider := controlAs(t, e.testEnv, e.aKey), controlAs(t, e.testEnv, e.uKey)
+	for method, params := range map[string]any{
+		protocol.MethodFilesTree:   protocol.FilesTreeParams{WorkspaceID: ws},
+		protocol.MethodFilesFind:   protocol.FilesFindParams{WorkspaceID: ws},
+		protocol.MethodFilesSearch: protocol.FilesSearchParams{WorkspaceID: ws, Query: "-x"},
+	} {
+		if err := owner.Call(method, params, nil); err != nil {
+			t.Errorf("%s by the workspace owner = %v", method, err)
+		}
+		wantMissing(t, outsider.Call(method, params, nil), method+" by a member without access")
+	}
+	for _, query := range []string{"", strings.Repeat("q", 1001), "a\nb", "a\x00b"} {
+		pe := wireErrOf(t, owner.Call(protocol.MethodFilesSearch, protocol.FilesSearchParams{WorkspaceID: ws, Query: query}, nil))
+		if pe.Code != protocol.CodeInvalidParams || !strings.HasPrefix(pe.Message, "invalid search query: ") {
+			t.Errorf("files.search for %q = %+v, want invalid params", query, pe)
+		}
+	}
+}
+
+func TestFindAndSearchAnswerTheRealError(t *testing.T) {
+	t.Parallel()
+	removed := ": this session's checkout was removed; pull the branch to see its files"
+	for _, tc := range []struct {
+		err  error
+		run  bool
+		want string
+	}{
+		{errors.New("gitengine: git ls-files: exit status 128: fatal: index file corrupt"), true, ": gitengine: git ls-files: exit status 128: fatal: index file corrupt"},
+		{fmt.Errorf("%w: run", gitengine.ErrCheckoutNotFound), true, removed},
+		{errors.New("gitengine: git ls-tree: exit status 128: fatal: not a tree object"), false, ": gitengine: git ls-tree: exit status 128: fatal: not a tree object"},
+		{fmt.Errorf("%w: ws", gitengine.ErrRepoNotFound), false, ": workspace has no repository yet"},
+	} {
+		e := newTestEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{treeErr: tc.err} })
+		c := controlClient(t, e)
+		ws, run := string(e.ws.ID), ""
+		if tc.run {
+			run = string(e.run.ID)
+		}
+		for method, params := range map[string]any{
+			protocol.MethodFilesFind:   protocol.FilesFindParams{WorkspaceID: ws, RunID: run},
+			protocol.MethodFilesSearch: protocol.FilesSearchParams{WorkspaceID: ws, RunID: run, Query: "x"},
+		} {
+			if pe := wireErrOf(t, c.Call(method, params, nil)); pe.Code != protocol.CodeUnavailable || pe.Message != method+tc.want {
+				t.Errorf("%s failing with %v = %+v, want %q", method, tc.err, pe, method+tc.want)
+			}
+		}
+		if tc.run {
+			pe := wireErrOf(t, c.Call(protocol.MethodFilesTree, protocol.FilesTreeParams{WorkspaceID: ws, RunID: run}, nil))
+			if pe.Message != protocol.MethodFilesTree+removed {
+				t.Errorf("files.tree failing with %v = %+v, want its own answer", tc.err, pe)
+			}
+		}
 	}
 }

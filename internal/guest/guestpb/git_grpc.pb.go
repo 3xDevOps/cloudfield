@@ -39,6 +39,8 @@ const (
 	Git_RenamePath_FullMethodName = "/aether.guest.v1.Git/RenamePath"
 	Git_RemovePath_FullMethodName = "/aether.guest.v1.Git/RemovePath"
 	Git_FileDiff_FullMethodName   = "/aether.guest.v1.Git/FileDiff"
+	Git_Find_FullMethodName       = "/aether.guest.v1.Git/Find"
+	Git_Search_FullMethodName     = "/aether.guest.v1.Git/Search"
 	Git_Sync_FullMethodName       = "/aether.guest.v1.Git/Sync"
 )
 
@@ -101,6 +103,11 @@ type GitClient interface {
 	RenamePath(ctx context.Context, in *RenamePathRequest, opts ...grpc.CallOption) (*PathReply, error)
 	RemovePath(ctx context.Context, in *RemovePathRequest, opts ...grpc.CallOption) (*PathReply, error)
 	FileDiff(ctx context.Context, in *FileDiffRequest, opts ...grpc.CallOption) (*PatchReply, error)
+	// Find lists every file of the checkout and Search searches their
+	// contents, as the server's engine answers files.find and files.search
+	// for a checkout on its own disk.
+	Find(ctx context.Context, in *FindRequest, opts ...grpc.CallOption) (*FindReply, error)
+	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchReply, error)
 	// Sync serves a live overlay's endpoint at the checkout; the first chunk
 	// names the checkout and every chunk carries the overlay's stream.
 	Sync(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SyncChunk, SyncChunk], error)
@@ -304,6 +311,26 @@ func (c *gitClient) FileDiff(ctx context.Context, in *FileDiffRequest, opts ...g
 	return out, nil
 }
 
+func (c *gitClient) Find(ctx context.Context, in *FindRequest, opts ...grpc.CallOption) (*FindReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FindReply)
+	err := c.cc.Invoke(ctx, Git_Find_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchReply)
+	err := c.cc.Invoke(ctx, Git_Search_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *gitClient) Sync(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SyncChunk, SyncChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[6], Git_Sync_FullMethodName, cOpts...)
@@ -376,6 +403,11 @@ type GitServer interface {
 	RenamePath(context.Context, *RenamePathRequest) (*PathReply, error)
 	RemovePath(context.Context, *RemovePathRequest) (*PathReply, error)
 	FileDiff(context.Context, *FileDiffRequest) (*PatchReply, error)
+	// Find lists every file of the checkout and Search searches their
+	// contents, as the server's engine answers files.find and files.search
+	// for a checkout on its own disk.
+	Find(context.Context, *FindRequest) (*FindReply, error)
+	Search(context.Context, *SearchRequest) (*SearchReply, error)
 	// Sync serves a live overlay's endpoint at the checkout; the first chunk
 	// names the checkout and every chunk carries the overlay's stream.
 	Sync(grpc.BidiStreamingServer[SyncChunk, SyncChunk]) error
@@ -436,6 +468,12 @@ func (UnimplementedGitServer) RemovePath(context.Context, *RemovePathRequest) (*
 }
 func (UnimplementedGitServer) FileDiff(context.Context, *FileDiffRequest) (*PatchReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method FileDiff not implemented")
+}
+func (UnimplementedGitServer) Find(context.Context, *FindRequest) (*FindReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Find not implemented")
+}
+func (UnimplementedGitServer) Search(context.Context, *SearchRequest) (*SearchReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
 }
 func (UnimplementedGitServer) Sync(grpc.BidiStreamingServer[SyncChunk, SyncChunk]) error {
 	return status.Error(codes.Unimplemented, "method Sync not implemented")
@@ -691,6 +729,42 @@ func _Git_FileDiff_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Git_Find_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FindRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Find(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Find_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Find(ctx, req.(*FindRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_Search_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Search(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Search_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Search(ctx, req.(*SearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Git_Sync_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(GitServer).Sync(&grpc.GenericServerStream[SyncChunk, SyncChunk]{ServerStream: stream})
 }
@@ -744,6 +818,14 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FileDiff",
 			Handler:    _Git_FileDiff_Handler,
+		},
+		{
+			MethodName: "Find",
+			Handler:    _Git_Find_Handler,
+		},
+		{
+			MethodName: "Search",
+			Handler:    _Git_Search_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

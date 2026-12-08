@@ -26,6 +26,8 @@ type FileReader interface {
 	FilesWrite(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, ref, path string, content []byte, revision string, author domain.GitIdentity, signingKey []byte) (gitengine.FileRead, error)
 	FilesRename(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, from, to string) error
 	FilesRemove(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, path string) error
+	FilesFind(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, ref string) ([]string, bool, error)
+	FilesSearch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, ref string, q gitengine.SearchQuery) ([]gitengine.SearchMatch, bool, error)
 	FileDiff(ctx context.Context, run domain.RunID, path string) (gitengine.Patch, error)
 }
 
@@ -33,6 +35,8 @@ func init() {
 	registerGuarded(protocol.MethodFilesTree, permissions.View, filesTarget, (*Server).filesTree)
 	registerGuarded(protocol.MethodFilesRead, permissions.View, filesTarget, (*Server).filesRead)
 	registerGuarded(protocol.MethodFilesDownload, permissions.View, filesTarget, (*Server).filesDownload)
+	registerGuarded(protocol.MethodFilesFind, permissions.View, filesTarget, (*Server).filesFind)
+	registerGuarded(protocol.MethodFilesSearch, permissions.View, filesTarget, (*Server).filesSearch)
 	registerGuarded(protocol.MethodFilesDiff, permissions.View, runTarget, (*Server).filesDiff)
 	registerMethod(protocol.MethodFilesWrite, (*Server).filesWrite)
 	registerMethod(protocol.MethodFilesUpload, (*Server).filesUpload)
@@ -131,6 +135,74 @@ func (s *Server) filesDownload(ctx context.Context, member domain.MemberID, para
 		return nil, invalidParams(fmt.Sprintf("%s: %s is %d bytes, over the 64 MiB limit", protocol.MethodFilesDownload, p.Path, result.Size))
 	}
 	return protocol.FilesDownloadResult{Content: result.Content, Size: result.Size}, nil
+}
+
+func (s *Server) filesFind(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.FilesFindParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	c, perr := s.filesScope(ctx, member, protocol.MethodFilesFind, p.Repo, p.WorkspaceID, p.RunID)
+	if perr != nil {
+		return nil, perr
+	}
+	paths, truncated, err := c.files.FilesFind(ctx, c.workspace, c.checkout, c.ref)
+	if err != nil {
+		return nil, filesReadError(protocol.MethodFilesFind, p.RunID, err)
+	}
+	if paths == nil {
+		paths = []string{}
+	}
+	return protocol.FilesFindResult{Paths: paths, Truncated: truncated}, nil
+}
+
+func (s *Server) filesSearch(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.FilesSearchParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if err := gitengine.ValidateSearchQuery(p.Query); err != nil {
+		return nil, invalidParams(err.Error())
+	}
+	c, perr := s.filesScope(ctx, member, protocol.MethodFilesSearch, p.Repo, p.WorkspaceID, p.RunID)
+	if perr != nil {
+		return nil, perr
+	}
+	q := gitengine.SearchQuery{Text: p.Query, Regex: p.Regex, CaseSensitive: p.CaseSensitive}
+	matches, truncated, err := c.files.FilesSearch(ctx, c.workspace, c.checkout, c.ref, q)
+	if err != nil {
+		return nil, filesReadError(protocol.MethodFilesSearch, p.RunID, err)
+	}
+	out := protocol.FilesSearchResult{Matches: make([]protocol.FilesSearchMatch, len(matches)), Truncated: truncated}
+	for i, m := range matches {
+		out.Matches[i] = protocol.FilesSearchMatch{Path: m.Path, Line: m.Line, Text: m.Text, MatchStart: m.MatchStart, MatchEnd: m.MatchEnd}
+	}
+	return out, nil
+}
+
+// filesScope resolves the files a read addresses: the checkout of runID's
+// repository, or the workspace base branch.
+func (s *Server) filesScope(ctx context.Context, member domain.MemberID, method, repo, workspaceID, runID string) (fileChange, *protocol.Error) {
+	if workspaceID == "" {
+		return fileChange{}, invalidParams("workspace_id is required")
+	}
+	files := s.cfg.Services.Files
+	if files == nil {
+		return fileChange{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file browsing is not enabled"}
+	}
+	checkout, workspace, perr := s.resolveRepo(ctx, member, runID, workspaceID, repo)
+	if perr != nil {
+		return fileChange{}, perr
+	}
+	c := fileChange{files: files, checkout: checkout, workspace: workspace}
+	if checkout == "" {
+		ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
+		if err != nil {
+			return fileChange{}, rpcError(err)
+		}
+		c.ref = ws.BaseBranch
+	}
+	return c, nil
 }
 
 func (s *Server) readRepoFile(ctx context.Context, member domain.MemberID, method string, p protocol.FilesReadParams) (gitengine.FileRead, domain.WorkspaceID, *protocol.Error) {
@@ -292,7 +364,7 @@ func (s *Server) writeRepoFile(ctx context.Context, member domain.MemberID, meth
 	return result, perr
 }
 
-// fileChange is what changeFiles authorized: the workspace base, at ref, or
+// fileChange is what a files call addresses: the workspace base, at ref, or
 // the checkout of a session's repository.
 type fileChange struct {
 	files     FileReader
@@ -391,7 +463,7 @@ func (s *Server) filesDiff(ctx context.Context, member domain.MemberID, params j
 
 func filesReadError(method, run string, err error) *protocol.Error {
 	switch {
-	case errors.Is(err, gitengine.ErrInvalidPath):
+	case errors.Is(err, gitengine.ErrInvalidPath), errors.Is(err, gitengine.ErrInvalidQuery):
 		return invalidParams(err.Error())
 	case errors.Is(err, gitengine.ErrWorkspaceMismatch):
 		return invalidParams("workspace_id does not own run_id")
@@ -399,11 +471,20 @@ func filesReadError(method, run string, err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: method + ": file changed; reload before saving"}
 	case errors.Is(err, gitengine.ErrSnapshotStorageLimit):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": current diff input exceeds 128 MiB or available disk headroom"}
+	case errors.Is(err, gitengine.ErrSearchTimeout):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + gitengine.ErrSearchTimeout.Error()}
+	case errors.Is(err, guest.ErrGuestSearchOutdated):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + guest.ErrGuestSearchOutdated.Error()}
+	}
+	gone := errors.Is(err, gitengine.ErrCheckoutNotFound) || errors.Is(err, gitengine.ErrRunMetadataNotFound)
+	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
+		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
 	}
 	if run != "" {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this session's checkout was removed; pull the branch to see its files"}
 	}
-	if method == protocol.MethodFilesTree {
+	if method == protocol.MethodFilesTree || method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": workspace has no repository yet"}
 	}
 	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read"}

@@ -404,6 +404,9 @@ func (g *Gateway) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	if slices.Contains(info.Features, protocol.FeatureFileOps) {
 		caps.Methods = append(caps.Methods, protocol.CapabilityFileOps)
 	}
+	if slices.Contains(info.Features, protocol.FeatureFileSearch) {
+		caps.Methods = append(caps.Methods, protocol.CapabilityFileSearch)
+	}
 	caps.Version = version.Version
 	caps.Commit = version.Commit
 	w.Header().Set("Content-Type", "application/json")

@@ -227,6 +227,8 @@ type Engine struct {
 	// vmRecordStep bounds each step of the server's record of a VM's
 	// snapshot; the copy of its objects ends only once they stop arriving.
 	vmRecordStep time.Duration
+	// searches holds a token for each files.search reading files.
+	searches chan struct{}
 }
 
 // New validates cfg, applies defaults, and creates the repos and checkouts
@@ -298,6 +300,7 @@ func New(cfg Config) (*Engine, error) {
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
 		prepareNext:        make(map[domain.WorkspaceID]string),
+		searches:           make(chan struct{}, maxSearches),
 		refused:            make(map[domain.RunID]packRefusal),
 		publishIdle:        publishIdleTimeout,
 		publishIndexing:    publishIndexingTimeout,

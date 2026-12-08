@@ -512,6 +512,14 @@ const FeatureFileOps = "file-ops"
 // is not an RPC method.
 const CapabilityFileOps = "files.ops"
 
+// FeatureFileSearch marks a server that serves files.find and files.search.
+// An older server refuses both as unknown methods.
+const FeatureFileSearch = "file-search"
+
+// CapabilityFileSearch is FeatureFileSearch in a gateway's capability
+// methods.
+const CapabilityFileSearch = "files.search"
+
 type WorkspaceListResult struct {
 	Workspaces []Workspace `json:"workspaces"`
 }

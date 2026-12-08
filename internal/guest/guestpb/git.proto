@@ -65,6 +65,11 @@ service Git {
   rpc RenamePath(RenamePathRequest) returns (PathReply);
   rpc RemovePath(RemovePathRequest) returns (PathReply);
   rpc FileDiff(FileDiffRequest) returns (PatchReply);
+  // Find lists every file of the checkout and Search searches their
+  // contents, as the server's engine answers files.find and files.search
+  // for a checkout on its own disk.
+  rpc Find(FindRequest) returns (FindReply);
+  rpc Search(SearchRequest) returns (SearchReply);
   // Sync serves a live overlay's endpoint at the checkout; the first chunk
   // names the checkout and every chunk carries the overlay's stream.
   rpc Sync(stream SyncChunk) returns (stream SyncChunk);
@@ -301,6 +306,36 @@ message PathReply {}
 message FileDiffRequest {
   string key = 1;
   string path = 2;
+}
+
+message FindRequest {
+  string key = 1;
+}
+
+message FindReply {
+  repeated string paths = 1;
+  bool truncated = 2;
+}
+
+message SearchRequest {
+  string key = 1;
+  string query = 2;
+  bool regex = 3;
+  bool case_sensitive = 4;
+}
+
+// text[match_start:match_end], in bytes, is the line's first match.
+message SearchMatch {
+  string path = 1;
+  int64 line = 2;
+  string text = 3;
+  int64 match_start = 4;
+  int64 match_end = 5;
+}
+
+message SearchReply {
+  repeated SearchMatch matches = 1;
+  bool truncated = 2;
 }
 
 message SyncChunk {

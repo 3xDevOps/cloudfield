@@ -281,6 +281,35 @@ func (s *gitService) RemovePath(ctx context.Context, req *guestpb.RemovePathRequ
 	return &guestpb.PathReply{}, nil
 }
 
+func (s *gitService) Find(ctx context.Context, req *guestpb.FindRequest) (*guestpb.FindReply, error) {
+	ws, err := s.workspace(req.GetKey())
+	if err != nil {
+		return nil, err
+	}
+	paths, truncated, err := s.engine.FilesFind(ctx, ws, domain.RunID(req.GetKey()), "")
+	if err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.FindReply{Paths: paths, Truncated: truncated}, nil
+}
+
+func (s *gitService) Search(ctx context.Context, req *guestpb.SearchRequest) (*guestpb.SearchReply, error) {
+	ws, err := s.workspace(req.GetKey())
+	if err != nil {
+		return nil, err
+	}
+	q := gitengine.SearchQuery{Text: req.GetQuery(), Regex: req.GetRegex(), CaseSensitive: req.GetCaseSensitive()}
+	matches, truncated, err := s.engine.FilesSearch(ctx, ws, domain.RunID(req.GetKey()), "", q)
+	if err != nil {
+		return nil, gitStatus(err)
+	}
+	out := &guestpb.SearchReply{Matches: make([]*guestpb.SearchMatch, len(matches)), Truncated: truncated}
+	for i, m := range matches {
+		out.Matches[i] = &guestpb.SearchMatch{Path: m.Path, Line: int64(m.Line), Text: m.Text, MatchStart: int64(m.MatchStart), MatchEnd: int64(m.MatchEnd)}
+	}
+	return out, nil
+}
+
 // chunkReader reads the data of a stream's chunks in order.
 type chunkReader struct {
 	data []byte

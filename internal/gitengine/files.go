@@ -168,26 +168,9 @@ func (e *Engine) listTreeAt(ctx context.Context, repoPath, rev, dir string, regu
 }
 
 func (e *Engine) listCheckout(ctx context.Context, run domain.RunID, checkout, dir string) ([]TreeEntry, error) {
-	var pathspec []string
-	if dir != "" {
-		pathspec = []string{"--", strings.TrimSuffix(dir, "/") + "/"}
-	}
-	output, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, append([]string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, pathspec...)...)
+	records, err := e.checkoutPaths(ctx, run, checkout, dir)
 	if err != nil {
 		return nil, err
-	}
-	// Ignored files such as an uploaded .env are listed; --directory reports a
-	// wholly ignored folder such as node_modules as one "name/" record, which
-	// is skipped rather than walked.
-	ignored, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}, pathspec...)...)
-	if err != nil {
-		return nil, err
-	}
-	records := strings.Split(output, "\x00")
-	for _, record := range strings.Split(ignored, "\x00") {
-		if !strings.HasSuffix(record, "/") {
-			records = append(records, record)
-		}
 	}
 	root, err := e.openCheckoutRoot(checkout)
 	if err != nil {
