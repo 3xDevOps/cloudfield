@@ -707,6 +707,17 @@ describe('Move', () => {
     await waitFor(() => expect(document.activeElement).toBe(row('archive')))
   })
 
+  it('renames in a folder that exists without making any folder', async () => {
+    const client = homeApi()
+    await openHome(client)
+    fireEvent.click(row('notes'))
+    ;(await tree().findByRole('treeitem', { name: 'plan.md' })).focus()
+    await userEvent.keyboard('{F2}')
+    await userEvent.keyboard('done{Enter}')
+    await waitFor(() => expect(client.homeRename).toHaveBeenCalledWith('notes/plan.md', 'notes/done.md'))
+    expect(client.homeMkdir).not.toHaveBeenCalled()
+  })
+
   it('gives the keyboard back to the row when Move to… is cancelled', async () => {
     await openHome(homeApi())
     await menu('todo.md')

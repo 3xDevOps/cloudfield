@@ -47,16 +47,18 @@ function homeOps(shared: Shared, client: Api, download: boolean): FileOps {
     download: client.homeDownload,
     upload: client.homeUpload,
     mkdir: client.homeMkdir,
-    // home.rename makes no folders, so the ones `to` needs are made first.
-    rename: async (from, to) => {
-      const parts = to.split('/')
-      for (let end = 1; end < parts.length; end++) {
-        await client.homeMkdir(parts.slice(0, end).join('/')).catch((err) => {
-          if (!(err instanceof ApiError && err.status === 409)) throw err
-        })
-      }
-      return client.homeRename(from, to)
-    },
+    // home.rename makes no folders: when `to` lacks some, they are made and the rename asked again.
+    rename: (from, to) =>
+      client.homeRename(from, to).catch(async (err) => {
+        if (!(err instanceof ApiError && err.status === 404)) throw err
+        const parts = to.split('/')
+        for (let end = 1; end < parts.length; end++) {
+          await client.homeMkdir(parts.slice(0, end).join('/')).catch((made) => {
+            if (!(made instanceof ApiError && made.status === 409)) throw made
+          })
+        }
+        return client.homeRename(from, to)
+      }),
     remove: client.homeRemove,
     refresh: () => useStore.getState().refreshTrees(shared.key('')),
   }

@@ -7719,8 +7719,8 @@ the explorer only. A row cannot land on itself, inside itself, or in the
 folder it is already in. **Move to…** in the menu asks for the folder by
 path in a dialog, for keyboards and touch. Folders in that path that do not
 exist are made: `files.rename` makes them, and in **My files**, where
-`home.rename` does not, the explorer first calls `home.mkdir` for each,
-taking an already-exists answer as done. A folder typed into itself keeps
+`home.rename` does not, a rename answered with not found calls `home.mkdir`
+for each, taking an already-exists answer as done, then renames again. A folder typed into itself keeps
 the dialog open with **<name> cannot be moved into itself**. Focus then goes
 to the moved row, or to the folded folder that hides it.
 
