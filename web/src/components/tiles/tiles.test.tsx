@@ -16,7 +16,7 @@ import type { RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { diffSnapshot, initialDiff } from '@/store/diff'
 import { toRecord } from '@/store/runs'
-import { closeTile, emptyTiles, openTab, pickTab, splitTile, tileList, type TileLayout, type ViewContext } from '@/store/tiles'
+import { closeRun, closeTile, emptyTiles, openTab, pickTab, splitTile, tileList, type TileLayout, type ViewContext } from '@/store/tiles'
 import { ScriptedSession } from '@/test/acp-stream'
 import { alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
@@ -377,8 +377,22 @@ describe('a session in two tiles', () => {
     expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs', panels: ['files'] })
     expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
     act(() => useStore.setState({ route: routeFromQuery(routeQuery(state().route)) }))
-    expect(state().route.params).toEqual({ runId: 'run_1', view: 'files', main: 'changes' })
+    expect(state().route.params).toEqual({ runId: 'run_1', view: 'files', main: 'changes', repo: 'wsp_docs' })
     expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  it('shows the repo Changes showed beside a panel on Back to that entry', async () => {
+    const stop = bindRouteToUrl(useStore)
+    showOwn('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(panelSwitch(1, 'Files'))
+    act(() => state().navigate('run', { runId: 'run_2' }))
+    act(() => changeTiles((layout) => closeRun(layout, 'run_1')))
+    expect(tileList(state().tiles.root).flatMap((tile) => tile.tabs).some((tab) => tab.runId === 'run_1')).toBe(false)
+    act(() => window.history.back())
+    await waitFor(() => expect(state().route.params).toMatchObject({ runId: 'run_1', view: 'files', main: 'changes' }))
+    expect(tileList(state().tiles.root).flatMap((tile) => tile.tabs).find((tab) => tab.runId === 'run_1')).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    stop()
   })
 
   it('keeps the repo a background tab\'s Changes shows when a panel switch brings it forward', () => {
@@ -449,6 +463,18 @@ describe('a session in two tiles', () => {
     act(() => window.history.back())
     await waitFor(() => expect(repo('main-repo').getAttribute('aria-selected')).toBe('true'))
     expect(tileList(state().tiles.root)[1].tabs[0]).not.toHaveProperty('repo')
+    stop()
+  })
+
+  it('names the repo Changes shows in a phone\'s address after its view tabs leave Changes and come back', () => {
+    const stop = bindRouteToUrl(useStore)
+    atViewport(390, { pointer: 'coarse' })
+    show('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Chat/ }))
+    expect(state().route.params.view).toBe('session')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Changes/ }))
+    expect(routeFromQuery(new URLSearchParams(window.location.search)).params).toEqual({ runId: 'run_1', view: 'changes', repo: 'wsp_docs' })
     stop()
   })
 

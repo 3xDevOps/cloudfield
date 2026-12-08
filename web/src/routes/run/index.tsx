@@ -38,7 +38,7 @@ import { useStore } from '@/store'
 import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
-import { activeTab, resolveView, tileList, viewContext, viewHolder, withoutPanel } from '@/store/tiles'
+import { activeTab, resolveView, tileList, viewContext, viewHolder, withMain, withoutPanel } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
 
 /** Inactive views stay laid out but invisible: a terminal hidden with
@@ -284,8 +284,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // A phone's tabs swap the view in place, so back leaves the session instead of stepping through them.
   const go = useCallback((next: RunView, options?: NavigateOptions, extra?: Record<string, string>) => {
     const params = { ...extra, runId: run.id, view: next }
+    const s = useStore.getState()
     if (mobile) {
-      replaceRouteKeepingFocus({ name: 'run', params })
+      // The address names the repo the tab's Changes shows, so a reload shows it again.
+      replaceRouteKeepingFocus({ name: 'run', params: withMain(s.tiles, params, viewContext(s)) })
       if (options?.remember !== false) useStore.getState().rememberRunView(run.id, next)
       return
     }
@@ -294,7 +296,6 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       if (asked.current === next) asked.current = null
     }))
     // Another tab that shows the view takes the navigation; `focus` has it close the panels that cover all of the view there.
-    const s = useStore.getState()
     navigate('run', viewHolder(s.tiles, run.id, next, viewContext(s)) ? { ...params, focus: 'view' } : params, options)
   }, [mobile, navigate, run.id])
   useEffect(() => {

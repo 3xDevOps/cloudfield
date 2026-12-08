@@ -4267,8 +4267,8 @@ that main view with that panel open, unless another tab of the session shows
 that main view: the panel's tab then keeps its own. A link's `file`, `line`, `column` and `diff` reach only the panel the
 address names; the other panels get the session alone. Changes keeps the
 repo its tab holds whatever opens it or brings it forward; only a pick in its
-**Repos** strip, a file link and Back change it, to the repo they name, or the
-primary repo when they name none.
+**Repos** strip, a file link, Back and Forward change it, to the repo they
+name, or the primary repo when they name none.
 
 Each session's open panels are remembered per signed-in member in
 `runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
@@ -6320,8 +6320,10 @@ gateway lists the `run.repos` method.
   extra repositories.
 - **Changes.** The view gains a **Repos** tab strip above it: one tab per repo
   with its changed-file count, then **All repos**. The choice is the `repo`
-  query parameter of `?run=<id>&view=changes` (a workspace id, or `all`; none
-  is the primary). The primary tab is today's view unchanged. Another repo
+  query parameter of `?run=<id>&view=changes`, also kept beside a panel
+  (`&main=changes`): a workspace id, or `all`. An address without it shows the
+  repo the session's tab holds, the primary when it holds none. The primary
+  tab is today's view unchanged. Another repo
   (`repo-changes.tsx`) shows that repo's files against its base, with its own
   review comments (kept under `<session id>#<workspace id>` in `review.ts`),
   **Publish**, pull request and **Merge** (squash); every call carries `repo`.
