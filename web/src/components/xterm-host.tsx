@@ -261,15 +261,14 @@ function oklchRgba(color: string): string | undefined {
   return `rgba(${linear.map(channel).join(', ')}, 0.25)`
 }
 
-function primarySelectionBackground(): string | undefined {
-  const root = document.documentElement
-  const raw = getComputedStyle(root).getPropertyValue('--accent-mark').trim()
+function primarySelectionBackground(host: HTMLDivElement): string | undefined {
+  const raw = getComputedStyle(host).getPropertyValue('--accent-mark').trim()
   if (!raw) return undefined
 
   const probe = document.createElement('span')
   probe.style.color = raw
   probe.style.position = 'absolute'
-  const parent = document.body ?? root
+  const parent = document.body ?? document.documentElement
   parent.append(probe)
   const resolved = getComputedStyle(probe).color
   probe.remove()
@@ -301,7 +300,7 @@ function paint(host: HTMLDivElement, terminal: Terminal): void {
   const style = getComputedStyle(host)
   if (!style.backgroundColor || !style.color) return
   try {
-    const selectionBackground = primarySelectionBackground()
+    const selectionBackground = primarySelectionBackground(host)
     terminal.options.theme = {
       ...ansiColors,
       background: style.backgroundColor,
