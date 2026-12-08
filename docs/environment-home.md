@@ -324,10 +324,11 @@ first, and there is no trash.
   the server, encrypted ([privacy.md](privacy.md#sign-ins)).
 - Text files up to 64 MiB open in the editor. Binary and larger files are
   read-only. Save with **Save** or Ctrl/Cmd-S. There is no autosave. A failed
-  or stale save keeps your draft, and **Reload from server** discards it.
+  save keeps your draft. When the file changed on disk, **Save mine** saves
+  your draft over it and **Discard mine** discards the draft.
 
 The same picker opens a workspace's base branch or a live session's checkout.
-Saving a base-branch file there is **Commit to <branch>** (one commit, not
+Saving a base-branch file there is **Commit…** (one commit to the branch, not
 pushed) and needs permission to push. Saving a live session's file edits its
 uncommitted checkout and needs permission to steer the session
 ([local-gateway.md](local-gateway.md#files-and-member-configuration)).

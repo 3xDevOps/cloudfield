@@ -7532,7 +7532,7 @@ added a team memory note" for a session's write or outcome.
 ## Files
 
 `src/routes/files/` is the Files explorer and editor. The location picker at
-the top of the route chooses what the explorer shows: **My files**, the
+the top of the tree column chooses what the explorer shows: **My files**, the
 authenticated member's whole persistent home ([My files](#my-files)), then
 each visible workspace's base branch and live session checkouts.
 `files.tree`, `files.read`, `files.write`, `files.diff`, `files.upload`,
@@ -7540,9 +7540,9 @@ each visible workspace's base branch and live session checkouts.
 available through both the local SSH-backed gateway and the server-hosted
 WhoIs gateway ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
 Directory requests are lazy and cached in `src/store/files.ts`; file content
-comes from `files.read` or `home.read`. A live session's file can switch from
-**File** to **Changes vs base**. The same explorer and editor are a view of
-each session, scoped to that session's checkout: see
+comes from `files.read` or `home.read`. A live session's file can switch to
+**Changes**, its diff against the base branch. The same explorer and editor
+are a view of each session, scoped to that session's checkout: see
 [Files in a session](#files-in-a-session).
 
 | File | Holds |
@@ -7561,7 +7561,10 @@ each session, scoped to that session's checkout: see
 | `zip.ts` | `zipItems`, a zip built in the browser |
 | `transfer-status.tsx` | `TransferStatus`, the line under the pane |
 | `file-icon.tsx` | `FileIcon`, an icon per file type |
-| `pane.tsx` | `FilesPane`, the tree beside the editor or the empty pane, and `closeTab` |
+| `pane.tsx` | `FilesPane`, the tree or Search beside the editor or the empty pane, its keys, and `closeTab` |
+| `quick-open.tsx` | `QuickOpen`, **Go to file**, and `rankPaths` |
+| `search.tsx` | `FileSearch`, find in files, and `byteRange` |
+| `compare.tsx` | `Compare`, the file on disk beside unsaved edits |
 
 `ScopePicker` is a searchable `Command` list in a `Popover`, labelled
 **Location**: **My files** under **Personal**, described as **Private to
@@ -7590,10 +7593,11 @@ media, tables, Markdown, notebooks and binary files have viewers of their
 own ([Viewers](#viewers)). The editor renders complete UTF-8 text without
 NUL bytes up to 64 MiB; an oversized response stays read-only.
 
-The action label states the write target: base files show **Commit to
-<branch>…**, which opens a dialog saying the commit lands on that branch and
-is not pushed upstream, then creates one file commit (a failed commit keeps
-the dialog open with the error); live-run files show **Save**, changing the
+The save action says what it writes: base files show **Commit…**, its
+tooltip **Commit to <branch>: one commit, not pushed**, which opens a dialog
+saying the commit lands on that branch and is not pushed upstream, then
+creates one file commit (a failed commit keeps the dialog open with the
+error); live-run files show **Save**, changing the
 session's uncommitted checkout; files in **My files** show **Save**,
 changing only the authenticated member's persistent home. Base writes need
 the push permission, run writes the steer permission, and home reads and
@@ -7601,16 +7605,67 @@ writes are always for the calling member and need the launch permission. A
 text file the member may read but not change shows **Read-only** in place of
 the action. The header names a home file as `~/<path>`.
 
-Saves are explicit (**Save**, **Commit to <branch>…**, or Ctrl/Cmd-S, which
+The editor's header is two rows. The first holds the open files' tabs, after
+the narrow layout's **Files** button, in a `FadeStrip` that fades the edge
+that hides tabs. The second is one 32px row (44px on a coarse pointer) that
+never wraps. It holds the path, its folders muted and the name in the text
+colour, cut from the left first when the row is full; right after it the save
+action or **Read-only**, so the save action appears without moving anything;
+then one view switch: **File** | **Changes** for a session file, **Preview**
+| **Source** for a kind with a rendered view ([Viewers](#viewers)), and
+**Preview** | **Source** | **Changes** for both, **Changes** with the
+tooltip **Changes against the base branch**; then the viewer's controls and
+**Find and replace** while the text editor shows. Under 400px of pane width
+(a container query on the editor) the header leaves out **Download**, which
+the tree's toolbar and row menu keep, and a table's row and column count; a
+picture's size moves to a muted caption under it.
+
+Saves are explicit (**Save**, **Commit…**, or Ctrl/Cmd-S, which
 opens the same commit dialog for a base file); there is no autosave or
-force-save. A tab closes from its ×, a middle click, or Delete
-while it has focus. Open tabs and dirty drafts live in memory and survive
-route changes and reconnects to the same identity. A different authenticated
-member or server clears them. The browser warns before unloading dirty buffers.
-The revision is the SHA-256 of the complete bytes read. A failed or stale save
-keeps the draft and its error. On a conflict, **Reload from server** replaces
-the document and discards that draft. **Discard edits** restores the last
-successfully loaded or saved content without fetching.
+force-save. The save action shows only while the file has unsaved edits,
+and the tab then carries a dot: with a mouse in the place of the tab's ×,
+which shows while the tab is hovered or has keyboard focus, and on touch
+beside it. A tab closes from its ×, a middle click, or
+Delete while it has focus. A file opened with a single click in the tree is
+a preview tab, its name in italics: the next file opened with a single click
+takes its place. A double click on the row or the tab, or an edit, keeps it.
+A file opened from **Go to file**, Search, a link or a row's **Open** opens
+kept. Opening a file from **Go to file**, Search or a tab selects its row
+and opens the folders above it, as a click on the row does, so the
+toolbar's **Download** acts on it. Open tabs and the active one are kept in
+the browser per member (`savedFileTabs`), without the tabs of sessions that
+have ended, and come back after a reload: a session that ends leaves what is
+kept at once, and each list of the sessions the dashboard reads, a reload's
+first included, closes the tabs of sessions it shows ended, except a tab
+holding unsaved edits. Drafts live in memory only and survive route changes
+and reconnects to the same identity. A different authenticated member or
+server clears them. The browser warns before unloading dirty buffers. The
+revision is the SHA-256 of the complete bytes read. A failed save keeps the
+draft and shows its error.
+
+A file that changed on disk is read again (below). With no unsaved edits the
+editor shows the new content and says nothing. With unsaved edits, or after
+a save the server refused because the file moved past the draft's revision,
+the editor keeps the draft and shows **This file changed on disk since you
+started editing.**, with the server's refusal and the reread's error under
+it, and the save action gives way to three buttons in one row. **Compare**
+(**Close compare** while it shows) shows the file on disk, read-only,
+beside the draft, which stays editable (`@codemirror/merge`), both
+highlighted for the file's language; each column's label is muted and
+marked by a 2px bar in its diff colour. Below 640px the two share one
+column, the lines on disk shown inline above the draft's, and the two labels
+share one row, each after a swatch of its colour. Compare opens scrolled
+to the first difference. **Save mine** (**Commit
+mine…** on a base branch) saves the draft over the newer revision.
+**Discard mine** asks **Discard your edits?**, then discards the draft and
+shows the file on disk. A reread that fails, as for a file the agent deleted
+or renamed, or that finds a file no longer text, leaves the draft in the
+editor: **Compare** is off with the reread's error as its tooltip, or
+that the file on disk is not text or is too large, **Save mine** writes the draft with an empty revision, which
+creates the file and is refused when one exists, and is off over a file
+that is not text, and **Discard mine** leaves the reread's error in place of
+the editor.
+
 All sessions the member launches and their Environment mount one shared
 read-write persistent HOME, so uploaded configuration and saves are
 visible to active and future sessions; a tool may need to reload. Files edits
@@ -7645,7 +7700,7 @@ files or a session.**
 | --- | --- |
 | **My files** | Everything below; **New folder** makes the folder on the server |
 | Live session, with steer | **New file**, **New folder** (pending, below), **Upload**, **Rename**, **Move to…**, **Delete** and **Replace** on a conflict, besides **Download** |
-| Base branch | **Download**, and **Commit to <branch>…** with push |
+| Base branch | **Download**, and **Commit…** with push |
 
 Rename, move, delete, replace and download in a session, and download from a
 base branch, need a server that lists `file-ops` in `server.info` features
@@ -7662,7 +7717,9 @@ is keyed by the signed-in identity, and every answer is dropped when
 The toolbar, `role="toolbar"` and sticky at the top of the tree, leads with
 **Upload**, a labelled button with a menu of **Files…** and **Folder…**,
 then **New file** and **New folder**, and on the right **Download**,
-**Refresh** and **Collapse all**. It does not name the root: the location
+**Refresh**, **Collapse all** and, for a session, after a seam, **Open in
+editor** (`SquareCode`), which opens the session page's dialog under its rules
+([Header](#header)). It does not name the root: the location
 picker does on the Files route, and the chat does in a session. With more
 than one row selected, **N selected** and **Clear** take the place of **New
 file** and **New folder**. New and Upload act in the selected folder, or the folder holding
@@ -7862,8 +7919,43 @@ that is not a file is never styled and does nothing when clicked. Until a
 path's directory has been listed it has no link style and cannot be reached
 with Tab; the tree is the keyboard's way to any file.
 
-There is no file finder: `files.tree` lists one directory. The dashboard does
-not yet use `files.find`, which lists a whole checkout, or `files.search`.
+### Go to file and Search
+
+A server that lists `file-search` in `server.info` features, through a
+gateway that lists `files.search` in its capability methods, can list and
+search a whole session checkout or base branch: `files.find` and
+`files.search` ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
+There, above the tree, sit **Go to file**, a search-field-shaped button with
+the `FileSearch` icon, and a **Files** | **Search** switch. **My files** has
+neither. The header's **Find and replace** has the `TextSearch` icon, so the
+plain magnifier only means Search.
+
+**Go to file**, or Ctrl/Cmd-P anywhere on the Files page, or in a session
+while focus is in its Files, opens a command palette over the page; neither
+key answers inside a dialog. It calls `files.find` once per location and
+keeps the list in the store (`pathLists`); **Refresh** and a `run.diff` drop
+it, so the next open asks again. `rankPaths` keeps paths whose letters hold
+the query in order, scores letters in the file name over the folder, runs
+of letters and starts of words, and shows the best 50 with the matched
+letters in the accent. Enter opens the file as a kept tab and puts focus in
+its editor, or on the file's pane when a viewer shows it; Escape closes and
+returns focus to where it was. A list the server cut says **Partial list:
+the server sent only the first N files.**; 50,000 paths rank in tens of
+milliseconds.
+
+**Search**, or Ctrl/Cmd-Shift-F, puts a search field in place of the tree, a
+magnifier before **Search in files**, with **Match case** and **Regex**
+toggles. Another location drops the results and searches again. A search runs
+on Enter and after a 300ms pause in typing; a newer search aborts the one in
+flight and an older answer is dropped. Matches are grouped by file, under its
+name, its folder muted and a count, one row per line with its number and the
+match marked, cut around the match when the line is long. Up and Down move
+between the field and the rows; Enter or a click opens the file as a kept tab
+and selects the match and marks its line, through Source for a preview kind. `byteRange` turns
+the server's UTF-8 byte offsets into string positions. The line under the
+field says **N results in M files**, **No results.** or the server's error as
+it is, such as an invalid regular expression; a cut answer adds **Showing the
+first N matches. Narrow the search to see the rest.**
 
 ### My files
 
@@ -7886,11 +7978,11 @@ and the editor shows the server's refusal:
 
 | Kind | Extensions | Read with | Shows |
 | --- | --- | --- | --- |
-| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (hidden when the picture fits at 100%), pixel and file size |
+| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (hidden when the picture fits at 100%), pixel and file size (under the picture below 400px) |
 | PDF | pdf | download | the browser's PDF viewer in an `iframe`, its own toolbar and side panel off (`#toolbar=0&navpanes=0`); the file size in the bar |
 | Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls; the file size in the bar |
 | SVG | svg | read | **Preview** in an `img` from a `data:` URL; **Source** |
-| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, at most 2,000 rows, 200 columns and 20,000 cells, number columns right-aligned, rows and columns counted in the bar; **Source** |
+| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, at most 2,000 rows, 200 columns and 20,000 cells, number columns right-aligned, rows and columns counted in the bar from 400px; **Source** |
 | Markdown | md, markdown | read | **Preview** (`MarkdownPreview` in `markdown.tsx`); **Source** |
 | Notebook | ipynb | read | **Preview** of the first 500 cells of an nbformat 4 notebook: Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
 | Anything else | | read | the editor |
@@ -7902,18 +7994,19 @@ base branch, `home.download` for My files. A byte file is never sent through
 files skips it, and **Reload** reads it again. Its object URL is made in an
 effect and revoked when the file closes or its bytes change.
 
-A slim bar above the content holds **Preview** and **Source**, **Reload**
-for byte files, and **Download** where `ops.can.download` allows it (not in
-the Android app, which saves no blob downloads). A preview kind opens in
+The header's view switch holds **Preview** and **Source**, and its path
+row the viewer's controls: a picture's **Fit** and **100%**, **Reload** for
+byte files, and **Download** where `ops.can.download` allows it (not in the
+Android app, which saves no blob downloads). A preview kind opens in
 **Preview**, or in **Source** when a link opened it at a line, when it is
 empty, when it has unsaved edits, or when it is Markdown over 32 KiB
 (`previewAbove` in `registry.ts`): crafted emphasis takes the Markdown parser
 time that grows with the square of its length. A notebook Markdown cell over
 32 KiB shows as plain text. A cut table or notebook says how much it shows,
 and that **Source** has the whole file. **Source**
-is the editor, with **Save** and **Commit to <branch>…** as for any file,
+is the editor, with **Save** and **Commit…** as for any file,
 and **Preview** shows the draft. Byte and binary files have no **Save**.
-The header's **Find** shows only while the editor is.
+The header's **Find and replace** shows only while the editor is.
 
 The Markdown preview sets its own type: larger headings, the first with a
 seam under it, 0.75rem between blocks, line height 1.6, table headers on
@@ -10537,7 +10630,11 @@ Apple platforms and Ctrl elsewhere; a space separates the two presses of a
 sequence). The table drives the handlers, the tooltips (`shortcutLabel(id)`)
 and the shortcuts dialog (`?`, or **Keyboard shortcuts** in the sidebar footer
 menu), which groups it by scope and adds the keys a focused tab strip,
-splitter, Changes line or terminal owns itself. `keybindings.test.ts` fails when two
+splitter, Changes line, Files or terminal owns itself. Files answers
+Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) anywhere on the
+Files page, and in a session only while focus is inside its Files, so the
+chat and a session's other tiles keep those keys; neither answers inside a
+dialog. `keybindings.test.ts` fails when two
 bindings in overlapping scopes share keys, or one begins the other's sequence.
 
 | Key | Scope | What it does |
