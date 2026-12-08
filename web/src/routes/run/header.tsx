@@ -135,8 +135,8 @@ function WaitLine({ run }: { run: RunRecord }) {
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
  * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
  * `squeeze` is a run that names a login or is billed per use, whose reason keeps the mode under its 96px floor.
- * `accountFolded` drops the line naming the viewer's own login, the row's first fold, or lets a line naming who else pays
- * truncate, its last.
+ * `accountFolded` drops the line naming the viewer's own login, the row's first fold, or, its last, lets a line naming who
+ * else pays truncate, or under 800px folds the per-use badge that stands for it to its coins.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode }) {
   const presented = useRunPresentation(run)
@@ -246,7 +246,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
         <span className={cn('max-w-1/2 truncate text-ui-sm text-muted', accountFolded ? 'min-w-0' : 'shrink-0')} title={account}>{shortAccount}</span>
       )}
       {/* What the session costs stays when every other part has gone. */}
-      {payer && <PerUseBadge className="shrink-0" payer={compact ? payer.payer : undefined} title={payer.title} />}
+      {payer && <PerUseBadge className="shrink-0" payer={compact ? payer.payer : undefined} folded={compact && accountFolded} title={payer.title} />}
       {!narrow && run.permission && run.permission !== 'default' && (
         <Badge tone={run.permission === 'root' ? 'needs-you' : 'neutral'} className="shrink-0" title={permissions.find((p) => p.value === run.permission)?.detail}>{permissionLabel(run.permission)}</Badge>
       )}
@@ -472,7 +472,7 @@ export function RunHeader({
   const fold = useRowFold(
     header,
     row.width,
-    `${narrow} ${compact}`,
+    `${narrow} ${compact} ${ownLogin}`,
     said,
     parts,
     (lost) => {

@@ -4091,14 +4091,17 @@ order:
 5. The pull request, which moves into **More**, as it does under 560px.
 6. The panel switches, which become one **Panels** menu button.
 7. The account line on another member's account or a login billed per
-   use, which then truncates to what the row has left.
+   use, which then truncates to what the row has left; under 800px, where
+   the **Billed per use** badge names who pays instead, the badge keeps
+   only its coins, with the same tooltip and accessible name.
 
 What is folded is always the first parts in that order. A part's room is how
 much the row's content, all but the reason, narrowed when it folded; a folded
 part comes back, the last folded first, once the reason's room holds that and
-2px more. A part measured before the row crossed 560px or 800px, or folded
-as the row was laid out for a new width, or a multiplayer controls' part
-whose words have changed since, is measured again.
+2px more. A part measured before the row crossed 560px or 800px, or before
+the session moved onto or off the viewer's own login, or folded as the row
+was laid out for a new width, or a multiplayer controls' part whose words
+have changed since, is measured again.
 The row watches every part it holds, including one that appears later. A
 switch that folds with the keyboard on it hands the keyboard to **Panels**,
 and **Panels** or one of its items that unfolds hands it to the same view's

@@ -225,6 +225,25 @@ describe('run frame', () => {
     expect(within(within(banner).getByRole('group', { name: 'Panels' })).getAllByRole('button')).toHaveLength(3)
   })
 
+  it('folds the per-use badge to its coins last when a narrow row is still full, and keeps who pays for a screen reader', async () => {
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
+    })
+    const header = (node: Element) => node instanceof HTMLElement && node.dataset.slot === 'pane-header'
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return header(this) ? 420 : 0 })
+    // The row is 30px too wide until the badge drops its words.
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return header(this) ? (this.textContent!.includes("Per use · Bob's") ? 450 : 400) : 0
+    })
+    open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
+    const banner = await screen.findByRole('banner')
+    const badge = await within(banner).findByTitle("Billed per use to Bob's account, login console")
+    await waitFor(() => expect(badge.textContent).toBe("Billed per use to Bob's account, login console"))
+    expect(within(badge).getByText("Billed per use to Bob's account, login console").className).toContain('sr-only')
+    expect(within(banner).queryByRole('group', { name: 'Panels' })).toBeNull()
+  })
+
   it('squeezes a run with no login and no per-use badge as before logins, in a narrow tile and with little room for the reason', async () => {
     let width = 420
     const measure = HTMLElement.prototype.getBoundingClientRect
