@@ -4540,7 +4540,8 @@ focused or not, so focusing a tile moves nothing in its Chat. A tile on Changes,
 Files or Trace docks a one-line field under a seam: a draft's first line,
 "+N lines" when it has more, and a **Send** icon, for an
 Enhanced session this tab may steer, while the session's Chat is not on
-screen, no request is pending and the agent's stream is live. It opens to
+screen (a Chat that panels cover all of counts as not on screen), no
+request is pending and the agent's stream is live. It opens to
 the whole composer on a click or `c`, stays open when the tile loses focus,
 and folds on `Esc` in an empty field. For 400ms after
 it opens, or until the pointer moves, its toolbar takes no press: the second

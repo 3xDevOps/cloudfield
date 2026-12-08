@@ -835,6 +835,21 @@ describe('the composer', () => {
     expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
   })
 
+  it('docks a field beside a Chat that panels cover, and leaves the message to Chat once they close', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.closest('[data-tile]') ? 500 : 1000
+      return { width, height: 800, left: 0, top: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    show('run_1', 'changes')
+    beside('run_1', 'trace')
+    await settled()
+    await live('run_1', 1)
+    await waitFor(() => expect(fields(2)).toHaveLength(1))
+    fireEvent.click(tile(1).getByRole('button', { name: 'Close Changes' }))
+    await settled()
+    expect(fields(2)).toEqual([])
+  })
+
   it('focuses the composer for Reply when the session\'s Chat is in a parked tile', async () => {
     show('run_3', 'trace')
     beside('run_3', 'session')
