@@ -147,8 +147,10 @@ describe('terminal view', () => {
     }))
     // The line moves from under the terminal into its toolbar with control, so it is found anew each time.
     const presence = () => within(screen.getByRole('group', { name: 'Session presence' }))
-    expect(presence().getByText(/^You control in another tab since /)).toBeDefined()
+    expect(presence().getByText('Your other tab controls')).toBeDefined()
+    expect(presence().getByRole('button', { name: 'Request control' })).toBeDefined()
 
+    act(() => useStore.setState({ roomStatus: { run_1: { ...status, controller: undefined } } }))
     fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
     expect(presence().queryByText('You control')).toBeNull()
     controlAck(true, 1, 1)
@@ -167,7 +169,7 @@ describe('terminal view', () => {
       watchers: [alice.id, bob.id],
       queued_steers: 0,
     }
-    const status = vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupied)
+    const status = vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupied, controller: undefined })
     const view = mount({}, { member_id: bob.id })
     attached()
     await act(async () => {})
@@ -177,14 +179,19 @@ describe('terminal view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
     controlAck(true, 1, 1)
     expect(presence().getByText('You control')).toBeDefined()
+    // The poll while this tab held control names this member.
+    act(() => useStore.setState({ roomStatus: { run_1: occupied } }))
     fireEvent.click(screen.getByRole('button', { name: 'Release' }))
     controlAck(false, 2, 1)
-    expect(presence().getByText(/^You control in another tab since .* \(last known\)$/)).toBeDefined()
+    expect(presence().getByText('Your other tab controls (last known)')).toBeDefined()
     await act(async () => {
       refresh.reject(new Error('presence service unavailable'))
       await Promise.resolve()
     })
-    expect(presence().getByText(/^You control in another tab since .* \(last known\)$/)).toBeDefined()
+    expect(presence().getByText('Your other tab controls (last known)')).toBeDefined()
+    // The server says the lease is free before the next poll does.
+    act(() => useStore.getState().applyRunController('run_1', ''))
+    expect(presence().getByText('Nobody controls (last known)')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Take control' })).toBeDefined()
     view.unmount()
   })
@@ -212,6 +219,12 @@ describe('terminal view', () => {
     expect(presence.getByText(/^Nobody controls/)).toBeDefined()
     act(() => useStore.setState({ roomStatusError: { run_1: 'status unavailable' } }))
     expect(presence.getByText('Nobody controls (last known)')).toBeDefined()
+    // A run that names its holder needs no presence to say who controls.
+    act(() => {
+      useStore.setState({ roomStatus: {} })
+      useStore.getState().applyRunController('run_1', bob.id)
+    })
+    expect(presence.getByText('Bob controls (last known)')).toBeDefined()
     view.unmount()
   })
 
@@ -256,26 +269,37 @@ describe('terminal view', () => {
     view.unmount()
   })
 
-  it.each(['desktop', 'phone'] as const)('reports an occupied short-click conflict on %s without transferring control', async (source) => {
+  it.each(['desktop', 'phone'] as const)('requests an occupied session on %s, shows the server refusal and can ask again', async (source) => {
     if (source === 'phone') atViewport(390, { height: 844, pointer: 'coarse' })
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     const view = mount({}, { member_id: bob.id })
     attached(undefined, undefined, { control_generation: 7 })
     await act(async () => {})
     const socket = StubSocket.last()
-    const controlButton = within(screen.getByRole('group', { name: 'Session presence' })).getByRole('button', { name: 'Take control' })
-    fireEvent.click(controlButton)
-    expect(socket.frames().at(-1)).toMatchObject({ type: 'control', request_id: 1, write: true })
-    expect(socket.frames().at(-1)).not.toHaveProperty('takeover')
-    controlAck(false, 1, 7, { ok: false, error: 'session control is held by another session' })
-    expect(screen.getByText('session control is held by another session')).toBeDefined()
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(useStore.getState().terminals.run_1.write).toBe(false)
-    expect(StubSocket.last()).toBe(socket)
-    view.unmount()
+    const controlButton = within(screen.getByRole('group', { name: 'Session presence' })).getByRole('button', { name: 'Request control' })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(controlButton)
+      const start = socket.frames().at(-1) as { request_id: number; takeover_id: string }
+      expect(start).toMatchObject({ type: 'takeover', action: 'start' })
+      expect(socket.frames()).not.toContainEqual(expect.objectContaining({ type: 'control', write: true }))
+      act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'takeover', request_id: start.request_id, ok: false, code: 409, error: 'controller is disconnected' }) }))
+      expect(screen.getByText('controller is disconnected')).toBeDefined()
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(useStore.getState().terminals.run_1.write).toBe(false)
+      await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+      fireEvent.click(controlButton)
+      const again = socket.frames().at(-1) as { takeover_id: string }
+      expect(again).toMatchObject({ type: 'takeover', action: 'start' })
+      expect(again.takeover_id).not.toBe(start.takeover_id)
+      expect(StubSocket.last()).toBe(socket)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
   })
 
-  it.each(['desktop', 'phone'] as const)('requires a continuous hold on %s and waits for server ownership', async (source) => {
+  it.each(['desktop', 'phone'] as const)('requests an occupied session on %s with one click and waits for server ownership', async (source) => {
     if (source === 'phone') atViewport(390, { height: 844, pointer: 'coarse' })
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     const view = mount({}, { member_id: bob.id })
@@ -283,24 +307,23 @@ describe('terminal view', () => {
     await act(async () => {})
     const socket = StubSocket.last()
     const header = socket.frames()[0] as { control_session_id: string }
-    const controlButton = within(screen.getByRole('group', { name: 'Session presence' })).getByRole('button', { name: 'Take control' })
+    const controlButton = within(screen.getByRole('group', { name: 'Session presence' })).getByRole('button', { name: 'Request control' })
     vi.useFakeTimers()
     try {
-      fireEvent.keyDown(controlButton, { key: ' ' })
-      await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+      fireEvent.click(controlButton)
       const start = socket.frames().at(-1) as { takeover_id: string }
       expect(start).toMatchObject({ type: 'takeover', action: 'start' })
       const request = { id: start.takeover_id, requester_member_id: alice.id, requester_session_id: header.control_session_id, holder_session_id: 'holder-session' }
       receiveTakeover('holding', request)
+      expect(controlButton.getAttribute('aria-label')).toBe('Cancel request')
       await act(async () => { await vi.advanceTimersByTimeAsync(2999) })
       expect(socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'confirm' }))
       expect(useStore.getState().terminals.run_1.write).toBe(false)
       await act(async () => { await vi.advanceTimersByTimeAsync(41) })
       expect(socket.frames().at(-1)).toMatchObject({ type: 'takeover', action: 'confirm', takeover_id: start.takeover_id })
-      fireEvent.keyUp(controlButton, { key: ' ' })
       expect(socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'cancel' }))
       receiveTakeover('review', request)
-      expect(controlButton.getAttribute('aria-disabled')).toBe('true')
+      expect(controlButton.getAttribute('aria-disabled')).toBe('false')
       expect(useStore.getState().terminals.run_1.write).toBe(false)
       receiveTakeover('granted', request)
       act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'control', ok: true, has_control: true, control_generation: 8 }) }))

@@ -4035,17 +4035,15 @@ agent's last terminal or Enhanced session title,
 line, else the task's first line cut at 120 characters, with a lock for a
 protected session. The row holds, from the left:
 
-- On an Enhanced session, on the tile that carries the session's controls,
-  the [multiplayer controls](#multiplayer-controls).
+- On an Enhanced session that someone else watches or controls, on the tile
+  that carries the session's controls, the
+  [multiplayer controls](#multiplayer-controls), then a 1px seam.
 - The view menu: the main view's icon and name, which open a menu of the
   session's main views, Chat and Trace for Enhanced, Terminal and Chat for
   Standard.
 - The state's dot and label. On the tile that carries the session's
   controls, from 560px of row width, they are the
-  [Session tree panel](#session-tree-panel)'s chip. Beside a login or a
-  per-use badge, when the row is still full the label folds to its dot,
-  first of anything, and stays the accessible state; it returns once the
-  reason's room holds it.
+  [Session tree panel](#session-tree-panel)'s chip.
 - From 560px of row width, the reason, then `repo +N` on a
   [multi-repo session](#multi-repo-sessions), the mode ("Standard"; the
   tooltip adds the `agent.list` display name, `run.model` and `run.effort`,
@@ -4066,9 +4064,10 @@ protected session. The row holds, from the left:
   `account_login` id once that login is removed, as the activity line
   names it), or "login default" when its default login is billed per use
   (an API key, a Console profile, or a key that `~/.claude/settings.json`
-  signs in with). It truncates only past half the row, with the full line as
-  its tooltip. Under 560px it stays only where it says who pays: on
-  another member's account, or on a login billed per use; below 800px a
+  signs in with), with the full line as its tooltip. Where it says who
+  pays, on another member's account or on a login billed per use, it
+  truncates past half the row, and below that only once every other part
+  has folded (the last step below), and stays under 560px; below 800px a
   teammate's reads "`<name>`'s login `<login>`". A session on a login
   billed per use (`account_login_per_use`) has a **Billed per use** badge,
   led by a coins icon (`PerUseBadge`, the same on every surface), whose
@@ -4082,16 +4081,34 @@ protected session. The row holds, from the left:
 - The actions, listed below. The [panel switches](#panels) show on every
   tile; the rest only on the tile that carries the session's controls.
 
-When the row still overflows, it folds one part at a time: first its words,
-so the view menu shows only its icon and the state's label, alone or in the
-Session tree chip, only its dot, both still read out; then the pull request
-moves into **More**, as it does under 560px; and only then do the panel
-switches become one **Panels** menu button. The multiplayer controls keep
-their width. What is folded is always the first parts in that order, and a
-folded part comes back, the last folded first, once the reason's room holds
-what it took. A switch that folds with the keyboard on it hands the keyboard
-to **Panels**, and **Panels** or one of its items that unfolds hands it to the
-same view's switch, else the first.
+When the row still overflows, `useRowFold` folds one part at a time, in one
+order:
+
+1. The account line naming the viewer's own login, not billed per use,
+   which leaves whole, as it does under 560px.
+2. The multiplayer controls' watcher pile.
+3. The row's words: the view menu shows only its icon and the state's label,
+   alone or in the Session tree chip, only its dot, both still read out.
+4. The multiplayer controls' words, in three steps: short words, then none,
+   then no countdown ([Multiplayer controls](#multiplayer-controls)).
+5. The pull request, which moves into **More**, as it does under 560px.
+6. The panel switches, which become one **Panels** menu button.
+7. The account line on another member's account or a login billed per
+   use, which then truncates to what the row has left; under 800px, where
+   the per-use badge ("Per use · yours") names who pays instead, the badge
+   keeps only its coins, with the same tooltip and accessible name.
+
+What is folded is always the first parts in that order. A part's room is how
+much the row's content, all but the reason, narrowed when it folded; a folded
+part comes back, the last folded first, once the reason's room holds that and
+2px more. A part measured before the row crossed 560px or 800px, or before
+the session moved onto or off the viewer's own login, or folded as the row
+was laid out for a new width, or a multiplayer controls' part whose words
+have changed since, is measured again.
+The row watches every part it holds, including one that appears later. A
+switch that folds with the keyboard on it hands the keyboard to **Panels**,
+and **Panels** or one of its items that unfolds hands it to the same view's
+switch, else the first.
 
 The header spans the whole tile, above the panels and any docked Details,
 Session tree or subagent inspector, so opening or closing one moves none of
@@ -4127,14 +4144,16 @@ The actions, in order:
    lease, **Answer** focuses the docked request on Chat or reveals the
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. On the Terminal view there is no terminal action in
-   the header; the toolbar has **Take control**. Session rows and Details cards
+   the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
 2. The [panel switches](#panels), then a 1px seam.
 3. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
 4. **More** (`components/run-actions.tsx`, an icon button): every
    session verb from `lib/commands.ts` except **Send a message to the agent…**,
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
-   the mode switch, **Open in editor…**, **Captures…** and
+   the mode switch, **Open in editor…**, **Release control** for an owner
+   alone in control ([Multiplayer controls](#multiplayer-controls)),
+   **Captures…** and
    **Raw events…**, then **Close
    session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
    and **Free sandbox…** confirm first. Where the server offers
@@ -4301,32 +4320,105 @@ its own, and the panels a tab keeps for a desktop are not shown
 Enhanced sessions show who controls the agent's session and who watches it
 (`routes/run/multiplayer-controls.tsx`), on every view. A desktop draws
 `PresenceControls` first in the header row, on the tile that carries the
-session's controls:
+session's controls. It reads as a sentence with one action:
 
-- Each watcher is an `Avatar` named by its tooltip.
-- The controller's avatar has a sky ring. When this tab controls, the
-  avatar is the **You control** menu, which holds **Release**; the words show
-  once the row is 960px wide.
-- Otherwise the existing `ControlButton` follows the controller: take a free
-  lease, or hold for three seconds to request an occupied one. A member who
-  may not steer reads **View only** where the words show.
-- The connection word shows only while the stream is not live.
-- While a teammate holds to request control, a 2px red line fills along the
-  row's bottom edge (`progressbar` "A teammate is holding to request
-  control"); under reduced motion it is full at once.
+- The controller's `Avatar` with an accent ring, then who controls
+  (`usePresenceSummary`): **You control**, **Bob controls**, **Nobody
+  controls**, **Your other tab controls** (its title adds since when),
+  with **(last known)** while presence is stale or failed. The holder comes
+  from the run's `controller_member_id`, which the `run.controller` event
+  updates at once. Only on a gateway without that field does it wait for the
+  10-second presence poll, reading **Checking control…** until it loads and
+  **Control unknown** if it fails; Details' **In control** row reads
+  **Checking…** and **Unknown**, and adds **(last known)** when the words
+  are stale.
+- While the stream is not live, the amber connection word after a dot,
+  which stands in for **(last known)** here and on the phone strip.
+- `ControlButton`, or **View only** for a member who may not steer. A
+  protected session adds its lock; otherwise the title and screen-reader
+  text give the reason: a viewer, or another member's session in a
+  workspace where only admins steer others'.
+- The watchers other than this member and the controller, as one ghost
+  button: an eye, up to three avatars and **+N**, or on a row under 832px
+  the eye and a count. Its tooltip counts them as others watching, since
+  Details' **Watching** row also lists you. It opens Details at the people
+  card, which names everyone.
+
+The group never narrows: its words neither wrap nor truncate, and a name
+shows whole or not at all. The state line's reason and mode give way first;
+then the header row folds the group in four steps, among its own parts
+([Header](#header)):
+
+1. The pile goes, and while the stream is down so does the action the
+   connection word already rules out.
+2. The words shorten to a form that keeps the name: **You**, **Bob**,
+   **Nobody**, **Asking Bob**, **Bob has 6s**, **Bob asks**, or **Bob
+   controls** beside the connection word or **View only**, so the name
+   never reads as the one reconnecting or the one who is view only.
+3. The words go and the ringed avatar stays, its initials and color saying
+   who, with a countdown beside it (**has 6s**); with nobody in control,
+   the action says it alone. With the stream down, or beside **View only**,
+   the avatar goes too, since it would read as the one reconnecting or the
+   one who is view only.
+4. The countdown goes.
+
+The countdown's digits each keep the widest digit's width, as the font has
+no tabular figures, so a tick never changes what the row folds. The whole
+sentence stays in the title and for screen readers.
+
+A session that cannot be steered and that nobody else watches draws neither
+the group nor its seam.
+
+An owner alone sees none of it (`useSharedPresence`, the rule the phone strip
+uses): with nobody else watching and no other member or tab in control,
+their first message takes free control. It appears when a teammate opens the
+session, someone else or another tab holds control, the stream drops
+(**Reconnecting** or **Offline**), or control or presence fails. A member who
+does not own the session always has it, so **Release** stays reachable. An
+owner alone who holds control releases it with **Release control** in the
+header's **More** menu, which lists it only then.
+
+`ControlButton` (`routes/terminal/control-button.tsx`) is one secondary
+button shared by the header, the phone strip and a Standard session's
+terminal toolbar. Its label is what a click does:
+
+- **Take control** takes a free lease.
+- **Request control**, while someone else holds the lease, sends
+  `start` (`use-takeover.ts`). The hook sends `confirm` itself three seconds
+  later, and the controller then has seven seconds to answer.
+- **Cancel** (named "Cancel request") withdraws the request in either phase,
+  as Escape does from anywhere on the page. Switching tabs or apps does not
+  cancel; leaving the session does.
+- **Release** gives control back. It is disabled while a teammate's request
+  is pending, since a release then fails the request for both people with
+  `session control generation is stale`; the dialog answers it.
+
+A press within 500 ms of the last one is ignored and a held Enter does not
+repeat, so one gesture never both requests and cancels. While a request is
+pending, an accent diagonal fill sweeps across **Cancel** over the first
+three seconds and clears for the decision. The requester's sentence reads
+**Asking Bob for control**, then **Bob has 6s to answer**, then **Waiting for
+the server’s decision…** at the deadline; the session's
+polite live region says each phase once. The holder's sentence reads **Ana
+asks for control**, its disabled **Release** fills red, and a 2px red line fills along
+the header row's bottom edge (`progressbar` named the same); under reduced
+motion the fills are full at once. When your own other tab asks, every name
+reads **Your other tab**. A denial is a muted status line, **Your request for
+control was denied.**; any other refusal is the server's error after
+**Control request failed:**.
 
 Control, stream and presence failures are lines under the row
-(`PresenceErrors`). Details' people card lists everyone by name.
+(`PresenceErrors`).
 
 A phone renders `MultiplayerControls`, a strip below the view tabs on
 Chat, Trace and Changes. It shows the controller and every watcher
-with their member name and `Avatar`, protection and the
-`ControlButton`, with **Release** on the button. A local lease acknowledgement takes precedence
+with their member name and `Avatar`, protection, the desktop's sentence
+and `ControlButton`. A local lease acknowledgement takes precedence
 over polled controller metadata; the controller's name remains visible
-beside **You control** or **You control in another tab since <time>**.
-That text appears when `run.room.status` names your member with a
-`control_session_id` other than this tab's: another tab, device or
-`cfd attach`, held since the lease's `acquired_at`.
+beside **You control**. **Your other tab controls** appears when
+`run.room.status` names your member with a `control_session_id` other than
+this tab's: another tab, device or `cfd attach`; its title adds the lease's
+`acquired_at`.
 **Multiplayer** still opens Details for shared notes and run facts.
 The strip is one row whenever the controls fit beside a 6rem roster. Only
 when they cannot, as with
@@ -4344,16 +4436,17 @@ it and springs each dot away from the pointer. Pointer speed adds a
 two-branch V wake, and a click or tap swells the nearby dots under a spreading
 ring. The clear bars behind text damp motion to 25%. The effect is decoration,
 so the strip is not a tab stop and takes no keys. The hook listens on the strip
-alone: `ControlButton`'s pointer capture and a touch's implicit capture keep a drag's
-moves there, and `touch-pan-y` keeps a horizontal touch drag from turning into
+alone: a touch's implicit capture keeps a drag's moves there, and `touch-pan-y` keeps a horizontal touch drag from turning into
 a pan. Events only record the pointer; each animation frame measures the strip
 and its clear bars once, moves the dots, and rewrites only those not at rest.
 When every dot is back at rest the SVG is removed and the static texture
 returns. With reduced motion the strip keeps the static texture.
 
-ACP control uses the same server-timed hold, seven-second holder dialog,
+ACP control uses the same server-timed request, seven-second holder dialog,
 cancellation and server acknowledgement as Standard sessions. Streaming updates
-do not cancel a held gesture. Explicit control choices and revocations stop
+do not cancel a request; a dropped stream does, since the server cancels a
+pending request when either side's stream goes away, so the store forgets it
+on any state but live. Explicit control choices and revocations stop
 automatic acquisition for the open stream; release carries the current lease
 generation. Takeover denials belong to the requester, not the holder.
 
@@ -5323,16 +5416,16 @@ which has no turns or timed tool calls.
 the selected shell under one toolbar, a 32px strip (44px on touch): the
 terminal tabs (**Agent**, then each shell; one menu under 768px), **+ Shell**,
 the **Tools** menu, and on the right the presence summary with
-`ControlButton` (click to take a free lease, hold three seconds to request an
-occupied one; **Release** is a primary button) and the connection word only
+`ControlButton` ([Multiplayer controls](#multiplayer-controls)) and the connection word only
 while a live session's attach is not live. On a desktop, a terminal this tab
 does not control is drawn scaled: at the text size that fits its
 controller's grid into the pane's width, scrolling when it is taller. The
 size stops at 70% of the chosen one; a wider grid scrolls sideways. Its
 presence moves to a line under the terminal that names the controller beside
-**Take control**, and the toolbar keeps the dot matrix only while this tab
-controls. The attach still asks the server for the grid the pane holds at
-the chosen text size, so **Take control** and a lone watcher get a terminal
+the control button: **Request control** while someone controls, **Take
+control** once nobody does. The toolbar keeps the dot matrix only while this
+tab controls. The attach still asks the server for the grid the pane holds at
+the chosen text size, so taking control and a lone watcher get a terminal
 that fits. Tile focus changes nothing about a terminal: a focus click sends
 no resize and no reattach. A finished session reads "Container
 removed · read-only" in muted text there.
@@ -5682,10 +5775,11 @@ and the Environment keep native xterm scrollback.
   (Terminal for a Standard session); until then it is a mirror. Other members
   start as mirrors. The server grants write only
   when no controller exists; a second tab cannot become a second writer. A
-  mirror shows who controls ("Nobody controls", "<name> controls", "You
-  control in another session since <time>", with "(last known)" while the
-  status is stale) and **Take control**. Live, acknowledged local control
-  reads "You control" with a primary **Release**, plus `--control-light`
+  mirror shows who controls ("Nobody controls", "<name> controls", "Your
+  other tab controls", with "(last known)" while the status is stale) and
+  **Take control**, or **Request control** while someone else controls
+  ([Multiplayer controls](#multiplayer-controls)). Live, acknowledged local
+  control reads "You control" with a secondary **Release**, plus `--control-light`
   dots behind the terminal toolbar while input is writable
   ([styles.md](styles.md)). They
   never change layout, and return to neutral during replay or history

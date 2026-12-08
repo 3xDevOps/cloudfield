@@ -16,10 +16,12 @@ export interface TakeoverInteraction {
   seconds: number
   phase?: 'holding' | 'review'
   canStart: boolean
-  begin: () => boolean
-  end: () => void
+  begin: () => void
   cancel: () => void
 }
+
+/** What the requester reads when the controller denies its request. */
+export const takeoverDenied = 'Your request for control was denied.'
 
 export function useTakeover({ state, error, control, enabled, occupied, request }: TakeoverInput) {
   const active = useRef<{ id: string; confirmed: boolean } | null>(null)
@@ -44,16 +46,10 @@ export function useTakeover({ state, error, control, enabled, occupied, request 
     if (pending) request('cancel', pending.id)
   }, [request])
 
-  const end = useCallback(() => {
-    if (!active.current?.confirmed) cancel()
-  }, [cancel])
-
   const begin = useCallback(() => {
-    if (!enabled || !occupied || control?.has_control || active.current || visible) return false
+    if (!enabled || !occupied || control?.has_control || active.current || visible) return
     const id = crypto.randomUUID()
-    if (!request('start', id)) return false
-    active.current = { id, confirmed: false }
-    return true
+    if (request('start', id)) active.current = { id, confirmed: false }
   }, [control?.has_control, enabled, occupied, request, visible])
 
   useEffect(() => {
@@ -87,7 +83,8 @@ export function useTakeover({ state, error, control, enabled, occupied, request 
 
   useEffect(() => {
     setDecisionPending(false)
-    if (!state && active.current?.confirmed) active.current = null
+    // A refused start carries no state; its error frees the button for another request.
+    if (!state && (active.current?.confirmed || error)) active.current = null
   }, [state, error])
 
   useEffect(() => {
@@ -95,8 +92,6 @@ export function useTakeover({ state, error, control, enabled, occupied, request 
   }, [cancel, enabled])
 
   useEffect(() => {
-    const onBlur = () => end()
-    const onVisibility = () => { if (document.hidden) end() }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && active.current) {
         event.preventDefault()
@@ -104,16 +99,12 @@ export function useTakeover({ state, error, control, enabled, occupied, request 
         cancel()
       }
     }
-    window.addEventListener('blur', onBlur)
-    document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('keydown', onKey, true)
     return () => {
-      window.removeEventListener('blur', onBlur)
-      document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('keydown', onKey, true)
       cancel()
     }
-  }, [cancel, end])
+  }, [cancel])
 
   const decide = (action: 'accept' | 'deny') => {
     if (!holder || !state || state.phase !== 'review' || decisionPending) return
@@ -124,12 +115,12 @@ export function useTakeover({ state, error, control, enabled, occupied, request 
     progress,
     seconds: Math.ceil(remaining / 1000),
     phase: visible?.phase === 'review' ? 'review' : visible ? 'holding' : undefined,
-    canStart: enabled && occupied && !control?.has_control && !visible,
+    // Not gated on the connection, so the label holds while the stream reconnects; begin checks it.
+    canStart: occupied && !control?.has_control && !visible,
     begin,
-    end,
     cancel,
   }
-  return { interaction, holderProgress: holder ? progress : undefined,
+  return { interaction, holderProgress: holder ? progress : undefined, asker: holder ? visible?.requester_member_id : undefined,
     review: holder && visible?.phase === 'review' ? visible : undefined,
     decisionPending, decide }
 }

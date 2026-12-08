@@ -421,7 +421,7 @@ test('an owner returning to a run keeps steering it', async ({ page, aether }) =
   // Only inside the server's 15-second reconnect window does this prove the
   // tab reclaimed its own lease rather than acquiring an expired one.
   expect(Date.now() - left).toBeLessThan(15_000)
-  await expect(page.getByRole('button', { name: 'Take control' })).toBeHidden()
+  await expect(page.getByRole('button', { name: /^(Take|Request) control$/ })).toBeHidden()
   await expect(page.getByText('session control is held by another client')).toBeHidden()
 })
 

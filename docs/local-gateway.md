@@ -1566,7 +1566,7 @@ control from another tab, it answers. While another member holds control,
 including during their reconnect window, it answers `-32003` with
 `data: {"reason":"control_held","member_id":"..."}` and the controller's
 name in the message: the request is theirs, and taking control from them is
-a dashboard action with its hold and review. An unknown request is
+the dashboard's **Request control**, which they can deny. An unknown request is
 `-32000`.
 
 A sudo request is answered whoever holds control. `allow-once` needs the
@@ -3571,11 +3571,11 @@ resize, control, geometry, and acknowledgements.
    targets, concurrent requests, and requesters without current Steer authority.
    Disconnected holders and interactive holders still awaiting their control
    acknowledgement are also refused.
-   After a continuous three-second hold, the exact requesting attachment sends
+   Three seconds after `start`, the exact requesting attachment sends
    `confirm` with the same ID. Early or foreign confirms are refused. Nothing
    is granted without confirmation, even if the hold deadline has passed.
-   Early release sends `cancel`; release after confirmation does not. Escape,
-   blur, or leaving the terminal may explicitly cancel either phase.
+   The dashboard sends `cancel` from **Cancel** or Escape in either phase, and
+   when the requester leaves the session.
 
    Confirmation starts a seven-second server-timed review. The targeted holder
    sends `accept` or `deny` with the same takeover ID and its exact

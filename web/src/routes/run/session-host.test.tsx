@@ -199,12 +199,12 @@ describe('a window resized across the phone breakpoint', () => {
         server_now: '2026-10-08T12:00:03Z',
       },
     })
-    const deny = within(await screen.findByRole('alertdialog', { name: 'Session control requested' })).getByRole('button', { name: 'Deny' })
+    const deny = within(await screen.findByRole('alertdialog', { name: 'Bob asks for control' })).getByRole('button', { name: 'Deny' })
     expect(document.activeElement).toBe(deny)
 
     resize(to)
 
-    expect(within(screen.getByRole('alertdialog', { name: 'Session control requested' })).getByRole('button', { name: 'Deny' })).toBe(deny)
+    expect(within(screen.getByRole('alertdialog', { name: 'Bob asks for control' })).getByRole('button', { name: 'Deny' })).toBe(deny)
     expect(document.activeElement).toBe(deny)
     expect(captures.isConnected).toBe(true)
     expect(composer.isConnected).toBe(true)

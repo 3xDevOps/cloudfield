@@ -203,24 +203,45 @@ describe('run frame', () => {
     expect(teammate).toEqual(['View: Terminal', 'Changes', 'Files', 'Browser'])
   })
 
-  it('folds the state to its dot when a narrow row is still full, and keeps it for a screen reader', async () => {
+  it('folds a login run\'s state to its dot with the row\'s words when a narrow row is still full, and keeps it for a screen reader', async () => {
     const measure = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
     })
-    // The label is squeezed: it needs 54px and has fewer.
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.parentElement?.title.startsWith('Working') && this.previousElementSibling ? 54 : 0
+    const header = (node: Element) => node instanceof HTMLElement && node.dataset.slot === 'pane-header'
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return header(this) ? 420 : 0 })
+    // The row is 30px too wide until its words fold, which frees 50px.
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return header(this) ? (this.className.includes('[data-fold=text]]:sr-only') ? 400 : 450) : 0
     })
     open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
     const banner = await screen.findByRole('banner')
     const label = within(banner).getByText('Working')
-    await waitFor(() => expect(label.className).toBe('sr-only'))
+    await waitFor(() => expect(banner.className).toContain('[&_[data-fold=text]]:sr-only'))
+    expect(label.dataset.fold).toBe('text')
     expect(label.getAttribute('role')).toBe('status')
-    expect(label.previousElementSibling).not.toBeNull()
-    expect(within(banner).getByText("Bob's login work")).toBeDefined()
+    expect(within(banner).getByText("Bob's login work").className).toContain('shrink-0')
     expect(viewMenu()).toBeDefined()
     expect(within(within(banner).getByRole('group', { name: 'Panels' })).getAllByRole('button')).toHaveLength(3)
+  })
+
+  it('folds the per-use badge to its coins last when a narrow row is still full, and keeps who pays for a screen reader', async () => {
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
+    })
+    const header = (node: Element) => node instanceof HTMLElement && node.dataset.slot === 'pane-header'
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return header(this) ? 420 : 0 })
+    // The row is 30px too wide until the badge drops its words.
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return header(this) ? (this.textContent!.includes("Per use · Bob's") ? 450 : 400) : 0
+    })
+    open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
+    const banner = await screen.findByRole('banner')
+    const badge = await within(banner).findByTitle("Billed per use to Bob's account, login console")
+    await waitFor(() => expect(badge.textContent).toBe("Billed per use to Bob's account, login console"))
+    expect(within(badge).getByText("Billed per use to Bob's account, login console").className).toContain('sr-only')
+    expect(within(banner).queryByRole('group', { name: 'Panels' })).toBeNull()
   })
 
   it('squeezes a run with no login and no per-use badge as before logins, in a narrow tile and with little room for the reason', async () => {
@@ -762,7 +783,7 @@ describe('the Files view', () => {
   })
 
   it('keeps the session’s presence first in the header row, which takes no room of its own', () => {
-    const view = open({ mode: 'acp' }, 'session')
+    const view = open({ mode: 'acp', member_id: bob.id }, 'session')
     const row = screen.getByRole('banner')
     const presence = within(row).getByRole('group', { name: 'Multiplayer controls' })
     expect(presence.compareDocumentPosition(viewMenu()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -790,7 +811,7 @@ describe('the Browser view', () => {
 
   it('keeps the session’s presence in the header row beside the Browser’s own toolbar', async () => {
     wide()
-    const view = open({ mode: 'acp' }, 'session')
+    const view = open({ mode: 'acp', member_id: bob.id }, 'session')
     const row = within(screen.getByRole('banner'))
     expect(await row.findByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
     view.rerender(rerouted('browser'))
@@ -1695,27 +1716,24 @@ describe('the desktop header row', () => {
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width() : 0 })
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width(), needs()) : 0 })
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      if (this.matches('[data-slot=state-reason]')) return Math.max(0, width() - needs())
-      if (this.matches('[data-fold=text]')) return 40
-      return this.matches('[role=group][aria-label=Panels]') ? 118 : 28
+      return this.matches('[data-slot=state-reason]') ? Math.max(0, width() - needs()) : 0
     })
-    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.previousElementSibling?.querySelector('[role=group][aria-label="Pull request"]') ? 164 : 0
-    })
-    const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = []
+    const observers = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
     vi.stubGlobal('ResizeObserver', class {
       readonly targets: Element[] = []
-      constructor(callback: ResizeObserverCallback) {
-        observers.push({ callback, targets: this.targets })
+      constructor(readonly callback: ResizeObserverCallback) {
+        observers.add(this)
       }
       observe(target: Element) {
         this.targets.push(target)
       }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        observers.delete(this)
+      }
     })
     // The row's observers hear its new size, as a tile resize tells them.
-    return () => act(() => observers.filter(({ targets }) => targets.some(row)).forEach(({ callback, targets }) => {
+    return () => act(() => [...observers].filter(({ targets }) => targets.some(row)).forEach(({ callback, targets }) => {
       callback(targets.map((target) => ({ target, contentRect: row(target) ? { width: width(), height: 32 } : target.getBoundingClientRect() }) as unknown as ResizeObserverEntry), {} as ResizeObserver)
     }))
   }

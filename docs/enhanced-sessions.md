@@ -445,10 +445,11 @@ timeline shows **Done** or **Failed**, and you can keep sending messages.
 default (`--run-container-ttl`)
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
 
-The multiplayer controls, first in the session's header (a strip under the
-tabs on a phone), show who controls the session and who watches, with
-**Take control** and **Release**. Control works as in a
-Standard session ([Session control](terminal.md#session-control)).
+When someone else watches or controls the session, the header row starts with
+who controls it and one button: **Take control**, **Request control**,
+**Cancel** or **Release**. The watchers follow as a pile that opens Details. A
+phone shows the same in the **Multiplayer** strip under its tabs. Control works
+as in a Standard session ([Session control](terminal.md#session-control)).
 
 ### The composer
 

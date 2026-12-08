@@ -136,7 +136,7 @@ test('new runs keep desktop viewers on the shared grid through resize and reatta
       await expect(scrollback).toBeHidden()
       await assertGrid(72, 22)
     }
-    await expect(page.getByRole('button', { name: 'Take control' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Request control', exact: true })).toBeVisible()
     await assertGrid(72, 22)
     const views = new SessionViews(page)
     await views.show('Chat')
