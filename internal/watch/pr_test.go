@@ -632,7 +632,7 @@ func TestRunPRMergedOnlyFromGitHubNotFromTheAgentsReport(t *testing.T) {
 func TestPRChangedByTitleDraftAndBranches(t *testing.T) {
 	draft := true
 	merged := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
-	recorded := &store.RunPullRequest{State: "open", Title: "Fix login", Draft: &draft, HeadBranch: "fix/login", BaseBranch: "feat-a"}
+	recorded := &store.RunPullRequest{State: "open", Title: "Fix login", Draft: &draft, HeadBranch: "fix/login", BaseBranch: "feat-a", ObservedAt: merged}
 	for _, tc := range []struct {
 		name string
 		snap github.Snapshot
@@ -644,8 +644,9 @@ func TestPRChangedByTitleDraftAndBranches(t *testing.T) {
 		{"ready for review", github.Snapshot{State: "open", Title: "Fix login", HeadRef: "fix/login", BaseRef: "feat-a"}, true},
 		{"retargeted", github.Snapshot{State: "open", Title: "Fix login", Draft: true, HeadRef: "fix/login", BaseRef: "main"}, true},
 		{"no branches read", github.Snapshot{State: "open", Title: "Fix login", Draft: true}, false},
-		{"reused older read", github.Snapshot{State: "open", Title: "Fix login", BaseRef: "main", Reused: true}, false},
-		{"reused read of a merge", github.Snapshot{State: "merged", MergedAt: &merged, Reused: true}, true},
+		{"reused older read", github.Snapshot{State: "open", Title: "Fix login", BaseRef: "main", Reused: true, ReadAt: merged.Add(-time.Second)}, false},
+		{"reused older read of a merge", github.Snapshot{State: "merged", MergedAt: &merged, Reused: true, ReadAt: merged.Add(-time.Second)}, true},
+		{"reused newer read of a close", github.Snapshot{State: "closed", Title: "Fix login", Draft: true, Reused: true, ReadAt: merged.Add(time.Second)}, true},
 	} {
 		if got := prChanged(recorded, tc.snap); got != tc.want {
 			t.Errorf("%s: prChanged = %v, want %v", tc.name, got, tc.want)

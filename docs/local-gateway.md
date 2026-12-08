@@ -3499,7 +3499,8 @@ These tell a client what to re-read; none carries the full state.
   `run.pr.create` or found as one its agent opened with `gh`, or a
   `run.pr.status`, `run.pr.feedback`, `run.pr.merge`, pull request watch or
   that search found its state, `merged_at`, title, draft state or branches
-  changed. A watch's read reused from another watch counts only for a merge.
+  changed. A watch's reused read older than the record counts only for a
+  merge.
   A read that changes nothing, and a pull
   request the session has no record of, publish nothing. `merged_at` is present
   once GitHub reports the merge. Re-read `run.pr.feedback`.

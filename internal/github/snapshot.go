@@ -52,8 +52,9 @@ type Snapshot struct {
 	Mergeable      *bool  `json:"mergeable,omitempty"`
 	MergeableState string `json:"mergeable_state,omitempty"`
 	// Reused marks a snapshot a caller returned from its own store without
-	// asking GitHub.
-	Reused bool `json:"-"`
+	// asking GitHub, read at ReadAt.
+	Reused bool      `json:"-"`
+	ReadAt time.Time `json:"-"`
 
 	CheckRuns []CheckRun     `json:"check_runs"`
 	Suites    []CheckSuite   `json:"check_suites"`
