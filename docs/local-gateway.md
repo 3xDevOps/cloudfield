@@ -2158,7 +2158,8 @@ remedy: close the session and relaunch it. A session checkout or recorded
 snapshot that is gone answers `-32004` `<method>: this session's checkout was
 removed; pull the branch to see its files`, a workspace without a repository
 `<method>: workspace has no repository yet`, and any other failure `-32004`
-with the error itself.
+with the error itself, which names a file from its checkout or the server's
+data folders, never by its full path on the server.
 
 `config.roots`, `config.tree`, `config.read`, `config.stat`, `config.write`,
 and `config.import` always address the authenticated member's own persistent

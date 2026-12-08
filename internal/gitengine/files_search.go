@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"regexp/syntax"
 	"slices"
@@ -85,6 +86,11 @@ func ValidateSearchQuery(query string) error {
 // a workspace base branch at ref or a run's checkout, and reports whether
 // there were more than one reply holds.
 func (e *Engine) FilesFind(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, ref string) ([]string, bool, error) {
+	paths, truncated, err := e.filesFind(ctx, workspace, run, ref)
+	return paths, truncated, e.withoutHostPaths(run, err)
+}
+
+func (e *Engine) filesFind(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, ref string) ([]string, bool, error) {
 	if run == "" {
 		repo, rev, err := e.baseRev(workspace, ref)
 		if err != nil {
@@ -258,8 +264,28 @@ func (e *Engine) FilesSearch(ctx context.Context, workspace domain.WorkspaceID, 
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, false, ErrSearchTimeout
 	}
-	return matches, truncated, err
+	return matches, truncated, e.withoutHostPaths(run, err)
 }
+
+// withoutHostPaths names the files in err's message from the run's checkout
+// or the engine's folders, since a member who may only view reads it.
+func (e *Engine) withoutHostPaths(run domain.RunID, err error) error {
+	if err == nil {
+		return nil
+	}
+	checkout := filepath.Join(e.cfg.CheckoutsDir, string(run))
+	msg := strings.NewReplacer(checkout+"/", "", e.cfg.ReposDir+"/", "", e.cfg.CheckoutsDir+"/", "").Replace(err.Error())
+	return relabeled{err, msg}
+}
+
+type relabeled struct {
+	error
+	msg string
+}
+
+func (r relabeled) Error() string { return r.msg }
+
+func (r relabeled) Unwrap() error { return r.error }
 
 // matcher is a compiled query and how much of a line it searches.
 type matcher struct {

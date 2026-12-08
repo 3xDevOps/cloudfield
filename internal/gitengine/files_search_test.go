@@ -291,6 +291,35 @@ func TestFindAndSearchSkipAPathTooLongToShow(t *testing.T) {
 	}
 }
 
+func TestFindAndSearchErrorsNameNoServerPath(t *testing.T) {
+	ctx := context.Background()
+	for broken, want := range map[string]string{
+		"index": "gitengine: copy a checkout's index: .git/index is not an index git writes",
+		".git":  "gitengine: open .git: ",
+	} {
+		e := newSearchCheckout(t, map[string]string{"a.txt": "x\n"}, nil)
+		checkout, err := e.existingCheckoutPath("run1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if broken == "index" {
+			err = os.WriteFile(filepath.Join(checkout, ".git", "index"), []byte("junk"), 0o644)
+		} else {
+			err = os.RemoveAll(filepath.Join(checkout, ".git"))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, findErr := e.FilesFind(ctx, "ws1", "run1", "")
+		_, _, searchErr := e.FilesSearch(ctx, "ws1", "run1", "", SearchQuery{Text: "x"})
+		for _, err := range []error{findErr, searchErr} {
+			if err == nil || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), filepath.Dir(e.cfg.CheckoutsDir)) {
+				t.Errorf("broken %s = %v, want %q without the server's folders", broken, err, want)
+			}
+		}
+	}
+}
+
 // A proc file is 0 bytes long when opened yet holds more, as a file that
 // grows while it is searched.
 func TestSearchReadsOnlyWhatAFileHeldWhenOpened(t *testing.T) {
