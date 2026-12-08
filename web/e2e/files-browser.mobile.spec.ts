@@ -30,7 +30,7 @@ test('mobile Files opens a second file from the tree swapped in for the editor',
 
   const viewer = page.getByRole('article')
   await expect(viewer.locator('header')).toContainText('README.md')
-  await expect(viewer.locator('.cm-content')).toContainText('# project')
+  await expect(viewer.getByRole('heading', { name: 'project', exact: true })).toBeVisible()
   await expect(tree).toBeHidden()
   const browse = viewer.getByRole('button', { name: 'Files', exact: true })
   expect((await browse.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40)
