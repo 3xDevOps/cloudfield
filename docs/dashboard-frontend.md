@@ -7948,7 +7948,7 @@ flight and an older answer is dropped. Matches are grouped by file, under its
 name, its folder muted and a count, one row per line with its number and the
 match marked, cut around the match when the line is long. Up and Down move
 between the field and the rows; Enter or a click opens the file as a kept tab
-and selects the match, through Source for a preview kind. `byteRange` turns
+and selects the match and marks its line, through Source for a preview kind. `byteRange` turns
 the server's UTF-8 byte offsets into string positions. The line under the
 field says **N results in M files**, **No results.** or the server's error as
 it is, such as an invalid regular expression; a cut answer adds **Showing the
