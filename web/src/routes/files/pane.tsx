@@ -1,57 +1,67 @@
 import type { ReactNode } from 'react'
-import { FolderTree } from '@/components/icons'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { ArrowLeft, FolderTree } from '@/components/icons'
+import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { type Selection, sourceKey } from '@/routes/files/sources'
+import { useIsMobile } from '@/lib/breakpoints'
+import { useElementSize } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
+import { type Selection, baseName, sourceKey } from '@/routes/files/sources'
+import { TransferStatus } from '@/routes/files/transfer-status'
 import { useStore } from '@/store'
 
-/** The tree beside the editor. A narrow pane shows one at a time: the tree
- * until a file is open, then the editor, with the tree in a side sheet. */
+/** Below this the tree and an editor do not both fit in the pane. */
+const besideWidth = 640
+
+/** The tree beside the editor. A narrow pane, a panel or a phone, shows one
+ * at a time in the same place, both kept mounted: the tree until a file is
+ * open, then the editor, whose Browse goes back to the tree. */
 export function FilesPane({
-  narrow,
   tree,
   editor,
+  open,
   browsing,
   onBrowsing,
 }: {
-  narrow: boolean
   tree: ReactNode
-  editor: ReactNode
+  /** Given Browse when the pane is narrow. */
+  editor: (browse?: () => void) => ReactNode
+  open: Selection | null
   browsing: boolean
-  onBrowsing: (open: boolean) => void
+  onBrowsing: (browsing: boolean) => void
 }) {
-  if (!narrow) {
-    return (
+  const mobile = useIsMobile()
+  const [pane, size] = useElementSize<HTMLDivElement>()
+  const narrow = mobile || (size.width > 0 && size.width < besideWidth)
+  const editing = narrow && open !== null && !browsing
+  return (
+    <div ref={pane} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 min-w-0 flex-1">
-        <aside aria-label="Files" className="w-[280px] shrink-0 overflow-y-auto border-r border-seam bg-chrome">{tree}</aside>
-        {editor ?? (
-          <div className="flex min-w-0 flex-1 items-center justify-center">
-            <EmptyState icon={<FolderTree />} title="No file open">Pick a file in the tree to read or edit it.</EmptyState>
+        <aside
+          aria-label="Files"
+          hidden={editing}
+          className={cn('flex min-h-0 flex-col overflow-y-auto bg-chrome', narrow ? 'min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam')}
+        >
+          {narrow && open && (
+            <Button variant="ghost" size="sm" className="m-1 self-start" onClick={() => onBrowsing(false)}>
+              <ArrowLeft />
+              <span className="truncate">Back to {baseName(open.path)}</span>
+            </Button>
+          )}
+          {tree}
+        </aside>
+        {open ? (
+          <div hidden={narrow && !editing} className="flex min-h-0 min-w-0 flex-1">
+            {editor(narrow ? () => onBrowsing(true) : undefined)}
           </div>
+        ) : (
+          !narrow && (
+            <div className="flex min-w-0 flex-1 items-center justify-center">
+              <EmptyState icon={<FolderTree />} title="No file open">Pick a file in the tree to read or edit it.</EmptyState>
+            </div>
+          )
         )}
       </div>
-    )
-  }
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {editor ?? <aside aria-label="Files" className="min-h-0 flex-1 overflow-y-auto">{tree}</aside>}
-      <Dialog open={browsing && Boolean(editor)} onOpenChange={onBrowsing}>
-        <DialogContent
-          variant="side"
-          side="left"
-          aria-describedby={undefined}
-          className="w-[min(320px,85vw)]"
-          // Escape in the tree's name field cancels the name, not the sheet.
-          onEscapeKeyDown={(event) => {
-            if (event.target instanceof HTMLInputElement) event.preventDefault()
-          }}
-        >
-          <div className="flex h-11 shrink-0 items-center border-b border-seam px-4">
-            <DialogTitle>Files</DialogTitle>
-          </div>
-          <aside aria-label="Files" className="min-h-0 flex-1 overflow-y-auto">{tree}</aside>
-        </DialogContent>
-      </Dialog>
+      <TransferStatus />
     </div>
   )
 }

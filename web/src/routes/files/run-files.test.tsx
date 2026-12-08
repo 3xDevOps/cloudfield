@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { Markdown } from '@/components/ui/markdown'
 import { OutputTail } from '@/components/ui/session-blocks'
 import { preloadChunks } from '@/components/lazy-chunk'
@@ -9,7 +10,7 @@ import { RunFileLinks } from '@/routes/files/path-link'
 import { RunFiles } from '@/routes/files/run-files'
 import { useStore } from '@/store'
 import { filesKey } from '@/store/files'
-import { fakeApi, run, workspace } from '@/test/fixtures'
+import { fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
 import { RouteParams } from '@/test/route-params'
 import { atViewport } from '@/test/viewport'
 
@@ -36,6 +37,7 @@ beforeEach(() => {
   useStore.getState().resetFiles()
   useStore.setState({
     capabilities: { gateway: 'server', methods: ['files.tree'], ws: [] },
+    info: null,
     workspaces: { [workspace.id]: workspace },
     runs: {},
     route: { name: 'run', params: { runId: 'run_1', view: 'files' } },
@@ -51,11 +53,10 @@ describe('a run’s Files view', () => {
   it('lists the run’s checkout under its branch and opens a file beside the tree', async () => {
     const client = checkout()
     render(<RunFiles run={run()} shown client={client} />, { wrapper: RouteParams })
-    const tree = within(screen.getByRole('complementary', { name: 'Files' }))
-    expect(tree.getByRole('button', { name: 'aether/run-1-checkout' }).getAttribute('aria-expanded')).toBe('true')
+    const tree = within(screen.getByRole('tree', { name: 'aether/run-1-checkout' }))
     expect(screen.getByText('No file open')).toBeDefined()
 
-    fireEvent.click(await tree.findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await tree.findByRole('treeitem', { name: 'README.md' }))
     expect(await screen.findByRole('textbox', { name: 'Edit README.md' })).toBeDefined()
     expect(client.filesRead).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'README.md' })
     expect(useStore.getState().route.name).toBe('run')
@@ -73,7 +74,8 @@ describe('a run’s Files view', () => {
     render(<RunFiles run={multi} shown client={client} />, { wrapper: RouteParams })
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'api' }))
     await waitFor(() => expect(client.filesTree).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', repo: 'wsp_api', path: '' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'README.md' }))
+    expect(await screen.findByRole('tree', { name: 'aether/run-1-api' })).toBeDefined()
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'README.md' }))
     await screen.findByRole('textbox', { name: 'Edit README.md' })
     expect(client.filesRead).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', repo: 'wsp_api', path: 'README.md' })
   })
@@ -88,10 +90,10 @@ describe('a run’s Files view', () => {
     })
     act(() => useStore.getState().setRuns([multi]))
     render(<RunFiles run={multi} shown client={client} />, { wrapper: RouteParams })
-    fireEvent.click(await screen.findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'README.md' }))
     await screen.findByRole('textbox', { name: 'Edit README.md' })
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'api' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'README.md' }))
     await waitFor(() => expect(client.filesRead).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', repo: 'wsp_api', path: 'README.md' }))
     expect(screen.getByRole('tab', { name: 'api' }).getAttribute('aria-selected')).toBe('true')
 
@@ -109,7 +111,7 @@ describe('a run’s Files view', () => {
     render(<RunFiles run={run()} shown client={client} />, { wrapper: RouteParams })
     await screen.findByRole('textbox', { name: 'Edit src/app.ts' })
     await waitFor(() => expect(document.querySelector('.cm-marked-line')?.textContent).toBe('three'))
-    const row = await within(screen.getByRole('complementary', { name: 'Files' })).findByRole('button', { name: 'app.ts' })
+    const row = await within(screen.getByRole('tree')).findByRole('treeitem', { name: 'app.ts' })
     expect(row.getAttribute('aria-current')).toBe('true')
 
     act(() => openInFiles('run_1', { path: 'src/app.ts', line: 99 }))
@@ -130,7 +132,7 @@ describe('a run’s Files view', () => {
     await screen.findByRole('textbox', { name: 'Edit README.md' })
     act(() => openInFiles('run_1', { path: 'src/app.ts' }))
     await screen.findByRole('textbox', { name: 'Edit src/app.ts' })
-    fireEvent.click(await within(screen.getByRole('complementary', { name: 'Files' })).findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await within(screen.getByRole('tree')).findByRole('treeitem', { name: 'README.md' }))
     await screen.findByRole('textbox', { name: 'Edit README.md' })
     unmount()
 
@@ -172,14 +174,14 @@ describe('a run’s Files view', () => {
     act(() => openInFiles('run_1', { path: 'README.md', line: 2 }))
     render(<RunFiles run={run()} shown client={client} />, { wrapper: RouteParams })
     const editor = await screen.findByRole('textbox', { name: 'Edit README.md' })
-    const tree = within(screen.getByRole('complementary', { name: 'Files' }))
-    await tree.findByRole('button', { name: 'README.md' })
+    const tree = within(screen.getByRole('tree'))
+    await tree.findByRole('treeitem', { name: 'README.md' })
 
     vi.mocked(client.filesRead).mockResolvedValue({ content: `zero\n${source}`, truncated: false, binary: false, size: 24, revision: 'r2', writable: true })
     act(() => useStore.getState().invalidateRun('run_1'))
     expect(screen.queryByText('Loading file…')).toBeNull()
     expect(screen.queryByText('Loading files…')).toBeNull()
-    expect(tree.getByRole('button', { name: 'README.md' })).toBeDefined()
+    expect(tree.getByRole('treeitem', { name: 'README.md' })).toBeDefined()
 
     const key = filesKey(workspace.id, 'run_1', 'README.md')
     await waitFor(() => expect(useStore.getState().documents[key]?.revision).toBe('r2'))
@@ -192,25 +194,80 @@ describe('a run’s Files view', () => {
     expect(useStore.getState().drafts[key]).toBeUndefined()
   })
 
-  it('uploads files dropped on a live run’s tree into its checkout, never over a file it has', async () => {
+  it('uploads files dropped on a live run’s tree into its checkout, and an older server offers only Keep both for a file it has', async () => {
     useStore.setState({ capabilities: { gateway: 'server', methods: ['files.tree', 'files.upload'], ws: [] } })
     const filesUpload = vi.fn(async ({ path }: { path: string }) => {
-      if (path === 'README.md') throw new ApiError(409, 'files.upload: file changed; reload before saving')
+      if (path === 'README.md') throw new ApiError(409, 'files.upload: README.md already exists')
       return {}
     })
     render(<RunFiles run={run()} shown client={fakeApi({ filesTree: vi.fn(filesTree), filesUpload })} />, { wrapper: RouteParams })
-    const tree = within(screen.getByRole('complementary', { name: 'Files' }))
-    expect(tree.getByRole('button', { name: 'Upload files…' })).toBeDefined()
+    const toolbar = within(screen.getByRole('toolbar', { name: 'File actions' }))
+    expect(toolbar.getByRole('button', { name: 'Upload' })).toBeDefined()
+    expect(toolbar.queryByRole('button', { name: 'Download' })).toBeNull()
 
     const files = [new File(['x'], 'notes.txt'), new File(['x'], 'README.md')]
-    fireEvent.drop(tree.getByRole('button', { name: 'aether/run-1-checkout' }), {
+    fireEvent.drop(await screen.findByRole('treeitem', { name: 'README.md' }), {
       dataTransfer: { types: ['Files'], items: files.map((file) => ({ kind: 'file', webkitGetAsEntry: () => null, getAsFile: () => file })) },
     })
-    expect(within(await tree.findByRole('alert')).getByText('README.md already exists in this session; open it to edit')).toBeDefined()
-    expect(filesUpload).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'notes.txt', content_base64: 'eA==' })
+    const dialog = within(await screen.findByRole('alertdialog', { name: '1 file already exists' }))
+    expect(dialog.queryByRole('button', { name: 'Replace' })).toBeNull()
+    expect(filesUpload).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'notes.txt', content_base64: 'eA==' }, expect.any(AbortSignal))
+    fireEvent.click(dialog.getByRole('button', { name: 'Keep both' }))
+    await waitFor(() => expect(filesUpload).toHaveBeenLastCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'README (1).md', content_base64: 'eA==' }, expect.any(AbortSignal)))
 
     act(() => useStore.setState({ info: { member: { id: 'mem_viewer', display_name: 'Viewer', role: 'viewer' } } as never }))
-    expect(tree.queryByRole('button', { name: 'Upload files…' })).toBeNull()
+    expect(toolbar.queryByRole('button', { name: 'Upload' })).toBeNull()
+  })
+
+  it('keeps a new session folder in the tree until a file written into it saves it', async () => {
+    useStore.setState({ capabilities: { gateway: 'server', methods: ['files.tree', 'files.write', 'files.upload'], ws: [] } })
+    const client = checkout()
+    render(<RunFiles run={run()} shown client={client} />, { wrapper: RouteParams })
+    const tree = within(screen.getByRole('tree'))
+    await tree.findByRole('treeitem', { name: 'README.md' })
+
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'File actions' })).getByRole('button', { name: 'New folder' }))
+    await userEvent.type(await tree.findByRole('textbox', { name: 'New folder name' }), 'docs{Enter}')
+    const docs = await tree.findByRole('treeitem', { name: 'docs' })
+    expect(docs.getAttribute('title')).toBe('Empty folder: saved when a file is added')
+    expect(client.filesWrite).not.toHaveBeenCalled()
+
+    await userEvent.click(tree.getByRole('button', { name: 'Actions for docs' }))
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['New file', 'Upload files…', 'RenameF2', 'Discard'])
+    await userEvent.click(screen.getByRole('menuitem', { name: 'New file' }))
+    await userEvent.type(await tree.findByRole('textbox', { name: 'New file name' }), 'guide.md{Enter}')
+    await waitFor(() => expect(client.filesWrite).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'docs/guide.md', content: '', revision: '' }))
+  })
+
+  it('renames and deletes in a session on a server with file operations, and the open tab follows', async () => {
+    useStore.setState({
+      info: { ...serverInfo, features: ['file-ops'] },
+      capabilities: { gateway: 'server', methods: ['*', 'files.ops'], ws: [] },
+    })
+    const client = checkout()
+    act(() => openInFiles('run_1', { path: 'README.md' }))
+    render(<RunFiles run={run()} shown client={client} />, { wrapper: RouteParams })
+    const tree = within(screen.getByRole('tree'))
+    const readme = await tree.findByRole('treeitem', { name: 'README.md' })
+    await screen.findByRole('textbox', { name: 'Edit README.md' })
+
+    readme.focus()
+    await userEvent.keyboard('{F2}')
+    listings[''] = [dir('src'), file('GUIDE.md')]
+    onTestFinished(() => {
+      listings[''] = [dir('src'), file('README.md')]
+    })
+    await userEvent.keyboard('{Control>}a{/Control}GUIDE.md{Enter}')
+    await waitFor(() => expect(client.filesRename).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', from: 'README.md', to: 'GUIDE.md' }))
+    expect(useStore.getState().fileTabs.map((tab) => tab.path)).toEqual(['GUIDE.md'])
+    expect(await screen.findByRole('textbox', { name: 'Edit GUIDE.md' })).toBeDefined()
+
+    const guide = await tree.findByRole('treeitem', { name: 'GUIDE.md' })
+    guide.focus()
+    await userEvent.keyboard('{Delete}')
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Delete GUIDE.md?' })).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(client.filesRemove).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'GUIDE.md' }))
+    expect(useStore.getState().fileTabs).toEqual([])
   })
 
   it.each([
@@ -222,14 +279,17 @@ describe('a run’s Files view', () => {
       }
       disconnect() {}
     })],
-  ])('shows the tree until a file is open %s, then the editor with Browse', async (_, narrow) => {
+  ])('swaps the tree and the editor in place %s', async (_, narrow) => {
     narrow()
     render(<RunFiles run={run()} shown client={checkout()} />, { wrapper: RouteParams })
-    fireEvent.click(await within(screen.getByRole('complementary', { name: 'Files' })).findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await within(screen.getByRole('tree')).findByRole('treeitem', { name: 'README.md' }))
     const viewer = await screen.findByRole('article')
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
     fireEvent.click(within(viewer).getByRole('button', { name: 'Browse' }))
-    expect(await screen.findByRole('dialog', { name: 'Files' })).toBeDefined()
+    const files = within(screen.getByRole('complementary', { name: 'Files' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(files.getByRole('button', { name: 'Back to README.md' }))
+    expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
   })
 })
 

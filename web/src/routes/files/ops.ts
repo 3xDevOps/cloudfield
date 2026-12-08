@@ -50,7 +50,7 @@ function homeOps(shared: Shared, client: Api, download: boolean): FileOps {
     mkdir: client.homeMkdir,
     rename: client.homeRename,
     remove: client.homeRemove,
-    refresh: () => useStore.getState().refreshHome(),
+    refresh: () => useStore.getState().refreshTrees(shared.key('')),
   }
 }
 
@@ -64,7 +64,7 @@ function baseOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel
     list: (path) => client.filesTree({ ...at, path }).then((result) => result.entries),
     write: (path, content, revision) => client.filesWrite({ ...at, path, content, revision }),
     download: (path) => client.filesDownload({ ...at, path }),
-    refresh: () => useStore.getState().invalidateRun(source.runID),
+    refresh: () => useStore.getState().refreshTrees(shared.key('')),
   }
 }
 
@@ -72,9 +72,10 @@ function runOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel:
   const at = { workspace_id: source.workspaceID, run_id: source.runID, ...(source.repo ? { repo: source.repo } : {}) }
   return {
     ...baseOps(shared, source, client, rootLabel, can),
-    upload: (path, base64, overwrite, signal) => client.filesUpload({ ...at, path, content_base64: base64, overwrite }, signal),
+    upload: (path, base64, overwrite, signal) => client.filesUpload({ ...at, path, content_base64: base64, ...(overwrite ? { overwrite } : {}) }, signal),
     rename: (from, to) => client.filesRename({ ...at, from, to }),
     remove: (path) => client.filesRemove({ ...at, path }),
+    refresh: () => useStore.getState().invalidateRun(source.runID),
   }
 }
 

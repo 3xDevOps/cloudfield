@@ -16,7 +16,7 @@ export interface HomeSource {
   label: string
 }
 
-export const homeSource: HomeSource = { kind: 'home', label: 'Home' }
+export const homeSource: HomeSource = { kind: 'home', label: 'My files' }
 
 export type FileSource = WorkspaceSource | HomeSource
 

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Input } from '@/components/ui/input'
 import { errorSentence } from '@/lib/format'
-import { indent } from '@/routes/files/tree'
+import { indent } from '@/routes/files/explorer-state'
 
 function nameProblem(name: string): string | null {
   if (name === '') return 'Enter a name.'

@@ -2,26 +2,21 @@ import { useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
-import { useIsMobile } from '@/lib/breakpoints'
+import { runLabel } from '@/lib/status'
 import type { ViewerMode } from '@/routes/files/editor'
+import { Explorer } from '@/routes/files/explorer'
+import { ExplorerProvider } from '@/routes/files/explorer-provider'
+import { type Scope, scopeID, ScopePicker } from '@/routes/files/explorer-scope'
+import { touchedPaths, TreeExpansion } from '@/routes/files/explorer-state'
 import { FileEditor } from '@/routes/files/lazy-editor'
-import { HomeFiles } from '@/routes/files/home'
-import { HomeStatus, HomeTree } from '@/routes/files/home-tree'
+import { useFileOps } from '@/routes/files/ops'
 import { closeTab, FilesPane } from '@/routes/files/pane'
-import {
-  type FileSource,
-  fileTabFromSource,
-  fileTabToSelection,
-  homeSource,
-  isLiveRun,
-  sourceKey,
-} from '@/routes/files/sources'
-import { FileTree, TreeExpansion } from '@/routes/files/tree'
+import { type FileSource, fileTabFromSource, fileTabToSelection, homeSource, isLiveRun, sourceKey } from '@/routes/files/sources'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
-const homeRoot = { ...homeSource, path: '' }
+const homeScope: Scope = { id: 'home', source: homeSource, label: 'My files', detail: 'Your home folder, shared by every session and your Environment', group: '' }
 
 export function FilesRoute({ params, client = api }: RouteProps & { client?: Api }) {
   const workspaces = useStore(useShallow((s) => Object.values(s.workspaces)))
@@ -32,14 +27,20 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
   const activeFileKey = useStore((s) => s.activeFileKey)
   const openFileTab = useStore((s) => s.openFileTab)
   const setActiveFileKey = useStore((s) => s.setActiveFileKey)
+  const filesScope = useStore((s) => s.filesScope)
+  const setFilesScope = useStore((s) => s.setFilesScope)
+  const activeWorkspace = useStore((s) => s.activeWorkspace)
   const capabilities = useCapability()
-  const mobile = useIsMobile()
   const [mode, setMode] = useState<ViewerMode>('file')
   const [browsing, setBrowsing] = useState(false)
 
   useEffect(() => {
     setBrowsing(false)
   }, [identityKey])
+
+  useEffect(() => {
+    if (params.home) setFilesScope('home')
+  }, [params, setFilesScope])
 
   const tabs = fileTabs.map(fileTabToSelection)
   const selection = tabs.find((tab) => sourceKey(tab, tab.path) === activeFileKey) ?? null
@@ -51,64 +52,86 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
     if (nextKey !== activeFileKey) setActiveFileKey(nextKey)
   }, [activeFileKey, setActiveFileKey, tabs])
 
+  const canBrowseWorkspaces = capabilities.hasMethod('files.tree')
+  const canBrowseHome = capabilities.hasMethod('home.tree')
+  const scopes: Scope[] = [
+    ...(canBrowseHome ? [homeScope] : []),
+    ...(canBrowseWorkspaces
+      ? workspaces.flatMap((workspace): Scope[] => [
+          {
+            id: `base:${workspace.id}`,
+            source: { kind: 'workspace', workspaceID: workspace.id, runID: '', label: `base: ${workspace.base_branch}`, branch: workspace.base_branch },
+            label: `${workspace.base_branch} (base branch)`,
+            detail: 'Saves commit to the branch',
+            group: workspace.name,
+          },
+          ...liveRuns
+            .filter((run) => run.workspace_id === workspace.id)
+            .map((run): Scope => ({
+              id: `run:${run.id}`,
+              source: { kind: 'workspace', workspaceID: workspace.id, runID: run.id, label: runLabel(run), branch: run.branch },
+              label: runLabel(run),
+              detail: run.branch,
+              group: workspace.name,
+            })),
+        ])
+      : []),
+  ]
+  const wanted = params.home ? 'home' : filesScope
+  const scope = scopes.find((item) => item.id === wanted) ?? scopes.find((item) => item.id === `base:${activeWorkspace}`) ?? scopes.find((item) => item.id !== 'home') ?? scopes[0]
+  const ops = useFileOps(scope?.source ?? homeSource, client)
+
   const select = (source: FileSource, path: string) => {
+    setFilesScope(scopeID(source))
     openFileTab(fileTabFromSource(source, path, sourceKey(source, path)))
     setMode('file')
     setBrowsing(false)
   }
 
-  const canBrowseWorkspaces = capabilities.hasMethod('files.tree')
-  const canBrowseHome = capabilities.hasMethod('home.tree')
-  if (!canBrowseWorkspaces && !canBrowseHome) return null
-  const shownWorkspaces = canBrowseWorkspaces ? workspaces : []
+  if (!scope) return null
 
+  const pick = (id: string) => {
+    setFilesScope(id)
+    if (params.home) useStore.getState().navigate('files')
+  }
   const tree = (
-    <div className="flex min-h-full flex-col">
-      <FileTree
-        workspaces={shownWorkspaces}
-        runs={canBrowseWorkspaces ? liveRuns : []}
-        home={canBrowseHome && <HomeTree onSelect={select} selected={selection} />}
-        client={client}
-        onSelect={select}
-        selected={selection}
+    <>
+      {scopes.length > 1 && <ScopePicker scopes={scopes} value={scope} onChange={pick} />}
+      <Explorer
+        openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
+        touched={scope.source.kind === 'workspace' && scope.source.runID ? touchedPaths(scope.source.runID) : undefined}
       />
-      {shownWorkspaces.length === 0 && !canBrowseHome && <p className="px-4 py-3 text-ui text-muted">No workspaces to browse.</p>}
-      {canBrowseHome && <HomeStatus />}
-    </div>
-  )
-
-  const editor = selection && (
-    <FileEditor
-      selection={selection}
-      tabs={tabs}
-      mode={mode}
-      onMode={setMode}
-      onSelect={select}
-      onClose={(tab) => {
-        if (closeTab(tab, tabs)) setMode('file')
-      }}
-      onBrowse={mobile ? () => setBrowsing(true) : undefined}
-      client={client}
-      epoch={filesEpoch}
-    />
-  )
-
-  const view = (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <ViewHeader title="Files" />
-      <FilesPane narrow={mobile} tree={tree} editor={editor} browsing={browsing} onBrowsing={setBrowsing} />
-    </div>
+    </>
   )
 
   return (
-    <TreeExpansion reveal={params.home ? homeRoot : null}>
-      {canBrowseHome ? (
-        <HomeFiles key={identityKey} client={client} onOpen={(path) => select(homeSource, path)}>
-          {view}
-        </HomeFiles>
-      ) : (
-        view
-      )}
+    <TreeExpansion reveal={selection}>
+      <ExplorerProvider key={identityKey} ops={ops} onOpen={(path) => select(scope.source, path)}>
+        <div className="flex h-full min-h-0 min-w-0 flex-col">
+          <ViewHeader title="Files" />
+          <FilesPane
+            tree={tree}
+            open={selection}
+            browsing={browsing}
+            onBrowsing={setBrowsing}
+            editor={(browse) => selection && (
+              <FileEditor
+                selection={selection}
+                tabs={tabs}
+                mode={mode}
+                onMode={setMode}
+                onSelect={select}
+                onClose={(tab) => {
+                  if (closeTab(tab, tabs)) setMode('file')
+                }}
+                onBrowse={browse}
+                client={client}
+                epoch={filesEpoch}
+              />
+            )}
+          />
+        </div>
+      </ExplorerProvider>
     </TreeExpansion>
   )
 }
