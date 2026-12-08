@@ -38,7 +38,7 @@ import { useStore } from '@/store'
 import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
-import { activeTab, resolveView, tileList, withoutPanel } from '@/store/tiles'
+import { activeTab, resolveView, tileList, viewContext, viewHolder, withoutPanel } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
 
 /** Inactive views stay laid out but invisible: a terminal hidden with
@@ -103,12 +103,14 @@ export interface FrameTile {
   alone: boolean
   /** This tile mounts the session's one Terminal. */
   terminalHost: boolean
-  /** Another tile on screen shows this session's Chat. */
+  /** Another tile on screen shows this session's Chat, and its panels do not cover all of it. */
   chatOnScreen: boolean
+  /** Tells the area whether this tile's panels cover all of its main view. */
+  onCovered: (covered: boolean) => void
   /** The views of this session that other tabs hold. */
   elsewhere: RunView[]
   /** Of those, the ones on screen in another tile, with that tile and the words that say where it is. */
-  arrows: Partial<Record<RunView, { tile: string; where: string }>>
+  arrows: Partial<Record<RunView, { tile: string; where: string; repo?: string }>>
   /** Marks a tile while the arrow of the view it shows is pointed at. */
   onArrow: (tileId: string | null) => void
   /** The tile area has room to split this tile to its right, where `openToSide` opens a panel's view in its own tile. */
@@ -117,7 +119,7 @@ export interface FrameTile {
   right: number
 }
 
-const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
 
 function useVisited(views: RunView[], elsewhere: RunView[]) {
   const visited = useRef(new Set<RunView>())
@@ -132,7 +134,7 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
-  const { panels, focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
+  const { panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
   const open = panelOrder.filter((item) => panels.includes(item))
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
@@ -249,6 +251,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
   const panelsFill = area < minRunPanelWidth + uncoveredWidth
   const covered = measured && panelsFill && open.length > 0
+  // At phone width the frame reports to no tile, so it reports again once it has one back.
+  useLayoutEffect(() => onCovered(covered), [covered, onCovered])
   const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()
@@ -289,7 +293,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (asked.current === next) asked.current = null
     }))
-    navigate('run', params, options)
+    // Another tab that shows the view takes the navigation; `focus` has it close the panels that cover all of the view there.
+    const s = useStore.getState()
+    navigate('run', viewHolder(s.tiles, run.id, next, viewContext(s)) ? { ...params, focus: 'view' } : params, options)
   }, [mobile, navigate, run.id])
   useEffect(() => {
     if (controls && browserRequest !== undefined && browser) go('browser')
@@ -324,13 +330,13 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }
 
   const [composeRequested, setComposeRequested] = useState(false)
-  // With panels open, waits until the measure that tells whether their column covers all of Chat is current, which it
+  // With panels open, waits until the measure that tells whether their column covers all of the view is current, which it
   // is not yet in a parked tile just maximized, and then closes them.
   useEffect(() => {
     if (!focused || !params.focus || (open.length > 0 && Math.floor(rowNode.current?.getBoundingClientRect().width ?? 0) !== row.width)) return
     if (covered) uncover()
     if (params.focus === 'composer') setComposeRequested(true)
-    else requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
+    else if (params.focus === 'request') requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
   }, [focused, row.width, open.length, params])
@@ -388,7 +394,12 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         view={view}
         views={views}
         shown={shown}
-        onPanel={(item) => (open.includes(item) ? changeTiles((layout) => withoutPanel(layout, run.id, item)) : go(item))}
+        onPanel={(item) => {
+          if (open.includes(item)) return changeTiles((layout) => withoutPanel(layout, run.id, item))
+          // An address to Changes without a repo shows the primary one, so a jump to another tab's view names the repo it shows.
+          const repo = arrows[item]?.repo
+          go(item, undefined, repo ? { repo } : undefined)
+        }}
         arrows={arrows}
         onArrow={onArrow}
         agent={agent}

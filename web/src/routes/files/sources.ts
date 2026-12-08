@@ -20,7 +20,8 @@ export const homeSource: HomeSource = { kind: 'home', label: 'My files' }
 
 export type FileSource = WorkspaceSource | HomeSource
 
-export type Selection = FileSource & { path: string }
+/** An open file; `preview` as on its tab. */
+export type Selection = FileSource & { path: string; preview?: boolean }
 
 export type SelectFile = (source: FileSource, path: string) => void
 
@@ -49,8 +50,8 @@ export function fileTabFromSource(source: FileSource, path: string, key: string)
 
 export function fileTabToSelection(tab: FileTab): Selection {
   return tab.kind === 'home'
-    ? { kind: 'home', path: tab.path, label: tab.label }
-    : { kind: 'workspace', workspaceID: tab.workspaceID, runID: tab.runID, repo: tab.repo, path: tab.path, label: tab.label, branch: tab.branch }
+    ? { kind: 'home', path: tab.path, label: tab.label, preview: tab.preview }
+    : { kind: 'workspace', workspaceID: tab.workspaceID, runID: tab.runID, repo: tab.repo, path: tab.path, label: tab.label, branch: tab.branch, preview: tab.preview }
 }
 
 export function isLiveRun(run: Run): boolean {

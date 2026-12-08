@@ -189,7 +189,7 @@ describe('Files editor', () => {
     const client = readmeApi()
     await openAndEdit(client)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Commit to main…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Commit…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Commit to main' }))
     expect(dialog.getByText(/it does not push upstream/)).toBeDefined()
     expect(client.filesWrite).not.toHaveBeenCalled()
@@ -211,7 +211,7 @@ describe('Files editor', () => {
     vi.mocked(client.filesWrite).mockRejectedValue(new Error('files.write: stale revision'))
     await openAndEdit(client)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Commit to main…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Commit…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Commit to main' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Commit' }))
     expect(await dialog.findByText('files.write: stale revision')).toBeDefined()
@@ -238,19 +238,7 @@ describe('Files editor', () => {
       expect(client.filesWrite).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'run_1', path: 'README.md' })),
     )
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Changes vs base' })).toBeDefined()
-  })
-
-  it('offers reload and discard when the server refuses a stale revision', async () => {
-    const client = readmeApi()
-    vi.mocked(client.filesWrite).mockRejectedValue(new Error('files.write: stale revision'))
-    await openAndEdit(client, 'run_1')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    const alert = within(await screen.findByRole('alert'))
-    expect(alert.getByText('files.write: stale revision')).toBeDefined()
-    expect(alert.getByRole('button', { name: 'Reload from server' })).toBeDefined()
-    expect(alert.getByRole('button', { name: 'Discard edits' })).toBeDefined()
+    expect(screen.getByRole('tab', { name: 'Changes' })).toBeDefined()
   })
 })
 
@@ -264,12 +252,12 @@ describe('Files on a phone', () => {
 
     fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
     const viewer = await screen.findByRole('article')
-    expect(within(viewer).getByText('README.md', { selector: 'p' })).toBeDefined()
+    expect(within(viewer).getByTitle('README.md').textContent).toBe('README.md')
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
 
     fireEvent.click(within(viewer).getByRole('button', { name: 'Files' }))
     fireEvent.click(within(screen.getByRole('complementary', { name: 'Files' })).getByRole('treeitem', { name: 'agent.sh' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull())
-    expect(within(screen.getByRole('article')).getByText('agent.sh', { selector: 'p' })).toBeDefined()
+    expect(within(screen.getByRole('article')).getByTitle('agent.sh').textContent).toBe('agent.sh')
   })
 })

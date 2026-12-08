@@ -228,6 +228,7 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   const [slots, setSlots] = useState<Record<string, HTMLElement | null>>({})
   const onSlot = useCallback((tileId: string, slot: HTMLElement | null) => setSlots((before) => ({ ...before, [tileId]: slot })), [])
   const [linked, link] = useState<string | null>(null)
+  const [covering, setCovering] = useState<Record<string, boolean>>({})
   const [said, say] = useState('')
   const [picking, setPicking] = useState<string | null>(null)
   const [noRoom, setNoRoom] = useState<TileSide | null>(null)
@@ -596,7 +597,8 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
                     controls: tile.id === controlsTile(on, runId)?.id,
                     alone: visible.length === 1 && visible.includes(tile),
                     terminalHost: tile.id === terminalHost,
-                    chatOnScreen: frames.some((frame) => frame.view === 'session' && frame.tile !== tile && visibleTiles(on).includes(frame.tile)),
+                    chatOnScreen: frames.some((frame) => frame.view === 'session' && frame.tile !== tile && visibleTiles(on).includes(frame.tile) && !covering[frame.tab.id]),
+                    onCovered: (covered) => setCovering((before) => (Boolean(before[tab.id]) === covered ? before : { ...before, [tab.id]: covered })),
                     elsewhere: tiles.flatMap((other) => other.tabs).filter((other) => other.runId === runId && other.id !== tab.id).flatMap((other) => [resolveView(other, run, cap, memory), ...(other.panels ?? [])]),
                     arrows: viewsElsewhere(on, tile.id, runId, ctx),
                     onArrow: link,

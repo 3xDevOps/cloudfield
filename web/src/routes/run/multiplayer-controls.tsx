@@ -6,6 +6,7 @@ import { ProtectedMark } from '@/components/protected-mark'
 import { connectionLabel } from '@/components/shell/connection'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { FadeStrip } from '@/components/ui/fade-strip'
 import { clockTime } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
@@ -168,17 +169,19 @@ export function MultiplayerControls({ run, agent, onPeople }: {
         <div className="flex min-w-24 flex-1">
           <div className="control-matrix-clear flex min-w-0 items-center gap-2 px-1 text-ui-sm">
             <span className="shrink-0 text-muted">Watching{status && staleWatchers && ' (last known)'}</span>
-            <div role="group" aria-label="Session watchers" tabIndex={status?.watchers.length ? 0 : undefined} className="flex min-w-0 flex-1 touch-pan-x items-center gap-3 overflow-x-auto whitespace-nowrap">
-              {status ? status.watchers.length > 0 ? status.watchers.map((id) => {
-                const { name, color } = person(id)
-                return (
-                  <span key={id} className="inline-flex shrink-0 items-center gap-1.5">
-                    <Avatar name={name} color={color} />
-                    <span className="@max-[34rem]/multiplayer:sr-only">{name}</span>
-                  </span>
-                )
-              }) : <span className="text-muted">Nobody</span> : <span className="text-muted">{presenceError ? 'Unavailable' : 'Checking…'}</span>}
-            </div>
+            <FadeStrip role="group" aria-label="Session watchers" tabIndex={status?.watchers.length ? 0 : undefined} className="touch-pan-x">
+              <div className="flex w-max items-center gap-3">
+                {status ? status.watchers.length > 0 ? status.watchers.map((id) => {
+                  const { name, color } = person(id)
+                  return (
+                    <span key={id} className="inline-flex shrink-0 items-center gap-1.5">
+                      <Avatar name={name} color={color} />
+                      <span className="@max-[34rem]/multiplayer:sr-only">{name}</span>
+                    </span>
+                  )
+                }) : <span className="text-muted">Nobody</span> : <span className="text-muted">{presenceError ? 'Unavailable' : 'Checking…'}</span>}
+              </div>
+            </FadeStrip>
           </div>
         </div>
         <div className="control-matrix-clear ml-auto flex min-w-0 items-center justify-end gap-2">

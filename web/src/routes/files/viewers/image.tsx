@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatBytes } from '@/lib/format'
 import { useElementSize } from '@/lib/hooks'
@@ -20,11 +20,10 @@ export function useObjectURL(blob: Blob | undefined): string | undefined {
   return made && made.blob === blob ? made.url : undefined
 }
 
-export function ImageView({ path, url, size, lead, onReload, onDownload, onError }: {
+export function ImageView({ path, url, size, onReload, onDownload, onError }: {
   path: string
   url: string
   size?: number
-  lead?: ReactNode
   onReload?: () => void
   onDownload?: () => void
   onError?: () => void
@@ -37,7 +36,6 @@ export function ImageView({ path, url, size, lead, onReload, onDownload, onError
   return (
     <>
       <ViewerBar onReload={onReload} onDownload={onDownload}>
-        {lead}
         {!fits && (
           <Tabs value={fit} onValueChange={setFit}>
             <TabsList look="segmented" aria-label="Zoom">
@@ -46,7 +44,7 @@ export function ImageView({ path, url, size, lead, onReload, onDownload, onError
             </TabsList>
           </Tabs>
         )}
-        <span className="min-w-0 truncate text-ui-xs text-muted">{facts}</span>
+        <span className="min-w-0 truncate text-ui-xs text-muted @max-[25rem]:hidden">{facts}</span>
       </ViewerBar>
       <div ref={box} className="flex min-h-0 flex-1 overflow-auto p-4">
         <img
@@ -58,6 +56,7 @@ export function ImageView({ path, url, size, lead, onReload, onDownload, onError
           onError={onError}
         />
       </div>
+      {facts && <p className="shrink-0 px-4 pb-2 text-center text-ui-xs text-muted @min-[25rem]:hidden">{facts}</p>}
     </>
   )
 }
@@ -65,6 +64,6 @@ export function ImageView({ path, url, size, lead, onReload, onDownload, onError
 /** SVG runs script in a document, so it is only ever drawn by an `img`, from
  * a data URL: opened as a page, that has no origin, where a blob URL would
  * run with the dashboard's. */
-export function SvgImage({ path, content, lead, onDownload }: { path: string; content: string; lead: ReactNode; onDownload?: () => void }) {
-  return <ImageView path={path} url={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}`} lead={lead} onDownload={onDownload} />
+export function SvgImage({ path, content, onDownload }: { path: string; content: string; onDownload?: () => void }) {
+  return <ImageView path={path} url={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}`} onDownload={onDownload} />
 }
