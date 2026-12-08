@@ -1575,6 +1575,11 @@ export interface FileRead {
   writable: boolean
 }
 
+export interface FileDownload {
+  content_base64: string
+  size: number
+}
+
 export interface FileDiff {
   patch: string
   truncated: boolean
