@@ -867,11 +867,25 @@ describe('the composer', () => {
     fireEvent.click(panelSwitch(2, 'Changes'))
     expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
 
+    const stop = bindRouteToUrl(useStore)
+    const entries = window.history.length
     await userEvent.click(tile(2).getByRole('button', { name: 'Add a tab' }))
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('option', { name: 'Chat' }))
+    stop()
+    expect(window.history.length).toBe(entries)
     expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
     expect(tileList(state().tiles.root)[0].tabs[0].panels).toBeUndefined()
     expect(mainView(1).getByRole('tab', { name: 'Chat', selected: true })).toBeDefined()
+  })
+
+  it('keeps the repo a Changes tile shows when another tile\'s picker picks Changes', async () => {
+    showOwn('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    beside('run_1', 'trace')
+    await userEvent.click(tile(2).getByRole('button', { name: 'Add a tab' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('option', { name: 'Changes' }))
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
   })
 
   it('focuses the composer for Reply when the session\'s Chat is in a parked tile', async () => {
