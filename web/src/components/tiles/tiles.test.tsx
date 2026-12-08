@@ -835,6 +835,27 @@ describe('the composer', () => {
     expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
   })
 
+  it('closes the panels covering a view in a narrow tile when another tile\'s arrow to it is pressed, but not a panel pressed there', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.closest('[data-tile]') ? 500 : 1000
+      return { width, height: 800, left: 0, top: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    show('run_3', 'changes')
+    beside('run_3', 'trace')
+    await settled()
+    fireEvent.click(panelSwitch(2, 'Changes'))
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
+
+    fireEvent.pointerDown(tiles()[1])
+    const chat = mainView(2).getByRole('tab', { name: 'Chat, On screen in the tile at left' })
+    fireEvent.mouseDown(chat)
+    fireEvent.click(chat)
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0].panels).toBeUndefined()
+    expect(mainView(1).getByRole('tab', { name: 'Chat', selected: true })).toBeDefined()
+  })
+
   it('focuses the composer for Reply when the session\'s Chat is in a parked tile', async () => {
     show('run_3', 'trace')
     beside('run_3', 'session')
