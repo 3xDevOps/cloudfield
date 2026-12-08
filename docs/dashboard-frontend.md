@@ -7643,20 +7643,25 @@ tooltip **Changes against the base branch**; then the viewer's controls, and
 shows (Compare has no **Find and replace**). Under 400px of pane width
 (a container query on the editor) the header leaves out **Download**, which
 the tree's toolbar and row menu keep, and a table's row and column count; a
-picture's size moves to a muted caption under it. Under 360px it leaves out
-**Word wrap**, which Alt+Z and the right-click menu keep, so the path keeps
-some room beside **Save** and **Preview** | **Source** | **Changes**.
+picture's size moves to a muted caption under it. Under 360px with a mouse it
+leaves out **Word wrap**, which Alt+Z and the right-click menu keep, so the
+path keeps some room beside **Save** and **Preview** | **Source** | **Changes**.
+A touch screen has neither, so there **Word wrap** stays at every width and the
+path gives way; only the save action beside a **Preview** | **Source** switch
+leaves it no room under 360px.
 
 **Word wrap** (`WrapText`, pressed while on, tooltip **Word wrap · Alt+Z**)
 wraps long lines instead of scrolling sideways, in the editor, read-only
 text and both sides of Compare. A wrapped line's later rows start under its
-text, not at its indent. It is one choice for every file,
+text, not at its indent, and never past half the row. The indent is a hanging
+`text-indent`, so a tab after the text keeps the column it has unwrapped. It
+is one choice for every file,
 `editorWrap` in the store, kept across reloads and off until turned on. The
 editors share a CodeMirror compartment (`wrapLines`) that follows the
 store, so turning it on or off keeps the caret, the scroll position and the
-undo history. Read-only text takes focus (`tabindex="0"`), so its keys work
-there too. **Find and replace** shows its key as **Find and replace ·
-Ctrl+F** (⌘F on macOS).
+undo history. Read-only text, Compare's on-disk side included, takes focus
+(`tabindex="0"`), so its keys, Alt+Z among them, work there too. **Find and
+replace** shows its key as **Find and replace · Ctrl+F** (⌘F on macOS).
 
 A right click in the editor's text, or Control and a click on macOS, opens
 `TextMenu`, the house `Menu` at the pointer: **Cut**, **Copy**, **Paste** · **Select all** · **Undo**,
@@ -7668,11 +7673,13 @@ Ctrl+Z, Ctrl+Y (⌘Shift+Z on macOS), Ctrl+F, Ctrl+P and Alt+Z. **Cut** and
 **Copy** are off without a selection, **Undo** and **Redo** with nothing to
 undo or redo, and read-only text leaves out **Cut**, **Paste**, **Undo** and
 **Redo**. A right click outside the selection first moves the caret there;
-one inside keeps it. Once an item runs, focus goes back to the editor with
-its selection, except into **Find and replace** or **Go to file**, which
-returns to the editor when it closes. **Copy** and **Cut** write with
-`navigator.clipboard.writeText`, and **Cut** deletes only once the copy
-landed. **Paste** reads with `navigator.clipboard.readText` and inserts at
+one inside keeps it. While text is selected the caret's line is not tinted,
+since the tint would paint over the selection the menu acts on. Once an item
+runs, focus goes back to the editor with its selection, except into **Find
+and replace** or **Go to file**, which returns to the editor when it closes.
+**Copy** and **Cut** write with `navigator.clipboard.writeText`, and **Cut**
+deletes only once the copy landed. **Paste** reads with
+`navigator.clipboard.readText` and inserts at
 the selection as one undo step. Where the browser refuses or has no
 clipboard API (Firefox without clipboard reading, a denied permission, a
 plain-HTTP address), a toast says **Could not copy:**, **Could not cut:** or

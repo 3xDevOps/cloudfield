@@ -181,6 +181,7 @@ export function FileEditor({
   const overRevision = theirs ? theirs.revision : settled?.error ? '' : undefined
   const error = draft?.conflict ? document?.error : draft?.error ?? document?.error
   const canSave = canEdit && unsaved && !draft?.saving && !documentLoading && !changedOnDisk
+  const showSave = canEdit && (unsaved || draft?.saving) && !changedOnDisk
   const primary = () => (base ? setCommitting(true) : void save())
   const keySave = () => {
     if (canSave) primary()
@@ -273,7 +274,7 @@ export function FileEditor({
             <span dir="ltr" className="@max-[2rem]/path:hidden">{folder}<span className="text-text">{path.slice(folder.length)}</span></span>
           </p>
           {text && !canEdit && <Badge title="You can read this file but not change it.">Read-only</Badge>}
-          {canEdit && (unsaved || draft?.saving) && !changedOnDisk && (
+          {showSave && (
             <Button size="sm" disabled={!canSave} hint={base ? `Commit to ${branch}: one commit, not pushed` : undefined} onClick={primary}>
               {draft?.saving ? (base ? 'Committing…' : 'Saving…') : base ? 'Commit…' : 'Save'}
             </Button>
@@ -301,7 +302,8 @@ export function FileEditor({
           )}
           <div ref={setSlot} className="contents" />
           {(editorView || compared) && (
-            <Button variant={wrap ? 'secondary' : 'ghost'} size="icon-sm" label="Word wrap" hint={`Word wrap · ${formatKeys(wordWrap)}`} aria-pressed={wrap} className="@max-[22.5rem]:hidden" onClick={toggleWrap}>
+            // Touch has neither Alt+Z nor the menu, so there only the save action beside Preview | Source crowds it out.
+            <Button variant={wrap ? 'secondary' : 'ghost'} size="icon-sm" label="Word wrap" hint={`Word wrap · ${formatKeys(wordWrap)}`} aria-pressed={wrap} className={showSave && previews ? '@max-[22.5rem]:hidden' : 'pointer-fine:@max-[22.5rem]:hidden'} onClick={toggleWrap}>
               <WrapText />
             </Button>
           )}

@@ -52,7 +52,7 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
       ? new EditorView({ parent: host.current, doc: latest.current.mine, extensions: [...shared, ...editable, unifiedMergeView({ original: theirs, mergeControls: false })] })
       : new MergeView({
         parent: host.current,
-        a: { doc: theirs, extensions: [...shared, EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': 'On disk' })] },
+        a: { doc: theirs, extensions: [...shared, EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': 'On disk', tabindex: '0' })] },
         b: { doc: latest.current.mine, extensions: [...shared, ...editable] },
       })
     const edited = view instanceof MergeView ? view.b : view

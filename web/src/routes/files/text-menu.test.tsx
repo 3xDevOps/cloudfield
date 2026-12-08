@@ -75,13 +75,13 @@ describe('Word wrap', () => {
     expect(button.getAttribute('aria-pressed')).toBe('true')
     expect(JSON.parse(localStorage.getItem('aether.ui')!).state.editorWrap).toBe(true)
 
-    // Later rows of the indented line start under its text.
-    expect(content().querySelectorAll<HTMLElement>('.cm-line')[3]!.style.getPropertyValue('--indent')).toBe('4ch')
+    // Later rows of the indented line start under its text, never past half the row.
+    expect(content().querySelectorAll<HTMLElement>('.cm-line')[3]!.style.textIndent).toBe('min(4ch, 50%) hanging')
 
     // The key's code, as macOS sends it: there Alt+Z types Ω.
     fireEvent.keyDown(content(), { key: 'Ω', code: 'KeyZ', altKey: true })
     expect(content().classList.contains('cm-lineWrapping')).toBe(false)
-    expect(content().querySelectorAll<HTMLElement>('.cm-line')[3]!.style.getPropertyValue('--indent')).toBe('')
+    expect(content().querySelectorAll<HTMLElement>('.cm-line')[3]!.style.textIndent).toBe('')
 
     await rightClick(3)
     expect(screen.getByRole('menuitemcheckbox', { name: /Word wrap/ }).getAttribute('aria-checked')).toBe('false')
@@ -90,6 +90,38 @@ describe('Word wrap', () => {
     expect(useStore.getState().editorWrap).toBe(true)
     expect(view()).toBe(editor)
     expect(editor.state.selection.main.head).toBe(3)
+  })
+
+  it('keeps the tab stops of a wrapped line with a tab after its text where they are unwrapped', async () => {
+    useStore.setState({ editorWrap: true })
+    await open()
+    act(() => view().dispatch({ changes: { from: 0, insert: '  int a;\t// c\n' } }))
+    const [indented, plain] = content().querySelectorAll<HTMLElement>('.cm-line')
+    expect(indented!.style.textIndent).toBe('min(2ch, 50%) hanging')
+    // Tab stops are measured from the padding edge.
+    expect(getComputedStyle(indented!).paddingLeft).toBe(getComputedStyle(plain!).paddingLeft)
+  })
+
+  const hiding = () => within(screen.getByRole('article').querySelector('header')!).getByRole('button', { name: 'Word wrap' }).className.split(' ').filter((token) => token.endsWith(':hidden'))
+
+  it('keeps the header toggle at every width on a touch screen, which has neither the key nor the menu', async () => {
+    await open()
+    act(() => view().dispatch({ changes: { from: 0, insert: 'x' } }))
+    expect(hiding()).toEqual(['pointer-fine:@max-[22.5rem]:hidden'])
+  })
+
+  it('gives the header toggle up on a narrow touch screen only to Save beside Preview | Source', async () => {
+    const client = fakeApi({
+      filesTree: vi.fn(async () => ({ entries: [{ name: 'README.md', kind: 'file' as const, size: 1 }] })),
+      filesRead: vi.fn(async () => read()),
+    })
+    render(<FilesRoute params={{}} client={client} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'README.md' }))
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Source' }))
+    await waitFor(() => expect(content()).not.toBeNull())
+    expect(hiding()).toEqual(['pointer-fine:@max-[22.5rem]:hidden'])
+    act(() => view().dispatch({ changes: { from: 0, insert: 'x' } }))
+    expect(hiding()).toEqual(['@max-[22.5rem]:hidden'])
   })
 
   it('leaves Alt+Z to every field outside the editor text, where macOS types a character with it', async () => {
@@ -116,6 +148,16 @@ describe('The right-click menu', () => {
     act(() => view().dispatch({ changes: { from: text.length, insert: '// x\n' } }))
     await rightClick(3)
     expect(items().filter((item) => item.endsWith('(off)'))).toEqual(['RedoCtrl+Y (off)'])
+  })
+
+  it('shows the selection it acts on without the caret line tint painted over it', async () => {
+    await open()
+    select(3, 3)
+    expect(content().querySelectorAll('.cm-activeLine')).toHaveLength(1)
+    select(0, 7)
+    await rightClick(3)
+    expect(screen.getByRole('menu', { name: 'Text actions' })).not.toBeNull()
+    expect(content().querySelector('.cm-activeLine')).toBeNull()
   })
 
   it('moves the caret to a right click outside the selection and keeps a selection clicked inside', async () => {
@@ -253,6 +295,14 @@ describe('Compare', () => {
     fireEvent.mouseDown(mine, { button: 2 })
     fireEvent.contextMenu(mine, { button: 2 })
     expect(items()).toEqual(['CutCtrl+X (off)', 'CopyCtrl+C (off)', 'PasteCtrl+V', 'Select allCtrl+A', 'UndoCtrl+Z (off)', 'RedoCtrl+Y (off)', 'Word wrapAlt+Z'])
+  })
+
+  it('lets the read-only on-disk side take focus, so Alt+Z wraps there too', async () => {
+    await compare(900)
+    const disk = screen.getByRole('textbox', { name: 'On disk' })
+    expect(disk.getAttribute('tabindex')).toBe('0')
+    fireEvent.keyDown(disk, { key: 'z', code: 'KeyZ', altKey: true })
+    expect(useStore.getState().editorWrap).toBe(true)
   })
 
   it('leaves a right click on the on-disk lines shown inline to the browser, whose Copy works there', async () => {

@@ -9,7 +9,6 @@ import {
   Decoration,
   drawSelection,
   EditorView,
-  highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
   keymap,
@@ -56,11 +55,10 @@ export const editorTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '12px', backgroundColor: 'var(--canvas)', color: 'var(--text)' },
   '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-code)' },
   '.cm-content': { padding: '8px 0', minHeight: '100%' },
-  '.cm-line': { padding: '0 12px 0 calc(12px + var(--indent, 0ch))', textIndent: 'calc(-1 * var(--indent, 0ch))', lineHeight: '20px' },
+  '.cm-line': { padding: '0 12px', lineHeight: '20px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-muted)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
-  // Line backgrounds paint over the selection layer, so they let it show through.
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--hover) 60%, transparent)' },
   '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
   '.cm-line.cm-marked-line': { backgroundColor: 'var(--selection)' },
@@ -92,14 +90,21 @@ const markedLine = StateField.define<number | null>({
     EditorView.decorations.from(field, (at) => (at === null ? Decoration.none : Decoration.set(lineMark.range(at)))),
 })
 
+const caretLine = Decoration.line({ class: 'cm-activeLine' })
+
+/** highlightActiveLine, but not while text is selected: a line's background paints over the selection. */
+const activeLine = EditorView.decorations.compute(['selection'], ({ doc, selection }) =>
+  selection.ranges.some((range) => !range.empty) ? Decoration.none : Decoration.set(selection.ranges.map((range) => caretLine.range(doc.lineAt(range.head).from)), true))
+
 const language = new Compartment()
 
 const indents = new MatchDecorator({
   regexp: /^[ \t]+/g,
-  decorate: (add, from, _to, match, view) => add(from, from, Decoration.line({ attributes: { style: `--indent: ${countColumn(match[0], view.state.tabSize)}ch` } })),
+  // Hanging, not padding, which would move the edge tab stops are measured from.
+  decorate: (add, from, _to, match, view) => add(from, from, Decoration.line({ attributes: { style: `text-indent: min(${countColumn(match[0], view.state.tabSize)}ch, 50%) hanging` } })),
 })
 
-/** A wrapped line's later rows start under its text, not at its indent. */
+/** A wrapped line's later rows start under its text, not at its indent, and never past half the row. */
 const indentWrapped = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet
@@ -199,7 +204,7 @@ export function EditableDocument({
           closeBrackets(),
           language.of([]),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab, { key: 'Mod-s', run: () => { saveRef.current(); return true } }]),
-          highlightActiveLine(),
+          activeLine,
           markedLine,
           wrapLines(),
           textMenu,
