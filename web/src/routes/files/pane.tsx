@@ -44,7 +44,8 @@ export function FilesPane({
           hidden={editing}
           className={cn('flex min-h-0 flex-col bg-chrome', narrow ? 'min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam')}
         >
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {/* Scroll padding as tall as the toolbar stuck at its top, so a row scrolled into view is not left under it. */}
+          <div className="flex min-h-0 flex-1 scroll-pt-8 flex-col overflow-y-auto coarse:scroll-pt-12">
             {narrow && open && (
               <Button variant="ghost" size="sm" className="m-1 max-w-[calc(100%-0.5rem)] self-end" aria-label={`Back to ${baseName(open.path)}`} onClick={() => onBrowsing(false)}>
                 <span className="truncate">{baseName(open.path)}</span>
