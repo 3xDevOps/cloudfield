@@ -3922,7 +3922,7 @@ active tab's main view or as a [panel](#panels) beside it, carries an arrow
 in the Main view tab, the panel switches and the picker, with the tooltip
 "On screen in the tile at right" (or left, above, below) or "In a parked
 tile". Hovering or focusing it draws a dashed sky outline on that tile, and
-choosing it focuses that tile. A view held by a background tab has no arrow;
+choosing it focuses that tile, which keeps the repo its Changes shows. A view held by a background tab has no arrow;
 choosing it activates that tab.
 
 **Focus.** A pointer press in a tile, or focus that follows a `Tab` key
