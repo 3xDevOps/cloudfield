@@ -348,7 +348,8 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
             } finally {
               if (same()) {
                 ops.changed(done.map(parentPath))
-                if (done.length < removing.length) setRemoving(removing.filter((path) => !done.includes(path)))
+                // Only the dialog that asked shrinks: it may be closed, or another one open, by now.
+                if (done.length < removing.length) setRemoving((open) => (open === removing ? removing.filter((path) => !done.includes(path)) : open))
               }
             }
           }}

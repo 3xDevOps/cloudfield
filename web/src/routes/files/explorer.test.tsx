@@ -9,6 +9,7 @@ import { FilesRoute } from '@/routes/files'
 import { baseName, parentPath } from '@/routes/files/sources'
 import { useStore } from '@/store'
 import { homeKey } from '@/store/files'
+import { optimisticDeadlineMs } from '@/store/optimistic'
 import { fakeApi } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
@@ -423,6 +424,32 @@ describe('Delete', () => {
     await waitFor(() => expect(document.querySelector('[data-path="shortcut"]')).toBeNull())
     fireEvent.click(left.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(homeRemove.mock.calls).toEqual([['shortcut'], ['todo.md'], ['todo.md']]))
+  })
+
+  it('does not reopen a delete dialog closed while waiting when part of it then fails', async () => {
+    const slow = Promise.withResolvers<unknown>()
+    const homeRemove = vi.fn(async (path: string) => {
+      if (path === 'notes') return slow.promise
+      throw new ApiError(403, 'home.remove: todo.md is refused')
+    })
+    render(<Toaster />)
+    await openHome(homeApi({ homeRemove }))
+    fireEvent.click(row('notes'))
+    fireEvent.click(row('todo.md'), { ctrlKey: true })
+    row('todo.md').focus()
+    await userEvent.keyboard('{Delete}')
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Delete 2 items?' })).getByRole('button', { name: 'Delete' }))
+    await act(async () => vi.advanceTimersByTime(optimisticDeadlineMs + 100))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    await act(async () => slow.resolve({}))
+    await screen.findByText(/Delete failed/)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('deletes every selected row after listing each path', async () => {
