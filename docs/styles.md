@@ -727,7 +727,8 @@ compact **Multiplayer** strip
 below the view tabs. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
 the controls fit beside a 6rem roster and otherwise wraps them to a second
-line. The roster scrolls horizontally, and below 34rem watchers show as avatars and
+line. The roster scrolls horizontally in a `FadeStrip`, which fades the edge that
+cuts a watcher, and below 34rem watchers show as avatars and
 below 30rem **Multiplayer** as its icon.
 Takeover progress uses `state-failed` with `on-failed` text in both themes.
 One session-owned holder decision dialog sits above every sheet and dialog.

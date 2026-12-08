@@ -4434,7 +4434,8 @@ The strip is one row whenever the controls fit beside a 6rem roster. Only
 when they cannot, as with
 **Protected** and a connection word, do the controls wrap to a second line
 rather than overlap the roster. The roster takes the space left between
-**Multiplayer** and the controls and scrolls horizontally rather than replacing names with a count;
+**Multiplayer** and the controls and scrolls horizontally in a `FadeStrip`
+rather than replacing names with a count, so a watcher cut at an edge fades out;
 below a 34rem strip it shows avatars with the names kept for screen readers,
 and below 30rem **Multiplayer** keeps only its icon. The controller summary
 truncates at 12rem instead of wrapping. Offline or
