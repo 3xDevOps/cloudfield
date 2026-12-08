@@ -261,7 +261,9 @@ export function openTab(layout: TileLayout, tileId: string, runId: string, ctx: 
   }
   const holder = free && viewHolder(layout, runId, free, ctx)
   if (holder) return activateTab(layout, holder.tab.id)
-  return addTab(layout, tileId, { id: randomID('tab'), runId, ...(free && { view: free }) }, false)
+  // Changes leaving a panel for a tab of its own takes the repo picked in it along.
+  const repo = free === 'changes' ? tabs.find((tab) => tab.panels?.includes('changes'))?.repo : undefined
+  return addTab(layout, tileId, { id: randomID('tab'), runId, ...(free && { view: free }), ...(repo && { repo }) }, false)
 }
 
 /** `openTab` from a picker: an empty tile the session did not land in closes. */

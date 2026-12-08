@@ -516,6 +516,16 @@ describe('a session in two tiles', () => {
     expect(state().tiles).toBe(layout)
   })
 
+  it('keeps the repo picked in a Changes panel when it opens in a tile of its own', () => {
+    sized(1600, 900)
+    show('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    fireEvent.pointerDown(tiles()[0])
+    expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
   it.each([[1000, []], [2000, ['files']]])('closes the panels a pop-out leaves covering all of Chat, in a %ipx area', (width, left) => {
     // A tile is its share of the area wide; only the sessions' own rows report a new size.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {

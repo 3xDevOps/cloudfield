@@ -4306,7 +4306,8 @@ The panels stack in one column, Changes, Files, Browser, Terminal from the
 top. Each has a header with its name, which can be dragged into a tile;
 **Open `<view>` in its own tile**, or **Open `<view>` in a new tab** where
 the tile area has no room to split the tile, which moves the keyboard to
-the heading of the tile the view lands in; and **Close `<view>`**, which
+the heading of the tile the view lands in and keeps the repo picked in
+Changes; and **Close `<view>`**, which
 moves it to the view's switch, or to **Panels** while the switches are
 folded. A splitter between two panels shares their height, at least 120px
 each; until resized, Changes starts at 1.5 times the height of Files or
