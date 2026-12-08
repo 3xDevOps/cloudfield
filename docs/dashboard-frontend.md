@@ -6321,9 +6321,10 @@ gateway lists the `run.repos` method.
 - **Changes.** The view gains a **Repos** tab strip above it: one tab per repo
   with its changed-file count, then **All repos**. The choice is the `repo`
   query parameter of `?run=<id>&view=changes`, also kept beside a panel
-  (`&main=changes`): a workspace id, or `all`. An address without it shows the
-  repo the session's tab holds, the primary when it holds none. The primary
-  tab is today's view unchanged. Another repo
+  (`&main=changes`): a workspace id, or `all`. Without it, Changes shows the
+  primary repo when it is already in front, for a file, and on Back or
+  Forward; brought forward from elsewhere, it keeps the repo its tab holds.
+  The primary tab is today's view unchanged. Another repo
   (`repo-changes.tsx`) shows that repo's files against its base, with its own
   review comments (kept under `<session id>#<workspace id>` in `review.ts`),
   **Publish**, pull request and **Merge** (squash); every call carries `repo`.

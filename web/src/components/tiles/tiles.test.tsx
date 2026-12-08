@@ -478,6 +478,39 @@ describe('a session in two tiles', () => {
     stop()
   })
 
+  it('shows the primary repo for a file a phone\'s Chat opens, whatever repo its Changes showed', () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
+    show('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Chat/ }))
+    const card = within(screen.getByRole('region', { name: 'Changes' }))
+    const list = card.getByRole('button', { name: /1 file changed/ })
+    // The list stays open from an earlier test of this session.
+    if (list.getAttribute('aria-expanded') !== 'true') fireEvent.click(list)
+    fireEvent.click(card.getByRole('button', { name: /a\.go/ }))
+    expect(state().route.params).toMatchObject({ view: 'changes', file: 'a.go' })
+    expect(state().route.params).not.toHaveProperty('repo')
+    expect(tileList(state().tiles.root).flatMap((tile) => tile.tabs).find((tab) => tab.runId === 'run_1')).not.toHaveProperty('repo')
+  })
+
+  it('leaves the repo of the tab a phone\'s Changes tab brings forward as it was', () => {
+    show()
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    beside('run_1', 'changes')
+    fireEvent.pointerDown(tiles()[0])
+    expect(tileList(state().tiles.root).map((tile) => tile.tabs[0].repo)).toEqual(['wsp_docs', undefined])
+    atViewport(390, { pointer: 'coarse' })
+    cleanup()
+    render(<Page />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Changes/ }))
+    const holder = tileList(state().tiles.root).flatMap((tile) => tile.tabs).find((tab) => tab.view === 'changes')
+    expect(holder).not.toHaveProperty('repo')
+    expect(state().route.params).not.toHaveProperty('repo')
+  })
+
   it('names a panel switch and where its view is on screen in one hint', async () => {
     chatAndChanges()
     expect(await hintOn(panelSwitch(1, 'Changes'))).toBe('Changes\nOn screen in the tile at right')
