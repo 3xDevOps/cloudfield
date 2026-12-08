@@ -117,8 +117,10 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
       ? `Not delivered after ${attempts}: ${wait.last_delivery_error}`
       : wait.delivery_attempts > 0 ? `Delivering, ${attempts} so far` : 'Waiting to be delivered')
   const folds = !pending && tone !== 'failed' && Boolean(wait.delivered_at) && !untold && failures === 0 && !wait.last_error
-  const [open, setOpen] = useState(!folds)
-  const summaryRepeats = wait.kind !== 'run_finished' && tone === 'done'
+  const [toggled, setToggled] = useState<boolean>()
+  const open = toggled ?? !folds
+  // A session wait's summary adds who closed it as merged; otherwise it repeats the badge.
+  const summaryRepeats = wait.state === 'resolved' && (wait.kind === 'run_finished' ? !wait.summary.includes(' by ') : tone === 'done')
   const cancel = () => {
     const identity = useStore.getState().identityKey
     setCancelling(true)
@@ -144,7 +146,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
           </p>
           <Badge tone={tone} className="shrink-0">{badge}</Badge>
           {!pending && (
-            <Button variant="ghost" size="icon-sm" label={`Details for ${name}`} aria-expanded={open} className="-my-0.5" onClick={() => setOpen(!open)}>
+            <Button variant="ghost" size="icon-sm" label={`Details for ${name}`} aria-expanded={open} className="-my-0.5 coarse:-my-3" onClick={() => setToggled(!open)}>
               <ChevronDown className={cn(chevronTurn, open && 'rotate-180')} />
             </Button>
           )}
@@ -154,7 +156,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
           {wait.detail && wait.detail !== wait.last_error && <p className="text-ui-sm text-muted break-words">{wait.detail}</p>}
           <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-ui-sm">
             {wait.observed.pr_state && wait.observed.pr_state !== 'open' && wait.observed.pr_state !== wait.outcome && <Fact term="Pull request">{wait.observed.pr_state}</Fact>}
-            {wait.observed.run_status && <Fact term="Session status">{wait.observed.run_status}</Fact>}
+            {wait.observed.run_status && wait.observed.run_status !== wait.outcome && <Fact term="Session status">{wait.observed.run_status}</Fact>}
             {wait.observed.head_sha && <Fact term="Head commit"><Code title={wait.observed.head_sha}>{wait.observed.head_sha.slice(0, 8)}</Code></Fact>}
             {checks && (
               <Fact term={checks.required_only ? 'Required checks' : 'Checks'}>

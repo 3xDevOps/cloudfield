@@ -6768,12 +6768,14 @@ and applies again once there is room. Sections (`details.tsx`):
   "Merged", "Abandoned", "Reported success"), or the state (Pending,
   Cancelled, Replaced, Expired, Unreadable). Under it: the condition's
   summary and detail unless they repeat the error, and no summary for a
-  pull request merged or checks passed, which the badge already says; the
+  pull request merged or checks passed, or for a session that ended, which
+  the badge already says (a session closed as merged keeps its "by <name>"); the
   pull request state when it is neither open nor the outcome (a checks wait
-  whose pull request has since merged), head commit, session status and
+  whose pull request has since merged), head commit, the session status
+  when it differs from the outcome, and
   checks the server last read, as **Required checks** when the base branch
-  requires them, else **Checks** ("4 passed, 1 running", leaving out the
-  zero counts, or "None reported yet"); **Last verified** while pending;
+  requires them, else **Checks** ("4 passed, 1 running", leaving out
+  zero failed, running and cancelled counts, or "None reported yet"); **Last verified** while pending;
   **Next check** while it is still ahead; **Failures** ("3 in a row:
   <error>") with the source's own error; **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
   delivered", or "Not delivered after N attempts: <error>"; while the
@@ -6785,7 +6787,8 @@ and applies again once there is room. Sections (`details.tsx`):
   starts folded when it neither failed nor went unreadable (no red badge),
   it reached the agent (not only the inbox of a session that has not
   started yet), and it carries no failed read or error; any other row
-  starts open. Only the session's owner and
+  starts open. A row that finishes while on screen folds then too, unless
+  the person opened or closed it. Only the session's owner and
   admins get what the server read and the errors. The server publishes
   `run.wait.changed` only when a result changes, not on every read, so a
   next check already past is left out rather than called overdue; the

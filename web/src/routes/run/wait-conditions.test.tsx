@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Api } from '@/lib/api'
 import type { Run, WaitCondition } from '@/lib/types'
@@ -164,6 +164,7 @@ describe('waiting until', () => {
     const told = run({ wait_conditions: [delivered], asleep_since: ago(5 * minute) })
     act(() => useStore.getState().upsertRun(told))
     rerender(<WaitConditions run={toRecord(told)} inset={false} client={fakeApi()} />)
+    fireEvent.click(within(row).getByRole('button', { name: 'Details for api#582' }))
     expect(row.textContent).toContain('Delivered to the agent')
     const returned = { ...delivered, delivery_attempts: 0 }
     const inReport = run({ wait_conditions: [returned], asleep_since: ago(60 * minute) })
@@ -174,6 +175,32 @@ describe('waiting until', () => {
     act(() => useStore.getState().upsertRun(awake))
     rerender(<WaitConditions run={toRecord(awake)} inset={false} client={fakeApi()} />)
     expect(row.textContent).toContain('Delivered to the agent')
+  })
+
+  it('folds a wait that resolves on screen unless the person toggled it, and names a session result once', async () => {
+    const user = userEvent.setup()
+    const merged = { spec: 'pr:acme/api#582:merged', kind: 'pr_merged' as const }
+    const pending = run({ wait_conditions: [wait({ ...merged })] })
+    setUp(pending)
+    const { rerender } = render(<WaitConditions run={toRecord(pending)} inset={false} client={fakeApi()} />)
+    const row = screen.getByRole('listitem')
+    expect(row.textContent).toContain('Gives up')
+    const done = run({ wait_conditions: [wait({ ...merged, state: 'resolved', outcome: 'merged', observed: { pr_state: 'merged' }, resolved_at: ago(minute), delivered_at: ago(minute), next_check_at: undefined })] })
+    rerender(<WaitConditions run={toRecord(done)} inset={false} client={fakeApi()} />)
+    expect(within(row).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('false')
+    await user.click(within(row).getByRole('button', { name: 'Details for api#582' }))
+    rerender(<WaitConditions run={toRecord(run({ wait_conditions: [{ ...done.wait_conditions![0]!, revision: 3 }] }))} inset={false} client={fakeApi()} />)
+    expect(within(row).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('true')
+
+    const session = { spec: 'run:run_2:finished', kind: 'run_finished' as const, repo: undefined, number: undefined, run_id: 'run_2', state: 'resolved' as const, resolved_at: ago(minute), next_check_at: undefined }
+    rerender(<WaitConditions run={toRecord(run({ wait_conditions: [
+      wait({ ...session, id: 'wait_ended', outcome: 'abandoned', observed: { run_status: 'abandoned' }, summary: 'run run_2 ended abandoned' }),
+      wait({ ...session, id: 'wait_closed', outcome: 'merged', observed: { run_status: 'merged' }, summary: 'run run_2 was closed as merged by "Bob"' }),
+    ] }))} inset={false} client={fakeApi()} />)
+    const [ended, closed] = screen.getAllByRole('listitem')
+    expect(ended!.textContent).not.toContain('ended abandoned')
+    expect(ended!.textContent).not.toContain('Session status')
+    expect(closed!.textContent).toContain('closed as merged by "Bob"')
   })
 
   it('shows a target only ever read with failures as not yet verified', () => {
