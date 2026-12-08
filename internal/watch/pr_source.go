@@ -522,8 +522,14 @@ func (p *PRs) refreshRun(ctx context.Context, t prTarget, snap github.Snapshot) 
 }
 
 // prChanged is sshd's rule for recording a run's pull request: a merge is
-// final, and anything else that differs is news.
+// final, and anything else that differs is news. A reused read can be older
+// than the record, which sshd may have just written, so only a merge counts
+// from one.
 func prChanged(recorded *store.RunPullRequest, snap github.Snapshot) bool {
+	if snap.Reused {
+		return recorded.MergedAt == nil && snap.MergedAt != nil
+	}
 	return recorded.State != "merged" && recorded.State != snap.State || recorded.MergedAt == nil && snap.MergedAt != nil ||
-		snap.Title != "" && snap.Title != recorded.Title || snap.Draft != (recorded.Draft != nil && *recorded.Draft)
+		snap.Title != "" && snap.Title != recorded.Title || snap.Draft != (recorded.Draft != nil && *recorded.Draft) ||
+		snap.HeadRef != "" && snap.HeadRef != recorded.HeadBranch || snap.BaseRef != "" && snap.BaseRef != recorded.BaseBranch
 }

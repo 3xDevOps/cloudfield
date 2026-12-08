@@ -387,7 +387,8 @@ func (s *Server) recordRunPR(ctx context.Context, run domain.Run, pr *store.RunP
 // whose merged state is final.
 func prChanged(recorded, observed *store.RunPullRequest) bool {
 	return recorded.State != "merged" && recorded.State != observed.State || recorded.MergedAt == nil && observed.MergedAt != nil ||
-		observed.Title != "" && observed.Title != recorded.Title || observed.Draft != nil && *observed.Draft != (recorded.Draft != nil && *recorded.Draft)
+		observed.Title != "" && observed.Title != recorded.Title || observed.Draft != nil && *observed.Draft != (recorded.Draft != nil && *recorded.Draft) ||
+		observed.HeadBranch != "" && observed.HeadBranch != recorded.HeadBranch || observed.BaseBranch != "" && observed.BaseBranch != recorded.BaseBranch
 }
 
 // publishRunPR tells clients to re-read a run's pull request. A failure is
@@ -428,7 +429,10 @@ func (s *Server) recordedPRStatus(ctx context.Context, call runRepoCall, p proto
 		}
 		identity, observed, lookupErr := s.cfg.Services.GitHub.PullRequest(ctx, call.home, pr.Repository, pr.Number)
 		if lookupErr != nil {
-			result.Error = repoError(lookupErr)
+			// A merged pull request is only read for the title it was recorded without.
+			if pr.State != "merged" {
+				result.Error = repoError(lookupErr)
+			}
 			continue
 		}
 		result.Identity = identity.Login

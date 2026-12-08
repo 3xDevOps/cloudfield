@@ -183,6 +183,37 @@ func TestRunPRStatusReadsAMergedPullRequestWithoutATitleOnce(t *testing.T) {
 	}
 }
 
+// A failed read for a merged pull request's missing title is not the
+// session's error: the merge itself is already recorded.
+func TestRunPRStatusKeepsQuietWhenAMergedTitleReadFails(t *testing.T) {
+	fixture, _ := newNativeRepoFixture(t)
+	merged := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	gh := newGitHubRepositoryFixture()
+	gh.err = errors.New("gh: no login")
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Services.RunRepo = goneRepoFixture{fixture}
+		cfg.Services.GitHub = gh
+	})
+	if _, err := e.store.UpdateRunStatus(t.Context(), e.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: e.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
+		State: "merged", MergedAt: &merged, ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	value, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodRunPRStatus, repoParams(t, map[string]string{"run_id": string(e.run.ID)}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var result protocol.RunPRStatusResult
+	if err := json.Unmarshal(value, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Error != "" || result.PullRequest == nil || result.PullRequest.State != "merged" {
+		t.Fatalf("run.pr.status = %+v; want the recorded merge and no error", result)
+	}
+}
+
 type mirrorReadFails struct{ store.Store }
 
 func (mirrorReadFails) GetWorkspaceMirror(context.Context, domain.WorkspaceID) (*domain.WorkspaceMirror, error) {

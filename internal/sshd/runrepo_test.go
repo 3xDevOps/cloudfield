@@ -258,7 +258,7 @@ func TestRunGitLogUsesTheRunsRecordedBase(t *testing.T) {
 func TestRunPRMergePassesGHStderrAndPublishesState(t *testing.T) {
 	fixture, _ := newNativeRepoFixture(t)
 	e := newTestEnv(t, func(cfg *Config) { cfg.Services.RunRepo = fixture })
-	if err := e.store.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: e.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", ObservedAt: time.Now()}); err != nil {
+	if err := e.store.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: e.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", HeadBranch: "aether/run", BaseBranch: "main", ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunPR}}})
