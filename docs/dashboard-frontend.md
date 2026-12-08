@@ -4305,9 +4305,10 @@ covers the whole main view, however narrow, and has no "Resize panels",
 rather than leave a strip of it. That column starts under the Main view
 tab's row, its top edge on the tab's lower line; the covered view is inert,
 the tab marks no part and its tooltips add "Closes Changes to show it"
-(naming the one panel, or "the panels"), and **Reply**, **Answer**, `c` and
-a part of that tab picked to show its view in this tile close the column's
-panels to reach it. Details, the Session tree and a subagent's inspector
+(naming the one panel, or "the panels"), and **Reply**, **Answer**, `c`,
+a part of that tab picked to show its view in this tile, and the view's
+part or switch pressed, or the view picked, in another tile close the
+column's panels to reach it. Details, the Session tree and a subagent's inspector
 dock only where room for 560px of main view beside a 320px column
 is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at

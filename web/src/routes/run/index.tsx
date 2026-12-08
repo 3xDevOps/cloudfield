@@ -38,7 +38,7 @@ import { useStore } from '@/store'
 import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
-import { activeTab, resolveView, tileList, withoutPanel } from '@/store/tiles'
+import { activeTab, resolveView, tileList, viewContext, viewHolder, withoutPanel } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
 
 /** Inactive views stay laid out but invisible: a terminal hidden with
@@ -289,7 +289,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (asked.current === next) asked.current = null
     }))
-    navigate('run', params, options)
+    // Another tab that shows the view takes the navigation; `focus` has it close the panels that cover all of the view there.
+    const s = useStore.getState()
+    navigate('run', viewHolder(s.tiles, run.id, next, viewContext(s)) ? { ...params, focus: 'view' } : params, options)
   }, [mobile, navigate, run.id])
   useEffect(() => {
     if (controls && browserRequest !== undefined && browser) go('browser')
@@ -324,13 +326,13 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }
 
   const [composeRequested, setComposeRequested] = useState(false)
-  // With panels open, waits until the measure that tells whether their column covers all of Chat is current, which it
+  // With panels open, waits until the measure that tells whether their column covers all of the view is current, which it
   // is not yet in a parked tile just maximized, and then closes them.
   useEffect(() => {
     if (!focused || !params.focus || (open.length > 0 && Math.floor(rowNode.current?.getBoundingClientRect().width ?? 0) !== row.width)) return
     if (covered) uncover()
     if (params.focus === 'composer') setComposeRequested(true)
-    else requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
+    else if (params.focus === 'request') requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
   }, [focused, row.width, open.length, params])
