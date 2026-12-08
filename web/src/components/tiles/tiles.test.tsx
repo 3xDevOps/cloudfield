@@ -356,6 +356,18 @@ describe('a session in two tiles', () => {
     expect(tabs()).toEqual([['run_1'], ['run_1']])
   })
 
+  it('keeps the repo a Changes tile shows when another tile\'s arrow jumps to it', () => {
+    show()
+    beside('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
+    expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
   it('names a panel switch and where its view is on screen in one hint', async () => {
     chatAndChanges()
     expect(await hintOn(panelSwitch(1, 'Changes'))).toBe('Changes\nOn screen in the tile at right')

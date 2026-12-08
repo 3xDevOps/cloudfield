@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ChevronsDownUp, Download, FilePlus, FolderPlus, RefreshCw, Upload } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
@@ -43,7 +44,7 @@ export function UploadButton({ dir, blocked, className }: { dir: string; blocked
 /** The actions on the selection, or on the root when nothing is selected;
  * with several rows selected, their count takes the place of New file and New
  * folder. A base branch shows the ones that add files disabled, saying where they work. */
-export function ExplorerToolbar() {
+export function ExplorerToolbar({ actions }: { actions?: ReactNode }) {
   const explorer = useExplorer()
   const { ops, target, selected, transfers } = explorer
   const expansion = useExpansion()
@@ -109,6 +110,7 @@ export function ExplorerToolbar() {
           <ChevronsDownUp />
         </Button>
       )}
+      {actions}
     </div>
   )
 }

@@ -82,7 +82,7 @@ test('a path in the terminal opens that file in the run at its line, and an edit
   await back()
   await expect(editor).toHaveAttribute('data-kept', 'yes')
   await expect(editor).toContainText('edited in the session')
-  await expect(viewer.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(viewer.getByRole('button', { name: 'Save', exact: true })).toBeHidden()
 
   await views.show('Changes')
   await views.panel('Changes').getByRole('region', { name: 'README.md' }).getByRole('button', { name: 'README.md', exact: true }).click()

@@ -1,8 +1,7 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
 import { errorSentence } from '@/lib/format'
@@ -16,17 +15,19 @@ import { SvgImage } from '@/routes/files/viewers/image'
 import { MarkdownPreview } from '@/routes/files/viewers/markdown'
 import { NotebookView } from '@/routes/files/viewers/notebook'
 import { FileCard, ViewerBar } from '@/routes/files/viewers/parts'
-import { type Hold, previewAbove, viewerFor } from '@/routes/files/viewers/registry'
+import { type Hold, viewerFor } from '@/routes/files/viewers/registry'
 import { TableView } from '@/routes/files/viewers/table'
 import type { FileDocumentState, FileDraftState } from '@/store/files'
 
-/** The open file, shown the way its kind reads best. */
-export function FileView({ selection, ops, document, draft, canEdit, reveal, hold, onChange, onSave, onOpen, onEditor }: {
+/** The open file, shown the way its kind reads best; a kind with a rendered
+ * view shows `view`, its preview or its source. */
+export function FileView({ selection, ops, document, draft, canEdit, view, reveal, hold, onChange, onSave, onOpen, onEditor }: {
   selection: Selection
   ops: FileOps
   document?: FileDocumentState
   draft?: FileDraftState
   canEdit: boolean
+  view: string
   reveal?: FileTarget | null
   hold: Hold
   onChange: (content: string) => void
@@ -64,14 +65,12 @@ export function FileView({ selection, ops, document, draft, canEdit, reveal, hol
     )
   }
   if (!viewer.preview || document.truncated) return editor()
-  const unsaved = Boolean(draft && draft.content !== draft.baseContent)
   return (
     <Previewed
       path={path}
       kind={viewer.kind}
       content={draft?.content ?? document.content}
-      initial={reveal?.line || !document.content || unsaved || (viewer.kind === 'markdown' && document.size > previewAbove) ? 'source' : 'preview'}
-      reveal={reveal}
+      view={view}
       editor={editor()}
       ops={ops}
       onOpen={onOpen}
@@ -80,34 +79,21 @@ export function FileView({ selection, ops, document, draft, canEdit, reveal, hol
   )
 }
 
-function Previewed({ path, kind, content, initial, reveal, editor, ops, onOpen, onDownload }: {
+function Previewed({ path, kind, content, view, editor, ops, onOpen, onDownload }: {
   path: string
   kind: FileKind
   content: string
-  initial: string
-  reveal?: FileTarget | null
+  view: string
   editor: ReactNode
   ops: FileOps
   onOpen: (path: string) => void
   onDownload?: () => void
 }) {
-  const [view, setView] = useState(initial)
-  useEffect(() => {
-    if (reveal?.line) setView('source')
-  }, [reveal])
-  const tabs = (
-    <Tabs value={view} onValueChange={setView}>
-      <TabsList look="segmented" aria-label="Show">
-        <TabsTrigger value="preview">Preview</TabsTrigger>
-        <TabsTrigger value="source">Source</TabsTrigger>
-      </TabsList>
-    </Tabs>
-  )
-  if (view === 'preview' && kind === 'svg') return <SvgImage path={path} content={content} lead={tabs} onDownload={onDownload} />
-  if (view === 'preview' && (kind === 'csv' || kind === 'tsv')) return <TableView text={content} delimiter={kind === 'tsv' ? '\t' : ','} lead={tabs} onDownload={onDownload} />
+  if (view === 'preview' && kind === 'svg') return <SvgImage path={path} content={content} onDownload={onDownload} />
+  if (view === 'preview' && (kind === 'csv' || kind === 'tsv')) return <TableView text={content} delimiter={kind === 'tsv' ? '\t' : ','} onDownload={onDownload} />
   return (
     <>
-      <ViewerBar onDownload={onDownload}>{tabs}</ViewerBar>
+      <ViewerBar onDownload={onDownload} />
       {view === 'source' ? editor
         : kind === 'notebook' ? <NotebookView text={content} />
           : <MarkdownPreview path={path} text={content} ops={ops} onOpen={onOpen} />}

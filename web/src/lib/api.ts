@@ -131,6 +131,8 @@ import type {
   FileDiff,
   FileDownload,
   FileRead,
+  FilesFindResult,
+  FilesSearchResult,
   FilesTreeResult,
   Permission,
   CloseOutcome,
@@ -1219,6 +1221,10 @@ export const api = {
     ),
   filesTree: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
     call<FilesTreeResult>('files.tree', params),
+  filesFind: (params: { workspace_id: string; run_id?: string; repo?: string }) =>
+    call<FilesFindResult>('files.find', params),
+  filesSearch: (params: { workspace_id: string; run_id?: string; repo?: string; query: string; regex?: boolean; case_sensitive?: boolean }, signal?: AbortSignal) =>
+    call<FilesSearchResult>('files.search', params, signal),
   filesRead: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
     call<FileRead>('files.read', params),
   filesWrite: (params: { workspace_id: string; run_id?: string; repo?: string; path: string; content: string; revision: string }) =>

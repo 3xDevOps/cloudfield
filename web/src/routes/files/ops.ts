@@ -1,7 +1,7 @@
 import { androidShell } from '@/lib/android-push'
 import { type Api, ApiError } from '@/lib/api'
 import { allowed } from '@/lib/permissions'
-import type { FileDownload, FileRead, FileTreeEntry } from '@/lib/types'
+import type { FileDownload, FileRead, FilesFindResult, FilesSearchResult, FileTreeEntry } from '@/lib/types'
 import { type FileSource, isLiveRun, sourceKey, tildePath, type WorkspaceSource } from '@/routes/files/sources'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
@@ -30,8 +30,16 @@ export interface FileOps {
   /** Also moves: missing parents of `to` are made, and an existing `to` is refused. */
   rename?(from: string, to: string): Promise<unknown>
   remove?(path: string): Promise<unknown>
+  /** Every file path of the location, for a quick open; with search, on a server that serves both. */
+  find?(): Promise<FilesFindResult>
+  search?(query: string, options: SearchOptions, signal?: AbortSignal): Promise<FilesSearchResult>
   refresh(): void
   changed(dirs: string[]): void
+}
+
+export interface SearchOptions {
+  regex: boolean
+  caseSensitive: boolean
 }
 
 type Shared = Pick<FileOps, 'source' | 'key' | 'changed'>
@@ -64,10 +72,14 @@ function homeOps(shared: Shared, client: Api, download: boolean): FileOps {
   }
 }
 
-function baseOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel: string, can: Pick<FileOps['can'], 'download'>): FileOps {
+function baseOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel: string, can: Pick<FileOps['can'], 'download'>, searches: boolean): FileOps {
   const at = { workspace_id: source.workspaceID, ...(source.runID ? { run_id: source.runID } : {}), ...(source.repo ? { repo: source.repo } : {}) }
   return {
     ...shared,
+    ...(searches && {
+      find: () => client.filesFind(at),
+      search: (query, { regex, caseSensitive }, signal) => client.filesSearch({ ...at, query, ...(regex && { regex }), ...(caseSensitive && { case_sensitive: caseSensitive }) }, signal),
+    }),
     rootLabel,
     shown: (path) => path,
     can: { create: false, mkdir: false, upload: false, overwrite: false, rename: false, remove: false, ...can },
@@ -78,10 +90,10 @@ function baseOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel
   }
 }
 
-function runOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel: string, can: FileOps['can']): FileOps {
+function runOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel: string, can: FileOps['can'], searches: boolean): FileOps {
   const at = { workspace_id: source.workspaceID, run_id: source.runID, ...(source.repo ? { repo: source.repo } : {}) }
   return {
-    ...baseOps(shared, source, client, rootLabel, can),
+    ...baseOps(shared, source, client, rootLabel, can, searches),
     upload: (path, base64, overwrite, signal) => client.filesUpload({ ...at, path, content_base64: base64, ...(overwrite ? { overwrite } : {}) }, signal),
     rename: (from, to) => client.filesRename({ ...at, from, to }),
     remove: (path) => client.filesRemove({ ...at, path }),
@@ -98,6 +110,7 @@ export function useFileOps(source: FileSource, client: Api): FileOps {
   const workspace = useStore((s) => (workspaceID ? s.workspaces[workspaceID] : undefined))
   // Every gateway lists "*", which hasMethod matches; only the server feature tells an older server apart.
   const fileOps = useStore((s) => s.info?.features?.includes('file-ops') ?? false) && cap.hasMethod('files.ops')
+  const searches = useStore((s) => s.info?.features?.includes('file-search') ?? false) && cap.hasMethod('files.search')
   // The Android app saves no blob downloads.
   const saves = !androidShell()
   const download = fileOps && saves
@@ -106,7 +119,7 @@ export function useFileOps(source: FileSource, client: Api): FileOps {
   if (source.kind === 'home') return homeOps(shared, client, saves)
   if (!runID) {
     const branch = source.branch ?? workspace?.base_branch ?? source.label
-    return baseOps(shared, source, client, `${branch} (base branch)`, { download })
+    return baseOps(shared, source, client, `${branch} (base branch)`, { download }, searches)
   }
   const steer = run !== undefined && isLiveRun(run) &&
     allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers: workspace?.steer_others })
@@ -119,5 +132,5 @@ export function useFileOps(source: FileSource, client: Api): FileOps {
     rename: steer && fileOps,
     remove: steer && fileOps,
     download,
-  })
+  }, searches)
 }
