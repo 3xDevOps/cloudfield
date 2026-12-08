@@ -6375,7 +6375,7 @@ gateway lists the `run.repos` method.
   repo's patch.
 - **Pull requests.** A pull request is tracked per session and repo in
   `publish-pr.ts`. The [header](#header) leads with one of them, as
-  `api#412`, and counts the rest as **+N**; [Details](#details) groups
+  `api#412`, and counts the rest as **+N PRs**; [Details](#details) groups
   every repo's branch and pull requests under the repo's name, each
   tracked one with a button that opens that repo's checks and review
   comments.
@@ -6830,8 +6830,10 @@ and applies again once there is room. Sections (`details.tsx`):
   a link to GitHub (`#n` alone from a server that records no title) and
   `#n`; then its head branch, " into `<base>`" when that is not the repo's
   base branch, and for the tracked one its checks ("1 failing", "Checks
-  running") as a button that opens its checks and review comments, or for
-  another "Open · checked 3 hours ago" or "Draft · …", from when the
+  running") as a button that opens its checks and review comments (text
+  on a touch screen, where the title's tap area covers that line; the
+  header and Changes open them there), or for another "Open · checked 3
+  hours ago" or "Draft · …", from when the
   server last read it. A merged or closed one is one muted line behind a
   done or closed dot, with "Merged 3 hours ago · fix/x into main" or
   "Closed without merging · …" as its tooltip. Every open one shows;

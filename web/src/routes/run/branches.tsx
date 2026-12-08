@@ -7,6 +7,7 @@ import { StatusDot } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { copyText } from '@/lib/clipboard'
 import { timeAgo } from '@/lib/format'
+import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { Row, Section } from '@/routes/run/details'
 import type { RunNavigation } from '@/routes/run/header'
@@ -62,7 +63,7 @@ function RepoBranch({ run, group, openChecks }: { run: RunRecord; group: RepoPul
         </ul>
       )}
       {shown.length < finished.length && (
-        <Button variant="quiet" size="sm" className="ml-4 self-start" onClick={() => setAll(true)}>Show {finished.length - shown.length} earlier</Button>
+        <Button variant="quiet" size="sm" className="ml-4 self-start coarse:mt-3" onClick={() => setAll(true)}>Show {finished.length - shown.length} earlier</Button>
       )}
     </>
   )
@@ -89,6 +90,8 @@ function Title({ pr, tip, className }: { pr: SessionPullRequest; tip?: string; c
 
 function OpenRow({ pr, base, openChecks }: { pr: SessionPullRequest; base: string; openChecks: () => void }) {
   const into = pr.base_branch && pr.base_branch !== base ? pr.base_branch : undefined
+  // On touch the title's tap area covers this line, so the checks are text there; the header and Changes open them.
+  const coarse = useMediaQuery(coarsePointer)
   return (
     <li className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-center gap-1.5">
@@ -101,9 +104,9 @@ function OpenRow({ pr, base, openChecks }: { pr: SessionPullRequest; base: strin
           {into && <> into <span className="font-code">{into}</span></>}
           {(pr.head_branch || into) && ' · '}
         </span>
-        {pr.checks
-          ? <Button variant="quiet" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={openChecks}>{pr.checks.text}</Button>
-          : <span className="shrink-0 whitespace-nowrap">{pr.draft ? 'Draft' : 'Open'}{pr.checked_at && <> · checked <RelativeTime at={pr.checked_at} /></>}</span>}
+        {pr.checks && !coarse && <Button variant="quiet" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={openChecks}>{pr.checks.text}</Button>}
+        {pr.checks && coarse && <span className="shrink-0 whitespace-nowrap">{pr.checks.text}</span>}
+        {!pr.checks && <span className="shrink-0 whitespace-nowrap">{pr.draft ? 'Draft' : 'Open'}{pr.checked_at && <> · checked <RelativeTime at={pr.checked_at} /></>}</span>}
       </span>
     </li>
   )

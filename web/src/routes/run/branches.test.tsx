@@ -111,6 +111,20 @@ it('lists the tracked pull request with its checks, then the other open ones, th
   expect(await screen.findByRole('dialog', { name: 'Pull request #7' })).toBeTruthy()
 })
 
+it('shows the checks as text on a touch screen, where the title takes the tap', async () => {
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({ ...original(query), matches: query === '(pointer: coarse)' })) as typeof window.matchMedia
+  try {
+    vi.mocked(api.runPRFeedback).mockResolvedValue(tracked(7))
+    renderFor([recorded(7, { state: 'open' })])
+    const list = await screen.findByRole('list', { name: 'Pull requests' })
+    await waitFor(() => expect(within(list).getByText('1 failing')).toBeTruthy())
+    expect(within(list).queryByRole('button')).toBeNull()
+  } finally {
+    window.matchMedia = original
+  }
+})
+
 it.each([[2, 2, null], [4, 4, null], [10, 3, 'Show 7 earlier']])('shows %i finished pull requests as %i rows', async (count, rows, more) => {
   renderFor(Array.from({ length: count }, (_, i) => recorded(100 - i)))
   const list = await screen.findByRole('list', { name: 'Pull requests' })
