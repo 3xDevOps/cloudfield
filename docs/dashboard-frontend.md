@@ -6829,9 +6829,10 @@ and applies again once there is room. Sections (`details.tsx`):
   commit is the primary repo's only. The list is read with `run.get` when
   the session's page opens and again on each `run.pr` event for it, and a
   failed read shows its error in a toast. Only the tracked pull request's
-  checks are live. On an ended session, a visit asks `run.pr.status` once
-  per repo that has an open pull request last checked over 10 minutes ago;
-  the server reads GitHub again and records what it finds.
+  checks are live. On an ended session on your own account, a visit asks
+  `run.pr.status` once per repo that has an open pull request last checked
+  over 10 minutes ago; the server reads GitHub again with that account and
+  records what it finds. A teammate's session keeps its "checked ... ago".
 - **Subsessions**, where the server offers `run.children` and the session has
   any: every descendant, nearest first and indented by depth, with its
   purpose, state, agent and model, "On `<name>`'s account" plus ", login

@@ -7,7 +7,7 @@ import { useRunPullRequest } from '@/routes/run/pull-request'
 import { byRank, joinPullRequests, useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run, serverInfo, workspace } from '@/test/fixtures'
+import { bob, run, serverInfo, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async () => {
   const { fakeApi } = await import('@/test/fixtures')
@@ -175,4 +175,11 @@ it('asks GitHub again, once per repo and visit, about an ended session\'s open p
   })
   await waitFor(() => expect(api.runWithPullRequests).toHaveBeenCalledTimes(3))
   expect(vi.mocked(api.runPRStatus).mock.calls).toEqual([[{ run_id: record.id }], [{ run_id: record.id, repo: docs.id }]])
+})
+
+it('leaves a teammate\'s ended session to its own account', async () => {
+  renderFor([recorded(5, { state: 'open' })], { status: 'completed', member_id: bob.id, account_member_id: bob.id })
+  await waitFor(() => expect(api.runWithPullRequests).toHaveBeenCalled())
+  await screen.findByRole('list', { name: 'Pull requests' })
+  expect(api.runPRStatus).not.toHaveBeenCalled()
 })
