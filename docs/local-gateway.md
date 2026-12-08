@@ -1282,7 +1282,7 @@ retention, so a closed interactive session is unavailable to `run.relaunch` imme
 ### `GET /api/v1/capabilities`
 
 ```json
-{"gateway":"local","methods":["*","run.repos","files.ops"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"local","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
  "local":["daemon.install","daemon.status","edge.claim","edge.hostkey","edge.join","edge.link",
           "edge.login","edge.logout","edge.servers","edge.status","forward.start",
           "forward.status","forward.stop","git.identity","link.apply","link.repo",
@@ -1296,7 +1296,7 @@ The server gateway answers the same shape with no `local` field because it
 cannot run verbs on the browser's machine:
 
 ```json
-{"gateway":"server","methods":["*","run.repos","files.ops"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"server","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
  "version":"v1.2.3","commit":"abc1234"}
 ```
 
@@ -1305,8 +1305,9 @@ control-channel method. `run.repos` and `files.ops` are not methods. `run.repos`
 marks a gateway whose sessions carry `repos` (`cfd session --repo`), which the
 SPA checks before showing a repo picker. `files.ops` marks a server that serves
 `files.download`, `files.rename` and `files.remove` and takes `overwrite` on
-`files.upload` (the `file-ops` feature in `server.info`). Each is listed only
-when `server.info` lists its feature. `ws` lists the WebSocket surfaces served; `local` is the sorted
+`files.upload` (the `file-ops` feature in `server.info`). `files.search` marks
+a server that serves `files.find` and `files.search` (the `file-search`
+feature). Each is listed only when `server.info` lists its feature. `ws` lists the WebSocket surfaces served; `local` is the sorted
 `/local/v1` verb list, absent where there are none. A client probes this
 descriptor rather than hard-coding its transport. The SPA gates local linking,
 folder picking, Git operations and updates independently of shared server
@@ -1694,6 +1695,8 @@ The dashboard also calls these methods through the same route:
 | `files.download` | `{"workspace_id":"...","run_id":"...","path":"assets/logo.png"}` (`run_id` optional) | `{"content_base64":"...","size":1234}` |
 | `files.rename` | `{"workspace_id":"...","run_id":"...","from":"assets","to":"img/assets"}` | empty result |
 | `files.remove` | `{"workspace_id":"...","run_id":"...","path":"img/assets"}` | empty result |
+| `files.find` | `{"workspace_id":"...","run_id":"..."}` (`run_id` optional) | `{"paths":["README.md","src/main.go",...],"truncated":false}` |
+| `files.search` | `{"workspace_id":"...","run_id":"...","query":"TODO","regex":false,"case_sensitive":false}` (`run_id`, `regex` and `case_sensitive` optional) | `{"matches":[{"path":"src/main.go","line":12,"text":"// TODO: retry"},...],"truncated":false}` |
 | `files.diff` | `{"run_id":"...","path":"README.md"}` | `{"patch":"...","truncated":false}` |
 | `config.roots` | `{}` | `{"roots":[{"harness":"claude","display_name":"Claude Code","path":"~/.claude","runtime_ignores":["projects/","shell-snapshots/","statsig/","todos/","file-history/","history.jsonl","daemon/","transcripts/",...],"credential_names":[".credentials.json",...]}]}` |
 | `config.tree` | `{"harness":"claude","path":"."}` (`path` may be omitted, empty, or `"."` for the root) | `{"entries":[{"name":"settings.json","kind":"file","size":1234},...]}` |
@@ -2114,6 +2117,28 @@ itself. Neither follows a symlink in a path, and no path may name `.git`. A
 session whose VM runs a guest older than the server answers `-32004` with the
 reason and the remedy: close the session and relaunch it.
 
+`files.find` and `files.search` take the same **View** access and addressing
+as `files.tree`, for a quick open and a find in files. `files.find` returns
+the slash-separated path of every file the tree shows, sorted: for a session
+checkout its tracked, untracked and ignored files, without a folder ignored as
+a whole, a symlink or a deleted file; for the base branch every file of the
+branch. Past 50,000 paths or 8 MiB of them it returns the first that fit and
+`truncated:true`.
+
+`files.search` runs `git grep` over the same files and returns each matching
+line with its path and 1-based line number. `query` is a fixed string, or an
+extended regular expression with `regex:true`; it matches regardless of case
+unless `case_sensitive:true`. Binary files are skipped. At most 1,000 lines
+come back, each cut to 400 bytes; more sets `truncated:true`. A query that is
+empty, over 1,000 bytes, or holds a newline or NUL byte answers `-32602`
+`invalid search query: ...`, as does a regular expression git refuses, with
+git's own message. A search that runs past 10 seconds answers `-32004`
+`files.search: the search took longer than 10 s; narrow the query`. For a VM
+session whose VM is not running, both answer from the last snapshot the server
+recorded, as `files.read` does, and wake nothing. A session whose VM runs a
+guest older than the server answers `-32004` with the reason and the remedy:
+close the session and relaunch it.
+
 `config.roots`, `config.tree`, `config.read`, `config.stat`, `config.write`,
 and `config.import` always address the authenticated member's own persistent
 home.
@@ -2362,7 +2387,8 @@ the worktree. A file the fork point declares `eol=crlf` is therefore compared
 after the same line-ending conversion that checked it out. A linked worktree
 (`git worktree add`) inside the checkout is another checkout of the
 repository, not a change: its directory is left out of all of them and of
-`files.tree`, whatever the checkout's ignore rules say.
+`files.tree`, `files.find` and `files.search`, whatever the checkout's ignore
+rules say.
 
 No git process the server runs on a checkout runs a program that the
 checkout or a repository inside it configures. The stats compare a tracked

@@ -7637,8 +7637,8 @@ that is not a file is never styled and does nothing when clicked. Until a
 path's directory has been listed it has no link style and cannot be reached
 with Tab; the tree is the keyboard's way to any file.
 
-There is no file finder: `files.tree` lists one directory, and nothing lists
-a whole checkout.
+There is no file finder: `files.tree` lists one directory. The dashboard does
+not yet use `files.find`, which lists a whole checkout, or `files.search`.
 
 ### Home
 

@@ -117,10 +117,8 @@ func (e *Engine) vmFilesSearch(ctx context.Context, run domain.RunID, q SearchQu
 		return nil, false, fmt.Errorf("gitengine: session %s sent %d matches, over %d", run, len(found), maxSearchMatches)
 	}
 	matches := make([]SearchMatch, len(found))
-	size := 0
 	for i, m := range found {
-		size += len(m.Path) + len(m.Text)
-		if !listablePath(m.Path) || m.Line < 1 || len(m.Text) > maxMatchTextBytes || strings.ContainsRune(m.Text, '\n') || size > maxListingBytes {
+		if !listablePath(m.Path) || len(m.Path) > maxGrepPathBytes || m.Line < 1 || len(m.Text) > maxMatchTextBytes || strings.ContainsRune(m.Text, '\n') {
 			return nil, false, fmt.Errorf("gitengine: session %s sent an invalid match in %q", run, m.Path)
 		}
 		matches[i] = SearchMatch{Path: m.Path, Line: int(m.Line), Text: m.Text}

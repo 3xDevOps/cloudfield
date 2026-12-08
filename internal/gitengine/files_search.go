@@ -22,8 +22,7 @@ const (
 	maxSearchMatches    = 1_000
 	maxSearchQueryBytes = 1_000
 	maxMatchTextBytes   = 400
-	// maxListingBytes bounds the paths and text of one files.find or
-	// files.search reply.
+	// maxListingBytes bounds the paths of one files.find reply.
 	maxListingBytes = 8 << 20
 	// maxGrepPathBytes is PATH_MAX: a longer path cannot be opened.
 	maxGrepPathBytes = 4096
@@ -238,10 +237,10 @@ func (e *Engine) filesSearch(ctx context.Context, workspace domain.WorkspaceID, 
 			skip = append(skip, record)
 		}
 	}
-	// git grep walks the current folder for untracked files, not the work
-	// tree. Excluding ignored files would leave out tracked and single
-	// ignored files, which the Files view shows; a folder ignored as a whole
-	// is never walked.
+	// git grep looks for untracked files from the current folder, not the
+	// work tree's top. Its ignore rules would also leave out tracked files
+	// they match, so it searches every file the Files view shows and is kept
+	// out of each folder ignored as a whole.
 	args := slices.Concat([]string{"-C", checkout}, call.argv, grepArgs(q, "--untracked", "--no-exclude-standard"), excludePathspecs([]string{"--"}, skip))
 	cmd := e.gitCommand(ctx, call.view, args...)
 	cmd.Env = call.env
@@ -310,7 +309,6 @@ func grep(cmd *exec.Cmd, prefix, query string) ([]SearchMatch, bool, error) {
 // no more, and reports whether output was left.
 func readMatches(r *bufio.Reader, prefix string) ([]SearchMatch, bool, error) {
 	var matches []SearchMatch
-	size := 0
 	for len(matches) < maxSearchMatches {
 		name, long, err := readField(r, 0, maxGrepPathBytes)
 		var number, line []byte
@@ -334,11 +332,7 @@ func readMatches(r *bufio.Reader, prefix string) ([]SearchMatch, bool, error) {
 		if long || !listablePath(path) {
 			continue
 		}
-		text := matchText(line)
-		if size += len(path) + len(text); size > maxListingBytes {
-			return matches, true, nil
-		}
-		matches = append(matches, SearchMatch{Path: path, Line: n, Text: text})
+		matches = append(matches, SearchMatch{Path: path, Line: n, Text: matchText(line)})
 	}
 	_, err := r.Peek(1)
 	return matches, err == nil, nil
