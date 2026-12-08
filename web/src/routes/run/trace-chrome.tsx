@@ -83,13 +83,14 @@ export function TraceStatsStrip({
   // Stacked, the last cell fills its row so no seam-coloured hole is left.
   const rest = 3 - ((cells.length - 1) % 3)
   return (
-    <dl className={cn('grid shrink-0 gap-px border-b border-seam bg-seam', wide ? 'h-16.5 auto-cols-fr grid-flow-col' : 'grid-cols-3')}>
+    <dl className={cn('shrink-0 gap-px border-b border-seam bg-seam', wide ? 'flex h-16.5' : 'grid grid-cols-3')}>
       {cells.map(([label, value], i) => (
         <Stat
           key={label}
           label={label}
-          // One row starts right of the main view tab; stacked, the first row starts under it, keeping a narrow column whole.
-          className={wide ? cn('pt-2.5', i === 0 ? 'pl-tab-4' : 'pl-4') : cn('pl-4', i < 3 ? 'pt-tab-2.5' : 'pt-2.5')}
+          // In one row the first cell starts right of the main view tab, and as flex items with a zero basis every cell still
+          // gets the same room for its text; stacked, the first row starts under the tab, keeping a narrow column whole.
+          className={wide ? cn('flex-1 pt-2.5', i === 0 ? 'pl-tab-4' : 'pl-4') : cn('pl-4', i < 3 ? 'pt-tab-2.5' : 'pt-2.5')}
           style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}
         >
           {value}

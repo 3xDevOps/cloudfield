@@ -71,7 +71,7 @@ export function useElementSize<T extends HTMLElement>(beforePaint = false): [(no
 
 /**
  * A ref that gives a bar room for the main view tab only while it sits beside it, as a bar stuck to the top of a scroller
- * under other rows does once they scroll away. It sets the style itself, so a scroll re-renders nothing.
+ * under other rows does once they scroll away or go. It sets the style itself, so a scroll re-renders nothing.
  */
 export function tabRoomWhileUp(bar: HTMLElement | null) {
   const pane = bar?.closest<HTMLElement>('[data-main-pane]')
@@ -86,11 +86,17 @@ export function tabRoomWhileUp(bar: HTMLElement | null) {
   }
   place()
   pane.addEventListener('scroll', place, { capture: true, passive: true })
-  const observer = new ResizeObserver(place)
-  for (let node: HTMLElement | null = bar; node && node !== pane.parentElement; node = node.parentElement) observer.observe(node)
+  // A row coming or going above the bar moves it without resizing anything it sits in.
+  const resized = new ResizeObserver(place)
+  const changed = new MutationObserver(place)
+  for (let node: HTMLElement | null = bar; node && node !== pane.parentElement; node = node.parentElement) {
+    resized.observe(node)
+    changed.observe(node, { childList: true })
+  }
   return () => {
     pane.removeEventListener('scroll', place, { capture: true })
-    observer.disconnect()
+    resized.disconnect()
+    changed.disconnect()
   }
 }
 

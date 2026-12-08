@@ -439,7 +439,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           ref={paneRef}
           data-main-pane=""
           className="relative isolate min-h-0 min-w-0 flex-1"
-          style={mobile ? undefined : { '--main-tab-w': `${tab.width}px`, '--main-tab-h': `${tab.height}px` } as CSSProperties}
+          // The tab rises 1px over the header's line, so 1px less of it lies over the view.
+          style={mobile ? undefined : { '--main-tab-w': `${tab.width}px`, '--main-tab-h': `${tab.height - 1}px` } as CSSProperties}
         >
           {visited.has('session') && (
             <TabsContent value="session" aria-label={runViewLabel.session}

@@ -4215,7 +4215,8 @@ main views on a desktop tile. The view's pane carries the tab's size as
 utilities in `index.css` add to a padding, so the row in the view's
 top-left corner keeps it clear: Chat's first row, the Changes branch card
 and the Terminal's sleep notice start under the tab, and the top bars of
-Trace, Terminal, Changes, Files and Browser start right of it. Only that row
+Trace, Terminal, Changes, Files and Browser start right of it. Trace's
+stats start right of the tab in one row and under it when they stack. Only that row
 makes room. `tab-room-first` takes the room from every row under the first
 one shown in a column, `clear-of-tab` from a column beside another (the
 Files editor beside its tree, the diff beside its file list), and
