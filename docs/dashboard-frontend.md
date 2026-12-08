@@ -6777,24 +6777,37 @@ and applies again once there is room. Sections (`details.tsx`):
   secondary button, or "Nothing is waiting on you."
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](watches.md#session-waits)),
-  pending first, then the last resolved list. Each row has the pull request
-  link (`<owner>/<repo>#<n>`, to GitHub) or the session link, cut to two
-  lines, then "merged", "checks final" or "finished", and a badge: how a
-  resolved condition resolved ("Passed", "Merged", "Abandoned", "Reported
-  success"), or the state (Pending, Cancelled, Replaced, Expired,
-  Unreadable). Under it: the condition's summary and detail unless they
-  repeat the error; the pull request state, head commit, session status and
+  pending first, then the last resolved list under "Nothing is pending. The
+  agent last waited on:". Each row has the pull request link (`<repo>#<n>`
+  to GitHub, the repository name cut short before the number ever wraps,
+  `<owner>/<repo>#<n>` in its tooltip and accessible name) or the session
+  link, cut to two lines; while pending, "merges", "checks finish" or
+  "finishes"; and a badge: how a resolved condition resolved ("Passed",
+  "Merged", "Abandoned", "Reported success"), or the state (Pending,
+  Cancelled, Replaced, Expired, Unreadable). Under it: the condition's
+  summary and detail unless they repeat the error, and no summary for a
+  pull request merged or checks passed, or for a session that ended, which
+  the badge already says (a session closed as merged keeps its "by <name>"); the
+  pull request state when it is neither open nor the outcome (a checks wait
+  whose pull request has since merged), head commit, the session status
+  when it differs from the outcome, and
   checks the server last read, as **Required checks** when the base branch
-  requires them, else **Checks** ("4 passed, 0 failed, 1 running", or "None
-  reported yet"); **Last verified**; **Next check** while it is still
-  ahead; **Failures** ("3 in a row: <error>") with the source's own error;
-  **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
+  requires them, else **Checks** ("4 passed, 1 running", leaving out
+  zero failed, running and cancelled counts, or "None reported yet"); **Last verified** while pending;
+  **Next check** while it is still ahead; **Failures** ("3 in a row:
+  <error>") with the source's own error; **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
   delivered", or "Not delivered after N attempts: <error>"; while the
   session is still asleep, "Written to the inbox; the session has not
   started yet" with the wake's own error and since when wakes fail); why it ended,
   "Cancelled by <name>" or "Cancelled by you" when a person cancelled it;
-  and when a pending one gives up. Only the session's owner and admins get
-  what the server read and the errors. The server publishes
+  and when a pending one gives up. A finished row has a chevron button at
+  its end ("Details for <repo>#<n>") that folds it to its first line. It
+  starts folded when it neither failed nor went unreadable (no red badge),
+  it reached the agent (not only the inbox of a session that has not
+  started yet), and it carries no failed read or error; any other row
+  starts open. A row that finishes while on screen folds then too, unless
+  the person opened or closed it. Only the session's owner and
+  admins get what the server read and the errors. The server publishes
   `run.wait.changed` only when a result changes, not on every read, so a
   next check already past is left out rather than called overdue; the
   state line's `wait` is the server's own judgment of a stale read

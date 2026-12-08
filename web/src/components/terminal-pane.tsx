@@ -393,7 +393,8 @@ export function TerminalPane({
         )}
       </div>
       {notice}
-      <div className="relative z-0 flex min-h-0 min-w-0 flex-1">
+      {/* Dark in either theme: programs in the terminal are told its background is black (internal/ptyhost). */}
+      <div className="dark relative z-0 flex min-h-0 min-w-0 flex-1">
       <div
         ref={controller.hostRef}
         inert={replaying || !!readingSurface}
