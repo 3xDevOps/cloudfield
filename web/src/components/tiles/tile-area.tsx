@@ -278,14 +278,13 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
     const grew: HTMLElement[] = []
     const detached = takeDetachedFrom()
     const box = detached && document.querySelector('[data-tile]')?.parentElement?.getBoundingClientRect()
-    // A detached panel's tile grows from where the panel sat, raised by its strip and its header, two rows of the strip's
-    // height: its main view tab's row lands on the panel's title row, so its view never leaves the screen and never moves
-    // the wrong way.
-    const panel = (rise: number): Rect | undefined => detached && box ? {
+    // A detached panel's tile grows from where the panel sat, one strip row higher: its header lands on the panel's
+    // title row, so its view never leaves the screen and never moves the wrong way.
+    const panel = (strip: number): Rect | undefined => detached && box ? {
       left: ((detached.left - box.left) / box.width) * 100,
-      top: ((detached.top - rise - box.top) / box.height) * 100,
+      top: ((detached.top - strip - box.top) / box.height) * 100,
       width: (detached.width / box.width) * 100,
-      height: ((detached.height + rise) / box.height) * 100,
+      height: ((detached.height + strip) / box.height) * 100,
     } : undefined
     if (before.shape !== shape && before.cramped === cramped && !prefersReducedMotion()) {
       // Keyed by the tile whose right edge they grow from.
@@ -295,7 +294,7 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
         const from = before.drawn[id]
         const to = drawn[id]
         const host = from ? undefined : hostOf(before.drawn, to)
-        const grown = from ?? panel(2 * tile.firstElementChild!.getBoundingClientRect().height) ?? (host ? grownFrom(before.drawn[host], to) : undefined)
+        const grown = from ?? panel(tile.firstElementChild!.getBoundingClientRect().height) ?? (host ? grownFrom(before.drawn[host], to) : undefined)
         if (!grown) playEntrance(tile.lastElementChild!, landingFade)
         else if (sides.some((side) => grown[side] !== to[side])) {
           const glide = glideTile(tile, grown, to, !from)

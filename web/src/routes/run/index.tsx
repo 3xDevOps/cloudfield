@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAssistantDocked, useAssistantFloating } from '@/components/assistant/panel'
 import type { MenuPoint } from '@/components/run-actions'
 import { changeTiles, focusHeading, openToSide } from '@/components/tiles/area'
@@ -178,6 +178,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const browserRequest = useStore((s) => s.browserRequests[run.id])
   const requestBrowser = useStore((s) => s.requestBrowser)
   const [paneRef, pane] = useElementSize<HTMLDivElement>()
+  const [tabRef, tab] = useElementSize<HTMLDivElement>(true)
   const notesWide = pane.width >= notesRailMinWidth
 
   const views = offeredViews(run, cap)
@@ -430,10 +431,15 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip">
         <div className="flex min-w-0 flex-1 flex-col">
-        {!mobile && <MainViewTab views={main} covering={covered ? open : []} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
+        {!mobile && <MainViewTab ref={tabRef} views={main} covering={covered ? open : []} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
         {/* A column that covers all of the main view leaves none of it to reach. */}
         <div className="flex min-h-0 flex-1 flex-col" inert={covered}>
-        <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
+        {/* Isolated, so no layer of a view rises over the tab or the panel column. */}
+        <div
+          ref={paneRef}
+          className="relative isolate min-h-0 min-w-0 flex-1"
+          style={mobile ? undefined : { '--main-tab-w': `${tab.width}px`, '--main-tab-h': `${tab.height}px` } as CSSProperties}
+        >
           {visited.has('session') && (
             <TabsContent value="session" aria-label={runViewLabel.session}
               forceMount
@@ -532,6 +538,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             maxWidth={panelsFill ? area : area - (panelsOver ? uncoveredWidth : minReadableWidth)}
             overlay={panelsOver}
             covers={panelsFill}
+            tabWidth={tab.width}
             inset={aside}
             beside={roomBeside}
             asked={asked}

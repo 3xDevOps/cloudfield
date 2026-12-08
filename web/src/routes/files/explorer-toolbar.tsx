@@ -53,7 +53,7 @@ export function ExplorerToolbar() {
   const download = paths.length === 0 ? 'Select a file or folder' : `Download ${paths.length === 1 ? baseName(paths[0]!) : `${paths.length} items`}`
   const blocked = isBaseBranch(ops.source) ? baseHint : undefined
   return (
-    <div role="toolbar" aria-label="File actions" className="sticky top-0 z-10 flex h-8 shrink-0 items-center gap-0.5 bg-chrome px-1.5 coarse:h-12">
+    <div role="toolbar" aria-label="File actions" className="sticky top-0 z-10 flex h-8 shrink-0 items-center gap-0.5 bg-chrome pr-1.5 pl-tab-1.5 coarse:h-12">
       {(ops.can.upload || blocked) && <UploadButton dir={target} blocked={blocked} className="mr-1" />}
       {paths.length > 1 ? (
         <span className="flex min-w-0 items-center gap-1.5 pl-1">

@@ -155,12 +155,12 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       {shells.error && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-seam px-3 py-1">
+        <div className="flex shrink-0 items-center gap-2 border-b border-seam py-1 pr-3 pl-tab-3">
           <p role="alert" className="min-w-0 flex-1 text-ui-sm text-state-failed">{shells.error}</p>
           {retryShellList && <Button size="sm" variant="ghost" onClick={retryShellList}>Retry</Button>}
         </div>
       )}
-      <div className="shrink-0 px-3 pt-2 empty:hidden">
+      <div className="shrink-0 pt-2 pr-3 pl-tab-3 empty:hidden">
         <SleepCallout run={run} />
       </div>
       <div className="relative min-h-0 flex-1">

@@ -707,7 +707,8 @@ describe('run frame', () => {
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true }, 'changes')
     expect(mainView().getAllByRole('tab').map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false'])
-    expect(document.querySelector('[data-slot=panel-column]')!.className).toContain('top-[31px]')
+    // The column runs up to the header's line under the tab, every box 640px wide here, and its title row starts right of it.
+    expect((screen.getByRole('region', { name: 'Changes' }).firstElementChild as HTMLElement).style.paddingLeft).toBe('648px')
     // Radix ignores a press on the tab its value names, Chat here, so the click alone uncovers.
     fireEvent.click(mainView().getByRole('tab', { name: 'Chat' }))
     expect(current()).toBe('Chat')

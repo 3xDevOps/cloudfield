@@ -359,7 +359,7 @@ export function TerminalPane({
       <div
         role="toolbar"
         aria-label="Terminal toolbar"
-        className={cn('relative z-10 flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome px-1 coarse:h-11', controlAppearance && 'overflow-clip')}
+        className={cn('relative z-10 flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome pr-1 pl-tab-1 coarse:h-11', controlAppearance && 'overflow-clip')}
       >
         {controlAppearance && (
           <ControlMatrix

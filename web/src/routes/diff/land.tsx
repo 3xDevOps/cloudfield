@@ -23,7 +23,7 @@ export function Land({ run }: { run: RunRecord }) {
   return (
     <section
       aria-label="Pulled branch"
-      className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-seam px-3 py-1 text-ui-sm text-text"
+      className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-seam py-1 pr-3 pl-tab-3 text-ui-sm text-text"
     >
       <GitBranch className="size-3.5 shrink-0 text-muted" aria-hidden />
       <span className="min-w-0 flex-1">

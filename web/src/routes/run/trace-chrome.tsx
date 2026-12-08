@@ -17,9 +17,9 @@ export const narrowGap = 10
 
 const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-function Stat({ label, children, style }: { label: string; children: React.ReactNode; style?: React.CSSProperties }) {
+function Stat({ label, first, children, style }: { label: string; first: boolean; children: React.ReactNode; style?: React.CSSProperties }) {
   return (
-    <div className="flex min-w-0 flex-col justify-center gap-1 bg-canvas px-4 py-2.5" style={style}>
+    <div className={cn('flex min-w-0 flex-col justify-center gap-1 bg-canvas py-2.5 pr-4', first ? 'pl-tab-4' : 'pl-4')} style={style}>
       <dt className="truncate text-ui-xs text-muted">{label}</dt>
       <dd className="truncate text-ui text-text tabular-nums">{children}</dd>
     </div>
@@ -85,7 +85,7 @@ export function TraceStatsStrip({
   return (
     <dl className={cn('grid shrink-0 gap-px border-b border-seam bg-seam', wide ? 'h-16.5 auto-cols-fr grid-flow-col' : 'grid-cols-3')}>
       {cells.map(([label, value], i) => (
-        <Stat key={label} label={label} style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}>
+        <Stat key={label} label={label} first={i === 0} style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}>
           {value}
         </Stat>
       ))}

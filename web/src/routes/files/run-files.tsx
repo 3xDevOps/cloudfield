@@ -72,7 +72,7 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   const tree = (
     <>
       {repos.length > 0 && (
-        <Tabs value={chosen?.workspace_id ?? ''} onValueChange={setRepoID} className="shrink-0 px-2 pt-2">
+        <Tabs value={chosen?.workspace_id ?? ''} onValueChange={setRepoID} className="shrink-0 pt-2 pr-2 pl-tab-2">
           <TabsList look="segmented" aria-label="Repos" className="overflow-x-auto [scrollbar-width:none]">
             {repos.map(({ repo }) => (
               <TabsTrigger key={repo.workspace_id} value={repo.primary ? '' : repo.workspace_id}>{repo.name}</TabsTrigger>

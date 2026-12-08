@@ -161,7 +161,7 @@ export function FileEditor({
   return (
     <article className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       <header className="shrink-0 border-b border-seam">
-        <div className="flex h-11 min-w-0 items-center gap-2 px-3 coarse:h-14 coarse:px-2">
+        <div className="flex h-11 min-w-0 items-center gap-2 pr-3 pl-tab-3 coarse:h-14 coarse:pr-2 coarse:pl-tab-2">
           {onBrowse && (
             <Button variant="ghost" size="sm" onClick={onBrowse}>
               <ArrowLeft />

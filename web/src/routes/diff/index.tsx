@@ -175,7 +175,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       >
         <div ref={setContent} className="relative">
           <Land run={run} />
-          <div className="p-2 empty:hidden">
+          <div className="px-2 pt-tab-2 pb-2 empty:hidden [section+&]:pt-2">
             <GitFlow runId={run.id} compact={pane.height > 0 && pane.height < fullCardHeight} onChanges />
           </div>
           <div ref={setToolbar} className="sticky top-0 z-20">

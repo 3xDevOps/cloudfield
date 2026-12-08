@@ -93,7 +93,7 @@ export function SummaryStrip({
     <div
       role="group"
       aria-label="Changes"
-      className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-seam bg-chrome px-2 py-0.5 text-ui-sm text-muted"
+      className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-seam bg-chrome py-0.5 pr-2 pl-tab-2 text-ui-sm text-muted"
     >
       <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]:flex">{counts}</span>
       <Menu>

@@ -179,7 +179,7 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
       >
         <div ref={setContent} className="relative">
         <div ref={setToolbar} className="sticky top-0 z-20">
-          <div role="group" aria-label={`${repo.name} changes`} className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-seam bg-chrome px-2 py-0.5 text-ui-sm text-muted">
+          <div role="group" aria-label={`${repo.name} changes`} className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-seam bg-chrome py-0.5 pr-2 pl-tab-2 text-ui-sm text-muted">
             <span className="tabular-nums">{plural(files.length)}</span>
             <span className="min-w-0 truncate font-code">{repo.branch}</span>
             <RepoPR run={run} agent={agent} agentName={agentName} />
