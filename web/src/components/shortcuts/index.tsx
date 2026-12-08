@@ -76,6 +76,7 @@ const localGroups = (assistant: boolean): { name: string; entries: [string, stri
       [formatKeys('$mod+P'), 'Go to a file by its name'],
       [formatKeys('$mod+Shift+F'), 'Find text in every file of the location'],
       [formatKeys('$mod+S'), 'Save the open file'],
+      [formatKeys('Alt+KeyZ'), 'Turn word wrap on or off in the editor'],
     ],
   },
   {

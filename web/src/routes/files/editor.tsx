@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { openSearchPanel } from '@codemirror/search'
 import type { EditorView } from '@codemirror/view'
-import { ArrowLeft, TextSearch, X } from '@/components/icons'
+import { ArrowLeft, TextSearch, WrapText, X } from '@/components/icons'
 import { ErrorBoundary } from '@/components/lazy-chunk'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,10 +12,12 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Confirm } from '@/components/confirm'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { formatKeys } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 import { Compare } from '@/routes/files/compare'
 import { DiffDocument } from '@/routes/files/document'
 import { useFileOps } from '@/routes/files/ops'
+import { wordWrap } from '@/routes/files/pane'
 import type { FileTarget } from '@/routes/files/paths'
 import { isBaseBranch, type SelectFile, type Selection, sourceKey, tildePath } from '@/routes/files/sources'
 import { FileView } from '@/routes/files/viewers/file-view'
@@ -90,6 +92,8 @@ export function FileEditor({
   if (discarding !== null && discarding !== key) setDiscarding(null)
   const [chosen, setChosen] = useState<{ key: string; view: string } | null>(null)
   const [editorView, setEditorView] = useState<EditorView | null>(null)
+  const wrap = useStore((s) => s.editorWrap)
+  const toggleWrap = useStore((s) => s.toggleEditorWrap)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const tabList = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -196,6 +200,7 @@ export function FileEditor({
   }, [reveal])
   const preview = chosen?.key === key ? chosen.view : initial
   const view = mode === 'diff' && runFile ? 'diff' : previews ? preview : 'file'
+  const compared = view !== 'diff' && changedOnDisk && comparing === key && theirs
   const shownPath = (file: Selection) => (file.kind === 'home' ? tildePath(file.path) : file.path)
   const path = shownPath(selection)
   const folder = path.slice(0, path.lastIndexOf('/') + 1)
@@ -263,8 +268,9 @@ export function FileEditor({
           </Tabs>
         </div>
         <div className="flex h-8 min-w-0 items-center justify-end gap-1 px-3 coarse:h-11 coarse:px-2">
-          <p title={path} className="mr-1 min-w-0 flex-1 truncate text-left font-code text-ui-sm text-muted [direction:rtl]">
-            <span dir="ltr">{folder}<span className="text-text">{path.slice(folder.length)}</span></span>
+          <p title={path} className="@container/path mr-1 min-w-0 flex-1 truncate text-left font-code text-ui-sm text-muted [direction:rtl]">
+            {/* A full row leaves a sliver too narrow for even the ellipsis. */}
+            <span dir="ltr" className="@max-[2rem]/path:hidden">{folder}<span className="text-text">{path.slice(folder.length)}</span></span>
           </p>
           {text && !canEdit && <Badge title="You can read this file but not change it.">Read-only</Badge>}
           {canEdit && (unsaved || draft?.saving) && !changedOnDisk && (
@@ -294,6 +300,11 @@ export function FileEditor({
             </Tabs>
           )}
           <div ref={setSlot} className="contents" />
+          {(editorView || compared) && (
+            <Button variant={wrap ? 'secondary' : 'ghost'} size="icon-sm" label="Word wrap" hint={`Word wrap · ${formatKeys(wordWrap)}`} aria-pressed={wrap} className="@max-[22.5rem]:hidden" onClick={toggleWrap}>
+              <WrapText />
+            </Button>
+          )}
           {editorView && (
             <Button variant="ghost" size="icon-sm" label="Find and replace" hint="Find and replace (Ctrl/Cmd-F)" onClick={() => openSearchPanel(editorView)}>
               <TextSearch />
@@ -338,7 +349,7 @@ export function FileEditor({
       <ViewerSlot value={slot}>
         {view === 'diff' && selection.kind === 'workspace'
           ? <DiffDocument client={client} selection={selection} epoch={epoch} />
-          : changedOnDisk && comparing === key && theirs
+          : compared
             ? <Compare path={selection.path} mine={draft!.content} theirs={theirs.content} onChange={handleDraftChange} />
             : !document?.error && (
               <ErrorBoundary key={key}>

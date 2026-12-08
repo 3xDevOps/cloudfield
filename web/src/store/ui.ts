@@ -172,6 +172,7 @@ export interface UiSlice {
   /** Null while it follows the pointer. Stored here because component state
    * would reset whenever the member leaves Diff and comes back. */
   diffWrap: boolean | null
+  editorWrap: boolean
   onboarded: boolean
   onboardingStep: OnboardingStep
   /** Never falls back on its own: a backwards jump would otherwise make later
@@ -237,6 +238,7 @@ export interface UiSlice {
   fitTerminalWidth: () => void
   setSingleKeyShortcuts: (on: boolean) => void
   setDiffWrap: (wrap: boolean) => void
+  toggleEditorWrap: () => void
   toggleSidebar: () => void
   setOnboarded: (onboarded: boolean) => void
   setOnboardingStep: (step: OnboardingStep) => void
@@ -292,6 +294,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   terminalFitWidth: true,
   singleKeyShortcuts: true,
   diffWrap: null,
+  editorWrap: false,
   onboarded: false,
   onboardingStep: 'Connect',
   onboardingFurthest: 'Connect',
@@ -337,6 +340,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   fitTerminalWidth: () => set({ terminalFitWidth: true }),
   setSingleKeyShortcuts: (singleKeyShortcuts) => set({ singleKeyShortcuts }),
   setDiffWrap: (diffWrap) => set({ diffWrap }),
+  toggleEditorWrap: () => set((s) => ({ editorWrap: !s.editorWrap })),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setSidebarDrawerOpen: (sidebarDrawerOpen) => set({ sidebarDrawerOpen }),
   holdHeaderPrimary: () => {

@@ -7588,6 +7588,7 @@ are a view of each session, scoped to that session's checkout: see
 | `quick-open.tsx` | `QuickOpen`, **Go to file**, and `rankPaths` |
 | `search.tsx` | `FileSearch`, find in files, and `byteRange` |
 | `compare.tsx` | `Compare`, the file on disk beside unsaved edits |
+| `text-menu.tsx` | `TextMenu`, the editor's right-click menu |
 
 `ScopePicker` is a searchable `Command` list in a `Popover`, labelled
 **Location**: **My files** under **Personal**, described as **Private to
@@ -7637,11 +7638,44 @@ action or **Read-only**, so the save action appears without moving anything;
 then one view switch: **File** | **Changes** for a session file, **Preview**
 | **Source** for a kind with a rendered view ([Viewers](#viewers)), and
 **Preview** | **Source** | **Changes** for both, **Changes** with the
-tooltip **Changes against the base branch**; then the viewer's controls and
-**Find and replace** while the text editor shows. Under 400px of pane width
+tooltip **Changes against the base branch**; then the viewer's controls, and
+**Word wrap** and **Find and replace** while the text editor or Compare
+shows (Compare has no **Find and replace**). Under 400px of pane width
 (a container query on the editor) the header leaves out **Download**, which
 the tree's toolbar and row menu keep, and a table's row and column count; a
-picture's size moves to a muted caption under it.
+picture's size moves to a muted caption under it. Under 360px it leaves out
+**Word wrap**, which Alt+Z and the right-click menu keep, so the path keeps
+some room beside **Save** and **Preview** | **Source** | **Changes**.
+
+**Word wrap** (`WrapText`, pressed while on, tooltip **Word wrap · Alt+Z**)
+wraps long lines instead of scrolling sideways, in the editor, read-only
+text and both sides of Compare. It is one choice for every file,
+`editorWrap` in the store, kept across reloads and off until turned on. The
+editors share a CodeMirror compartment (`wrapLines`) that follows the
+store, so turning it on or off keeps the caret, the scroll position and the
+undo history.
+
+A right click in the editor's text opens `TextMenu`, the house `Menu` at
+the pointer: **Cut**, **Copy**, **Paste** · **Select all** · **Undo**,
+**Redo** · **Find and replace**, **Go to file** where the location can be
+searched · **Word wrap**, a checkbox item. Each shows its key the way the
+reader's keyboard writes it (`formatKeys`): Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A,
+Ctrl+Z, Ctrl+Y (⌘Shift+Z on macOS), Ctrl+F, Ctrl+P and Alt+Z. **Cut** and
+**Copy** are off without a selection, **Undo** and **Redo** with nothing to
+undo or redo, and read-only text leaves out **Cut**, **Paste**, **Undo** and
+**Redo**. A right click outside the selection first moves the caret there;
+one inside keeps it. Once an item runs, focus goes back to the editor with
+its selection, except into **Find and replace** or **Go to file**, which
+returns to the editor when it closes. **Copy** and **Cut** write with
+`navigator.clipboard.writeText`, and **Cut** deletes only once the copy
+landed. **Paste** reads with `navigator.clipboard.readText` and inserts at
+the selection as one undo step; where the browser refuses or has no
+clipboard reading (Firefox, a denied permission, a plain-HTTP address), a
+toast says **Could not paste:** and the browser's reason, then **Press
+Ctrl+V to paste instead.** Shift and a right click leaves the browser's own
+menu, for spelling and extensions. The menu key and Shift+F10 open the menu
+at the caret. A touch screen keeps the browser's long-press menu. Compare's
+editable side has the same menu.
 
 Saves are explicit (**Save**, **Commit…**, or Ctrl/Cmd-S, which
 opens the same commit dialog for a base file); there is no autosave or
@@ -10654,10 +10688,11 @@ sequence). The table drives the handlers, the tooltips (`shortcutLabel(id)`)
 and the shortcuts dialog (`?`, or **Keyboard shortcuts** in the sidebar footer
 menu), which groups it by scope and adds the keys a focused tab strip,
 splitter, Changes line, Files or terminal owns itself. Files answers
-Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) anywhere on the
-Files page, and in a session only while focus is inside its Files, so the
-chat and a session's other tiles keep those keys; neither answers inside a
-dialog. `keybindings.test.ts` fails when two
+Ctrl/Cmd-P (**Go to file**), Ctrl/Cmd-Shift-F (**Search**) and Alt+Z
+(**Word wrap**) anywhere on the Files page, and in a session only while
+focus is inside its Files, so the chat and a session's other tiles keep
+those keys; none answers inside a dialog or a menu. Alt+Z is matched by its
+key code, since on macOS it types `Ω`. `keybindings.test.ts` fails when two
 bindings in overlapping scopes share keys, or one begins the other's sequence.
 
 | Key | Scope | What it does |

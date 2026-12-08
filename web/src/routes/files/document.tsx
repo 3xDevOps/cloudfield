@@ -15,6 +15,7 @@ import {
   keymap,
   lineNumbers,
   rectangularSelection,
+  ViewPlugin,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { Callout } from '@/components/ui/callout'
@@ -25,6 +26,7 @@ import { FilePatch } from '@/routes/diff/patch-view'
 import { parsePatch } from '@/routes/diff/parse'
 import type { FileTarget } from '@/routes/files/paths'
 import { baseName, sourceKey, type WorkspaceSource } from '@/routes/files/sources'
+import { TextMenu } from '@/routes/files/text-menu'
 import { plainAbove } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 
@@ -87,6 +89,19 @@ const markedLine = StateField.define<number | null>({
 })
 
 const language = new Compartment()
+const wrapping = new Compartment()
+const wrapped = (on: boolean) => (on ? EditorView.lineWrapping : [])
+
+/** Long lines wrap while the member's word wrap is on; a change reconfigures
+ * the editor in place, so its caret, scroll and history stay. */
+export const wrapLines = () => [
+  wrapping.of(wrapped(useStore.getState().editorWrap)),
+  ViewPlugin.define((view) => ({
+    destroy: useStore.subscribe((state, previous) => {
+      if (state.editorWrap !== previous.editorWrap) view.dispatch({ effects: wrapping.reconfigure(wrapped(state.editorWrap)) })
+    }),
+  })),
+]
 
 /** Each language's parser is a chunk of its own, fetched when a file needs it. */
 export function languageFor(path: string) {
@@ -149,6 +164,7 @@ export function EditableDocument({
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab, { key: 'Mod-s', run: () => { saveRef.current(); return true } }]),
           highlightActiveLine(),
           markedLine,
+          wrapLines(),
           EditorView.editable.of(canEdit),
           EditorState.readOnly.of(!canEdit),
           editorTheme,
@@ -220,7 +236,12 @@ export function EditableDocument({
 
   if (!document || document.loading) return <Notice>Loading file…</Notice>
   if (document.truncated) return <Notice>The server returned an incomplete file. Reload before editing.</Notice>
-  return <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
+  return (
+    <>
+      <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
+      <TextMenu view={mounted} />
+    </>
+  )
 }
 
 export function DiffDocument({ selection, client, epoch }: { selection: WorkspaceSource & { path: string }; client: Api; epoch: number }) {
