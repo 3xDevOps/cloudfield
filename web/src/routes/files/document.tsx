@@ -31,7 +31,7 @@ import { useStore } from '@/store'
 export const editorHighlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.modifier], color: 'var(--accent-text)' },
   { tag: tags.heading, color: 'var(--accent-text)', fontWeight: '600' },
-  { tag: [tags.link, tags.url], color: 'var(--accent-text)', textDecoration: 'underline' },
+  { tag: [tags.link, tags.url, tags.propertyName, tags.labelName], color: 'var(--accent-text)' },
   { tag: [tags.string, tags.regexp, tags.inserted], color: 'var(--state-done)' },
   { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.escape, tags.unit, tags.constant(tags.name), tags.changed], color: 'var(--state-needs-you)' },
   { tag: [tags.comment, tags.quote], color: 'var(--text-muted)', fontStyle: 'italic' },
@@ -40,7 +40,7 @@ export const editorHighlight = HighlightStyle.define([
     tag: [tags.typeName, tags.className, tags.namespace, tags.macroName, tags.function(tags.variableName), tags.function(tags.propertyName), tags.function(tags.definition(tags.variableName))],
     color: 'var(--state-working)',
   },
-  { tag: [tags.propertyName, tags.definition(tags.variableName), tags.labelName, tags.self, tags.invalid, tags.deleted], color: 'var(--state-failed)' },
+  { tag: [tags.invalid, tags.deleted], color: 'var(--state-failed)' },
   { tag: tags.strong, fontWeight: '600' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strikethrough, textDecoration: 'line-through' },

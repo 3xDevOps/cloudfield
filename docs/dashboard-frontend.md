@@ -7883,9 +7883,9 @@ and the editor shows the server's refusal:
 
 | Kind | Extensions | Read with | Shows |
 | --- | --- | --- | --- |
-| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (off when the picture fits at 100%), pixel and file size |
+| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (hidden when the picture fits at 100%), pixel and file size |
 | PDF | pdf | download | the browser's PDF viewer in an `iframe`, its own toolbar and side panel off (`#toolbar=0&navpanes=0`); the file size in the bar |
-| Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls |
+| Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls; the file size in the bar |
 | SVG | svg | read | **Preview** in an `img` from a `data:` URL; **Source** |
 | CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, at most 2,000 rows, 200 columns and 20,000 cells, number columns right-aligned, rows and columns counted in the bar; **Source** |
 | Markdown | md, markdown | read | **Preview** (`MarkdownPreview` in `markdown.tsx`); **Source** |

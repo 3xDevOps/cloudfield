@@ -69,7 +69,7 @@ export function BytesView({ ops, path, kind, onEditor }: { ops: FileOps; path: s
   return (
     <>
       <ViewerBar onReload={onReload} onDownload={onDownload}>
-        {kind === 'pdf' && <span className="min-w-0 truncate text-ui-xs text-muted">{formatBytes(loaded.size)}</span>}
+        <span className="min-w-0 truncate text-ui-xs text-muted">{formatBytes(loaded.size)}</span>
       </ViewerBar>
       {kind === 'pdf' ? (
         <iframe title={baseName(path)} src={`${url}#toolbar=0&navpanes=0`} className="min-h-0 w-full flex-1 border-0" />

@@ -15,9 +15,9 @@ describe('editorHighlight', () => {
     expect(await coloured('ci.yaml', 'name: "api" # the service\nports:\n  - 8080\n')).toEqual(['name', ':', '"api"', '# the service', 'ports', ':', '-'])
   })
 
-  it('colours Go declarations, calls, types and literals', async () => {
+  it('colours Go declarations, calls, types and literals, and leaves plain names in the text colour', async () => {
     expect(await coloured('main.go', 'func total(rows []Row) int {\n\treturn len(rows) + 1\n}\n')).toEqual(
-      ['func', 'total', '(', 'rows', '[', ']', 'Row', ')', 'int', '{', 'return', 'len', '(', ')', '+', '1', '}'],
+      ['func', 'total', '(', '[', ']', 'Row', ')', 'int', '{', 'return', 'len', '(', ')', '+', '1', '}'],
     )
   })
 })

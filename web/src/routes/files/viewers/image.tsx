@@ -38,12 +38,14 @@ export function ImageView({ path, url, size, lead, onReload, onDownload, onError
     <>
       <ViewerBar onReload={onReload} onDownload={onDownload}>
         {lead}
-        <Tabs value={fit} onValueChange={setFit}>
-          <TabsList look="segmented" aria-label="Zoom">
-            <TabsTrigger value="fit" disabled={fits}>Fit</TabsTrigger>
-            <TabsTrigger value="actual" disabled={fits}>100%</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        {!fits && (
+          <Tabs value={fit} onValueChange={setFit}>
+            <TabsList look="segmented" aria-label="Zoom">
+              <TabsTrigger value="fit">Fit</TabsTrigger>
+              <TabsTrigger value="actual">100%</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
         <span className="min-w-0 truncate text-ui-xs text-muted">{facts}</span>
       </ViewerBar>
       <div ref={box} className="flex min-h-0 flex-1 overflow-auto p-4">

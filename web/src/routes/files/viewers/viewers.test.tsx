@@ -133,7 +133,7 @@ describe('file viewers', () => {
     expect((await screen.findByRole('textbox', { name: 'Edit logo.png' })).textContent).toBe(pointer.trim())
   })
 
-  it('reloads with the tree’s refresh icon, and turns off Fit and 100% for a picture that fits', async () => {
+  it('reloads with the tree’s refresh icon, and hides Fit and 100% for a picture that fits', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 800, height: 600 } as DOMRect)
     open('logo.png', fakeApi({ filesDownload: download() }))
     const img = await screen.findByRole('img', { name: 'logo.png' })
@@ -143,8 +143,8 @@ describe('file viewers', () => {
 
     Object.defineProperties(img, { naturalWidth: { value: 3 }, naturalHeight: { value: 2 } })
     fireEvent.load(img)
-    expect(screen.getByRole('tab', { name: 'Fit' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('tab', { name: '100%' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('tab', { name: 'Fit' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: '100%' })).toBeNull()
   })
 
   it('shows a PDF in the browser’s viewer without its toolbar, with the file size in the bar', async () => {

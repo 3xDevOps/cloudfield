@@ -65,7 +65,7 @@ export function NotebookView({ text }: { text: string }) {
           cell.cell_type === 'markdown' ? (
             joined(cell.source).length > previewAbove
               ? <pre key={index} className="overflow-x-auto font-code text-ui-sm whitespace-pre-wrap text-text">{joined(cell.source)}</pre>
-              : <Markdown key={index} text={joined(cell.source)} overrides={cellOverrides} />
+              : <div key={index} className="file-markdown"><Markdown text={joined(cell.source)} overrides={cellOverrides} /></div>
           ) : (
             <div key={index} className="flex min-w-0 flex-col gap-1">
               <CodeBlock>

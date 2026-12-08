@@ -29,7 +29,7 @@ export function TableView({ text, delimiter, lead, onDownload }: { text: string;
       </ViewerBar>
       {header.length === 0 ? <Notice>No rows.</Notice> : (
         <div className="min-h-0 flex-1 overflow-auto px-3">
-          <table className="border-separate border-spacing-0 font-code text-ui-sm text-text">
+          <table className="border-separate border-spacing-0 border-l border-seam font-code text-ui-sm text-text">
             <thead>
               <tr>
                 {header.slice(0, columns).map((name, index) => (
