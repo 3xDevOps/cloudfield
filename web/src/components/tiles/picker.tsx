@@ -15,7 +15,7 @@ import { isRunView, offeredViews, runViewLabel, runViews } from '@/routes/run/vi
 import { useStore } from '@/store'
 import { useSelfRole, useSidebarGroups } from '@/store/hooks'
 import type { RunRow } from '@/store/selectors'
-import { activeTab, onScreenRuns, pickTab, resolveView, tileList } from '@/store/tiles'
+import { activeTab, onScreenRuns, pickTab, resolveView, tileList, viewContext, viewHolder } from '@/store/tiles'
 
 const viewOf = (value: string) => runViews.find((view) => runViewLabel[view] === value)
 
@@ -51,7 +51,12 @@ export function Picker({ tileId, runId, autoFocus, onPicked, className }: {
   const rows = groups.map((group) => ({ ...group, rows: group.runs.flatMap((tree) => [tree, ...tree.children]) }))
   const refused = noRoom && onPicked
   const pick = (id: string, view?: (typeof runViews)[number]) => {
+    const s = useStore.getState()
+    const held = view && viewHolder(s.tiles, id, view, viewContext(s))
     changeTiles((before, context) => pickTab(before, tileId, id, context, view), true)
+    // As the view's arrow in a tile does: `focus` has the tab that shows it close the panels that cover all of it. Added
+    // to the route the pick left, which keeps that tab's repo and adds no history step.
+    if (held) useStore.setState((now) => ({ route: { ...now.route, params: { ...now.route.params, focus: 'view' } } }))
     onPicked?.()
   }
   const parent = new Map(groups.flatMap((group) => group.runs.flatMap((tree) => tree.children.map((child) => [child.run.id, tree.run.id] as const))))

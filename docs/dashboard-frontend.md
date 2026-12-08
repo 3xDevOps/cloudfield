@@ -4065,8 +4065,9 @@ protected session. The row holds, from the left:
   pays, on another member's account or on a login billed per use, it
   truncates past half the row, and below that only once every other part
   has folded (the last step below), and stays under 560px; below 800px a
-  teammate's reads "`<name>`'s login `<login>`". A session on a login
-  billed per use (`account_login_per_use`) has a **Billed per use** badge,
+  teammate's reads "`<name>`'s login `<login>`", keeping " (fallback)". A
+  session on a login billed per use (`account_login_per_use`) has a
+  **Billed per use** badge,
   led by a coins icon (`PerUseBadge`, the same on every surface), whose
   tooltip and accessible name say "Billed per use to Ada's account, login
   console". Below 800px of row width the
@@ -4304,9 +4305,10 @@ covers the whole main view, however narrow, and has no "Resize panels",
 rather than leave a strip of it. That column starts under the Main view
 tab's row, its top edge on the tab's lower line; the covered view is inert,
 the tab marks no part and its tooltips add "Closes Changes to show it"
-(naming the one panel, or "the panels"), and **Reply**, **Answer**, `c` and
-a part of that tab picked to show its view in this tile close the column's
-panels to reach it. Details, the Session tree and a subagent's inspector
+(naming the one panel, or "the panels"), and **Reply**, **Answer**, `c`,
+a part of that tab picked to show its view in this tile, and the view's
+part or switch pressed, or the view picked, in another tile close the
+column's panels to reach it. Details, the Session tree and a subagent's inspector
 dock only where room for 560px of main view beside a 320px column
 is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at
@@ -4434,7 +4436,8 @@ The strip is one row whenever the controls fit beside a 6rem roster. Only
 when they cannot, as with
 **Protected** and a connection word, do the controls wrap to a second line
 rather than overlap the roster. The roster takes the space left between
-**Multiplayer** and the controls and scrolls horizontally rather than replacing names with a count;
+**Multiplayer** and the controls and scrolls horizontally in a `FadeStrip`
+rather than replacing names with a count, so a watcher cut at an edge fades out;
 below a 34rem strip it shows avatars with the names kept for screen readers,
 and below 30rem **Multiplayer** keeps only its icon. The controller summary
 truncates at 12rem instead of wrapping. Offline or
