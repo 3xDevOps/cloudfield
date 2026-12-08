@@ -52,8 +52,8 @@ describe('waiting until', () => {
     const section = screen.getByRole('region', { name: 'Waiting until' })
     const [checks, merge, old] = within(section).getAllByRole('listitem')
     expect(within(checks).getByRole('link', { name: 'acme/api#582' }).getAttribute('href')).toBe('https://github.com/acme/api/pull/582')
-    expect(within(checks).getByText('checks final')).toBeDefined()
-    expect(checks.textContent).toContain('Required checks4 passed, 0 failed, 1 running')
+    expect(within(checks).getByText('checks finish')).toBeDefined()
+    expect(checks.textContent).toContain('Required checks4 passed, 1 running')
     expect(checks.textContent).toContain('deploy-preview has not reported')
     expect(checks.textContent).toContain('3 in a row: GitHub: 502 Bad Gateway')
     // A next check already past is a copy the server has not republished, not a missed check.
@@ -62,8 +62,12 @@ describe('waiting until', () => {
     expect(merge.textContent).toContain('None reported yet')
     expect(merge.textContent).toContain('Not delivered after 2 attempts: run inbox: run is paused')
     expect(within(merge).queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(within(merge).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('true')
     expect(within(old).getByRole('button', { name: 'Migrate the store' })).toBeDefined()
     expect(within(old).getByText('Completed', { exact: true })).toBeDefined()
+    expect(old.textContent).not.toContain('finishes')
+    expect(old.textContent).not.toContain('Delivered to the agent')
+    await user.click(within(old).getByRole('button', { name: 'Details for Migrate the store' }))
     expect(old.textContent).toContain('Delivered to the agent')
     expect(old.textContent).not.toContain('Ended')
 
@@ -92,6 +96,47 @@ describe('waiting until', () => {
     answer({ wait: wait({ state: 'cancelled', ended_cause: 'cancelled' }) })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancelling…' })).toBeNull())
     expect(useStore.getState().runs.run_1?.wait_conditions).toEqual(newer)
+  })
+
+  it('folds a delivered good result to one line that names it once, and keeps a failed one open', async () => {
+    const user = userEvent.setup()
+    const resolved = { state: 'resolved', resolved_at: ago(10 * minute), delivered_at: ago(10 * minute), delivery_attempts: 1, next_check_at: undefined } as const
+    const done = run({
+      wait_conditions: [
+        wait({ id: 'wait_merged', spec: 'pr:acme/api#582:merged', kind: 'pr_merged', ...resolved, outcome: 'merged', summary: 'acme/api#582 merged',
+          observed: { pr_state: 'merged', head_sha: '0123456789abcdef', checks: { passed: 31, failed: 1, pending: 0, cancelled: 0, required_only: false } } }),
+        wait({ id: 'wait_passed', revision: 1, spec: 'pr:acme/api#583:checks', number: 583, ...resolved, outcome: 'passed', summary: 'checks 5 passed on head commit 0123456 (required checks)',
+          observed: { pr_state: 'merged', head_sha: '0123456789abcdef', checks: { passed: 5, failed: 0, pending: 0, cancelled: 0, required_only: true } } }),
+        wait({ id: 'wait_failed', revision: 0, spec: 'pr:acme/api#584:checks', number: 584, ...resolved, outcome: 'failed', summary: 'checks 3 passed, 1 failed on head commit 0123456 (all checks)', detail: 'failing checks: "lint"',
+          observed: { pr_state: 'open', head_sha: '0123456789abcdef', checks: { passed: 3, failed: 1, pending: 0, cancelled: 0, required_only: false } } }),
+      ],
+    })
+    setUp(done)
+    render(<WaitConditions run={toRecord(done)} inset={false} client={fakeApi()} />)
+    expect(screen.getByText('Nothing is pending. The agent last waited on:')).toBeDefined()
+    const [merged, passed, failed] = screen.getAllByRole('listitem')
+    const link = within(merged).getByRole('link', { name: 'acme/api#582' })
+    expect(link.textContent).toBe('api#582')
+    expect(within(link).getByText('#582').classList.contains('whitespace-nowrap')).toBe(true)
+    expect(merged.textContent?.match(/merge/gi)).toEqual(['Merge'])
+    const details = within(merged).getByRole('button', { name: 'Details for api#582' })
+    expect(details.getAttribute('aria-expanded')).toBe('false')
+    expect(merged.textContent).not.toContain('Head commit')
+    await user.click(details)
+    expect(details.getAttribute('aria-expanded')).toBe('true')
+    expect(merged.textContent).toContain('Checks31 passed, 1 failed')
+    expect(merged.textContent).toContain('Delivered to the agent')
+    expect(merged.textContent?.match(/merge/gi)).toEqual(['Merge'])
+    expect(merged.textContent).not.toContain('Last verified')
+
+    await user.click(within(passed).getByRole('button', { name: 'Details for api#583' }))
+    expect(passed.textContent).toContain('Pull requestmerged')
+    expect(passed.textContent).not.toContain('on head commit')
+
+    expect(within(failed).getByRole('button', { name: 'Details for api#584' }).getAttribute('aria-expanded')).toBe('true')
+    expect(failed.textContent).toContain('checks 3 passed, 1 failed on head commit 0123456 (all checks)')
+    expect(failed.textContent).toContain('failing checks: "lint"')
+    expect(failed.textContent).not.toContain('Pull request')
   })
 
   it('says a resolved condition was only written to the inbox while the session is still asleep', () => {
