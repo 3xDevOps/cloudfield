@@ -21,6 +21,11 @@ const (
 	// MethodFilesRemove deletes a file, symlink or directory from a run
 	// checkout.
 	MethodFilesRemove = "files.remove"
+	// MethodFilesFind lists every file path of a workspace base or run
+	// checkout.
+	MethodFilesFind = "files.find"
+	// MethodFilesSearch searches the contents of the files files.find lists.
+	MethodFilesSearch = "files.search"
 )
 
 // FilesTreeParams addresses a workspace tree, or a run checkout when RunID is
@@ -112,6 +117,46 @@ type FilesRemoveParams struct {
 	WorkspaceID string `json:"workspace_id"`
 	RunID       string `json:"run_id"`
 	Path        string `json:"path"`
+}
+
+// FilesFindParams addresses a workspace base branch, or a run checkout when
+// RunID is set.
+type FilesFindParams struct {
+	Repo        string `json:"repo,omitempty"`
+	WorkspaceID string `json:"workspace_id"`
+	RunID       string `json:"run_id,omitempty"`
+}
+
+// FilesFindResult is the reply to files.find: sorted slash-separated paths,
+// Truncated when there were more than the reply holds.
+type FilesFindResult struct {
+	Paths     []string `json:"paths"`
+	Truncated bool     `json:"truncated"`
+}
+
+// FilesSearchParams searches the files files.find lists for Query, a fixed
+// string unless Regex makes it an extended regular expression.
+type FilesSearchParams struct {
+	Repo          string `json:"repo,omitempty"`
+	WorkspaceID   string `json:"workspace_id"`
+	RunID         string `json:"run_id,omitempty"`
+	Query         string `json:"query"`
+	Regex         bool   `json:"regex,omitempty"`
+	CaseSensitive bool   `json:"case_sensitive,omitempty"`
+}
+
+// FilesSearchMatch is one matching line; Line counts from 1.
+type FilesSearchMatch struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+// FilesSearchResult is the reply to files.search, Truncated when there
+// were more matches than the reply holds.
+type FilesSearchResult struct {
+	Matches   []FilesSearchMatch `json:"matches"`
+	Truncated bool               `json:"truncated"`
 }
 
 // FilesDiffParams addresses one file in a run checkout.

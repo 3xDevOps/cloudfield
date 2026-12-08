@@ -73,6 +73,61 @@ func (e *Engine) vmFilesRead(ctx context.Context, run domain.RunID, path string,
 	return fileRead(content, truncated, size), nil
 }
 
+func (e *Engine) vmFilesFind(ctx context.Context, run domain.RunID) ([]string, bool, error) {
+	g, err := e.vmGit(ctx, run)
+	if errors.Is(err, guest.ErrVMNotRunning) {
+		return e.recordedFilesFind(ctx, run)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	paths, truncated, err := g.Find(ctx, string(run))
+	if err != nil {
+		return nil, false, vmErr(err)
+	}
+	if len(paths) > maxFindPaths {
+		return nil, false, fmt.Errorf("gitengine: session %s listed %d paths, over %d", run, len(paths), maxFindPaths)
+	}
+	size := 0
+	for _, name := range paths {
+		if !listablePath(name) {
+			return nil, false, fmt.Errorf("gitengine: session %s listed an invalid path %q", run, name)
+		}
+		if size += len(name); size > maxListingBytes {
+			return nil, false, fmt.Errorf("gitengine: session %s listed over %d bytes of paths", run, maxListingBytes)
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths), truncated, nil
+}
+
+func (e *Engine) vmFilesSearch(ctx context.Context, run domain.RunID, q SearchQuery) ([]SearchMatch, bool, error) {
+	g, err := e.vmGit(ctx, run)
+	if errors.Is(err, guest.ErrVMNotRunning) {
+		return e.recordedFilesSearch(ctx, run, q)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	found, truncated, err := g.Search(ctx, string(run), q.Text, q.Regex, q.CaseSensitive)
+	if err != nil {
+		return nil, false, vmErr(err)
+	}
+	if len(found) > maxSearchMatches {
+		return nil, false, fmt.Errorf("gitengine: session %s sent %d matches, over %d", run, len(found), maxSearchMatches)
+	}
+	matches := make([]SearchMatch, len(found))
+	size := 0
+	for i, m := range found {
+		size += len(m.Path) + len(m.Text)
+		if !listablePath(m.Path) || m.Line < 1 || len(m.Text) > maxMatchTextBytes || strings.ContainsRune(m.Text, '\n') || size > maxListingBytes {
+			return nil, false, fmt.Errorf("gitengine: session %s sent an invalid match in %q", run, m.Path)
+		}
+		matches[i] = SearchMatch{Path: m.Path, Line: int(m.Line), Text: m.Text}
+	}
+	return matches, truncated, nil
+}
+
 // fileRead is readFile's result for content the server holds.
 func fileRead(content []byte, truncated bool, size int64) FileRead {
 	binary := isBinary(content) || !utf8.Valid(content)

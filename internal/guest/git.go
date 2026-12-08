@@ -41,6 +41,8 @@ const (
 	ReasonFileNotFound         GitReason = "file-not-found"
 	ReasonPathExists           GitReason = "path-exists"
 	ReasonPathNotFound         GitReason = "path-not-found"
+	ReasonInvalidQuery         GitReason = "invalid-query"
+	ReasonSearchTimeout        GitReason = "search-timeout"
 )
 
 // GitError is a git service call that failed for Reason.
@@ -517,13 +519,46 @@ func (g *Git) WriteFile(ctx context.Context, key, path string, content []byte, r
 // does for a checkout on its own disk.
 func (g *Git) RenamePath(ctx context.Context, key, from, to string) error {
 	_, err := g.api.RenamePath(ctx, &guestpb.RenamePathRequest{Key: key, From: from, To: to})
-	return pathErr("rename", key, err)
+	return newerCallErr("rename", key, err, ErrGuestPathsOutdated)
 }
 
 // RemovePath deletes path, with everything in it, from the checkout.
 func (g *Git) RemovePath(ctx context.Context, key, path string) error {
 	_, err := g.api.RemovePath(ctx, &guestpb.RemovePathRequest{Key: key, Path: path})
-	return pathErr("remove", key, err)
+	return newerCallErr("remove", key, err, ErrGuestPathsOutdated)
+}
+
+// SearchMatch is one line Search found, untrusted as everything the VM
+// sends.
+type SearchMatch struct {
+	Path string
+	Line int64
+	Text string
+}
+
+// Find lists every file of the checkout, as the server's FilesFind does for
+// a checkout on its own disk, and reports whether there were more.
+func (g *Git) Find(ctx context.Context, key string) ([]string, bool, error) {
+	reply, err := g.api.Find(ctx, &guestpb.FindRequest{Key: key}, grpc.MaxCallRecvMsgSize(maxTreeReply))
+	if err != nil {
+		return nil, false, newerCallErr("find", key, err, ErrGuestSearchOutdated)
+	}
+	return reply.GetPaths(), reply.GetTruncated(), nil
+}
+
+// Search finds the lines of the checkout's files that hold query, as the
+// server's FilesSearch does, and reports whether there were more.
+func (g *Git) Search(ctx context.Context, key, query string, regex, caseSensitive bool) ([]SearchMatch, bool, error) {
+	req := &guestpb.SearchRequest{Key: key, Query: query, Regex: regex, CaseSensitive: caseSensitive}
+	reply, err := g.api.Search(ctx, req, grpc.MaxCallRecvMsgSize(maxTreeReply))
+	if err != nil {
+		return nil, false, newerCallErr("search", key, err, ErrGuestSearchOutdated)
+	}
+	out := make([]SearchMatch, len(reply.GetMatches()))
+	for i, m := range reply.GetMatches() {
+		out[i] = SearchMatch{Path: m.GetPath(), Line: m.GetLine(), Text: m.GetText()}
+	}
+	return out, reply.GetTruncated(), nil
 }
 
 // ErrGuestPathsOutdated reports a VM whose guest predates RenamePath and
@@ -531,12 +566,18 @@ func (g *Git) RemovePath(ctx context.Context, key, path string) error {
 var ErrGuestPathsOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot rename or delete files in the checkout. " +
 	"The work is not lost: close the session and relaunch it, so its VM boots the current guest")
 
-func pathErr(op, key string, err error) error {
+// ErrGuestSearchOutdated reports a VM whose guest predates Find and Search.
+var ErrGuestSearchOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot list or search all files of the checkout. " +
+	"The work is not lost: close the session and relaunch it, so its VM boots the current guest")
+
+// newerCallErr is err of a call a guest older than the server answers
+// Unimplemented, which is outdated then.
+func newerCallErr(op, key string, err, outdated error) error {
 	switch {
 	case err == nil:
 		return nil
 	case status.Code(err) == codes.Unimplemented:
-		return fmt.Errorf("guest: %s %s: %w", op, key, ErrGuestPathsOutdated)
+		return fmt.Errorf("guest: %s %s: %w", op, key, outdated)
 	}
 	return gitErr(op, key, err)
 }

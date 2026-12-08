@@ -65,3 +65,25 @@ func TestAnOlderGuestSaysItCannotRenameOrRemove(t *testing.T) {
 		t.Fatalf("remove on an older guest = %v, want ErrGuestPathsOutdated", err)
 	}
 }
+
+// guestBeforeSearch answers as a guest that predates Find and Search.
+type guestBeforeSearch struct{ *gitService }
+
+func (guestBeforeSearch) Find(context.Context, *guestpb.FindRequest) (*guestpb.FindReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Find not implemented")
+}
+
+func (guestBeforeSearch) Search(context.Context, *guestpb.SearchRequest) (*guestpb.SearchReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
+}
+
+func TestAnOlderGuestSaysItCannotFindOrSearch(t *testing.T) {
+	p := newGitPair(t, func(s *gitService) guestpb.GitServer { return guestBeforeSearch{s} })
+	ctx := testContext(t)
+	if _, _, err := p.host.FilesFind(ctx, testWorkspace, testRun, ""); !errors.Is(err, guest.ErrGuestSearchOutdated) {
+		t.Fatalf("find on an older guest = %v, want ErrGuestSearchOutdated", err)
+	}
+	if _, _, err := p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "x"}); !errors.Is(err, guest.ErrGuestSearchOutdated) {
+		t.Fatalf("search on an older guest = %v, want ErrGuestSearchOutdated", err)
+	}
+}

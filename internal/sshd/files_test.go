@@ -42,6 +42,14 @@ func (f *fakeFiles) FilesRemove(context.Context, domain.WorkspaceID, domain.RunI
 	return f.writeErr
 }
 
+func (f *fakeFiles) FilesFind(context.Context, domain.WorkspaceID, domain.RunID, string) ([]string, bool, error) {
+	return nil, false, f.treeErr
+}
+
+func (f *fakeFiles) FilesSearch(context.Context, domain.WorkspaceID, domain.RunID, string, gitengine.SearchQuery) ([]gitengine.SearchMatch, bool, error) {
+	return nil, false, f.treeErr
+}
+
 func (f *fakeFiles) FileDiff(context.Context, domain.RunID, string) (gitengine.Patch, error) {
 	return gitengine.Patch{}, f.diffErr
 }
@@ -258,5 +266,28 @@ func TestFileChangesToAVMCheckoutHoldItsSessionAwake(t *testing.T) {
 	defer e.runs.mu.Unlock()
 	if len(e.runs.held) != 3 || e.runs.held[0] != e.run.ID || e.runs.held[1] != e.run.ID || e.runs.held[2] != e.run.ID {
 		t.Fatalf("held awake %v, want the changed run three times", e.runs.held)
+	}
+}
+
+func TestFindAndSearchAnswerWhomFilesTreeAnswers(t *testing.T) {
+	t.Parallel()
+	e := newAccessEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{} })
+	ws := string(e.wsA.ID)
+	owner, outsider := controlAs(t, e.testEnv, e.aKey), controlAs(t, e.testEnv, e.uKey)
+	for method, params := range map[string]any{
+		protocol.MethodFilesTree:   protocol.FilesTreeParams{WorkspaceID: ws},
+		protocol.MethodFilesFind:   protocol.FilesFindParams{WorkspaceID: ws},
+		protocol.MethodFilesSearch: protocol.FilesSearchParams{WorkspaceID: ws, Query: "-x"},
+	} {
+		if err := owner.Call(method, params, nil); err != nil {
+			t.Errorf("%s by the workspace owner = %v", method, err)
+		}
+		wantMissing(t, outsider.Call(method, params, nil), method+" by a member without access")
+	}
+	for _, query := range []string{"", strings.Repeat("q", 1001), "a\nb", "a\x00b"} {
+		pe := wireErrOf(t, owner.Call(protocol.MethodFilesSearch, protocol.FilesSearchParams{WorkspaceID: ws, Query: query}, nil))
+		if pe.Code != protocol.CodeInvalidParams || !strings.HasPrefix(pe.Message, "invalid search query: ") {
+			t.Errorf("files.search for %q = %+v, want invalid params", query, pe)
+		}
 	}
 }

@@ -935,6 +935,17 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 		if _, err = p.host.FilesRead(ctx, testWorkspace, testRun, "", "../etc/passwd", 0); !errors.Is(err, gitengine.ErrInvalidPath) {
 			t.Fatalf("read outside the checkout = %v", err)
 		}
+		paths, truncated, err := p.host.FilesFind(ctx, testWorkspace, testRun, "")
+		if err != nil || truncated || strings.Join(paths, " ") != "README work.txt" {
+			t.Fatalf("find = %q, %v, %v", paths, truncated, err)
+		}
+		matches, truncated, err := p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "WORK"})
+		if err != nil || truncated || len(matches) != 1 || matches[0] != (gitengine.SearchMatch{Path: "work.txt", Line: 1, Text: "work"}) {
+			t.Fatalf("search = %+v, %v, %v", matches, truncated, err)
+		}
+		if _, _, err = p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "a(", Regex: true}); !errors.Is(err, gitengine.ErrInvalidQuery) {
+			t.Fatalf("search for an invalid regex = %v, want ErrInvalidQuery", err)
+		}
 		diff, err := p.host.FileDiff(ctx, testRun, "README")
 		if err != nil || !strings.Contains(diff.Text, "+edited") {
 			t.Fatalf("file diff = %+v, %v", diff, err)
@@ -1108,6 +1119,14 @@ func TestStoppedVMSessionIsShownFromItsLastSnapshot(t *testing.T) {
 	read, err := p.host.FilesRead(ctx, testWorkspace, testRun, "", "README", 0)
 	if err != nil || string(read.Content) != "changed\n" {
 		t.Fatalf("read of a stopped VM = %+v, %v", read, err)
+	}
+	paths, _, err := p.host.FilesFind(ctx, testWorkspace, testRun, "")
+	if err != nil || strings.Join(paths, " ") != "README new.txt" {
+		t.Fatalf("find in a stopped VM = %q, %v", paths, err)
+	}
+	matches, _, err := p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "chang"})
+	if err != nil || len(matches) != 1 || matches[0] != (gitengine.SearchMatch{Path: "README", Line: 1, Text: "changed"}) {
+		t.Fatalf("search in a stopped VM = %+v, %v", matches, err)
 	}
 	diff, err := p.host.FileDiff(ctx, testRun, "README")
 	if err != nil || !strings.Contains(diff.Text, "+changed") || !diff.Recorded {
