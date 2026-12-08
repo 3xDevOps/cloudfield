@@ -700,7 +700,8 @@ focused tile and drawn as `secondary` in any other, so the screen keeps one fill
 button. Under the header's left end the main view tab holds a 16px icon per
 main view on `--canvas`, muted, the current one in text colour on a
 `bg-raised` pill with a `--seam` border and `shadow-button`, the pressed look
-of a panel switch; hover changes only the icon's colour. The tab has no left
+of a panel switch; hover gives a part that is not current the
+`bg-hover-chrome` fill of the header's ghost buttons. The tab has no left
 wall: the tile's edge is its side. A session with a pull request shows
 its number as a muted link and its check state as a ghost
 button led by a `StatusDot`: failed, working, done or neutral. Panels stack
