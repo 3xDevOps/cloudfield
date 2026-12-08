@@ -7594,8 +7594,7 @@ place says **Drop files here to upload to <folder>** with **Upload** and
 in; a scope that cannot upload says **Select a file to view it** there.
 Folder expansion is kept per scope
 (`TreeExpansion`). `FilesPane` measures itself: from 640px the tree is a
-280px column beside the editor, wider by the Main view tab's width under
-it, so its toolbar fits right of the tab; narrower, in a phone, a panel or a narrow
+280px column beside the editor, starting under the Main view tab; narrower, in a phone, a panel or a narrow
 tile, it shows one at a time in the same place, both kept mounted. The tree
 shows until a file is open, then the editor, whose **Files** button, an
 arrow left, returns to the tree. The tree then has the open file's name and
