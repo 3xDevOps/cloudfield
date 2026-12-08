@@ -7886,10 +7886,10 @@ and the editor shows the server's refusal:
 | Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%**, pixel and file size |
 | PDF | pdf | download | the browser's PDF viewer in an `iframe` |
 | Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls |
-| SVG | svg | read | **Preview** in an `img`; **Source** |
+| SVG | svg | read | **Preview** in an `img` from a `data:` URL; **Source** |
 | CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, first 2,000 rows; **Source** |
-| Markdown | md, markdown | read | **Preview** through `Markdown`; **Source** |
-| Notebook | ipynb | read | **Preview** of Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
+| Markdown | md, markdown | read | **Preview** (`MarkdownPreview` in `markdown.tsx`); **Source** |
+| Notebook | ipynb | read | **Preview** of an nbformat 4 notebook: Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
 | Anything else | | read | the editor |
 
 Read is `files.read` or `home.read`, as before. Download is the source's
@@ -7903,29 +7903,52 @@ A slim bar above the content holds **Preview** and **Source**, **Reload**
 for byte files, and **Download** where `ops.can.download` allows it (not in
 the Android app, which saves no blob downloads). A preview kind opens in
 **Preview**, or in **Source** when a link opened it at a line, when it is
-empty, or when it has unsaved edits. **Source** is the editor, with **Save**
-and **Commit to <branch>…** as for any file, and **Preview** shows the draft.
-Byte and binary files have no **Save**.
+empty, when it has unsaved edits, or when it is Markdown over 256 KiB
+(`previewAbove` in `registry.ts`), which takes seconds to render. **Source**
+is the editor, with **Save** and **Commit to <branch>…** as for any file,
+and **Preview** shows the draft. Byte and binary files have no **Save**.
+The header's **Find** shows only while the editor is.
 
-Object URLs run with the dashboard's origin, so an SVG is drawn only by an
-`img`, notebook HTML outputs are not rendered, and only a PDF goes in an
-`iframe`: when `navigator.pdfViewerEnabled` and its bytes start with
-`%PDF-`. Nothing else is put in an `iframe`, `object` or `embed`.
+In the Markdown preview, a relative link or image is read from the file's folder as GitHub reads it
+(`linkedPath`): a link opens that file in Files from the same source, a
+`#anchor` scrolls the preview to the element with that id or the heading
+GitHub would give it, and an image is read with the source's download and
+shows its alt text when that fails. A link to another site opens in a new
+tab, and an image from one is fetched with no referrer. Raw HTML shows as
+text, and `javascript:` and `data:` links are dropped.
+
+A blob URL opened as a page, from **Open image in new tab** for instance,
+runs with the dashboard's origin. So every blob the viewers make is typed
+from the extension by a fixed list of picture, PDF, video and audio types,
+anything else `application/octet-stream` (`blobType` in `kinds.ts`), which a
+browser saves rather than renders; an SVG, which runs script as a page, is
+drawn by an `img` from a `data:` URL, which has no origin; notebook HTML
+outputs are not rendered; and only a PDF goes in an `iframe`: when
+`navigator.pdfViewerEnabled` and its bytes start with `%PDF-`. Nothing else
+is put in an `iframe`, `object` or `embed`.
 
 A file `files.read` marks binary shows a card with its name, size,
 **Download** and **Open as text**, which shows the server's text read-only.
-A PDF the browser cannot show and a video or audio file it cannot play show
-the card with the reason. A byte file that fails to download shows the
-server's error on the card, such as the 64 MiB refusal; on a server without
-the `file-ops` feature, which brought `files.download`, it starts with
-**This server is too old to send this file:**.
+A picture the browser cannot draw (a Git LFS pointer, an empty file), a PDF
+it cannot show and a video or audio file it cannot play show the card with
+the reason, where **Open as text** shows the downloaded bytes as text. A
+byte file that fails to download shows the server's error on the card, such
+as the 64 MiB refusal; on a server without the `file-ops` feature, which
+brought `files.download`, it starts with **This server is too old to send
+this file:**. A notebook that is not nbformat 4 JSON says why in place of
+the preview. A viewer that throws shows its error in place of the file;
+the next file opens as usual.
 
 A file over 16 MiB by its folder listing is not read until **Open anyway**,
-with **Download** beside it. Text over 2 MiB opens without highlighting.
-Highlighting comes from `@codemirror/language-data`, matched by file name
-(`Dockerfile`) or extension; each language's parser is a chunk fetched the
-first time a file needs it, not by `preloadChunks`, and one that fails to
-load leaves the file plain.
+with **Download** beside it; a file not yet read waits while that listing
+loads, so a file opened from a link is not fetched before its size is
+known. Text over 2 MiB opens without highlighting. Highlighting comes from
+`@codemirror/language-data`, matched by file name (`Dockerfile`) or
+extension; each language's parser is a chunk fetched the first time a file
+needs it, not by `preloadChunks`, and one that fails to load leaves the file
+plain. `editorHighlight` (`document.tsx`) colours keywords, strings,
+literals, comments, names being defined, properties, types and functions,
+tags, operators and Markdown headings from the theme's tokens.
 
 ## Templates
 

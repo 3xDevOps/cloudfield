@@ -18,4 +18,8 @@ describe('parseDelimited', () => {
     expect(parseDelimited('1\n2\n3\n4\n', ',', 2)).toEqual({ rows: [['1'], ['2']], more: true })
     expect(parseDelimited('1\n2\n', ',', 2)).toEqual({ rows: [['1'], ['2']], more: false })
   })
+
+  it('skips one byte order mark', () => {
+    expect(parseDelimited('\uFEFF"id","name"\n', ',', 10).rows).toEqual([['id', 'name']])
+  })
 })

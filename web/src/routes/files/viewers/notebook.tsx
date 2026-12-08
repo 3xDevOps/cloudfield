@@ -17,26 +17,45 @@ interface Output {
 
 interface Notebook {
   metadata?: { language_info?: { name?: string }; kernelspec?: { language?: string } }
-  cells?: { cell_type: string; source: Text; outputs?: Output[] }[]
+  cells: { cell_type: string; source: Text; outputs?: Output[] }[]
 }
 
 const joined = (text: Text | undefined) => (Array.isArray(text) ? text.join('') : text ?? '')
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isText = (value: unknown) => typeof value === 'string' || (Array.isArray(value) && value.every((line) => typeof line === 'string'))
+function isOutput(output: unknown) {
+  if (!isRecord(output) || typeof output.output_type !== 'string' || (output.text !== undefined && !isText(output.text))) return false
+  const { data } = output
+  return data === undefined || (isRecord(data) && ['image/png', 'image/jpeg', 'text/plain'].every((type) => data[type] === undefined || isText(data[type])))
+}
+const isCell = (cell: unknown) =>
+  isRecord(cell) && typeof cell.cell_type === 'string' && isText(cell.source) && (cell.outputs === undefined || (Array.isArray(cell.outputs) && cell.outputs.every(isOutput)))
+
+/** The notebook in text, or why this viewer cannot show it. */
+function readNotebook(text: string): Notebook | string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (err) {
+    return `This notebook is not valid JSON: ${message(err)}`
+  }
+  if (isRecord(parsed) && typeof parsed.nbformat === 'number' && parsed.nbformat < 4) {
+    return `This notebook is in nbformat ${parsed.nbformat}, which this viewer does not read. Source has its text.`
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.cells) || !parsed.cells.every(isCell)) return 'This is not a notebook this viewer reads. Source has its text.'
+  return parsed as unknown as Notebook
+}
+
 /** Read-only. HTML outputs are never rendered: they would run with the dashboard's origin. */
 export function NotebookView({ text }: { text: string }) {
-  const parsed = useMemo((): Notebook | Error => {
-    try {
-      return JSON.parse(text) as Notebook
-    } catch (err) {
-      return new Error(message(err))
-    }
-  }, [text])
-  if (parsed instanceof Error) return <Notice alert>This notebook is not valid JSON: {parsed.message}</Notice>
-  const lang = parsed.metadata?.language_info?.name ?? parsed.metadata?.kernelspec?.language ?? ''
+  const notebook = useMemo(() => readNotebook(text), [text])
+  if (typeof notebook === 'string') return <Notice alert>{notebook}</Notice>
+  const lang = notebook.metadata?.language_info?.name ?? notebook.metadata?.kernelspec?.language ?? ''
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
       <div className="mx-auto flex max-w-3xl flex-col gap-3">
-        {(parsed.cells ?? []).map((cell, index) =>
+        {notebook.cells.map((cell, index) =>
           cell.cell_type === 'markdown' ? (
             <Markdown key={index} text={joined(cell.source)} />
           ) : (

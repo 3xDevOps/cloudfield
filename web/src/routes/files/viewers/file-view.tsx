@@ -1,26 +1,28 @@
 import { type ReactNode, useEffect, useState } from 'react'
+import type { EditorView } from '@codemirror/view'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Markdown } from '@/components/ui/markdown'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { Api } from '@/lib/api'
+import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
 import { errorSentence } from '@/lib/format'
 import { EditableDocument, Notice } from '@/routes/files/document'
-import type { FileKind } from '@/routes/files/kinds'
-import { useFileOps } from '@/routes/files/ops'
+import { blobType, type FileKind } from '@/routes/files/kinds'
+import { type FileOps, useFileOps } from '@/routes/files/ops'
 import type { FileTarget } from '@/routes/files/paths'
 import { baseName, type Selection } from '@/routes/files/sources'
-import { BytesView, decodeBase64 } from '@/routes/files/viewers/bytes'
+import { BytesView } from '@/routes/files/viewers/bytes'
 import { SvgImage } from '@/routes/files/viewers/image'
+import { MarkdownPreview } from '@/routes/files/viewers/markdown'
 import { NotebookView } from '@/routes/files/viewers/notebook'
 import { FileCard, ViewerBar } from '@/routes/files/viewers/parts'
-import { type Hold, viewerFor } from '@/routes/files/viewers/registry'
+import { type Hold, previewAbove, viewerFor } from '@/routes/files/viewers/registry'
 import { TableView } from '@/routes/files/viewers/table'
 import type { FileDocumentState, FileDraftState } from '@/store/files'
 
 /** The open file, shown the way its kind reads best. */
-export function FileView({ selection, client, document, draft, canEdit, reveal, hold, onChange, onSave }: {
+export function FileView({ selection, client, document, draft, canEdit, reveal, hold, onChange, onSave, onOpen, onEditor }: {
   selection: Selection
   client: Api
   document?: FileDocumentState
@@ -30,17 +32,20 @@ export function FileView({ selection, client, document, draft, canEdit, reveal, 
   hold: Hold
   onChange: (content: string) => void
   onSave: () => void
+  /** Opens another file of the same source. */
+  onOpen: (path: string) => void
+  onEditor: (view: EditorView | null) => void
 }) {
   const ops = useFileOps(selection, client)
   const { path } = selection
   const viewer = viewerFor(path)
   const [asText, setAsText] = useState(false)
   const download = ops.can.download
-    ? () => void ops.download(path).then((result) => saveFile(new Blob([decodeBase64(result.content_base64)]), baseName(path)), (err) => toast.error(errorSentence(err)))
+    ? () => void ops.download(path).then((result) => saveFile(new Blob([decodeBase64(result.content_base64)], { type: blobType(path) }), baseName(path)), (err) => toast.error(errorSentence(err)))
     : undefined
   const downloadButton = download && <Button onClick={download}>Download</Button>
   const editor = (readOnly = false) => (
-    <EditableDocument path={path} document={document} draft={readOnly ? undefined : draft} canEdit={canEdit && !readOnly} reveal={reveal} onChange={onChange} onSave={onSave} />
+    <EditableDocument path={path} document={document} draft={readOnly ? undefined : draft} canEdit={canEdit && !readOnly} reveal={reveal} onChange={onChange} onSave={onSave} onView={onEditor} />
   )
 
   if (hold.held) {
@@ -50,7 +55,7 @@ export function FileView({ selection, client, document, draft, canEdit, reveal, 
       </FileCard>
     )
   }
-  if (viewer.bytes) return <BytesView ops={ops} path={path} kind={viewer.kind} />
+  if (viewer.bytes && !hold.waiting) return <BytesView ops={ops} path={path} kind={viewer.kind} onEditor={onEditor} />
   if (!document || document.loading) return <Notice>Loading file…</Notice>
   if (asText) return editor(true)
   if (document.binary) {
@@ -67,21 +72,25 @@ export function FileView({ selection, client, document, draft, canEdit, reveal, 
       path={path}
       kind={viewer.kind}
       content={draft?.content ?? document.content}
-      initial={reveal?.line || !document.content || unsaved ? 'source' : 'preview'}
+      initial={reveal?.line || !document.content || unsaved || (viewer.kind === 'markdown' && document.size > previewAbove) ? 'source' : 'preview'}
       reveal={reveal}
       editor={editor()}
+      ops={ops}
+      onOpen={onOpen}
       onDownload={download}
     />
   )
 }
 
-function Previewed({ path, kind, content, initial, reveal, editor, onDownload }: {
+function Previewed({ path, kind, content, initial, reveal, editor, ops, onOpen, onDownload }: {
   path: string
   kind: FileKind
   content: string
   initial: string
   reveal?: FileTarget | null
   editor: ReactNode
+  ops: FileOps
+  onOpen: (path: string) => void
   onDownload?: () => void
 }) {
   const [view, setView] = useState(initial)
@@ -103,11 +112,7 @@ function Previewed({ path, kind, content, initial, reveal, editor, onDownload }:
       {view === 'source' ? editor
         : kind === 'csv' || kind === 'tsv' ? <TableView text={content} delimiter={kind === 'tsv' ? '\t' : ','} />
           : kind === 'notebook' ? <NotebookView text={content} />
-            : (
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-                <div className="mx-auto max-w-3xl"><Markdown text={content} /></div>
-              </div>
-            )}
+            : <MarkdownPreview path={path} text={content} ops={ops} onOpen={onOpen} />}
     </>
   )
 }

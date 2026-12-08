@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
+import type { EditorView } from '@codemirror/view'
 import { Button } from '@/components/ui/button'
+import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
 import { message } from '@/lib/format'
-import { Notice } from '@/routes/files/document'
-import type { FileKind } from '@/routes/files/kinds'
+import { EditableDocument, Notice } from '@/routes/files/document'
+import { blobType, type FileKind } from '@/routes/files/kinds'
 import type { FileOps } from '@/routes/files/ops'
 import { baseName } from '@/routes/files/sources'
 import { ImageView, useObjectURL } from '@/routes/files/viewers/image'
@@ -12,14 +14,15 @@ import { useStore } from '@/store'
 
 type Loaded = { blob: Blob; size: number; pdf: boolean } | { error: string }
 
-export const decodeBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
+const ignore = () => {}
 
 /** An image, PDF, video or audio file, read once with the source's download.
  * A change to the checkout does not reread it; Reload does. */
-export function BytesView({ ops, path, kind }: { ops: FileOps; path: string; kind: FileKind }) {
+export function BytesView({ ops, path, kind, onEditor }: { ops: FileOps; path: string; kind: FileKind; onEditor: (view: EditorView | null) => void }) {
   const [reload, setReload] = useState(0)
   const [loaded, setLoaded] = useState<Loaded>()
   const [unplayable, setUnplayable] = useState(false)
+  const [text, setText] = useState<string>()
   const old = useStore((s) => ops.source.kind !== 'home' && !s.info?.features?.includes('file-ops'))
   useEffect(() => {
     let live = true
@@ -30,8 +33,7 @@ export function BytesView({ ops, path, kind }: { ops: FileOps; path: string; kin
         if (!live) return
         const bytes = decodeBase64(result.content_base64)
         const pdf = new TextDecoder().decode(bytes.subarray(0, 5)) === '%PDF-'
-        // The browser's PDF viewer takes a blob URL only with the PDF type.
-        setLoaded({ blob: new Blob([bytes], kind === 'pdf' ? { type: 'application/pdf' } : {}), size: result.size, pdf })
+        setLoaded({ blob: new Blob([bytes], { type: blobType(path) }), size: result.size, pdf })
       },
       (err) => live && setLoaded({ error: message(err) }),
     )
@@ -43,7 +45,6 @@ export function BytesView({ ops, path, kind }: { ops: FileOps; path: string; kin
   const url = useObjectURL(blob)
   const onReload = () => setReload((value) => value + 1)
   const onDownload = blob && ops.can.download ? () => saveFile(blob, baseName(path)) : undefined
-  const download = onDownload && <Button onClick={onDownload}>Download</Button>
 
   if (loaded && 'error' in loaded) {
     return (
@@ -53,11 +54,18 @@ export function BytesView({ ops, path, kind }: { ops: FileOps; path: string; kin
     )
   }
   if (!loaded || !url) return <Notice>Loading file…</Notice>
-  if (kind === 'image') return <ImageView path={path} url={url} size={loaded.size} onReload={onReload} onDownload={onDownload} />
+  if (text !== undefined) return <EditableDocument path={path} document={{ content: text, truncated: false }} canEdit={false} onChange={ignore} onSave={ignore} onView={onEditor} />
   const cannot = kind === 'pdf'
     ? !navigator.pdfViewerEnabled ? 'This browser has no PDF viewer.' : !loaded.pdf ? 'This file does not start like a PDF.' : ''
-    : unplayable ? 'This browser cannot play this file.' : ''
-  if (cannot) return <FileCard path={path} size={loaded.size} actions={download}>{cannot}</FileCard>
+    : unplayable ? kind === 'image' ? 'This picture cannot be shown.' : 'This browser cannot play this file.' : ''
+  if (cannot) {
+    return (
+      <FileCard path={path} size={loaded.size} actions={<>{onDownload && <Button onClick={onDownload}>Download</Button>}<Button variant="secondary" onClick={() => void loaded.blob.text().then(setText)}>Open as text</Button></>}>
+        {cannot}
+      </FileCard>
+    )
+  }
+  if (kind === 'image') return <ImageView path={path} url={url} size={loaded.size} onReload={onReload} onDownload={onDownload} onError={() => setUnplayable(true)} />
   return (
     <>
       <ViewerBar onReload={onReload} onDownload={onDownload} />

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { type FileKind, fileKind } from '@/routes/files/kinds'
 import { baseName, parentPath, type Selection, sourceKey } from '@/routes/files/sources'
 import { useStore } from '@/store'
@@ -19,12 +19,15 @@ export function viewerFor(path: string): Viewer {
   return { kind, bytes: byteKinds.includes(kind), preview: previewKinds.includes(kind) }
 }
 
+export const previewAbove = 256 << 10
 export const plainAbove = 2 << 20
 export const askAbove = 16 << 20
 
 export interface Hold {
   /** From the folder listing, when the folder was listed. */
   size?: number
+  /** The file was not read yet, and the folder listing that would size it is loading. */
+  waiting: boolean
   held: boolean
   open: () => void
 }
@@ -33,7 +36,17 @@ export interface Hold {
 export function useHold(selection: Selection, read: boolean): Hold {
   const key = sourceKey(selection, selection.path)
   const name = baseName(selection.path)
-  const size = useStore((s) => s.trees[sourceKey(selection, parentPath(selection.path))]?.entries.find((entry) => entry.name === name)?.size)
+  const listing = useStore((s) => s.trees[sourceKey(selection, parentPath(selection.path))])
+  const size = listing?.entries.find((entry) => entry.name === name)?.size
   const [opened, setOpened] = useState('')
-  return { size, held: !read && opened !== key && (size ?? 0) > askAbove, open: () => setOpened(key) }
+  // Once read, a later reread of the listing must not hold the file again.
+  const settled = useRef('')
+  const waiting = !read && settled.current !== key && size === undefined && Boolean(listing?.loading)
+  if (!waiting) settled.current = key
+  return {
+    size,
+    waiting,
+    held: !read && opened !== key && (size ?? 0) > askAbove,
+    open: () => setOpened(key),
+  }
 }

@@ -1,11 +1,11 @@
-/** The first `limit` rows of delimited text. A quoted field may hold the
- * delimiter, line breaks and doubled quotes (RFC 4180). */
+/** The first `limit` rows of delimited text, after one byte order mark. A
+ * quoted field may hold the delimiter, line breaks and doubled quotes (RFC 4180). */
 export function parseDelimited(text: string, delimiter: string, limit: number): { rows: string[][]; more: boolean } {
   const rows: string[][] = []
   let row: string[] = []
   let field = ''
   let quoted = false
-  for (let at = 0; at < text.length; at++) {
+  for (let at = text.startsWith('\uFEFF') ? 1 : 0; at < text.length; at++) {
     const char = text[at]
     if (quoted) {
       if (char !== '"') field += char

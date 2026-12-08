@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatBytes } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -19,13 +19,14 @@ export function useObjectURL(blob: Blob | undefined): string | undefined {
   return made && made.blob === blob ? made.url : undefined
 }
 
-export function ImageView({ path, url, size, lead, onReload, onDownload }: {
+export function ImageView({ path, url, size, lead, onReload, onDownload, onError }: {
   path: string
   url: string
   size?: number
   lead?: ReactNode
   onReload?: () => void
   onDownload?: () => void
+  onError?: () => void
 }) {
   const [fit, setFit] = useState('fit')
   const [natural, setNatural] = useState<{ width: number; height: number }>()
@@ -49,15 +50,16 @@ export function ImageView({ path, url, size, lead, onReload, onDownload }: {
           style={{ background: checkerboard }}
           className={cn('m-auto', fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none')}
           onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+          onError={onError}
         />
       </div>
     </>
   )
 }
 
-/** SVG runs script in a document, so it is only ever drawn by an `img`. */
+/** SVG runs script in a document, so it is only ever drawn by an `img`, from
+ * a data URL: opened as a page, that has no origin, where a blob URL would
+ * run with the dashboard's. */
 export function SvgImage({ path, content, lead, onDownload }: { path: string; content: string; lead: ReactNode; onDownload?: () => void }) {
-  const blob = useMemo(() => new Blob([content], { type: 'image/svg+xml' }), [content])
-  const url = useObjectURL(blob)
-  return url ? <ImageView path={path} url={url} lead={lead} onDownload={onDownload} /> : null
+  return <ImageView path={path} url={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}`} lead={lead} onDownload={onDownload} />
 }

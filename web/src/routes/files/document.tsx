@@ -3,7 +3,7 @@ import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { openSearchPanel, searchKeymap } from '@codemirror/search'
+import { searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import {
   Decoration,
@@ -28,19 +28,22 @@ import { baseName, sourceKey, type WorkspaceSource } from '@/routes/files/source
 import { plainAbove } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 
-export const editorCommands = {
-  view: null as EditorView | null,
-  openSearch() {
-    if (this.view) openSearchPanel(this.view)
+export const editorHighlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier], color: 'var(--accent-text)' },
+  { tag: tags.heading, color: 'var(--accent-text)', fontWeight: '600' },
+  { tag: [tags.link, tags.url], color: 'var(--accent-text)', textDecoration: 'underline' },
+  { tag: [tags.string, tags.regexp, tags.inserted], color: 'var(--state-done)' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.escape, tags.unit, tags.constant(tags.name), tags.changed], color: 'var(--state-needs-you)' },
+  { tag: [tags.comment, tags.quote], color: 'var(--text-muted)', fontStyle: 'italic' },
+  { tag: [tags.operator, tags.punctuation, tags.meta], color: 'var(--text-muted)' },
+  {
+    tag: [tags.typeName, tags.className, tags.namespace, tags.macroName, tags.function(tags.variableName), tags.function(tags.propertyName), tags.function(tags.definition(tags.variableName))],
+    color: 'var(--state-working)',
   },
-}
-
-const editorHighlight = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--accent-text)' },
-  { tag: tags.string, color: 'var(--state-done)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--state-needs-you)' },
-  { tag: tags.comment, color: 'var(--text-muted)', fontStyle: 'italic' },
-  { tag: [tags.typeName, tags.function(tags.variableName)], color: 'var(--state-working)' },
+  { tag: [tags.propertyName, tags.definition(tags.variableName), tags.labelName, tags.self, tags.invalid, tags.deleted], color: 'var(--state-failed)' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
 ])
 
 const editorTheme = EditorView.theme({
@@ -105,6 +108,7 @@ export function EditableDocument({
   reveal,
   onChange,
   onSave,
+  onView,
 }: {
   path: string
   document?: { content: string; truncated: boolean; loading?: boolean }
@@ -114,6 +118,7 @@ export function EditableDocument({
   reveal?: FileTarget | null
   onChange: (content: string) => void
   onSave: () => void
+  onView?: (view: EditorView | null) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
@@ -153,10 +158,10 @@ export function EditableDocument({
       parent: host.current,
     })
     view.current = editor
-    editorCommands.view = editor
     setMounted(editor)
+    onView?.(editor)
     return () => {
-      if (editorCommands.view === editor) editorCommands.view = null
+      onView?.(null)
       editor.destroy()
       view.current = null
       setMounted(null)

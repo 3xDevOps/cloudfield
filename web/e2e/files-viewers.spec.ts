@@ -1,7 +1,9 @@
 // A session's image and Markdown file through a real browser, gateway and
-// server. The PNG's bytes come from files.download and show as an image with
-// its pixel size, and Download saves those same bytes; the Markdown file
-// opens rendered, with its source one click away.
+// server. The PNG, opened from the terminal, comes from files.download and
+// shows as an image with its pixel size, and Download saves those same bytes;
+// the Markdown file, opened from the explorer's tree, renders with the PNG it
+// names by a relative path drawn from the checkout, and its source one click
+// away.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -18,7 +20,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAEUlEQVR
 // Redrawn each second so output printed before the terminal attached is not the only copy.
 const agent = `while :; do
   printf '\\033[2J\\033[H'
-  printf '%s\\r\\n' 'logo.png' 'notes.md'
+  printf '%s\\r\\n' 'logo.png'
   sleep 1
 done`
 
@@ -28,7 +30,7 @@ test('a session shows its PNG as an image and its Markdown rendered', async ({ p
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   writeFileSync(path.join(repo, 'logo.png'), png)
-  writeFileSync(path.join(repo, 'notes.md'), '# Notes\n\nSome **bold** text.\n')
+  writeFileSync(path.join(repo, 'notes.md'), '# Notes\n\nSome **bold** text.\n\n![logo](logo.png)\n')
   execFileSync('git', ['-C', repo, 'add', '-A'])
   execFileSync('git', ['-C', repo, '-c', 'user.name=E2E', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'viewers'])
   await seedWorkspace(alice, aether.server.addr, repo)
@@ -43,7 +45,7 @@ test('a session shows its PNG as an image and its Markdown rendered', async ({ p
   await page.goto(`${alice.url}&run=${run.id}`)
   const views = new SessionViews(page)
   const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
-  await expect(rows).toContainText('notes.md', { timeout: 3 * 60 * 1000 })
+  await expect(rows).toContainText('logo.png', { timeout: 3 * 60 * 1000 })
 
   await expect(async () => {
     await clickOutput(page, rows, 'logo.png')
@@ -56,9 +58,14 @@ test('a session shows its PNG as an image and its Markdown rendered', async ({ p
   expect(download.suggestedFilename()).toBe('logo.png')
   expect(readFileSync(await download.path())).toEqual(png)
 
-  await clickOutput(page, rows, 'notes.md')
+  // The panel is too narrow for the tree beside the viewer, so Files swaps the tree in.
+  const tree = page.getByRole('complementary', { name: 'Files' })
+  await viewer.getByRole('button', { name: 'Files', exact: true }).click()
+  await tree.getByRole('treeitem', { name: 'notes.md', exact: true }).click()
+  await expect(tree).toBeHidden()
   await expect(viewer.locator('header')).toContainText('notes.md')
   await expect(viewer.getByRole('heading', { name: 'Notes' })).toBeVisible()
+  await expect(viewer.getByRole('img', { name: 'logo' })).toHaveJSProperty('naturalWidth', 3)
   await viewer.getByRole('tab', { name: 'Source', exact: true }).click()
   await expect(viewer.locator('.cm-content')).toContainText('# Notes')
 })

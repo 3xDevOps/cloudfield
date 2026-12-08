@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { openSearchPanel } from '@codemirror/search'
+import type { EditorView } from '@codemirror/view'
 import { ArrowLeft, Search, X } from '@/components/icons'
+import { ErrorBoundary } from '@/components/lazy-chunk'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -7,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { DiffDocument, editorCommands } from '@/routes/files/document'
+import { DiffDocument } from '@/routes/files/document'
 import type { FileTarget } from '@/routes/files/paths'
 import { isBaseBranch, type SelectFile, type Selection, sourceKey, tildePath } from '@/routes/files/sources'
 import { FileView } from '@/routes/files/viewers/file-view'
@@ -66,6 +69,7 @@ export function FileEditor({
   const handleDraftChange = useCallback((content: string) => updateDraft(key, content), [key, updateDraft])
   const [reload, setReload] = useState(0)
   const [committing, setCommitting] = useState(false)
+  const [editorView, setEditorView] = useState<EditorView | null>(null)
   const loaded = useRef<Record<string, number>>({})
   const request = useRef<Record<string, number>>({})
   const reloadDiscard = useRef<Record<string, number>>({})
@@ -76,7 +80,7 @@ export function FileEditor({
   const viewer = viewerFor(selection.path)
   const hold = useHold(selection, documentPresent)
   useEffect(() => {
-    if (mode !== 'file' || documentLoading || viewer.bytes || hold.held) return
+    if (mode !== 'file' || documentLoading || viewer.bytes || hold.held || hold.waiting) return
     if (documentPresent && loaded.current[key] === reload) return
     if (documentPresent && reloadDiscard.current[key] !== reload) return
     loaded.current[key] = reload
@@ -108,7 +112,7 @@ export function FileEditor({
         if (stale()) return
         setDocument(key, { ...blank, loading: false, error: message(err) })
       })
-  }, [clearDraft, client, documentLoading, documentPresent, epoch, hold.held, identityEpoch, key, mode, reload, selectedRunID, selectedWorkspaceID, selection.kind, selection.path, setDocument, viewer.bytes])
+  }, [clearDraft, client, documentLoading, documentPresent, epoch, hold.held, hold.waiting, identityEpoch, key, mode, reload, selectedRunID, selectedWorkspaceID, selection.kind, selection.path, setDocument, viewer.bytes])
 
   const save = async () => {
     const currentState = useStore.getState()
@@ -176,10 +180,12 @@ export function FileEditor({
             <p className="truncate font-code text-ui-sm text-text" title={shownPath(selection)}>{shownPath(selection)}</p>
             <p className="truncate text-ui-xs text-muted" title={selection.label}>{selection.label}</p>
           </div>
-          <Button variant="ghost" size="sm" hint="Find and replace (Ctrl/Cmd-F)" aria-label="Find and replace" onClick={() => editorCommands.openSearch()}>
-            <Search />
-            <span className="max-sm:hidden">Find</span>
-          </Button>
+          {editorView && (
+            <Button variant="ghost" size="sm" hint="Find and replace (Ctrl/Cmd-F)" aria-label="Find and replace" onClick={() => openSearchPanel(editorView)}>
+              <Search />
+              <span className="max-sm:hidden">Find</span>
+            </Button>
+          )}
           {viewer.bytes || document?.binary ? null : text && !canEdit ? (
             <Badge title="You can read this file but not change it.">Read-only</Badge>
           ) : (
@@ -262,7 +268,23 @@ export function FileEditor({
       )}
       {mode === 'diff' && runFile && selection.kind === 'workspace'
         ? <DiffDocument client={client} selection={selection} epoch={epoch} />
-        : !document?.error && <FileView key={key} selection={selection} client={client} document={document} draft={draft} canEdit={canEdit} reveal={reveal} hold={hold} onChange={handleDraftChange} onSave={keySave} />}
+        : !document?.error && (
+          <ErrorBoundary key={key}>
+            <FileView
+              selection={selection}
+              client={client}
+              document={document}
+              draft={draft}
+              canEdit={canEdit}
+              reveal={reveal}
+              hold={hold}
+              onChange={handleDraftChange}
+              onSave={keySave}
+              onOpen={(path) => onSelect(selection, path)}
+              onEditor={setEditorView}
+            />
+          </ErrorBoundary>
+        )}
       {committing && (
         <CommitDialog
           branch={branch}
