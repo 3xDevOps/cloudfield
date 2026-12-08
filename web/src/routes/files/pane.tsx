@@ -42,7 +42,7 @@ export function FilesPane({
         <aside
           aria-label="Files"
           hidden={editing}
-          className={cn('flex min-h-0 flex-col bg-chrome', narrow ? 'min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam')}
+          className={cn('flex min-h-0 flex-col bg-chrome', narrow ? 'min-w-0 flex-1' : 'w-[calc(280px+var(--main-tab-w,0px))] shrink-0 border-r border-seam')}
         >
           <div className="tab-room-first flex min-h-0 flex-1 flex-col overflow-y-auto">
             {narrow && open && (

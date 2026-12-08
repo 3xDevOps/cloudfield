@@ -135,6 +135,11 @@ div.xterm .xterm-viewport {
   padding-top: calc(var(--main-tab-h, 0px) * var(--tab-room, 1) + --spacing(--value(number)));
 }
 
+/* At least as tall as the tab while beside it, so the line under the row meets the tab's. */
+@utility min-h-tab-* {
+  min-height: max(--spacing(--value(number)), calc(var(--main-tab-h, 0px) * var(--tab-room, 1)));
+}
+
 /* In a column of rows, only the first one shown sits in the corner. */
 @utility tab-room-first {
   & > :not(:empty) ~ * {
