@@ -46,7 +46,7 @@ function recorded(number: number, over: Partial<RecordedPullRequest> = {}): Reco
 
 function Harness({ record }: { record: ReturnType<typeof toRecord> }) {
   useRecordedPullRequestReads(record)
-  const pullRequest = useRunPullRequest(record, agent, 'Claude Code')
+  const pullRequest = useRunPullRequest(record, agent, 'Claude Code', nav)
   return <>{pullRequest.panel}<RunBranches run={record} pullRequest={pullRequest} nav={nav} inset={false} /></>
 }
 
@@ -122,8 +122,10 @@ it('keeps the branch and last commit, and the branch the checkout moved to, with
   expect(section.queryByRole('list')).toBeNull()
 })
 
-it('groups a multi-repo session by repo, each with a button that opens its changes', async () => {
-  renderFor([recorded(4, { repo: docs.id, repository: 'acme/docs', url: 'https://github.com/acme/docs/pull/4' })], {
+it('groups a multi-repo session by repo, each with its changes and its own checks', async () => {
+  const url = 'https://github.com/acme/docs/pull/4'
+  vi.mocked(api.runPRFeedback).mockImplementation(async ({ repo }) => (repo ? tracked(4, { repository: 'acme/docs', url }) : { ...tracked(7), pull_request: null }))
+  renderFor([recorded(4, { repo: docs.id, repository: 'acme/docs', url }), recorded(3, { repo: docs.id, repository: 'acme/docs', url: 'https://github.com/acme/docs/pull/3' })], {
     repos: [
       { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
       { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
@@ -131,10 +133,13 @@ it('groups a multi-repo session by repo, each with a button that opens its chang
   })
   const section = within(await screen.findByRole('region', { name: 'Branches and pull requests' }))
   expect(section.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([workspace.name, docs.name])
-  expect(titles(await section.findByRole('list', { name: 'Pull requests in docs-site' }))).toEqual(['Change 4'])
+  const list = await section.findByRole('list', { name: 'Pull requests in docs-site' })
+  await waitFor(() => expect(titles(list)).toEqual(['Retry uploads', 'Change 3']))
   expect(section.queryByRole('list', { name: `Pull requests in ${workspace.name}` })).toBeNull()
   fireEvent.click(section.getByRole('button', { name: 'Open changes in docs-site' }))
   expect(nav.go).toHaveBeenCalledWith('changes', undefined, { repo: docs.id })
+  fireEvent.click(within(list).getByRole('button', { name: '1 failing' }))
+  expect(await screen.findByRole('dialog', { name: 'Pull request #4' })).toBeTruthy()
 })
 
 it('reads again on a run.pr event for the session', async () => {

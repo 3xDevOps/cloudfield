@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
+import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { RecordedPullRequest } from '@/lib/types'
@@ -86,3 +87,14 @@ export function joinPullRequests(recorded: RecordedPullRequest[], tracked: Sessi
 const rank = (pr: SessionPullRequest) => (pr.state !== 'open' ? 2 : pr.checks ? 0 : 1)
 
 export const byRank = (a: SessionPullRequest, b: SessionPullRequest) => rank(a) - rank(b)
+
+const severity: Partial<Record<Tone, number>> = { failed: 3, working: 2, neutral: 1 }
+
+export function leadPullRequest(rows: SessionPullRequest[]): SessionPullRequest | undefined {
+  const tracked = rows.filter((pr) => pr.checks && pr.state === 'open')
+  return tracked.find((pr) => !pr.repo)
+    ?? tracked.sort((a, b) => (severity[b.checks!.tone] ?? 0) - (severity[a.checks!.tone] ?? 0))[0]
+    ?? rows.find((pr) => pr.state === 'open')
+    ?? rows.find((pr) => pr.checks && !pr.repo)
+    ?? rows[0]
+}

@@ -878,9 +878,10 @@ mode), the header's primary action when there is one, and **More**. Under it
 the tabs **Chat**, **Terminal** and **Changes** fill a 44px row; a Standard
 session orders them **Terminal**, **Chat**, **Changes**. **Changes** carries
 the muted `+N −M` of the latest snapshot, unless it was truncated, and drops
-it below 400px while a fourth tab shows. The pull request, with its checks,
-feedback and **Watch PR**, would crowd the tabs, so it sits in a 44px row of
-its own under them on the Changes tab only. A session on an added login, on
+it below 400px while a fourth tab shows. The lead pull request, with its checks,
+**Watch PR** and **+N**, would crowd the tabs, so it sits in a 44px row of
+its own under them on the Changes tab only; **+N** opens the Details sheet
+at **Branch and pull requests**. A session on an added login, on
 a default login billed per use, or moved to another account by a fallback,
 has the account on a line of its own
 under the title (from a server with the `logins` feature, or for a run that
@@ -4090,7 +4091,8 @@ order:
    shows only its dot, still read out.
 4. The multiplayer controls' words, in three steps: short words, then none,
    then no countdown ([Multiplayer controls](#multiplayer-controls)).
-5. The pull request, which moves into **More**, as it does under 560px.
+5. The pull request and its **+N**, which move into **More**, as they do
+   under 560px.
 6. The panel switches, which become one **Panels** menu button.
 7. The account line on another member's account or a login billed per
    use, which then truncates to what the row has left; under 800px, where
@@ -4229,29 +4231,44 @@ no layer of a view rises over the tab. A tile whose main view
 is a panel view marks no part. A phone has its own header and tabs; see
 [Phone session](#phone-session).
 
-A session with a pull request shows it before the primary action
+A session with a pull request shows one of them before the primary action
 (`pull-request.tsx`), and under **More** in a row under 560px or one that
-folded it: `#412`, a link to the pull request on GitHub, then the
-state of its checks as a button, **2 failing**, **Checks running**, **Checks
-passed** or **No checks**, and **Merged** or **Closed** once it is. Failing
-wins over running, and running over passed. An answer that failed part-way,
-or stopped at its limit of 100 checks, may be missing some: it still reports
-a failure it saw, and otherwise reads **Checks incomplete**, never passed. A
-row under 480px wide keeps the dot and the failing count. The panel is
-mounted beside the header, not in that row, so a send waiting for control
-survives the row leaving while the composer has focus on a phone. The server stores no pull request, so the
-dashboard reads it (`routes/diff/publish-pr.ts`): `run.pr.feedback` for the
-pull request from the checkout's branch on its GitHub remote into the session's
-base branch, the same target the Publish dialog fills in, or one a member
-typed into that dialog and found or opened a pull request at. It asks once
-when the session page opens, every 60
+folded it. The first that matches leads:
+
+1. A tracked open pull request (below): the primary repo's, else the one
+   with the worst checks, failing, then running, then the rest.
+2. The newest open one the server recorded.
+3. The primary repo's tracked one, else the newest.
+
+The lead is `#412`, or `api#412` on a
+[multi-repo session](#multi-repo-sessions), a link to the pull request on
+GitHub. An open one adds the assistant's button and **Watch PR**, then,
+when it is the tracked one, the state of its checks as a button, **2
+failing**, **Checks running**, **Checks passed** or **No checks**, and
+otherwise a muted **Open** or **Draft**. A merged or closed one adds only a muted **Merged**
+or **Closed**. Failing wins over running, and running over passed. An answer
+that failed part-way, or stopped at its limit of 100 checks, may be missing
+some: it still reports a failure it saw, and otherwise reads **Checks
+incomplete**, never passed. A row under 480px wide keeps the dot and the
+failing count. A session with more than one pull request adds **+N**, the
+number of the others, led by a failed dot when another repo's tracked one
+has failing checks; it and the **More** item "All pull requests (10)" open
+[Details](#details) at **Branch and pull requests**. **More** names the
+lead as "Pull request #412" with its checks or state. An ended session
+keeps its lead, read from what the server recorded. The panel is mounted
+beside the header, not in that row, so a send waiting for control survives
+the row leaving while the composer has focus on a phone. The tracked pull
+request of each repo is read live (`routes/diff/publish-pr.ts`):
+`run.pr.feedback` for the pull request from the checkout's branch on its
+GitHub remote into the session's base branch, the same target the Publish
+dialog fills in, or one a member typed into that dialog and found or opened
+a pull request at. It asks once when the session page opens, every 60
 seconds while the page is visible, after each push or creation in the
 dialog, and at once on a `run.pr` or `git.branch` event for the session. The header and the [git card](#changes-view-and-publish)
 share one poll per session however many of them are mounted. It re-reads `run.git.status` only when the answer says the branch or
 HEAD moved. Both calls execute `git` and `gh` in the session's sandbox, so the
-check state exists only while the session is `running` or `needs-attention`: a
-session that leaves those states keeps the link and drops the state, and a page
-loaded after that shows neither. The board and sidebar show no pull request.
+check state exists only while the session is `running` or `needs-attention`.
+The board and sidebar show no pull request.
 See
 [Changes view and Publish](#changes-view-and-publish) for the panel the button
 opens.
@@ -6356,13 +6373,12 @@ gateway lists the `run.repos` method.
   primary plus `repo` (the server refuses another `workspace_id`), and open
   files are keyed by `repo` as well. The changed-file dots come from that
   repo's patch.
-- **Pull requests.** The header's pull-request group becomes one chip, **2
-  PRs**, with the worst check state of them (failing, then running, then the
-  rest). It opens a list of repo, `#number` link, state and checks, and
-  **Feedback** opens the usual panel for that repo (`repo-pull-requests.tsx`).
-  A pull request is tracked per session and repo in `publish-pr.ts`.
-  [Details](#details) groups every repo's branch and pull requests under
-  the repo's name.
+- **Pull requests.** A pull request is tracked per session and repo in
+  `publish-pr.ts`. The [header](#header) leads with one of them, as
+  `api#412`, and counts the rest as **+N**; [Details](#details) groups
+  every repo's branch and pull requests under the repo's name, each
+  tracked one with a button that opens that repo's checks and review
+  comments.
 - **Names.** The session header, sidebar rows and board cards read `repo +N` when
   the session has extra repos.
 

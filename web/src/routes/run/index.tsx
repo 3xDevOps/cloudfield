@@ -385,7 +385,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Chat's rail only shows open comments while Chat itself is on screen;
   // otherwise Details must keep showing them, or they appear nowhere.
   const notesShownInRail = view === 'session' && notesWide
-  const pullRequest = useRunPullRequest(run, agent, agentName)
+  const pullRequest = useRunPullRequest(run, agent, agentName, nav)
   const details = (inset: boolean) => (
     <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
   )
