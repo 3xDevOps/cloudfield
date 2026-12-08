@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronRight, FileSymlink, Folder, FolderOpen, Lock } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ListRow } from '@/components/ui/list-row'
@@ -32,7 +32,7 @@ interface View {
 
 /** One scope's files as a tree: the toolbar, then every folder read lazily
  * from the store's listings. The provider above owns what changes them. */
-export function Explorer({ openPath, touched = noPaths }: { openPath: string | null; touched?: Set<string> }) {
+export function Explorer({ openPath, touched = noPaths, actions }: { openPath: string | null; touched?: Set<string>; actions?: ReactNode }) {
   const explorer = useExplorer()
   const { ops } = explorer
   const expansion = useExpansion()
@@ -87,7 +87,7 @@ export function Explorer({ openPath, touched = noPaths }: { openPath: string | n
 
   return (
     <div data-dir="" className="flex min-h-full flex-col" {...explorer.dropHandlers}>
-      <ExplorerToolbar />
+      <ExplorerToolbar actions={actions} />
       <div
         ref={explorer.tree}
         role="tree"

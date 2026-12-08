@@ -23,6 +23,8 @@ export function runHost(runID: string): string | null {
   return runHostLabel.test(runID) ? `${runID}.aether` : null
 }
 
+type Steerable = Pick<RunRecord, 'id' | 'workspace_id' | 'status' | 'member_id' | 'protected'>
+
 /** A run's checkout inside its container. */
 const checkout = '/workspace'
 
@@ -37,7 +39,7 @@ export const editors: { name: string; link: (host: string) => string }[] = [
  * member may control. A phone has no editor to hand the run to, so it gets
  * neither.
  */
-export function useOpenInEditor(run: RunRecord): { item: ExtraItem | null; dialog: React.ReactNode } {
+export function useOpenInEditor(run: Steerable): { item: ExtraItem | null; dialog: React.ReactNode } {
   const phone = useMediaQuery(phoneScreen)
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -92,4 +94,25 @@ export function useOpenInEditor(run: RunRecord): { item: ExtraItem | null; dialo
     </Dialog>
   )
   return { item, dialog }
+}
+
+/** Open in editor as a toolbar button, offered where the More menu offers it. */
+export function OpenInEditorButton({ run }: { run: Steerable }) {
+  const { item, dialog } = useOpenInEditor(run)
+  if (!item) return null
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        label="Open in editor"
+        hint={item.description ?? 'Open in editor: VS Code, Cursor or Zed over SSH'}
+        aria-disabled={item.disabled || undefined}
+        onClick={(event) => !item.disabled && item.onSelect(event.currentTarget)}
+      >
+        <item.Icon />
+      </Button>
+      {dialog}
+    </>
+  )
 }

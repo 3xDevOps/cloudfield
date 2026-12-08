@@ -14,6 +14,7 @@ import { useFileOps } from '@/routes/files/ops'
 import { closeTab, FilesPane } from '@/routes/files/pane'
 import { type FileSource, fileTabFromSource, fileTabToSelection, homeSource, isLiveRun, sourceKey } from '@/routes/files/sources'
 import { registerRoute, type RouteProps } from '@/routes/registry'
+import { OpenInEditorButton } from '@/routes/run/open-in-editor'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
@@ -111,6 +112,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
               <Explorer
                 openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
                 touched={scope.source.kind === 'workspace' && scope.source.runID ? touchedPaths(scope.source.runID) : undefined}
+                actions={scope.run && <OpenInEditorButton run={scope.run} />}
               />
             }
             open={selection}

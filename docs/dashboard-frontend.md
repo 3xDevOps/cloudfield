@@ -7687,7 +7687,9 @@ is keyed by the signed-in identity, and every answer is dropped when
 The toolbar, `role="toolbar"` and sticky at the top of the tree, leads with
 **Upload**, a labelled button with a menu of **Files…** and **Folder…**,
 then **New file** and **New folder**, and on the right **Download**,
-**Refresh** and **Collapse all**. It does not name the root: the location
+**Refresh**, **Collapse all** and, for a session, **Open in editor**, which
+opens the session page's dialog under its rules
+([Header](#header)). It does not name the root: the location
 picker does on the Files route, and the chat does in a session. With more
 than one row selected, **N selected** and **Clear** take the place of **New
 file** and **New folder**. New and Upload act in the selected folder, or the folder holding

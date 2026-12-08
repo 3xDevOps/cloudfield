@@ -436,7 +436,7 @@ Open a session to see its views:
 | **Chat** | An Enhanced session's messages, tool calls and approvals, with a message box |
 | **Terminal** | A Standard session's agent terminal, and extra shells in its container |
 | **Changes** | The diff against the base branch |
-| **Files** | The session's checkout; **Save** writes your edit into it, **Upload** or dropping files adds files to it, and a row's **…** menu renames, moves, downloads and deletes. **Go to file** (Ctrl/Cmd-P) opens a file by name and **Search** (Ctrl/Cmd-Shift-F) finds text in every file |
+| **Files** | The session's checkout; **Save** writes your edit into it, **Upload** or dropping files adds files to it, and a row's **…** menu renames, moves, downloads and deletes. **Go to file** (Ctrl/Cmd-P) opens a file by name, **Search** (Ctrl/Cmd-Shift-F) finds text in every file, and **Open in editor** opens the checkout in VS Code, Cursor or Zed |
 | **Browser** | A Chromium on the server beside the session, where `localhost` is the session's own app |
 
 On a desktop window, sessions and views sit side by side as tiles. Hover a

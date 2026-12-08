@@ -15,6 +15,7 @@ import { closeTab, FilesPane } from '@/routes/files/pane'
 import type { FileTarget } from '@/routes/files/paths'
 import { fileTabFromSource, fileTabToSelection, sourceKey, type FileSource, type WorkspaceSource } from '@/routes/files/sources'
 import { useRunParams } from '@/routes/run/agent-context'
+import { OpenInEditorButton } from '@/routes/run/open-in-editor'
 import { useStore } from '@/store'
 
 /** Each run's open file, since activeFileKey is shared by every run's tabs. */
@@ -94,6 +95,7 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
               <Explorer
                 openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
                 touched={chosen ? repoTouched : touchedPaths(run.id)}
+                actions={<OpenInEditorButton run={run} />}
               />
             }
             open={selection}
