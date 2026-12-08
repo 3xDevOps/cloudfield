@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,14 +23,20 @@ import (
 
 const (
 	maxFindPaths        = 50_000
+	maxPathBytes        = 4096
 	maxSearchMatches    = 1_000
 	maxSearchQueryBytes = 1_000
 	maxMatchTextBytes   = 400
 	// maxListingBytes bounds the paths of one files.find reply.
 	maxListingBytes    = 8 << 20
 	maxSearchFileBytes = 8 << 20
-	// maxSearchLineBytes is how much of one line is searched.
+	// maxSearchLineBytes is the most of one line searched.
 	maxSearchLineBytes = 1 << 20
+	// One match cannot be stopped, so the bytes of a line it reads times its
+	// program's instructions stay under maxLineWork.
+	maxSearchInsts = 1_000
+	maxLineWork    = maxSearchInsts * 16 << 10
+	maxSearches    = 4
 	// binaryProbeBytes is git's rule: a NUL in this much of a file makes it
 	// binary.
 	binaryProbeBytes = 8000
@@ -221,7 +228,7 @@ func (e *Engine) treeFiles(ctx context.Context, repo, rev string, regular bool) 
 // listablePath reports whether name can be a path in a files.find or
 // files.search reply.
 func listablePath(name string) bool {
-	return name != "" && !strings.HasSuffix(name, "/") && ValidatePath(name) == nil && utf8.ValidString(name)
+	return name != "" && len(name) <= maxPathBytes && !strings.HasSuffix(name, "/") && ValidatePath(name) == nil && utf8.ValidString(name)
 }
 
 // boundPaths sorts paths and keeps as many as one reply holds.
@@ -254,29 +261,57 @@ func (e *Engine) FilesSearch(ctx context.Context, workspace domain.WorkspaceID, 
 	return matches, truncated, err
 }
 
-func compileQuery(q SearchQuery) (*regexp.Regexp, error) {
+// matcher is a compiled query and how much of a line it searches.
+type matcher struct {
+	*regexp.Regexp
+	lineBytes int
+}
+
+func compileQuery(q SearchQuery) (matcher, error) {
 	if err := ValidateSearchQuery(q.Text); err != nil {
-		return nil, err
+		return matcher{}, err
 	}
 	pattern := regexp.QuoteMeta(q.Text)
 	if q.Regex {
-		// Compiled alone first, so an error quotes only the query.
-		if _, err := regexp.Compile(q.Text); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidQuery, err)
-		}
 		pattern = q.Text
+	}
+	flags := syntax.Perl
+	if !q.CaseSensitive {
+		flags |= syntax.FoldCase
+	}
+	parsed, err := syntax.Parse(pattern, flags)
+	if err != nil {
+		return matcher{}, fmt.Errorf("%w: %v", ErrInvalidQuery, err)
+	}
+	prog, err := syntax.Compile(parsed.Simplify())
+	if err != nil {
+		return matcher{}, fmt.Errorf("%w: %v", ErrInvalidQuery, err)
+	}
+	if q.Regex && len(prog.Inst) > maxSearchInsts {
+		return matcher{}, fmt.Errorf("%w: this pattern is too complex", ErrInvalidQuery)
 	}
 	if !q.CaseSensitive {
 		pattern = "(?i)" + pattern
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidQuery, err)
+		return matcher{}, fmt.Errorf("%w: %v", ErrInvalidQuery, err)
 	}
-	return re, nil
+	return matcher{re, min(maxSearchLineBytes, maxLineWork/len(prog.Inst))}, nil
 }
 
-func (e *Engine) filesSearch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, ref string, q SearchQuery, re *regexp.Regexp) ([]SearchMatch, bool, error) {
+// searchTurn waits within ctx until fewer than maxSearches searches read
+// files; done ends this one's turn.
+func (e *Engine) searchTurn(ctx context.Context) (done func(), err error) {
+	select {
+	case e.searches <- struct{}{}:
+		return func() { <-e.searches }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (e *Engine) filesSearch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, ref string, q SearchQuery, re matcher) ([]SearchMatch, bool, error) {
 	if run == "" {
 		repo, rev, err := e.baseRev(workspace, ref)
 		if err != nil {
@@ -291,6 +326,11 @@ func (e *Engine) filesSearch(ctx context.Context, workspace domain.WorkspaceID, 
 	if meta.VM {
 		return e.vmFilesSearch(ctx, run, q, re)
 	}
+	done, err := e.searchTurn(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer done()
 	paths, more, err := e.checkoutFiles(ctx, run, checkout)
 	if err != nil {
 		return nil, false, err
@@ -324,12 +364,17 @@ func (s *searcher) searchFile(root *os.Root, name string) error {
 	if err != nil || info.Size() > maxSearchFileBytes {
 		return nil
 	}
-	return s.scan(name, file)
+	return s.scan(name, io.LimitReader(file, info.Size()))
 }
 
 // searchTree searches the regular files of rev, a ref or a tree, through
 // one git cat-file.
-func (e *Engine) searchTree(ctx context.Context, repo, rev string, re *regexp.Regexp) ([]SearchMatch, bool, error) {
+func (e *Engine) searchTree(ctx context.Context, repo, rev string, re matcher) ([]SearchMatch, bool, error) {
+	done, err := e.searchTurn(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer done()
 	paths, blobs, more, err := e.treeFiles(ctx, repo, rev, true)
 	if err != nil {
 		return nil, false, err
@@ -408,14 +453,14 @@ func (s *searcher) scanBatch(out *bufio.Reader, names []string) error {
 // holds no more.
 type searcher struct {
 	ctx     context.Context
-	re      *regexp.Regexp
+	re      matcher
 	lines   *bufio.Reader
 	matches []SearchMatch
 	full    bool
 }
 
-func newSearcher(ctx context.Context, re *regexp.Regexp) *searcher {
-	return &searcher{ctx: ctx, re: re, lines: bufio.NewReaderSize(nil, maxSearchLineBytes)}
+func newSearcher(ctx context.Context, re matcher) *searcher {
+	return &searcher{ctx: ctx, re: re, lines: bufio.NewReaderSize(nil, re.lineBytes)}
 }
 
 // scan searches name's content, read from r, line by line, unless it is
@@ -444,6 +489,9 @@ func (s *searcher) scan(name string, r io.Reader) error {
 			return nil
 		}
 		for errors.Is(readErr, bufio.ErrBufferFull) {
+			if err = s.ctx.Err(); err != nil {
+				return err
+			}
 			_, readErr = s.lines.ReadSlice('\n')
 		}
 		switch {

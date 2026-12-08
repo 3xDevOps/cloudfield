@@ -2122,8 +2122,9 @@ as `files.tree`, for a quick open and a find in files. `files.find` returns
 the slash-separated path of every file the tree shows, sorted: for a session
 checkout its tracked, untracked and ignored files, without a folder ignored as
 a whole, a symlink, a file reached through a symlinked folder or a deleted
-file; for the base branch every file of the branch. Past 50,000 paths or 8 MiB
-of them it returns the first that fit and `truncated:true`.
+file; for the base branch every file of the branch. A path over 4,096 bytes is
+left out. Past 50,000 paths or 8 MiB of them it returns the first that fit and
+`truncated:true`.
 
 `files.search` reads the files `files.find` returns: a session checkout as it
 is on disk, untracked and modified files included, and the base branch as
@@ -2136,13 +2137,18 @@ a fixed string, or with `regex:true` a regular expression in
 work, backreferences and lookaround do not. It matches regardless of case,
 Unicode letters included, unless `case_sensitive:true`. A symlink, a file over
 8 MiB and a binary file (a NUL byte in its first 8,000 bytes, as git decides)
-are skipped, and a line is searched in its first 1 MiB only. Results are sorted
-by path, then line. At most 1,000 lines come back; more matching lines, or more
-files than `files.find` returns, set `truncated:true`. A query that is empty,
-over 1,000 bytes, or holds a newline or NUL byte answers `-32602`
-`invalid search query: ...`, as does a regular expression RE2 refuses, with its
-message, such as ``invalid search query: error parsing regexp: invalid escape
-sequence: `\1` ``. A search that runs past 10 seconds answers `-32004`
+are skipped. A line is searched in its first 1 MiB; a long or complex query
+searches less of it, down to its first 16 KiB, so that no line takes more than
+a fraction of a second. Results are sorted by path, then line. At most 1,000
+lines come back; more matching lines, or more files than `files.find` returns,
+set `truncated:true`. A query that is empty, over 1,000 bytes, or holds a
+newline or NUL byte answers `-32602` `invalid search query: ...`, as does a
+regular expression RE2 refuses, with its message, such as
+``invalid search query: error parsing regexp: invalid escape sequence: `\1` ``,
+and one that compiles to over 1,000 RE2 instructions, such as one of large
+repeat counts: `invalid search query: this pattern is too complex`. The server,
+and each VM, reads files for at most 4 searches at once; a search that runs
+past 10 seconds, its wait for a turn included, answers `-32004`
 `files.search: the search took longer than 10 s; narrow the query`.
 
 For a VM session whose VM is not running, both answer from the last snapshot

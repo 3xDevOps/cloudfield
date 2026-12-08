@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -102,7 +101,7 @@ func (e *Engine) vmFilesFind(ctx context.Context, run domain.RunID) ([]string, b
 	return slices.Compact(paths), truncated, nil
 }
 
-func (e *Engine) vmFilesSearch(ctx context.Context, run domain.RunID, q SearchQuery, re *regexp.Regexp) ([]SearchMatch, bool, error) {
+func (e *Engine) vmFilesSearch(ctx context.Context, run domain.RunID, q SearchQuery, re matcher) ([]SearchMatch, bool, error) {
 	g, err := e.vmGit(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) {
 		return e.recordedFilesSearch(ctx, run, re)

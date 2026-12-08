@@ -99,15 +99,16 @@ func (g guestWithMatch) Search(context.Context, *guestpb.SearchRequest) (*guestp
 	return &guestpb.SearchReply{Matches: []*guestpb.SearchMatch{g.match}}, nil
 }
 
-func TestTheServerRefusesAMatchOutsideItsText(t *testing.T) {
+func TestTheServerRefusesAnInvalidMatch(t *testing.T) {
 	for _, m := range []*guestpb.SearchMatch{
 		{Path: "a.txt", Line: 1, Text: "abc", MatchStart: 1, MatchEnd: 4},
 		{Path: "a.txt", Line: 1, Text: "abc", MatchStart: 2, MatchEnd: 1},
 		{Path: "a.txt", Line: 1, Text: "abc", MatchStart: -1, MatchEnd: 1},
+		{Path: strings.Repeat("d/", 2048) + "a.txt", Line: 1, Text: "abc", MatchStart: 1, MatchEnd: 2},
 	} {
 		p := newGitPair(t, func(s *gitService) guestpb.GitServer { return guestWithMatch{s, m} })
 		if _, _, err := p.host.FilesSearch(testContext(t), testWorkspace, testRun, "", gitengine.SearchQuery{Text: "b"}); err == nil || !strings.Contains(err.Error(), "sent an invalid match") {
-			t.Errorf("match %d:%d of %q = %v, want it refused", m.MatchStart, m.MatchEnd, m.Text, err)
+			t.Errorf("match %d:%d of %q in a %d-byte path = %v, want it refused", m.MatchStart, m.MatchEnd, m.Text, len(m.Path), err)
 		}
 	}
 }

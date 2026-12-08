@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -202,9 +204,10 @@ func TestFilesSearch(t *testing.T) {
 		}
 	}
 	for query, message := range map[string]string{
-		`(a)\1`:                "invalid search query: error parsing regexp: invalid escape sequence: `\\1`",
-		"a(":                   "invalid search query: error parsing regexp: missing closing ): `a(`",
-		"((a{100}){100}){100}": "invalid search query: error parsing regexp: invalid repeat count: `{100}`",
+		`(a)\1`:                              "invalid search query: error parsing regexp: invalid escape sequence: `\\1`",
+		"a(":                                 "invalid search query: error parsing regexp: missing closing ): `a(`",
+		"((a{100}){100}){100}":               "invalid search query: error parsing regexp: invalid repeat count: `{100}`",
+		strings.Repeat(".{1000}", 120) + "X": "invalid search query: this pattern is too complex",
 	} {
 		start := time.Now()
 		_, _, err := e.FilesSearch(ctx, "ws1", "run1", "", SearchQuery{Text: query, Regex: true})
@@ -216,6 +219,93 @@ func TestFilesSearch(t *testing.T) {
 		if _, _, err := e.FilesSearch(ctx, "ws1", "run1", "", SearchQuery{Text: query}); !errors.Is(err, ErrInvalidQuery) {
 			t.Errorf("query %q = %v, want ErrInvalidQuery", query, err)
 		}
+	}
+	words := strings.Repeat("import|export|default|function|return|const|class|extends|", 15) + "hello"
+	for _, q := range []SearchQuery{{Text: words, Regex: true}, {Text: strings.Repeat("q", maxSearchQueryBytes)}} {
+		if _, err := compileQuery(q); err != nil {
+			t.Errorf("query of %d bytes = %v, want it searched", len(q.Text), err)
+		}
+	}
+}
+
+func TestACostlyQueryStopsAtItsDeadline(t *testing.T) {
+	line := strings.Repeat("a", maxSearchLineBytes) + "\n"
+	e := newSearchCheckout(t, map[string]string{"long.txt": strings.Repeat(line, 7)}, nil)
+	for _, q := range []SearchQuery{{Text: strings.Repeat("a", maxSearchQueryBytes-1) + "b"}, {Text: "[ab]{990}c", Regex: true}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		start := time.Now()
+		_, _, err := e.FilesSearch(ctx, "ws1", "run1", "", q)
+		cancel()
+		if took := time.Since(start); err != nil && !errors.Is(err, ErrSearchTimeout) || took > 6*time.Second {
+			t.Errorf("search %.20q of 1 MiB lines with a 0.5 s deadline = %v after %v", q.Text, err, took)
+		}
+	}
+}
+
+func TestSearchesWaitForATurn(t *testing.T) {
+	ctx := context.Background()
+	e := newSearchCheckout(t, map[string]string{"a.txt": "needle\n"}, nil)
+	for range maxSearches {
+		e.searches <- struct{}{}
+	}
+	for _, ref := range []string{"", "main"} {
+		run := domain.RunID("run1")
+		if ref != "" {
+			run = ""
+		}
+		waited, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		_, _, err := e.FilesSearch(waited, "ws1", run, ref, SearchQuery{Text: "needle"})
+		cancel()
+		if !errors.Is(err, ErrSearchTimeout) {
+			t.Fatalf("search %q while %d run = %v, want ErrSearchTimeout", ref, maxSearches, err)
+		}
+	}
+	<-e.searches
+	if matches, _, err := e.FilesSearch(ctx, "ws1", "run1", "", SearchQuery{Text: "needle"}); err != nil || len(matches) != 1 {
+		t.Fatalf("search once a turn is free = %d matches, %v", len(matches), err)
+	}
+}
+
+func TestFindAndSearchSkipAPathTooLongToShow(t *testing.T) {
+	ctx := context.Background()
+	e := newSearchCheckout(t, map[string]string{"a.txt": "needle\n"}, nil)
+	repo, err := e.existingRepoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := t.TempDir()
+	gitFileTest(t, clone, "clone", "-q", repo, ".")
+	id, err := exec.Command("git", "-C", clone, "rev-parse", "HEAD:a.txt").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("d/", maxPathBytes/2) + "f.txt"
+	gitFileTest(t, clone, "update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(id))+","+long)
+	gitFileTest(t, clone, "-c", "user.name=Files Test", "-c", "user.email=files@example.test", "commit", "-q", "-m", "long")
+	gitFileTest(t, clone, "push", "-q", "origin", "HEAD:main")
+	if paths, _, err := e.FilesFind(ctx, "ws1", "", "main"); err != nil || slices.Contains(paths, long) || !slices.Contains(paths, "a.txt") {
+		t.Fatalf("find = %d paths, %v; want a.txt without the long path", len(paths), err)
+	}
+	if matches, _, err := e.FilesSearch(ctx, "ws1", "", "main", SearchQuery{Text: "needle"}); err != nil || !slices.Equal(found(matches), []string{"a.txt:1:[needle]"}) {
+		t.Fatalf("search = %d matches, %v; want only a.txt", len(matches), err)
+	}
+}
+
+// A proc file is 0 bytes long when opened yet holds more, as a file that
+// grows while it is searched.
+func TestSearchReadsOnlyWhatAFileHeldWhenOpened(t *testing.T) {
+	root, err := os.OpenRoot("/proc/self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	re, err := compileQuery(SearchQuery{Text: "Name"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSearcher(context.Background(), re)
+	if err = s.searchFile(root, "status"); err != nil || len(s.matches) != 0 {
+		t.Fatalf("search of a file that grew = %q, %v; want nothing past its size at open", found(s.matches), err)
 	}
 }
 
@@ -239,12 +329,22 @@ func TestSearchReadsALongLineInBoundedMemory(t *testing.T) {
 	}
 }
 
-// endless is a file that never ends and cancels the search reading it.
-type endless struct{ cancel context.CancelFunc }
+// endless is a file of text without end that cancels the search reading it
+// once it has given more than after bytes.
+type endless struct {
+	cancel context.CancelFunc
+	text   string
+	after  int
+}
 
-func (r endless) Read(p []byte) (int, error) {
-	r.cancel()
-	return copy(p, "hay\n"), nil
+func (r *endless) Read(p []byte) (int, error) {
+	if r.after -= len(p); r.after < 0 {
+		r.cancel()
+	}
+	for i := range p {
+		p[i] = r.text[i%len(r.text)]
+	}
+	return len(p), nil
 }
 
 func TestSearchStopsAtItsDeadline(t *testing.T) {
@@ -252,9 +352,13 @@ func TestSearchStopsAtItsDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	if err = newSearcher(ctx, re).scan("endless.txt", endless{cancel}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("scan of an endless file = %v, want it stopped", err)
+	// The line of x is cancelled past the part of it searched.
+	for text, after := range map[string]int{"hay\n": 0, "x": 2 * maxSearchLineBytes} {
+		ctx, cancel := context.WithCancel(context.Background())
+		file := io.LimitReader(&endless{cancel, text, after}, 64<<20)
+		if err = newSearcher(ctx, re).scan("endless.txt", file); !errors.Is(err, context.Canceled) {
+			t.Fatalf("scan of an endless file of %q = %v, want it stopped", text, err)
+		}
 	}
 	expired, cancel := context.WithDeadline(context.Background(), time.Now())
 	defer cancel()
