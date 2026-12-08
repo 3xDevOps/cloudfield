@@ -698,6 +698,9 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       size: new TextEncoder().encode(content).length, revision: 'saved', writable: true,
     })),
     filesUpload: vi.fn(async () => ({})),
+    filesDownload: vi.fn(async () => ({ content_base64: '', size: 0 })),
+    filesRename: vi.fn(async () => ({})),
+    filesRemove: vi.fn(async () => ({})),
     filesDiff: vi.fn(async () => ({ patch: '', truncated: false })),
     disk: vi.fn(async () => ({
       used_bytes: 512 * 1024 * 1024,

@@ -133,6 +133,17 @@ import {
   Gauge as LucideGauge,
   Coins as LucideCoins,
   Upload as LucideUpload,
+  FileCode as LucideFileCode,
+  FileImage as LucideFileImage,
+  FileVideoCamera as LucideFileVideoCamera,
+  FileAudio as LucideFileAudio,
+  FileSpreadsheet as LucideFileSpreadsheet,
+  FileJson as LucideFileJson,
+  FileArchive as LucideFileArchive,
+  FilePlus as LucideFilePlus,
+  FolderPlus as LucideFolderPlus,
+  FolderOpen as LucideFolderOpen,
+  ChevronsDownUp as LucideChevronsDownUp,
   type LucideIcon,
   type LucideProps,
 } from 'lucide-react'
@@ -197,6 +208,17 @@ export const EyeOff = icon(LucideEyeOff)
 export const Gauge = icon(LucideGauge)
 export const Coins = icon(LucideCoins)
 export const Upload = icon(LucideUpload)
+export const FileCode = icon(LucideFileCode)
+export const FileImage = icon(LucideFileImage)
+export const FileVideo = icon(LucideFileVideoCamera)
+export const FileAudio = icon(LucideFileAudio)
+export const FileSpreadsheet = icon(LucideFileSpreadsheet)
+export const FileJson = icon(LucideFileJson)
+export const FileArchive = icon(LucideFileArchive)
+export const FilePlus = icon(LucideFilePlus)
+export const FolderPlus = icon(LucideFolderPlus)
+export const FolderOpen = icon(LucideFolderOpen)
+export const ChevronsDownUp = icon(LucideChevronsDownUp)
 export const Keyboard = icon(LucideKeyboard)
 export const ListTodo = icon(LucideListTodo)
 export const LoaderCircle = icon(LucideLoaderCircle)

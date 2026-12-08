@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FolderTree, Search, X } from '@/components/icons'
+import { ArrowLeft, Search, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -11,7 +11,7 @@ import { DiffDocument, EditableDocument, editorCommands } from '@/routes/files/d
 import type { FileTarget } from '@/routes/files/paths'
 import { isBaseBranch, type SelectFile, type Selection, sourceKey, tildePath } from '@/routes/files/sources'
 import { useStore } from '@/store'
-import { followHomeKey, type FileDocumentState } from '@/store/files'
+import { followKey, type FileDocumentState } from '@/store/files'
 import { useHeaderPrimary } from '@/store/hooks'
 
 export type ViewerMode = 'file' | 'diff'
@@ -114,9 +114,9 @@ export function FileEditor({
     const captured = currentDraft.content
     const revision = currentDraft.baseRevision
     const epochAtStart = currentState.identityEpoch
-    const movesAtStart = currentState.homeMoves.length
-    // A Home file can be renamed, moved or deleted while its save is in flight.
-    const landed = () => followHomeKey(useStore.getState().homeMoves.slice(movesAtStart), key)
+    const movesAtStart = currentState.pathMoves.length
+    // A file can be renamed, moved or deleted while its save is in flight.
+    const landed = () => followKey(useStore.getState().pathMoves.slice(movesAtStart), key)
     setDraft(key, { ...currentDraft, content: captured, saving: true, error: undefined, conflict: false })
     try {
       const result = selection.kind === 'home'
@@ -163,8 +163,9 @@ export function FileEditor({
       <header className="shrink-0 border-b border-seam">
         <div className="flex h-11 min-w-0 items-center gap-2 px-3 coarse:h-14 coarse:px-2">
           {onBrowse && (
-            <Button variant="ghost" size="icon" label="Browse" onClick={onBrowse}>
-              <FolderTree />
+            <Button variant="ghost" size="sm" onClick={onBrowse}>
+              <ArrowLeft />
+              Files
             </Button>
           )}
           <div className="flex min-w-0 flex-1 flex-col">

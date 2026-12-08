@@ -1,4 +1,4 @@
-import { touchedPaths } from '@/routes/files/tree'
+import { touchedPaths } from '@/routes/files/explorer-state'
 import { useStore } from '@/store'
 
 it('marks the files of the last diff that loaded while the diff is not current', () => {

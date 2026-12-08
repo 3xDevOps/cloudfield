@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRootStore } from '@/store'
-import { filesKey, followHomeKey, homeKey } from '@/store/files'
+import { filesKey, followKey, homeKey } from '@/store/files'
 
 const document = {
   content: 'package main\n',
@@ -110,7 +110,7 @@ describe('files cache', () => {
   it('carries a moved home folder and drops what is left of a deleted one', () => {
     const store = createRootStore()
     const s = store.getState
-    const tab = (path: string) => ({ key: homeKey(path), kind: 'home' as const, path, label: 'Home' })
+    const tab = (path: string) => ({ key: homeKey(path), kind: 'home' as const, path, label: 'My files' })
     const workspace = filesKey('ws-1', '', 'notes/a.md')
     for (const path of ['notes/a.md', 'notes/sub/b.md', 'notebook.md', 'archive/a.md']) {
       s().setDocument(homeKey(path), { ...document, content: path })
@@ -122,7 +122,7 @@ describe('files cache', () => {
     s().setActiveFileKey(homeKey('notes/sub/b.md'))
 
     // archive/a.md is a leftover of a path deleted elsewhere: the move lands on it.
-    s().moveHomePath('notes', 'archive')
+    s().movePath(homeKey('notes'), homeKey('archive'))
     expect(s().fileTabs.map((open) => open.path)).toEqual(['archive/a.md', 'archive/sub/b.md', 'notebook.md'])
     expect(s().activeFileKey).toBe(homeKey('archive/sub/b.md'))
     expect(s().documents[homeKey('archive/a.md')]?.content).toBe('notes/a.md')
@@ -131,7 +131,7 @@ describe('files cache', () => {
     expect(s().documents[homeKey('notes/a.md')]).toBeUndefined()
     expect(s().documents[workspace]).toBeDefined()
 
-    s().dropHomePath('archive')
+    s().dropPath(homeKey('archive'))
     expect(s().fileTabs.map((open) => open.path)).toEqual(['notebook.md'])
     expect(s().activeFileKey).toBe(homeKey('notebook.md'))
     expect(s().drafts).toEqual({})
@@ -139,7 +139,7 @@ describe('files cache', () => {
 
     s().setTree(homeKey(''), { entries: [] })
     s().setTree(filesKey('ws-1', '', ''), { entries: [] })
-    s().refreshHome()
+    s().refreshTrees(homeKey(''))
     expect(Object.keys(s().trees)).toEqual([filesKey('ws-1', '', '')])
   })
 
@@ -152,22 +152,38 @@ describe('files cache', () => {
     s().setDocument(homeKey('other/a.md'), { ...blank, loading: true })
     s().setDraft(homeKey('notes/b.md'), { content: 'draft\n', saving: true })
     s().setDraft(homeKey('other/b.md'), { content: 'draft\n', saving: true })
-    const before = s().homeMoves.length
+    const before = s().pathMoves.length
 
-    s().moveHomePath('notes', 'archive')
+    s().movePath(homeKey('notes'), homeKey('archive'))
     // The answers arrive for the old keys; what was not moved is untouched.
     expect(Object.keys(s().trees)).toEqual([homeKey('other')])
     expect(Object.keys(s().documents)).toEqual([homeKey('other/a.md')])
     expect(s().drafts[homeKey('archive/b.md')]?.saving).toBe(true)
     expect(s().drafts[homeKey('other/b.md')]?.saving).toBe(true)
 
-    s().moveHomePath('archive/b.md', 'archive/c.md')
-    const moves = s().homeMoves.slice(before)
-    expect(followHomeKey(moves, homeKey('notes/b.md'))).toBe(homeKey('archive/c.md'))
-    expect(followHomeKey(moves, homeKey('other/b.md'))).toBe(homeKey('other/b.md'))
-    expect(followHomeKey(moves, filesKey('ws-1', '', 'notes/b.md'))).toBe(filesKey('ws-1', '', 'notes/b.md'))
+    s().movePath(homeKey('archive/b.md'), homeKey('archive/c.md'))
+    const moves = s().pathMoves.slice(before)
+    expect(followKey(moves, homeKey('notes/b.md'))).toBe(homeKey('archive/c.md'))
+    expect(followKey(moves, homeKey('other/b.md'))).toBe(homeKey('other/b.md'))
+    expect(followKey(moves, filesKey('ws-1', '', 'notes/b.md'))).toBe(filesKey('ws-1', '', 'notes/b.md'))
 
-    s().dropHomePath('archive')
-    expect(followHomeKey(s().homeMoves.slice(before), homeKey('notes/b.md'))).toBeNull()
+    s().dropPath(homeKey('archive'))
+    expect(followKey(s().pathMoves.slice(before), homeKey('notes/b.md'))).toBeNull()
+  })
+
+  it('carries a renamed session file in one repo and leaves the same path in another repo alone', () => {
+    const s = createRootStore().getState
+    const key = (path: string, repo = 'wsp_api') => filesKey('ws-1', 'run-1', path, repo)
+    const tab = (path: string, repo = 'wsp_api') => ({ key: key(path, repo), kind: 'workspace' as const, workspaceID: 'ws-1', runID: 'run-1', repo, path, label: 'run' })
+    s().openFileTab(tab('src/a.ts', ''))
+    s().openFileTab(tab('src/a.ts'))
+    s().updateDraft(key('src/a.ts'), 'draft\n')
+
+    s().movePath(key('src'), key('lib'))
+    expect(s().fileTabs.map((open) => open.key)).toEqual([key('src/a.ts', ''), key('lib/a.ts')])
+    expect(s().fileTabs[1]?.path).toBe('lib/a.ts')
+    expect(s().activeFileKey).toBe(key('lib/a.ts'))
+    expect(s().drafts[key('lib/a.ts')]?.content).toBe('draft\n')
+    expect(followKey(s().pathMoves, key('src/a.ts'))).toBe(key('lib/a.ts'))
   })
 })

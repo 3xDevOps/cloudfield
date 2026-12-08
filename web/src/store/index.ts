@@ -124,6 +124,7 @@ const persistedUi = (s: RootState) => ({
   singleKeyShortcuts: s.singleKeyShortcuts,
   diffWrap: s.diffWrap,
   activeWorkspace: s.activeWorkspace,
+  filesScope: s.filesScope,
   ownerFilter: s.ownerFilter,
   boardViews: s.boardViews,
   boardMapAllWorkspaces: s.boardMapAllWorkspaces,

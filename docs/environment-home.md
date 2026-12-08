@@ -306,11 +306,13 @@ The upload writes your own home, so your environment and active sessions see it 
 once. The agent may need to reload. Nothing watches the local directory: push
 again after you change it.
 
-**Files** in the dashboard has a **Home** tree beside the workspace and live
-session files. It shows your whole home, dotfiles included. Each row's **…** menu
-(or right click) creates, uploads, downloads, renames, copies the path and
-deletes. Drag a row onto a folder to move it, or drag files from your desktop
-to upload. Deleting, moving and replacing ask first, and there is no trash.
+In the dashboard, pick **My files** in the location picker at the top of
+**Files**. It shows your whole home, dotfiles included. The toolbar creates,
+uploads and downloads; each row's **…** menu (or right click) also renames,
+moves, copies the path, downloads a folder as a zip and deletes. Drag rows
+onto a folder to move them, and **Undo** in the toast puts them back. Drag
+files or folders from your desktop to upload them. Deleting and replacing ask
+first, and there is no trash.
 
 - Nothing is filtered in **Files**. The upload exclusions apply to `cfd
   config push` only.
@@ -324,10 +326,10 @@ to upload. Deleting, moving and replacing ask first, and there is no trash.
   read-only. Save with **Save** or Ctrl/Cmd-S. There is no autosave. A failed
   or stale save keeps your draft, and **Reload from server** discards it.
 
-The workspace explorer is separate. Saving a base-branch file there is **Commit
-to <branch>** (one commit, not pushed) and needs permission to push. Saving a
-live session's file edits its uncommitted checkout and needs permission to steer the
-session
+The same picker opens a workspace's base branch or a live session's checkout.
+Saving a base-branch file there is **Commit to <branch>** (one commit, not
+pushed) and needs permission to push. Saving a live session's file edits its
+uncommitted checkout and needs permission to steer the session
 ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
 
 ## Who holds a lock on a home file

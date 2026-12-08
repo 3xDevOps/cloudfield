@@ -1337,7 +1337,7 @@ with jsdom:
 ```sh
 cd web
 bun run test                               # all of them
-bun run test src/routes/files/home.test.tsx
+bun run test src/routes/files/explorer.test.tsx
 ```
 
 Each test file runs in its own process, two at a time locally and four at a

@@ -60,16 +60,22 @@ test('a path in the terminal opens that file in the run at its line, and an edit
   const viewer = page.getByRole('article')
   await expect(viewer.locator('header')).toContainText('README.md')
   await expect(viewer.locator('.cm-marked-line')).toHaveText('# project')
-  // The panel is too narrow for the tree beside the editor, so the tree opens as a sheet.
-  const tree = page.getByRole('dialog', { name: 'Files' })
+  // The panel is too narrow for the tree beside the editor, so Files swaps
+  // the tree in where the editor was, and the file's name swaps the editor back.
+  const tree = page.getByRole('complementary', { name: 'Files' })
   const browse = async () => {
-    await viewer.getByRole('button', { name: 'Browse', exact: true }).click()
+    await viewer.getByRole('button', { name: 'Files', exact: true }).click()
     await expect(tree).toBeVisible()
+    await expect(viewer).toBeHidden()
+  }
+  const back = async () => {
+    await tree.getByRole('button', { name: 'Back to README.md', exact: true }).click()
+    await expect(tree).toBeHidden()
+    await expect(viewer).toBeVisible()
   }
   await browse()
-  await expect(tree.getByRole('button', { name: 'README.md', exact: true })).toHaveAttribute('aria-current', 'true')
-  await page.keyboard.press('Escape')
-  await expect(tree).toBeHidden()
+  await expect(tree.getByRole('treeitem', { name: 'README.md', exact: true })).toHaveAttribute('aria-current', 'true')
+  await back()
 
   const editor = viewer.locator('.cm-editor')
   await editor.evaluate((node) => node.setAttribute('data-kept', 'yes'))
@@ -83,8 +89,7 @@ test('a path in the terminal opens that file in the run at its line, and an edit
   // it. The mark on the tree row says that happened; the editor is the same one.
   await browse()
   await expect(tree.getByRole('img', { name: 'Changed in this session' })).toBeVisible({ timeout: 60_000 })
-  await page.keyboard.press('Escape')
-  await expect(tree).toBeHidden()
+  await back()
   await expect(editor).toHaveAttribute('data-kept', 'yes')
   await expect(editor).toContainText('edited in the session')
   await expect(viewer.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
