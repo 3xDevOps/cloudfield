@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -117,18 +118,34 @@ func (e *Engine) checkoutFiles(ctx context.Context, run domain.RunID, checkout s
 		return nil, false, fmt.Errorf("gitengine: open checkout: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	dirs := map[string]bool{".": true}
 	var paths []string
 	for _, name := range records {
-		if !listablePath(name) {
+		// As in a tree listing, a missing, symlink or special file, and a file
+		// in a symlinked folder, is left out.
+		if !listablePath(name) || !realDir(root, path.Dir(name), dirs) {
 			continue
 		}
-		// As in a tree listing, a missing, symlink or special file is left out.
 		if info, statErr := root.Lstat(name); statErr == nil && info.Mode().IsRegular() {
 			paths = append(paths, name)
 		}
 	}
 	paths, truncated := boundPaths(paths)
 	return paths, truncated, nil
+}
+
+// realDir reports whether dir and each folder above it is a folder in root,
+// not a symlink, remembering every answer in known.
+func realDir(root *os.Root, dir string, known map[string]bool) bool {
+	ok, seen := known[dir]
+	if !seen {
+		if ok = realDir(root, path.Dir(dir), known); ok {
+			info, err := root.Lstat(dir)
+			ok = err == nil && info.IsDir()
+		}
+		known[dir] = ok
+	}
+	return ok
 }
 
 // checkoutPaths lists the paths under dir that the Files view shows: the

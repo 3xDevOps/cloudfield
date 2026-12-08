@@ -2121,9 +2121,9 @@ reason and the remedy: close the session and relaunch it.
 as `files.tree`, for a quick open and a find in files. `files.find` returns
 the slash-separated path of every file the tree shows, sorted: for a session
 checkout its tracked, untracked and ignored files, without a folder ignored as
-a whole, a symlink or a deleted file; for the base branch every file of the
-branch. Past 50,000 paths or 8 MiB of them it returns the first that fit and
-`truncated:true`.
+a whole, a symlink, a file reached through a symlinked folder or a deleted
+file; for the base branch every file of the branch. Past 50,000 paths or 8 MiB
+of them it returns the first that fit and `truncated:true`.
 
 `files.search` reads the files `files.find` returns: a session checkout as it
 is on disk, untracked and modified files included, and the base branch as

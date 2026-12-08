@@ -72,6 +72,7 @@ func TestFilesFindListsWhatTheTreeShows(t *testing.T) {
 		"a b:c.txt":   "x\n",
 		"src/main.go": "package main\n",
 		"gone.txt":    "x\n",
+		"docs/a.md":   "chapter one\n",
 	}, map[string]string{
 		"untracked.txt":            "x\n",
 		".env":                     "SECRET=x\n",
@@ -84,14 +85,25 @@ func TestFilesFindListsWhatTheTreeShows(t *testing.T) {
 	if err = os.Remove(filepath.Join(checkout, "gone.txt")); err != nil {
 		t.Fatal(err)
 	}
+	// The folder is renamed and a link keeps its old name, unstaged.
+	if err = os.Rename(filepath.Join(checkout, "docs"), filepath.Join(checkout, "documentation")); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("documentation", filepath.Join(checkout, "docs")); err != nil {
+		t.Fatal(err)
+	}
 
 	paths, truncated, err := e.FilesFind(ctx, "ws1", "run1", "")
-	want := []string{".env", ".gitignore", "a b:c.txt", "src/main.go", "untracked.txt"}
+	want := []string{".env", ".gitignore", "a b:c.txt", "documentation/a.md", "src/main.go", "untracked.txt"}
 	if err != nil || truncated || !slices.Equal(paths, want) {
 		t.Fatalf("checkout find = %q, %v, %v; want %q", paths, truncated, err, want)
 	}
+	matches, _, err := e.FilesSearch(ctx, "ws1", "run1", "", SearchQuery{Text: "chapter"})
+	if got := found(matches); err != nil || !slices.Equal(got, []string{"documentation/a.md:1:[chapter] one"}) {
+		t.Fatalf("search through a symlinked folder = %q, %v", got, err)
+	}
 	paths, truncated, err = e.FilesFind(ctx, "ws1", "", "main")
-	want = []string{".gitignore", "a b:c.txt", "gone.txt", "link", "src/main.go"}
+	want = []string{".gitignore", "a b:c.txt", "docs/a.md", "gone.txt", "link", "src/main.go"}
 	if err != nil || truncated || !slices.Equal(paths, want) {
 		t.Fatalf("base branch find = %q, %v, %v; want %q", paths, truncated, err, want)
 	}
