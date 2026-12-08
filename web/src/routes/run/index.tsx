@@ -103,8 +103,10 @@ export interface FrameTile {
   alone: boolean
   /** This tile mounts the session's one Terminal. */
   terminalHost: boolean
-  /** Another tile on screen shows this session's Chat. */
+  /** Another tile on screen shows this session's Chat, and its panels do not cover all of it. */
   chatOnScreen: boolean
+  /** Tells the area whether this tile's panels cover all of its main view. */
+  onCovered: (covered: boolean) => void
   /** The views of this session that other tabs hold. */
   elsewhere: RunView[]
   /** Of those, the ones on screen in another tile, with that tile and the words that say where it is. */
@@ -117,7 +119,7 @@ export interface FrameTile {
   right: number
 }
 
-const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
 
 function useVisited(views: RunView[], elsewhere: RunView[]) {
   const visited = useRef(new Set<RunView>())
@@ -132,7 +134,7 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
-  const { panels, focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
+  const { panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
   const open = panelOrder.filter((item) => panels.includes(item))
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
@@ -249,6 +251,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
   const panelsFill = area < minRunPanelWidth + uncoveredWidth
   const covered = measured && panelsFill && open.length > 0
+  // At phone width the frame reports to no tile, so it reports again once it has one back.
+  useLayoutEffect(() => onCovered(covered), [covered, onCovered])
   const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()
