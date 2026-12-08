@@ -212,7 +212,7 @@ export function EditableDocument({
       const anchor = cut >= 0 ? line.from + cut + reveal.match!.start : Math.min(line.from + Math.max(reveal.column ?? 1, 1) - 1, line.to)
       mounted.dispatch({
         selection: { anchor, head: cut >= 0 ? line.from + cut + reveal.match!.end : anchor },
-        effects: [markAt.of(cut >= 0 ? null : line.from), EditorView.scrollIntoView(anchor, { y: 'center' })],
+        effects: [markAt.of(line.from), EditorView.scrollIntoView(anchor, { y: 'center' })],
       })
     }
     mounted.focus()

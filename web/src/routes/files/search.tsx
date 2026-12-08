@@ -13,7 +13,7 @@ import { baseName, parentPath } from '@/routes/files/sources'
 
 const pause = 300
 /** Characters kept before a match that sits far into its line. */
-const lead = 24
+const lead = 12
 
 /** The UTF-16 indices of the UTF-8 byte range `start` to `end` of `text`. */
 export function byteRange(text: string, start: number, end: number): [number, number] {

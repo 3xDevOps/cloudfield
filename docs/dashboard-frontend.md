@@ -7651,13 +7651,14 @@ beside the draft, which stays editable (`@codemirror/merge`), both
 highlighted for the file's language; each column's label is muted and
 marked by a 2px bar in its diff colour. Below 640px the two share one
 column, the lines on disk shown inline above the draft's, and the two labels
-share one row, each after a swatch of its colour. **Save mine** (**Commit
+share one row, each after a swatch of its colour. Compare opens scrolled
+to the first difference. **Save mine** (**Commit
 mine…** on a base branch) saves the draft over the newer revision.
 **Discard mine** asks **Discard your edits?**, then discards the draft and
 shows the file on disk. A reread that fails, as for a file the agent deleted
 or renamed, or that finds a file no longer text, leaves the draft in the
-editor: **Compare** is off with a tooltip saying there is nothing to
-compare, **Save mine** writes the draft with an empty revision, which
+editor: **Compare** is off with the reread's error as its tooltip, or
+that the file on disk is not text or is too large, **Save mine** writes the draft with an empty revision, which
 creates the file and is refused when one exists, and is off over a file
 that is not text, and **Discard mine** leaves the reread's error in place of
 the editor.

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { syntaxHighlighting } from '@codemirror/language'
-import { MergeView, unifiedMergeView } from '@codemirror/merge'
+import { getChunks, MergeView, unifiedMergeView } from '@codemirror/merge'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { useElementSize } from '@/lib/hooks'
@@ -52,6 +52,9 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
         a: { doc: theirs, extensions: [...shared, EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': 'On disk' })] },
         b: { doc: latest.current.mine, extensions: [...shared, ...editable] },
       })
+    const edited = view instanceof MergeView ? view.b : view
+    const first = getChunks(edited.state)?.chunks[0]
+    if (first) edited.dispatch({ effects: EditorView.scrollIntoView(Math.min(first.fromB, edited.state.doc.length), { y: 'center' }) })
     let live = true
     if (Math.max(theirs.length, latest.current.mine.length) <= plainAbove) {
       void languageFor(path)?.load().then((support) => {
