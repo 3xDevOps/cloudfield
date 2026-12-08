@@ -1660,6 +1660,23 @@ describe('Enhanced multiplayer controls', () => {
     expect(line.className).toContain('shrink-0')
   })
 
+  it('drops the line naming your own login first, whole, and brings it back last', async () => {
+    const row = laidOut(2000)
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
+    open({ member_id: bob.id, controller_member_id: bob.id, account_member_id: alice.id, account_login: 'lgn-work0001', account_login_name: 'Work' })
+    acpSocket().open({ has_control: false })
+    await screen.findByText('On your account, login Work')
+    await screen.findByRole('button', { name: /^Watching: / })
+    const needed = row.needs()
+    row.resize(needed - 1)
+    expect(screen.queryByText('On your account, login Work')).toBeNull()
+    expect(folds().pile).toBe(false)
+    row.resize(needed + 2)
+    expect(screen.queryByText('On your account, login Work')).toBeNull()
+    row.resize(needed + 3)
+    expect(screen.getByText('On your account, login Work')).toBeDefined()
+  })
+
   it('folds multiplayer controls that appear after the row, and again when their words grow', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...watchedRoom, watchers: [alice.id] })

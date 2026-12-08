@@ -135,7 +135,8 @@ function WaitLine({ run }: { run: RunRecord }) {
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
  * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
  * `squeeze` is a run that names a login or is billed per use, whose reason keeps the mode under its 96px floor.
- * `accountFolded` lets the account line truncate, which the row does only once every other part has folded.
+ * `accountFolded` drops the line naming the viewer's own login, the row's first fold, or lets a line naming who else pays
+ * truncate, its last.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode }) {
   const presented = useRunPresentation(run)
@@ -165,8 +166,8 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   // A fallback with no login to name reads, and wraps out of sight, as it did before logins.
   const accountID = !squeeze && run.requested_account_member_id ? run.account_member_id ?? '' : ''
   const accountOwner = useStore((s) => memberName(s, accountID))
-  // Whose account pays stays in sight at every width; on a narrow row the viewer's own subscription login leaves with the rest.
-  const pinned = account !== null && squeeze && (payer !== null || owner !== null || !narrow)
+  // Whose account pays stays in sight at every width; the viewer's own subscription login leaves first, and on a narrow row.
+  const pinned = account !== null && squeeze && (payer !== null || owner !== null || !narrow && !accountFolded)
   const shortAccount = compact && owner !== null && login ? `${owner}'s login ${login}` : account
   const mode = modeLabel[run.mode] ?? run.mode
   const watch = useStore((s) => runWatch(s, run.id))
@@ -445,6 +446,7 @@ export function RunHeader({
   const narrow = row.width > 0 && row.width < narrowBelow
   const compact = row.width > 0 && row.width < 800
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
+  const accountOwner = useRunAccountOwner(run)
   const primary = usePrimaryAction(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const pullRequest = useRunPullRequest(run, agent, agentName)
@@ -459,9 +461,13 @@ export function RunHeader({
   const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
   const presence = controls && run.mode === 'acp' && shared
-  // The watchers give way first, then the words, the multiplayer controls' words a step at a time, the pull request, the
-  // panel switches, which people use most, and last whose account pays, which on a run without the line frees nothing.
-  const parts = (['pile', 'text', 'words', 'name', 'count', 'pullRequest', 'panels', 'account'] as const).filter((part) =>
+  // The viewer's own login gives way first, then the watchers, the words, the multiplayer controls' words a step at a time,
+  // the pull request, the panel switches, which people use most, and last whose account pays when it is someone else's or
+  // billed per use. Where the row draws no account line, its part frees nothing.
+  const ownLogin = squeeze && !run.account_login_per_use && accountOwner === null
+  const order: FoldPart[] = ['pile', 'text', 'words', 'name', 'count', 'pullRequest', 'panels']
+  const sequence: FoldPart[] = ownLogin ? ['account', ...order] : [...order, 'account']
+  const parts = sequence.filter((part) =>
     part === 'pullRequest' ? pullRequestShown : part === 'panels' ? panelViews.length > 0 : part === 'account' ? squeeze : part === 'text' || presence)
   const fold = useRowFold(
     header,

@@ -4061,10 +4061,10 @@ protected session. The row holds, from the left:
   `account_login` id once that login is removed, as the activity line
   names it), or "login default" when its default login is billed per use
   (an API key, a Console profile, or a key that `~/.claude/settings.json`
-  signs in with). It truncates past half the row, and below that only once
-  every other part has folded (step 6 below), with the full line as its
-  tooltip. Under 560px it stays only where it says who pays: on
-  another member's account, or on a login billed per use; below 800px a
+  signs in with), with the full line as its tooltip. Where it says who
+  pays, on another member's account or on a login billed per use, it
+  truncates past half the row, and below that only once every other part
+  has folded (the last step below), and stays under 560px; below 800px a
   teammate's reads "`<name>`'s login `<login>`". A session on a login
   billed per use (`account_login_per_use`) has a **Billed per use** badge,
   led by a coins icon (`PerUseBadge`, the same on every surface), whose
@@ -4081,14 +4081,17 @@ protected session. The row holds, from the left:
 When the row still overflows, `useRowFold` folds one part at a time, in one
 order:
 
-1. The multiplayer controls' watcher pile.
-2. The row's words: the state's label, alone or in the Session tree chip,
+1. The account line naming the viewer's own login, not billed per use,
+   which leaves whole, as it does under 560px.
+2. The multiplayer controls' watcher pile.
+3. The row's words: the state's label, alone or in the Session tree chip,
    shows only its dot, still read out.
-3. The multiplayer controls' words, in three steps: short words, then none,
+4. The multiplayer controls' words, in three steps: short words, then none,
    then no countdown ([Multiplayer controls](#multiplayer-controls)).
-4. The pull request, which moves into **More**, as it does under 560px.
-5. The panel switches, which become one **Panels** menu button.
-6. The account line, which then truncates to what the row has left.
+5. The pull request, which moves into **More**, as it does under 560px.
+6. The panel switches, which become one **Panels** menu button.
+7. The account line on another member's account or a login billed per
+   use, which then truncates to what the row has left.
 
 What is folded is always the first parts in that order. A part's room is how
 much the row's content, all but the reason, narrowed when it folded; a folded
