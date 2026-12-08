@@ -58,6 +58,7 @@ async function removeListed(path: string) {
 const tree = () => within(screen.getByRole('tree'))
 const row = (name: string | RegExp) => tree().getByRole('treeitem', { name })
 const toolbar = () => within(screen.getByRole('toolbar', { name: 'File actions' }))
+const actions = () => toolbar().getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)
 
 async function openHome(client: ReturnType<typeof homeApi>) {
   render(<FilesRoute params={{}} client={client} />)
@@ -99,7 +100,7 @@ describe('My files', () => {
 
     expect(client.homeTree).toHaveBeenCalledWith('')
     expect(screen.getByRole('tree', { name: 'My files' })).toBeDefined()
-    expect(toolbar().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['New file', 'New folder', 'Upload', 'Download', 'Refresh', 'Collapse all'])
+    expect(actions()).toEqual(['Upload', 'New file', 'New folder', 'Download', 'Refresh', 'Collapse all'])
     expect(toolbar().getByRole('button', { name: 'Download' }).getAttribute('aria-disabled')).toBe('true')
     expect(row(/^\.netrc ?Credential file$/)).toBeDefined()
     expect(row(/^Symlink ?shortcut$/)).toBeDefined()
@@ -240,6 +241,28 @@ describe('Selection and keyboard', () => {
     expect(tree().getAllByRole('treeitem').filter((item) => item.tabIndex === 0)).toEqual([row('todo.md')])
   })
 
+  it('keeps the open file marked while other rows are selected', async () => {
+    await openHome(homeApi())
+    fireEvent.click(row('todo.md'))
+    await screen.findByRole('article')
+    fireEvent.click(row('notes'))
+    const box = (name: string) => row(name).closest('[data-slot=list-row]')!
+    expect(row('todo.md').getAttribute('aria-current')).toBe('true')
+    expect(box('todo.md').className).toContain('before:bg-accent')
+    expect(box('todo.md').hasAttribute('data-selected')).toBe(false)
+    expect(box('notes').hasAttribute('data-selected')).toBe(true)
+  })
+
+  it('counts a selection of several rows in the toolbar and clears it', async () => {
+    await openHome(homeApi())
+    fireEvent.click(row('notes'))
+    expect(toolbar().queryByText(/selected/)).toBeNull()
+    fireEvent.click(row('todo.md'), { ctrlKey: true })
+    expect(toolbar().getByText('2 selected')).toBeDefined()
+    fireEvent.click(toolbar().getByRole('button', { name: 'Clear' }))
+    expect(tree().queryAllByRole('treeitem', { selected: true })).toEqual([])
+  })
+
   it('gives the keyboard back to the row when its menu closes', async () => {
     await openHome(homeApi())
     await menu('todo.md')
@@ -347,12 +370,12 @@ describe('My files on a phone', () => {
   it('swaps the tree and the editor in place, and names a row without leaving the tree', async () => {
     atViewport(412, { pointer: 'coarse' })
     await openHome(homeApi())
-    expect(toolbar().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['New file', 'New folder', 'Upload files', 'Refresh'])
+    expect(actions()).toEqual(['Upload', 'New file', 'New folder', 'Refresh'])
     fireEvent.click(row('todo.md'))
     const viewer = await screen.findByRole('article')
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
 
-    fireEvent.click(within(viewer).getByRole('button', { name: 'Browse' }))
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Files' }))
     const files = within(screen.getByRole('complementary', { name: 'Files' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     await userEvent.click(files.getByRole('button', { name: 'Actions for notes' }))
@@ -362,7 +385,9 @@ describe('My files on a phone', () => {
     await userEvent.keyboard('{Escape}')
     expect(files.queryByRole('textbox')).toBeNull()
 
-    fireEvent.click(files.getByRole('button', { name: 'Back to todo.md' }))
+    const back = files.getByRole('button', { name: 'Back to todo.md' })
+    expect(back.textContent).toBe('todo.md')
+    fireEvent.click(back)
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
     expect(screen.getByRole('article')).toBe(viewer)
   })
@@ -487,12 +512,15 @@ describe('Upload', () => {
     await userEvent.click(toolbar().getByRole('button', { name: 'Upload' }))
     await choose('Files…')
     fireEvent.change(screen.getByLabelText('Files to upload'), { target: { files: [named('a.txt'), named('b.txt'), named('c.txt'), big] } })
-    await waitFor(() => expect(within(screen.getByRole('status')).getByText(/^Uploading 1 of 4 · a\.txt · 0 B of /)).toBeDefined())
+    const column = within(screen.getByRole('complementary', { name: 'Files' }))
+    await waitFor(() => expect(within(column.getByRole('status')).getByText(/^Uploading 1 of 4 to ~\/notes · a\.txt · 0 B of /)).toBeDefined())
     await waitFor(() => expect(homeUpload).toHaveBeenCalledTimes(1))
     first.resolve({})
 
-    const dialog = within(await screen.findByRole('alertdialog', { name: '1 file already exists' }))
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Replace 1 file in ~/notes?' }))
     expect(dialog.getByText('b.txt')).toBeDefined()
+    expect(dialog.getByText('Keep both saves the upload as b (1).txt, or with the next free number.')).toBeDefined()
+    expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Keep both' }))
     expect(homeUpload.mock.calls.map(([path]) => path)).toEqual(['notes/a.txt', 'notes/b.txt', 'notes/c.txt'])
 
     fireEvent.click(dialog.getByRole('button', { name: 'Replace' }))
@@ -606,6 +634,17 @@ describe('Upload', () => {
       dataTransfer: { types: ['Files'], items: [{ kind: 'file', webkitGetAsEntry: () => null, getAsFile: () => named('d.txt') }] },
     })
     await waitFor(() => expect(homeUpload).toHaveBeenCalledWith('d.txt', 'eA==', false, expect.any(AbortSignal)))
+  })
+
+  it('takes files dropped on the empty editor pane into the folder the toolbar acts in', async () => {
+    const homeUpload = vi.fn(async () => ({}))
+    await openHome(homeApi({ homeUpload }))
+    expect(screen.getByText('Drop files here to upload to My files')).toBeDefined()
+    fireEvent.click(row('notes'))
+    fireEvent.drop(screen.getByText('Drop files here to upload to ~/notes/'), {
+      dataTransfer: { types: ['Files'], items: [{ kind: 'file', webkitGetAsEntry: () => null, getAsFile: () => named('d.txt') }] },
+    })
+    await waitFor(() => expect(homeUpload).toHaveBeenCalledWith('notes/d.txt', 'eA==', false, expect.any(AbortSignal)))
   })
 
   it('unfolds a folder the drag rests on', async () => {

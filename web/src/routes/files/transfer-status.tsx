@@ -5,14 +5,14 @@ import { formatBytes } from '@/lib/format'
 import { useExplorer } from '@/routes/files/explorer-provider'
 import type { Progress } from '@/routes/files/transfers'
 
-function progressText({ verb, at, of, name, done, total }: Progress): string {
+function progressText({ verb, at, of, name, done, total, to }: Progress): string {
   if (verb === 'Downloading') return `Downloading ${name}`
   if (of === 0) return verb === 'Uploading' ? 'Reading dropped files…' : 'Reading folders…'
-  return `${verb} ${at} of ${of} · ${name} · ${formatBytes(done)} of ${formatBytes(total)}`
+  return `${verb} ${at} of ${of}${to ? ` to ${to}` : ''} · ${name} · ${formatBytes(done)} of ${formatBytes(total)}`
 }
 
-/** The transfer in progress and what did not make it, pinned to the bottom of
- * the Files pane, so it shows beside the editor too. */
+/** The transfer in progress and what did not make it, pinned to the bottom
+ * of the tree column, or of a narrow pane, so it shows beside the editor too. */
 export function TransferStatus() {
   const { transfers } = useExplorer()
   const { progress, failures, notice } = transfers.state
@@ -40,7 +40,7 @@ export function TransferStatus() {
       {progress && (
         <div role="status" className="flex flex-col gap-1.5">
           <p className="flex min-w-0 items-center gap-2 text-ui-sm text-muted">
-            <span className="min-w-0 flex-1 truncate">{progressText(progress)}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{progressText(progress)}</span>
             <Button size="sm" variant="ghost" onClick={transfers.cancel}>Cancel</Button>
           </p>
           <ProgressBar value={progress.total > 0 ? progress.done : undefined} max={progress.total} />

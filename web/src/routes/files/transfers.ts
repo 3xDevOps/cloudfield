@@ -26,6 +26,8 @@ export interface Progress {
   /** Bytes of the files already finished. */
   done: number
   total: number
+  /** The folder an upload goes to, as the scope shows it. */
+  to?: string
 }
 
 export interface TransferState {
@@ -40,7 +42,7 @@ export interface TransferState {
 export type Resolution = 'replace' | 'keep' | 'skip'
 
 /** `name (n).ext`, the copy Keep both makes beside a file that exists. */
-function copyName(path: string, n: number): string {
+export function copyName(path: string, n: number): string {
   const name = baseName(path)
   const dot = name.indexOf('.', 1)
   return childPath(parentPath(path), dot < 0 ? `${name} (${n})` : `${name.slice(0, dot)} (${n})${name.slice(dot)}`)
@@ -126,13 +128,14 @@ export function useTransfers() {
     }
     if (!same()) return
     const total = uploads.reduce((sum, upload) => sum + upload.file.size, 0)
+    const to = dir ? ops.shown(dir) : ops.rootLabel
     let done = 0
     let current = ''
     for (const [index, upload] of uploads.entries()) {
       if (signal.aborted) break
       const path = childPath(dir, upload.path)
       current = upload.path
-      setState((s) => ({ ...s, conflicts: null, progress: { verb: 'Uploading', at: index + 1, of: uploads.length, name: upload.path, done, total } }))
+      setState((s) => ({ ...s, conflicts: null, progress: { verb: 'Uploading', at: index + 1, of: uploads.length, name: upload.path, done, total, to } }))
       try {
         if (upload.file.size > maxUploadBytes) throw new Error(`${path} is over the 64 MiB limit`)
         // Safari reads an empty file as a data URL with no payload separator.

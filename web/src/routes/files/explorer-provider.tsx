@@ -196,10 +196,11 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
   /** The folder a drag would land in: the folder under the pointer, or the
    * one holding the file under it. Null when the drag cannot land there. */
   const landing = (event: DragEvent): string | null => {
-    const dir = (event.target as Element).closest<HTMLElement>('[data-dir]')?.dataset.dir ?? ''
+    const zone = (event.target as Element).closest<HTMLElement>('[data-dir]')
+    const dir = zone?.dataset.dir ?? ''
     if (event.dataTransfer.types.includes(rowDrag)) {
       const from = dragged.current
-      return !from || from.some((path) => within(dir, path)) || from.every((path) => parentPath(path) === dir) ? null : dir
+      return !from || zone?.dataset.uploadsOnly !== undefined || from.some((path) => within(dir, path)) || from.every((path) => parentPath(path) === dir) ? null : dir
     }
     return event.dataTransfer.types.includes('Files') && ops.can.upload && !transfers.busy ? dir : null
   }

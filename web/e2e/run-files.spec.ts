@@ -60,11 +60,11 @@ test('a path in the terminal opens that file in the run at its line, and an edit
   const viewer = page.getByRole('article')
   await expect(viewer.locator('header')).toContainText('README.md')
   await expect(viewer.locator('.cm-marked-line')).toHaveText('# project')
-  // The panel is too narrow for the tree beside the editor, so Browse swaps
-  // the tree in where the editor was, and Back swaps the editor back.
+  // The panel is too narrow for the tree beside the editor, so Files swaps
+  // the tree in where the editor was, and the file's name swaps the editor back.
   const tree = page.getByRole('complementary', { name: 'Files' })
   const browse = async () => {
-    await viewer.getByRole('button', { name: 'Browse', exact: true }).click()
+    await viewer.getByRole('button', { name: 'Files', exact: true }).click()
     await expect(tree).toBeVisible()
     await expect(viewer).toBeHidden()
   }

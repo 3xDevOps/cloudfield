@@ -7548,24 +7548,30 @@ each session, scoped to that session's checkout: see
 | `zip.ts` | `zipItems`, a zip built in the browser |
 | `transfer-status.tsx` | `TransferStatus`, the line under the pane |
 | `file-icon.tsx` | `FileIcon`, an icon per file type |
-| `pane.tsx` | `FilesPane`, the tree beside the editor, and `closeTab` |
+| `pane.tsx` | `FilesPane`, the tree beside the editor or the empty pane, and `closeTab` |
 
 `ScopePicker` is a searchable `Command` list in a `Popover`, labelled
-**Location**: **My files** first, then under each workspace's name
-`<branch> (base branch)` and each live session by its label, its branch
-beneath. The choice is `filesScope` in the store, kept across reloads; with
+**Location**: **My files** under **Personal**, described as **Private to
+you, shared by all your sessions**, then under each workspace's name
+`<branch> (base branch)`, described as **Saving makes a commit on
+<branch>**, and each live session by its label, its state and age beneath
+(**Working · 15m**) and its branch in the tooltip and the search. The choice is `filesScope` in the store, kept across reloads; with
 none, or one that is gone, the active workspace's base branch shows. Opening
 a tab of another scope switches to it, and a link that asks for the home
 (`navigate('files', { home: 'open' })`, as the agent configuration prompt
 does) picks **My files**. With one scope there is no picker.
 
-Folder chevrons turn as a folder opens, and the empty editor pane is an
-`EmptyState` with a folder-tree icon. Folder expansion is kept per scope
+Folder chevrons turn as a folder opens. With no file open, the editor's
+place says **Drop files here to upload to <folder>** with **Upload** and
+**New file**, and takes files dropped on it into the folder the toolbar acts
+in; a scope that cannot upload says **Select a file to view it** there.
+Folder expansion is kept per scope
 (`TreeExpansion`). `FilesPane` measures itself: from 640px the tree is a
 280px column beside the editor; narrower, in a phone, a panel or a narrow
 tile, it shows one at a time in the same place, both kept mounted. The tree
-shows until a file is open, then the editor, whose **Browse** returns to the
-tree with **Back to <name>** at its top. CodeMirror provides syntax
+shows until a file is open, then the editor, whose **Files** button, an
+arrow left, returns to the tree. The tree then has the open file's name and
+a right chevron at its top right (**Back to <name>**), which returns to it. CodeMirror provides syntax
 highlighting for JSON/JSONC, JavaScript/TypeScript, Markdown, Python and
 TOML, plus find/replace. The editor renders complete UTF-8 text without NUL
 bytes up to 64 MiB; binary and oversized responses remain read-only.
@@ -7616,7 +7622,10 @@ a session checkout, on the Files route and in a session's Files view. It is
 written against `FileOps` (`ops.ts`): each scope supplies the same calls,
 `list`, `write` and `download`, plus `upload`, `mkdir`, `rename` and
 `remove` where it has them, and `can`, the flags every button and menu item
-reads. A scope shows only the controls it can ever use.
+reads. A scope shows only the controls it can ever use, except that a base
+branch shows **Upload**, **New file** and **New folder** disabled, their
+tooltip saying **The base branch is view and edit only. Add files in My
+files or a session.**
 
 | Scope | Can |
 | --- | --- |
@@ -7636,15 +7645,18 @@ the tree, and an upload in progress or an open dialog must outlive that. It
 is keyed by the signed-in identity, and every answer is dropped when
 `sameIdentity()` says the member changed while it was pending.
 
-The toolbar, `role="toolbar"` and sticky at the top of the tree, names the
-root and holds **New file**, **New folder**, **Upload** (a menu of
-**Files…** and **Folder…**), **Download**, **Refresh** and **Collapse all**.
-New and Upload act in the selected folder, or the folder holding the
-selected file, or the root; their tooltips name it. **Download** acts on the
-selection and says **Select a file or folder** while there is none. A
-coarse pointer gets **Upload files** without the folder picker and no
-**Download** or **Collapse all** in the toolbar; the row menus still
-download.
+The toolbar, `role="toolbar"` and sticky at the top of the tree, leads with
+**Upload**, a labelled button with a menu of **Files…** and **Folder…**,
+then **New file** and **New folder**, and on the right **Download**,
+**Refresh** and **Collapse all**. It does not name the root: the location
+picker does on the Files route, and the chat does in a session. With more
+than one row selected, **N selected** and **Clear** take the place of **New
+file** and **New folder**. New and Upload act in the selected folder, or the folder holding
+the selected file, or the root; their tooltips name it. **Download** acts on
+the selection and says **Select a file or folder** while there is none. On a
+coarse pointer **Upload** opens the file picker at once, with no folder
+picker, and the toolbar has no **Download** or **Collapse all**; the row
+menus still download.
 
 The tree is a `role="tree"` with `aria-multiselectable`, one tab stop on the
 selected or open row, or on the folded folder that hides it, or on the first
@@ -7662,7 +7674,12 @@ files.** on a base branch.
 `FileIcon` picks a row's icon from its name: code, image, video, audio,
 spreadsheet, JSON, archive or plain text. In a session a file it changed is
 tinted with the accent and a folder holding one shows an accent dot
-(`touchedPaths`, the session's changed paths).
+(`touchedPaths`, the session's changed paths). The dot, and a credential
+file's lock, sit in a column of their own at the row's end, so the **…**
+button appears left of them without moving them. The open file's row has a
+2px accent bar down its left edge and medium-weight text, also while other
+rows are selected; selected rows have the selection fill. An open folder
+draws a 1px `--seam` guide down its children, under its chevron.
 
 Each row has a **…** button in the `ListRow` `hoverAction`, which a coarse
 pointer always shows; a right click, or a long press in a browser that
@@ -7737,24 +7754,29 @@ answer when the file was deleted.
 
 **Upload** opens the system picker for files or for a folder. Files and
 folders dragged from the desktop upload into the folder under the pointer:
-a folder row is that folder, a file row its parent, and the toolbar or the
-empty pane below the tree is the root. The folder that would receive them is
+a folder row is that folder, a file row its parent, the toolbar or the
+empty pane below the tree is the root, and the empty editor pane is the
+folder the toolbar acts in. The folder that would receive them is
 outlined, and a folded one opens after 600ms. `droppedUploads` walks dropped
 folders with `webkitGetAsEntry`, so their structure is kept; empty folders
 are not created. `useTransfers` sends one upload call per file, in order,
 first without `overwrite`. A file over 64 MiB fails without being read.
-Files the scope already has are collected and asked about once at the end:
-**1 file already exists** or **N files already exist**, with **Replace**,
-**Keep both**, which saves each as `name (1).ext` or the next free number,
-and **Skip**. Each file that failed is listed with the server's error until
+Files the scope already has are collected and asked about once at the end,
+in a dialog titled **Replace N files in <folder>?**, or **N files already
+exist in <folder>** where the scope cannot replace, that lists them. It
+offers **Skip**, **Keep both**, which saves each as `name (1).ext` or the
+next free number and has the focus, so Enter is safe, and **Replace** in the
+danger colour. Its sentence names the copy Keep both makes of the first
+file, such as **sales (1).csv**. Each file that failed is listed with the server's error until
 dismissed. One transfer runs at a time: a drop is taken, and a second one
 refused, before its folders are walked. An upload or download started as
 one member stops when another signs in, before any byte is sent or saved.
 While the route is mounted, a file dropped anywhere else on the page is
 refused, so it cannot replace the dashboard.
 
-`TransferStatus`, pinned under the pane, shows **Uploading 3 of 12 · name ·
-1.2 MB of 9.8 MB** with a progress bar and **Cancel**, **Reading dropped
+`TransferStatus`, pinned under the tree column, or under a narrow pane so it
+shows beside the editor too, shows **Uploading 3 of 12 to ~/notes · name ·
+1.2 MB of 9.8 MB** with **Cancel** right after it and a progress bar, **Reading dropped
 files…** while a drop is walked, and **Reading folders…** then **Zipping**
 for a zip. **Cancel** stops after the file in flight and says **Upload
 cancelled. <name> may still have landed; the files after it were not

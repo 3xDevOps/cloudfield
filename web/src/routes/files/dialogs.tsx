@@ -18,7 +18,7 @@ import { errorSentence } from '@/lib/format'
 import { useReturnFocus } from '@/lib/hooks'
 import type { FileOps } from '@/routes/files/ops'
 import { baseName, parentPath } from '@/routes/files/sources'
-import type { Resolution, TransferState } from '@/routes/files/transfers'
+import { copyName, type Resolution, type TransferState } from '@/routes/files/transfers'
 import { useStore } from '@/store'
 import { followKey } from '@/store/files'
 
@@ -127,6 +127,9 @@ export function ReplaceDialog({ conflicts, onResolve }: { conflicts: NonNullable
   const returnFocus = useReturnFocus()
   const { ops, dir, uploads } = conflicts
   const one = uploads.length === 1
+  const files = one ? '1 file' : `${uploads.length} files`
+  const folder = dir ? ops.shown(dir) : ops.rootLabel
+  const copy = baseName(copyName(uploads[0]!.path, 1))
   // The dialog closes once the choice clears the conflicts, not on its own.
   const choose = (choice: Resolution) => (event: MouseEvent) => {
     event.preventDefault()
@@ -136,16 +139,20 @@ export function ReplaceDialog({ conflicts, onResolve }: { conflicts: NonNullable
     <AlertDialog open onOpenChange={() => onResolve('skip')}>
       <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
-          <AlertDialogTitle>{one ? '1 file already exists' : `${uploads.length} files already exist`}</AlertDialogTitle>
+          <AlertDialogTitle className="break-words">
+            {ops.can.overwrite ? `Replace ${files} in ${folder}?` : `${files} already ${one ? 'exists' : 'exist'} in ${folder}`}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            {one ? 'It is' : 'They are'} already in <Path>{dir ? ops.shown(dir) : ops.rootLabel}</Path>. Keep both saves {one ? 'the upload' : 'each upload'} as <Path>name (1).ext</Path>.
+            {one
+              ? `Keep both saves the upload as ${copy}, or with the next free number.`
+              : `Keep both saves each upload with a number added, such as ${copy}.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Paths paths={uploads.map((upload) => upload.path)} />
         <AlertDialogFooter>
           <AlertDialogCancel>Skip</AlertDialogCancel>
-          <AlertDialogAction variant={ops.can.overwrite ? 'secondary' : 'primary'} onClick={choose('keep')}>Keep both</AlertDialogAction>
-          {ops.can.overwrite && <AlertDialogAction variant="primary" onClick={choose('replace')}>Replace</AlertDialogAction>}
+          <AlertDialogAction autoFocus variant={ops.can.overwrite ? 'secondary' : 'primary'} onClick={choose('keep')}>Keep both</AlertDialogAction>
+          {ops.can.overwrite && <AlertDialogAction variant="danger" onClick={choose('replace')}>Replace</AlertDialogAction>}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -55,7 +55,7 @@ describe('a run’s Files view', () => {
     const client = checkout()
     render(<RunFiles run={run()} shown client={client} />, { wrapper: RouteParams })
     const tree = within(screen.getByRole('tree', { name: 'aether/run-1-checkout' }))
-    expect(screen.getByText('No file open')).toBeDefined()
+    expect(screen.getByText('Select a file to view it')).toBeDefined()
 
     fireEvent.click(await tree.findByRole('treeitem', { name: 'README.md' }))
     expect(await screen.findByRole('textbox', { name: 'Edit README.md' })).toBeDefined()
@@ -210,7 +210,7 @@ describe('a run’s Files view', () => {
     fireEvent.drop(await screen.findByRole('treeitem', { name: 'README.md' }), {
       dataTransfer: { types: ['Files'], items: files.map((file) => ({ kind: 'file', webkitGetAsEntry: () => null, getAsFile: () => file })) },
     })
-    const dialog = within(await screen.findByRole('alertdialog', { name: '1 file already exists' }))
+    const dialog = within(await screen.findByRole('alertdialog', { name: '1 file already exists in aether/run-1-checkout' }))
     expect(dialog.queryByRole('button', { name: 'Replace' })).toBeNull()
     expect(filesUpload).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'notes.txt', content_base64: 'eA==' }, expect.any(AbortSignal))
     fireEvent.click(dialog.getByRole('button', { name: 'Keep both' }))
@@ -331,7 +331,7 @@ describe('a run’s Files view', () => {
     fireEvent.click(await within(screen.getByRole('tree')).findByRole('treeitem', { name: 'README.md' }))
     const viewer = await screen.findByRole('article')
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
-    fireEvent.click(within(viewer).getByRole('button', { name: 'Browse' }))
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Files' }))
     const files = within(screen.getByRole('complementary', { name: 'Files' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(files.getByRole('button', { name: 'Back to README.md' }))

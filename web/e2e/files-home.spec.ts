@@ -76,7 +76,7 @@ test('My files creates, renames, uploads and deletes in the remote home', async 
   await expect(row('logo.bin')).toBeVisible()
   expect([...readFileSync(onDisk('notes/logo.bin'))]).toEqual([0, 255, 137, 80])
   await upload([1, 2, 3])
-  const replace = page.getByRole('alertdialog', { name: '1 file already exists' })
+  const replace = page.getByRole('alertdialog', { name: 'Replace 1 file in ~/notes?' })
   await expect(replace).toContainText('logo.bin')
   expect([...readFileSync(onDisk('notes/logo.bin'))]).toEqual([0, 255, 137, 80])
   await replace.getByRole('button', { name: 'Replace', exact: true }).click()

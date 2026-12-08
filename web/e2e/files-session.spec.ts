@@ -22,14 +22,14 @@ test('Files uploads, replaces, renames, moves and deletes in a session checkout'
   const read = (path: string) =>
     alice.api.rpc<{ content: string }>('files.read', { ...at, path }).then(({ content }) => content, (err: Error) => err.message)
   await expect.poll(() => read('README.md'), { timeout: 3 * 60 * 1000 }).toBe('# project\n')
-  // A session may be titled after launch, so its location is found by its branch.
+  // A session may be titled after launch, so its location is found by its branch, its tooltip.
   const { run: { branch } } = await alice.api.rpc<{ run: { branch: string } }>('run.get', { run_id: run.id })
 
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Files', exact: true }).click()
   await page.getByRole('combobox', { name: 'Location' }).click()
-  await page.getByRole('option').filter({ hasText: branch }).click()
+  await page.getByRole('option').and(page.getByTitle(branch, { exact: true })).click()
   const tree = page.getByRole('tree')
   const row = (name: string) => tree.getByRole('treeitem', { name, exact: true })
   const item = (name: string) => page.getByRole('menuitem', { name, exact: true })
@@ -53,7 +53,7 @@ test('Files uploads, replaces, renames, moves and deletes in a session checkout'
 
   // A second upload of the same name asks, and Replace writes over it.
   await upload('second\n')
-  const replace = page.getByRole('alertdialog', { name: '1 file already exists' })
+  const replace = page.getByRole('alertdialog', { name: 'Replace 1 file in docs?' })
   await replace.getByRole('button', { name: 'Replace', exact: true }).click()
   await expect(replace).toBeHidden()
   await expect.poll(() => read('docs/guide.md')).toBe('second\n')

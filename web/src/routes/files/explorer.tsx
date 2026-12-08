@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { ChevronRight, FileSymlink, Folder, FolderOpen, Lock } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ListRow } from '@/components/ui/list-row'
@@ -17,7 +17,8 @@ const lockedHint = 'Credential file. Files lists it but does not open, rename or
 const linkHint = 'Symlink. Files does not follow links; use the Environment terminal.'
 const pendingHint = 'Empty folder: saved when a file is added'
 const pageSize = 500
-const dropTargetClass = 'bg-accent-soft outline-1 -outline-offset-1 outline-accent'
+export const dropTargetClass = 'bg-accent-soft outline-1 -outline-offset-1 outline-accent'
+const openRow = 'rounded-l-none font-medium before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent'
 const spacer = <span className="w-3.5 shrink-0" />
 const noPaths = new Set<string>()
 
@@ -157,7 +158,15 @@ function Directory({ path, depth, entry, first = false, view }: { path: string; 
   return (
     <div data-dir={path} className={cn('rounded-control', explorer.dropTarget === path && dropTargetClass)}>
       <Row entry={entry!} depth={depth} first={first} expanded={expanded} view={view} />
-      {expanded && <div role="group">{body}</div>}
+      {expanded && (
+        <div
+          role="group"
+          className="relative before:absolute before:inset-y-0 before:left-(--guide) before:w-px before:bg-seam"
+          style={{ '--guide': `${indent(depth).paddingLeft + 6.5}px` } as CSSProperties}
+        >
+          {body}
+        </div>
+      )}
     </div>
   )
 }
@@ -211,8 +220,8 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
       aria-current={open || undefined}
       aria-keyshortcuts={[explorer.renamable(entry) && 'F2', (ops.can.remove || entry.pending) && 'Delete'].filter(Boolean).join(' ') || undefined}
       tabIndex={path === view.tabStop || (view.tabStop === '' && first) ? 0 : -1}
-      selected={selected.has(path) || (selected.size === 0 && open)}
-      className="select-none [-webkit-touch-callout:none]"
+      selected={selected.has(path)}
+      className={cn('pr-4 select-none [-webkit-touch-callout:none]', open && openRow)}
       style={indent(depth)}
       title={entry.pending ? pendingHint : name}
       draggable={draggable || undefined}
@@ -232,10 +241,15 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
       }}
       leading={leading}
       trailing={
-        entry.locked ? (
-          <span role="img" aria-label="Credential file" title={lockedHint} className="flex"><Lock /></span>
-        ) : changed ? (
-          <span role="img" aria-label="Changed in this session" title="Changed in this session" className="inline-block size-1.5 rounded-full bg-accent" />
+        entry.locked || changed ? (
+          // A column of its own at the row's end, so the … button appearing beside it does not move it.
+          <span className="absolute inset-y-0 right-0 flex w-4 items-center justify-center">
+            {entry.locked ? (
+              <span role="img" aria-label="Credential file" title={lockedHint} className="flex"><Lock /></span>
+            ) : (
+              <span role="img" aria-label="Changed in this session" title="Changed in this session" className="size-1.5 rounded-full bg-accent" />
+            )}
+          </span>
         ) : undefined
       }
       hoverAction={<EntryMenu entry={entry} open={menu} onOpenChange={setMenu} />}

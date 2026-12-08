@@ -2,7 +2,11 @@ import { useState } from 'react'
 import { Check, FolderGit2, GitBranch, User } from '@/components/icons'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverFieldTrigger } from '@/components/ui/popover'
+import { RelativeTime } from '@/components/ui/relative-time'
+import { stateName } from '@/lib/status'
 import type { FileSource } from '@/routes/files/sources'
+import { useRunPresentation, useRunSince } from '@/store/hooks'
+import type { RunRecord } from '@/store/runs'
 
 /** One place the Files page can browse: the member's home, a base branch or a live session. */
 export interface Scope {
@@ -10,17 +14,24 @@ export interface Scope {
   source: FileSource
   label: string
   detail: string
-  /** The workspace it belongs to; empty for My files. */
+  /** A live session, whose state and age show in place of `detail`, its branch, which becomes the tooltip. */
+  run?: RunRecord
+  /** The heading it is listed under: Personal for My files, else its workspace. */
   group: string
 }
 
 export const scopeID = (source: FileSource) => (source.kind === 'home' ? 'home' : source.runID ? `run:${source.runID}` : `base:${source.workspaceID}`)
 
+function RunState({ run }: { run: RunRecord }) {
+  const shown = useRunPresentation(run)
+  return <>{stateName(shown)} · <RelativeTime at={useRunSince(run, shown.state)} compact title={undefined} /></>
+}
+
 function ScopeIcon({ scope }: { scope: Scope }) {
   return scope.source.kind === 'home' ? <User aria-hidden /> : scope.id.startsWith('run:') ? <FolderGit2 aria-hidden /> : <GitBranch aria-hidden />
 }
 
-/** A searchable list of every scope, grouped by workspace, My files first. */
+/** A searchable list of every scope: My files under Personal, then each workspace's base branch and sessions. */
 export function ScopePicker({ scopes, value, onChange }: { scopes: Scope[]; value: Scope; onChange: (id: string) => void }) {
   const [open, setOpen] = useState(false)
   const groups = [...new Set(scopes.map((scope) => scope.group))]
@@ -31,7 +42,6 @@ export function ScopePicker({ scopes, value, onChange }: { scopes: Scope[]; valu
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <ScopeIcon scope={value} />
             <span className="min-w-0 truncate">{value.label}</span>
-            {value.source.kind === 'home' && <span className="text-muted">~</span>}
           </span>
         </PopoverFieldTrigger>
         <PopoverContent
@@ -49,7 +59,7 @@ export function ScopePicker({ scopes, value, onChange }: { scopes: Scope[]; valu
             <CommandList>
               <CommandEmpty>Nothing matches.</CommandEmpty>
               {groups.map((group) => (
-                <CommandGroup key={group} value={`group:${group}`} heading={group || undefined}>
+                <CommandGroup key={group} value={`group:${group}`} heading={group}>
                   {scopes
                     .filter((scope) => scope.group === group)
                     .map((scope) => (
@@ -57,6 +67,7 @@ export function ScopePicker({ scopes, value, onChange }: { scopes: Scope[]; valu
                         key={scope.id}
                         value={scope.id}
                         keywords={[scope.label, scope.detail, scope.group]}
+                        title={scope.run && scope.detail}
                         onSelect={() => {
                           onChange(scope.id)
                           setOpen(false)
@@ -64,11 +75,8 @@ export function ScopePicker({ scopes, value, onChange }: { scopes: Scope[]; valu
                       >
                         <ScopeIcon scope={scope} />
                         <span className="flex min-w-0 flex-1 flex-col py-1">
-                          <span className="truncate">
-                            {scope.label}
-                            {scope.source.kind === 'home' && <span className="text-muted"> ~</span>}
-                          </span>
-                          <span className="truncate text-ui-sm text-muted">{scope.detail}</span>
+                          <span className="truncate">{scope.label}</span>
+                          <span className="truncate text-ui-sm text-muted">{scope.run ? <RunState run={scope.run} /> : scope.detail}</span>
                         </span>
                         {scope.id === value.id && <Check aria-label="Showing" />}
                       </CommandItem>

@@ -47,13 +47,27 @@ describe('Files page', () => {
     await userEvent.click(picker())
     const options = await screen.findAllByRole('option')
     expect(options.map((option) => option.textContent)).toEqual([
-      'My files ~Your home folder, shared by every session and your Environment',
-      'main (base branch)Saves commit to the branch',
-      'rewrite the checkout flowaether/run-1-checkout',
+      'My filesPrivate to you, shared by all your sessions',
+      'main (base branch)Saving makes a commit on main',
+      expect.stringMatching(/^rewrite the checkout flowWorking · \d+\w+$/),
     ])
+    expect(options[2]!.getAttribute('title')).toBe('aether/run-1-checkout')
+    expect([...document.querySelectorAll('[cmdk-group-heading]')].map((heading) => heading.textContent)).toEqual(['Personal', 'main-repo'])
     await userEvent.click(options[2]!)
     expect(await tree().findByRole('treeitem', { name: 'run.txt' })).toBeDefined()
     expect(useStore.getState().filesScope).toBe('run:run_1')
+  })
+
+  it('shows the actions that add files disabled on a base branch, saying where they work', async () => {
+    render(<FilesRoute params={{}} client={fakeApi({ filesTree: vi.fn(async () => ({ entries: [file('README.md')] })) })} />)
+    await tree().findByRole('treeitem', { name: 'README.md' })
+    const toolbar = within(screen.getByRole('toolbar', { name: 'File actions' }))
+    for (const name of ['Upload', 'New file', 'New folder']) expect(toolbar.getByRole('button', { name }).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(toolbar.getByRole('button', { name: 'New file' }))
+    expect(tree().queryByRole('textbox')).toBeNull()
+    await userEvent.hover(toolbar.getByRole('button', { name: 'Upload' }))
+    expect((await screen.findByRole('tooltip')).textContent).toBe('The base branch is view and edit only. Add files in My files or a session.')
+    expect(screen.getByText('Select a file to view it')).toBeDefined()
   })
 
   it('shows nothing of the location it left while the new one is read', async () => {
@@ -77,7 +91,7 @@ describe('Files page', () => {
     render(<FilesRoute params={{ home: 'open' }} client={client} />)
 
     expect(await tree().findByRole('treeitem', { name: '.claude' })).toBeDefined()
-    expect(picker().textContent).toBe('My files~')
+    expect(picker().textContent).toBe('My files')
     await waitFor(() => expect(useStore.getState().filesScope).toBe('home'))
   })
 
@@ -243,7 +257,7 @@ describe('Files editor', () => {
 describe('Files on a phone', () => {
   beforeEach(() => seed(['files.tree']))
 
-  it('shows the tree until a file opens, then swaps to the editor, whose Browse swaps back', async () => {
+  it('shows the tree until a file opens, then swaps to the editor, whose Files button swaps back', async () => {
     atViewport(412, { pointer: 'coarse' })
     const client = fakeApi({ filesTree: vi.fn(async () => ({ entries: [file('README.md'), file('agent.sh')] })) })
     render(<FilesRoute params={{}} client={client} />)
@@ -253,7 +267,7 @@ describe('Files on a phone', () => {
     expect(within(viewer).getByText('README.md', { selector: 'p' })).toBeDefined()
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
 
-    fireEvent.click(within(viewer).getByRole('button', { name: 'Browse' }))
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Files' }))
     fireEvent.click(within(screen.getByRole('complementary', { name: 'Files' })).getByRole('treeitem', { name: 'agent.sh' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull())
     expect(within(screen.getByRole('article')).getByText('agent.sh', { selector: 'p' })).toBeDefined()

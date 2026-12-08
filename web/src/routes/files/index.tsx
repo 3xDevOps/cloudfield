@@ -16,7 +16,7 @@ import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
-const homeScope: Scope = { id: 'home', source: homeSource, label: 'My files', detail: 'Your home folder, shared by every session and your Environment', group: '' }
+const homeScope: Scope = { id: 'home', source: homeSource, label: 'My files', detail: 'Private to you, shared by all your sessions', group: 'Personal' }
 
 export function FilesRoute({ params, client = api }: RouteProps & { client?: Api }) {
   const workspaces = useStore(useShallow((s) => Object.values(s.workspaces)))
@@ -62,7 +62,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
             id: `base:${workspace.id}`,
             source: { kind: 'workspace', workspaceID: workspace.id, runID: '', label: `base: ${workspace.base_branch}`, branch: workspace.base_branch },
             label: `${workspace.base_branch} (base branch)`,
-            detail: 'Saves commit to the branch',
+            detail: `Saving makes a commit on ${workspace.base_branch}`,
             group: workspace.name,
           },
           ...liveRuns
@@ -72,6 +72,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
               source: { kind: 'workspace', workspaceID: workspace.id, runID: run.id, label: runLabel(run), branch: run.branch },
               label: runLabel(run),
               detail: run.branch,
+              run,
               group: workspace.name,
             })),
         ])

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FolderTree, Search, X } from '@/components/icons'
+import { ArrowLeft, Search, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -163,8 +163,9 @@ export function FileEditor({
       <header className="shrink-0 border-b border-seam">
         <div className="flex h-11 min-w-0 items-center gap-2 px-3 coarse:h-14 coarse:px-2">
           {onBrowse && (
-            <Button variant="ghost" size="icon" label="Browse" onClick={onBrowse}>
-              <FolderTree />
+            <Button variant="ghost" size="sm" onClick={onBrowse}>
+              <ArrowLeft />
+              Files
             </Button>
           )}
           <div className="flex min-w-0 flex-1 flex-col">
