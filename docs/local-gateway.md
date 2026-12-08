@@ -2105,7 +2105,7 @@ a sleeping VM session awake the same way. `files.rename` moves a file, a
 symlink (the link itself) or a folder with everything in it, and makes missing
 parents of `to`. It never replaces: an existing `to` answers `-32003`
 `files.rename: the destination already exists`, and moving a folder into
-itself is `-32602`. `files.remove` deletes a file, a symlink (not its target)
+itself or a name the filesystem refuses as too long is `-32602`. `files.remove` deletes a file, a symlink (not its target)
 or a folder with everything in it. A missing `from` or `path` answers `-32000`
 `<method>: the file or folder does not exist`. A checkout that is gone
 answers `-32004` `<method>: this session's checkout was removed; pull the
