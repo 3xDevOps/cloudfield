@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '@/lib/api'
 import type { RecordedPullRequest, RunGitStatusResult, RunPRFeedbackResult, RunPullRequest } from '@/lib/types'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -177,9 +177,11 @@ it('asks GitHub again, once per repo and visit, about an ended session\'s open p
   expect(vi.mocked(api.runPRStatus).mock.calls).toEqual([[{ run_id: record.id }], [{ run_id: record.id, repo: docs.id }]])
 })
 
-it('leaves a teammate\'s ended session to its own account', async () => {
+it('refreshes an ended session you own or pay for, and leaves a teammate\'s on their account to them', async () => {
   renderFor([recorded(5, { state: 'open' })], { status: 'completed', member_id: bob.id, account_member_id: bob.id })
-  await waitFor(() => expect(api.runWithPullRequests).toHaveBeenCalled())
   await screen.findByRole('list', { name: 'Pull requests' })
   expect(api.runPRStatus).not.toHaveBeenCalled()
+  cleanup()
+  const yours = renderFor([recorded(5, { state: 'open' })], { status: 'completed', account_member_id: bob.id })
+  await waitFor(() => expect(api.runPRStatus).toHaveBeenCalledWith({ run_id: yours.id }))
 })

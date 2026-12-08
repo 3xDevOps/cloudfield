@@ -56,8 +56,8 @@ export function useRecordedPullRequestReads(run: RunRecord) {
   const recorded = useRecordedPullRequests(run.id)
   const ended = isTerminal(run.status)
   const checkable = useCapability().hasMethod('run.pr.status')
-  // The server reads GitHub for run.pr.status with the session's account, which a teammate may not share.
-  const own = useStore((s) => s.info?.member.id === (run.account_member_id || run.member_id))
+  // The server reads GitHub for run.pr.status with the session's account, shared with its owner but not with every teammate.
+  const own = useStore((s) => s.info?.member.id === run.member_id || s.info?.member.id === (run.account_member_id || run.member_id))
   const asked = useRef(new Set<string>())
   useEffect(() => {
     if (!ended || !checkable || !own) return
