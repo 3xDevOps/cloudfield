@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiError, readFileBase64 } from '@/lib/api'
+import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
 import { errorSentence } from '@/lib/format'
 import type { FileOps } from '@/routes/files/ops'
 import { baseName, childPath, parentPath } from '@/routes/files/sources'
-import { bytesOf, type Item, zipItems, zipName } from '@/routes/files/zip'
+import { type Item, zipItems, zipName } from '@/routes/files/zip'
 import { sameIdentity } from '@/store'
 
 /** The server's per-file ceiling, checked here so a larger file is never read. */
@@ -168,7 +169,7 @@ export function useTransfers() {
     const signal = begin({ verb: single ? 'Downloading' : 'Zipping', at: 0, of: 0, name, done: 0, total: 0 })
     try {
       const blob = single
-        ? new Blob([bytesOf((await ops.download(single.path)).content_base64)], { type: 'application/octet-stream' })
+        ? new Blob([decodeBase64((await ops.download(single.path)).content_base64)], { type: 'application/octet-stream' })
         : await zipItems(ops, items, signal, (progress) => setState((s) => ({ ...s, progress: { verb: 'Zipping', ...progress } })))
       if (same() && !signal.aborted) saveFile(blob, name)
     } catch (err) {

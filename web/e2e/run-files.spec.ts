@@ -4,11 +4,11 @@
 // reread its own save causes and a visit to another view. Only a real
 // terminal, a real checkout and the real event stream show all of that.
 
-import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
+import { clickOutput } from './pages/terminal'
 
 const task = 'read the files'
 // What a compiler prints: a path, a line and a message. seedRepo commits README.md.
@@ -20,16 +20,6 @@ const agent = `while :; do
 done`
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-
-/** xterm asks for a line's links when the pointer reaches the line and applies
- * the answer on the next move, so this moves twice before it clicks. */
-async function clickOutput(page: Page, rows: Locator, text: string) {
-  const box = (await rows.locator('> div').filter({ hasText: text }).first().boundingBox())!
-  const y = box.y + box.height / 2
-  await page.mouse.move(box.x + 12, y)
-  await page.mouse.move(box.x + 16, y)
-  await page.mouse.click(box.x + 16, y)
-}
 
 test('a path in the terminal opens that file in the run at its line, and an edit saves', async ({ page, aether }) => {
   const alice = await aether.member('alice')

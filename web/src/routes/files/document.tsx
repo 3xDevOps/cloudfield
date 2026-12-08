@@ -1,14 +1,10 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { javascript } from '@codemirror/lang-javascript'
-import { json } from '@codemirror/lang-json'
-import { markdown } from '@codemirror/lang-markdown'
-import { python } from '@codemirror/lang-python'
-import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
-import { toml } from '@codemirror/legacy-modes/mode/toml'
-import { openSearchPanel, searchKeymap } from '@codemirror/search'
-import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
+import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
+import { languages } from '@codemirror/language-data'
+import { searchKeymap } from '@codemirror/search'
+import { Compartment, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import {
   Decoration,
   drawSelection,
@@ -28,22 +24,26 @@ import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { FilePatch } from '@/routes/diff/patch-view'
 import { parsePatch } from '@/routes/diff/parse'
 import type { FileTarget } from '@/routes/files/paths'
-import { sourceKey, type WorkspaceSource } from '@/routes/files/sources'
+import { baseName, sourceKey, type WorkspaceSource } from '@/routes/files/sources'
+import { plainAbove } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 
-export const editorCommands = {
-  view: null as EditorView | null,
-  openSearch() {
-    if (this.view) openSearchPanel(this.view)
+export const editorHighlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier], color: 'var(--accent-text)' },
+  { tag: tags.heading, color: 'var(--accent-text)', fontWeight: '600' },
+  { tag: [tags.link, tags.url, tags.propertyName, tags.labelName], color: 'var(--accent-text)' },
+  { tag: [tags.string, tags.regexp, tags.inserted], color: 'var(--state-done)' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.escape, tags.unit, tags.constant(tags.name), tags.changed], color: 'var(--state-needs-you)' },
+  { tag: [tags.comment, tags.quote], color: 'var(--text-muted)', fontStyle: 'italic' },
+  { tag: [tags.operator, tags.punctuation, tags.meta], color: 'var(--text-muted)' },
+  {
+    tag: [tags.typeName, tags.className, tags.namespace, tags.macroName, tags.function(tags.variableName), tags.function(tags.propertyName), tags.function(tags.definition(tags.variableName))],
+    color: 'var(--state-working)',
   },
-}
-
-const editorHighlight = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--accent-text)' },
-  { tag: tags.string, color: 'var(--state-done)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--state-needs-you)' },
-  { tag: tags.comment, color: 'var(--text-muted)', fontStyle: 'italic' },
-  { tag: [tags.typeName, tags.function(tags.variableName)], color: 'var(--state-working)' },
+  { tag: [tags.invalid, tags.deleted], color: 'var(--state-failed)' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
 ])
 
 const editorTheme = EditorView.theme({
@@ -84,17 +84,15 @@ const markedLine = StateField.define<number | null>({
     EditorView.decorations.from(field, (at) => (at === null ? Decoration.none : Decoration.set(lineMark.range(at)))),
 })
 
+const language = new Compartment()
+
+/** Each language's parser is a chunk of its own, fetched when a file needs it. */
 function languageFor(path: string) {
-  const lower = path.toLowerCase()
-  if (lower.endsWith('.json') || lower.endsWith('.jsonc')) return json()
-  if (lower.endsWith('.toml')) return StreamLanguage.define(toml)
-  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return markdown()
-  if (lower.endsWith('.py')) return python()
-  if (/\.(?:js|jsx|ts|tsx)$/.test(lower)) return javascript({ jsx: true, typescript: true })
-  return []
+  const name = baseName(path).replace(/\.jsonc$/i, '.json')
+  return LanguageDescription.matchFilename(languages, name) ?? LanguageDescription.matchFilename(languages, name.toLowerCase())
 }
 
-function Notice({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
+export function Notice({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
   return (
     <p role={alert ? 'alert' : undefined} className={alert ? 'flex min-h-0 flex-1 items-center justify-center p-4 text-ui text-state-failed' : 'flex min-h-0 flex-1 items-center justify-center p-4 text-ui text-muted'}>
       {children}
@@ -110,15 +108,17 @@ export function EditableDocument({
   reveal,
   onChange,
   onSave,
+  onView,
 }: {
   path: string
-  document?: { content: string; truncated: boolean; binary: boolean; loading?: boolean }
+  document?: { content: string; truncated: boolean; loading?: boolean }
   draft?: { content: string }
   canEdit: boolean
   /** The line to scroll to and mark. A new object asks again for the same line. */
   reveal?: FileTarget | null
   onChange: (content: string) => void
   onSave: () => void
+  onView?: (view: EditorView | null) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
@@ -129,7 +129,7 @@ export function EditableDocument({
   const content = draft?.content ?? document?.content ?? ''
 
   useEffect(() => {
-    if (!host.current || !document || document.loading || document.binary || document.truncated) return
+    if (!host.current || !document || document.loading || document.truncated) return
     const editor = new EditorView({
       state: EditorState.create({
         doc: content,
@@ -143,7 +143,7 @@ export function EditableDocument({
           syntaxHighlighting(editorHighlight),
           EditorView.contentAttributes.of({ 'aria-label': `Edit ${path}` }),
           closeBrackets(),
-          languageFor(path),
+          language.of([]),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab, { key: 'Mod-s', run: () => { saveRef.current(); return true } }]),
           highlightActiveLine(),
           markedLine,
@@ -158,15 +158,15 @@ export function EditableDocument({
       parent: host.current,
     })
     view.current = editor
-    editorCommands.view = editor
     setMounted(editor)
+    onView?.(editor)
     return () => {
-      if (editorCommands.view === editor) editorCommands.view = null
+      onView?.(null)
       editor.destroy()
       view.current = null
       setMounted(null)
     }
-  }, [canEdit, document?.binary, document?.loading, document?.truncated, onChange, path])
+  }, [canEdit, document?.loading, document?.truncated, onChange, path])
 
   useEffect(() => {
     const editor = view.current
@@ -190,6 +190,17 @@ export function EditableDocument({
   }, [content])
 
   useEffect(() => {
+    if (!mounted || mounted.state.doc.length > plainAbove) return
+    let live = true
+    void languageFor(path)?.load().then((support) => {
+      if (live) mounted.dispatch({ effects: language.reconfigure(support) })
+    }, () => {})
+    return () => {
+      live = false
+    }
+  }, [mounted, path])
+
+  useEffect(() => {
     if (!mounted || !reveal?.line) return
     const { doc } = mounted.state
     const line = doc.line(Math.min(reveal.line, doc.lines))
@@ -201,7 +212,6 @@ export function EditableDocument({
   }, [mounted, reveal])
 
   if (!document || document.loading) return <Notice>Loading file…</Notice>
-  if (document.binary) return <Notice>Binary files cannot be edited.</Notice>
   if (document.truncated) return <Notice>The server returned an incomplete file. Reload before editing.</Notice>
   return <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
 }

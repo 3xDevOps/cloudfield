@@ -1,4 +1,5 @@
 import { Zip, ZipDeflate } from 'fflate'
+import { decodeBase64 } from '@/lib/base64'
 import type { FileTreeEntry } from '@/lib/types'
 import type { FileOps } from '@/routes/files/ops'
 import { baseName, childPath, parentPath } from '@/routes/files/sources'
@@ -16,8 +17,6 @@ interface ZipProgress {
   done: number
   total: number
 }
-
-export const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
 
 /** The folder every path is in; names inside a zip start below it. */
 function commonParent(paths: string[]): string {
@@ -65,7 +64,7 @@ export async function zipItems(ops: FileOps, items: Item[], signal: AbortSignal,
     onProgress({ at: index + 1, of: files.length, name: file.path, done, total })
     const entry = new ZipDeflate(base ? file.path.slice(base.length + 1) : file.path)
     zip.add(entry)
-    entry.push(bytesOf((await ops.download(file.path)).content_base64), true)
+    entry.push(decodeBase64((await ops.download(file.path)).content_base64), true)
     done += file.size
   }
   signal.throwIfAborted()
