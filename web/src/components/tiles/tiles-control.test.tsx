@@ -165,7 +165,7 @@ describe('a press that focuses a tile', () => {
   it('moves no control out from under its click', async () => {
     const rest = await twoTabsAtRest()
     expect(rest.queryByRole('button', { name: 'Split right', hidden: true })).toBeNull()
-    expect(rest.getByRole('button', { name: /^View: / })).toBeDefined()
+    expect(rest.getByRole('tablist', { name: 'Main view' })).toBeDefined()
 
     const field = await rest.findByRole<HTMLTextAreaElement>('combobox', { name: 'Message the agent' })
     fireEvent.pointerDown(field)

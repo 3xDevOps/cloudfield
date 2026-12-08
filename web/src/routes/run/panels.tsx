@@ -113,7 +113,7 @@ export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onTog
  * height divides between the panels open in it. Where the main view would
  * fall under its readable width, the column lies over it instead.
  */
-export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth, overlay, inset, beside, asked, onClose, onDetach, children }: {
+export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth, overlay, covers, inset, beside, asked, onClose, onDetach, children }: {
   runId: string
   panels: RunView[]
   /** Closed panels that stay mounted, laid out but invisible and inert, so what they hold survives until they open again. */
@@ -124,6 +124,8 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
   minWidth: number
   maxWidth: number
   overlay: boolean
+  /** The column covers all of the main view, so it starts under the main view tab's row, its top edge on the tab's floor. */
+  covers: boolean
   /** How far the floating assistant reaches into the tile from its right edge: the column ends where the assistant begins. */
   inset: number
   /** The tile area has room to split this tile, so `onDetach` opens a tile beside it rather than a tab of it. */
@@ -186,6 +188,7 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
         'relative flex shrink-0 flex-col border-l',
         // Over the main view the column is a raised surface with a control edge, which a dark canvas shows where its shadow cannot.
         overlay ? 'absolute inset-y-0 right-0 z-20 border-control bg-raised shadow-overlay' : 'border-seam bg-canvas',
+        covers && 'top-[31px] border-t coarse:top-[43px]',
         !panels.length && 'invisible absolute inset-y-0 right-0',
       )}
     >

@@ -87,7 +87,7 @@ const tiles = () => screen.getAllByRole('region', { name: /, tile \d+ of \d+$/ }
 const tile = (n: number) => within(tiles()[n - 1])
 const names = () => tiles().map((node) => node.getAttribute('aria-label'))
 const strip = (n: number) => within(tile(n).getByRole('tablist', { name: 'Sessions in this tile' }))
-const viewMenu = (n: number) => tile(n).getByRole('button', { name: /^View: / })
+const mainView = (n: number) => within(tile(n).getByRole('tablist', { name: 'Main view' }))
 const panelSwitch = (n: number, name: string) => within(tile(n).getByRole('group', { name: 'Panels' })).getByRole('button', { name })
 const tabs = () => tileList(state().tiles.root).map((node) => node.tabs.map((tab) => tab.runId))
 const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, ...init })
@@ -133,7 +133,7 @@ describe('one session', () => {
     expect(names()).toEqual([`${first}, Chat, tile 1 of 1`])
     expect(tiles()[0].className).toContain('after:border-transparent')
     expect(screen.getByRole('heading', { level: 1, name: first })).toBeDefined()
-    expect(screen.getByRole('button', { name: 'View: Chat' })).toBeDefined()
+    expect(mainView(1).getByRole('tab', { name: 'Chat', selected: true })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Maximize' })).toBeNull()
     expect(screen.queryByRole('separator')).toBeNull()
     expect(frames.get('run_1:session')).toMatchObject({ focused: true, controls: true, alone: true, terminalHost: true })
@@ -349,10 +349,9 @@ describe('a session in two tiles', () => {
     expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
     expect(tabs()).toEqual([['run_1'], ['run_1']])
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
-    fireEvent.pointerDown(viewMenu(2), { button: 0, ctrlKey: false })
-    const chat = screen.getByRole('menuitemradio', { name: /^Chat/ })
-    expect(chat.title).toBe('On screen in the tile at left')
-    fireEvent.click(chat)
+    const chat = mainView(2).getByRole('tab', { name: 'Chat, On screen in the tile at left' })
+    expect(chat.querySelector('svg.lucide-arrow-up-right')).not.toBeNull()
+    fireEvent.mouseDown(chat)
     expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
     expect(tabs()).toEqual([['run_1'], ['run_1']])
   })
@@ -362,19 +361,18 @@ describe('a session in two tiles', () => {
     expect(await hintOn(panelSwitch(1, 'Changes'))).toBe('Changes\nOn screen in the tile at right')
   })
 
-  it('outlines the tile a View menu entry points at while the pointer or the keyboard is on it', () => {
+  it('outlines the tile a Main view tab part points at while the pointer or the keyboard is on it', () => {
     show()
     beside('run_1', 'trace')
     const outlined = () => tiles()[1].className.includes('after:border-dashed')
-    fireEvent.pointerDown(viewMenu(1), { button: 0, ctrlKey: false })
-    const trace = screen.getByRole('menuitemradio', { name: /^Trace/ })
+    const trace = mainView(1).getByRole('tab', { name: /^Trace/ })
     fireEvent.pointerEnter(trace)
     expect(outlined()).toBe(true)
     fireEvent.pointerLeave(trace)
     expect(outlined()).toBe(false)
     act(() => trace.focus())
     expect(outlined()).toBe(true)
-    fireEvent.keyDown(trace, { key: 'Escape' })
+    fireEvent.blur(trace)
     expect(outlined()).toBe(false)
   })
 
@@ -579,7 +577,7 @@ describe('the header row', () => {
     await settled()
     const toolbars = () => tiles().map((node) => within(node).queryAllByRole('toolbar', { name: 'Session actions' }).length)
     expect(toolbars()).toEqual([1, 0, 1])
-    expect(within(header(2)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['View: Changes', 'Changes', 'Files', 'Browser', 'Terminal'])
+    expect(within(header(2)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Changes', 'Files', 'Browser', 'Terminal'])
     expect(within(header(2)).getByText('Needs you').getAttribute('role')).toBeNull()
     expect(within(header(1)).getByRole('button', { name: 'Reply' }).className).not.toContain('bg-action')
     expect(primary()).toEqual([within(header(3)).getByRole('button', { name: 'Reply' })])
@@ -593,10 +591,8 @@ describe('the header row', () => {
     expect(primary()).toEqual([within(header(2)).getByRole('button', { name: 'Reply' })])
   })
 
-  it('sizes the row from its own width: the View menu keeps its words, and under 560px no reason and Session tree under More', async () => {
-    const chat = () => viewMenu(1)
+  it('sizes the row from its own width: under 560px no reason and Session tree under More', async () => {
     show('run_3')
-    expect(chat().textContent).toBe('Chat')
     expect(header(1).textContent).toContain('Which schema?')
     expect(within(header(1)).getByRole('button', { name: /^Session tree: / })).toBeDefined()
     cleanup()
@@ -604,7 +600,6 @@ describe('the header row', () => {
     sized(700, 800)
     show('run_3')
     await settled()
-    expect(chat().textContent).toBe('Chat')
     expect(header(1).textContent).toContain('Which schema?')
     expect(within(header(1)).getByRole('button', { name: /^Session tree: / })).toBeDefined()
     cleanup()
@@ -612,7 +607,6 @@ describe('the header row', () => {
     sized(500, 800)
     show('run_3')
     await settled()
-    expect(chat().textContent).toBe('Chat')
     expect(within(header(1)).getByRole('status').textContent).toBe('Needs you')
     expect(header(1).textContent).not.toContain('Which schema?')
     expect(within(header(1)).queryByRole('button', { name: /^Session tree: / })).toBeNull()
@@ -824,7 +818,7 @@ describe('the composer', () => {
     expect(state().route.params).toEqual({ runId: 'run_3', view: 'session' })
   })
 
-  it('keeps the panels covering a narrow tile when its View menu picks a view another tile shows', async () => {
+  it('keeps the panels covering a narrow tile when its Main view tab picks a view another tile shows', async () => {
     // Two tiles fit side by side, and each is narrow enough for its panels to cover its main view.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const width = this.closest('[data-tile]') ? 500 : 1000
@@ -833,9 +827,10 @@ describe('the composer', () => {
     show('run_3', 'changes')
     beside('run_3', 'trace')
     await settled()
-    fireEvent.pointerDown(viewMenu(1), { button: 0, ctrlKey: false })
-    expect(screen.getByRole('menuitemradio', { name: /^Chat/ }).getAttribute('aria-checked')).toBe('false')
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Trace/ }))
+    expect(mainView(1).getAllByRole('tab').map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false'])
+    const trace = mainView(1).getByRole('tab', { name: /^Trace/ })
+    fireEvent.mouseDown(trace)
+    fireEvent.click(trace)
     expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
     expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
   })
@@ -1130,7 +1125,7 @@ describe('accessibility', () => {
       const panel = document.getElementById(selected.getAttribute('aria-controls')!)!
       expect(panel.getAttribute('role')).toBe('tabpanel')
       expect(panel.parentElement).toBe(node)
-      expect(within(panel).getByRole('button', { name: /^View: / })).toBeDefined()
+      expect(within(panel).getByRole('tablist', { name: 'Main view' })).toBeDefined()
     }
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${second}, Chat, tile 2 of 2`])
     const headings = screen.getAllByRole('heading', { level: 1 })

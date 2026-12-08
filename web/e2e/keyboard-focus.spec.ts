@@ -145,7 +145,7 @@ test('Escape closes a dialog on a run without leaving the run', async ({
   // Proves the shell shortcut registered at all.
   await page.keyboard.press('Escape')
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
-  await expect(views.menu).toHaveCount(0)
+  await expect(views.tabs).toHaveCount(0)
 })
 
 test('Escape closes the footer menu without leaving the run', async ({
@@ -183,12 +183,13 @@ test('keyboard focus paints a visible outline on the shell controls', async ({
   // a scripted focus() does not match in Chromium. Every focus ends on a key press,
   // after a Tab: outlines also need one since the last pointer press.
   await page.keyboard.press('Tab')
-  const view = new SessionViews(page).menu
+  // Tab enters the Main view tab on its current part.
+  const view = new SessionViews(page).tabs.getByRole('tab', { selected: true })
   await view.focus()
   await page.keyboard.press('Shift+Tab')
   await page.keyboard.press('Tab')
   await expect(view).toBeFocused()
-  expectVisibleFocus('the session view menu', await indicator(view))
+  expectVisibleFocus('the main view tab', await indicator(view))
   const row = page
     .getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
     .getByRole('button', { name: new RegExp(task) })
