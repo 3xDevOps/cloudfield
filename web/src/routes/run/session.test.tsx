@@ -1677,6 +1677,21 @@ describe('Enhanced multiplayer controls', () => {
     expect(screen.getByText('On your account, login Work')).toBeDefined()
   })
 
+  it('folds again from the start when the session moves off your own login', async () => {
+    const row = laidOut(2000)
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
+    open({ member_id: bob.id, controller_member_id: bob.id, account_member_id: alice.id, account_login: 'lgn-work0001', account_login_name: 'Work' })
+    acpSocket().open({ has_control: false })
+    await screen.findByText('On your account, login Work')
+    await screen.findByRole('button', { name: /^Watching: / })
+    row.resize(row.needs() - 1)
+    expect(screen.queryByText('On your account, login Work')).toBeNull()
+    act(() => useStore.getState().applyRunAccount('run_1', { account_member_id: bob.id, previous_account_member_id: alice.id, requested_account_member_id: alice.id, login: 'lgn-work0002', login_name: 'Work' }))
+    expect(screen.getByText("On Bob's account, login Work (fallback)")).toBeDefined()
+    expect(row.spare()).toBeGreaterThanOrEqual(0)
+    expect(folds().panels).toBe(false)
+  })
+
   it('folds multiplayer controls that appear after the row, and again when their words grow', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...watchedRoom, watchers: [alice.id] })
