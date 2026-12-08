@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { message } from '@/lib/format'
 import type { FileOps } from '@/routes/files/ops'
-import { type Selection, sourceKey } from '@/routes/files/sources'
+import { childPath, type Selection, sourceKey } from '@/routes/files/sources'
 import { useStore } from '@/store'
 import { followKey, type FileTreeState } from '@/store/files'
 
@@ -54,13 +54,15 @@ export function touchedPaths(runID: string): Set<string> {
 
 /** Reads one directory while it is expanded and whenever its cached listing
  * is dropped. The last listing this member read of the same key stays up
- * while it is reread, so an open folder does not blink. */
+ * while it is reread, so an open folder does not blink; it leaves out what
+ * was moved or deleted since, so no row acts on a path that is gone. */
 export function useListing(ops: FileOps, path: string, expanded: boolean): FileTreeState | undefined {
   const key = ops.key(path)
   const cached = useStore((s) => s.trees[key])
   const identityEpoch = useStore((s) => s.identityEpoch)
-  const read = useRef<{ key: string; identity: number; tree: FileTreeState } | null>(null)
-  if (cached && !cached.loading) read.current = { key, identity: identityEpoch, tree: cached }
+  const pathMoves = useStore((s) => s.pathMoves)
+  const read = useRef<{ key: string; identity: number; tree: FileTreeState; moves: number } | null>(null)
+  if (cached && !cached.loading) read.current = { key, identity: identityEpoch, tree: cached, moves: pathMoves.length }
   const setTree = useStore((s) => s.setTree)
   const requestID = useRef(0)
   // The key names the source and the path, so the listing it asks for is the same whichever ops render.
@@ -82,5 +84,11 @@ export function useListing(ops: FileOps, path: string, expanded: boolean): FileT
         if (!stale()) setTree(key, { entries: [], loading: false, error: message(err) })
       })
   }, [cached, expanded, identityEpoch, key, setTree])
-  return (!cached || cached.loading) && read.current?.key === key && read.current.identity === identityEpoch ? read.current.tree : cached
+  if ((cached && !cached.loading) || read.current?.key !== key || read.current.identity !== identityEpoch) return cached
+  const since = pathMoves.slice(read.current.moves)
+  const stays = (name: string) => {
+    const child = ops.key(childPath(path, name))
+    return followKey(since, child) === child
+  }
+  return since.length === 0 ? read.current.tree : { ...read.current.tree, entries: read.current.tree.entries.filter((entry) => stays(entry.name)) }
 }

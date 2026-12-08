@@ -168,7 +168,7 @@ export function useTransfers() {
     const signal = begin({ verb: single ? 'Downloading' : 'Zipping', at: 0, of: 0, name, done: 0, total: 0 })
     try {
       const blob = single
-        ? new Blob([bytesOf((await ops.download(single.path)).content_base64)])
+        ? new Blob([bytesOf((await ops.download(single.path)).content_base64)], { type: 'application/octet-stream' })
         : await zipItems(ops, items, signal, (progress) => setState((s) => ({ ...s, progress: { verb: 'Zipping', ...progress } })))
       if (same() && !signal.aborted) saveFile(blob, name)
     } catch (err) {

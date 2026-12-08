@@ -746,6 +746,18 @@ describe('Move', () => {
     await waitFor(() => expect(document.activeElement).toBe(row('archive')))
   })
 
+  it('takes a moved row out of its folder before the folder is reread', async () => {
+    const client = homeApi()
+    await openHome(client)
+    vi.mocked(client.homeTree).mockReturnValue(new Promise(() => {}))
+
+    await menu('todo.md')
+    await choose('Move to…')
+    await userEvent.type(within(await screen.findByRole('dialog', { name: 'Move todo.md' })).getByRole('textbox', { name: 'To folder' }), '/notes{Enter}')
+    await waitFor(() => expect(client.homeRename).toHaveBeenCalledWith('todo.md', 'notes/todo.md'))
+    await waitFor(() => expect(tree().queryByRole('treeitem', { name: 'todo.md' })).toBeNull())
+  })
+
   it('renames in a folder that exists without making any folder', async () => {
     const client = homeApi()
     await openHome(client)
