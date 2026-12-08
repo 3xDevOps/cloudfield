@@ -7581,10 +7581,11 @@ Folder expansion is kept per scope
 tile, it shows one at a time in the same place, both kept mounted. The tree
 shows until a file is open, then the editor, whose **Files** button, an
 arrow left, returns to the tree. The tree then has the open file's name and
-a right chevron at its top right (**Back to <name>**), which returns to it. CodeMirror provides syntax
-highlighting for JSON/JSONC, JavaScript/TypeScript, Markdown, Python and
-TOML, plus find/replace. The editor renders complete UTF-8 text without NUL
-bytes up to 64 MiB; binary and oversized responses remain read-only.
+a right chevron at its top right (**Back to <name>**), which returns to it.
+CodeMirror provides syntax highlighting and find/replace. Images, PDFs,
+media, tables, Markdown, notebooks and binary files have viewers of their
+own ([Viewers](#viewers)). The editor renders complete UTF-8 text without
+NUL bytes up to 64 MiB; an oversized response stays read-only.
 
 The action label states the write target: base files show **Commit to
 <branch>…**, which opens a dialog saying the commit lands on that branch and
@@ -7874,6 +7875,57 @@ row, cannot be renamed, moved, dragged or downloaded, and is left out of a
 zip. Its menu offers **Copy path** and **Delete**. It opens like any file,
 and the editor shows the server's refusal:
 `home.read: .claude/.credentials.json is a credential file; read it in the Environment terminal`.
+
+### Viewers
+
+`src/routes/files/viewers/` decides how the editor pane shows the open file.
+`viewerFor` (`registry.ts`) picks by extension (`fileKind` in `kinds.ts`):
+
+| Kind | Extensions | Read with | Shows |
+| --- | --- | --- | --- |
+| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%**, pixel and file size |
+| PDF | pdf | download | the browser's PDF viewer in an `iframe` |
+| Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls |
+| SVG | svg | read | **Preview** in an `img`; **Source** |
+| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, first 2,000 rows; **Source** |
+| Markdown | md, markdown | read | **Preview** through `Markdown`; **Source** |
+| Notebook | ipynb | read | **Preview** of Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
+| Anything else | | read | the editor |
+
+Read is `files.read` or `home.read`, as before. Download is the source's
+`FileOps.download` (`ops.ts`): `files.download` for a session checkout or a
+base branch, `home.download` for My files. A byte file is never sent through
+`files.read`, and is read once: the reread a session change causes for text
+files skips it, and **Reload** reads it again. Its object URL is made in an
+effect and revoked when the file closes or its bytes change.
+
+A slim bar above the content holds **Preview** and **Source**, **Reload**
+for byte files, and **Download** where `ops.can.download` allows it (not in
+the Android app, which saves no blob downloads). A preview kind opens in
+**Preview**, or in **Source** when a link opened it at a line, when it is
+empty, or when it has unsaved edits. **Source** is the editor, with **Save**
+and **Commit to <branch>…** as for any file, and **Preview** shows the draft.
+Byte and binary files have no **Save**.
+
+Object URLs run with the dashboard's origin, so an SVG is drawn only by an
+`img`, notebook HTML outputs are not rendered, and only a PDF goes in an
+`iframe`: when `navigator.pdfViewerEnabled` and its bytes start with
+`%PDF-`. Nothing else is put in an `iframe`, `object` or `embed`.
+
+A file `files.read` marks binary shows a card with its name, size,
+**Download** and **Open as text**, which shows the server's text read-only.
+A PDF the browser cannot show and a video or audio file it cannot play show
+the card with the reason. A byte file that fails to download shows the
+server's error on the card, such as the 64 MiB refusal; on a server without
+the `file-ops` feature, which brought `files.download`, it starts with
+**This server is too old to send this file:**.
+
+A file over 16 MiB by its folder listing is not read until **Open anyway**,
+with **Download** beside it. Text over 2 MiB opens without highlighting.
+Highlighting comes from `@codemirror/language-data`, matched by file name
+(`Dockerfile`) or extension; each language's parser is a chunk fetched the
+first time a file needs it, not by `preloadChunks`, and one that fails to
+load leaves the file plain.
 
 ## Templates
 

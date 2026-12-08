@@ -1,0 +1,63 @@
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { formatBytes } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { baseName } from '@/routes/files/sources'
+import { ViewerBar } from '@/routes/files/viewers/parts'
+
+const checkerboard = 'repeating-conic-gradient(var(--hover) 0 25%, var(--canvas) 0 50%) 0 0 / 16px 16px'
+
+/** An object URL for `blob`, revoked when the blob changes or the viewer closes. */
+export function useObjectURL(blob: Blob | undefined): string | undefined {
+  const [made, setMade] = useState<{ blob: Blob; url: string }>()
+  useEffect(() => {
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    setMade({ blob, url })
+    return () => URL.revokeObjectURL(url)
+  }, [blob])
+  return made && made.blob === blob ? made.url : undefined
+}
+
+export function ImageView({ path, url, size, lead, onReload, onDownload }: {
+  path: string
+  url: string
+  size?: number
+  lead?: ReactNode
+  onReload?: () => void
+  onDownload?: () => void
+}) {
+  const [fit, setFit] = useState('fit')
+  const [natural, setNatural] = useState<{ width: number; height: number }>()
+  const facts = [natural && `${natural.width} × ${natural.height}`, size !== undefined && formatBytes(size)].filter(Boolean).join(' · ')
+  return (
+    <>
+      <ViewerBar onReload={onReload} onDownload={onDownload}>
+        {lead}
+        <Tabs value={fit} onValueChange={setFit}>
+          <TabsList look="segmented" aria-label="Zoom">
+            <TabsTrigger value="fit">Fit</TabsTrigger>
+            <TabsTrigger value="actual">100%</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <span className="min-w-0 truncate text-ui-xs text-muted">{facts}</span>
+      </ViewerBar>
+      <div className="flex min-h-0 flex-1 overflow-auto p-4">
+        <img
+          src={url}
+          alt={baseName(path)}
+          style={{ background: checkerboard }}
+          className={cn('m-auto', fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none')}
+          onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+        />
+      </div>
+    </>
+  )
+}
+
+/** SVG runs script in a document, so it is only ever drawn by an `img`. */
+export function SvgImage({ path, content, lead, onDownload }: { path: string; content: string; lead: ReactNode; onDownload?: () => void }) {
+  const blob = useMemo(() => new Blob([content], { type: 'image/svg+xml' }), [content])
+  const url = useObjectURL(blob)
+  return url ? <ImageView path={path} url={url} lead={lead} onDownload={onDownload} /> : null
+}

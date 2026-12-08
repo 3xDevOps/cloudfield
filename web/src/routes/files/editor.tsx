@@ -7,9 +7,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { DiffDocument, EditableDocument, editorCommands } from '@/routes/files/document'
+import { DiffDocument, editorCommands } from '@/routes/files/document'
 import type { FileTarget } from '@/routes/files/paths'
 import { isBaseBranch, type SelectFile, type Selection, sourceKey, tildePath } from '@/routes/files/sources'
+import { FileView } from '@/routes/files/viewers/file-view'
+import { useHold, viewerFor } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 import { followKey, type FileDocumentState } from '@/store/files'
 import { useHeaderPrimary } from '@/store/hooks'
@@ -71,8 +73,10 @@ export function FileEditor({
   const documentLoading = stored?.loading ?? false
   const selectedWorkspaceID = selection.kind === 'workspace' ? selection.workspaceID : undefined
   const selectedRunID = selection.kind === 'workspace' ? selection.runID : undefined
+  const viewer = viewerFor(selection.path)
+  const hold = useHold(selection, documentPresent)
   useEffect(() => {
-    if (mode !== 'file' || documentLoading) return
+    if (mode !== 'file' || documentLoading || viewer.bytes || hold.held) return
     if (documentPresent && loaded.current[key] === reload) return
     if (documentPresent && reloadDiscard.current[key] !== reload) return
     loaded.current[key] = reload
@@ -104,7 +108,7 @@ export function FileEditor({
         if (stale()) return
         setDocument(key, { ...blank, loading: false, error: message(err) })
       })
-  }, [clearDraft, client, documentLoading, documentPresent, epoch, identityEpoch, key, mode, reload, selectedRunID, selectedWorkspaceID, selection.kind, selection.path, setDocument])
+  }, [clearDraft, client, documentLoading, documentPresent, epoch, hold.held, identityEpoch, key, mode, reload, selectedRunID, selectedWorkspaceID, selection.kind, selection.path, setDocument, viewer.bytes])
 
   const save = async () => {
     const currentState = useStore.getState()
@@ -176,7 +180,7 @@ export function FileEditor({
             <Search />
             <span className="max-sm:hidden">Find</span>
           </Button>
-          {text && !canEdit ? (
+          {viewer.bytes || document?.binary ? null : text && !canEdit ? (
             <Badge title="You can read this file but not change it.">Read-only</Badge>
           ) : (
             <Button size="sm" disabled={!canSave} onClick={primary}>
@@ -258,7 +262,7 @@ export function FileEditor({
       )}
       {mode === 'diff' && runFile && selection.kind === 'workspace'
         ? <DiffDocument client={client} selection={selection} epoch={epoch} />
-        : !document?.error && <EditableDocument path={selection.path} document={document} draft={draft} canEdit={canEdit} reveal={reveal} onChange={handleDraftChange} onSave={keySave} />}
+        : !document?.error && <FileView key={key} selection={selection} client={client} document={document} draft={draft} canEdit={canEdit} reveal={reveal} hold={hold} onChange={handleDraftChange} onSave={keySave} />}
       {committing && (
         <CommitDialog
           branch={branch}
