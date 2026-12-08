@@ -10,6 +10,7 @@ import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
 import { extraRepoCount } from '@/lib/repos'
 import { coarsePointer, useElementSize, useMediaQuery } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
@@ -56,7 +57,7 @@ function RepoSwitch({ runID, agent, agentName }: { runID: string; agent: AgentTe
   const primary = repos.find((item) => item.repo.primary)!.repo.workspace_id
   const caps = useCapability()
   const views = (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
+    <div className="tab-room-first flex h-full min-h-0 min-w-0 flex-col">
       <RepoTabs run={run} selected={selected === allRepos ? allRepos : (entry?.repo.workspace_id ?? primary)} />
       <div className="min-h-0 flex-1">
         {selected === allRepos ? (
@@ -171,11 +172,11 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
+        className={cn('min-w-0 flex-1 overflow-x-hidden overflow-y-auto', files.length > 0 && '@min-[780px]:clear-of-tab')}
       >
-        <div ref={setContent} className="relative">
+        <div ref={setContent} className="tab-room-first relative">
           <Land run={run} />
-          <div className="px-2 pt-tab-2 pb-2 empty:hidden [section+&]:pt-2">
+          <div className="px-2 pt-tab-2 pb-2 empty:hidden">
             <GitFlow runId={run.id} compact={pane.height > 0 && pane.height < fullCardHeight} onChanges />
           </div>
           <div ref={setToolbar} className="sticky top-0 z-20">

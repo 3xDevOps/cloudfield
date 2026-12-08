@@ -437,6 +437,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         {/* Isolated, so no layer of a view rises over the tab or the panel column. */}
         <div
           ref={paneRef}
+          data-main-pane=""
           className="relative isolate min-h-0 min-w-0 flex-1"
           style={mobile ? undefined : { '--main-tab-w': `${tab.width}px`, '--main-tab-h': `${tab.height}px` } as CSSProperties}
         >

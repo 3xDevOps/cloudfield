@@ -17,9 +17,9 @@ export const narrowGap = 10
 
 const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-function Stat({ label, first, children, style }: { label: string; first: boolean; children: React.ReactNode; style?: React.CSSProperties }) {
+function Stat({ label, className, children, style }: { label: string; className: string; children: React.ReactNode; style?: React.CSSProperties }) {
   return (
-    <div className={cn('flex min-w-0 flex-col justify-center gap-1 bg-canvas py-2.5 pr-4', first ? 'pl-tab-4' : 'pl-4')} style={style}>
+    <div className={cn('flex min-w-0 flex-col justify-center gap-1 bg-canvas pr-4 pb-2.5', className)} style={style}>
       <dt className="truncate text-ui-xs text-muted">{label}</dt>
       <dd className="truncate text-ui text-text tabular-nums">{children}</dd>
     </div>
@@ -85,7 +85,13 @@ export function TraceStatsStrip({
   return (
     <dl className={cn('grid shrink-0 gap-px border-b border-seam bg-seam', wide ? 'h-16.5 auto-cols-fr grid-flow-col' : 'grid-cols-3')}>
       {cells.map(([label, value], i) => (
-        <Stat key={label} label={label} first={i === 0} style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}>
+        <Stat
+          key={label}
+          label={label}
+          // One row starts right of the main view tab; stacked, the first row starts under it, keeping a narrow column whole.
+          className={wide ? cn('pt-2.5', i === 0 ? 'pl-tab-4' : 'pl-4') : cn('pl-4', i < 3 ? 'pt-tab-2.5' : 'pt-2.5')}
+          style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}
+        >
           {value}
         </Stat>
       ))}

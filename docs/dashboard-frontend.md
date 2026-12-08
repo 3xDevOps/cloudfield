@@ -4212,10 +4212,17 @@ Arrow keys move between the parts without switching; Enter, Space or a
 click switches, and the keyboard stays on the part. `[` and `]` cycle the
 main views on a desktop tile. The view's pane carries the tab's size as
 `--main-tab-w` and `--main-tab-h`, which the `pl-tab-*` and `pt-tab-*`
-utilities in `index.css` add to a padding, so each view keeps the corner
-clear: Chat's first row and the Changes branch card start under the tab,
-and the top bars of Trace, Terminal, Changes, Files and Browser start right
-of it. Content scrolled up passes under the tab. The pane is isolated, so
+utilities in `index.css` add to a padding, so the row in the view's
+top-left corner keeps it clear: Chat's first row, the Changes branch card
+and the Terminal's sleep notice start under the tab, and the top bars of
+Trace, Terminal, Changes, Files and Browser start right of it. Only that row
+makes room. `tab-room-first` takes the room from every row under the first
+one shown in a column, `clear-of-tab` from a column beside another (the
+Files editor beside its tree, the diff beside its file list), and
+`tabRoomWhileUp` (`lib/hooks.ts`) gives a bar that sticks to the top of a
+scroller under other rows (the Changes summary strip, the Files toolbar)
+room only while it sits beside the tab. Content scrolled up passes under
+the tab. The pane is isolated, so
 no layer of a view rises over the tab. A tile whose main view
 is a panel view marks no part. A phone has its own header and tabs; see
 [Phone session](#phone-session).

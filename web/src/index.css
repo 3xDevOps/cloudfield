@@ -125,13 +125,25 @@ div.xterm .xterm-viewport {
     radial-gradient(circle at 100% 100%, transparent 7.75px, var(--canvas) 8px);
 }
 
-/* Room for the main view tab, which lies over the top-left corner of the view it picks. Only that view sets its size. */
+/* Room for the main view tab, which lies over the top-left corner of the view it picks. Only that view sets its size;
+   --tab-room 0 takes the room away from what does not sit in that corner. */
 @utility pl-tab-* {
-  padding-left: calc(var(--main-tab-w, 0px) + --spacing(--value(number)));
+  padding-left: calc(var(--main-tab-w, 0px) * var(--tab-room, 1) + --spacing(--value(number)));
 }
 
 @utility pt-tab-* {
-  padding-top: calc(var(--main-tab-h, 0px) + --spacing(--value(number)));
+  padding-top: calc(var(--main-tab-h, 0px) * var(--tab-room, 1) + --spacing(--value(number)));
+}
+
+/* In a column of rows, only the first one shown sits in the corner. */
+@utility tab-room-first {
+  & > :not(:empty) ~ * {
+    --tab-room: 0;
+  }
+}
+
+@utility clear-of-tab {
+  --tab-room: 0;
 }
 
 @media (forced-colors: active) {

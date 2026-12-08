@@ -69,6 +69,31 @@ export function useElementSize<T extends HTMLElement>(beforePaint = false): [(no
   return [setNode, size]
 }
 
+/**
+ * A ref that gives a bar room for the main view tab only while it sits beside it, as a bar stuck to the top of a scroller
+ * under other rows does once they scroll away. It sets the style itself, so a scroll re-renders nothing.
+ */
+export function tabRoomWhileUp(bar: HTMLElement | null) {
+  const pane = bar?.closest<HTMLElement>('[data-main-pane]')
+  if (!bar || !pane) return
+  const place = () => {
+    const tab = getComputedStyle(pane)
+    const corner = pane.getBoundingClientRect()
+    const at = bar.getBoundingClientRect()
+    const beside = at.top - corner.top < parseFloat(tab.getPropertyValue('--main-tab-h'))
+      && at.left - corner.left < parseFloat(tab.getPropertyValue('--main-tab-w'))
+    bar.style.setProperty('--tab-room', beside ? '1' : '0')
+  }
+  place()
+  pane.addEventListener('scroll', place, { capture: true, passive: true })
+  const observer = new ResizeObserver(place)
+  for (let node: HTMLElement | null = bar; node && node !== pane.parentElement; node = node.parentElement) observer.observe(node)
+  return () => {
+    pane.removeEventListener('scroll', place, { capture: true })
+    observer.disconnect()
+  }
+}
+
 export const coarsePointer = '(pointer: coarse)'
 
 const belowSm = '(max-width: 639px)'

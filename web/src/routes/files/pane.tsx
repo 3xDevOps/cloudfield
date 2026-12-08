@@ -44,7 +44,7 @@ export function FilesPane({
           hidden={editing}
           className={cn('flex min-h-0 flex-col bg-chrome', narrow ? 'min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam')}
         >
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="tab-room-first flex min-h-0 flex-1 flex-col overflow-y-auto">
             {narrow && open && (
               <Button variant="ghost" size="sm" className="m-1 max-w-[calc(100%-0.5rem)] self-end" aria-label={`Back to ${baseName(open.path)}`} onClick={() => onBrowsing(false)}>
                 <span className="truncate">{baseName(open.path)}</span>
@@ -56,7 +56,7 @@ export function FilesPane({
           {!narrow && <TransferStatus />}
         </aside>
         {open ? (
-          <div hidden={narrow && !editing} className="flex min-h-0 min-w-0 flex-1">
+          <div hidden={narrow && !editing} className={cn('flex min-h-0 min-w-0 flex-1', !narrow && 'clear-of-tab')}>
             {editor(narrow ? () => onBrowsing(true) : undefined)}
           </div>
         ) : (

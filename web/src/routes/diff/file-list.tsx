@@ -61,7 +61,7 @@ export function FileList({
     <ChangedFileRow file={file} selected={file.path === current} onOpen={onJump} />
   )
   return (
-    <nav aria-label="Changed files" className="hidden w-56 shrink-0 overflow-y-auto border-r border-seam bg-chrome p-1 @min-[780px]:block">
+    <nav aria-label="Changed files" className="hidden w-56 shrink-0 overflow-y-auto border-r border-seam bg-chrome px-1 pt-tab-1 pb-1 @min-[780px]:block">
       {files.length > virtualFiles ? (
         <VList role="list" data={files}>
           {(file) => <div role="listitem">{row(file)}</div>}
