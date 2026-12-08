@@ -25,24 +25,24 @@ afterEach(() => {
 describe('useFileOps', () => {
   it('lets the owner of a live session change its checkout in every way', () => {
     server()
-    expect(can(session)).toEqual({ write: true, create: true, mkdir: 'pending', upload: true, overwrite: true, rename: true, remove: true, download: true })
+    expect(can(session)).toEqual({ create: true, mkdir: 'pending', upload: true, overwrite: true, rename: true, remove: true, download: true })
   })
 
   it('hides rename, delete, replace and download on a server without file-ops', () => {
     server({ fileOps: false })
-    expect(can(session)).toEqual({ write: true, create: true, mkdir: 'pending', upload: true, overwrite: false, rename: false, remove: false, download: false })
+    expect(can(session)).toEqual({ create: true, mkdir: 'pending', upload: true, overwrite: false, rename: false, remove: false, download: false })
   })
 
   it('lets a member who may not steer the session only download', () => {
     server({ member: vera })
-    expect(can(session)).toEqual({ write: false, create: false, mkdir: false, upload: false, overwrite: false, rename: false, remove: false, download: true })
+    expect(can(session)).toEqual({ create: false, mkdir: false, upload: false, overwrite: false, rename: false, remove: false, download: true })
   })
 
   it('offers only commits and downloads on the base branch, and no downloads in the Android app', () => {
     server()
     const ops = renderHook(() => useFileOps(base, fakeApi())).result.current
     expect(ops.rootLabel).toBe('main (base branch)')
-    expect(ops.can).toEqual({ write: true, create: false, mkdir: false, upload: false, overwrite: false, rename: false, remove: false, download: true })
+    expect(ops.can).toEqual({ create: false, mkdir: false, upload: false, overwrite: false, rename: false, remove: false, download: true })
     ;(window as { AetherAndroid?: unknown }).AetherAndroid = {}
     expect(can(base).download).toBe(false)
   })

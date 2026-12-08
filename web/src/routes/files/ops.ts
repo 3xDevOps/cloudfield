@@ -12,7 +12,6 @@ export interface FileOps {
   key: (path: string) => string
   shown: (path: string) => string
   can: {
-    write: boolean
     create: boolean
     /** 'pending': a session folder exists only once a file is written into it. */
     mkdir: 'server' | 'pending' | false
@@ -42,7 +41,7 @@ function homeOps(shared: Shared, client: Api, download: boolean): FileOps {
     ...shared,
     rootLabel: 'My files',
     shown: tildePath,
-    can: { write: true, create: true, mkdir: 'server', upload: true, overwrite: true, rename: true, remove: true, download },
+    can: { create: true, mkdir: 'server', upload: true, overwrite: true, rename: true, remove: true, download },
     list: (path) => client.homeTree(path).then((result) => result.entries),
     write: (path, content, revision) => client.homeWrite({ path, content, revision }),
     download: client.homeDownload,
@@ -63,7 +62,7 @@ function homeOps(shared: Shared, client: Api, download: boolean): FileOps {
   }
 }
 
-function baseOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel: string, can: Pick<FileOps['can'], 'write' | 'download'>): FileOps {
+function baseOps(shared: Shared, source: WorkspaceSource, client: Api, rootLabel: string, can: Pick<FileOps['can'], 'download'>): FileOps {
   const at = { workspace_id: source.workspaceID, ...(source.runID ? { run_id: source.runID } : {}), ...(source.repo ? { repo: source.repo } : {}) }
   return {
     ...shared,
@@ -105,13 +104,12 @@ export function useFileOps(source: FileSource, client: Api): FileOps {
   if (source.kind === 'home') return homeOps(shared, client, saves)
   if (!runID) {
     const branch = source.branch ?? workspace?.base_branch ?? source.label
-    return baseOps(shared, source, client, `${branch} (base branch)`, { write: cap.hasMethod('files.write') && allowed('push', self), download })
+    return baseOps(shared, source, client, `${branch} (base branch)`, { download })
   }
   const steer = run !== undefined && isLiveRun(run) &&
     allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers: workspace?.steer_others })
   const write = steer && cap.hasMethod('files.write')
   return runOps(shared, source, client, source.branch ?? run?.branch ?? source.label, {
-    write,
     create: write,
     mkdir: write && 'pending',
     upload: steer && cap.hasMethod('files.upload'),
