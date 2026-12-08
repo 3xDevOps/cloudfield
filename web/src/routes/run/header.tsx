@@ -37,7 +37,7 @@ import { useModeSwitch } from '@/routes/run/mode-switch'
 import { PresenceControls, PresenceErrors, usePresenceSummary, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
-import { useRunPullRequest } from '@/routes/run/pull-request'
+import type { RunPullRequest } from '@/routes/run/pull-request'
 import { requestCardID } from '@/routes/run/requests'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { runViewIcon } from '@/routes/run/view-icons'
@@ -408,6 +408,7 @@ export function RunHeader({
   workflow,
   onWorkflow,
   controls,
+  pullRequest,
 }: {
   run: RunRecord
   agentName: string
@@ -438,6 +439,7 @@ export function RunHeader({
   /** Where a right-click opened the session's menu, desktop only. */
   menuAt: MenuPoint | null
   onMenuClose: () => void
+  pullRequest: RunPullRequest
 }) {
   const mobile = useIsMobile()
   const [rowRef, row] = useElementSize<HTMLElement>()
@@ -452,7 +454,6 @@ export function RunHeader({
   const accountOwner = useRunAccountOwner(run)
   const primary = usePrimaryAction(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
-  const pullRequest = useRunPullRequest(run, agent, agentName)
   const editor = useOpenInEditor(run)
   const childRunsItems = useChildRunsItems(run)
   const focused = useContext(FrameFocusContext)

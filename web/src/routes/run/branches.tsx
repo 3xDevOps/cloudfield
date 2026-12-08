@@ -1,0 +1,122 @@
+import { useState } from 'react'
+import { Copy } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { Code } from '@/components/ui/code'
+import { RelativeTime } from '@/components/ui/relative-time'
+import { StatusDot } from '@/components/ui/status-dot'
+import { Tooltip } from '@/components/ui/tooltip'
+import { copyText } from '@/lib/clipboard'
+import { timeAgo } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { Row, Section } from '@/routes/run/details'
+import type { RunNavigation } from '@/routes/run/header'
+import type { RepoPullRequests, RunPullRequest } from '@/routes/run/pull-request'
+import type { SessionPullRequest } from '@/routes/run/session-pull-requests'
+import type { RunRecord } from '@/store/runs'
+
+export function RunBranches({ run, pullRequest, nav, inset }: { run: RunRecord; pullRequest: RunPullRequest; nav: RunNavigation; inset: boolean }) {
+  const { repos, openChecks } = pullRequest
+  return (
+    <Section id="details-branches" title={repos.length > 1 ? 'Branches and pull requests' : 'Branch and pull requests'} inset={inset}>
+      {repos.map((group, index) => (
+        <div key={group.key} className={cn('flex flex-col gap-2', index > 0 && 'border-t border-seam pt-2')}>
+          {group.repo && (
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="min-w-0 truncate text-ui font-medium">{group.repo.name}</h3>
+              <Button variant="quiet" size="sm" aria-label={`Open changes in ${group.repo.name}`} className="coarse:min-h-11" onClick={() => nav.go('changes', undefined, { repo: group.key })}>
+                Changes
+              </Button>
+            </div>
+          )}
+          <RepoBranch run={run} group={group} openChecks={() => openChecks(group.key)} />
+        </div>
+      ))}
+    </Section>
+  )
+}
+
+function RepoBranch({ run, group, openChecks }: { run: RunRecord; group: RepoPullRequests; openChecks: () => void }) {
+  const [all, setAll] = useState(false)
+  const open = group.pullRequests.filter((pr) => pr.state === 'open')
+  const finished = group.pullRequests.filter((pr) => pr.state !== 'open')
+  const shown = all || finished.length <= 4 ? finished : finished.slice(0, 3)
+  const branch = group.run.branch
+  return (
+    <>
+      <dl className="text-ui-sm">
+        <Row label="Branch">
+          <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${branch}`} className="max-w-full" onClick={(event) => void copyText(branch, event.currentTarget)}>
+            <span className="min-w-0 truncate font-code">{branch}</span>
+            <Copy aria-hidden />
+          </Button>
+          {group.checkout && <span className="block truncate text-muted">now on <span className="font-code">{group.checkout}</span></span>}
+        </Row>
+        {!group.run.repo && run.last_commit && run.last_commit_at && (
+          <Row label="Last commit"><Code title={run.last_commit}>{run.last_commit.slice(0, 8)}</Code> <span className="text-muted"><RelativeTime at={run.last_commit_at} /></span></Row>
+        )}
+      </dl>
+      {group.pullRequests.length > 0 && (
+        <ul aria-label={group.repo ? `Pull requests in ${group.repo.name}` : 'Pull requests'} className="flex flex-col gap-1">
+          {open.map((pr) => <OpenRow key={pr.url} pr={pr} base={group.base} openChecks={openChecks} />)}
+          {shown.map((pr) => <FinishedRow key={pr.url} pr={pr} />)}
+        </ul>
+      )}
+      {shown.length < finished.length && (
+        <Button variant="quiet" size="sm" className="self-start coarse:min-h-11" onClick={() => setAll(true)}>Show {finished.length - shown.length} earlier</Button>
+      )}
+    </>
+  )
+}
+
+function Title({ pr, tip, className }: { pr: SessionPullRequest; tip?: string; className: string }) {
+  return (
+    <>
+      <Tooltip content={tip} disabled={!tip}>
+        <a
+          href={pr.url}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Pull request #${pr.number} on GitHub${pr.title ? `: ${pr.title}` : ''}`}
+          className={cn('min-w-0 truncate underline-offset-2 hover:underline coarse:min-h-11 coarse:content-center', className)}
+        >
+          {pr.title || `#${pr.number}`}
+        </a>
+      </Tooltip>
+      {pr.title && <span className="shrink-0 whitespace-nowrap text-muted tabular-nums">#{pr.number}</span>}
+    </>
+  )
+}
+
+function OpenRow({ pr, base, openChecks }: { pr: SessionPullRequest; base: string; openChecks: () => void }) {
+  const into = pr.base_branch && pr.base_branch !== base ? pr.base_branch : undefined
+  return (
+    <li className="flex min-w-0 flex-col">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <StatusDot tone={pr.checks?.tone ?? 'neutral'} pulse={pr.checks?.tone === 'working'} />
+        <Title pr={pr} className="text-text" />
+      </span>
+      <span className="flex min-w-0 items-center pl-4 text-ui-sm text-muted">
+        {pr.head_branch && <span className="min-w-0 truncate font-code">{pr.head_branch}</span>}
+        <span className="shrink-0 whitespace-pre">
+          {into && <> into <span className="font-code">{into}</span></>}
+          {(pr.head_branch || into) && ' · '}
+        </span>
+        {pr.checks
+          ? <Button variant="quiet" size="sm" hint="Checks and review comments" aria-haspopup="dialog" className="coarse:min-h-11" onClick={openChecks}>{pr.checks.text}</Button>
+          : <span className="shrink-0 whitespace-nowrap">{pr.draft ? 'Draft' : 'Open'}{pr.checked_at && <> · checked <RelativeTime at={pr.checked_at} /></>}</span>}
+      </span>
+    </li>
+  )
+}
+
+function FinishedRow({ pr }: { pr: SessionPullRequest }) {
+  const merged = pr.state === 'merged'
+  const outcome = merged ? `Merged${pr.merged_at ? ` ${timeAgo(pr.merged_at)}` : ''}` : 'Closed without merging'
+  const branches = pr.head_branch && pr.base_branch ? `${pr.head_branch} into ${pr.base_branch}` : pr.head_branch
+  return (
+    <li className="flex min-w-0 items-center gap-1.5">
+      <StatusDot tone={merged ? 'done' : 'closed'} label={merged ? 'Merged' : 'Closed'} />
+      <Title pr={pr} tip={[outcome, branches].filter(Boolean).join(' · ')} className="text-muted" />
+    </li>
+  )
+}

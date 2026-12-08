@@ -1105,9 +1105,8 @@ describe('run details', () => {
     expect(panel.getByRole('region', { name: 'Needs you' })).toBeDefined()
     expect(panel.getByText('The agent asks a question')).toBeDefined()
     expect(panel.getByText('Answer in the terminal.')).toBeDefined()
-    const facts = panel.getByRole('region', { name: 'Details' })
-    expect(within(facts).getByText('Owner')).toBeDefined()
-    expect(within(facts).getByText('aether/run-1-checkout')).toBeDefined()
+    expect(within(panel.getByRole('region', { name: 'Details' })).getByText('Owner')).toBeDefined()
+    expect(within(panel.getByRole('region', { name: 'Branch and pull requests' })).getByText('aether/run-1-checkout')).toBeDefined()
   })
 
   it('shows the size of the run\'s own container and no other', async () => {

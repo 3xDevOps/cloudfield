@@ -1692,7 +1692,7 @@ Removal also repairs the selection and open route before any refresh awaits.
 - **Branch and pull request hints are counters.** `git.branch` and
   `run.pr` bump a per-session `gitSeq` and `prSeq`
   (`src/store/workflow-signals.ts`). A view that shows that state keys its
-  `run.git.log` or `run.pr.feedback` re-read when the counter changes (a
+  `run.git.log`, `run.pr.feedback` or `run.get` re-read when the counter changes (a
   store subscription on `gitSeq[runID]`) instead of polling.
 - **A failed hydration retries** on the same backoff, and the affected panes
   say the server is unreachable rather than animating skeletons forever. That
@@ -6361,6 +6361,8 @@ gateway lists the `run.repos` method.
   rest). It opens a list of repo, `#number` link, state and checks, and
   **Feedback** opens the usual panel for that repo (`repo-pull-requests.tsx`).
   A pull request is tracked per session and repo in `publish-pr.ts`.
+  [Details](#details) groups every repo's branch and pull requests under
+  the repo's name.
 - **Names.** The session header, sidebar rows and board cards read `repo +N` when
   the session has extra repos.
 
@@ -6785,6 +6787,35 @@ and applies again once there is room. Sections (`details.tsx`):
   result, unless the linked server or member changed meanwhile or a newer
   read already replaced that condition. The section rereads the session on
   every `run.wait.changed` event.
+- **Branch and pull requests** (`branches.tsx`), always: **Branch**, the
+  session's branch, which a click copies, with a muted "now on `<branch>`"
+  under it when the checkout has moved to another branch, then **Last
+  commit**. Under them, every pull request the session opened: those
+  `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
+  agent's own `gh` ([coordination.md](coordination.md#native-git-and-pull-requests)),
+  joined on repository and number with the pull request the
+  [header](#header) tracks for the checkout's branch, whose fields win; a
+  tracked one the server has not recorded is listed too. The tracked one
+  comes first, then the other open ones, then the merged and closed ones,
+  each newest first. An open or draft one has two lines: a dot, its title as
+  a link to GitHub (`#n` alone from a server that records no title) and
+  `#n`; then its head branch, " into `<base>`" when that is not the repo's
+  base branch, and for the tracked one its checks ("1 failing", "Checks
+  running") as a button that opens its checks and review comments, or for
+  another "Open · checked 3 hours ago" or "Draft · …", from when the
+  server last read it. A merged or closed one is one muted line behind a
+  done or closed dot, with "Merged 3 hours ago · fix/x into main" or
+  "Closed without merging · …" as its tooltip. Every open one shows;
+  finished ones all show up to four, else the newest three and **Show N
+  earlier**. On a [multi-repo session](#multi-repo-sessions)
+  the title reads **Branches and pull requests** and each repo is a group
+  under its name with **Changes**, which opens Changes on that repo; Last
+  commit is the primary repo's only. The list is read with `run.get` when
+  the session's page opens and again on each `run.pr` event for it, and a
+  failed read shows its error in a toast. Only the tracked pull request's
+  checks are live. On an ended session, a visit asks `run.pr.status` once
+  per repo that has an open pull request last checked over 10 minutes ago;
+  the server reads GitHub again and records what it finds.
 - **Subsessions**, where the server offers `run.children` and the session has
   any: every descendant, nearest first and indented by depth, with its
   purpose, state, agent and model, "On `<name>`'s account" plus ", login
@@ -6940,7 +6971,7 @@ and applies again once there is room. Sections (`details.tsx`):
   parent's record carries no state (not loaded, not running, or not
   Enhanced), since the result is unknown. Each
   call carries `was`, the session's own choice as last read (`ownChoice`); a
-  refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
+  refusal reads the session and the launch defaults again), Created, Changed, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
   or "Removed"), Held back (the `lines` of `run.held` verbatim in plain
   text, one per line, with a warning icon in the needs-you colour by the

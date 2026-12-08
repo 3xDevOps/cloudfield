@@ -3,10 +3,8 @@ import { GitPullRequest } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
-import { PRFeedback } from '@/routes/diff/publish-feedback'
 import { stateLabel, summarizePR, usePullRequestList } from '@/routes/diff/publish-pr'
 import { useRepoRuns } from '@/routes/diff/repos'
-import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import type { RunPullRequest } from '@/routes/run/pull-request'
 import type { RunRecord } from '@/store/runs'
 
@@ -14,21 +12,19 @@ const severity: Partial<Record<Tone, number>> = { failed: 3, working: 2, neutral
 
 export function useRepoPullRequests(
   run: RunRecord,
-  agent: AgentTerminal,
-  agentName: string,
   watch: boolean,
-): RunPullRequest | null {
+  openChecks: (key: string) => void,
+): Pick<RunPullRequest, 'status' | 'more'> | null {
   const repos = useRepoRuns(run)
   const tracked = usePullRequestList(repos.map((entry) => entry.run), watch)
   const [open, setOpen] = useState(false)
-  const [panel, setPanel] = useState<string | null>(null)
   if (repos.length === 0) return null
   const found = repos.flatMap((entry, index) => {
     const feedback = tracked[index]?.feedback
     const pr = feedback?.pull_request
-    return feedback && pr ? [{ ...entry, pr, tracked: tracked[index]!, summary: summarizePR(pr, feedback) }] : []
+    return feedback && pr ? [{ ...entry, pr, summary: summarizePR(pr, feedback) }] : []
   })
-  if (found.length === 0) return { status: null, panel: null, more: [] }
+  if (found.length === 0) return { status: null, more: [] }
   const tone = found.reduce<Tone>((worst, entry) => ((severity[entry.summary.tone] ?? 0) > (severity[worst] ?? 0) ? entry.summary.tone : worst), 'done')
   const label = `${found.length} ${found.length === 1 ? 'PR' : 'PRs'}`
   return {
@@ -67,7 +63,7 @@ export function useRepoPullRequests(
                   size="sm"
                   aria-label={`Checks and review comments for ${repo.name}`}
                   aria-haspopup="dialog"
-                  onClick={() => { setOpen(false); setPanel(repo.workspace_id) }}
+                  onClick={() => { setOpen(false); openChecks(repo.workspace_id) }}
                 >
                   Feedback
                 </Button>
@@ -77,23 +73,12 @@ export function useRepoPullRequests(
         </Popover>
       </div>
     ),
-    panel: found.map(({ repo, run: scoped, tracked: entry }) => (
-      <PRFeedback
-        key={repo.workspace_id}
-        run={scoped}
-        agent={agent}
-        agentName={agentName}
-        tracked={entry}
-        open={panel === repo.workspace_id}
-        onOpenChange={(next) => setPanel(next ? repo.workspace_id : null)}
-      />
-    )),
     more: found.map(({ repo, pr, summary }) => ({
       id: `pull-request-${repo.workspace_id}`,
       label: `${repo.name} #${pr.number}`,
       description: summary.text,
       Icon: GitPullRequest,
-      onSelect: () => setPanel(repo.workspace_id),
+      onSelect: () => openChecks(repo.workspace_id),
     })),
   }
 }

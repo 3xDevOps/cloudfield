@@ -496,6 +496,11 @@ export interface RecordedPullRequest {
   state: string
   merged_at?: string
   checked_at: string
+  /** Absent from a server that does not record them. */
+  title?: string
+  head_branch?: string
+  base_branch?: string
+  draft?: boolean
 }
 
 export interface RunRepo {
@@ -503,6 +508,7 @@ export interface RunRepo {
   name: string
   path: string
   branch: string
+  base_branch?: string
   primary: boolean
 }
 
