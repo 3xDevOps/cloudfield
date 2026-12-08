@@ -7601,6 +7601,7 @@ are a view of each session, scoped to that session's checkout: see
 | `quick-open.tsx` | `QuickOpen`, **Go to file**, and `rankPaths` |
 | `search.tsx` | `FileSearch`, find in files, and `byteRange` |
 | `compare.tsx` | `Compare`, the file on disk beside unsaved edits |
+| `text-menu.tsx` | `TextMenu`, the editor's right-click menu |
 
 `ScopePicker` is a searchable `Command` list in a `Popover`, labelled
 **Location**: **My files** under **Personal**, described as **Private to
@@ -7650,11 +7651,60 @@ action or **Read-only**, so the save action appears without moving anything;
 then one view switch: **File** | **Changes** for a session file, **Preview**
 | **Source** for a kind with a rendered view ([Viewers](#viewers)), and
 **Preview** | **Source** | **Changes** for both, **Changes** with the
-tooltip **Changes against the base branch**; then the viewer's controls and
-**Find and replace** while the text editor shows. Under 400px of pane width
+tooltip **Changes against the base branch**; then the viewer's controls, and
+**Word wrap** and **Find and replace** while the text editor or Compare
+shows (Compare has no **Find and replace**). Under 400px of pane width
 (a container query on the editor) the header leaves out **Download**, which
 the tree's toolbar and row menu keep, and a table's row and column count; a
-picture's size moves to a muted caption under it.
+picture's size moves to a muted caption under it. Under 360px with a mouse it
+leaves out **Word wrap**, which Alt+Z and the right-click menu keep, so the
+path keeps some room beside **Save** and **Preview** | **Source** | **Changes**.
+A touch screen has neither, so there **Word wrap** stays at every width and the
+path gives way; only the save action beside a **Preview** | **Source** switch
+leaves it no room under 360px.
+
+**Word wrap** (`WrapText`, pressed while on, tooltip **Word wrap · Alt+Z**)
+wraps long lines instead of scrolling sideways, in the editor, read-only
+text and both sides of Compare. A wrapped line's later rows start under its
+text, not at its indent, and never past half the row. The indent is a hanging
+`text-indent`, so a tab after the text keeps the column it has unwrapped. It
+is one choice for every file,
+`editorWrap` in the store, kept across reloads and off until turned on. The
+editors share a CodeMirror compartment (`wrapLines`) that follows the
+store, so turning it on or off keeps the caret, the scroll position and the
+undo history. Read-only text, Compare's on-disk side included, takes focus
+(`tabindex="0"`), so its keys, Alt+Z among them, work there too. **Find and
+replace** shows its key as **Find and replace · Ctrl+F** (⌘F on macOS).
+
+A right click in the editor's text, or Control and a click on macOS, opens
+`TextMenu`, the house `Menu` at the pointer: **Cut**, **Copy**, **Paste** · **Select all** · **Undo**,
+**Redo** · **Find and replace**, **Go to file** where the location can be
+searched · **Word wrap**, a checkbox item. Every label starts after the
+checkbox's gutter, so they line up. Each shows its key the way the
+reader's keyboard writes it (`formatKeys`): Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A,
+Ctrl+Z, Ctrl+Y (⌘Shift+Z on macOS), Ctrl+F, Ctrl+P and Alt+Z. **Cut** and
+**Copy** are off without a selection, **Undo** and **Redo** with nothing to
+undo or redo, and read-only text leaves out **Cut**, **Paste**, **Undo** and
+**Redo**. A right click outside the selection first moves the caret there;
+one inside keeps it. While text is selected the caret's line is not tinted,
+since the tint would paint over the selection the menu acts on. Once an item
+runs, focus goes back to the editor with its selection, except into **Find
+and replace** or **Go to file**, which returns to the editor when it closes.
+**Copy** and **Cut** write with `navigator.clipboard.writeText`, and **Cut**
+deletes only once the copy landed. **Paste** reads with
+`navigator.clipboard.readText` and inserts at
+the selection as one undo step. Where the browser refuses or has no
+clipboard API (Firefox without clipboard reading, a denied permission, a
+plain-HTTP address), a toast says **Could not copy:**, **Could not cut:** or
+**Could not paste:** and the browser's reason, or **the browser gives this
+page no clipboard access**, then the key to use instead, such as **Press
+Ctrl+V to paste instead.** Shift and a right click leaves the browser's own
+menu, for spelling and extensions. The menu key and Shift+F10 open the menu
+at the caret. A touch screen keeps the browser's long-press menu. Compare's
+editable side has the same menu without **Find and replace**, which Compare
+has neither a key nor room for; a right click on the on-disk lines that a
+narrow Compare shows inside your edits keeps the browser's menu, whose
+**Copy** takes their text.
 
 Saves are explicit (**Save**, **Commit…**, or Ctrl/Cmd-S, which
 opens the same commit dialog for a base file); there is no autosave or
@@ -10667,10 +10717,14 @@ sequence). The table drives the handlers, the tooltips (`shortcutLabel(id)`)
 and the shortcuts dialog (`?`, or **Keyboard shortcuts** in the sidebar footer
 menu), which groups it by scope and adds the keys a focused tab strip,
 splitter, Changes line, Files or terminal owns itself. Files answers
-Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) anywhere on the
-Files page, and in a session only while focus is inside its Files, so the
-chat and a session's other tiles keep those keys; neither answers inside a
-dialog. `keybindings.test.ts` fails when two
+Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) anywhere on
+the Files page, and in a session only while focus is inside its Files, so
+the chat and a session's other tiles keep those keys; neither answers inside
+a dialog. Alt+Z (**Word wrap**) answers only in the editor's text. It is
+matched by its key code, as in VS Code, because on macOS Alt+Z types a
+character (`Ω`, or `ż` on a Polish layout): the editor's text gives that
+character up, and every other field, such as **Find**, a rename or the
+Assistant's message, keeps it. `keybindings.test.ts` fails when two
 bindings in overlapping scopes share keys, or one begins the other's sequence.
 
 | Key | Scope | What it does |

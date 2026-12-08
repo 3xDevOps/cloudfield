@@ -1,6 +1,7 @@
 import { DropdownMenu as MenuPrimitive } from 'radix-ui'
 import * as React from 'react'
 import { Check, ChevronRight } from '@/components/icons'
+import { Kbd } from '@/components/ui/kbd'
 import { useIsMobile } from '@/lib/breakpoints'
 import { cn, focusRingInset, surface } from '@/lib/utils'
 
@@ -99,6 +100,11 @@ export function MenuItem({
       {description === undefined ? children : <Described description={description}>{children}</Described>}
     </MenuPrimitive.Item>
   )
+}
+
+/** An item's key at its end. Touch has no keyboard to press it on. */
+export function MenuShortcut({ children }: { children: string }) {
+  return <Kbd className="ml-auto coarse:hidden">{children}</Kbd>
 }
 
 export function MenuCheckboxItem({

@@ -1,13 +1,10 @@
 import { useRef, type ReactNode } from 'react'
 import { Ellipsis } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Kbd } from '@/components/ui/kbd'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuShortcut, MenuTrigger } from '@/components/ui/menu'
 import { copyText } from '@/lib/clipboard'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { type Entry, useExplorer } from '@/routes/files/explorer-provider'
-
-const Shortcut = ({ children }: { children: string }) => <Kbd className="ml-auto coarse:hidden">{children}</Kbd>
 
 /** A row's actions, behind its … button, a right click or a long press. With
  * several rows selected and this one among them, they act on all of them. */
@@ -34,7 +31,7 @@ export function EntryMenu({ entry, open, onOpenChange }: { entry: Entry; open: b
     ? [
         [can.download && <MenuItem key="zip" disabled={transfers.busy} onSelect={() => explorer.download(paths)}>Download as zip</MenuItem>],
         [can.rename && <MenuItem key="move" onSelect={() => explorer.moveTo(paths)}>Move to…</MenuItem>, <MenuItem key="copy" onSelect={copy}>Copy paths</MenuItem>],
-        [can.remove && <MenuItem key="delete" tone="danger" onSelect={() => explorer.remove(paths)}>Delete {paths.length} items<Shortcut>Del</Shortcut></MenuItem>],
+        [can.remove && <MenuItem key="delete" tone="danger" onSelect={() => explorer.remove(paths)}>Delete {paths.length} items<MenuShortcut>Del</MenuShortcut></MenuItem>],
       ]
     : [
         [
@@ -51,14 +48,14 @@ export function EntryMenu({ entry, open, onOpenChange }: { entry: Entry; open: b
           : [],
         [dir && !entry.pending && can.download && <MenuItem key="zip" disabled={transfers.busy} onSelect={() => explorer.download(paths)}>Download as zip</MenuItem>],
         [
-          renamable && <MenuItem key="rename" onSelect={thenName(() => explorer.rename(path))}>Rename<Shortcut>F2</Shortcut></MenuItem>,
+          renamable && <MenuItem key="rename" onSelect={thenName(() => explorer.rename(path))}>Rename<MenuShortcut>F2</MenuShortcut></MenuItem>,
           renamable && !entry.pending && <MenuItem key="move" onSelect={() => explorer.moveTo(paths)}>Move to…</MenuItem>,
           !entry.pending && <MenuItem key="copy" onSelect={copy}>Copy path</MenuItem>,
         ],
         [
           entry.pending
             ? <MenuItem key="discard" tone="danger" onSelect={() => explorer.discard(path)}>Discard</MenuItem>
-            : removable && <MenuItem key="delete" tone="danger" onSelect={() => explorer.remove(paths)}>Delete<Shortcut>Del</Shortcut></MenuItem>,
+            : removable && <MenuItem key="delete" tone="danger" onSelect={() => explorer.remove(paths)}>Delete<MenuShortcut>Del</MenuShortcut></MenuItem>,
         ],
       ]
   const shown = groups.map((group) => group.filter(Boolean)).filter((group) => group.length > 0)

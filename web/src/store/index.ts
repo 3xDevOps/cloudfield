@@ -124,6 +124,7 @@ const persistedUi = (s: RootState) => ({
   terminalFitWidth: s.terminalFitWidth,
   singleKeyShortcuts: s.singleKeyShortcuts,
   diffWrap: s.diffWrap,
+  editorWrap: s.editorWrap,
   activeWorkspace: s.activeWorkspace,
   filesScope: s.filesScope,
   savedFileTabs: s.savedFileTabs,

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { matchKeybindingPress, parseKeybinding } from 'tinykeys'
 import { ChevronRight, FilePlus, FileSearch as GoToFileIcon, FolderTree, Upload } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -22,9 +22,14 @@ import { useStore } from '@/store'
 /** Below this the tree and an editor do not both fit in the pane. */
 const besideWidth = 640
 
-const goToFile = '$mod+P'
+export const goToFile = '$mod+P'
 const findInFiles = '$mod+Shift+F'
-const pressed = (event: KeyboardEvent, keys: string) => matchKeybindingPress(event, parseKeybinding(keys)[0]!)
+// By its code, as in VS Code: on macOS Alt+Z types a character.
+export const wordWrap = 'Alt+KeyZ'
+export const pressed = (event: KeyboardEvent, keys: string) => matchKeybindingPress(event, parseKeybinding(keys)[0]!)
+
+/** Opens Go to file, where the location can be searched. */
+export const GoToFile = createContext<(() => void) | undefined>(undefined)
 
 /** The tree beside the editor. A narrow pane, a panel or a phone, shows one
  * at a time in the same place, both kept mounted: the tree until a file is
@@ -137,7 +142,9 @@ export function FilesPane({
         </aside>
         {open ? (
           <div ref={editorBox} tabIndex={-1} hidden={narrow && !editing} className={cn('flex min-h-0 min-w-0 flex-1 outline-none', !narrow && 'clear-of-tab')}>
-            {editor(narrow ? () => onBrowsing(true) : undefined)}
+            <GoToFile.Provider value={searches ? () => setFinding(true) : undefined}>
+              {editor(narrow ? () => onBrowsing(true) : undefined)}
+            </GoToFile.Provider>
           </div>
         ) : (
           !narrow && <NoFileOpen />

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { syntaxHighlighting } from '@codemirror/language'
 import { getChunks, MergeView, unifiedMergeView } from '@codemirror/merge'
@@ -6,7 +6,8 @@ import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { useElementSize } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
-import { editorHighlight, editorTheme, languageFor } from '@/routes/files/document'
+import { editorHighlight, editorTheme, languageFor, wrapLines } from '@/routes/files/document'
+import { TextMenu, textMenu } from '@/routes/files/text-menu'
 import { plainAbove } from '@/routes/files/viewers/registry'
 
 /** Below this the two versions share one column. */
@@ -29,6 +30,7 @@ const language = new Compartment()
 export function Compare({ path, mine, theirs, onChange }: { path: string; mine: string; theirs: string; onChange: (content: string) => void }) {
   const [measure, size] = useElementSize<HTMLDivElement>()
   const host = useRef<HTMLDivElement>(null)
+  const [mineView, setMineView] = useState<EditorView | null>(null)
   const latest = useRef({ mine, onChange })
   latest.current = { mine, onChange }
   const unified = size.width < sideBySide
@@ -36,9 +38,10 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
 
   useEffect(() => {
     if (!host.current || !measured) return
-    const shared = [lineNumbers(), syntaxHighlighting(editorHighlight), language.of([]), editorTheme, compareTheme]
+    const shared = [lineNumbers(), syntaxHighlighting(editorHighlight), language.of([]), wrapLines(), editorTheme, compareTheme]
     const editable = [
       history(),
+      textMenu,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       EditorView.contentAttributes.of({ 'aria-label': 'Your edits' }),
       EditorView.updateListener.of((update) => {
@@ -49,10 +52,11 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
       ? new EditorView({ parent: host.current, doc: latest.current.mine, extensions: [...shared, ...editable, unifiedMergeView({ original: theirs, mergeControls: false })] })
       : new MergeView({
         parent: host.current,
-        a: { doc: theirs, extensions: [...shared, EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': 'On disk' })] },
+        a: { doc: theirs, extensions: [...shared, EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': 'On disk', tabindex: '0' })] },
         b: { doc: latest.current.mine, extensions: [...shared, ...editable] },
       })
     const edited = view instanceof MergeView ? view.b : view
+    setMineView(edited)
     const first = getChunks(edited.state)?.chunks[0]
     if (first) edited.dispatch({ effects: EditorView.scrollIntoView(Math.min(first.fromB, edited.state.doc.length), { y: 'center' }) })
     let live = true
@@ -63,6 +67,7 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
     }
     return () => {
       live = false
+      setMineView(null)
       view.destroy()
     }
   }, [measured, unified, theirs, path])
@@ -82,6 +87,7 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
         </div>
       )}
       <div ref={host} className="min-h-0 flex-1 overflow-auto" />
+      <TextMenu view={mineView} />
     </div>
   )
 }

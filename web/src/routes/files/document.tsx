@@ -4,17 +4,20 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
+import { Compartment, countColumn, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import {
   Decoration,
   drawSelection,
   EditorView,
-  highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
   keymap,
   lineNumbers,
+  MatchDecorator,
   rectangularSelection,
+  ViewPlugin,
+  type DecorationSet,
+  type ViewUpdate,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { Callout } from '@/components/ui/callout'
@@ -23,8 +26,10 @@ import { message } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { FilePatch } from '@/routes/diff/patch-view'
 import { parsePatch } from '@/routes/diff/parse'
+import { pressed, wordWrap } from '@/routes/files/pane'
 import type { FileTarget } from '@/routes/files/paths'
 import { baseName, sourceKey, type WorkspaceSource } from '@/routes/files/sources'
+import { TextMenu, textMenu } from '@/routes/files/text-menu'
 import { plainAbove } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 
@@ -54,7 +59,6 @@ export const editorTheme = EditorView.theme({
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-muted)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
-  // Line backgrounds paint over the selection layer, so they let it show through.
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--hover) 60%, transparent)' },
   '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
   '.cm-line.cm-marked-line': { backgroundColor: 'var(--selection)' },
@@ -86,7 +90,60 @@ const markedLine = StateField.define<number | null>({
     EditorView.decorations.from(field, (at) => (at === null ? Decoration.none : Decoration.set(lineMark.range(at)))),
 })
 
+const caretLine = Decoration.line({ class: 'cm-activeLine' })
+
+/** highlightActiveLine, but not while text is selected: a line's background paints over the selection. */
+const activeLine = EditorView.decorations.compute(['selection'], ({ doc, selection }) =>
+  selection.ranges.some((range) => !range.empty) ? Decoration.none : Decoration.set(selection.ranges.map((range) => caretLine.range(doc.lineAt(range.head).from)), true))
+
 const language = new Compartment()
+
+const indents = new MatchDecorator({
+  regexp: /^[ \t]+/g,
+  // Hanging, not padding, which would move the edge tab stops are measured from.
+  decorate: (add, from, _to, match, view) => add(from, from, Decoration.line({ attributes: { style: `text-indent: min(${countColumn(match[0], view.state.tabSize)}ch, 50%) hanging` } })),
+})
+
+/** A wrapped line's later rows start under its text, not at its indent, and never past half the row. */
+const indentWrapped = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) {
+      this.decorations = indents.createDeco(view)
+    }
+    update(update: ViewUpdate) {
+      this.decorations = indents.updateDeco(update, this.decorations)
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+)
+
+const wrapping = new Compartment()
+const wrapped = (on: boolean) => (on ? [EditorView.lineWrapping, indentWrapped] : [])
+
+/** Long lines wrap while the member's word wrap is on; a change reconfigures
+ * the editor in place, so its caret, scroll and history stay. Alt+Z answers
+ * only in the editor's text, so every other field keeps the character macOS
+ * types with it. */
+export const wrapLines = () => [
+  wrapping.of(wrapped(useStore.getState().editorWrap)),
+  ViewPlugin.define(
+    (view) => ({
+      destroy: useStore.subscribe((state, previous) => {
+        if (state.editorWrap !== previous.editorWrap) view.dispatch({ effects: wrapping.reconfigure(wrapped(state.editorWrap)) })
+      }),
+    }),
+    {
+      eventHandlers: {
+        keydown(event) {
+          if (!pressed(event, wordWrap)) return false
+          useStore.getState().toggleEditorWrap()
+          return true
+        },
+      },
+    },
+  ),
+]
 
 /** Each language's parser is a chunk of its own, fetched when a file needs it. */
 export function languageFor(path: string) {
@@ -147,9 +204,13 @@ export function EditableDocument({
           closeBrackets(),
           language.of([]),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab, { key: 'Mod-s', run: () => { saveRef.current(); return true } }]),
-          highlightActiveLine(),
+          activeLine,
           markedLine,
+          wrapLines(),
+          textMenu,
           EditorView.editable.of(canEdit),
+          // Without one a read-only editor takes no focus, and so none of its keys.
+          EditorView.contentAttributes.of(canEdit ? {} : { tabindex: '0' }),
           EditorState.readOnly.of(!canEdit),
           editorTheme,
           EditorView.updateListener.of((update) => {
@@ -220,7 +281,12 @@ export function EditableDocument({
 
   if (!document || document.loading) return <Notice>Loading file…</Notice>
   if (document.truncated) return <Notice>The server returned an incomplete file. Reload before editing.</Notice>
-  return <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
+  return (
+    <>
+      <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
+      <TextMenu view={mounted} find />
+    </>
+  )
 }
 
 export function DiffDocument({ selection, client, epoch }: { selection: WorkspaceSource & { path: string }; client: Api; epoch: number }) {
