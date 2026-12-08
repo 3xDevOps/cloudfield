@@ -7943,9 +7943,10 @@ the preview. A viewer that throws shows its error in place of the file;
 the next file opens as usual.
 
 A file over 16 MiB by its folder listing is not read until **Open anyway**,
-with **Download** beside it; a file not yet read waits while that listing
-loads, so a file opened from a link is not fetched before its size is
-known. Text over 2 MiB opens without highlighting. Highlighting comes from
+with **Download** beside it. A file not yet read whose folder has no
+listing, as when a link opens it, asks for that listing (`useListing`) and
+is read once the listing answers; a listing that fails or lacks the file
+lets it be read. Text over 2 MiB opens without highlighting. Highlighting comes from
 `@codemirror/language-data`, matched by file name (`Dockerfile`) or
 extension; each language's parser is a chunk fetched the first time a file
 needs it, not by `preloadChunks`, and one that fails to load leaves the file

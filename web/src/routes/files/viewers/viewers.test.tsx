@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs'
-import { act, fireEvent, render, screen } from '@testing-library/react'
-import { ApiError, type Api } from '@/lib/api'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { api, ApiError, type Api } from '@/lib/api'
 import type { FileTreeEntry } from '@/lib/types'
 import { FileEditor } from '@/routes/files/editor'
 import { type SelectFile, type Selection, sourceKey } from '@/routes/files/sources'
 import { linkedPath } from '@/routes/files/viewers/markdown'
 import { NotebookView } from '@/routes/files/viewers/notebook'
+import { useFileSuggestions } from '@/routes/run/composer-menus'
 import { useStore } from '@/store'
 import { bob, fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
 
@@ -49,6 +50,7 @@ beforeEach(() => {
   server()
   Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:viewer'), revokeObjectURL: () => {} })
 })
+afterEach(() => vi.restoreAllMocks())
 
 describe('file viewers', () => {
   it('shows a session image from its downloaded bytes, without reading it as text', async () => {
@@ -164,6 +166,49 @@ describe('file viewers', () => {
     act(() => useStore.getState().setTree(listing, { entries: [{ name: 'clip.mp4', kind: 'file', size: 20 << 20 } as FileTreeEntry], loading: false }))
     expect(await screen.findByText('Opening a file this large can slow this tab down.')).toBeDefined()
     expect(client.filesDownload).not.toHaveBeenCalled()
+  })
+
+  it('asks for the folder listing of a file opened from a link before reading it, and holds a large one unread', async () => {
+    let answer!: (listing: { entries: FileTreeEntry[] }) => void
+    const filesTree = vi.fn(() => new Promise<{ entries: FileTreeEntry[] }>((resolve) => { answer = resolve }))
+    const client = fakeApi({ filesTree, filesDownload: download() })
+    open('media/clip.mp4', client)
+
+    expect(await screen.findByText('Loading file…')).toBeDefined()
+    await waitFor(() => expect(filesTree).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'media' }))
+    expect(client.filesDownload).not.toHaveBeenCalled()
+    act(() => answer({ entries: [{ name: 'clip.mp4', kind: 'file', size: 20 << 20 }] }))
+    expect(await screen.findByText('Opening a file this large can slow this tab down.')).toBeDefined()
+    expect(client.filesDownload).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['fails', async () => Promise.reject(new Error('no such folder'))],
+    ['lacks the file', async () => ({ entries: [] })],
+  ])('reads a file whose folder listing %s', async (_, filesTree) => {
+    open('media/logo.png', fakeApi({ filesTree: vi.fn(filesTree) as Api['filesTree'], filesDownload: download() }))
+    expect(await screen.findByRole('img', { name: 'logo.png' })).toBeDefined()
+  })
+
+  it('reads a file in a folder the composer’s @ suggestions listed', async () => {
+    vi.spyOn(api, 'filesTree').mockResolvedValue({ entries: [{ name: 'README.txt', kind: 'file', size: 1 }] })
+    const suggestions = renderHook(() => useFileSuggestions(workspace.id, 'run_1', ''))
+    await waitFor(() => expect(suggestions.result.current).toHaveLength(1))
+    expect(useStore.getState().trees[sourceKey(at(''), '')]?.loading).toBe(false)
+
+    const client = fakeApi({ filesRead: text('notes') })
+    open('notes.txt', client)
+    await waitFor(() => expect(client.filesRead).toHaveBeenCalled())
+  })
+
+  it.each([
+    ['entries', { entries: [{ name: 'README.txt', kind: 'file', size: 1 } as FileTreeEntry] }],
+    ['an error', { entries: [], error: 'files.tree: no such folder' }],
+  ])('does not wait on a listing still marked loading that has %s', async (_, listing) => {
+    useStore.getState().setTree(sourceKey(at(''), ''), { ...listing, loading: true })
+    const client = fakeApi({ filesRead: text('notes') })
+    open('notes.txt', client)
+    await waitFor(() => expect(client.filesRead).toHaveBeenCalled())
   })
 
   it('keeps an image it read when its folder listing is read again', async () => {

@@ -3,13 +3,12 @@ import type { EditorView } from '@codemirror/view'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type { Api } from '@/lib/api'
 import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
 import { errorSentence } from '@/lib/format'
 import { EditableDocument, Notice } from '@/routes/files/document'
 import { blobType, type FileKind } from '@/routes/files/kinds'
-import { type FileOps, useFileOps } from '@/routes/files/ops'
+import type { FileOps } from '@/routes/files/ops'
 import type { FileTarget } from '@/routes/files/paths'
 import { baseName, type Selection } from '@/routes/files/sources'
 import { BytesView } from '@/routes/files/viewers/bytes'
@@ -22,9 +21,9 @@ import { TableView } from '@/routes/files/viewers/table'
 import type { FileDocumentState, FileDraftState } from '@/store/files'
 
 /** The open file, shown the way its kind reads best. */
-export function FileView({ selection, client, document, draft, canEdit, reveal, hold, onChange, onSave, onOpen, onEditor }: {
+export function FileView({ selection, ops, document, draft, canEdit, reveal, hold, onChange, onSave, onOpen, onEditor }: {
   selection: Selection
-  client: Api
+  ops: FileOps
   document?: FileDocumentState
   draft?: FileDraftState
   canEdit: boolean
@@ -36,7 +35,6 @@ export function FileView({ selection, client, document, draft, canEdit, reveal, 
   onOpen: (path: string) => void
   onEditor: (view: EditorView | null) => void
 }) {
-  const ops = useFileOps(selection, client)
   const { path } = selection
   const viewer = viewerFor(path)
   const [asText, setAsText] = useState(false)

@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
+import { useListing } from '@/routes/files/explorer-state'
 import { type FileKind, fileKind } from '@/routes/files/kinds'
-import { baseName, parentPath, type Selection, sourceKey } from '@/routes/files/sources'
-import { useStore } from '@/store'
+import type { FileOps } from '@/routes/files/ops'
+import { baseName, parentPath } from '@/routes/files/sources'
 
 export interface Viewer {
   kind: FileKind
@@ -26,22 +27,23 @@ export const askAbove = 16 << 20
 export interface Hold {
   /** From the folder listing, when the folder was listed. */
   size?: number
-  /** The file was not read yet, and the folder listing that would size it is loading. */
+  /** The file was not read yet, and the folder listing that would size it has not answered. */
   waiting: boolean
   held: boolean
   open: () => void
 }
 
-/** A file over askAbove is not read until the member asks for it. */
-export function useHold(selection: Selection, read: boolean): Hold {
-  const key = sourceKey(selection, selection.path)
-  const name = baseName(selection.path)
-  const listing = useStore((s) => s.trees[sourceKey(selection, parentPath(selection.path))])
-  const size = listing?.entries.find((entry) => entry.name === name)?.size
+/** A file over askAbove is not read until the member asks for it. A file of
+ * unknown size asks for its folder listing and waits for the answer. */
+export function useHold(ops: FileOps, path: string, read: boolean): Hold {
+  const key = ops.key(path)
   const [opened, setOpened] = useState('')
   // Once read, a later reread of the listing must not hold the file again.
   const settled = useRef('')
-  const waiting = !read && settled.current !== key && size === undefined && Boolean(listing?.loading)
+  const asking = !read && settled.current !== key
+  const listing = useListing(ops, parentPath(path), asking)
+  const size = listing?.entries.find((entry) => entry.name === baseName(path))?.size
+  const waiting = asking && size === undefined && (!listing || (Boolean(listing.loading) && listing.entries.length === 0 && !listing.error))
   if (!waiting) settled.current = key
   return {
     size,

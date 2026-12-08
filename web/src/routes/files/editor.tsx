@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { DiffDocument } from '@/routes/files/document'
+import { useFileOps } from '@/routes/files/ops'
 import type { FileTarget } from '@/routes/files/paths'
 import { isBaseBranch, type SelectFile, type Selection, sourceKey, tildePath } from '@/routes/files/sources'
 import { FileView } from '@/routes/files/viewers/file-view'
@@ -78,7 +79,8 @@ export function FileEditor({
   const selectedWorkspaceID = selection.kind === 'workspace' ? selection.workspaceID : undefined
   const selectedRunID = selection.kind === 'workspace' ? selection.runID : undefined
   const viewer = viewerFor(selection.path)
-  const hold = useHold(selection, documentPresent)
+  const ops = useFileOps(selection, client)
+  const hold = useHold(ops, selection.path, documentPresent)
   useEffect(() => {
     if (mode !== 'file' || documentLoading || viewer.bytes || hold.held || hold.waiting) return
     if (documentPresent && loaded.current[key] === reload) return
@@ -272,7 +274,7 @@ export function FileEditor({
           <ErrorBoundary key={key}>
             <FileView
               selection={selection}
-              client={client}
+              ops={ops}
               document={document}
               draft={draft}
               canEdit={canEdit}
