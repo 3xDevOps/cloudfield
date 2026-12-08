@@ -96,17 +96,18 @@ export function FilesPane({
         <aside
           aria-label="Files"
           hidden={editing}
-          className={cn('flex min-h-0 flex-col bg-chrome', narrow ? 'min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam')}
+          className={cn('flex min-h-0 flex-col bg-chrome', narrow ? 'tab-room-first min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam pt-tab-0 *:clear-of-tab')}
         >
+          {/* Beside the editor, the column starts under the tab: its rows do not fit in 280px beside it. */}
           {narrow && open && (
-            <Button variant="ghost" size="sm" className="m-1 max-w-[calc(100%-0.5rem)] self-end" aria-label={`Back to ${baseName(open.path)}`} onClick={() => onBrowsing(false)}>
+            <Button variant="ghost" size="sm" className="m-1 max-w-[calc(100%-0.5rem-var(--main-tab-w,0px)*var(--tab-room,1))] self-end" aria-label={`Back to ${baseName(open.path)}`} onClick={() => onBrowsing(false)}>
               <span className="truncate">{baseName(open.path)}</span>
               <ChevronRight />
             </Button>
           )}
           {location}
           {searches && (
-            <div className="flex shrink-0 items-center gap-1.5 px-2 pt-2">
+            <div className="flex shrink-0 items-center gap-1.5 pt-2 pr-2 pl-tab-2">
               <Button
                 variant="ghost"
                 hint={`Go to file · ${formatKeys(goToFile)}`}
@@ -134,7 +135,7 @@ export function FilesPane({
           {!narrow && <TransferStatus />}
         </aside>
         {open ? (
-          <div ref={editorBox} tabIndex={-1} hidden={narrow && !editing} className="flex min-h-0 min-w-0 flex-1 outline-none">
+          <div ref={editorBox} tabIndex={-1} hidden={narrow && !editing} className={cn('flex min-h-0 min-w-0 flex-1 outline-none', !narrow && 'clear-of-tab')}>
             {editor(narrow ? () => onBrowsing(true) : undefined)}
           </div>
         ) : (

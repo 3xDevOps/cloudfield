@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState, type Ref } from 'react'
 import type * as React from 'react'
 import { ArrowUpRight, Camera, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
@@ -271,10 +271,13 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
 }
 
 /**
- * The tab under the header's left end that picks the view filling the tile. While `uncover` is set the panels cover all of
- * that view, so no part reads as current and a pick closes them. A view on screen in another tile carries an arrow there.
+ * The tab hanging from the header's left end over the top-left corner of the view filling the tile, which it picks. While
+ * `uncover` is set the panels cover all of that view, so no part reads as current and a pick closes them. A view on screen
+ * in another tile carries an arrow there.
  */
-export function MainViewTab({ views, covering, elsewhere, uncover, arrows, onArrow }: {
+export function MainViewTab({ ref, views, covering, elsewhere, uncover, arrows, onArrow }: {
+  /** Measures the tab, whose box the views keep their top-left corner clear of. */
+  ref: Ref<HTMLDivElement>
   views: RunView[]
   /** The panels covering all of the main view, if any. */
   covering: RunView[]
@@ -286,12 +289,12 @@ export function MainViewTab({ views, covering, elsewhere, uncover, arrows, onArr
   const covered = covering.length > 0
   const closes = covering.length === 1 ? `Closes ${runViewLabel[covering[0]]} to show it` : 'Closes the panels to show it'
   return (
-    <div className="flex h-8 shrink-0 coarse:h-11">
+    <div ref={ref} className="absolute -top-px left-0 z-30 flex h-8.25 coarse:h-11.25">
       <TabsList
         look="segmented"
         aria-label="Main view"
         indicator="rounded-chip border border-seam bg-raised shadow-button"
-        className="main-view-tab -mt-px h-auto rounded-none rounded-br-control border-r border-b border-seam bg-canvas pt-1 pb-0.5 coarse:h-auto"
+        className="main-view-tab h-auto rounded-none rounded-br-control border-r border-b border-seam bg-canvas pt-1 pb-0.5 coarse:h-auto"
       >
         {views.map((item) => {
           const Icon = runViewIcon[item]

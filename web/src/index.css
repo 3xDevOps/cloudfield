@@ -111,7 +111,7 @@ div.xterm .xterm-viewport {
   background-color: transparent;
 }
 
-/* The header's line bends into the main view tab's right wall along an 8px quarter circle, over the row's canvas. */
+/* The header's line bends into the main view tab's right wall along an 8px quarter circle; the view shows inside it. */
 .main-view-tab::after {
   content: '';
   position: absolute;
@@ -119,8 +119,36 @@ div.xterm .xterm-viewport {
   left: 100%;
   width: 9px;
   height: 9px;
-  /* --seam is translucent: over its own canvas the ring matches the lines it meets instead of doubling them. */
-  background: radial-gradient(circle at 100% 100%, transparent 7.75px, var(--seam) 8px 9px, transparent 9.25px), var(--canvas);
+  /* --seam is translucent: over canvas the ring matches the lines it meets instead of doubling them. */
+  background:
+    radial-gradient(circle at 100% 100%, transparent 7.75px, var(--seam) 8px 9px, transparent 9.25px),
+    radial-gradient(circle at 100% 100%, transparent 7.75px, var(--canvas) 8px);
+}
+
+/* Room for the main view tab, which lies over the top-left corner of the view it picks. Only that view sets its size;
+   --tab-room 0 takes the room away from what does not sit in that corner. */
+@utility pl-tab-* {
+  padding-left: calc(var(--main-tab-w, 0px) * var(--tab-room, 1) + --spacing(--value(number)));
+}
+
+@utility pt-tab-* {
+  padding-top: calc(var(--main-tab-h, 0px) * var(--tab-room, 1) + --spacing(--value(number)));
+}
+
+/* At least as tall as the tab while beside it, so the line under the row meets the tab's. */
+@utility min-h-tab-* {
+  min-height: max(--spacing(--value(number)), calc(var(--main-tab-h, 0px) * var(--tab-room, 1)));
+}
+
+/* In a column of rows, only the first one shown sits in the corner. */
+@utility tab-room-first {
+  & > :not(:empty) ~ * {
+    --tab-room: 0;
+  }
+}
+
+@utility clear-of-tab {
+  --tab-room: 0;
 }
 
 @media (forced-colors: active) {

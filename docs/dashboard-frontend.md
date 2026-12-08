@@ -3864,9 +3864,10 @@ selection follow. A phone (under 768px) shows the route's session alone, with
 no tile control: `TileArea` draws the one tile that shows it, without its
 strip, and the layout still follows the route.
 
-A session tile is three 32px rows (44px on a coarse pointer) over its view:
-the strip (`tab-strip.tsx`), the session's [header row](#header), and the row
-of its [Main view tab](#header). None moves when the focus does. The strip is a `tablist` named "Sessions in this tile":
+A session tile is two 32px rows (44px on a coarse pointer) over its view:
+the strip (`tab-strip.tsx`) and the session's [header row](#header). Its
+[Main view tab](#header) hangs from the header row over the top-left corner
+of the view. None moves when the focus does. The strip is a `tablist` named "Sessions in this tile":
 
 - Each tab shows the state dot, the agent's glyph, the title and a lock for a
   protected session; its tooltip is the full title, then the state and
@@ -4199,17 +4200,32 @@ package names (`run.mode.switch: scheduler: `) and keeps the server's
 sentence.
 
 The Main view tab (`MainViewTab`) picks the view that fills the tile. It
-sits alone in a 32px row (44px on a coarse pointer) under the header's left
-end, or under the last line between the header and the view, and that line
-opens over it and bends into its right wall along an 8px curve. It is a
+hangs 32px (44px on a coarse pointer) from the header's left end, or from
+the last line between the header and the view, over the top-left corner of
+that view, which runs up to the line beside it. The line opens over the tab
+and bends into its right wall along an 8px curve, inside which the view
+shows. It is a
 `tablist` named "Main view" with one icon part per main view, in `mainViews`
 order: Chat and Trace on an Enhanced session, Terminal and Chat on a
 Standard one. Each part is named for its view, which its tooltip shows;
 the current part sits on a raised pill that glides to the next one picked.
 Arrow keys move between the parts without switching; Enter, Space or a
 click switches, and the keyboard stays on the part. `[` and `]` cycle the
-main views on a desktop tile. The row is in the layout, so every view
-starts under it and nothing scrolls beneath the tab. A tile whose main view
+main views on a desktop tile. The view's pane carries the tab's size as
+`--main-tab-w` and `--main-tab-h`, which the `pl-tab-*` and `pt-tab-*`
+utilities in `index.css` add to a padding, so the row in the view's
+top-left corner keeps it clear: Chat's first row, the Changes branch card
+and the Terminal's sleep notice start under the tab, and the top bars of
+Trace, Terminal, Changes, Files and Browser start right of it. Trace's
+stats start right of the tab in one row and under it when they stack. Only that row
+makes room. `tab-room-first` takes the room from every row under the first
+one shown in a column, `clear-of-tab` from a column beside another (the
+Files editor beside its tree, the diff beside its file list), and
+`tabRoomWhileUp` (`lib/hooks.ts`) gives a bar that sticks to the top of a
+scroller under other rows (the Changes summary strip, the Files toolbar)
+room only while it sits beside the tab. Content scrolled up passes under
+the tab. The pane is isolated, so
+no layer of a view rises over the tab. A tile whose main view
 is a panel view marks no part. A phone has its own header and tabs; see
 [Phone session](#phone-session).
 
@@ -4302,8 +4318,9 @@ main view, raised, with a shadow, leaving at least 240px of it uncovered on its 
 (`uncoveredWidth`, as the floating assistant does) but never under 320px
 wide. Where the tile has no room for those 240px beside 320px, the column
 covers the whole main view, however narrow, and has no "Resize panels",
-rather than leave a strip of it. That column starts under the Main view
-tab's row, its top edge on the tab's lower line; the covered view is inert,
+rather than leave a strip of it. That column starts at the header's line,
+under the Main view tab, and its first title row starts right of the tab;
+the covered view is inert,
 the tab marks no part and its tooltips add "Closes Changes to show it"
 (naming the one panel, or "the panels"), and **Reply**, **Answer**, `c`,
 a part of that tab picked to show its view in this tile, and the view's
@@ -7584,7 +7601,7 @@ place says **Drop files here to upload to <folder>** with **Upload** and
 in; a scope that cannot upload says **Select a file to view it** there.
 Folder expansion is kept per scope
 (`TreeExpansion`). `FilesPane` measures itself: from 640px the tree is a
-280px column beside the editor; narrower, in a phone, a panel or a narrow
+280px column beside the editor, starting under the Main view tab; narrower, in a phone, a panel or a narrow
 tile, it shows one at a time in the same place, both kept mounted. The tree
 shows until a file is open, then the editor, whose **Files** button, an
 arrow left, returns to the tree. The tree then has the open file's name and

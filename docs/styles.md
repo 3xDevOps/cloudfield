@@ -501,11 +501,12 @@ Use compact workbench geometry rather than landing-page ornament:
   sheet, opened from a second, 48px toolbar. The desktop window bar is 35px.
 - 44px view headers (`PaneHeader`), 32px terminal
   toolbars, 28px list rows and menu items (44px coarse).
-- A session tile is three 32px rows (44px coarse) over its view: the strip
-  of session tabs, the session's header row, then the main view tab, a row
-  whose tab hangs from the header's line at the tile's left edge and picks
-  the main view with two icons (Chat and Trace, or a Standard session's
-  Terminal and Chat). A tile is at least 420 by
+- A session tile is two 32px rows (44px coarse) over its view: the strip
+  of session tabs and the session's header row. The main view tab hangs
+  from the header's line at the tile's left edge over the view's top-left
+  corner, and picks the main view with two icons (Chat and Trace, or a
+  Standard session's Terminal and Chat); the view runs up to the line beside
+  it and keeps that corner clear. A tile is at least 420 by
   400px. Under 560px of tile width the strip uses icons for words; the
   header row measures itself, drops the reason under 560px, and, only while
   it still overflows, drops the line naming your own login, folds the
@@ -529,8 +530,8 @@ Use compact workbench geometry rather than landing-page ornament:
   holds 8px items. Edges that meet another surface stay square: sheets at the
   screen edge, a session's details box where it docks, joined buttons and dock
   tabs. The main view tab is the one place a line bends into a wall: the
-  header's line meets its right wall along an 8px curve, and its one free
-  corner is 8px. `rounded-full` is for dots, radios, avatars, meters, switches and the
+  header's line meets its right wall along an 8px curve, inside which the
+  view shows, and its one free corner is 8px. `rounded-full` is for dots, radios, avatars, meters, switches and the
   composer's and the Notes field's send control only. The Context window's
   grid cells and legend swatches are 2px (`rounded-xs`).
 - Elevation: panes and headers have none; cards `shadow-card`, lifting to
@@ -705,7 +706,7 @@ main view on `--canvas`, muted, the current one in text colour on a
 `bg-raised` pill with a `--seam` border and `shadow-button`, the pressed look
 of a panel switch; hover gives a part that is not current the
 `bg-hover-chrome` fill of the header's ghost buttons. The tab has no left
-wall: the tile's edge is its side. A session with a pull request shows
+wall: the tile's edge is its side, and a focused tile's ring runs over it. A session with a pull request shows
 its number as a muted link and its check state as a ghost
 button led by a `StatusDot`: failed, working, done or neutral. Panels stack
 in a column right of the main view, 480px wide at first and never under
@@ -828,8 +829,8 @@ literal time or curve.
   an empty pane: a bare strip row over `--canvas`, so the edge it grows from
   cuts no tab or button. One opened by **Open `<view>` in its own tile**
   for the last panel in a column grows instead from the rectangle its panel
-  had, raised by its strip and header rows, so its main view tab's row lands
-  on the panel's title row and the view holds still before it travels. Its tabs, controls and
+  had, raised by its strip row, so its header row lands on the panel's title
+  row and the view holds still before it travels. Its tabs, controls and
   body fade in over 200ms on
   `--ease-enter` when it has landed, which is when a session that was not on
   screen mounts; a session dragged out of another tile, or a panel detached

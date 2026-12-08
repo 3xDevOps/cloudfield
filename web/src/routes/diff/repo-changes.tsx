@@ -48,7 +48,7 @@ export function RepoTabs({ run, selected }: { run: RunRecord; selected: string }
     return latest?.notCurrent ? undefined : latest?.files.length
   })
   return (
-    <div className="flex h-9 shrink-0 items-center border-b border-seam px-2 coarse:h-12">
+    <div className="flex h-9 shrink-0 items-center border-b border-seam pr-2 pl-tab-2 coarse:h-12">
       <Tabs value={selected} onValueChange={(value) => select(run.id, value === allRepos ? allRepos : repos.find((entry) => entry.repo.workspace_id === value)!.repo)}>
         <TabsList look="segmented" aria-label="Repos" className="overflow-x-auto [scrollbar-width:none]">
           {repos.map(({ repo, run: scoped }) => (

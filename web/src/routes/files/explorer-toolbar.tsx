@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { ChevronsDownUp, Download, FilePlus, FolderPlus, RefreshCw, Upload } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
-import { coarsePointer, useMediaQuery } from '@/lib/hooks'
+import { coarsePointer, tabRoomWhileUp, useMediaQuery } from '@/lib/hooks'
 import { useExplorer } from '@/routes/files/explorer-provider'
 import { useExpansion } from '@/routes/files/explorer-state'
 import { baseName, isBaseBranch } from '@/routes/files/sources'
@@ -54,7 +54,7 @@ export function ExplorerToolbar({ actions }: { actions?: ReactNode }) {
   const download = paths.length === 0 ? 'Select a file or folder' : `Download ${paths.length === 1 ? baseName(paths[0]!) : `${paths.length} items`}`
   const blocked = isBaseBranch(ops.source) ? baseHint : undefined
   return (
-    <div role="toolbar" aria-label="File actions" className="sticky top-0 z-10 flex h-8 shrink-0 items-center gap-0.5 bg-chrome px-1.5 coarse:h-12">
+    <div ref={tabRoomWhileUp} role="toolbar" aria-label="File actions" className="sticky top-0 z-10 flex h-8 shrink-0 items-center gap-0.5 bg-chrome pr-1.5 pl-tab-1.5 coarse:h-12">
       {(ops.can.upload || blocked) && <UploadButton dir={target} blocked={blocked} className="mr-1" />}
       {paths.length > 1 ? (
         <span className="flex min-w-0 items-center gap-1.5 pl-1">
