@@ -13,7 +13,7 @@ import { createWaitingLaunchesSlice, type WaitingLaunchesSlice } from '@/store/w
 import { createDiffSlice, type DiffSlice } from '@/store/diff'
 import { createEdgeSlice, type EdgeSlice, watchEdge } from '@/store/edge'
 import { isLiveRun } from '@/routes/files/sources'
-import { createFilesSlice, normalizeSavedFileTabs, type FilesSlice } from '@/store/files'
+import { createFilesSlice, type FileTab, normalizeSavedFileTabs, type FilesSlice } from '@/store/files'
 import { createEnvTerminalSlice, type EnvTerminalSlice } from '@/store/env-terminal'
 import { createLanesSlice, normalizeLaneHidden, normalizeLaneScopes, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
 import { createLinearSlice, type LinearSlice } from '@/store/linear'
@@ -312,9 +312,19 @@ export function createRootStore() {
   store.subscribe((state, previous) => {
     const who = state.identityKey
     if (!who || who !== previous.identityKey || state.identityEpoch !== previous.identityEpoch) return
-    if (state.fileTabs === previous.fileTabs && state.activeFileKey === previous.activeFileKey) return
+    if (state.fileTabs === previous.fileTabs && state.activeFileKey === previous.activeFileKey && state.runs === previous.runs) return
+    // A list of the sessions, a reload's first included, closes the tabs of those it shows ended, except tabs holding unsaved edits.
+    const ended = (tab: FileTab) => tab.kind === 'workspace' && tab.runID in state.runs && !isLiveRun(state.runs[tab.runID]!) && !(tab.key in state.drafts)
+    if (state.runSnapshots !== previous.runSnapshots && state.fileTabs.some(ended)) {
+      const open = state.fileTabs.filter((tab) => !ended(tab))
+      store.setState({ fileTabs: open, activeFileKey: open.some((tab) => tab.key === state.activeFileKey) ? state.activeFileKey : open.at(-1)?.key ?? null })
+      return
+    }
     const tabs = state.fileTabs.filter((tab) => tab.kind === 'home' || !tab.runID || (tab.runID in state.runs && isLiveRun(state.runs[tab.runID]!)))
-    store.setState({ savedFileTabs: { ...state.savedFileTabs, [who]: { tabs, active: tabs.some((tab) => tab.key === state.activeFileKey) ? state.activeFileKey : null } } })
+    const active = tabs.some((tab) => tab.key === state.activeFileKey) ? state.activeFileKey : null
+    const saved = state.savedFileTabs[who] ?? { tabs: [], active: null }
+    if (saved.active === active && shallow(saved.tabs, tabs)) return
+    store.setState({ savedFileTabs: { ...state.savedFileTabs, [who]: { tabs, active } } })
   })
   watchEdge(store)
   return store

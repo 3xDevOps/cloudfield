@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createRootStore } from '@/store'
 import { filesKey, followKey, homeKey, normalizeSavedFileTabs } from '@/store/files'
+import { run } from '@/test/fixtures'
 
 const document = {
   content: 'package main\n',
@@ -232,6 +233,27 @@ describe('file tabs', () => {
     reloaded.getState().setIdentityKey('origin\u0000\u0000mem_bob')
     expect(reloaded.getState().fileTabs).toEqual([])
     expect(reloaded.getState().savedFileTabs[alice]?.tabs).toHaveLength(2)
+  })
+
+  it('forgets the tabs of a session that ended, and a list of the sessions closes them unless they hold edits', () => {
+    const alice = 'origin\u0000\u0000mem_alice'
+    const store = createRootStore()
+    store.getState().setIdentityKey(alice)
+    store.getState().setRuns([run({ id: 'run-1' }), run({ id: 'run-2' })])
+    store.getState().openFileTab(tab('a.go'))
+    store.getState().openFileTab(tab('b.go', 'run-2'))
+    store.getState().setRuns([run({ id: 'run-1' }), run({ id: 'run-2', status: 'abandoned' })])
+    expect(store.getState().savedFileTabs[alice]?.tabs.map((saved) => saved.path)).toEqual(['a.go'])
+
+    store.setState({ savedFileTabs: { [alice]: { tabs: [tab('a.go'), tab('b.go', 'run-2'), tab('c.go', 'run-2')], active: tab('b.go', 'run-2').key } } })
+    const reloaded = createRootStore()
+    reloaded.setState({ savedFileTabs: store.getState().savedFileTabs })
+    reloaded.getState().setIdentityKey(alice)
+    reloaded.getState().setDocument(tab('c.go', 'run-2').key, document)
+    reloaded.getState().updateDraft(tab('c.go', 'run-2').key, 'unsaved\n')
+    reloaded.getState().setRuns([run({ id: 'run-1' }), run({ id: 'run-2', status: 'abandoned' })])
+    expect(shown(reloaded.getState())).toEqual(['a.go', 'c.go'])
+    expect(reloaded.getState().activeFileKey).toBe(tab('c.go', 'run-2').key)
   })
 
   it('drops saved tabs it cannot show', () => {

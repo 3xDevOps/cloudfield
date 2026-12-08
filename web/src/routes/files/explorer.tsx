@@ -40,6 +40,9 @@ export function Explorer({ openPath, touched = noPaths, actions }: { openPath: s
   const focusPath = explorer.anchor ?? openPath
   const stop = focusPath === null ? '' : explorer.rowOf(focusPath)
   const tabStop = useStore((s) => (stop && explorer.isListed(s.trees, stop) ? stop : ''))
+  useEffect(() => {
+    if (openPath !== null) explorer.select(openPath)
+  }, [openPath, ops.key('')])
 
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const row = event.target as HTMLElement

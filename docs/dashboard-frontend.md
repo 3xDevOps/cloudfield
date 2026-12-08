@@ -7617,9 +7617,14 @@ Delete while it has focus. A file opened with a single click in the tree is
 a preview tab, its name in italics: the next file opened with a single click
 takes its place. A double click on the row or the tab, or an edit, keeps it.
 A file opened from **Go to file**, Search, a link or a row's **Open** opens
-kept. Open tabs and the active one are kept in the browser per member
-(`savedFileTabs`), without the tabs of sessions that have ended, and come
-back after a reload. Drafts live in memory only and survive route changes
+kept. Opening a file from **Go to file**, Search or a tab selects its row
+and opens the folders above it, as a click on the row does, so the
+toolbar's **Download** acts on it. Open tabs and the active one are kept in
+the browser per member (`savedFileTabs`), without the tabs of sessions that
+have ended, and come back after a reload: a session that ends leaves what is
+kept at once, and each list of the sessions the dashboard reads, a reload's
+first included, closes the tabs of sessions it shows ended, except a tab
+holding unsaved edits. Drafts live in memory only and survive route changes
 and reconnects to the same identity. A different authenticated member or
 server clears them. The browser warns before unloading dirty buffers. The
 revision is the SHA-256 of the complete bytes read. A failed save keeps the
