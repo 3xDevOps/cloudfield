@@ -86,7 +86,7 @@ export function Explorer({ openPath, touched = noPaths }: { openPath: string | n
   }
 
   return (
-    <div data-dir="" className="flex min-h-full flex-col" {...explorer.dropHandlers}>
+    <div data-dir="" className="flex min-h-full shrink-0 flex-col" {...explorer.dropHandlers}>
       <ExplorerToolbar />
       <div
         ref={explorer.tree}
