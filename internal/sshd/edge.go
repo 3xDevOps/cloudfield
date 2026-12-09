@@ -373,7 +373,8 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 // new member, the newest, unless the server has recorded that invitation's
 // login or email on another GitHub account (heldElsewhere). A link to an
 // existing member is never accepted without its secret, nor is any
-// invitation for an account the server let go (store.AccountRemoved).
+// invitation for an account the server let go (store.AccountRemoved) or
+// for an account an open link also matches.
 func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, notMember error) (*domain.Invitation, error) {
 	invs, err := matchingInvitations(ctx, ids, account)
 	if err != nil {
@@ -386,9 +387,10 @@ func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore
 	if err != nil {
 		return nil, err
 	}
+	linked := slices.ContainsFunc(invs, func(inv *domain.Invitation) bool { return inv.Member != "" })
 	for _, inv := range slices.Backward(invs) {
-		if removed || inv.Member != "" {
-			continue
+		if removed || linked {
+			break
 		}
 		held, err := heldElsewhere(ctx, ids, inv, account)
 		if err != nil {
@@ -869,6 +871,11 @@ func edgeDirectory(ctx context.Context, ids store.IdentityStore, ml MemberLister
 		return nil, fmt.Errorf("sshd: edge directory: %w", err)
 	}
 	now := time.Now()
+	// Nor is one whose login or email an open link also matches.
+	linked := func(inv *domain.Invitation) bool {
+		named := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Login: inv.Login, Email: inv.Email, IdentityAt: now}
+		return slices.ContainsFunc(invs, func(l *domain.Invitation) bool { return l.Member != "" && invitationMatches(l, named, now) })
+	}
 	for _, inv := range invs {
 		if inv.Provider != "" && inv.Provider != edgeproto.ProviderGitHub {
 			continue
@@ -880,7 +887,7 @@ func edgeDirectory(ctx context.Context, ids store.IdentityStore, ml MemberLister
 		if ok && now.Before(inv.ExpiresAt) {
 			entries = append(entries, edgeproto.DirectoryEntry{Kind: edgeproto.EntryInvitation,
 				Provider: inv.Provider, Login: inv.Login, Email: inv.Email, Role: role, ExpiresAt: inv.ExpiresAt.UTC(),
-				JoinBySignIn: inv.Member == "" && !slices.ContainsFunc(recorded, func(a edgeproto.Account) bool { return invitationMatches(inv, a, now) })})
+				JoinBySignIn: inv.Member == "" && !linked(inv) && !slices.ContainsFunc(recorded, func(a edgeproto.Account) bool { return invitationMatches(inv, a, now) })})
 		}
 	}
 	if len(entries) > edgeproto.MaxDirectoryEntries {

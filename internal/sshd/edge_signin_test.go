@@ -139,7 +139,6 @@ func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer,
 				CreatedAt: time.Now().Add(-time.Hour)})
 			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
-			link := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
 			if _, banner, err := e.signInAs(t, octo); err != nil {
 				t.Fatalf("invited octo: %v (banner %q)", err, banner)
 			}
@@ -147,6 +146,7 @@ func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 			if !ok {
 				t.Fatal("octo did not join")
 			}
+			link := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
 			if err := tc.remove(t, e, m.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -325,6 +325,38 @@ func TestAccountLinkNeedsItsSecret(t *testing.T) {
 	}
 	if m, ok := joinedAs(t, e, octo); ok {
 		t.Fatalf("an account link bound octo to %+v without its secret", m)
+	}
+	e.mustDialEdge(t, octo, newSigner(t), "laptop")
+	if m, ok := joinedAs(t, e, octo); !ok || m.ID != e.member.ID {
+		t.Fatalf("with its secret the link bound octo to %+v, want %s", m, e.member.ID)
+	}
+}
+
+// An open link for an account takes its secret even beside an invitation
+// that adds a member for the same login: signing in alone joins neither,
+// the directory marks neither, and the link's secret binds the account to
+// the member the link names.
+func TestAccountLinkNeedsItsSecretBesideAnInvitationThatAddsAMember(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "OCTO", Role: domain.RoleViewer})
+	entries, err := e.srv.EdgeDirectory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, en := range entries {
+		if en.Kind == edgeproto.EntryInvitation && en.JoinBySignIn {
+			t.Fatalf("directory marks %+v joined by signing in beside an open link", en)
+		}
+	}
+	_, banner, err := e.signInAs(t, octo)
+	if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
+		t.Fatalf("signing in beside an account link = %v, banner %q; want %s", err, banner, edgeproto.RefusedInvitationNeedsLink)
+	}
+	if m, ok := joinedAs(t, e, octo); ok {
+		t.Fatalf("signing in alone joined octo as %+v", m)
 	}
 	e.mustDialEdge(t, octo, newSigner(t), "laptop")
 	if m, ok := joinedAs(t, e, octo); !ok || m.ID != e.member.ID {
