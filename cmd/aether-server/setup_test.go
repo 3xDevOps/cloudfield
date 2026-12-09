@@ -286,7 +286,8 @@ func TestAskServerOptionsAsksTheTailnetQuestionsOnYes(t *testing.T) {
 }
 
 // A first run defaults the tailnet question to yes, and a re-run only for
-// a config that shows tailnet use: the edge off, a web-port, or auto-join on.
+// a config that shows tailnet use: the edge off, a web-port, or auto-join on,
+// with tailnet sign-in not saved off.
 func TestAskServerOptionsDefaultsTheTailnetQuestionToTheConfig(t *testing.T) {
 	edgeOn := map[string]string{"edge-url": edgeagent.DefaultURL}
 	with := func(kv ...string) map[string]string {
@@ -305,6 +306,8 @@ func TestAskServerOptionsDefaultsTheTailnetQuestionToTheConfig(t *testing.T) {
 		"written without tailscaled":       {with("tailnet-auto-join", "false"), "no"},
 		"written by install with the edge": {with("addr", ":2222"), "no"},
 		"key required as 1, the edge on":   {with("tailnet-require-key", "1"), "no"},
+		"key required, the edge off":       {map[string]string{"tailnet-require-key": "true", "edge-url": ""}, "no"},
+		"sign-in off, the edge off":        {map[string]string{"tailnet-sign-in": "false", "edge-url": ""}, "no"},
 		"a web-port":                       {with("tailnet-sign-in", "true", "web-port", "0"), "yes"},
 		"auto-join on":                     {with("tailnet-auto-join", "1"), "yes"},
 		"the edge off":                     {map[string]string{"tailnet-sign-in": "true", "edge-url": ""}, "yes"},
@@ -409,6 +412,36 @@ func TestAskServerOptionsRewritesTheRetiredKeyRequirement(t *testing.T) {
 		"edge-url": edgeagent.DefaultURL}
 	if !maps.Equal(values, want) {
 		t.Errorf("values = %v, want %v", values, want)
+	}
+}
+
+// A server that required a key on tailnet connections with the edge off
+// loads as tailnet sign-in off. Enter through setup --force writes what a
+// no writes, the edge on and tailnet sign-in off, so a shared tailnet
+// machine does not sign in as its owner's member.
+func TestSetupRerunKeepsTailnetSignInOffWhereAKeyWasRequired(t *testing.T) {
+	t.Setenv("SUDO_USER", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf")
+	dataDir := filepath.Join(dir, "data")
+	if err := serversetup.WriteConfig(path, map[string]string{"data-dir": dataDir, "tailnet-require-key": "true", "edge-url": ""}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := askServerOptions(newPrompter(io.Discard, answers("", "", "", "", "", "", "")), path, fakeTailscaled(t, true, startable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeSetup(io.Discard, filepath.Join(dir, "aether-server.service"), path, values, true, false, false, reachability.Node{}); err != nil {
+		t.Fatal(err)
+	}
+	written, err := serversetup.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-auto-join": "false", "tailnet-sign-in": "false",
+		"edge-url": edgeagent.DefaultURL}
+	if !maps.Equal(written, want) {
+		t.Errorf("setup wrote %v, want %v", written, want)
 	}
 }
 

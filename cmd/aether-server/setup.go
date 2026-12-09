@@ -195,10 +195,14 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	values["data-dir"] = p.ask("data-dir", "Data directory", def("data-dir"))
 
 	// Each config a yes writes has the edge off, a web-port or auto-join on,
-	// and a no writes none of them.
+	// and a no writes none of them. A saved tailnet-sign-in = false, such as
+	// the one Load reads from the retired tailnet-require-key, keeps Enter
+	// from turning tailnet sign-in on.
 	_, webPort := current["web-port"]
 	autoJoin, _ := strconv.ParseBool(current["tailnet-auto-join"])
-	wasTailnet := len(current) > 0 && (current["edge-url"] == "" || webPort || autoJoin)
+	signIn, err := strconv.ParseBool(current["tailnet-sign-in"])
+	signInOff := err == nil && !signIn
+	wasTailnet := len(current) > 0 && !signInOff && (current["edge-url"] == "" || webPort || autoJoin)
 	tailnet, host := false, ""
 	if tailscaled != nil {
 		tailnet, host = askTailnet(p, tailscaled, len(current) == 0 || wasTailnet)
