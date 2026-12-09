@@ -114,11 +114,11 @@ yellow. `NO_COLOR=1` or `TERM=dumb` turns color off. sudo drops `NO_COLOR`,
 so run the server command as `sudo NO_COLOR=1 cloudfield-server setup` or
 with `TERM=dumb`.
 
-On a tailnet without the edge or a key requirement, item 2 only installs
-Cloudfield and item 3 is `cloudfield link <tailnet name>`, this host's
-MagicDNS name, plus the dashboard's `https://` address when setup turned it
-on. Any other setup without the edge (no tailnet, a key required too, or SSH
-bound to an address off the tailnet) gets an item 1 that first turns the edge
+On a tailnet without the edge, item 2 only installs Cloudfield and item 3 is
+`cloudfield link <tailnet name>`, this host's MagicDNS name, plus the
+dashboard's `https://` address when setup turned it on. Any other setup
+without the edge (no tailnet, `tailnet-sign-in = false`, or SSH bound to an
+address off the tailnet) gets an item 1 that first turns the edge
 on with `cloudfield-server config set edge-url https://edge.cloudfield.ai`,
 and an item 3 that prints a claim code with `cloudfield-server edge claim-code`
 before using it.
