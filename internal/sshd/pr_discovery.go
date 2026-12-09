@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,10 @@ const (
 	// prSearchesPerMinute is a third of the 30 searches a minute GitHub
 	// allows a login, which the member's own gh shares.
 	prSearchesPerMinute = 10
+	// prBranchReadsPerSearch bounds the pull requests one search reads the
+	// branches of, which search results leave out; a session with more
+	// fills them over its next searches.
+	prBranchReadsPerSearch = 10
 )
 
 // newPRSearchLimiter allows a login prSearchesPerMinute searches in any
@@ -143,6 +148,8 @@ func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID) error 
 	if err != nil {
 		return fmt.Errorf("search GitHub with the login of %s: %w", home, err)
 	}
+	var errs []error
+	branchReads := 0
 	for _, pr := range prs {
 		ws, ok := repos[pr.Repository]
 		if !ok {
@@ -152,10 +159,21 @@ func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID) error 
 		if ws == run.WorkspaceID {
 			owner = ""
 		}
-		s.recordRunPR(ctx, *run, &store.RunPullRequest{RunID: id, RepoWorkspace: owner, Repository: pr.Repository, Number: pr.Number,
-			URL: pr.URL, State: pr.State, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(), CreatedAt: pr.CreatedAt}, true)
+		found := &store.RunPullRequest{RunID: id, RepoWorkspace: owner, Repository: pr.Repository, Number: pr.Number,
+			URL: pr.URL, State: pr.State, Title: pr.Title, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(), CreatedAt: pr.CreatedAt}
+		if branchReads < prBranchReadsPerSearch && !slices.ContainsFunc(recorded, func(r *store.RunPullRequest) bool {
+			return r.Repository == pr.Repository && r.Number == pr.Number && r.HeadBranch != ""
+		}) {
+			branchReads++
+			if _, read, readErr := s.cfg.Services.GitHub.PullRequest(ctx, home, pr.Repository, pr.Number); readErr != nil {
+				errs = append(errs, fmt.Errorf("read %s#%d with the login of %s: %w", pr.Repository, pr.Number, home, readErr))
+			} else {
+				found.HeadBranch, found.BaseBranch, found.Draft = read.HeadRef, read.BaseRef, &read.Draft
+			}
+		}
+		s.recordRunPR(ctx, *run, found, true)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // pullRequestRepository is the owner/name, in lower case, of the GitHub

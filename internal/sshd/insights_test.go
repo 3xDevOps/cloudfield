@@ -57,7 +57,7 @@ func TestInsightsGet(t *testing.T) {
 		return &v
 	}
 	gh := newGitHubRepositoryFixture()
-	gh.pr = githubservice.PullRequest{URL: "https://github.com/acme/app/pull/4", State: "merged", MergedAt: ptr("2026-03-09T08:00:00-07:00")}
+	gh.pr = githubservice.PullRequest{URL: "https://github.com/acme/app/pull/4", State: "merged", Title: "Fix login", MergedAt: ptr("2026-03-09T08:00:00-07:00")}
 	gh.snap = githubservice.Snapshot{State: "merged", Draft: true, MergedAt: ptr("2026-03-09T08:00:00-07:00"), Title: "Fix login", URL: "https://github.com/acme/app/pull/4",
 		HeadSHA: "0123456789abcdef0123456789abcdef01234567", BaseRef: "main",
 		CheckRuns: []githubservice.CheckRun{{ID: 1, Name: "test", Status: "completed", Conclusion: "failure", SuiteID: 7, App: "GitHub Actions"},

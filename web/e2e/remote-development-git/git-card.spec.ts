@@ -4,6 +4,7 @@ import { expect, test } from '../fixtures'
 import { runContainer } from '../harness/docker'
 import { dockerReachable } from '../harness/server'
 import { memberID, seedWorkspace } from '../harness/setup'
+import { SessionViews } from '../pages/session-views'
 import type { Workspace } from '../../src/lib/types'
 
 const exec = promisify(execFile)
@@ -47,7 +48,7 @@ test('the git card draws the run branch against a base that moved, names the con
   ])
 
   await page.goto(`${admin.url}&run=${run.id}`)
-  await page.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await new SessionViews(page).show('Changes')
   const card = page.getByRole('region', { name: 'Branch and pull request' })
   const commits = card.getByRole('list', { name: 'Commits' })
   await expect(commits.getByRole('listitem')).toHaveCount(5)

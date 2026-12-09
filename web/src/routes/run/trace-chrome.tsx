@@ -17,9 +17,9 @@ export const narrowGap = 10
 
 const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-function Stat({ label, children, style }: { label: string; children: React.ReactNode; style?: React.CSSProperties }) {
+function Stat({ label, className, children, style }: { label: string; className: string; children: React.ReactNode; style?: React.CSSProperties }) {
   return (
-    <div className="flex min-w-0 flex-col justify-center gap-1 bg-canvas px-4 py-2.5" style={style}>
+    <div className={cn('flex min-w-0 flex-col justify-center gap-1 bg-canvas pr-4 pb-2.5', className)} style={style}>
       <dt className="truncate text-ui-xs text-muted">{label}</dt>
       <dd className="truncate text-ui text-text tabular-nums">{children}</dd>
     </div>
@@ -83,9 +83,16 @@ export function TraceStatsStrip({
   // Stacked, the last cell fills its row so no seam-coloured hole is left.
   const rest = 3 - ((cells.length - 1) % 3)
   return (
-    <dl className={cn('grid shrink-0 gap-px border-b border-seam bg-seam', wide ? 'h-16.5 auto-cols-fr grid-flow-col' : 'grid-cols-3')}>
+    <dl className={cn('shrink-0 gap-px border-b border-seam bg-seam', wide ? 'flex h-16.5' : 'grid grid-cols-3')}>
       {cells.map(([label, value], i) => (
-        <Stat key={label} label={label} style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}>
+        <Stat
+          key={label}
+          label={label}
+          // In one row the first cell starts right of the main view tab, and as flex items with a zero basis every cell still
+          // gets the same room for its text; stacked, the first row starts under the tab, keeping a narrow column whole.
+          className={wide ? cn('flex-1 pt-2.5', i === 0 ? 'pl-tab-4' : 'pl-4') : cn('pl-4', i < 3 ? 'pt-tab-2.5' : 'pt-2.5')}
+          style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}
+        >
           {value}
         </Stat>
       ))}

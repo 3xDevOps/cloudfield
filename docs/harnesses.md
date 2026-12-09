@@ -1340,7 +1340,7 @@ forwards nothing either. An agent without status reporting forwards nothing.
 ## Agent configuration: import and Files
 
 `cfd config push` uploads an agent's configuration directory from your
-computer to your home on the server, and **Files → Home** edits it there
+computer to your home on the server, and **Files → My files** edits it there
 ([environment-home.md](environment-home.md#upload-and-edit-configuration)).
 Existing and future sessions see the change at once. A shared account does not
 expose your configuration, except the `~/.omp/agent` directory an `omp` share

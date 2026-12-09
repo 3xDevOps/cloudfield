@@ -89,11 +89,13 @@ func (f *githubRepositoryFixture) searches() []string {
 }
 
 // A pull request the agent opened with gh is recorded for its session
-// when it reports, found with the GitHub login of the session's home; the
-// close check then reads it, and a check after a minute finds its merge.
+// when it reports, with its title and branches, found with the GitHub
+// login of the session's home; the close check then reads it, and a check
+// after a minute finds its merge.
 func TestAgentPullRequestsAreRecordedForTheirSession(t *testing.T) {
 	t.Parallel()
 	gh := newGitHubRepositoryFixture()
+	gh.pr = githubservice.PullRequest{Draft: true, HeadRef: "fix-login", BaseRef: "main"}
 	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = gh })
 	ctx := context.Background()
 	_, home := addMember(t, e, "Hal", domain.RoleCollaborator, false)
@@ -101,7 +103,7 @@ func TestAgentPullRequestsAreRecordedForTheirSession(t *testing.T) {
 	opened := time.Now().Add(-30 * time.Minute).UTC().Truncate(time.Second)
 	pr := func(repo string, number int, created time.Time) githubservice.SessionPullRequest {
 		return githubservice.SessionPullRequest{Repository: repo, Number: number, CreatedAt: created,
-			PullRequest: githubservice.PullRequest{URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, number), State: "open"}}
+			PullRequest: githubservice.PullRequest{URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, number), State: "open", Title: fmt.Sprintf("Fix %d", number)}}
 	}
 	gh.session = []githubservice.SessionPullRequest{pr("acme/api", 7, opened), pr("acme/lib", 2, opened.Add(time.Minute)), pr("acme/other", 9, opened)}
 	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunPR}}})
@@ -123,18 +125,18 @@ func TestAgentPullRequestsAreRecordedForTheirSession(t *testing.T) {
 	}
 	var got []string
 	for _, p := range recorded {
-		got = append(got, fmt.Sprintf("%s %s#%d %s %s", p.RepoWorkspace, p.Repository, p.Number, p.State, p.URL))
+		got = append(got, fmt.Sprintf("%s %s#%d %s %s %q %s into %s draft %v", p.RepoWorkspace, p.Repository, p.Number, p.State, p.URL, p.Title, p.HeadBranch, p.BaseBranch, *p.Draft))
 	}
 	want := []string{
-		string(run.Extras[0].WorkspaceID) + " acme/lib#2 open https://github.com/acme/lib/pull/2",
-		" acme/api#7 open https://github.com/acme/api/pull/7",
+		string(run.Extras[0].WorkspaceID) + ` acme/lib#2 open https://github.com/acme/lib/pull/2 "Fix 2" fix-login into main draft true`,
+		` acme/api#7 open https://github.com/acme/api/pull/7 "Fix 7" fix-login into main draft true`,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("recorded pull requests = %q, want %q: the session's own repositories only, newest first", got, want)
 	}
-	searched := []string{fmt.Sprintf("search %s %s", home.ID, run.ID)}
+	searched := []string{fmt.Sprintf("search %s %s", home.ID, run.ID), fmt.Sprintf("%s acme/api#7", home.ID), fmt.Sprintf("%s acme/lib#2", home.ID)}
 	if got := gh.searches(); !reflect.DeepEqual(got, searched) {
-		t.Errorf("GitHub reads = %q, want one search with the login of the session's home %q", got, searched)
+		t.Errorf("GitHub reads = %q, want one search and one read of each pull request's branches, with the login of the session's home %q", got, searched)
 	}
 
 	// Two checks within the minute search no more.
@@ -165,8 +167,8 @@ func TestAgentPullRequestsAreRecordedForTheirSession(t *testing.T) {
 	if check := closeCheckOf(t, e, run); !check.MergedPullRequest || len(check.Warnings) != 1 || check.Warnings[0].URL != "https://github.com/acme/lib/pull/2" {
 		t.Errorf("run.close_check after the merge = %+v, want merged with only the extra repository's open pull request", check)
 	}
-	if got := gh.searches(); len(got) != 2 {
-		t.Errorf("GitHub reads = %q, want a second search once the minute passed", got)
+	if got, want := gh.searches(), append(slices.Clone(searched), searched[0]); !reflect.DeepEqual(got, want) {
+		t.Errorf("GitHub reads = %q, want a second search once the minute passed and no second read of the branches %q", got, want)
 	}
 }
 
@@ -235,8 +237,59 @@ func TestAgentPullRequestOpenedWithinTheMinuteIsRecordedWhenItEnds(t *testing.T)
 		_, searching := e.srv.prSearched[run.ID]
 		return !searching
 	})
-	if got := gh.searches(); len(got) != 2 {
-		t.Errorf("GitHub searches = %q, want two: the first report's and one when its minute ended", got)
+	search := fmt.Sprintf("search %s %s", e.member.ID, run.ID)
+	if got, want := gh.searches(), []string{search, search, fmt.Sprintf("%s acme/api#7", e.member.ID)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("GitHub reads = %q, want %q: the first report's search, one when its minute ended, and the branches of what it found", got, want)
+	}
+}
+
+// One search reads the branches of at most prBranchReadsPerSearch pull
+// requests; the next reads the rest, and none is read twice.
+func TestAgentPullRequestBranchesAreReadOnceAndTenASearch(t *testing.T) {
+	t.Parallel()
+	gh := newGitHubRepositoryFixture()
+	gh.pr = githubservice.PullRequest{HeadRef: "fix", BaseRef: "main"}
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.GitHub = gh
+		c.prSearchEvery = time.Second
+	})
+	run := agentPRSession(t, e, e.member.ID, "bbbb")
+	for n := 1; n <= prBranchReadsPerSearch+2; n++ {
+		gh.session = append(gh.session, githubservice.SessionPullRequest{Repository: "acme/api", Number: n,
+			PullRequest: githubservice.PullRequest{URL: fmt.Sprintf("https://github.com/acme/api/pull/%d", n), State: "open"}})
+	}
+	search := func() []string {
+		t.Helper()
+		before := len(gh.searches())
+		agentReport(t, e, run)
+		eventually(t, "the search's minute to end", func() bool {
+			e.srv.prMu.Lock()
+			defer e.srv.prMu.Unlock()
+			_, searching := e.srv.prSearched[run.ID]
+			return !searching && len(gh.searches()) > before
+		})
+		return gh.searches()[before:]
+	}
+	reads := func(numbers ...int) []string {
+		out := []string{fmt.Sprintf("search %s %s", e.member.ID, run.ID)}
+		for _, n := range numbers {
+			out = append(out, fmt.Sprintf("%s acme/api#%d", e.member.ID, n))
+		}
+		return out
+	}
+	for i, want := range [][]string{reads(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), reads(11, 12), reads()} {
+		if got := search(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("GitHub reads of search %d = %q, want %q", i+1, got, want)
+		}
+	}
+	recorded, err := e.db.RunPullRequests(context.Background(), run.ID)
+	if err != nil || len(recorded) != prBranchReadsPerSearch+2 {
+		t.Fatalf("recorded = %+v, %v", recorded, err)
+	}
+	for _, pr := range recorded {
+		if pr.HeadBranch != "fix" || pr.BaseBranch != "main" {
+			t.Errorf("#%d branches = %q into %q, want fix into main", pr.Number, pr.HeadBranch, pr.BaseBranch)
+		}
 	}
 }
 

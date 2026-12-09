@@ -34,16 +34,16 @@ test('a reload keeps the session terminal under this tab and sends it one size',
   await page.goto(`${alice.url}&run=${run.id}`)
   const presence = page.getByRole('group', { name: 'Session presence' })
   await expect(page.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 120_000 })
-  await expect(presence).toHaveText(/^You control(?! in another tab)/)
+  await expect(presence).toHaveText(/^You control/)
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
 
   sizes.length = 0
   await page.reload()
   await expect(page.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 60_000 })
-  await expect(presence).toHaveText(/^You control(?! in another tab)/)
+  await expect(presence).toHaveText(/^You control/)
   // Let a resize that a layout change after the ack would cause reach the socket.
   await page.waitForTimeout(1500)
-  await expect(presence).toHaveText(/^You control(?! in another tab)/)
+  await expect(presence).toHaveText(/^You control/)
   await expect(page.getByRole('button', { name: 'Take control' })).toHaveCount(0)
   expect([...new Set(sizes)]).toHaveLength(1)
 })

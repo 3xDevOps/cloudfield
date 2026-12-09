@@ -6,6 +6,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 /** What the installed `claude` shim runs: the seed repository's own script,
@@ -420,7 +421,7 @@ test('an owner returning to a run keeps steering it', async ({ page, aether }) =
   // Only inside the server's 15-second reconnect window does this prove the
   // tab reclaimed its own lease rather than acquiring an expired one.
   expect(Date.now() - left).toBeLessThan(15_000)
-  await expect(page.getByRole('button', { name: 'Take control' })).toBeHidden()
+  await expect(page.getByRole('button', { name: /^(Take|Request) control$/ })).toBeHidden()
   await expect(page.getByText('session control is held by another client')).toBeHidden()
 })
 
@@ -453,10 +454,11 @@ test('reviewing a run leaves its control free until its terminal is shown', asyn
   url.searchParams.set('view', 'changes')
   await page.goto(url.toString())
   await expect(page.getByRole('heading', { name: 'reviewed session', exact: true })).toBeVisible()
-  await page.getByRole('tab', { name: 'Chat' }).click()
+  const views = new SessionViews(page)
+  await views.expectShown('Chat', 'Changes')
   await page.waitForTimeout(3000)
   expect(await controller()).toBeUndefined()
 
-  await page.getByRole('tab', { name: 'Terminal' }).click()
+  await views.show('Terminal')
   await expect.poll(controller, { timeout: 30_000 }).toMatchObject({ member_id: aliceID })
 })

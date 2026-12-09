@@ -44,6 +44,27 @@ func checkLimit(size int64) time.Duration {
 	return min(checkFloor+time.Duration(size/checkRate)*time.Second, packCheckTimeout)
 }
 
+// withRunningLimit ends its context with the cause context.DeadlineExceeded
+// once limit has passed in 64 timers on end, so that a stop of every process
+// at once, as of a paused VM whose clock goes on, takes one of them at most.
+func withRunningLimit(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	go func() {
+		step := time.NewTimer(limit / 64)
+		defer step.Stop()
+		for range 64 {
+			select {
+			case <-step.C:
+				step.Reset(limit / 64)
+			case <-ctx.Done():
+				return
+			}
+		}
+		cancel(context.DeadlineExceeded)
+	}()
+	return ctx, func() { cancel(nil) }
+}
+
 // checkoutFsck are the fsck checks a checkout's objects need not pass: of
 // the objects they name, which a partial or shallow checkout may lack, and
 // of content git reads as it is.
@@ -306,11 +327,11 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 			return err
 		}
 		limit := checkLimit(p.info.Size())
-		packCtx, cancel := context.WithTimeout(ctx, limit)
+		packCtx, cancel := withRunningLimit(ctx, limit)
 		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), checkout, repo, store)
 		cancel()
 		e.checkTurns.release(c)
-		if checkErr != nil && errors.Is(packCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		if checkErr != nil && errors.Is(context.Cause(packCtx), context.DeadlineExceeded) && ctx.Err() == nil {
 			checkErr = fmt.Errorf("gitengine: the check of the %d-byte pack passed its %s limit: %w", p.info.Size(), limit, checkErr)
 			if !errors.Is(checkErr, ErrObjectsRefused) {
 				checkErr = fmt.Errorf("%w: %w", ErrObjectsRefused, checkErr)

@@ -337,7 +337,7 @@ configuration (it needs the `cloudfield` CLI, linked). That agent previews with
 `cfd config push --dry-run`, asks you, then runs `cfd config push`.
 Logins, tokens, history, and files the secret scanner flags are never uploaded,
 and only `--overwrite` replaces a different server file. Edit uploaded files on
-**Files → Home**. [Upload and edit
+**Files → My files**. [Upload and edit
 configuration](environment-home.md#upload-and-edit-configuration) lists the
 commands, what is left out and the errors.
 
@@ -436,7 +436,7 @@ Open a session to see its views:
 | **Chat** | An Enhanced session's messages, tool calls and approvals, with a message box |
 | **Terminal** | A Standard session's agent terminal, and extra shells in its container |
 | **Changes** | The diff against the base branch |
-| **Files** | The session's checkout; **Save** writes your edit into it, and **Upload files…** or dropping files adds files to it |
+| **Files** | The session's checkout; **Save** writes your edit into it, **Upload** or dropping files adds files to it, and a row's **…** menu renames, moves, downloads and deletes. **Go to file** (Ctrl/Cmd-P) opens a file by name, **Search** (Ctrl/Cmd-Shift-F) finds text in every file, and **Open in editor** opens the checkout in VS Code, Cursor or Zed |
 | **Browser** | A Chromium on the server beside the session, where `localhost` is the session's own app |
 
 On a desktop window, sessions and views sit side by side as tiles. Hover a
