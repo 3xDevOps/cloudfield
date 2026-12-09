@@ -12,7 +12,6 @@ async function openFromPalette(page: Page, label: string) {
 test('keyboard focus survives a member row, the invite dialog and the workspace row buttons', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  // A second member, so Members lists people rather than the team-of-one invitation.
   await join(alice, await aether.member('bob'), aether.server)
   await page.goto(alice.url)
 

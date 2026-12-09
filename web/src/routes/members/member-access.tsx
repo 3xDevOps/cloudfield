@@ -1,5 +1,4 @@
-import { useId, useState } from 'react'
-import { Checkbox } from '@/components/ui/checkbox'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -7,7 +6,7 @@ import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useReturnFocus } from '@/lib/hooks'
 import type { Member, WorkspaceAccess } from '@/lib/types'
-import { administered } from '@/routes/members/workspace-picker'
+import { administered, WorkspacePicker } from '@/routes/members/workspace-picker'
 import { useStore } from '@/store'
 import { useSelfRole } from '@/store/hooks'
 
@@ -23,7 +22,11 @@ export function MemberAccessDialog({ client, member, access, onChanged, onClose 
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const returnFocus = useReturnFocus()
-  const id = useId()
+  const owns = (workspaceID: string) => access[workspaceID]?.owner_member_id === member.id
+  const granted = workspaces
+    .filter((w) => owns(w.id) || access[w.id]?.grants.some((g) => g.member_id === member.id))
+    .map((w) => w.id)
+  const locked = (workspaceID: string) => !access[workspaceID] || owns(workspaceID) || busy.has(workspaceID)
 
   const turn = async (workspaceID: string, on: boolean) => {
     setBusy((ids) => new Set(ids).add(workspaceID))
@@ -38,35 +41,28 @@ export function MemberAccessDialog({ client, member, access, onChanged, onClose 
     }
   }
 
+  const change = (picked: string[]) => {
+    for (const w of workspaces) {
+      const on = picked.includes(w.id)
+      if (!locked(w.id) && on !== granted.includes(w.id)) void turn(w.id, on)
+    }
+  }
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-md" {...returnFocus}>
         <DialogHeader>
-          <DialogTitle>Access of {member.display_name}</DialogTitle>
-          <DialogDescription>Tick each workspace {member.display_name} may use. Each change is saved at once.</DialogDescription>
+          <DialogTitle>{member.display_name}&apos;s workspaces</DialogTitle>
+          <DialogDescription>Check each workspace {member.display_name} can use. Each change is saved at once.</DialogDescription>
         </DialogHeader>
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <ul aria-label="Workspaces" className="flex max-h-80 min-w-0 flex-col overflow-y-auto rounded-control border border-seam py-1">
-          {workspaces.map((workspace) => {
-            const list = access[workspace.id]
-            const owner = list?.owner_member_id === member.id
-            const granted = owner || !!list?.grants.some((g) => g.member_id === member.id)
-            return (
-              <li key={workspace.id}>
-                <label htmlFor={`${id}-${workspace.id}`} className="flex min-h-8 min-w-0 cursor-pointer items-center gap-2.5 px-2.5 text-ui text-text transition-colors hover:bg-hover motion-reduce:transition-none coarse:min-h-11">
-                  <Checkbox
-                    id={`${id}-${workspace.id}`}
-                    checked={granted}
-                    disabled={!list || owner || busy.has(workspace.id)}
-                    onCheckedChange={(checked) => void turn(workspace.id, checked === true)}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-                  {owner && <span className="text-ui-sm text-muted">Owner</span>}
-                </label>
-              </li>
-            )
-          })}
-        </ul>
+        <WorkspacePicker
+          workspaces={workspaces}
+          picked={granted}
+          locked={locked}
+          tag={(id) => owns(id) && <span className="text-ui-sm text-muted">Owner</span>}
+          onChange={change}
+        />
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>Done</Button>
         </DialogFooter>

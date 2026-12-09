@@ -956,11 +956,6 @@ export const api = {
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
   sysboxInstall: () =>
     call<SysboxStatus>('server.sysbox.install'),
-  memberInvite: (ttlSeconds?: number, workspaceIDs?: string[]) =>
-    call<{ code: string; expires_at: string }>('member.invite', {
-      ttl_seconds: ttlSeconds,
-      workspace_ids: workspaceIDs,
-    }),
   memberApprove: (memberID: string) =>
     call<{ member: Member }>('member.approve', { member_id: memberID }).then(
       (r) => r.member,

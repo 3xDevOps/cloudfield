@@ -44,6 +44,9 @@ cfd member list              # the PENDING column marks who waits
 cfd member approve mem-rbekp4h6fx
 ```
 
+In the dashboard they wait under **Members → Waiting for approval**, with
+**Approve**, and **Decline** for a super admin, which removes the member.
+
 Start the server with `--tailnet-auto-join` to skip approval when your tailnet
 already is your team. [networking.md](networking.md) covers tailnet identity and
 revocation.
@@ -100,7 +103,7 @@ workspaces sees none until someone grants them one.
 Each client install is a **device** with its own key, registered the first
 time its GitHub account signs in through the edge. The dashboard lists a
 member's signed-in devices under their row on **Members**, and your own under
-**Profile → Sign-ins**, each with **Revoke**, or:
+**Profile → Sign-ins**, each with **Sign out**, which revokes it, or:
 
 ```sh
 cfd device list                         # yours; a super admin sees everyone's
@@ -708,8 +711,9 @@ Invitations and invite codes carry `--workspace` grants
 ([Join the server](#join-the-server)). The dashboard's **Manage workspaces**,
 in the sidebar above **Members**, shows each workspace's owner, and each row's
 **Access** button opens a searchable list of members to tick or untick; a super
-admin changes the owner there too. On **Members**, a member's **Access** button
-lists the workspaces you administer to tick or untick for that member.
+admin changes the owner there too. On **Members**, a member's workspaces button,
+which shows how many they reach, lists the workspaces you administer to check or
+uncheck for that member.
 
 Members see each other through workspaces. A super admin sees every member.
 Anyone else sees themselves, the super admins, and every member who owns, was
@@ -927,7 +931,7 @@ and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).
 One member can let a collaborator launch sessions on theirs.
 
-The owner turns on **Share my account** on the recipient's row in **Members**. The
+The owner turns on **Can use my account** on the recipient's row in **Members**. The
 recipient picks the owner under **New session → Account**, below the agent.
 Each row there is marked **You** or **Shared** and says what a launch of the
 chosen agent on that account meets:

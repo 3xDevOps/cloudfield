@@ -1,4 +1,5 @@
 import { type ComponentProps, useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Confirm } from '@/components/confirm'
@@ -6,7 +7,7 @@ import { Check, CircleCheck, Copy } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -20,6 +21,7 @@ import { errorSentence, message, providerName, timeAgo } from '@/lib/format'
 import { useReturnFocus, useTimedFlag } from '@/lib/hooks'
 import { memberName } from '@/lib/member-name'
 import type { Invitation, InvitationResult, Member, ServerEdge } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { draftKey, useFailure } from '@/components/failure'
 import { roleDescription, roleLabel } from '@/routes/members/roster'
 import { administered, invitableRoles, WorkspacePicker, workspacesValid } from '@/routes/members/workspace-picker'
@@ -35,7 +37,8 @@ export function invitee(invitation: Invitation): string {
 }
 
 const emailPattern = /^[^\s@]+@[^\s@]+$/
-const loginPattern = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i
+// Loose on purpose: managed GitHub users have an underscore in their login, and the server takes any login.
+const loginPattern = /^[a-z\d][a-z\d_-]*$/i
 const profileLink = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/?#\s]+)\/?(?:[?#]\S*)?$/i
 
 /** The GitHub login in a typed login, an @login or a pasted profile link; null when there is none. */
@@ -122,7 +125,7 @@ function Creating() {
   return usePastDeadline(true) ? stillWaiting : 'Creating…'
 }
 
-/** A primary button that copies `text` and says Copied for a moment. */
+/** A button that copies `text` and says Copied for a moment: primary, or secondary at `size` sm. */
 function CopyLink({ text, label = 'Copy link', size }: { text: string; label?: string; size?: 'sm' }) {
   const [copied, confirm] = useTimedFlag(1800)
   return (
@@ -203,13 +206,13 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
             const details = [
               invitation.member_id ? `Links to ${nameOf(invitation.member_id)}` : invitation.role && roleLabel[invitation.role],
               invitation.workspace_ids?.length ? invitation.workspace_ids.map((id) => workspaces[id]?.name ?? id).join(', ') : null,
-              invitation.created_by !== self ? `invited by ${nameOf(invitation.created_by)}` : null,
+              `invited by ${invitation.created_by === self ? 'you' : nameOf(invitation.created_by)}`,
             ].filter(Boolean).join(' · ')
             return (
               <InsetListItem key={invitation.id} className="flex-wrap gap-y-2">
                 <span className="flex min-w-0 flex-[1_1_14rem] flex-col">
                   <span className="truncate text-ui font-medium text-text">{invitee(invitation)}</span>
-                  <span className="truncate text-ui-sm text-muted">
+                  <span className="text-ui-sm break-words text-muted">
                     {details}
                     {' · '}
                     {invitation.provisional ? <Creating /> : `expires ${expiresIn(invitation.expires_at)}`}
@@ -221,7 +224,7 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
                       ? <CopyLink size="sm" text={invitation.link} label={`Copy link for ${invitee(invitation)}`} />
                       : !invitation.member_id && (
                         <Button size="sm" variant="secondary" aria-label={`New link for ${invitee(invitation)}`}
-                          hint="A link is shown only once. This invites them again and revokes this invitation."
+                          hint="Makes a new link; the old one stops working."
                           onClick={() => onNewLink(invitation)}>
                           New link
                         </Button>
@@ -305,9 +308,9 @@ function CannotInvite({ reason, onClose }: { reason: 'off' | 'unclaimed'; onClos
         </p>
       ) : reason === 'off' ? (
         <div className="flex min-w-0 flex-col gap-2 text-ui text-text">
-          <p>Turn it on, on the server:</p>
-          <CopyableCommand command="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai" wrap />
-          <CopyableCommand command="sudo systemctl restart cloudfield-server" wrap />
+          <p>Run on the server:</p>
+          <CopyableCommand command="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai" />
+          <CopyableCommand command="sudo systemctl restart cloudfield-server" />
           <p>Then connect your GitHub account in Settings › Remote access.</p>
         </div>
       ) : (
@@ -346,9 +349,11 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
   const workspacesOK = role === 'super_admin' || workspacesValid(selfRole, picked, scoped)
 
   const switchBy = () => {
-    setBy(by === 'login' ? 'email' : 'login')
-    setWho('')
-    setTouched(false)
+    flushSync(() => {
+      setBy(by === 'login' ? 'email' : 'login')
+      setWho('')
+      setTouched(false)
+    })
     field.current?.focus()
   }
 
@@ -368,18 +373,18 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
         <DialogTitle>Invite a member</DialogTitle>
         <DialogDescription>They sign in with GitHub. You get a link to send them.</DialogDescription>
       </DialogHeader>
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-2">
         <FormField
           label={by === 'login' ? 'GitHub username' : 'Email of their GitHub account'}
           error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
         >
           {by === 'login' ? (
-            <AtInput ref={field} value={who} onChange={(value) => setWho(/^@|github\.com\//i.test(value.trim()) ? githubLoginOf(value) ?? value : value)} onBlur={() => setTouched(true)} />
+            <AtInput ref={field} value={who} onChange={setWho} onBlur={() => setTouched(true)} />
           ) : (
             <Input ref={field} type="email" autoComplete="off" placeholder="dana@example.com" value={who} onChange={(e) => setWho(e.target.value)} onBlur={() => setTouched(true)} />
           )}
         </FormField>
-        <Button type="button" variant="quiet" className="self-start text-ui-sm" onClick={switchBy}>
+        <Button type="button" variant="link" className="self-start text-ui-sm" onClick={switchBy}>
           {by === 'login' ? 'Invite by email instead' : 'Invite by GitHub username instead'}
         </Button>
       </div>
@@ -399,17 +404,32 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
       </div>
       {!scoped ? null : role === 'super_admin'
         ? <p className="text-ui-sm text-muted">A super admin can use every workspace.</p>
-        : <WorkspacePicker workspaces={choices} picked={picked} required={selfRole !== 'super_admin'} onChange={setPicked} />}
-      {error && <Callout tone="failed" role="alert">{error}</Callout>}
-      <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button type="submit" disabled={pending || who.trim() === '' || !workspacesOK}>{late ? stillWaiting : pending ? 'Creating…' : 'Create invite'}</Button>
-      </DialogFooter>
+        : (
+          <WorkspacePicker
+            workspaces={choices}
+            picked={picked}
+            why={choices.length === 0
+              ? 'You can invite once you own a workspace. Ask a super admin.'
+              : selfRole !== 'super_admin'
+                ? 'Pick at least one: you invite people into workspaces you own.'
+                : 'They reach only the workspaces you pick. Leave all unchecked to grant some later.'}
+            onChange={setPicked}
+          />
+        )}
+      {/* In the pinned footer, a refusal shows beside Create invite however far the form is scrolled. */}
+      <div className={cn(stickyFooterClass, 'flex flex-col gap-3')}>
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        <DialogFooter>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={pending || who.trim() === '' || !workspacesOK}>{late ? stillWaiting : pending ? 'Creating…' : 'Create invite'}</Button>
+        </DialogFooter>
+      </div>
     </form>
   )
 }
 
-function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: string; onChange: (value: string) => void }) {
+/** A GitHub username field; a typed @name or a pasted profile link becomes the login. */
+export function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: string; onChange: (value: string) => void }) {
   return (
     <span className="relative flex min-w-0">
       <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-ui text-muted">@</span>
@@ -423,7 +443,7 @@ function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<ComponentProps
         className="pl-5"
         value={value}
         onBlur={onBlur}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(/^@|github\.com\//i.test(e.target.value.trim()) ? githubLoginOf(e.target.value) ?? e.target.value : e.target.value)}
       />
     </span>
   )
@@ -431,12 +451,19 @@ function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<ComponentProps
 
 function Invited({ created, onClose, onAnother }: { created: InvitationResult; onClose: () => void; onAnother: () => void }) {
   const linkID = useId()
-  const who = invitee(created.invitation)
+  const workspaces = useStore((s) => s.workspaces)
+  const { invitation } = created
+  const who = invitee(invitation)
+  const granted = [
+    invitation.role && roleLabel[invitation.role],
+    invitation.workspace_ids?.map((id) => workspaces[id]?.name ?? id).join(', '),
+  ].filter(Boolean).join(' · ')
   return (
     <>
       <DialogHeader className="gap-2">
         <CircleCheck aria-hidden className="size-6 text-state-done" />
         <DialogTitle>{who} is invited</DialogTitle>
+        {granted && <p className="text-ui-sm text-muted">{granted}</p>}
         <DialogDescription className="text-text">
           Send them this link. They sign in with GitHub and they are in - no approval step.
         </DialogDescription>
@@ -447,7 +474,7 @@ function Invited({ created, onClose, onAnother }: { created: InvitationResult; o
           <Input id={linkID} readOnly value={created.link} className="min-w-0 font-code text-ui-sm sm:flex-1" onFocus={(e) => e.currentTarget.select()} />
           <CopyLink text={created.link} />
         </div>
-        <p className="text-ui-sm text-muted">The link expires {expiresIn(created.invitation.expires_at)}.</p>
+        <p className="text-ui-sm text-muted">The link expires {expiresIn(invitation.expires_at)}. It stays under Invitations until they join.</p>
       </div>
       <DialogFooter>
         <Button variant="secondary" onClick={onAnother}>Invite another</Button>

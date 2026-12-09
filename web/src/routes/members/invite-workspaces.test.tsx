@@ -86,6 +86,21 @@ describe('invite workspace rules', () => {
     await waitFor(() => expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator', workspace_ids: undefined }))
   })
 
+  it('searches a long workspace list, and Select all picks only the matches', async () => {
+    seed(root)
+    const many = Object.fromEntries(['api', 'web', 'docs', 'infra', 'mobile', 'design', 'data'].map((name) => [`wsp_${name}`, { ...workspace, id: `wsp_${name}`, name, role: 'super_admin' as const }]))
+    useStore.setState({ workspaces: many })
+    render(<MembersRoute params={{}} client={fakeApi()} />)
+    const dialog = await inviteDialog()
+
+    fireEvent.change(dialog.getByRole('searchbox', { name: 'Search workspaces' }), { target: { value: 'D' } })
+    expect(dialog.getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['docs', 'design', 'data'])
+    fireEvent.click(dialog.getByRole('button', { name: 'Select all' }))
+    fireEvent.change(dialog.getByRole('searchbox', { name: 'Search workspaces' }), { target: { value: '' } })
+
+    expect(dialog.getAllByRole('checkbox', { checked: true }).map((c) => c.closest('label')!.textContent)).toEqual(['docs', 'design', 'data'])
+  })
+
   it('hides the workspace picker for a super admin invitee and sends no workspaces', async () => {
     seed(root)
     const created = { invitation: { id: 'inv_1', login: 'octocat', role: 'super_admin' as const, created_by: root.id, created_at: '', expires_at: '' }, link: 'https://edge.example/j', server_id: 's' }

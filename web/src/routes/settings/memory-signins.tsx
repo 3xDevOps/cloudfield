@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
@@ -14,7 +14,7 @@ import { errorSentence } from '@/lib/format'
 import { makePassphrase } from '@/lib/passphrase'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
-import { counted, escapeInvisible, quoted, Sha256Row, stickyFooter, visible } from '@/routes/settings/memory-portable'
+import { counted, escapeInvisible, quoted, Sha256Row, visible } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
 import { loadLinear } from '@/store/linear'
@@ -382,7 +382,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
             {error.text}
           </Callout>
         )}
-        <DialogFooter className={stickyFooter}>
+        <DialogFooter className={stickyFooterClass}>
           {done ? (
             <Button onClick={onClose}>Close</Button>
           ) : (

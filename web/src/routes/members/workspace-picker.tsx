@@ -1,6 +1,8 @@
-import { useId } from 'react'
+import { type ReactNode, useId, useState } from 'react'
+import { Search } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { isAdminRole } from '@/lib/permissions'
 import type { Member, Workspace } from '@/lib/types'
 
@@ -23,45 +25,57 @@ export function workspacesValid(selfRole: Member['role'] | null, picked: string[
   return !scoped || selfRole === 'super_admin' || picked.length > 0
 }
 
-export function WorkspacePicker({ workspaces, picked, required, onChange }: {
+const searchAbove = 6
+
+/** A checklist of workspaces with Select all, and a search field once the list is long. */
+export function WorkspacePicker({ workspaces, picked, why, locked, tag, onChange }: {
   workspaces: Workspace[]
   picked: string[]
-  required: boolean
+  why?: ReactNode
+  locked?: (id: string) => boolean
+  tag?: (id: string) => ReactNode
   onChange: (picked: string[]) => void
 }) {
   const id = useId()
-  const all = workspaces.length > 0 && workspaces.every((w) => picked.includes(w.id))
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+  const shown = workspaces.filter((w) => w.name.toLowerCase().includes(needle))
+  const all = shown.length > 0 && shown.every((w) => picked.includes(w.id))
+  const ids = new Set(shown.map((w) => w.id))
   return (
-    <div role="group" aria-labelledby={`${id}-label`} aria-describedby={`${id}-why`} className="flex min-w-0 flex-col gap-1">
+    <div role="group" aria-labelledby={`${id}-label`} aria-describedby={why ? `${id}-why` : undefined} className="flex min-w-0 flex-col gap-1">
       <div className="flex min-h-5 items-center justify-between gap-2">
         <span id={`${id}-label`} className="text-ui font-medium text-text">Workspaces</span>
-        {workspaces.length > 1 && (
-          <Button type="button" variant="link" className="text-ui-sm" onClick={() => onChange(all ? [] : workspaces.map((w) => w.id))}>
+        {shown.length > 1 && (
+          <Button type="button" variant="link" className="text-ui-sm" onClick={() => onChange(all ? picked.filter((p) => !ids.has(p)) : [...new Set([...picked, ...ids])])}>
             {all ? 'Clear all' : 'Select all'}
           </Button>
         )}
       </div>
-      <p id={`${id}-why`} className="text-ui-sm text-muted">
-        {workspaces.length === 0
-          ? 'You can invite once you own a workspace. Ask a super admin.'
-          : required
-            ? 'Pick at least one: you invite people into workspaces you own.'
-            : 'They reach only the workspaces you pick. Leave all unchecked to grant some later.'}
-      </p>
+      {why && <p id={`${id}-why`} className="text-ui-sm text-muted">{why}</p>}
+      {workspaces.length > searchAbove && (
+        <div className="relative mt-1 flex items-center">
+          <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted" />
+          <Input type="search" aria-label="Search workspaces" placeholder="Search workspaces" className="pl-7" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+      )}
       {workspaces.length > 0 && (
         <div className="mt-1 flex max-h-44 min-w-0 flex-col overflow-y-auto rounded-control border border-seam py-1">
-          {workspaces.map((workspace) => (
+          {shown.length === 0 && <p className="px-2.5 py-1.5 text-ui-sm text-muted">No workspace matches.</p>}
+          {shown.map((workspace) => (
             <label
               key={workspace.id}
               htmlFor={`${id}-${workspace.id}`}
-              className="flex min-h-8 min-w-0 cursor-pointer items-center gap-2.5 px-2.5 text-ui text-text transition-colors hover:bg-hover motion-reduce:transition-none coarse:min-h-11"
+              className="flex min-h-8 min-w-0 shrink-0 cursor-pointer items-center gap-2.5 px-2.5 text-ui text-text transition-colors hover:bg-hover motion-reduce:transition-none coarse:min-h-11"
             >
               <Checkbox
                 id={`${id}-${workspace.id}`}
                 checked={picked.includes(workspace.id)}
+                disabled={locked?.(workspace.id)}
                 onCheckedChange={(checked) => onChange(checked === true ? [...picked, workspace.id] : picked.filter((p) => p !== workspace.id))}
               />
-              <span className="min-w-0 truncate">{workspace.name}</span>
+              <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+              {tag?.(workspace.id)}
             </label>
           ))}
         </div>

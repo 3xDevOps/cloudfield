@@ -21,6 +21,8 @@ function invitation(over: Partial<Invitation> = {}): Invitation {
   }
 }
 
+const directoryFull = 'the edge directory already holds 500 members and open invitations, the most an edge accepts; revoke an open invitation first'
+
 const joinLink = 'https://edge.example/join/wqc4lsjvzdzrwq3k5dabdtajwj/inv-7k2m9q4xbd#abcdefghijklmnop'
 
 function result(inv: Invitation, link = joinLink): InvitationResult {
@@ -66,8 +68,14 @@ describe('GitHub usernames', () => {
     expect(githubLoginOf('https://github.com/dana/repo')).toBeNull()
     expect(githubLoginOf('dana lee')).toBeNull()
     expect(githubLoginOf('-dana')).toBeNull()
-    expect(githubLoginOf('dana--lee')).toBeNull()
-    expect(githubLoginOf('a'.repeat(40))).toBeNull()
+    expect(githubLoginOf('@ octocat')).toBeNull()
+    expect(githubLoginOf('@@x')).toBeNull()
+  })
+
+  it('takes logins GitHub allows beyond its sign-up rules, such as managed users with an underscore', () => {
+    expect(githubLoginOf('dana_acme')).toBe('dana_acme')
+    expect(githubLoginOf('https://github.com/dana_acme')).toBe('dana_acme')
+    expect(githubLoginOf('octocat-')).toBe('octocat-')
   })
 })
 
@@ -105,7 +113,7 @@ describe('invitations', () => {
     render(<MembersRoute params={{}} client={client} />)
 
     const list = within((await section()).getByRole('list', { name: 'Open invitations' }))
-    expect(list.getByText('@octocat').closest('li')!.textContent).toContain('Collaborator · main-repo · expires in 7 days')
+    expect(list.getByText('@octocat').closest('li')!.textContent).toContain('Collaborator · main-repo · invited by you · expires in 7 days')
     expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('Viewer · invited by Bob · expires in 7 days')
     expect(list.getByText('old@example.com on google')).toBeDefined()
     expect(list.getByText(/^Links to Bob/)).toBeDefined()
@@ -129,7 +137,8 @@ describe('invitations', () => {
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator' })
     expect(done.getByText('Send them this link. They sign in with GitHub and they are in - no approval step.')).toBeDefined()
     expect((done.getByLabelText('Invite link') as HTMLInputElement).value).toBe(joinLink)
-    expect(done.getByText('The link expires in 7 days.')).toBeDefined()
+    expect(done.getByText('Collaborator')).toBeDefined()
+    expect(done.getByText('The link expires in 7 days. It stays under Invitations until they join.')).toBeDefined()
     fireEvent.click(done.getByRole('button', { name: 'Copy link' }))
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(joinLink))
     expect(await done.findByRole('button', { name: 'Copied' })).toBeDefined()
@@ -184,6 +193,29 @@ describe('invitations', () => {
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ email: 'new@example.com', role: 'viewer' })
   })
 
+  it('moves focus to the email field when switching to invite by email, and back', async () => {
+    seed()
+    render(<MembersRoute params={{}} client={fakeApi()} />)
+    const dialog = await inviteDialog()
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Invite by email instead' }))
+    expect(document.activeElement).toBe(dialog.getByLabelText('Email of their GitHub account'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Invite by GitHub username instead' }))
+    expect(document.activeElement).toBe(dialog.getByLabelText('GitHub username'))
+  })
+
+  it('says what the result grants: the role and its workspaces', async () => {
+    seed()
+    const client = fakeApi({ memberInvitationCreate: vi.fn(async () => result(invitation({ role: 'viewer', workspace_ids: [workspace.id] }))) })
+    render(<MembersRoute params={{}} client={client} />)
+    const dialog = await inviteDialog()
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'main-repo' }))
+    invite(dialog, 'octocat')
+
+    const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
+    expect(done.getByText('Viewer · main-repo')).toBeDefined()
+  })
+
   it('describes each role in one line', async () => {
     seed()
     render(<MembersRoute params={{}} client={fakeApi()} />)
@@ -192,8 +224,8 @@ describe('invitations', () => {
     expect(dialog.getAllByRole('radio').map((r) => document.querySelector(`label[for="${r.id}"]`)?.textContent)).toEqual([
       'ViewerCan watch sessions.',
       'CollaboratorCan launch and steer sessions.',
-      'AdminAlso manages the workspaces they own.',
-      'Super adminEvery workspace, members and server settings.',
+      'AdminCan create workspaces and manage the ones they own.',
+      'Super adminCan manage every workspace, member and server setting.',
     ])
     expect(dialog.getByRole('radio', { name: /^Collaborator/ }).getAttribute('aria-checked')).toBe('true')
   })
@@ -226,7 +258,7 @@ describe('invitations', () => {
 
     expect(dialog.getByRole('button', { name: 'Creating…' }).hasAttribute('disabled')).toBe(true)
     const invitations = await section()
-    expect(invitations.getByText('@octocat').closest('li')!.textContent).toContain('Collaborator · Creating…')
+    expect(invitations.getByText('@octocat').closest('li')!.textContent).toContain('Collaborator · invited by you · Creating…')
     expect(invitations.queryByRole('button', { name: /^Revoke invitation/, hidden: true })).toBeNull()
     await act(async () => answer(result(invitation())))
     expect(invitations.getAllByText('@octocat')).toHaveLength(1)
@@ -261,7 +293,7 @@ describe('invitations', () => {
   it('takes a refused invitation back and shows the server error word for word with what was typed', async () => {
     seed()
     const client = fakeApi({
-      memberInvitationCreate: vi.fn(() => Promise.reject(new ApiError(200, 'member.invitation.create: octocat is already a member of this server', -32003))),
+      memberInvitationCreate: vi.fn(() => Promise.reject(new ApiError(200, `member.invitation.create: ${directoryFull}`, -32003))),
     })
     render(<MembersRoute params={{}} client={client} />)
     const dialog = await inviteDialog()
@@ -269,7 +301,7 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     const reopened = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect((await reopened.findByRole('alert')).textContent).toBe('octocat is already a member of this server')
+    expect((await reopened.findByRole('alert')).textContent).toBe(directoryFull)
     expect((reopened.getByLabelText('GitHub username') as HTMLInputElement).value).toBe('octocat')
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator' })
@@ -435,6 +467,47 @@ describe('invitations', () => {
     await waitFor(() => expect(useStore.getState().invitations?.map((i) => i.id)).toEqual(['inv_fresh']))
   })
 
+  it('still revokes the old invitation when a refused new link is sent again', async () => {
+    seed()
+    const old = invitation({ role: 'viewer' })
+    const client = fakeApi({
+      memberInvitationList: vi.fn(async () => [old]),
+      memberInvitationCreate: vi.fn()
+        .mockRejectedValueOnce(new ApiError(200, `member.invitation.create: ${directoryFull}`, -32003))
+        .mockResolvedValueOnce(result(invitation({ id: 'inv_fresh', role: 'viewer' }), `${joinLink}2`)),
+      memberInvitationRevoke: vi.fn(async () => ({})),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+
+    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
+    expect((await dialog.findByRole('alert')).textContent).toBe(directoryFull)
+    fireEvent.click(dialog.getByRole('button', { name: 'Create invite' }))
+
+    expect(await screen.findByRole('dialog', { name: '@octocat is invited' })).toBeDefined()
+    await vi.waitFor(() => expect(client.memberInvitationRevoke).toHaveBeenCalledWith('inv_octocat'))
+  })
+
+  it('keeps the old invitation when a refused new link is changed to invite someone else', async () => {
+    seed()
+    const client = fakeApi({
+      memberInvitationList: vi.fn(async () => [invitation()]),
+      memberInvitationCreate: vi.fn()
+        .mockRejectedValueOnce(new ApiError(200, `member.invitation.create: ${directoryFull}`, -32003))
+        .mockResolvedValueOnce(result(invitation({ id: 'inv_dana', login: 'dana' }))),
+      memberInvitationRevoke: vi.fn(async () => ({})),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+
+    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
+    await dialog.findByRole('alert')
+    invite(dialog, 'dana')
+
+    expect(await screen.findByRole('dialog', { name: '@dana is invited' })).toBeDefined()
+    expect(client.memberInvitationRevoke).not.toHaveBeenCalled()
+  })
+
   it('keeps a pending create and a pending revoke across a remount whose list read predates both', async () => {
     seed()
     const client = fakeApi({
@@ -565,6 +638,36 @@ describe('invitations', () => {
 
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull())
     expect(client.memberInvitationRevoke).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a revoke refused late once its retry was answered', async () => {
+    seed()
+    let refuse: (cause: Error) => void = () => {}
+    const client = fakeApi({
+      memberInvitationList: vi.fn(async () => [invitation()]),
+      memberInvitationRevoke: vi.fn()
+        .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
+        .mockResolvedValueOnce({}),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+    const invitations = await section()
+    fireEvent.click(await invitations.findByRole('button', { name: 'Revoke invitation for @octocat' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(dialog.getByRole('button', { name: 'Revoke' }))
+      await act(async () => {})
+      act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
+      await act(async () => {})
+    } finally {
+      vi.useRealTimers()
+    }
+    // The section is drawn anew once the row is gone and only the failure is left.
+    fireEvent.click((await section()).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText('@octocat')).toBeNull())
+    await act(async () => refuse(new ApiError(403, 'member.invitation.revoke: only its creator or an admin may revoke it', -32001)))
+
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('removes a revoked invitation again when the server answers after the deadline', async () => {

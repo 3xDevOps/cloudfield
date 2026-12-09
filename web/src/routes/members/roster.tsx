@@ -1,9 +1,11 @@
-import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ChevronDown, Trash2 } from '@/components/icons'
 import { Confirm } from '@/components/confirm'
 import { Avatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { CountBadge } from '@/components/ui/count-badge'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -18,7 +20,7 @@ import { cn } from '@/lib/utils'
 import { AccountSharingNote, useAccountSharing } from '@/routes/members/account-sharing'
 import { SignedInDevices, signedIn } from '@/routes/members/devices'
 import { MemberAccessDialog } from '@/routes/members/member-access'
-import { NoGitHubNotice } from '@/routes/members/no-github'
+import { attachButtonID, cannotSignIn, NoGitHubNotice } from '@/routes/members/no-github'
 import { administered } from '@/routes/members/workspace-picker'
 import { useFailure } from '@/components/failure'
 import { sameIdentity, useStore } from '@/store'
@@ -39,8 +41,8 @@ export const roleLabel: Record<Member['role'], string> = {
 export const roleDescription: Record<Member['role'], string> = {
   viewer: 'Can watch sessions.',
   collaborator: 'Can launch and steer sessions.',
-  admin: 'Also manages the workspaces they own.',
-  super_admin: 'Every workspace, members and server settings.',
+  admin: 'Can create workspaces and manage the ones they own.',
+  super_admin: 'Can manage every workspace, member and server setting.',
 }
 
 /** Each member's sign-ins, as far as the viewer may read them: their own, and every member's for an admin. */
@@ -93,10 +95,16 @@ function useAccessLists(client: Api): [Record<string, WorkspaceAccess>, (workspa
   return [lists, load]
 }
 
+function removal(member: Member, refused: string | null) {
+  const name = member.display_name
+  if (member.pending) return { title: `Decline ${name}?`, description: `${name} is removed. If they connect over your tailnet again, they wait here again.`, action: 'Decline', pending: 'Declining…' }
+  if (refused !== null && /\bin use\b/.test(refused)) return { title: `${name} can't be removed yet`, description: 'They still have sessions or schedules. Delete those first, then remove them.' }
+  return { title: `Remove ${name}?`, description: `${name} loses access at once. The server refuses while they still have sessions or schedules, or own workspaces.`, action: 'Remove', pending: 'Removing…' }
+}
+
 const reaches = (access: WorkspaceAccess, id: string) => access.owner_member_id === id || access.grants.some((g) => g.member_id === id)
 
-/** `empty`, when given, takes the place of the people list. */
-export function Roster({ client, empty }: { client: Api; empty?: ReactNode }) {
+export function Roster({ client }: { client: Api }) {
   const members = useStore((s) => s.members)
   const setMemberList = useStore((s) => s.setMemberList)
   const presence = useStore((s) => s.presence)
@@ -131,7 +139,7 @@ export function Roster({ client, empty }: { client: Api; empty?: ReactNode }) {
   const all = Object.values(members)
   const people = all.filter((m) => !m.pending)
   const pending = all.filter((m) => m.pending)
-  const [signIns, reloadSignIns] = useSignIns(client, people.map((m) => m.id))
+  const [signIns, reloadSignIns] = useSignIns(client, all.map((m) => m.id))
   const [access, reloadAccess] = useAccessLists(client)
 
   const update = (member: Member, next: Partial<Member>, send: () => Promise<Member>, done: string) => {
@@ -185,25 +193,35 @@ export function Roster({ client, empty }: { client: Api; empty?: ReactNode }) {
       {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
       {pending.length > 0 && (
         <section aria-label="Pending members" className="flex min-w-0 flex-col gap-2">
-          <SectionLabel as="h2">Waiting for approval</SectionLabel>
+          <SectionLabel as="h2" className="flex items-center gap-1.5">Waiting for approval <CountBadge>{pending.length}</CountBadge></SectionLabel>
           <InsetList>
-            {pending.map((member) => (
-              <InsetListItem key={member.id}>
-                <Avatar name={member.display_name} color={member.color} size="header" />
-                <span className="min-w-0 flex-1 truncate text-ui font-medium text-text">{member.display_name}</span>
-                {canApprove
-                  ? <Button size="sm" variant="secondary" onClick={() => update(member, { pending: false }, () => client.memberApprove(member.id), `${member.display_name} approved`)}>Approve</Button>
-                  : <span className="text-ui-sm text-muted">Waiting for an admin</span>}
-              </InsetListItem>
-            ))}
+            {pending.map((member) => {
+              const login = signIns[member.id]?.tailnet_login
+              return (
+                <InsetListItem key={member.id} className="flex-wrap gap-y-2">
+                  <Avatar name={member.display_name} color={member.color} size="header" className="size-7" />
+                  <span className="flex min-w-0 flex-[1_1_14rem] flex-col">
+                    <span className="truncate text-ui font-medium text-text">{member.display_name}</span>
+                    <span className="text-ui-sm break-words text-muted">
+                      {login && `${login} · `}from your tailnet · joins as {roleLabel[member.role].toLowerCase()}
+                    </span>
+                  </span>
+                  <span className="ml-auto flex shrink-0 items-center gap-2">
+                    {canRemove && <Button size="sm" variant="ghost" onClick={() => setRemoving(member)}>Decline</Button>}
+                    {canApprove
+                      ? <Button size="sm" variant="secondary" onClick={() => update(member, { pending: false }, () => client.memberApprove(member.id), `${member.display_name} approved`)}>Approve</Button>
+                      : <span className="text-ui-sm text-muted">Waiting for an admin</span>}
+                  </span>
+                </InsetListItem>
+              )
+            })}
           </InsetList>
         </section>
       )}
       {superAdmin && <NoGitHubNotice client={client} members={people.filter((m) => signIns[m.id])} signIns={signIns} />}
-      {empty || <section aria-label="People" className="flex min-w-0 flex-col gap-2">
-        <SectionLabel as="h2">People</SectionLabel>
+      <section aria-label="People" className="flex min-w-0 flex-col gap-2">
         {!superAdmin && <p className="text-ui-sm text-muted">You see super admins and the members of workspaces you can use.</p>}
-        {canShare && <AccountSharingNote />}
+        {canShare && people.length > 1 && <AccountSharingNote />}
         {sharing.notices}
         <ul className="flex min-w-0 flex-col divide-y divide-seam rounded-panel border border-seam">
           {people.map((member) => {
@@ -213,16 +231,24 @@ export function Roster({ client, empty }: { client: Api; empty?: ReactNode }) {
             const devices = signIns[member.id] ? signedIn(signIns[member.id].devices) : null
             const expanded = open.has(member.id) && devices !== null
             const count = workspaceCount(member)
-            const mayAccess = !you && member.role !== 'super_admin' && (superAdmin || member.role !== 'admin')
+            const editsAccess = canAccess && !you && member.role !== 'super_admin' && (superAdmin || member.role !== 'admin')
+            const stranded = superAdmin && !!signIns[member.id] && cannotSignIn(signIns[member.id])
             const meta = [
               github && <span key="login" className="truncate">@{github}</span>,
               !canRole && <span key="role">{roleLabel[member.role]}</span>,
-              count && <span key="count">{count}</span>,
-              online.has(member.id)
-                ? <span key="seen" className="flex items-center gap-1 text-text"><StatusDot tone="done" />Online</span>
-                : <span key="seen">{seen ? <>seen <RelativeTime at={seen} /></> : 'Offline'}</span>,
+              count && !editsAccess && <span key="count">{count}</span>,
+              stranded
+                ? (
+                  <Button key="seen" variant="quiet" className="rounded-chip" onClick={() => document.getElementById(attachButtonID(member))?.focus()}>
+                    <Badge tone="needs-you">Can&apos;t sign in</Badge>
+                  </Button>
+                )
+                : online.has(member.id)
+                  ? <span key="seen" className="flex items-center gap-1 text-text"><StatusDot tone="done" />Online</span>
+                  : <span key="seen">{seen ? <>seen <RelativeTime at={seen} /></> : 'Offline'}</span>,
+              !you && sharing.sharesWithMe(member.id) && <span key="shares">shares their account with you</span>,
               devices !== null && devices.length > 0 && (
-                <Button key="devices" variant="quiet" className="text-ui-sm max-sm:w-full max-sm:justify-start" aria-expanded={expanded} aria-controls={`devices-${member.id}`}
+                <Button key="devices" variant="quiet" className="text-ui-sm" aria-expanded={expanded} aria-controls={`devices-${member.id}`}
                   aria-label={`Signed-in devices of ${member.display_name}`} onClick={() => toggle(member.id)}>
                   {devices.length === 1 ? '1 device' : `${devices.length} devices`}
                   <ChevronDown aria-hidden className={cn('size-3.5 transition-transform duration-200 motion-reduce:transition-none', expanded && 'rotate-180')} />
@@ -230,40 +256,35 @@ export function Roster({ client, empty }: { client: Api; empty?: ReactNode }) {
               ),
             ].filter((part): part is ReactElement => !!part)
             return (
-              <li key={member.id} aria-label={member.display_name} className="flex min-w-0 flex-col">
-                <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2 px-3 py-2.5">
-                  <Avatar name={member.display_name} color={member.color} size="header" className="mt-0.5 size-7" />
-                  <span className="flex min-w-0 flex-[1_1_14rem] flex-col">
+              <li key={member.id} aria-label={member.display_name} className="relative flex min-w-0 flex-col">
+                <div className="flex min-w-0 flex-wrap items-center gap-3 px-3 py-2.5">
+                  <Avatar name={member.display_name} color={member.color} size="header" className="size-7" />
+                  <span className={cn('flex min-w-0 flex-[1_1_14rem] flex-col', canRemove && 'max-sm:pr-10')}>
                     <span className="flex min-w-0 items-baseline gap-1">
                       <span className="min-w-0 truncate text-ui font-medium text-text">{member.display_name}</span>
                       {you && <span className="shrink-0 text-ui-sm text-muted">(you)</span>}
                     </span>
                     <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
-                      {meta.flatMap((part, i) => (i ? [<span key={`dot${i}`} aria-hidden className={cn(part.key === 'devices' && 'max-sm:hidden')}>·</span>, part] : [part]))}
+                      {meta.flatMap((part, i) => (i ? [<span key={`dot${i}`} aria-hidden>·</span>, part] : [part]))}
                     </span>
-                    {!you && (canShare || sharing.sharesWithMe(member.id)) && (
-                      <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                        {canShare && (
-                          <span className="flex min-h-6 items-center gap-2 coarse:min-h-11">
-                            <Switch
-                              id={`share-${member.id}`}
-                              aria-label={`Share my account with ${member.display_name}`}
-                              checked={sharing.shares(member.id)}
-                              disabled={sharing.pending.has(member.id)}
-                              onCheckedChange={() => sharing.toggle(member)}
-                            />
-                            <label htmlFor={`share-${member.id}`} className="text-ui-sm text-text">Share my account</label>
-                          </span>
-                        )}
-                        {sharing.sharesWithMe(member.id) && <span className="text-ui-sm text-muted">Shares their account with you</span>}
-                      </span>
-                    )}
                   </span>
-                  {(canRole || canAccess || canRemove) && (
-                    <span className="ml-auto flex shrink-0 items-center gap-2 max-sm:w-full max-sm:pl-10">
+                  {((canShare && !you) || canRole || canAccess || canRemove) && (
+                    <span className="ml-auto flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 max-sm:w-full max-sm:pl-10">
+                      {canShare && !you && (
+                        <span className="flex items-center gap-2 max-sm:w-full sm:mr-2">
+                          <Switch
+                            id={`share-${member.id}`}
+                            aria-label={`${member.display_name} can use my account`}
+                            checked={sharing.shares(member.id)}
+                            disabled={sharing.pending.has(member.id)}
+                            onCheckedChange={() => sharing.toggle(member)}
+                          />
+                          <label htmlFor={`share-${member.id}`} className="text-ui-sm whitespace-nowrap text-text">Can use my account</label>
+                        </span>
+                      )}
                       {canRole && (
                         <Select value={member.role} onValueChange={(role) => changeRole(member, role as Member['role'])}>
-                          <SelectTrigger aria-label={`Role of ${member.display_name}`} className="h-7 w-36 max-sm:flex-1">
+                          <SelectTrigger aria-label={`Role of ${member.display_name}`} className="h-7 w-32 max-sm:flex-1">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -273,13 +294,14 @@ export function Roster({ client, empty }: { client: Api; empty?: ReactNode }) {
                           </SelectContent>
                         </Select>
                       )}
-                      {canAccess && (mayAccess
-                        ? <Button size="sm" variant="secondary" className="w-17" aria-label={`Access of ${member.display_name}`} onClick={() => setAccessing(member)}>Access</Button>
-                        : <span aria-hidden className="w-17" />)}
+                      {canAccess && (editsAccess
+                        ? <Button variant="secondary" className="w-30" aria-label={`Workspaces of ${member.display_name}`} onClick={() => setAccessing(member)}>{count ?? 'Workspaces'}</Button>
+                        : <span aria-hidden className="w-30" />)}
+                      {/* On a phone the trash button moves to the row's corner, so the role select and the workspaces button fit on one line. */}
                       {canRemove && (you
-                        ? <span aria-hidden className="w-7 coarse:w-11" />
+                        ? <span aria-hidden className="w-7 max-sm:hidden coarse:w-11" />
                         : (
-                          <Button variant="ghost" size="icon" label={`Remove ${member.display_name}`} onClick={() => setRemoving(member)}>
+                          <Button variant="ghost" size="icon" className="max-sm:absolute max-sm:top-1.5 max-sm:right-1.5" label={`Remove ${member.display_name}`} onClick={() => setRemoving(member)}>
                             <Trash2 />
                           </Button>
                         ))}
@@ -295,24 +317,19 @@ export function Roster({ client, empty }: { client: Api; empty?: ReactNode }) {
             )
           })}
         </ul>
-      </section>}
+      </section>
       {accessing && (
         <MemberAccessDialog client={client} member={accessing} access={access} onChanged={reloadAccess} onClose={() => setAccessing(null)} />
       )}
       {removing && (
         <Confirm
-          title={`Remove ${removing.display_name}?`}
-          description={refused !== null && /\bin use\b/.test(refused)
-            ? `${removing.display_name} still has sessions or schedules. Delete those first, then try again.`
-            : `${removing.display_name} loses access at once. The server refuses while they still have sessions or schedules, or own workspaces.`}
-          action="Remove"
-          pending="Removing…"
+          {...removal(removing, refused)}
           onConfirm={() => client.memberRemove(removing.id).catch((err: unknown) => {
             setRefused(message(err))
             throw err
           })}
           onDone={() => {
-            toast.success(`${removing.display_name} removed`)
+            toast.success(`${removing.display_name} ${removing.pending ? 'declined' : 'removed'}`)
             void refetch()
           }}
           onClose={() => {

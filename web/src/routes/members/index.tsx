@@ -19,6 +19,7 @@ import { useCapability, useIsAdmin } from '@/store/hooks'
 
 interface Inviting {
   draft?: InviteDraft
+  replaces?: Invitation
   error?: string
   pending?: boolean
   created?: InvitationResult
@@ -54,7 +55,7 @@ function MembersPage({ client }: { client: Api }) {
   }, [client, servesEdge])
 
   const invite = async (draft: InviteDraft, replaces?: Invitation) => {
-    const asked: Inviting = { ...open.current, draft: open.current ? open.current.draft : draft, error: undefined, pending: true }
+    const asked: Inviting = { ...open.current, draft: open.current ? open.current.draft : draft, replaces, error: undefined, pending: true }
     setInviting(asked)
     const same = sameIdentity()
     // The dialog that asked shows the answer; once it is closed or replaced, a toast does.
@@ -77,7 +78,7 @@ function MembersPage({ client }: { client: Api }) {
       if (!same()) return
       const error = errorSentence(cause)
       if (asking()) setInviting({ ...asked, pending: false, error })
-      else toastFailure(error, { reopen: () => void (same() && reopen('members', { draft, error }, 'members')), same })
+      else toastFailure(error, { reopen: () => void (same() && reopen('members', { draft, replaces, error }, 'members')), same })
     }
   }
 
@@ -87,21 +88,19 @@ function MembersPage({ client }: { client: Api }) {
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <ViewHeader title="Members" />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody className="gap-6">
+        <PageBody width="lg" className="gap-6">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
             <h2 className="flex items-center gap-2 text-title text-text">
               Members <CountBadge aria-label={`${people.length} ${people.length === 1 ? 'member' : 'members'}`}>{people.length}</CountBadge>
             </h2>
             {canInvite && !alone && <span className="ml-auto">{inviteButton}</span>}
           </div>
-          <Roster
-            client={client}
-            empty={alone && (
-              <EmptyState icon={<Users />} title="Invite your team" action={inviteButton} className="py-10">
-                Teammates sign in with GitHub. Invite their account and send them the link.
-              </EmptyState>
-            )}
-          />
+          <Roster client={client} />
+          {alone && (
+            <EmptyState icon={<Users />} title="Invite your team" action={inviteButton} className="py-10">
+              Teammates sign in with GitHub. Invite their account and send them the link.
+            </EmptyState>
+          )}
           {isAdmin && caps.hasMethod('member.invitation.list') && (
             <InvitationsSection client={client} onNewLink={(invitation) => void invite(draftOf(invitation), invitation)} />
           )}
@@ -114,7 +113,7 @@ function MembersPage({ client }: { client: Api }) {
           pending={inviting.pending}
           created={inviting.created}
           onClose={() => setInviting(null)}
-          onInvite={(draft) => void invite(draft)}
+          onInvite={(draft) => void invite(draft, inviting.replaces && draftOf(inviting.replaces).who.toLowerCase() === draft.who.toLowerCase() ? inviting.replaces : undefined)}
           onAnother={() => setInviting({ draft: inviting.draft && { ...inviting.draft, who: '' } })}
         />
       )}

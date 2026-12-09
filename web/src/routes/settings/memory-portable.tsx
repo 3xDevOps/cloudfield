@@ -7,7 +7,7 @@ import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -30,10 +30,6 @@ const codeConflict = -32003
 const codeInvalidParams = -32602
 /** Rows of a group, and workspace names to choose for, shown before "Show more". */
 const page = 20
-
-// The footer stays at the dialog's bottom edge over a long list; the
-// negative offset and margins reach over the dialog's own bottom padding.
-export const stickyFooter = 'sticky -bottom-4 z-10 -mx-4 -mb-4 border-t border-seam bg-raised px-4 pt-3 pb-4 max-md:-bottom-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mb-[calc(1rem+env(safe-area-inset-bottom))] max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]'
 
 type SavedFile = { name: string; size: number; sha256: string }
 /** signIns.requested: its download was asked for; a sign-ins file made and never saved is still in the audit history. */
@@ -431,7 +427,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
             {refusesRecipe(current?.error) && <p>This server does not carry the environment recipe. Untick Environment recipe to export the rest.</p>}
           </Callout>
         )}
-        <DialogFooter className={stickyFooter}>
+        <DialogFooter className={stickyFooterClass}>
           {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
           {sealed ? (
             <>
@@ -738,7 +734,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             {unchosen.length === 1 ? <>Choose a workspace for <Value text={unchosen[0]!} /> to import its items.</> : `Choose a workspace for ${unchosen.length} names under Workspaces in the file to import their items.`}
           </p>
         )}
-        <DialogFooter className={stickyFooter}>
+        <DialogFooter className={stickyFooterClass}>
           {done || nothing || refused ? (
             <Button variant={done ? 'primary' : 'secondary'} onClick={onClose}>Close</Button>
           ) : (

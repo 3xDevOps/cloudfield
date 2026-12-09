@@ -72,7 +72,7 @@ function enterCode() {
 const discarded = () => within(screen.getByRole('list', { name: 'Discarded settings' })).getAllByRole('listitem').map((li) => li.textContent)
 
 describe('sign-ins', () => {
-  it('lists the tailnet login, GitHub accounts and signed-in devices, each device with Revoke', async () => {
+  it('lists the tailnet login, GitHub accounts and signed-in devices, each device with Sign out', async () => {
     seed()
     const laptop = { id: 'dev_1', member_id: alice.id, provider: 'github', account: 'alice-gh', label: 'alice-laptop', status: 'registered' as const, fingerprint: 'SHA256:dev', created_at: '2026-10-01T00:00:00Z' }
     const client = fakeApi({
@@ -93,9 +93,9 @@ describe('sign-ins', () => {
     ])
     expect(screen.queryByText(/SSH key/)).toBeNull()
     const devices = within(screen.getByRole('list', { name: 'Your signed-in devices' }))
-    expect(devices.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['alice-laptopNever seenRevoke'])
-    fireEvent.click(devices.getByRole('button', { name: 'Revoke alice-laptop' }))
-    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Revoke alice-laptop?' })).getByRole('button', { name: 'Revoke' }))
+    expect(devices.getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringMatching(/^alice-laptopSigned in .+ agoSign out$/)])
+    fireEvent.click(devices.getByRole('button', { name: 'Sign out alice-laptop' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Sign out alice-laptop?' })).getByRole('button', { name: 'Sign out' }))
     await vi.waitFor(() => expect(client.memberDeviceRevoke).toHaveBeenCalledWith('dev_1'))
     await vi.waitFor(() => expect(client.memberIdentityList).toHaveBeenCalledTimes(2))
   })

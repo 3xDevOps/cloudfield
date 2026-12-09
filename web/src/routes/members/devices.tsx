@@ -12,7 +12,7 @@ import { useIsSuperAdmin } from '@/store/hooks'
 /** Devices that reach the server now: a revoked one does not, and a pending one comes only from a server that still approves each device. */
 export const signedIn = <D extends Pick<Device, 'status'>>(devices: D[]) => devices.filter((d) => d.status === 'registered' || d.status === 'approved')
 
-/** A member's signed-in devices, each with Revoke where the server allows it. */
+/** A member's signed-in devices, each with Sign out where the server allows it. */
 export function SignedInDevices({ client, devices, owner, onRevoked }: {
   client: Api
   devices: Device[]
@@ -38,26 +38,26 @@ export function SignedInDevices({ client, devices, owner, onRevoked }: {
               <span className="truncate text-ui text-text">{device.label}</span>
               <span className="truncate text-ui-sm text-muted">
                 {accounts > 1 && `@${device.account} · `}
-                {device.last_seen_at ? <>Last seen <RelativeTime at={device.last_seen_at} /></> : 'Never seen'}
+                {device.last_seen_at ? <>Last seen <RelativeTime at={device.last_seen_at} /></> : <>Signed in <RelativeTime at={device.created_at} /></>}
               </span>
             </span>
             {mayRevoke(device) && (
-              <Button size="sm" variant="ghost" aria-label={`Revoke ${device.label}`} onClick={() => setRevoking(device)}>Revoke</Button>
+              <Button size="sm" variant="ghost" aria-label={`Sign out ${device.label}`} onClick={() => setRevoking(device)}>Sign out</Button>
             )}
           </InsetListItem>
         ))}
       </InsetList>
       {revoking && (
         <Confirm
-          title={`Revoke ${revoking.label}${owner ? ` of ${owner}` : ''}?`}
+          title={`Sign out ${revoking.label}${owner ? ` of ${owner}` : ''}?`}
           description="Cloudfield on that computer stops reaching this server, and its open connections close. The same GitHub account can still sign in on another device; to end someone's access, remove the member."
-          action="Revoke"
-          pending="Revoking…"
+          action="Sign out"
+          pending="Signing out…"
           onConfirm={() => client.memberDeviceRevoke(revoking.id).then((r) => {
             if (r.slack_message_error) toast.warning(r.slack_message_error)
           })}
           onDone={() => {
-            toast.success(`${revoking.label} revoked`)
+            toast.success(`${revoking.label} signed out`)
             onRevoked()
           }}
           onClose={() => setRevoking(null)}

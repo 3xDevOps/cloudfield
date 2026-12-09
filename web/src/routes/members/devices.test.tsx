@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { ApiError } from '@/lib/api'
 import type { Device } from '@/lib/types'
 import { SignedInDevices } from '@/routes/members/devices'
 import { useStore } from '@/store'
+import { optimisticDeadlineMs } from '@/store/optimistic'
 import { alice, bob, fakeApi, serverInfo } from '@/test/fixtures'
 
 function device(over: Partial<Device> = {}): Device {
@@ -40,9 +41,9 @@ describe('signed-in devices', () => {
     ]} />)
 
     const list = within(screen.getByRole('list', { name: 'Signed-in devices of Bob' }))
-    expect(list.getAllByRole('listitem').map((li) => li.textContent?.replace(/Revoke.*$/, ''))).toEqual([
-      expect.stringMatching(/^laptopLast seen .+/),
-      'desktopNever seen',
+    expect(list.getAllByRole('listitem').map((li) => li.textContent?.replace(/Sign out$/, ''))).toEqual([
+      expect.stringMatching(/^laptopLast seen .+ ago$/),
+      expect.stringMatching(/^desktopSigned in .+ ago$/),
     ])
     expect(screen.queryByText(/approval/i)).toBeNull()
   })
@@ -61,18 +62,18 @@ describe('signed-in devices', () => {
     expect(screen.getByText('No signed-in devices.')).toBeDefined()
   })
 
-  it('confirms a revoke, saying what stops working, then revokes and reports it', async () => {
+  it('confirms a sign-out, saying what stops working, then revokes the device and reports it', async () => {
     seed()
     const onRevoked = vi.fn()
     const client = fakeApi({ memberDeviceRevoke: vi.fn(async () => ({ device: device({ status: 'revoked' }) })) })
     render(<SignedInDevices client={client} owner="Bob" devices={[device()]} onRevoked={onRevoked} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke laptop' }))
-    const dialog = within(await screen.findByRole('alertdialog', { name: 'Revoke laptop of Bob?' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out laptop' }))
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Sign out laptop of Bob?' }))
     expect(dialog.getByText(/stops reaching this server, and its open connections close/)).toBeDefined()
     expect(client.memberDeviceRevoke).not.toHaveBeenCalled()
 
-    fireEvent.click(dialog.getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Sign out' }))
     await vi.waitFor(() => expect(onRevoked).toHaveBeenCalled())
     expect(client.memberDeviceRevoke).toHaveBeenCalledWith('dev_laptop')
   })
@@ -84,8 +85,8 @@ describe('signed-in devices', () => {
       memberDeviceRevoke: vi.fn(async () => ({ device: device({ status: 'revoked' }), slack_message_error: 'the last message to your Slack link failed: channel_not_found' })),
     })
     render(<SignedInDevices client={client} devices={[device()]} onRevoked={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke laptop' }))
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out laptop' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sign out' }))
 
     await vi.waitFor(() => expect(warning).toHaveBeenCalledWith('the last message to your Slack link failed: channel_not_found'))
     warning.mockRestore()
@@ -100,19 +101,54 @@ describe('signed-in devices', () => {
       }),
     })
     render(<SignedInDevices client={client} devices={[device()]} onRevoked={onRevoked} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke laptop' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out laptop' }))
     const dialog = within(await screen.findByRole('alertdialog'))
-    fireEvent.click(dialog.getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Sign out' }))
 
     expect((await dialog.findByRole('alert')).textContent).toBe('member.device.revoke: only the member themself or a super admin may do this')
     expect(onRevoked).not.toHaveBeenCalled()
   })
 
-  it("offers an admin Revoke on another member's device unless a person approved it", () => {
+  it('shows Signing out… on the confirm button while the server decides', async () => {
+    seed()
+    render(<SignedInDevices client={fakeApi({ memberDeviceRevoke: vi.fn(() => new Promise<never>(() => {})) })} devices={[device()]} onRevoked={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out laptop' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Sign out' }))
+
+    expect(dialog.getByRole('button', { name: 'Signing out…' })).toHaveProperty('disabled', true)
+  })
+
+  it('lets the dialog close past the deadline, and still refreshes the list when the sign-out lands', async () => {
+    seed()
+    const revoke = Promise.withResolvers<{ device: Device }>()
+    const onRevoked = vi.fn()
+    render(<SignedInDevices client={fakeApi({ memberDeviceRevoke: vi.fn(() => revoke.promise) })} devices={[device()]} onRevoked={onRevoked} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out laptop' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(dialog.getByRole('button', { name: 'Sign out' }))
+      expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', true)
+      act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(dialog.getByRole('button', { name: 'Still waiting for the server…' })).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    await act(async () => revoke.resolve({ device: device({ status: 'revoked' }) }))
+    expect(onRevoked).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers an admin Sign out on another member's device unless a person approved it", () => {
     seed({ ...alice, role: 'admin' })
     render(<SignedInDevices client={fakeApi()} owner="Bob" onRevoked={() => {}} devices={[device(), device({ id: 'dev_2', label: 'approved', status: 'approved' })]} />)
 
-    expect(screen.getByRole('button', { name: 'Revoke laptop' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Revoke approved' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign out laptop' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Sign out approved' })).toBeNull()
   })
 })

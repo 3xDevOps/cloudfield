@@ -2049,10 +2049,10 @@ where a resend is deduped or refused and the eventual result still shows:
 | Workspace settings **Save**, budget **Set** / **Clear budget** | Saving… / Clearing… | The dialog's own **Cancel** closes it at any time; the call sets values, so a repeat is harmless |
 | **Save identity** | Saving… | No: a second save could reach the server before the first and be overwritten by it |
 | Settings **Connect my GitHub account** | Connecting as *account* (*provider*) | No: each press asks the server for a new claim code |
-| Device **Revoke** (confirm dialog) | Revoking… | The dialog's **Cancel** turns into **Close**; it and `Esc` close the dialog while the request keeps going. A late success still refreshes the list and toasts; a late failure shows as a toast |
+| Device **Sign out** (confirm dialog) | Signing out… | The dialog's **Cancel** turns into **Close**; it and `Esc` close the dialog while the request keeps going. A late success still refreshes the list and toasts; a late failure shows as a toast |
 | Schedule **Unschedule** | Unscheduling… | No |
-| Member **Remove** (confirm dialog) | Removing… | Closes the dialog, as for Device **Revoke** |
-| Giving up your own admin role (confirm dialog) | Becoming *role*… | Closes the dialog, as for Device **Revoke** |
+| Member **Remove** (confirm dialog) | Removing… | Closes the dialog, as for Device **Sign out** |
+| Giving up your own admin role (confirm dialog) | Becoming *role*… | Closes the dialog, as for Device **Sign out** |
 | Logins **Automatic** / **Use for shares** switch, **Move up** / **Move down** (Agents) | Saving… / Moving… | No: the control stays locked until the server answers and the list is read again |
 | Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Create invite** | Creating…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |
@@ -8898,76 +8898,108 @@ first one.
 
 `src/routes/members/` is one page, **Members**. Its top row is the heading
 **Members** with the member count and, for an admin on a server that serves
-`member.invitation.create`, the primary **Invite member**. A team of one (no
-other member, none pending, no open invitation) sees the empty state **Invite
-your team**, "Teammates sign in with GitHub. Invite their account and send
-them the link.", with the same button, in place of the people list. Below
-come **Waiting for approval**, the members a tailnet sign-in added, each with
-**Approve**; a super admin's notice of members who cannot sign in;
-**People**; and **Invitations**, each only when it has rows. A server that
-still offers invite codes or device approval gets neither drawn.
+`member.invitation.create`, the primary **Invite member**. Below come
+**Waiting for approval** with its count, the members a tailnet sign-in
+added; a super admin's notice of members who cannot sign in; the people
+list, with no label of its own; and **Invitations** with its count. The
+approval and invitation sections show only when they have rows. A team of
+one (no other member, none pending, no open invitation) sees its own row,
+then the empty state **Invite your team**, "Teammates sign in with GitHub.
+Invite their account and send them the link.", with the same button. A
+server that still offers invite codes or device approval gets neither
+drawn.
 
-**People** lists each member on a row: avatar, name, their GitHub login
-(`@login`), the role as text when the viewer cannot change it, how many
-workspaces they reach (for a super admin, from `workspace.access.list` of
+Each **Waiting for approval** row says the member's tailnet login, "from
+your tailnet" and the role they join as, with **Approve** (admins) and
+**Decline** (super admins). **Decline** asks first, then removes the
+member with `member.remove`; the same tailnet login that connects again
+waits there again.
+
+The people list shows each member on a row: avatar, name, then one line
+with their GitHub login (`@login`), the role as text when the viewer
+cannot change it, how many workspaces they reach when the row has no
+workspaces button (for a super admin, from `workspace.access.list` of
 every workspace; a super admin member reaches **every workspace**), last
-seen (**Online**, a relative time or **Offline**), and **N devices**, which
-opens the member's [signed-in devices](#signed-in-devices) under the row.
-The login and devices come from `member.identity.list` for each member an
-admin may read, and for the viewer's own row otherwise, read again whenever
-the devices are (a `member.device` event or a wake). The row's actions sit on
-it in fixed columns: the role select (super admins; giving up your own super
-admin role asks first), **Access** and the trash button that removes the
-member (super admins). **Access**, for an admin on a server that scopes
-workspaces, opens a checklist of the workspaces the viewer administers for
-that member; ticking grants and unticking revokes at once and shows the
-server's error verbatim. It is not offered for a super admin, the viewer, or,
-to an admin who is not a super admin, another admin. Under every other
-member, a **Share my account** switch (`account.share`, `account.revoke`)
-and a line when that member shares their account with you; the omp warning
-sits behind **What a teammate can do with your account** above the list.
+seen (**Online**, a relative time or **Offline**), "shares their account
+with you" when they do, and **N devices**, which opens the member's
+[signed-in devices](#signed-in-devices) under the row. A member who cannot
+sign in (below) shows **Can't sign in** in place of last seen, which moves
+focus to their **Attach GitHub account**. The login and devices come from
+`member.identity.list` for each member an admin may read, and for the
+viewer's own row otherwise, read again whenever the devices are (a
+`member.device` event or a wake). The row's controls sit on it in fixed
+columns, all 28px tall: **Can use my account**, a switch that lets that
+member launch on the viewer's agent account (`account.share`,
+`account.revoke`); the role select (super admins; giving up your own super
+admin role asks first); the workspaces button; and the trash button that
+removes the member (super admins). On a phone the controls go under the
+name, the switch on its own line. What sharing hands over, and the omp
+warning, sit behind **What a teammate can do with your account** above
+the list.
+
+The workspaces button, for an admin on a server that scopes workspaces,
+reads how many workspaces the member reaches (or **Workspaces** when the
+viewer cannot count them all) and opens **<name>'s workspaces**: a
+checklist of the workspaces the viewer administers, with **Select all**;
+checking grants and unchecking revokes at once and shows the server's
+error verbatim. A workspace the member owns is checked and locked. It is
+not offered for a super admin, the viewer, or, to an admin who is not a
+super admin, another admin. Over six workspaces, this checklist and the
+invite form's get a search field, and **Select all** acts on the matches.
 
 **Remove** asks first: "<name> loses access at once. The server refuses
 while they still have sessions or schedules, or own workspaces." A refusal
-stays in the dialog word for word, and an `in use` refusal turns the
-description into "<name> still has sessions or schedules. Delete those
-first, then try again."
+stays in the dialog word for word. An `in use` refusal, which retrying
+cannot change, retitles the dialog "<name> can't be removed yet", says
+"They still have sessions or schedules. Delete those first, then remove
+them." and leaves only **Close**.
 
 A super admin sees **<name> cannot sign in**, or **N members cannot sign
-in**, above People for the members whose sign-ins hold neither a GitHub
-account nor a tailnet login. Each has **Attach GitHub account**: for the
-viewer's own member it opens **Link a GitHub account** (below); for another
-member, a field for their GitHub username and the server console command
+in**, above the people list for the members whose sign-ins hold neither a
+GitHub account nor a tailnet login. Each has **Attach GitHub account**: for
+the viewer's own member it opens **Link a GitHub account** (below); for
+another member, a field for their GitHub username and the server console
+command
 `sudo cloudfield-server member link <member-id> --github <login>`
 ([teams.md](teams.md#link-or-merge-sign-ins)), since `member.identity.link`
 links only the caller's own member.
 
 **Invitations** lists the open invitations: `@login` or the email, the role
 (or **Links to <member>** for a link made in Profile), the workspaces it
-grants, who invited when it was not you, and `expires in N days`. The server
-returns a join link only once, so an invitation this tab created keeps its
-link in memory and offers **Copy link**; any other row offers **New link**,
-which invites the same account with the same role and workspaces, shows the
-new link, and then revokes the old invitation. Every row has **Revoke**. An
+grants, who invited (`invited by you` for your own), and `expires in N
+days`. The server returns a join link only once, so an invitation this tab
+created keeps its link in memory and offers **Copy link**; any other row
+offers **New link** ("Makes a new link; the old one stops working."), which
+invites the same account with the same role and workspaces, shows the new
+link, and then revokes the old invitation. When the server refuses that
+invitation, the form shows the refusal, and sending it again for the same
+account still revokes the old one. Every row has **Revoke**. An
 email invitation an earlier version stored for another provider shows that
 provider, such as `dana@example.com on google`.
 
 **Invite member** opens one form. **GitHub username** sits behind an `@`
 and keeps only the login of a typed `@login` or a pasted `github.com/<login>`
-profile link; **Invite by email instead** swaps it for the email of their
-GitHub account. A value that is no GitHub login says so under the field on
-**Create invite**, without sending it. **Role** is a radio list of the roles
-the inviter may grant, each with one line: Viewer "Can watch sessions.",
-Collaborator "Can launch and steer sessions.", Admin "Also manages the
-workspaces they own." and, from a super admin, Super admin. **Workspaces** is
-a checklist of the workspaces the inviter administers with **Select all**.
+profile link; the link **Invite by email instead** swaps it for the email
+of their GitHub account and moves focus there. A value that cannot be a
+GitHub login (a character other than a letter, digit, `-` or `_`, or a
+leading `-` or `_`) says so under the field on **Create invite**, without
+sending it; the server judges the rest.
+**Role** is a radio list of the roles the inviter may grant, each with one
+line: Viewer "Can watch sessions.", Collaborator "Can launch and steer
+sessions.", Admin "Can create workspaces and manage the ones they own."
+and, from a super admin, Super admin "Can manage every workspace, member
+and server setting.". **Workspaces** is a checklist of the workspaces the
+inviter administers with **Select all**.
 An admin who is not a super admin may invite only a viewer or a collaborator
 and must tick a workspace, which the line under the label says; a super
 admin may tick none, and a super admin invitee takes none. The answer turns
-the dialog into its result: "@login is invited", "Send them this link. They
-sign in with GitHub and they are in - no approval step.", the link in a
-read-only field with **Copy link**, when it expires, and **Invite another**,
-which keeps the role and workspaces. When `server.edge` shows no edge URL,
+the dialog into its result: "@login is invited", the role and workspaces it
+grants, "Send them this link. They sign in with GitHub and they are in - no
+approval step.", the link in a read-only field with **Copy link**, when it
+expires, that it stays under **Invitations** until they join, and **Invite
+another**, which keeps the role and workspaces. On a phone the form's
+**Cancel** and **Create invite** stay pinned to the bottom of the sheet.
+When `server.edge` shows no edge URL,
 or an edge that has not recorded the server (no owner and not claimed), the
 dialog says what to do instead of showing the form: the commands that turn
 GitHub sign-in on, or connecting a GitHub account in **Settings › Remote
@@ -9048,10 +9080,11 @@ signed-in devices (`src/routes/members/devices.tsx`), under their row on
 Members and in Profile's **Sign-ins**, are those with status `registered`
 or `approved`; a revoked one, and a `pending` one from a server that still
 approves each device, are left out. Each shows its label and when it was
-last seen, and its account when the list holds more than one. **Revoke**
-shows on the member's own devices, on a device no person approved, and, for
-a super admin, on every device; it confirms first and shows every server
-refusal verbatim.
+last seen (or, never seen, when it signed in), and its account when the
+list holds more than one. **Sign out**, which revokes the device, shows on
+the member's own devices, on a device no person approved, and, for a super
+admin, on every device; it confirms first and shows every server refusal
+verbatim.
 
 Personal settings are not on this page. The sidebar footer menu's
 **Profile** opens the **Profile** dialog (`src/routes/members/personal.tsx`):
