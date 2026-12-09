@@ -7,13 +7,14 @@
 <title>This address is retired - Cloudfield</title>
 <style>{{.Style}}</style>
 </head>
-<body>
+<body class="solo">
+<header class="top"><p class="brand" role="img" aria-label="Cloudfield">{{.Logo}}</p></header>
 <main>
 <h1>This address is retired</h1>
-<p><code>{{.Old}}</code> is retired. This edge is now at <code>{{.Address}}</code>{{if .SignIn}}: sign in there{{end}}.</p>
+<p class="lead"><code>{{.Old}}</code> is retired. This edge is now at <code>{{.Address}}</code>{{if .SignIn}}: sign in there{{end}}.</p>
 {{if .Join}}<p>This link was made at the retired address and no longer works. Ask whoever sent it for a new one.</p>
-{{end}}<p>Move a server with: <code>cloudfield-server edge move {{.Relay}}</code></p>
-<p>Sign a device in with: <code>cloudfield login --edge {{.Relay}}</code> or <code>aether login --edge {{.Relay}}</code></p>
+{{end}}<p class="command">Move a server <code>cloudfield-server edge move {{.Relay}}</code></p>
+<p class="command">Sign a device in <code>cloudfield login --edge {{.Relay}}</code> or <code>aether login --edge {{.Relay}}</code></p>
 </main>
 </body>
 </html>

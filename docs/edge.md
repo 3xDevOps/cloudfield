@@ -716,10 +716,11 @@ cfd logout             # revokes this device's token at the edge and deletes it 
 
 The address is the edge's **Sign in a device** page. After you enter the code it
 shows the same code, the device's name and key, and the address the sign-in
-came from; choose **Confirm sign-in**, or **Deny** for a code you did not start.
-Confirm only a code you started. `--edge <url>` takes the relay origin; without
-it commands use the one edge this machine is signed in to, else the project's
-edge at the address this machine already uses, else `https://edge.cloudfield.ai`
+came from, marked **Not this browser's address** when it differs from yours;
+choose **Confirm sign-in**, or **Deny** for a code you did not start.
+`--edge <url>` takes the relay origin; without it commands use the one edge
+this machine is signed in to, else the project's edge at the address this
+machine already uses, else `https://edge.cloudfield.ai`
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)). The device key `edge-device-key` and the token file
 `edge-tokens.json` live in the client's config directory with mode 0600.
 `cfd servers` shows the access policy the edge reports; the server enforces
@@ -852,7 +853,8 @@ Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**, or
 run `aether link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
 no claim secret passes through the edge. Until you join, the edge's Servers
-page marks that server **invited**.
+page marks that server **Invited**. A link whose server id or invitation id is
+malformed gets a 404 page that says so.
 
 ### Access policies
 
@@ -1818,8 +1820,8 @@ refused upgrade. A browser page request (a `GET` outside `/v1/` whose
 `Accept` names `text/html` with a nonzero quality) gets a static page with the same commands, naming the replacement's sign-in
 origin on the sign-in host and its relay origin on the relay host; on a join
 link it says to ask whoever sent the link for a new one. The page loads nothing
-(its Content-Security-Policy admits only its own inline stylesheet, by hash),
-shows nothing of the request, and clears the edge's `__Host-` cookies on that
+(its logo is inline, and its stylesheet, inline and admitted by hash, carries
+the edge's fonts as `data:` URLs), shows nothing of the request, and clears the edge's `__Host-` cookies on that
 host with `Max-Age=0`. Behind a reverse proxy, keep both hosts' `server` blocks
 and certificates until the pair is removed. The edge's own refusals of a
 connection come before the 410: too many open connections from one address

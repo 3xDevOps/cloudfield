@@ -4,8 +4,8 @@
 {{range .Data}}<li>
 <div class="row-text">
 <p class="name">{{.Label}}</p>
-<p class="meta">Signed in {{.CreatedAt.Format "2006-01-02 15:04 MST"}} · last used {{.LastUsedAt.Format "2006-01-02 15:04 MST"}}</p>
-<p class="meta"><code>{{fingerprint .Key}}</code></p>
+<p class="meta"><span>Signed in {{.CreatedAt.Format "2006-01-02 15:04 MST"}}</span> · <span>last used {{.LastUsedAt.Format "2006-01-02 15:04 MST"}}</span></p>
+{{with fingerprint .Key}}<p class="meta clip" title="{{.}}"><code>{{.}}</code></p>{{end}}
 </div>
 <form method="post" action="/devices/revoke">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">

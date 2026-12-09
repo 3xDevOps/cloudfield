@@ -32,14 +32,15 @@
 {{end}}</ul>
 {{else}}<p class="note">None.</p>{{end}}
 
-{{if $.Error}}<p class="error" role="alert" id="delete-error">{{$.Error}}</p>{{end}}
 {{if .Fresh}}<form method="post" action="/account/delete" class="confirm">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
-<label>Type <strong>{{.Confirm}}</strong> to confirm <input name="confirm" autocomplete="off" spellcheck="false" required{{if $.Error}} aria-invalid="true" aria-describedby="delete-error" autofocus{{end}}></label>
+<div class="field"><label>Type <strong>{{.Confirm}}</strong> to confirm <input name="confirm" autocomplete="off" spellcheck="false" required{{if $.Error}} aria-invalid="true" aria-describedby="delete-error" autofocus{{end}}></label>
+{{if $.Error}}<p class="field-error" role="alert" id="delete-error">{{sentence $.Error}}</p>{{end}}</div>
 <button class="danger">Delete this account</button>
 </form>
-{{else}}<div class="callout">
-<p>Deleting needs a sign-in in this browser from the last {{.Window}}. Sign in again, then delete it from this page.</p>
+{{else}}{{if $.Error}}<p class="error" role="alert">{{sentence $.Error}}</p>
+{{end}}<div class="callout">
+<p>Deleting needs a sign-in in this browser in the last {{printf "%.0f" .Window.Minutes}} minutes. Sign in again, then delete it from this page.</p>
 <p><a class="button github" href="{{.Reauth}}">Sign in again with GitHub</a></p>
 </div>{{end}}
 </section>
@@ -47,6 +48,6 @@
 {{template "bottom" .}}{{end}}
 
 {{define "account_deleted"}}{{template "top" .}}
-<p>The account is deleted. {{with .Data}}{{len .Owned}} server(s) you owned now have no owner.{{end}} Each server you owned or belonged to is told when it is connected to this edge.</p>
+<p>The account is deleted.{{with .Data.Owned}}{{if eq (len .) 1}} 1 server you owned now has no owner.{{else}} {{len .}} servers you owned now have no owner.{{end}}{{end}} Each server you owned or belonged to is told when it is connected to this edge.</p>
 <p><a class="button primary wide" href="/signin">Sign in</a></p>
 {{template "bottom" .}}{{end}}

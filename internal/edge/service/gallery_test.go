@@ -132,11 +132,12 @@ func galleryStates(t *testing.T) []galleryState {
 		{"account-deleted", "account_deleted", 200, out("Account deleted", sum)},
 		{"join", "join", 200, out("Join a Cloudfield server", join)},
 		{"join-retiring", "join", 200, retiring(out("Join a Cloudfield server", join), "https://relay2.example.test", "2027-03-01", false)},
+		{"join-invalid", "join_invalid", 404, withErr(out("This invitation link is not valid", nil), "the server id or invitation id in this link is malformed, so it opens nothing; ask whoever sent it for a new one")},
 		{"signin-retiring", "signin", 200, retiring(out("Sign in", signinData{GitHub: "/signin/github?next=%2Fservers"}), "https://signin2.example.test", "", true)},
 		{"servers-retiring", "servers", 200, retiring(in(me, "Servers", rows), "https://signin2.example.test", "2027-03-01", true)},
 		{"device-retiring", "device", 200, retiring(in(me, "Sign in a device", nil), "https://signin2.example.test", "2027-03-01", true)},
 		{"error-csrf", "error", 403, withErr(in(me, http.StatusText(http.StatusForbidden), nil), "this form did not come from this edge page or your session changed; reload the page and try again")},
-		{"error-github", "error", 403, withErr(out(http.StatusText(http.StatusForbidden), nil), "GitHub sign-in failed: access_denied The user has denied your application access.")},
+		{"error-github", "error", 403, withErr(out("GitHub sign-in failed", signinData{GitHub: "/signin/github?next=%2Fservers"}), "403 Forbidden: GitHub answered access_denied: The user has denied your application access.")},
 		{"error-server", "error", 500, withErr(out(http.StatusText(500), nil), "edge: store: database is locked")},
 	}
 }
@@ -171,13 +172,13 @@ func TestEveryPageRenders(t *testing.T) {
 			if b := st.view.Retiring; b != nil && !strings.Contains(body, "</p>\n<h1>") {
 				t.Errorf("page does not show the retiring banner for %s on its own line", b.Address)
 			}
-			if st.view.Retiring == nil && !strings.Contains(body, "<main>\n<h1>") {
+			if st.view.Retiring == nil && !strings.Contains(body, "<main>\n<") {
 				t.Error("a page with nothing retiring does not open <main> as it did before the banner existed")
 			}
 			if b := st.view.Retiring; b != nil && !strings.Contains(body, "Its new address is <code>"+b.Address+"</code>") {
 				t.Errorf("page does not show the retiring banner for %s", b.Address)
 			}
-			if st.view.Error != "" && !strings.Contains(body, html.EscapeString(st.view.Error)) {
+			if st.view.Error != "" && !strings.Contains(body, html.EscapeString(sentence(st.view.Error))) {
 				t.Errorf("page does not show the error %q", st.view.Error)
 			}
 			if m := externalRef.FindString(body); m != "" {
@@ -196,6 +197,36 @@ func TestInitials(t *testing.T) {
 	} {
 		if got := initials(name); got != want {
 			t.Errorf("initials(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestDeviceConfirmFlagsAnotherAddress(t *testing.T) {
+	pages, err := parsePages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{pages: pages}
+	for _, tt := range []struct {
+		from, here string
+		flagged    bool
+	}{{"203.0.113.7", "203.0.113.7", false}, {"198.51.100.23", "203.0.113.7", true}} {
+		w := renderState(t, s, galleryState{page: "device_confirm", status: 200, view: view{Title: "Confirm sign-in", Data: deviceConfirm{UserCode: "BCDF-GHJK", From: tt.from, Here: tt.here}}})
+		body := w.Body.String()
+		for _, want := range []string{`<div class="mismatch">`, "Not this browser's address", "It came from a different address than this browser."} {
+			if strings.Contains(body, want) != tt.flagged {
+				t.Errorf("from %s, here %s: page contains %q is %t, want %t", tt.from, tt.here, want, !tt.flagged, tt.flagged)
+			}
+		}
+	}
+}
+
+func TestSentence(t *testing.T) {
+	for msg, want := range map[string]string{
+		"a code has 8 letters": "A code has 8 letters", "édition": "Édition", "403 Forbidden": "403 Forbidden", "": "",
+	} {
+		if got := sentence(msg); got != want {
+			t.Errorf("sentence(%q) = %q, want %q", msg, got, want)
 		}
 	}
 }

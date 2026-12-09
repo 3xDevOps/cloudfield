@@ -52,12 +52,13 @@ func retiredPage(old, address string, signin, join bool) string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>This address is retired - Cloudfield</title>
-<style>` + retiredStyle + `</style>
+<style>` + string(retiredStyle) + `</style>
 </head>
-<body>
+<body class="solo">
+<header class="top"><p class="brand" role="img" aria-label="Cloudfield">` + string(retiredLogo) + `</p></header>
 <main>
 <h1>This address is retired</h1>
-<p><code>` + old + `</code> is retired. This edge is now at <code>` + address + `</code>`
+<p class="lead"><code>` + old + `</code> is retired. This edge is now at <code>` + address + `</code>`
 	if signin {
 		s += `: sign in there`
 	}
@@ -65,8 +66,8 @@ func retiredPage(old, address string, signin, join bool) string {
 	if join {
 		s += "<p>This link was made at the retired address and no longer works. Ask whoever sent it for a new one.</p>\n"
 	}
-	return s + `<p>Move a server with: <code>cloudfield-server edge move ` + testRelay + `</code></p>
-<p>Sign a device in with: <code>cloudfield login --edge ` + testRelay + `</code> or <code>aether login --edge ` + testRelay + `</code></p>
+	return s + `<p class="command">Move a server <code>cloudfield-server edge move ` + testRelay + `</code></p>
+<p class="command">Sign a device in <code>cloudfield login --edge ` + testRelay + `</code> or <code>aether login --edge ` + testRelay + `</code></p>
 </main>
 </body>
 </html>
@@ -174,7 +175,7 @@ func TestRetiredAnswers(t *testing.T) {
 				t.Errorf("%s: %s\n%s\nwant\n%s", name, hdr.Get("Content-Type"), body, tt.page)
 			}
 			sum := sha256.Sum256([]byte(retiredStyle))
-			if got := hdr.Get("Content-Security-Policy"); got != "default-src 'none'; style-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" {
+			if got := hdr.Get("Content-Security-Policy"); got != "default-src 'none'; style-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'; font-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" {
 				t.Errorf("%s: Content-Security-Policy %q", name, got)
 			}
 			if hdr.Get("X-Frame-Options") != "DENY" || hdr.Get("Strict-Transport-Security") == "" {
@@ -203,6 +204,15 @@ func TestRetiredAnswers(t *testing.T) {
 	}
 	if got := len(h.svc.RetiredRequests()); got != 8 {
 		t.Errorf("RetiredRequests has %d rows, want 4 kinds for each of 2 hosts", got)
+	}
+}
+
+// TestRetiredStyleInlinesItsFonts checks that the retired page's
+// stylesheet carries both fonts, since a retired host serves no files.
+func TestRetiredStyleInlinesItsFonts(t *testing.T) {
+	css := string(retiredStyle)
+	if strings.Contains(css, "url('/fonts/") || strings.Count(css, "url(data:font/woff2;base64,") != 2 {
+		t.Errorf("retiredStyle does not inline its two fonts:\n%.2000s", css)
 	}
 }
 
@@ -388,7 +398,7 @@ func TestDeviceAuthBoundToPair(t *testing.T) {
 	other.origin = testSignin2
 	other.signIn(t)
 	code := strings.ReplaceAll(start.UserCode, "-", "")
-	want := "code " + code + " is for a sign-in started at " + testSignin + " for the relay origin " + testRelay + ", not at " + testSignin2 + " for " + testRelay2 +
+	want := "Code " + code + " is for a sign-in started at " + testSignin + " for the relay origin " + testRelay + ", not at " + testSignin2 + " for " + testRelay2 +
 		"; enter it at " + testSignin + "/device"
 	for _, path := range []string{"/device", "/device/confirm"} {
 		resp, page := other.post(t, path, url.Values{"user_code": {start.UserCode}, "decision": {"approve"}})

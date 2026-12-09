@@ -1,4 +1,4 @@
-{{define "top"}}<!doctype html>
+{{define "head"}}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -12,7 +12,7 @@
 </head>
 <body{{if not .Account}} class="solo"{{end}}>
 <header class="top">
-{{if .Account}}{{$t := .Title}}<a class="brand" href="/servers"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="101" height="20"></a>
+{{if .Account}}{{$t := .Title}}<a class="brand" href="/servers"><img src="/cloudfield-mark.svg" alt="" width="24" height="24">Cloudfield</a>
 <nav aria-label="Cloudfield">
 <a href="/servers"{{if eq $t "Servers"}} aria-current="page"{{end}}>Servers</a>
 <a href="/devices"{{if eq $t "Devices"}} aria-current="page"{{end}}>Devices</a>
@@ -24,13 +24,14 @@
 <span class="login" title="{{accountName .Account}}"><span class="visually-hidden">Signed in with GitHub as </span>{{template "account" .Account}}</span>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost small">Sign out</button></form>
 </div>
-{{else}}<p class="brand"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="122" height="24"></p>
+{{else}}<p class="brand"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="183" height="36"></p>
 {{end}}</header>
 <main>
-{{with .Retiring}}<p class="warning" role="status">This address of the edge is retiring{{if .Date}} on {{.Date}}{{end}}. Its new address is <code>{{.Address}}</code>{{if .SignIn}}: sign in there{{end}}.</p>
+{{with .Retiring}}<p class="warning" role="status">This address of the edge is retiring{{if .Date}} on <time>{{.Date}}</time>{{end}}. Its new address is <code>{{.Address}}</code>{{if .SignIn}}: sign in there{{end}}.</p>
 {{end -}}
-<h1>{{.Title}}</h1>
-{{if and .Error (ne .Title "Account")}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{end}}
+
+{{define "top"}}{{template "head" .}}<h1>{{.Title}}</h1>
 {{end}}
 
 {{define "bottom"}}</main>
@@ -41,5 +42,11 @@
 {{define "account"}}{{accountName .}}{{end}}
 
 {{define "error"}}{{template "top" .}}
-<p><a class="button" href="/servers">Back to your servers</a></p>
-{{template "bottom" .}}{{end}}
+<p class="error" role="alert">{{sentence .Error}}</p>
+{{with .Data}}<p><a class="button primary wide github" href="{{.GitHub}}">Try again</a></p>
+{{else}}<p><a class="button" href="/servers">Back to your servers</a></p>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "icon-alert"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>{{end}}
+{{define "icon-check"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>{{end}}
+{{define "icon-x"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>{{end}}

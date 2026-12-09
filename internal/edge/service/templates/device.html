@@ -3,22 +3,24 @@
 <p>Enter the code that <code>cloudfield login</code> or <code>aether login</code> printed in your terminal.</p>
 <form method="post" action="/device">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Code <input name="user_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="16" placeholder="BCDF-GHJK" autofocus></label>
+<div class="field"><label>Code <input name="user_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="16" placeholder="BCDF-GHJK" autofocus{{if .Error}} aria-invalid="true" aria-describedby="code-error"{{end}}></label>
+{{if .Error}}<p class="field-error" id="code-error" role="alert">{{sentence .Error}}</p>{{end}}</div>
 <button class="primary wide">Continue</button>
 </form>
 </div>
 {{template "bottom" .}}{{end}}
 
 {{define "device_confirm"}}{{template "top" .}}
-<p class="warning">Confirm only if you started this sign-in yourself, just now, and your terminal shows code <strong>{{.Data.UserCode}}</strong>. If someone sent you this code, deny it: confirming gives that device access to your servers as you.</p>
+<p class="warning">Confirm only if you started this sign-in yourself, just now, and your terminal shows code <strong>{{.Data.UserCode}}</strong>.{{if ne .Data.From .Data.Here}} It came from a different address than this browser.{{end}} If someone sent you this code, deny it: confirming gives that device access to your servers as you.</p>
 <div class="panel">
 {{with .Data}}<dl class="details">
 <div class="usercode"><dt>Code</dt><dd>{{.UserCode}}</dd></div>
 <div><dt>Device</dt><dd>{{.Label}}</dd></div>
-<div><dt>Device key</dt><dd><code>{{.Fingerprint}}</code></dd></div>
+<div><dt>Device key</dt><dd class="clip" title="{{.Fingerprint}}"><code>{{.Fingerprint}}</code></dd></div>
 <div><dt>Started</dt><dd>{{.Started}} ago</dd></div>
-<div><dt>Requested from</dt><dd><code>{{.From}}</code>{{if eq .From .Here}} (the address of this browser){{else}} (this browser is at <code>{{.Here}}</code>){{end}}</dd></div>
-</dl>
+{{if eq .From .Here}}<div><dt>Requested from</dt><dd><code>{{.From}}</code> (the address of this browser)</dd></div>
+{{else}}<div class="mismatch"><dt>Requested from</dt><dd><code>{{.From}}</code> <span class="badge warn">{{template "icon-alert"}}Not this browser's address</span><br>This browser is at <code>{{.Here}}</code></dd></div>
+{{end}}</dl>
 {{end}}
 <form method="post" action="/device/confirm" class="actions">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -29,7 +31,13 @@
 </div>
 {{template "bottom" .}}{{end}}
 
-{{define "device_done"}}{{template "top" .}}
-{{if .Data.Approved}}<p class="done">{{.Data.Label}} is signed in. Return to your terminal.</p>
-{{else}}<p class="callout">The sign-in for {{.Data.Label}} was denied. The device gets no token.</p>{{end}}
+{{define "device_done"}}{{template "head" .}}<div class="empty">
+{{if .Data.Approved}}<span class="tile done">{{template "icon-check"}}</span>
+<h1>{{.Data.Label}} is signed in</h1>
+<p>Return to your terminal.</p>
+{{else}}<span class="tile failed">{{template "icon-x"}}</span>
+<h1>Sign-in denied</h1>
+<p>{{.Data.Label}} gets no token. Return to your terminal.</p>
+{{end}}<a class="button" href="/devices">See your devices</a>
+</div>
 {{template "bottom" .}}{{end}}

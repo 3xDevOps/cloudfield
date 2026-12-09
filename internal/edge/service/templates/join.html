@@ -7,3 +7,8 @@
 <p class="footnote">No Cloudfield app yet? <a href="https://github.com/3xDevOps/cloudfield/releases/latest">Download the desktop app</a>.</p>
 <script src="/join.js"></script>
 {{template "bottom" .}}{{end}}
+
+{{define "join_invalid"}}{{template "top" .}}
+<p class="error" role="alert">{{sentence .Error}}</p>
+<p class="footnote">No Cloudfield app yet? <a href="https://github.com/3xDevOps/cloudfield/releases/latest">Download the desktop app</a>.</p>
+{{template "bottom" .}}{{end}}

@@ -3,8 +3,8 @@
 <ul class="rows">
 {{range .Data}}<li>
 <div class="row-text">
-<p class="name">{{.Name}} {{if .Online}}<span class="badge online">online</span>{{else}}<span class="badge">not connected</span>{{end}}{{if not (or .Owner .Member)}} <span class="badge invited">invited</span>{{end}}</p>
-<p class="meta">{{.Role}} · runs on {{if eq .Kind "hosted"}}Cloudfield's hardware{{else}}its owner's hardware{{end}} · access: {{if eq .AccessPolicy "account"}}signing in is enough{{else}}approved devices only{{end}}</p>
+<p class="name">{{.Name}} {{if .Online}}<span class="badge online">Online</span>{{else}}<span class="badge paused">Not connected</span>{{end}}{{if not (or .Owner .Member)}} <span class="badge invited">Invited</span>{{end}}</p>
+<p class="meta"><span>{{.Role}}</span> · <span>runs on {{if eq .Kind "hosted"}}Cloudfield's hardware{{else}}its owner's hardware{{end}}</span> · <span>access: {{if eq .AccessPolicy "account"}}signing in is enough{{else}}approved devices only{{end}}</span></p>
 <p class="meta"><code>{{.ID}}</code></p>
 </div>
 {{if .Owner}}<form method="post" action="/servers/remove">

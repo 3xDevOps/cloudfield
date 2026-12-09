@@ -36,6 +36,7 @@ func parsePages() (*template.Template, error) {
 		"fingerprint": keyFingerprint,
 		"accountName": accountName,
 		"initials":    initials,
+		"sentence":    sentence,
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("edge: parse templates: %w", err)
@@ -71,6 +72,15 @@ func initials(name string) string {
 	return strings.ToUpper(out)
 }
 
+// sentence is msg with a capital first letter, as a page shows an error.
+func sentence(msg string) string {
+	r, n := utf8.DecodeRuneInString(msg)
+	if n == 0 {
+		return msg
+	}
+	return string(unicode.ToUpper(r)) + msg[n:]
+}
+
 // pageAssets are the files every page may load, by URL path, served
 // from templates/ with their content types.
 var pageAssets = []struct{ path, file, contentType string }{
@@ -78,6 +88,7 @@ var pageAssets = []struct{ path, file, contentType string }{
 	{"/fonts/dm-sans-latin-wght-normal.woff2", "fonts/dm-sans-latin-wght-normal.woff2", "font/woff2"},
 	{"/fonts/open-sans-latin-wght-normal.woff2", "fonts/open-sans-latin-wght-normal.woff2", "font/woff2"},
 	{"/cloudfield-logo-small.svg", "images/cloudfield-logo-small.svg", "image/svg+xml"},
+	{"/cloudfield-mark.svg", "images/cloudfield-mark.svg", "image/svg+xml"},
 	{"/cloudfield-favicon.svg", "images/cloudfield-favicon.svg", "image/svg+xml"},
 	{"/github-mark.svg", "images/github-mark.svg", "image/svg+xml"},
 	{"/favicon-32.png", "images/favicon-32.png", "image/png"},

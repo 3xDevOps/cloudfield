@@ -112,7 +112,7 @@ func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
 	st, err := readSigninState(r)
 	setCookie(w, signinCookie, "", -1)
 	if err != nil {
-		s.fail(w, r, nil, err)
+		s.signinFailed(w, r, st.Next, err)
 		return
 	}
 	q := r.URL.Query()
@@ -120,13 +120,16 @@ func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
 	// own sign-in can put its error text on an edge page.
 	if !edgeproto.ValidToken(st.State) ||
 		subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(st.State)) != 1 {
-		s.fail(w, r, nil, pageErr(http.StatusBadRequest,
+		s.signinFailed(w, r, st.Next, pageErr(http.StatusBadRequest,
 			"the sign-in response does not belong to the sign-in this browser started; start again"))
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		s.fail(w, r, nil, pageErr(http.StatusForbidden, "GitHub sign-in failed: %s %s",
-			cleanName(e), cleanName(q.Get("error_description"))))
+		msg := cleanName(e)
+		if d := cleanName(q.Get("error_description")); d != "" {
+			msg += ": " + d
+		}
+		s.signinFailed(w, r, st.Next, pageErr(http.StatusForbidden, "GitHub answered %s", msg))
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), oauth2.HTTPClient, s.client), providerTimeout)
@@ -135,7 +138,7 @@ func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
 	tok, err := p.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(st.Verifier))
 	if err != nil {
 		s.githubErrors.Add(1)
-		s.fail(w, r, nil, pageErr(http.StatusBadGateway, "GitHub sign-in: exchange code: %v", err))
+		s.signinFailed(w, r, st.Next, pageErr(http.StatusBadGateway, "GitHub sign-in: exchange code: %v", err))
 		return
 	}
 	account, err := s.githubAccount(ctx, p.githubAPI, tok.AccessToken)
@@ -147,7 +150,7 @@ func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &refused) {
 			status = refused.status
 		}
-		s.fail(w, r, nil, pageErr(status, "GitHub sign-in: %v", err))
+		s.signinFailed(w, r, st.Next, pageErr(status, "GitHub sign-in: %v", err))
 		return
 	}
 	if err := s.startSession(w, r, account); err != nil {
@@ -155,6 +158,14 @@ func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, localPath(st.Next), http.StatusSeeOther)
+}
+
+func (s *Service) signinFailed(w http.ResponseWriter, r *http.Request, next string, err error) {
+	status := errorStatus(err)
+	logFailure(r, status, err)
+	page := s.view(nil, "GitHub sign-in failed", signinData{GitHub: signinPath + "?" + url.Values{"next": {localPath(next)}}.Encode()})
+	page.Error = fmt.Sprintf("%d %s: %v", status, http.StatusText(status), err)
+	s.render(w, status, "error", page)
 }
 
 func readSigninState(r *http.Request) (signinState, error) {

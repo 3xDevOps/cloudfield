@@ -1,7 +1,0 @@
-html { background: #181825; color: #cdd6f4; font: 400 13px/20px system-ui, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { margin: 0; padding: clamp(32px, 14vh, 128px) 16px 48px; overflow-wrap: break-word; }
-main { box-sizing: border-box; max-width: 440px; margin: 0 auto; padding: 24px; border: 1px solid rgb(205 214 244 / 0.1); border-radius: 12px; background: #222233; box-shadow: 0 1px 2px rgb(0 0 0 / 0.4); }
-h1 { margin: 0 0 16px; font-size: 16px; font-weight: 600; line-height: 24px; }
-p { margin: 12px 0 0; }
-@media (max-width: 639.98px) { body { padding-top: 32px; } main { padding: 20px 16px; } }
-code { padding: 0 4px; border-radius: 5px; background: #11111b; font: 12px/18px ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; overflow-wrap: anywhere; }
