@@ -78,6 +78,14 @@ func (s *Scheduler) sweepAssistantHome(ctx context.Context, home string, session
 			if f.Name() == signIn && f.Type().IsRegular() || sessions && assistantSessions[e.Name()](f.Name(), f.IsDir()) && (f.IsDir() || f.Type().IsRegular()) {
 				continue
 			}
+			// A ready assistant VM has its database disk mounted here, and
+			// the guest drops that mount when the directory goes.
+			if f.IsDir() && slices.ContainsFunc(assistantVMState, func(v harness.VMState) bool { return v.Dir == e.Name()+"/"+f.Name() }) {
+				if err := s.emptyAssistantDir(ctx, filepath.Join(dir, f.Name())); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := s.removeAssistantEntry(ctx, dir, f); err != nil {
 				return err
 			}
@@ -120,6 +128,19 @@ func (s *Scheduler) prepareAssistantHome(ctx context.Context, member domain.Memb
 		}
 	}
 	return removed, nil
+}
+
+func (s *Scheduler) emptyAssistantDir(ctx context.Context, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("scheduler: read the assistant's %s: %w", filepath.Base(dir), err)
+	}
+	for _, e := range entries {
+		if err := s.removeAssistantEntry(ctx, dir, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // removeAssistantEntry deletes e in dir. Only a real directory reaches

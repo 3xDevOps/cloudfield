@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -82,6 +83,23 @@ func AssistantInstructionsDir(root string, member domain.MemberID) string {
 func AssistantInstallDir(root string, member domain.MemberID, agent string) string {
 	return filepath.Join(root, string(member), "install", agent)
 }
+
+// assistantVMStateDir holds the disk the member's assistant VM created under
+// key keeps its agents' databases on. Each VM starts with an empty one.
+func assistantVMStateDir(root string, member domain.MemberID, key string) string {
+	return filepath.Join(root, string(member), vmDatabasesDirName, strings.Replace(key, ":", "-", 1))
+}
+
+// assistantVMState is where the assistant's agents keep their SQLite
+// databases in a VM, which must be on a disk of the VM's own.
+var assistantVMState = func() []harness.VMState {
+	var states []harness.VMState
+	for _, agent := range assistantAgents {
+		profile, _ := harness.Lookup(agent)
+		states = append(states, profile.VMState...)
+	}
+	return states
+}()
 
 func assistantPolicyDir(root string, member domain.MemberID, containerPath string) string {
 	return filepath.Join(root, string(member), "policy", path.Base(containerPath))
@@ -216,7 +234,23 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		}
 		mounts = append(mounts, runtime.Mount{HostPath: policy, ContainerPath: p, ReadOnly: true})
 	}
-	if err = runtime.ValidateMounts(mounts, runtime.MountPolicy{OwnedRoots: []string{s.cfg.AssistantDir}}); err != nil {
+	bins := make([]string, 0, len(assistantAgents)+1)
+	for _, agent := range assistantAgents {
+		bins = append(bins, path.Join(AssistantInstallPath, agent, "node_modules", ".bin"))
+	}
+	env := map[string]string{"HOME": home, "PATH": strings.Join(append(bins, assistantPath), ":")}
+	policy := runtime.MountPolicy{OwnedRoots: []string{s.cfg.AssistantDir}, AllowedNestings: map[string]string{}}
+	if s.sessionVMs() {
+		state, stateErr := assistantVMStateMounts(hostHome, home, assistantVMStateDir(s.cfg.AssistantDir, member, key), env)
+		if stateErr != nil {
+			return runtime.Spec{}, stateErr
+		}
+		for _, m := range state {
+			policy.AllowedNestings[m.ContainerPath] = home
+		}
+		mounts = append(mounts, state...)
+	}
+	if err = runtime.ValidateMounts(mounts, policy); err != nil {
 		return runtime.Spec{}, err
 	}
 	// The current digest is never collected, and a container mounting an
@@ -235,14 +269,10 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	if err := s.applyRunOwnership(nil, &domain.Run{}, member, mounts[:1], user); err != nil {
 		return runtime.Spec{}, fmt.Errorf("scheduler: hand the assistant home to its user: %w", err)
 	}
-	bins := make([]string, 0, len(assistantAgents)+1)
-	for _, agent := range assistantAgents {
-		bins = append(bins, path.Join(AssistantInstallPath, agent, "node_modules", ".bin"))
-	}
 	return runtime.Spec{
 		Name:             strings.Replace(key, ":", "-", 1),
 		Image:            image,
-		Env:              map[string]string{"HOME": home, "PATH": strings.Join(append(bins, assistantPath), ":")},
+		Env:              env,
 		WorkingDir:       AssistantCwd,
 		Command:          assistantIdle,
 		Mounts:           mounts,
@@ -254,10 +284,40 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	}, nil
 }
 
+// assistantVMStateMounts mounts a directory of the disk in dir over each
+// assistantVMState directory of the home and points its agent there. The
+// mount point is made in hostHome first, so the guest gives the directory
+// on the disk its owner.
+func assistantVMStateMounts(hostHome, home, dir string, env map[string]string) ([]runtime.Mount, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("scheduler: create the assistant's database disk: %w", err)
+	}
+	root, err := os.OpenRoot(hostHome)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: open the assistant home: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	mounts := make([]runtime.Mount, 0, len(assistantVMState))
+	for i, state := range assistantVMState {
+		if err := root.MkdirAll(state.Dir, 0o755); err != nil {
+			return nil, fmt.Errorf("scheduler: create the assistant's %s: %w", state.Dir, err)
+		}
+		target := path.Join(home, state.Dir)
+		mounts = append(mounts, runtime.Mount{HostPath: dir, Subpath: strconv.Itoa(i), ContainerPath: target, Kind: runtime.MountState})
+		if state.Env != "" {
+			env[state.Env] = path.Join(target, state.File)
+		}
+	}
+	return mounts, nil
+}
+
 // createAssistantContainer creates and starts a container for the member's
-// assistant under key. Callers hold assistantLock and removed any container
-// under key.
+// assistant under key, on an empty database disk. Callers hold
+// assistantLock and removed any container under key.
 func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.MemberID, key string) (runtime.ID, runtime.Spec, error) {
+	if err := s.cfg.RemoveAll(ctx, assistantVMStateDir(s.cfg.AssistantDir, member, key)); err != nil {
+		return "", runtime.Spec{}, fmt.Errorf("scheduler: clear the assistant's database disk: %w", err)
+	}
 	spec, err := s.assistantContainerPlan(ctx, member, key)
 	if err != nil {
 		return "", runtime.Spec{}, err
