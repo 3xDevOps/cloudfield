@@ -397,13 +397,15 @@ describe('run rows', () => {
       expect(row().getAttribute('aria-label')).toContain(" · Bob's session · Vera controls")
     })
 
-    it("draws a parent's owner colour on its fold arrow, with no owner mark", () => {
+    it("folds a parent's subsessions with its owner mark", () => {
       seed({ member_id: bob.id })
       useStore.setState((s) => ({ runs: { ...s.runs, run_child: toRecord(run({ id: 'run_child', task: 'running check', parent_run_id: 'run_1' })) } }))
       render(<AppShell />)
 
-      expect(row().closest('[data-slot=list-row]')?.querySelector('[data-slot=owner-mark]')).toBeNull()
-      expect(runList().getByRole('button', { name: 'Collapse 1 subsession' }).style.color).toBe('rgb(60, 180, 75)')
+      const marks = row().closest('[data-slot=list-row]')?.querySelectorAll<HTMLElement>('[data-slot=owner-mark]')
+      expect(marks).toHaveLength(1)
+      expect(marks?.[0].closest('button')?.getAttribute('aria-label')).toBe('Collapse 1 subsession')
+      expect(marks?.[0].style.backgroundColor).toBe('rgb(60, 180, 75)')
     })
 
     it('stacks who is on the run with its controller in front, and counts past three', () => {

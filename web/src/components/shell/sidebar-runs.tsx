@@ -469,21 +469,26 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
           </>
         )}
         leadingAction={subsessions > 0 && (
-          <span className="flex shrink-0 items-center gap-2 pl-2">
+          <span className="flex shrink-0 items-center pl-2">
             <StatusDot tone={toneOf({ state, wait })} />
             <Button
               variant="ghost"
               size="icon-sm"
               label={`${expanded ? 'Collapse' : 'Expand'} ${subsessions} subsession${subsessions === 1 ? '' : 's'}`}
               aria-expanded={expanded}
-              style={{ color: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
               onClick={(event) => {
                 event.stopPropagation()
                 onToggle?.()
               }}
-              className="-mr-2"
+              // A 14px box keeps the mark 4px from the dot and the title; the hit area stays 24px (44px on touch).
+              className="-mr-2 size-3.5 after:-inset-1.25 coarse:size-3.5 coarse:after:-inset-3.75"
             >
-              <ChevronRight className={cn(chevronTurn, expanded && 'rotate-90')} />
+              <span
+                data-slot="owner-mark"
+                aria-hidden
+                style={{ backgroundColor: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
+                className={cn('h-1.75 w-1.5 bg-icon-faint [clip-path:polygon(0_0,100%_50%,0_100%)]', chevronTurn, expanded && 'rotate-90')}
+              />
             </Button>
           </span>
         )}
