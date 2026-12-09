@@ -358,8 +358,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	install := "On your computer, install Cloudfield (Windows: docs/install.md) and sign in with GitHub:" + cmd(clientInstall) + cmd("cloudfield login"+edge)
 	if tailnet != "" {
 		install = "On your computer, install Cloudfield (Windows: docs/install.md):" + cmd(clientInstall)
-		last = "Link it from your computer, on the same tailnet:" + cmd("cloudfield link "+tailnet) +
-			"\n     or enter " + tailnet + " in the app's Connect step, under Tailscale"
+		last = "Link it from your computer, on the same tailnet:" + cmd("cloudfield link "+tailnet)
 		if web := options.Lookup("web-port").Value.String(); web != "0" {
 			url := "https://" + node.DNSName + "/"
 			if web != "443" {

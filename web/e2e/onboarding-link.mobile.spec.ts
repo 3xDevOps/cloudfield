@@ -1,54 +1,23 @@
-// Linking from a phone on what a soft keyboard leaves of the screen.
-//
-// A keyboard takes most of a phone's screen, and what is left has to hold
-// the field being typed into and the button that submits it.
-// `shrinkToKeyboardHeight` takes the viewport down to what is left, which is
-// what a keyboard does to the layout viewport wherever the shell's
-// `interactive-widget=resizes-content` is honoured - see e2e/mobile.ts.
+// The first screen and the repository page on a phone.
 
-import { expect, shrinkToKeyboardHeight, test } from './mobile'
-import { OnboardingWizard } from './pages/wizard'
+import { expect, test } from './mobile'
+import { unreachableClaimLink } from './harness/setup'
 
-test('the Connect step stays usable at the height a keyboard leaves', async ({
+test('the sign-in screen fits a phone, and its button reaches the gateway', async ({
   page,
   aether,
 }) => {
   const alice = await aether.member('alice')
-  const wizard = await OnboardingWizard.open(page, alice.url)
+  // A claim link through an address nothing listens on, so the sign-in fails
+  // in the gateway's own words instead of reaching a real relay.
+  await page.goto(`${alice.url}#claim=${encodeURIComponent(unreachableClaimLink)}`)
 
-  await wizard.connect.byAddress().tap()
-  const address = wizard.connect.section.getByLabel('Server address')
-  await address.tap()
-  const restoreViewport = await shrinkToKeyboardHeight(page)
-
-  await expect(address).toBeFocused()
-  await expect(address).toBeInViewport({ ratio: 1 })
-  await page.keyboard.type(aether.server.addr)
-  await expect(address).toHaveValue(aether.server.addr)
-
-  // The shell owns the screen, so the short viewport must not turn the page
-  // itself into a scroller: the step scrolls inside its own pane.
-  const grew = await page.evaluate(
-    () =>
-      document.documentElement.scrollHeight -
-      document.documentElement.clientHeight,
-  )
-  expect(grew).toBe(0)
-
-  // The submit is the other half. The wizard's header and step list fill a
-  // phone screen on their own, so it starts below the fold: what the short
-  // viewport may not do is keep it from being scrolled into reach.
-  const link = wizard.connect.button('Link')
-  await link.scrollIntoViewIfNeeded()
-  await expect(link).toBeInViewport({ ratio: 1 })
-  await link.tap()
-  await expect(wizard.connect.section).toContainText('(super_admin)')
-
-  await restoreViewport()
-  const next = wizard.connect.continue()
-  await next.scrollIntoViewIfNeeded()
-  await next.tap()
-  await wizard.expectStep('Repository')
+  const signIn = page.getByRole('button', { name: 'Sign in with GitHub' })
+  await expect(signIn).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0)
+  await signIn.tap()
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('127.0.0.1:9')
+  await expect(page.getByRole('main').getByRole('alert')).toBeInViewport({ ratio: 1 })
 })
 
 test('the repository page keeps its content inside the phone after a Git push', async ({

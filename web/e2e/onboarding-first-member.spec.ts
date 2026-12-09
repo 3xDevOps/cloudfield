@@ -1,37 +1,48 @@
-// The first member on a fresh server, the whole way: link, create the
-// workspace, point a clone at it, push, and read what git said.
+// The first screen, then the first member on a fresh server the rest of the
+// way: create the workspace, point a clone at it, push, and read what git said.
+//
+// The suite runs no relay, so signing in with GitHub goes only as far as the
+// gateway's own answer; the harness signs the member in for the rest.
 
 import { expect, test } from './fixtures'
+import { signInAdmin, unreachableClaimLink } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
-test('the first member links, creates a workspace and seeds it', async ({
-  page,
-  aether,
-}) => {
+test('an unlinked computer opens on one sign-in screen, whose button reaches the gateway', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await page.goto(alice.url)
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeVisible()
+  await expect(page.getByText('Use your GitHub account to find your servers.')).toBeVisible()
+  await expect(page.getByRole('button')).toHaveText(['Sign in with GitHub'])
+  await expect(page.getByRole('navigation', { name: 'Cloudfield' })).toHaveCount(0)
+  expect(await page.locator('body').innerText()).not.toMatch(/relay|edge|tailnet|SSH/i)
+
+  // A claim link through an address nothing listens on: the sign-in starts
+  // there and fails in the gateway's own words.
+  await page.goto(`${alice.url}#claim=${encodeURIComponent(unreachableClaimLink)}`)
+  await expect(page.getByText('Sign in with GitHub to claim your new server. You become its admin.')).toBeVisible()
+  await page.getByRole('button', { name: 'Sign in with GitHub' }).click()
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('127.0.0.1:9')
+  await expect(page.getByRole('button', { name: 'Sign in again' })).toBeEnabled()
+})
+
+test('the first member creates a workspace and seeds it', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   aether.giveGitIdentity(alice, 'Alice Local', 'alice@local.invalid')
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
 
-  await wizard.expectStep('Connect')
-  await expect(wizard.page.getByRole('list', { name: 'Steps' })).toHaveText(/Connect.*Repository.*Agent.*First session/)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  // The first identity to authenticate on a fresh server becomes the admin,
-  // and the gateway had no SSH key until this step made one.
-  await expect(wizard.connect.section).toContainText('Linked to')
-  await expect(wizard.connect.section).toContainText('(super_admin)')
-  await expect(wizard.connect.section).toContainText(
-    `Created SSH key ${alice.home}/.ssh/id_ed25519`,
-  )
-
-  // What every commit made in this member's runs is authored as. Connect
-  // offers this machine's own git config once the server is linked.
-  await expect(wizard.connect.identity.form.getByLabel('Name', { exact: true })).toHaveValue('Alice Local')
-  await expect(wizard.connect.identity.form.getByLabel('Email', { exact: true })).toHaveValue('alice@local.invalid')
-  await wizard.connect.identity.save('Alice Lovelace', 'alice@example.com')
-  await wizard.connect.continue().click()
-
   await wizard.expectStep('Repository')
+  await expect(wizard.page.getByRole('list', { name: 'Steps' })).toHaveText(/Repository.*Agent.*First session/)
+
+  // What every commit made in this member's runs is authored as, offered
+  // from this machine's own git config.
+  await expect(wizard.repository.identity.form.getByLabel('Name', { exact: true })).toHaveValue('Alice Local')
+  await expect(wizard.repository.identity.form.getByLabel('Email', { exact: true })).toHaveValue('alice@local.invalid')
+  await wizard.repository.identity.save('Alice Lovelace', 'alice@example.com')
+
   await expect(wizard.repository.section).toContainText('A workspace is one repository and base branch')
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)

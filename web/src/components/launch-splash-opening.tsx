@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import logoSource from '../../public/cloudfield-logo-small.svg?raw'
 
 /** Milliseconds from the splash's first paint, as on the website's opening. */
@@ -13,6 +13,8 @@ const T = {
   wake: 820,
 } as const
 const WAKE_MS = 620
+/** By then the whole name is drawn and the field awake. */
+export const OPENING_MS = T.wake + WAKE_MS
 
 const MIN_STEP = 12
 /** The lattice widens on large windows so a frame never draws more strokes than this. */
@@ -157,16 +159,19 @@ function buildLockup(source: string): { svg: SVGSVGElement; dot: SVGCircleElemen
   return { svg, dot }
 }
 
+type Field = { play: () => void; stop: () => void; dispose: () => void }
+
 /**
  * The website's slope field: one short stroke per lattice point, turned along
  * four drifting vortices. Asleep, every stroke is the same short flat dash, so
  * it is drawn once; the frame loop starts when it wakes outward from the c's
- * centre at T.wake. Strokes near the lockup shorten and dim so the name reads.
+ * centre, T.wake after `play`. Strokes near the lockup shorten and dim so the
+ * name reads.
  */
-function startField(canvas: HTMLCanvasElement, from: Element, lockup: Element): () => void {
+function startField(canvas: HTMLCanvasElement, from: Element, lockup: Element): Field {
   const ctx = canvas.getContext('2d')
-  if (!ctx) return () => {}
-  const start = performance.now()
+  if (!ctx) return { play: () => {}, stop: () => {}, dispose: () => {} }
+  let start = performance.now()
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   const buckets: number[][] = Array.from({ length: COLOURS * ALPHAS * 2 }, () => [])
   let W = 0
@@ -308,7 +313,13 @@ function startField(canvas: HTMLCanvasElement, from: Element, lockup: Element): 
 
   let frame = 0
   let running = false
+  let last = 0
+  let wakeTimer = 0
   const loop = (time: number) => {
+    // A frame that comes late picks up where the last one left off rather
+    // than jumping ahead, so a busy main thread never fast-forwards the wake.
+    if (last && time - last > 100) start += time - last - 16
+    last = time
     draw(time)
     frame = requestAnimationFrame(loop)
   }
@@ -327,27 +338,35 @@ function startField(canvas: HTMLCanvasElement, from: Element, lockup: Element): 
   resize()
   // Drawn before the first paint, so the splash never opens on an empty sky.
   draw(start)
-  const wakeTimer = window.setTimeout(() => {
-    running = true
-    frame = requestAnimationFrame(loop)
-  }, T.wake)
   window.addEventListener('resize', onResize)
   reduced.addEventListener('change', onMotion)
-  return () => {
-    stop()
-    window.removeEventListener('resize', onResize)
-    reduced.removeEventListener('change', onMotion)
+  return {
+    play: () => {
+      start = performance.now()
+      wakeTimer = window.setTimeout(() => {
+        running = true
+        frame = requestAnimationFrame(loop)
+      }, T.wake)
+    },
+    stop,
+    dispose: () => {
+      stop()
+      window.removeEventListener('resize', onResize)
+      reduced.removeEventListener('change', onMotion)
+    },
   }
 }
 
 /**
  * The website's opening, drawn from `web/public/cloudfield-logo-small.svg`.
  * A logo file the builder cannot split shows as a plain image instead: a
- * decoration is never worth a crash.
+ * decoration is never worth a crash. It waits asleep until `mode` is
+ * playing, and the field stops moving once it is still.
  */
-export function Opening() {
-  const field = useRef<HTMLCanvasElement>(null)
+export function Opening({ mode }: { mode: 'asleep' | 'playing' | 'still' }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
   const lockup = useRef<HTMLDivElement>(null)
+  const field = useRef<Field>(null)
 
   useLayoutEffect(() => {
     const host = lockup.current!
@@ -362,12 +381,18 @@ export function Opening() {
       img.alt = ''
       host.replaceChildren(img)
     }
-    return startField(field.current!, from, host)
+    field.current = startField(canvas.current!, from, host)
+    return field.current.dispose
   }, [])
+
+  useEffect(() => {
+    if (mode === 'playing') field.current!.play()
+    if (mode === 'still') field.current!.stop()
+  }, [mode])
 
   return (
     <>
-      <canvas ref={field} className="launch-splash__field" />
+      <canvas ref={canvas} className="launch-splash__field" />
       <div ref={lockup} className="launch-splash__lockup" data-testid="launch-splash-lockup" />
     </>
   )

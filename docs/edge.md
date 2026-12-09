@@ -351,8 +351,8 @@ and without `--admin` while it has members.
 
 1. Start the server: `sudo systemctl daemon-reload && sudo systemctl enable
    --now aether-server`.
-2. On your computer, open the claim link (the desktop app's Connect step also
-   accepts it pasted), or run `cfd link --claim '<claim link>'` (`aether`
+2. On your computer, open the claim link (the desktop app's sign-in screen
+   also takes it pasted into **Have a link to a server?**), or run `cfd link --claim '<claim link>'` (`aether`
    on Windows, where `cloudfield.cmd` splits a link at its `&`). The claim
    link names its edge, so `--edge` is not needed; `cfd link --claim <code>`
    takes the bare code and claims through `--edge`, else the one edge you are
@@ -830,8 +830,8 @@ address of its Devices page. A `410` that names no replacement, or that comes
 without the edge's protocol version header, keeps the token, as any other
 refusal does.
 
-In the desktop and Android apps, the sign-in step shows the notice under the
-signed-in edge as text, `<old relay host> says it is retiring[ on <date>] and
+In the desktop and Android apps, the sign-in screen shows the notice above
+the server list as text, `<old relay host> says it is retiring[ on <date>] and
 that its new address is <new>.`, followed by `You are already signed in at
 <new>.` when this computer is, or else the line asking you to confirm the
 address. The app fills in no address and starts no sign-in because of a notice;

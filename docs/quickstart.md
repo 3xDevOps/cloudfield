@@ -159,20 +159,30 @@ claim code goes to step 3: `cfd login`, then `cfd link --claim <code>`.
 
 ## 3. Link from your machine
 
-Do this on your computer, with what step 2 printed: a tailnet host name or a
-claim link. Linking saves the server in your client config. The first person to
-link a fresh server becomes its **super admin**; there is no
-password. In the desktop app, which opens at **Onboarding → Connect** until it
-is linked, answer **How does this computer reach your server?**:
+Do this on your computer, with the claim link step 2 printed. Linking saves
+the server in your client config. The first person to claim a fresh server
+becomes its **super admin**; there is no password.
 
-| Choice | When | Then |
-| --- | --- | --- |
-| **Tailscale** (recommended) | This computer is on the server's tailnet. | Enter the name setup printed in **Server's tailnet name**, and click **Link**. |
-| **Cloudfield relay** | Setup printed a claim link, or someone sent you an invitation. | Click **Sign in with GitHub**, open the address shown and confirm the code. Paste the claim link into **Claim or invite link** and click **Claim and link**. Or paste either link into **Have an invitation or claim link?** first. |
-| **SSH address** | This computer reaches the server's SSH port directly. | Enter `<server-host>:2222`, and an **Invite code** if an admin gave you one, then click **Link**. |
+The desktop app opens on **Sign in to Cloudfield** until this computer is
+linked:
 
-Opening the claim link on your computer opens the relay choice with the link
-filled in.
+1. Click **Sign in with GitHub**. Your browser opens the sign-in page; enter
+   the code the app shows there.
+2. The app lists **Your servers**: the servers your GitHub account reaches.
+   Paste the claim link into **Have a link to a server?** and click
+   **Use link**. A **Your new server** row appears; click **Claim**.
+
+Opening the claim link on your computer opens the same screen with the link
+filled in, so after signing in you only click **Claim**. An invite link from
+an admin works the same way and makes a row with **Join**. A server already
+in the list opens with **Open**; the first time on a computer, the row shows
+the server's ID and opens it only on **Trust and open**, so check that ID
+with the person who runs the server (`sudo cfd-server edge status` prints
+it). With no servers the screen says `No servers yet.`, names the account
+to invite, and shows the install command under **Set up your own server**.
+Signed in with the wrong GitHub account, click **Sign out** beside its name.
+When this computer is already linked through that account, it asks first:
+signing out disconnects that server until you sign in again.
 
 Or in a terminal:
 
@@ -186,9 +196,9 @@ On Windows, type `aether` instead of `cfd` for a command that takes a
 link: `cfd.cmd` passes it to `cmd.exe`, which splits it at the `&`
 ([install.md](install.md#old-names)).
 
-It worked if the step shows **Connected**, or `cfd link` prints `Connected
-to <server>` and your role, such as `Connected to server <server id> through
-edge.cloudfield.ai as <your name> (super_admin).`
+It worked if the app moves on to **Onboarding → Repository**, or `cfd link`
+prints `Connected to <server>` and your role, such as `Connected to server
+<server id> through edge.cloudfield.ai as <your name> (super_admin).`
 
 `cfd status` shows where you are:
 
@@ -221,8 +231,8 @@ start from), and the sessions started from it. Only an admin or super admin can 
 
 Open the **dashboard**, the web app where you work with Cloudfield. The desktop
 app shows it, and so does `cfd gui`, which serves it in a browser tab from
-your computer. It shows **Onboarding** (**Connect**, **Repository**, **Agent**,
-**First session**, which match steps 3 to 6 here) until you finish. If you linked
+your computer. It shows **Onboarding** (**Repository**, **Agent**, **First
+session**, which match steps 4 to 6 here) until you finish. If you linked
 in a terminal, it opens at **Home** instead; click **Add your repository**
 there. **Settings → General → Setup guide → Open guide** reopens onboarding.
 

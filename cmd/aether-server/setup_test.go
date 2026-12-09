@@ -824,8 +824,7 @@ func TestPrintNextStepsLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
 		}
 		want := "  1. Start the server here:\n       " + serversetup.ActivateCommand + "\n" +
 			"  2. On your computer, install Cloudfield (Windows: docs/install.md):\n       " + clientInstall + "\n" +
-			"  3. Link it from your computer, on the same tailnet:\n       cloudfield link " + tc.link + "\n" +
-			"     or enter " + tc.link + " in the app's Connect step, under Tailscale\n" + tc.open
+			"  3. Link it from your computer, on the same tailnet:\n       cloudfield link " + tc.link + "\n" + tc.open
 		if got := nextSteps(t, out.String()); got != want {
 			t.Errorf("addr %s, web-port %s: next steps:\n%s\nwant:\n%s", tc.addr, tc.web, got, want)
 		}

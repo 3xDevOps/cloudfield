@@ -9,7 +9,7 @@ import type { Locator, Page } from '@playwright/test'
 
 import { type Aether, expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID } from './harness/setup'
+import { memberID, signInAdmin } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
@@ -24,9 +24,8 @@ async function openFirstRun(page: Page, aether: Aether): Promise<void> {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
 
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.push().click()

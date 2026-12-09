@@ -3,6 +3,7 @@
 // connected.
 
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 test('back walks the steps without losing what they settled', async ({
@@ -12,16 +13,13 @@ test('back walks the steps without losing what they settled', async ({
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
 
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
 
+  // Signing in comes before the wizard, so its first step has nowhere to go back to.
   await wizard.expectStep('Repository')
-  await wizard.back().click()
-  await wizard.expectStep('Connect')
-  await expect(wizard.connect.section).toContainText('Linked to')
+  await expect(wizard.back()).toHaveCount(0)
 
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.continue().click()

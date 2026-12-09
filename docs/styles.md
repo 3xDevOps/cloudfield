@@ -78,7 +78,7 @@ The type scale, in `web/src/index.css`:
 | `text-ui` | 13/20 | Default UI text; the body is 13px |
 | `text-prose` | 14/22 | Agent prose and rendered markdown |
 | `text-title` | 16/24, Open Sans 600 | Pane, dialog, step and empty-state headings |
-| `text-stat` | 24/28, 500 | The figure in a `StatTile` only |
+| `text-stat` | 24/28, 500 | The figure in a `StatTile`, and the code on the sign-in screen |
 
 `text-avatar` (10px) is reserved for avatar initials. **Settings >
 General > Text size** (Default, Large, Larger) sets `data-text-size` on
@@ -996,6 +996,17 @@ header mark. Reduced motion skips the splash entirely; if the preference turns
 on while it is visible, the lockup stops animating and the field holds its
 last frame. [Launch splash](dashboard-frontend.md#launch-splash) defines the
 session and startup timing.
+
+Over the sign-in screen the splash lands rather than fades. Once the opening
+has played, the lockup glides onto the screen's logo, the same file at 200px
+wide, by `transform` alone over 520ms on `--ease-standard`, while the field
+and the `#181825` sky (a `::before` layer, so it fades apart from the
+lockup) fade over 360ms. Then the logo stands where the lockup landed, and
+the headline, the line under it and the action rise 8px and fade in
+(`signin-rise`, 260ms on `--ease-enter`), 75ms apart. In a browser tab the
+words rise the same way on arrival; under reduced motion they are simply
+there. The sign-in code is the one figure outside a `StatTile` in
+`text-stat`, in the code face, so it reads from across a desk.
 
 The bar that holds **Take control** and **Release** shows who steers: a
 phone's Enhanced Multiplayer strip, or the agent terminal's toolbar in a

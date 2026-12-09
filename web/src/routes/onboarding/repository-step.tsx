@@ -41,7 +41,6 @@ export function RepositoryStep({
   const [error, setError] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(workspace === null)
   const fetchVersion = useRef(0)
-  const hosted = !caps.hasLocal('link.status')
 
   const refetch = useCallback(() => {
     const version = ++fetchVersion.current
@@ -66,7 +65,7 @@ export function RepositoryStep({
     onChoose(next, source, accepted)
   }
 
-  const identity = hosted && caps.hasMethod('member.git') && (
+  const identity = caps.hasMethod('member.git') && (
     <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 border-b border-seam pb-4">
       <div className="flex items-baseline gap-2">
         <h3 id="repository-git-identity" className="text-ui font-medium text-text">Git identity</h3>

@@ -56,6 +56,13 @@ function seedMemberBinary(): string {
 const noEdge = 'http://127.0.0.1:9'
 
 /**
+ * A claim link through `noEdge`, for the sign-in screen: signing in there
+ * fails at once with the gateway's own error rather than reaching a real
+ * relay.
+ */
+export const unreachableClaimLink = `cloudfield://claim?edge=${encodeURIComponent(noEdge)}&server=abcdefghijklmnopqrstuvwxyz#abcdefghijklmnop`
+
+/**
  * Makes `member` a member of `server` with `role` and the display name
  * `displayName`: a GitHub identity whose device key, made in the member's
  * config directory as `cloudfield login` would, is approved. The gateway

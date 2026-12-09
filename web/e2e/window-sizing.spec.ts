@@ -2,18 +2,21 @@
 // one smaller than that. The sidebar says in one row that an update exists;
 // its Update opens a dialog holding every prompt that applies. However tall
 // the prompts grow, the dialog scrolls inside itself and the app behind it
-// stays where it was.
+// stays where it was. A computer not signed in yet shows the same row on its
+// sign-in screen.
 //
-// One `aether gui` per test and no server: the CLI half of `update.check` is
-// answered on the member's own machine, so the prompts need nothing else.
+// The member is signed in through the harness, so the app opens on the shell
+// and its sidebar. The CLI half of `update.check` is answered on the member's
+// own machine, and each test answers it here.
 
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { test as base, expect, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { type Gateway, startGateway } from './harness/gateway'
-import { repoRoot, scratchDir } from './harness/paths'
+import { type Aether, expect, test } from './fixtures'
+import { repoRoot } from './harness/paths'
+import { signInAdmin } from './harness/setup'
 
 /**
  * The floor the Electron shell enforces, read from the shell itself so the
@@ -63,32 +66,20 @@ function available(over: Record<string, unknown> = {}) {
   }
 }
 
-const test = base.extend<{ gateway: Gateway }>({
-  gateway: async ({}, use, testInfo) => {
-    const dir = scratchDir()
-    const gateway = await startGateway(dir, 'alice')
-    try {
-      await use(gateway)
-    } finally {
-      await gateway.stop()
-      // A failed test keeps the gateway's own output; a passing one leaves
-      // nothing behind.
-      if (testInfo.status === testInfo.expectedStatus) {
-        rmSync(dir, { recursive: true, force: true })
-      } else {
-        await testInfo.attach('aether gui output', { body: gateway.output() })
-      }
-    }
-  },
-})
+/** The dashboard URL of a member the harness signed in. */
+async function signedIn(aether: Aether): Promise<string> {
+  const alice = await aether.member('alice')
+  await signInAdmin(alice, aether.server)
+  return alice.url
+}
 
 /**
- * Opens the dashboard as the desktop app does, then the updates dialog from
- * the sidebar's notice row. The bridge in `desktop/preload.js` makes the SPA
- * add window controls to its header and, because the shell version cannot match the CLI
- * serving it, list the stale-shell prompt above the CLI one.
+ * Makes the page the desktop app's. The bridge in `desktop/preload.js` makes
+ * the SPA add window controls to its header and, because the shell version
+ * cannot match the CLI serving it, list the stale-shell prompt above the CLI
+ * one.
  */
-async function openDesktop(page: Page, gateway: Gateway): Promise<void> {
+async function asDesktop(page: Page): Promise<void> {
   await page.addInitScript(() => {
     ;(window as unknown as { aetherDesktop: unknown }).aetherDesktop = {
       platform: 'linux',
@@ -111,7 +102,13 @@ async function openDesktop(page: Page, gateway: Gateway): Promise<void> {
     const response = await route.fetch()
     await route.fulfill({ response, json: { ...(await response.json()), version: 'v0.2.0' } })
   })
-  await page.goto(gateway.url)
+}
+
+/** Opens the dashboard as the desktop app does, then the updates dialog from
+ * the sidebar's notice row. */
+async function openDesktop(page: Page, url: string): Promise<void> {
+  await asDesktop(page)
+  await page.goto(url)
   const sidebar = page.getByRole('navigation', { name: 'Cloudfield' })
   await expect(sidebar.getByText(/is available/)).toBeVisible()
   await sidebar.getByRole('button', { name: 'Update', exact: true }).click()
@@ -149,7 +146,7 @@ test.use({ viewport: { width, height } })
 
 test('the update prompt offers its button where the prompt starts', async ({
   page,
-  gateway,
+  aether,
 }) => {
   await page.route('**/local/v1/update.check', (route) =>
     route.fulfill({ json: available() }),
@@ -166,7 +163,7 @@ test('the update prompt offers its button where the prompt starts', async ({
     await route.abort()
   })
 
-  await openDesktop(page, gateway)
+  await openDesktop(page, await signedIn(aether))
 
   const button = page.getByRole('button', { name: 'Update now' })
   await expect(button).toBeInViewport({ ratio: 1 })
@@ -186,7 +183,7 @@ test('the update prompt offers its button where the prompt starts', async ({
 
 test('the update prompt keeps its button in place while the app rebuilds', async ({
   page,
-  gateway,
+  aether,
 }) => {
   await page.route('**/local/v1/update.check', (route) =>
     route.fulfill({ json: available() }),
@@ -205,7 +202,7 @@ test('the update prompt keeps its button in place while the app rebuilds', async
     route.fulfill({ json: { phase: 'installing dependencies' } }),
   )
 
-  await openDesktop(page, gateway)
+  await openDesktop(page, await signedIn(aether))
   await page.getByRole('button', { name: 'Update now' }).click()
   await expect(page.getByRole('button', { name: 'Rebuilding…' })).toBeInViewport({
     ratio: 1,
@@ -219,7 +216,7 @@ for (const [state, status, detail] of [
 ] as const) {
   test(`the update prompt keeps its button in place when the update ${state}`, async ({
     page,
-    gateway,
+    aether,
   }) => {
     await page.route('**/local/v1/update.check', (route) =>
       route.fulfill({ json: available() }),
@@ -228,7 +225,7 @@ for (const [state, status, detail] of [
       route.fulfill({ status, json: { error: { message: detail } } }),
     )
 
-    await openDesktop(page, gateway)
+    await openDesktop(page, await signedIn(aether))
     const button = page.getByRole('button', { name: 'Update now' })
     await button.click()
     // The failure is shown in full, and the button that produced it is still
@@ -241,7 +238,7 @@ for (const [state, status, detail] of [
 
 test('a long build error cannot hide the prompt underneath it', async ({
   page,
-  gateway,
+  aether,
 }) => {
   // A stress value, not a shape the gateway produces: it records the build's
   // error as one line. The stale-shell prompt prints whatever it gets
@@ -255,7 +252,7 @@ test('a long build error cannot hide the prompt underneath it', async ({
     route.fulfill({ json: available({ shell_build_error: buildError }) }),
   )
 
-  await openDesktop(page, gateway)
+  await openDesktop(page, await signedIn(aether))
   // The seed really did reach the bound: without this the case cannot tell a
   // clamped error from one that was short enough all along. Locate the exact
   // provided text so the assertion does not depend on how it is styled.
@@ -283,12 +280,12 @@ test.describe('a window smaller than the shell allows', () => {
 
   test('keeps the app on screen and the prompt controls where they belong', async ({
     page,
-    gateway,
+    aether,
   }) => {
     await page.route('**/local/v1/update.check', (route) =>
       route.fulfill({ json: available() }),
     )
-    await openDesktop(page, gateway)
+    await openDesktop(page, await signedIn(aether))
 
     // The shell itself survives at this size: the app is not pushed off the
     // bottom, and every prompt action remains measurable and in reach.
@@ -298,4 +295,33 @@ test.describe('a window smaller than the shell allows', () => {
     await expectAppInView(page)
     await expectControlsInView(page)
   })
+})
+
+test('the sign-in screen offers the update below the sign-in button, and leaves the logo where it was', async ({
+  page,
+  aether,
+}) => {
+  let update = available()
+  await page.route('**/local/v1/update.check', (route) => route.fulfill({ json: update }))
+  const alice = await aether.member('alice')
+  await asDesktop(page)
+  await page.goto(alice.url)
+
+  const signIn = page.getByRole('button', { name: 'Sign in with GitHub' })
+  const line = page.getByRole('status').filter({ hasText: 'is available' })
+  await expect(signIn).toBeInViewport({ ratio: 1 })
+  await expect(line).toBeInViewport({ ratio: 1 })
+  const button = (await signIn.boundingBox())!
+  expect((await line.boundingBox())!.y).toBeGreaterThanOrEqual(button.y + button.height)
+  const logo = page.locator('[data-splash-target]')
+  const withUpdate = await logo.boundingBox()
+
+  await line.getByRole('button', { name: 'Update', exact: true }).click()
+  await expectControlsInView(page)
+
+  update = available({ cli: { ...available().cli, latest: 'v0.2.0', update_available: false } })
+  await page.reload()
+  await expect(signIn).toBeVisible()
+  await expect(line).toHaveCount(0)
+  expect(await logo.boundingBox()).toEqual(withUpdate)
 })

@@ -34,8 +34,8 @@ function seed(caps: GatewayCapabilities = localCaps) {
     hydrated: true,
     hydrationError: null,
     route: { name: 'onboarding', params: {} },
-    onboardingStep: 'Connect',
-    onboardingFurthest: 'Connect',
+    onboardingStep: 'Repository',
+    onboardingFurthest: 'Repository',
     onboardingWorkspace: '',
     onboardingRepo: null,
     onboardingFirstRun: { harness: '', task: '' },
@@ -213,7 +213,6 @@ describe('onboarding route', () => {
   it('reaches the Agent step with the extras collapsed', async () => {
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     fireEvent.click(await screen.findByRole('button', { name: `Use ${workspace.name}` }))
     fireEvent.click(await screen.findByRole('button', { name: 'Link local repository' }))
     fireEvent.change(await screen.findByLabelText('Repository path'), {
