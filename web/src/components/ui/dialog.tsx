@@ -84,6 +84,10 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
 
 export const dialogFooterClass = 'flex flex-col-reverse gap-2 sm:flex-row sm:justify-end'
 
+// The footer stays at the dialog's bottom edge over a long body; the
+// negative offset and margins reach over the dialog's own bottom padding.
+export const stickyFooterClass = 'sticky -bottom-4 z-10 -mx-4 -mb-4 border-t border-seam bg-raised px-4 pt-3 pb-4 max-md:-bottom-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mb-[calc(1rem+env(safe-area-inset-bottom))] max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]'
+
 function DialogFooter({
   className,
   showCloseButton = false,

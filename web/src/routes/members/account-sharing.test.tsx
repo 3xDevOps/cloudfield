@@ -48,7 +48,7 @@ describe('agent account sharing on Members', () => {
       return <><Toaster />{shown && <MembersRoute params={{}} client={client} />}</>
     }
     render(<Host />)
-    const share = await within(await screen.findByRole('region', { name: 'Roster' })).findByRole('switch', { name: 'Share my account with Bob' })
+    const share = await within(await screen.findByRole('region', { name: 'People' })).findByRole('switch', { name: 'Bob can use my agent logins' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       fireEvent.click(share)
@@ -79,14 +79,14 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
 
-    fireEvent.click(await sharing.findByRole('switch', { name: 'Share my account with Bob' }))
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: true })).toBeDefined()
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: true }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(await sharing.findByRole('switch', { name: 'Bob can use my agent logins' }))
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: true })).toBeDefined()
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: true }).hasAttribute('disabled')).toBe(true)
     await act(async () => share.answer.resolve({}))
-    fireEvent.click(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: true }))
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: false })).toBeDefined()
+    fireEvent.click(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: true }))
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: false })).toBeDefined()
     expect(client.accountShare).toHaveBeenCalledWith(bob.id)
     expect(client.accountRevoke).toHaveBeenCalledWith(bob.id)
     expect(client.accountList).toHaveBeenCalledTimes(1)
@@ -100,12 +100,12 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
 
-    fireEvent.click(await sharing.findByRole('switch', { name: 'Share my account with Bob' }))
-    await sharing.findByRole('switch', { name: 'Share my account with Bob', checked: true })
+    fireEvent.click(await sharing.findByRole('switch', { name: 'Bob can use my agent logins' }))
+    await sharing.findByRole('switch', { name: 'Bob can use my agent logins', checked: true })
     await act(async () => list.answer.resolve({ accounts: [alice], shared_with: [] }))
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: true })).toBeDefined()
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: true })).toBeDefined()
   })
 
   it('shows a share the server answers after the deadline as shared', async () => {
@@ -116,8 +116,8 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
-    const button = await sharing.findByRole('switch', { name: 'Share my account with Bob' })
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
+    const button = await sharing.findByRole('switch', { name: 'Bob can use my agent logins' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       fireEvent.click(button)
@@ -126,10 +126,10 @@ describe('agent account sharing on Members', () => {
     } finally {
       vi.useRealTimers()
     }
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: false })).toBeDefined()
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: false })).toBeDefined()
 
     await act(async () => share.answer.resolve({}))
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: true })).toBeDefined()
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: true })).toBeDefined()
     expect(sharing.queryByRole('alert')).toBeNull()
   })
 
@@ -141,21 +141,21 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
-    const button = await sharing.findByRole('switch', { name: 'Share my account with Bob' })
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
+    const button = await sharing.findByRole('switch', { name: 'Bob can use my agent logins' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       fireEvent.click(button)
       act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
       await act(async () => {})
-      fireEvent.click(sharing.getByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(sharing.getByRole('switch', { name: 'Bob can use my agent logins' }))
       await act(async () => first.answer.resolve({}))
       act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
       await act(async () => {})
     } finally {
       vi.useRealTimers()
     }
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: true })).toBeDefined()
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: true })).toBeDefined()
   })
 
   it('takes a refused share back and shows the error', async () => {
@@ -165,12 +165,12 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
 
-    fireEvent.click(await sharing.findByRole('switch', { name: 'Share my account with Bob' }))
+    fireEvent.click(await sharing.findByRole('switch', { name: 'Bob can use my agent logins' }))
     expect((await sharing.findByRole('alert')).textContent).toBe('cannot share an account with a member pending admin approval')
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: false })).toBeDefined()
-    expect(sharing.getByRole('switch', { name: 'Share my account with Bob' }).hasAttribute('disabled')).toBe(false)
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: false })).toBeDefined()
+    expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins' }).hasAttribute('disabled')).toBe(false)
   })
 
   it('keeps one teammate\'s refused share on screen while a share for another starts', async () => {
@@ -182,8 +182,8 @@ describe('agent account sharing on Members', () => {
     })
     seed({ members: { [alice.id]: alice, [bob.id]: bob, [vera.id]: vera } })
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
-    const [shareBob, shareVera] = await sharing.findAllByRole('switch', { name: /^Share my account with/ })
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
+    const [shareBob, shareVera] = await sharing.findAllByRole('switch', { name: /can use my agent logins$/ })
 
     fireEvent.click(shareBob)
     expect((await sharing.findByRole('alert')).textContent).toBe('Bob is pending admin approval')
@@ -212,7 +212,7 @@ describe('agent account sharing on Members', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
       const status = await screen.findByRole('status')
       expect(status.textContent).toContain(notice)
 
@@ -237,7 +237,7 @@ describe('agent account sharing on Members', () => {
       })
       render(<MembersRoute params={{}} client={client} />)
 
-      const [shareBob, shareVera] = await screen.findAllByRole('switch', { name: /^Share my account with/ })
+      const [shareBob, shareVera] = await screen.findAllByRole('switch', { name: /can use my agent logins$/ })
       fireEvent.click(shareBob)
       fireEvent.click(shareVera)
       expect((await screen.findByRole('status')).textContent).toContain("will not reach Vera's sessions")
@@ -251,7 +251,7 @@ describe('agent account sharing on Members', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
       fireEvent.click(within(await screen.findByRole('status')).getByRole('button', { name: 'Stop environment' }))
       const dialog = within(await screen.findByRole('alertdialog'))
       fireEvent.click(dialog.getByRole('button', { name: 'Stop environment' }))
@@ -265,7 +265,7 @@ describe('agent account sharing on Members', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
       const status = await screen.findByRole('status')
       expect(status.textContent).toContain(
         "Your Environment could not be checked. If it is open, it was started before you shared, so a Claude Code login written there will not reach Bob's sessions until you stop it and open it again from Environment. Sessions you already have running keep the mounts they started with until they end.",
@@ -279,7 +279,7 @@ describe('agent account sharing on Members', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
       fireEvent.click(within(await screen.findByRole('status')).getByRole('button', { name: 'Stop environment' }))
       fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop environment' }))
 
@@ -297,7 +297,7 @@ describe('agent account sharing on Members', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
       fireEvent.click(within(await screen.findByRole('status')).getByRole('button', { name: 'Stop environment' }))
       fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop environment' }))
       await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
@@ -319,8 +319,8 @@ describe('agent account sharing on Members', () => {
       })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
-      await waitFor(() => expect(screen.getAllByRole('switch', { name: /^Share my account with/, checked: true })).toHaveLength(2))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
+      await waitFor(() => expect(screen.getAllByRole('switch', { name: /can use my agent logins$/, checked: true })).toHaveLength(2))
       expect(client.terminalStatus).not.toHaveBeenCalled()
       expect(screen.queryByRole('status')).toBeNull()
     })
@@ -336,12 +336,12 @@ describe('agent account sharing on Members', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
       await screen.findByRole('status')
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob', checked: true }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins', checked: true }))
 
       await waitFor(() => expect(client.accountRevoke).toHaveBeenCalledWith(bob.id))
-      await screen.findByRole('switch', { name: 'Share my account with Bob' })
+      await screen.findByRole('switch', { name: 'Bob can use my agent logins' })
       expect(screen.queryByRole('status')).toBeNull()
     })
 
@@ -350,9 +350,9 @@ describe('agent account sharing on Members', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
       render(<MembersRoute params={{}} client={client} />)
 
-      fireEvent.click(await screen.findByRole('switch', { name: 'Share my account with Bob' }))
+      fireEvent.click(await screen.findByRole('switch', { name: 'Bob can use my agent logins' }))
       await waitFor(() => expect(client.terminalStatus).toHaveBeenCalled())
-      await screen.findByRole('switch', { name: 'Share my account with Bob', checked: true })
+      await screen.findByRole('switch', { name: 'Bob can use my agent logins', checked: true })
       expect(screen.queryByRole('status')).toBeNull()
       expect(screen.queryByRole('button', { name: 'Stop environment' })).toBeNull()
     })

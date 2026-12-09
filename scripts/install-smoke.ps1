@@ -316,7 +316,7 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
         throw 'Restoring the fixture shortcut arguments changed its installed identity.'
     }
 
-    # A second launch supplies CDP instrumentation for the onboarding screenshot.
+    # A second launch supplies CDP instrumentation for the sign-in screen screenshot.
     # Pass data isolation explicitly too, without relying on shortcut arg merging.
     $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
     $listener.Start()
@@ -351,10 +351,10 @@ const endpoint = process.argv[3]
     const context = browser.contexts()[0]
     const page = context.pages()[0] || await context.waitForEvent('page')
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 45000 })
-    await page.getByRole('heading', { name: 'Onboarding', exact: true }).waitFor({ timeout: 45000 })
+    await page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield', exact: true }).waitFor({ timeout: 45000 })
     await page.locator('[aria-label="Starting Aether"], [aria-label="Starting Cloudfield"]').waitFor({ state: 'detached' })
     await page.screenshot({ path: process.argv[4] })
-    console.log('The installed desktop rendered its first-run onboarding screen.')
+    console.log('The installed desktop rendered its first-run sign-in screen.')
     await page.close()
   } finally {
     await browser.close()
@@ -374,7 +374,7 @@ const endpoint = process.argv[3]
   .finally(() => process.exit())
 '@ | Set-Content -LiteralPath $verifyScript -Encoding UTF8
     & $node $verifyScript $Playwright $endpoint (Join-Path $env:RUNNER_TEMP 'windows-desktop.png')
-    if ($LASTEXITCODE -ne 0) { throw 'The installed desktop did not render onboarding.' }
+    if ($LASTEXITCODE -ne 0) { throw 'The installed desktop did not render its sign-in screen.' }
     if (-not $app.WaitForExit(15000)) { throw 'The desktop did not exit after closing its window.' }
     if (-not $appChild.WaitForExit(15000)) { throw 'The instrumented desktop left its CLI sidecar running.' }
     Write-Host 'The shell-catalogued Cloudfield shortcut found the CLI without an updated PATH and loaded its dashboard.'
