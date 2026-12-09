@@ -16,13 +16,15 @@ import { sessionLease } from '@/store/session-stream'
  * reports as it starts. A refused send leaves them in the composer.
  */
 export function useSendLaunchImages(run: RunRecord) {
-  const session = useStore((s) => (run.acp ? s.acpSessions[run.id] : undefined))
   const running = run.status !== 'queued' && run.status !== 'provisioning' && !isTerminal(run.status)
-  const ready = running && session?.stream === 'live' && !session.starting && (!run.task || session.turns.some((turn) => turn.turn > 0))
-  const steer = session?.state?.turn_in_flight ?? false
+  const ready = useStore((s) => {
+    const session = run.acp ? s.acpSessions[run.id] : undefined
+    return running && session?.stream === 'live' && !session.starting && (!run.task || session.turns.some((turn) => turn.turn > 0))
+  })
   useEffect(() => {
     if (!ready || !hasLaunchImages(run.id)) return
     const files = takeLaunchImages(run.id)
+    const steer = useStore.getState().acpSessions[run.id]?.state?.turn_in_flight ?? false
     void (async () => {
       try {
         const attachments: string[] = []

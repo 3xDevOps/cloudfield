@@ -48,6 +48,17 @@ describe('useSendLaunchImages', () => {
     expect(hasLaunchImages('run-acp')).toBe(false)
   })
 
+  it('does not render again for each streamed message', () => {
+    let renders = 0
+    useStore.setState({ acpSessions: { 'run-stream': session([0, 1]) } })
+    renderHook(() => {
+      renders++
+      useSendLaunchImages(record({ id: 'run-stream', mode: 'acp', acp: true }))
+    })
+    act(() => useStore.setState({ acpSessions: { 'run-stream': session([0, 1]) } }))
+    expect(renders).toBe(1)
+  })
+
   it('leaves refused images in the composer with the server error', async () => {
     const error = vi.spyOn(toast, 'error')
     vi.mocked(api.runInject).mockResolvedValueOnce({ message: roomMessage({ kind: 'steer_request', state: 'not_sent', failure: { code: 'unsupported_image', message: 'This agent does not support image prompts.' } }) })
