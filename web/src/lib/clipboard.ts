@@ -33,7 +33,7 @@ export async function copyText(text: string, fallback: HTMLElement | null | (() 
   }
 }
 
-/** A text-only field drops a pasted picture, so say where it can go instead. Office apps add a picture of copied text, hence only a paste without text. */
+/** Office apps add a picture of copied text, so only a paste without text gets the note. */
 export function noteTextOnlyPaste(event: React.ClipboardEvent, note: string): void {
   if (!event.clipboardData.getData('text/plain') && clipboardFiles(event.clipboardData).length) toast.info(note)
 }
