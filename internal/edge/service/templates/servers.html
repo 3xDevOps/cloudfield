@@ -1,5 +1,5 @@
 {{define "servers"}}{{template "top" .}}
-{{if .Data}}<p class="lead">The Cloudfield servers your GitHub account reaches through this edge.</p>
+{{if .Data}}<p class="lead">The Cloudfield servers your GitHub account can reach from here.</p>
 <ul class="rows">
 {{range .Data}}<li>
 <div class="row-text">
@@ -16,9 +16,9 @@
 </form>{{end}}
 </li>
 {{end}}</ul>
-<p class="note">Remove takes a server you own off this edge: nobody reaches or joins it through here any more. Devices already signed in still reach it at its own address or over Tailscale.</p>
+<p class="note">Remove takes a server you own off this edge: nobody reaches or joins it through here any more, only at its own address or over Tailscale.</p>
 {{else}}<div class="empty">
 <h2>No servers yet</h2>
-<p>Set one up with <code>aether-server setup</code> and paste the claim link it prints into the Cloudfield app, or run <code>aether link --claim &lt;link&gt;</code>. To join someone else's server, ask its admin to invite your GitHub account.</p>
+<p>To join a teammate's server, ask its admin to invite your GitHub account. To set up your own, run <code>sudo aether-server setup</code> on the server, then paste the claim link it prints into the Cloudfield app, or run <code>aether link --claim '&lt;link&gt;'</code>.</p>
 </div>{{end}}
 {{template "bottom" .}}{{end}}

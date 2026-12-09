@@ -9,8 +9,8 @@
 
 <section class="danger-zone" aria-labelledby="delete">
 <h2 id="delete">Delete this account</h2>
-<p>Deleting it removes this account, its devices and its browser sign-ins at this edge, and closes their connections. Each server below is told, now or when it next connects: it unlinks this GitHub account from your member, revokes the devices it signed in and the connectors it authorized, and deletes the invitations that would add it as a new member.</p>
-<p>What stays: your member on each server, with its role, its data and any other sign-in linked to it. Signing in again later creates a new account, which a server lets in only after an admin invites it or links it to your member again.</p>
+<p>Deleting it removes this account, its devices and its browser sign-ins at this edge, and closes their connections. Each server below is told, now or when it next connects; it then unlinks this GitHub account from your membership, revokes the devices and connectors it signed in, and deletes the invitations that would add it as a new member.</p>
+<p>What stays: your membership on each server, with its role, its data and any other sign-in on it. If you sign in again later, each of these servers lets you in only after an admin links your GitHub account to your membership, or invites you again as a new member.</p>
 
 <h3>Servers you own</h3>
 {{if .Owned}}<ul class="rows">
@@ -20,7 +20,7 @@
 <p class="meta">To hand it over, an admin of it runs <code>cloudfield {{$.Data.Transfer}}</code> or <code>aether {{$.Data.Transfer}}</code>, naming another admin.</p>
 </div></li>
 {{end}}</ul>
-<p class="note">A server you still own when you delete this account is left without an owner. It stays on this edge and its members keep their access. To give it an owner again, its administrator runs <code>sudo aether-server edge claim-code</code> on its machine and claims it with that code.</p>
+<p class="note">A server you still own when you delete this account is left without an owner. It stays on this edge and its members keep their access. To give it an owner again, someone with sudo on its machine runs <code>sudo aether-server edge claim-code --admin &lt;member id&gt;</code> for one of its admins, who claims it with the code it prints.</p>
 {{else}}<p class="note">None.</p>{{end}}
 
 <h3>Servers you are a member of</h3>
