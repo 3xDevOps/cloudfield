@@ -1826,12 +1826,14 @@ the [edge](edge.md). After updating the server:
 - **Joining.** An admin invites a GitHub account (`cfd invite --github
   <login>`, or **Invite member** on **Members**). The person signs in with
   GitHub and joins, then reaches the server from every device they sign in
-  on, with no link and no device approval. The invite link still works
+  on, with no invite link and no device approval; each new computer links
+  the server once. The invite link still works
   ([Join the server](teams.md#join-the-server)).
 - **Members with only an SSH key** can no longer sign in. **Members who
   joined by a Tailscale login** keep signing in by it while `tailnet-sign-in`
   is on; a later release will require a GitHub account. The server logs both
-  at start, and `sudo cfd-server edge status` lists them under `cannot sign
+  at every start (`sudo journalctl -u aether-server` shows them), and once
+  the edge is on `sudo cfd-server edge status` lists them under `cannot sign
   in` and `sign in by a tailnet login alone`. Attach a GitHub account to each,
   which keeps their member, sessions and workspaces:
 
@@ -1856,8 +1858,9 @@ the [edge](edge.md). After updating the server:
 
 - **Pending members**, whom a Tailscale login left waiting for approval, are
   deleted when they own nothing. One that owns a session, a schedule, a
-  workspace or a grant is kept, logged at start and listed by `edge status`
-  under `never admitted`; a GitHub account linked to it admits it.
+  workspace or a grant is kept, logged at start and, once the edge is on,
+  listed by `edge status` under `never admitted`; a GitHub account linked to
+  it admits it.
 - **Invite codes are gone.** Nothing reads `<data-dir>/invites/`; delete it. A
   client that still offers an SSH key or an invite code is refused with:
 
@@ -2299,9 +2302,9 @@ app (`Cloudfield.app`, or `Aether.app` from before the rename, in
 `/Applications` or `~/Applications`) and
 `~/Library/Caches/{aether,electron,electron-builder}`. Run `ssh-keygen -R` for
 every address you linked through: a reinstalled server has a new host key, and
-a stale entry makes `cfd link` fail with a host key mismatch. Keep your SSH
-keys: `~/.ssh/id_ed25519` is yours, even when `cfd link` created it because
-you had none.
+a stale entry makes `cfd link` fail with a host key mismatch. Cloudfield
+does not use `~/.ssh/id_ed25519`. An older `cfd link` created one if you had
+none; keep it, or delete it if nothing else uses it.
 
 ### Windows client
 
@@ -2341,8 +2344,9 @@ rundll32 'sysdm.cpl,EditEnvironmentVariables'
 - `%APPDATA%\aether` holds `config.json`, the device key and the edge tokens;
   `%APPDATA%\aether-desktop` the app's saved settings; `%LOCALAPPDATA%\aether`
   its build directory.
-- `ssh-keygen -R` edits `%USERPROFILE%\.ssh\known_hosts`. Keep
-  `%USERPROFILE%\.ssh\id_ed25519` ([Client](#client) says why for both).
+- `ssh-keygen -R` edits `%USERPROFILE%\.ssh\known_hosts`, and Cloudfield
+  does not use `%USERPROFILE%\.ssh\id_ed25519` ([Client](#client) says why
+  for both).
 - In the Environment Variables dialog `rundll32` opens, edit `Path` under
   **User variables** and delete the CLI directory. Open terminals keep the old
   `PATH`.

@@ -536,7 +536,8 @@ with `--json` nothing.
 ## Invite a teammate
 
 In **Members**, click **Invite member** and enter their GitHub username, or
-run `cfd invite --github <login>`. Tell them: they install Cloudfield on
+run `cfd invite --github <login> --workspace <workspace>`: a member reaches
+only the workspaces they are granted. Tell them: they install Cloudfield on
 their computer (step 1), click **Sign in with GitHub** in the app and
 select **Join** beside your server. Roles, workspaces, the invite link and
 the terminal steps are in [teams.md](teams.md#join-the-server).

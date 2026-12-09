@@ -41,8 +41,8 @@ Rules:
 3. Never ask me for a password, sudo password, token or key in chat.
 4. Hand every sign-in to me as "open this URL and enter this code", then wait
    for it to finish.
-5. Never invite anyone or approve session permission requests yourself.
-   Tell me the command and let me run it.
+5. Never invite anyone unless I ask you to, and never approve session
+   permission requests yourself.
 6. Ask before anything that costs money or publishes: firewall changes,
    deploy keys, pushes to GitHub, pull requests.
 7. If a command fails, stop and show me the real error and the command it
@@ -283,7 +283,8 @@ cloudfield link <server id>
 
 ## Add a teammate
 
-Ask the human for the teammate's GitHub login and role, then:
+When the human asks you to add a teammate, ask for their GitHub login and
+role, then run:
 
 ```sh
 cloudfield invite --github <login> --role collaborator
