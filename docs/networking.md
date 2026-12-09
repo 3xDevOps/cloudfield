@@ -7,109 +7,140 @@ connection. The server opens no HTTP port unless you set `web-port`
 ([The dashboard](#the-dashboard)). Through an edge it opens no port at all.
 
 A person is a GitHub account: they sign in with GitHub through an edge, and
-the device they signed in on reaches the server through the edge or at its
-address. A server on a tailnet can also sign people in by their tailnet
-login. Terms such as server, member and edge are in the
-[glossary](README.md#concepts).
+the device they signed in on reaches the server through the edge or, on a
+shorter path, at a direct address such as the server's tailnet name. Nobody
+gets in by a tailnet login alone. Terms such as server, member and edge are
+in the [glossary](README.md#concepts).
 
 ```mermaid
 flowchart LR
-    C[Client] -->|tailnet login| T[Tailscale]
-    C -->|GitHub sign-in| E[Edge relay]
-    C -->|signed-in device| L["LAN, VPN or public IP"]
-    T --> S["Cloudfield server :2222"]
-    E -->|server dials out| S
-    L --> S
+    C["Client, signed in with GitHub"] -->|relayed| E[Edge relay]
+    C -->|direct| D["Tailscale, LAN, VPN or public IP"]
+    E -->|server dials out| S["Cloudfield server :2222"]
+    D --> S
 ```
 
 ## Which path to use
 
-| Path | You need | Who can join | Each person installs | Trade-offs |
-| --- | --- | --- | --- | --- |
-| [Tailscale](#tailscale) | The server on a tailnet | Anyone on the tailnet, once an admin approves | Tailscale and `cloudfield` | No relay. Enables the dashboard for phones. Identity is the device owner |
-| [An edge](#through-an-edge) | A GitHub account. No open port | Anyone invited by GitHub account | `cloudfield` | Works behind any NAT. A third party relays traffic but cannot read SSH. No server-hosted dashboard |
-| [A direct address](#a-direct-address) | An edge sign-in, and a reachable `host:2222` | Devices already signed in through the edge | `cloudfield` | The shorter path on a LAN or VPN, and the way in while the relay is down. Keep the port behind a firewall |
+| Path | You need | Each person installs | Trade-offs |
+| --- | --- | --- | --- |
+| [An edge](#through-an-edge) | A GitHub account. No open port | `cloudfield` | Works behind any NAT. A third party relays traffic but cannot read SSH |
+| [Tailscale](#tailscale) | The edge sign-in, and the server and the computer on one tailnet | Tailscale and `cloudfield` | The shorter path, found with nothing typed. Enables the dashboard for phones, with push |
+| [A direct address](#a-direct-address) | The edge sign-in, and a reachable `host:2222` | `cloudfield` | The shorter path on a LAN or VPN, and the way in while the relay is down. Keep the port behind a firewall |
 
-All paths feed one member list, so a tailnet server with the edge on can also
-invite a GitHub account from outside the tailnet. With no preference, use
-Tailscale. When neither side can reach the other (a hotel network, a server
-behind home NAT), use an edge.
+Everyone joins the same way, by a GitHub invitation through the edge
+([teams.md](teams.md#join-the-server)); the paths differ only in how a
+signed-in device reaches the server. When neither side can reach the other
+(a hotel network, a server behind home NAT), the edge carries the traffic.
 
 ## Tailscale
 
 [Tailscale](https://tailscale.com) is a private network between your devices.
-With the server on your tailnet, joining needs no GitHub account or relay.
+On a server that is on your tailnet, it is a shorter route for members who
+signed in with GitHub and are on the tailnet too. It admits nobody.
 
-1. On the server box, join the tailnet and print its host name:
+1. On the server box, join the tailnet:
 
    ```sh
    curl -fsSL https://tailscale.com/install.sh | sh
    sudo tailscale up
-   tailscale status --self
    ```
 
-   Give your team the name it prints, such as `my-server.tailnet-name.ts.net`.
-
 2. Run `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
-   `sudo cloudfield-server setup` where `cfd-server` is not found. It
-   finds tailscaled, names its tailnet and asks `Use Tailscale to reach this
-   server`. Enter answers yes; no writes `tailnet-sign-in = false` and turns
-   the edge on. Setup ends by printing the host name to link to.
+   `sudo cloudfield-server setup` where `cfd-server` is not found. It turns
+   the edge on, finds tailscaled and asks `Let members on the tailnet connect
+   directly`. Enter answers yes and keeps `tailnet-sign-in` on; no writes
+   `tailnet-sign-in = false`. A yes also asks for the
+   [dashboard](#the-dashboard)'s port.
 
-3. On each client, join the same tailnet and link: in the desktop app's
-   Connect step choose **Tailscale** and enter that name, or run:
+3. On each computer, join the same tailnet, then sign in and link with the
+   claim or invite link, exactly as through the edge:
 
    ```sh
    sudo tailscale up
-   cfd link my-server
+   cfd login
+   cfd link '<invite link>'
    ```
 
-   A bare host name uses port `:2222`. The first link saves the host key in
-   `~/.ssh/known_hosts`, so `git push aether main` works afterwards.
+   `server.info` announces `tailnet_addr`, the server's MagicDNS name and SSH
+   port. The link records it, and the client tries it for two seconds before
+   the edge on every connection. Off the tailnet it does not answer, and the
+   edge carries the connection with nothing printed.
 
 > [!WARNING]
 > The server looks for the tailscaled socket once, at startup. Start
 > Tailscale before the server, and run `sudo systemctl restart cloudfield-server`
-> if you add it later. Without it nobody signs in by tailnet login; devices
-> signed in through the edge still connect.
+> if you add it later. Until then it announces no tailnet address and serves
+> no dashboard; signed-in devices still connect through the edge.
 
 ### Who is let in
 
-The server asks the local Tailscale daemon who is on the other end of each
-connection, as Tailscale SSH does. The tailnet login becomes the member, and the
-part before the `@` becomes the display name.
+People are let in by GitHub alone: the claim code from setup makes the first
+super admin, and an invitation adds everyone else
+([teams.md](teams.md#join-the-server)). The server asks the local Tailscale
+daemon who is on the other end of each connection, as Tailscale SSH does, but
+a tailnet login signs in only the member it is bound to. One bound to no
+member is refused on the SSH port with
 
-- The first tailnet identity to link a fresh server becomes its super admin.
-- Everyone after that joins as a pending collaborator. `cfd link` prints
-  `Connected to <server> as <name> (collaborator, pending).` and `Next: an admin
-  runs cloudfield member approve <member-id>`, and every other command fails with `membership
-  pending admin approval; ask an admin to run: cloudfield member approve
-  <member-id>` until one does. Roles change with `cfd member role`
-  ([teams.md](teams.md)).
-- `--tailnet-auto-join` skips approval, for teams whose tailnet already is the
-  team boundary.
-- Removing someone from the tailnet, or denying them the server in your
-  Tailscale ACLs, locks them out of this path. Their other sign-ins stay until
-  `cfd member remove <member-id>`. [Single sign-on](teams.md#single-sign-on)
-  covers signing the tailnet in through your identity provider.
+```
+the tailnet login eve@example.com is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub, run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
+```
+
+and on the server-hosted dashboard with a plain page that says the same. A
+login is bound to a member in two ways:
+
+- A member's signed-in device connects over the tailnet. The server records
+  the login of the node it came from on that member, writes the audit record
+  `member.tailnet.bound` and logs `sshd: tailnet login bound to the signed-in
+  member connecting from it`. It does so only while `tailnet-sign-in` is on,
+  only for a person's own node (never a tagged node, or one shared in from
+  another tailnet), only for a login no other member holds, and only for a
+  member with no tailnet login yet. The login then opens the dashboard on
+  that person's phone and signs in their tailnet devices with no key.
+- A release before this one let tailnet logins join. Those members keep
+  signing in with their login, over SSH and on the dashboard, while
+  `tailnet-sign-in` is on: the grace path for teams that set up on a tailnet
+  with the edge off. The server logs each at start, `cfd-server edge status`
+  lists them under `sign in by a tailnet login alone`, and a later release
+  will require a GitHub account. A super admin links one with
+  `sudo cfd-server member link <member-id> --github <login>`, or the member
+  runs `cfd member link --github <login>`; signing in through the link keeps
+  their member and sessions.
+
+A member, or a super admin, removes a member's tailnet login with
+`cfd member unlink <member-id> tailnet:<login>` (`cfd member identities
+<member-id>` lists it). The connections it signed in close. It is refused
+while the login is the member's only sign-in. The member's device connecting
+from that node binds it again, so on a machine that is not theirs, revoke the
+device too (`cfd member device revoke <device-id>`).
+
+Removing someone from the tailnet, or denying them the server in your
+Tailscale ACLs, takes this route away. Their GitHub sign-in stays until
+`cfd member remove <member-id>`.
 
 ### What an attacker can and cannot do
 
 The lookup names the owner of the device, not the person at the keyboard. Any
-process or OS user on a tailnet machine can connect as its owner. That is fine
-for a single-user laptop and wrong for a shared box. Two guards:
+process or OS user on a tailnet machine connects as its owner's member. That
+is fine for a single-user laptop and wrong for a shared box:
 
-- A tagged node (CI runners, shared machines) gets no identity. It is refused
-  with `tagged tailnet node; key authentication required`, and signs in with
-  GitHub instead: run `cfd login` on it once, then link by server id.
-- `tailnet-sign-in false` turns sign-in by tailnet login off, so people sign in
-  with GitHub through the edge. Use it when you cannot guarantee single-user
-  devices. `cfd-server setup` writes it when you answer no to its tailnet
-  question.
+- A tailnet device that several people use belongs to one tailnet login. Do
+  not sign in to Cloudfield on a shared tailnet device: the first member whose
+  device connects from it gets its login, and everyone on that device then
+  connects, and opens the dashboard, as that member. Where you cannot rule
+  that out, turn `tailnet-sign-in` off.
+- A tagged node (CI runners, shared machines) gets no identity and binds
+  nothing. It is refused with `tagged tailnet node; key authentication
+  required`, and signs in with GitHub instead: run `cfd login` on it once,
+  then link by server id.
+- `tailnet-sign-in false` turns the tailnet route off: no tailnet login signs
+  anyone in or is bound, the server announces no tailnet address, and there
+  is no server-hosted dashboard. Signed-in devices still connect at any
+  address.
 
-When the lookup fails, a device signed in through the edge still connects with
-its key. A member with only a tailnet identity cannot open new connections
-while tailscaled is down.
+When the lookup fails, a device signed in with GitHub still connects with its
+key. A member with only a tailnet login cannot open new connections while
+tailscaled is down.
 
 | Message on the client | What happened |
 | --- | --- |
@@ -119,6 +150,12 @@ while tailscaled is down.
 tailnet login, is gone with SSH key sign-in. A config that still sets it to
 `true` reads as `tailnet-sign-in = false`, so tailnet sign-in stays off after
 the upgrade; the next `cfd-server config set` writes the file that way.
+`tailnet-auto-join`, which let an unknown tailnet login join approved instead
+of pending, is gone too: a config that sets it starts with it ignored. The
+upgrade deletes the members a tailnet login left pending that own nothing;
+one that owns a session, a schedule, a workspace or a grant is kept, logged
+at start and listed by `cfd-server edge status`, and a GitHub account linked
+to it admits it.
 
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
@@ -143,9 +180,10 @@ without tailscaled checks none of this, as for members.
 An edge is a relay on the public internet. The server and the client both dial
 out to it, so neither needs an open port, a tailnet or a copied SSH key, and
 people sign in with GitHub. The project runs one at
-`https://edge.cloudfield.ai`. `cfd-server setup` turns it on when the host has
-no tailscaled or you answer no to its tailnet question. You can also
-[run your own](edge.md#running-your-own-edge).
+`https://edge.cloudfield.ai`. `cfd-server setup` and `cfd-server install`
+turn it on; `sudo cfd-server config set edge-url ""` turns it off for whoever
+insists, and then only members with a tailnet login sign in and nobody new can
+join. You can also [run your own](edge.md#running-your-own-edge).
 
 ```sh
 cfd login                        # sign in with GitHub; --json prints the address and code as JSON
@@ -157,10 +195,14 @@ cfd status                       # what this computer is linked to, and the next
 On Windows, run the two `link` lines with `aether`: `cloudfield.cmd` splits a
 link at its `&`.
 
-A bare name such as `my-server` is always a tailnet address. Only a server id,
-a claim code or link after `--claim`, or a join link goes through the edge. A
-claim link or code given without `--claim`, or any other value with `://`,
-fails with the form to use instead of being dialed as an address.
+`cfd link` takes a server id, a claim code or link after `--claim`, or a join
+link. A claim link or code given without `--claim`, or any other value with
+`://`, fails with the form to use. A bare address such as `my-server`, which
+signs in by a tailnet login, only links again a server this computer already
+links at that address; a new one is refused before any dial with `cli: a link
+by address signs in by a tailnet login, which admits nobody new: sign in with
+GitHub, run cloudfield login, then cloudfield link '<invite link>'; a member
+links a server by its id: cloudfield link <server id> --addr my-server:2222`.
 
 An invited GitHub account reaches the server from every device it signs in on,
 with no device approval. SSH is end to end, so the edge cannot read it, but it
@@ -184,7 +226,8 @@ connection goes through the edge and the client says why on stderr.
 ## A direct address
 
 A link by server id can also name the server's address, so the device
-reaches it there before trying the edge:
+reaches it there before trying the edge (on a tailnet the link finds the
+server's tailnet name by itself, [above](#tailscale)):
 
 ```sh
 cfd link <server-id> --addr 192.168.1.50:2222
@@ -230,18 +273,22 @@ sudo cfd-server config set web-port 443
 sudo systemctl restart cloudfield-server
 ```
 
-Any device on the tailnet then opens the server's MagicDNS name, already signed
-in, with no token or install: `https://my-server.tailnet-name.ts.net/` (other
-ports append `:<port>`). `web-port` defaults to `0`, SSH only.
-`cfd-server setup` offers `443` after you answer yes to its tailnet
-question, and `cfd-server install --web-port 443` sets it without questions.
+A device on the tailnet whose login is bound to a member then opens the
+server's MagicDNS name, already signed in as that member, with no token or
+install: `https://my-server.tailnet-name.ts.net/` (other ports append
+`:<port>`). A member's login is bound once their computer, signed in with
+GitHub, connects to the server over the tailnet ([Who is let
+in](#who-is-let-in)). `web-port` defaults to `0`, SSH only. `cfd-server
+setup` offers `443` after you answer yes to its tailnet question, and
+`cfd-server install --web-port 443` sets it without questions.
 
 Requests are identified by the same tailnet lookup as SSH, on every request
-with no session or token. The joining, approval and role rules above apply, and
-the same trust boundary: the lookup names the device owner, and tagged nodes
-are refused. `tailnet-sign-in false` and `web-port` exclude each other, because
-the dashboard identifies each request by its tailnet login. A server with no tailscaled, including
-one reached through an edge, has no server-hosted dashboard. The
+with no session or token. The rules of [Who is let in](#who-is-let-in) apply,
+and the same trust boundary: the lookup names the device owner, and tagged
+nodes are refused. `tailnet-sign-in false` and `web-port` exclude each other,
+because the dashboard identifies each request by its tailnet login. A server
+with no tailscaled, including one reached through an edge, has no
+server-hosted dashboard. The
 [Android app](install.md#android-app) in Tailscale mode wraps this URL and
 cannot receive [notifications](#notifications). Its Edge mode needs no tailnet
 and no `web-port`: it runs the local gateway on the phone and reaches the server
@@ -442,10 +489,12 @@ the dashboard by itself.
 | `servergw: listen: no tailnet address could be bound: <errors>` | The port is taken on every tailnet address, or binding needs privileges the server lacks. One address that will not bind (IPv6 on a host with IPv6 off) is only a warning |
 
 Once it serves, a request it cannot identify is refused with a JSON error:
-`403` `tagged tailnet node; the dashboard identifies members by their tailnet
-login and a tagged node has none` (a tagged node signs in with GitHub over SSH), or `503`
-`tailnet identity unavailable: <error>` (tailscaled is down, or the source is
-not on the tailnet).
+`403` `the tailnet login <login> is not a member of this server, ...` (a page a
+browser opens gets that as plain text, with how its login gets bound), `403`
+`tagged tailnet node; the dashboard identifies members by their tailnet login
+and a tagged node has none` (a tagged node signs in with GitHub over SSH), or
+`503` `tailnet identity unavailable: <error>` (tailscaled is down, or the source
+is not on the tailnet).
 
 `web-port` is off by default because it needs tailscaled, MagicDNS and HTTPS
 certificates that an existing install may lack. On a fresh config `cfd-server
@@ -457,10 +506,10 @@ once the tailnet is ready.
 
 ## Limits
 
-- Tailnet identity names a device owner, not a person.
+- A tailnet login admits nobody new, and names a device owner, not a person.
 - A server without tailscaled, or reached through an edge, has no
   server-hosted dashboard.
 - Any other tunnel that gets a TCP port to the server carries a signed-in
-  device, but only Tailscale and the edge bring identity with them.
+  device, and only a link by server id with `--addr` finds it.
 
 Next: [Edge](edge.md).

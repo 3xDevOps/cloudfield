@@ -68,16 +68,16 @@ upgrades and removal.
 Do this on the server. Answering `server` already ran setup. If you skipped it,
 run `sudo cfd-server setup`.
 
-Setup decides how your computer reaches the server. **Tailscale** is the
-simplest: on a host where Tailscale runs, Enter at the tailnet question picks
-it, and people link by this host's tailnet name with their tailnet login
-([networking.md](networking.md#tailscale)). Otherwise setup turns on the
-**edge**, a relay the Cloudfield project runs at `https://edge.cloudfield.ai`.
-The server and your computer both dial out to it, so neither needs an open port.
+Setup turns on the **edge**, a relay the Cloudfield project runs at
+`https://edge.cloudfield.ai`, through which people sign in with GitHub. The
+server and your computer both dial out to it, so neither needs an open port.
 SSH runs end to end through it: the edge cannot read your traffic, but sees
 host names, IP addresses and who signs in ([edge.md](edge.md)). It signs
 people in, so whoever controls the edge can sign in as any member.
-`cfd-server config set edge-url ""` turns it off.
+`cfd-server config set edge-url ""` turns it off, and then nobody new can
+join. On a host where Tailscale runs, members who are on the same tailnet also
+connect to the server directly; a tailnet login alone admits nobody
+([networking.md](networking.md#tailscale)).
 
 Setup asks these questions. Enter accepts the default shown in brackets:
 
@@ -86,9 +86,8 @@ Setup asks these questions. Enter accepts the default shown in brackets:
 | `Continue without Docker` | Asked only when Docker does not answer. Enter stops with nothing written. Install or start Docker, then run setup again. |
 | `SSH listen address for Cloudfield, not the system sshd` | Enter keeps `:2222`. |
 | `Data directory` | Enter keeps `/var/lib/aether`. |
-| `Use Tailscale to reach this server` | Asked only when Tailscale runs on this host. A **tailnet** is a private network made with Tailscale. Enter (yes) signs people in by their tailnet login; answer no when your computer is not on this tailnet, and setup turns tailnet sign-in off and uses the edge. |
-| `Let anyone on the tailnet join ...`, `Dashboard HTTPS port` | Asked after a yes. Enter keeps admin approval for new members and the dashboard on port 443 for phones ([networking.md](networking.md#who-is-let-in)). |
-| `Turn on the edge too` | Asked after a yes. Enter (no) keeps the edge off; yes also lets devices off the tailnet in. |
+| `Let members on the tailnet connect directly` | Asked only when Tailscale runs on this host. A **tailnet** is a private network made with Tailscale. Enter (yes) lets members signed in with GitHub who are on it connect to the server directly and open its dashboard on a phone ([networking.md](networking.md#tailscale)); no turns that off. |
+| `Dashboard HTTPS port` | Asked after a yes. Enter serves the dashboard on port 443 to phones on the tailnet. |
 | `Write it` | Enter writes `/etc/aether/server.conf` and the systemd unit. |
 | `Let agents use Docker inside their sessions?` | Enter installs Sysbox, the container runtime that lets agents run Docker inside their sessions (Ubuntu and Debian only). |
 
@@ -114,14 +113,12 @@ yellow. `NO_COLOR=1` or `TERM=dumb` turns color off. sudo drops `NO_COLOR`,
 so run the server command as `sudo NO_COLOR=1 cloudfield-server setup` or
 with `TERM=dumb`.
 
-On a tailnet without the edge or a key requirement, item 2 only installs
-Cloudfield and item 3 is `cloudfield link <tailnet name>`, this host's
-MagicDNS name, plus the dashboard's `https://` address when setup turned it
-on. Any other setup without the edge (no tailnet, a key required too, or SSH
-bound to an address off the tailnet) gets an item 1 that first turns the edge
-on with `cloudfield-server config set edge-url https://edge.cloudfield.ai`,
-and an item 3 that prints a claim code with `cloudfield-server edge claim-code`
-before using it.
+A config with the edge off, which only an earlier release or `config set
+edge-url ""` leaves and `cloudfield-server install` keeps, gets an item 1 that
+first turns the edge on with `cloudfield-server config set edge-url
+https://edge.cloudfield.ai`, and an item 3 that prints a claim code with
+`cloudfield-server edge claim-code` before using it. The claim code is the only
+way to a fresh server's first admin.
 
 > [!WARNING]
 > Whoever uses the claim link first becomes the server's super admin. It is
@@ -129,15 +126,17 @@ before using it.
 > prints a new one until someone has joined.
 
 Item 1 starts the server: run it now, on the server. Item 2 is step 1 on your
-computer, if you have not done it, and with the edge signs you in. Item 3 is
-step 3, so with the edge keep the claim code.
+computer, if you have not done it, and signs you in. Item 3 is step 3, so keep
+the claim code.
 
-Setup never leaves a server with neither: the edge is how a person signs in
-when the tailnet does not. Setup from an older release, such as v0.10.0, says
-`aether` where these steps say `cloudfield`: the same CLI.
+Setup always leaves the edge on: it is how a person signs in and joins. Run
+again on a server set up with Tailscale alone, it says it turns the edge on
+and that the tailnet logins signing in today keep working. Setup from an older
+release, such as v0.10.0, says `aether` where these steps say `cloudfield`: the
+same CLI.
 
 It worked if `sudo cfd-server edge status` shows `connection  connected since
-<time>`, or without the edge, `systemctl status cloudfield-server` shows `active`.
+<time>`.
 
 ### Set up over ssh, for agents and scripts
 
@@ -146,7 +145,7 @@ there must not ask for a password), run the steps non-interactively:
 
 ```sh
 ssh <user>@<server> 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none'
-ssh <user>@<server> 'sudo cloudfield-server install --edge-url https://edge.cloudfield.ai'
+ssh <user>@<server> 'sudo cloudfield-server install'
 ssh <user>@<server> 'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server'
 ssh <user>@<server> "timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'"
 ssh <user>@<server> 'sudo cloudfield-server edge claim-code'
@@ -158,28 +157,24 @@ claim code goes to step 3: `cfd login`, then `cfd link --claim <code>`.
 
 ## 3. Link from your machine
 
-Do this on your computer, with what step 2 printed: a tailnet host name or a
-claim link. Linking saves the server in your client config. The first person to
-link a fresh server becomes its **super admin**; there is no
-password. In the desktop app, which opens at **Onboarding → Connect** until it
-is linked, answer **How does this computer reach your server?**:
+Do this on your computer, with the claim link step 2 printed. Linking saves
+the server in your client config. The first person to claim a fresh server
+becomes its **super admin**; there is no password. In the desktop app, which
+opens at **Onboarding → Connect** until it is linked, choose **Cloudfield
+relay**:
 
 | Choice | When | Then |
 | --- | --- | --- |
-| **Tailscale** (recommended) | This computer is on the server's tailnet. | Enter the name setup printed in **Server's tailnet name**, and click **Link**. |
 | **Cloudfield relay** | Setup printed a claim link, or someone sent you an invitation. | Click **Sign in with GitHub**, open the address shown and confirm the code. Paste the claim link into **Claim or invite link** and click **Claim and link**. Or paste either link into **Have an invitation or claim link?** first. |
-| **SSH address** | This computer reaches the server's SSH port directly on the tailnet, such as by its tailnet IP. The server signs you in by your tailnet login. | Enter `<server-host>:2222`, then click **Link**. |
 
 Opening the claim link on your computer opens the relay choice with the link
 filled in.
 
 Or in a terminal:
 
-- On a tailnet: `cfd link <server-host>`.
-- Through the edge: run `cfd login`, open the address it prints, sign in
-  with GitHub, and enter the code on that edge page. Then run
-  `cfd link --claim '<claim link>'`, or
-  `cfd link --claim <server id>-<secret>`.
+Run `cfd login`, open the address it prints, sign in with GitHub, and enter
+the code on that edge page. Then run `cfd link --claim '<claim link>'`, or
+`cfd link --claim <server id>-<secret>`.
 
 On Windows, type `aether` instead of `cfd` for a command that takes a
 link: `cfd.cmd` passes it to `cmd.exe`, which splits it at the `&`
@@ -202,9 +197,9 @@ edge.cloudfield.ai as <your name> (super_admin).`
 cannot be reached, `cfd status` prints what this computer holds and the
 error, then exits 1.
 
-On a tailnet the server knows you by your tailnet login. Everywhere else it
-knows you by the GitHub account you signed in with; SSH keys sign nobody in
-([networking.md](networking.md)).
+The server knows you by the GitHub account you signed in with; SSH keys and
+tailnet logins let nobody new in. On the server's tailnet your computer
+connects directly, with nothing to type ([networking.md](networking.md#tailscale)).
 
 Optional: set the name and email your agents commit as (otherwise they commit
 as your display name at `<member-id>@aether.local`):
