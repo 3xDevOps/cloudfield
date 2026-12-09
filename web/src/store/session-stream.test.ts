@@ -149,6 +149,30 @@ describe('the session stream owner', () => {
     }
   })
 
+  it('forgets a pending takeover when the stream drops, since the server cancels it', async () => {
+    const { store, stop, session } = setup(false)
+    try {
+      session.open({ has_control: false })
+      const start = Date.parse('2026-10-06T10:00:00Z')
+      session.send({
+        type: 'takeover', ok: true,
+        takeover: {
+          id: 't1', requester_member_id: 'mem_bob', requester_session_id: session.header().control_session_id,
+          holder_session_id: 'alice-tab', holder_generation: 3, phase: 'holding',
+          hold_started_at: new Date(start).toISOString(), hold_deadline: new Date(start + 3000).toISOString(),
+          server_now: new Date(start).toISOString(),
+        },
+      })
+      expect(store.getState().acpSessions.run_1?.takeover).toMatchObject({ id: 't1', phase: 'holding' })
+      session.close(1006)
+      await vi.advanceTimersByTimeAsync(0)
+      ScriptedSession.last().open({ has_control: false })
+      expect(store.getState().acpSessions.run_1).toMatchObject({ stream: 'live', takeover: undefined })
+    } finally {
+      stop()
+    }
+  })
+
   it('closes a stream whose release gets no answer after two seconds', () => {
     const { stop, session } = setup()
     session.open({ has_control: true, control_generation: 2 })

@@ -2,6 +2,8 @@ export interface FileTarget {
   path: string
   line?: number
   column?: number
+  /** A search match on that line: the server's cut of the line, and the match's place in it. */
+  match?: { text: string; start: number; end: number }
 }
 
 export interface PathMatch extends FileTarget {

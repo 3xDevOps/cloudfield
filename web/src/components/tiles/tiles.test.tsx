@@ -8,14 +8,15 @@ import { changeTiles, openToSide } from '@/components/tiles/area'
 import { TileArea } from '@/components/tiles/tile-area'
 import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
-import { bindRouteToUrl } from '@/lib/url-state'
+import { bindRouteToUrl, routeFromQuery, routeQuery } from '@/lib/url-state'
 import { lookupRoute } from '@/routes/registry'
 import { RunFrame, type FrameTile } from '@/routes/run'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import type { RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
+import { diffSnapshot, initialDiff } from '@/store/diff'
 import { toRecord } from '@/store/runs'
-import { closeTile, emptyTiles, openTab, pickTab, splitTile, tileList, type TileLayout, type ViewContext } from '@/store/tiles'
+import { closeRun, closeTile, emptyTiles, openTab, pickTab, splitTile, tileList, type TileLayout, type ViewContext } from '@/store/tiles'
 import { ScriptedSession } from '@/test/acp-stream'
 import { alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
@@ -65,6 +66,12 @@ function show(runId = 'run_1', view?: RunView) {
   return render(<Page />)
 }
 
+/** A session on a panel view as the view of its tab, as Open in its own tile leaves it. */
+function showOwn(runId: string, view: RunView) {
+  act(() => changeTiles((layout, ctx) => openTab(layout, layout.focused, runId, ctx, view)))
+  return render(<Page />)
+}
+
 /** Lays every element out at this size, which jsdom never does. */
 function sized(width: number, height: number) {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width, height, left: 0, top: 0, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) })
@@ -81,6 +88,8 @@ const tiles = () => screen.getAllByRole('region', { name: /, tile \d+ of \d+$/ }
 const tile = (n: number) => within(tiles()[n - 1])
 const names = () => tiles().map((node) => node.getAttribute('aria-label'))
 const strip = (n: number) => within(tile(n).getByRole('tablist', { name: 'Sessions in this tile' }))
+const mainView = (n: number) => within(tile(n).getByRole('tablist', { name: 'Main view' }))
+const panelSwitch = (n: number, name: string) => within(tile(n).getByRole('group', { name: 'Panels' })).getByRole('button', { name })
 const tabs = () => tileList(state().tiles.root).map((node) => node.tabs.map((tab) => tab.runId))
 const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, ...init })
 /** A session that mounts inside an event renders a microtask later under jsdom. */
@@ -99,9 +108,12 @@ beforeEach(() => {
     activeWorkspace: workspace.id,
     ownerFilter: '',
     runs: Object.fromEntries(seeds.map((seed) => [seed.id, toRecord(seed)])),
+    diffs: {},
     runViewMemory: {},
     tiles: emptyTiles(),
     savedTiles: {},
+    runPanelMemory: {},
+    savedRunPanels: {},
     roomMessages: {},
     roomStatus: {},
     acpSessions: {},
@@ -123,7 +135,7 @@ describe('one session', () => {
     expect(names()).toEqual([`${first}, Chat, tile 1 of 1`])
     expect(tiles()[0].className).toContain('after:border-transparent')
     expect(screen.getByRole('heading', { level: 1, name: first })).toBeDefined()
-    expect(screen.getByRole('tablist', { name: 'Session views' })).toBeDefined()
+    expect(mainView(1).getByRole('tab', { name: 'Chat', selected: true })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Maximize' })).toBeNull()
     expect(screen.queryByRole('separator')).toBeNull()
     expect(frames.get('run_1:session')).toMatchObject({ focused: true, controls: true, alone: true, terminalHost: true })
@@ -328,9 +340,9 @@ describe('a session in two tiles', () => {
 
   it('marks a view shown in another tile with an arrow that says where, and jumps there', async () => {
     chatAndChanges()
-    const changes = within(tile(1).getByRole('tablist', { name: 'Session views' })).getByRole('tab', { name: 'Changes' })
+    const changes = panelSwitch(1, 'Changes')
     expect(changes.querySelector('svg.lucide-arrow-up-right')).not.toBeNull()
-    expect(await hintOn(changes)).toBe('On screen in the tile at right')
+    act(() => changes.focus())
     expect(tiles()[1].className).toContain('after:border-dashed')
     fireEvent.blur(changes)
     expect(tiles()[1].className).not.toContain('after:border-dashed')
@@ -339,8 +351,198 @@ describe('a session in two tiles', () => {
     expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
     expect(tabs()).toEqual([['run_1'], ['run_1']])
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
-    const chat = within(tile(2).getByRole('tablist', { name: 'Session views' })).getByRole('tab', { name: 'Chat' })
-    expect(await hintOn(chat)).toBe('On screen in the tile at left')
+    const chat = mainView(2).getByRole('tab', { name: 'Chat, On screen in the tile at left' })
+    expect(chat.querySelector('svg.lucide-arrow-up-right')).not.toBeNull()
+    fireEvent.mouseDown(chat)
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tabs()).toEqual([['run_1'], ['run_1']])
+  })
+
+  it('keeps the repo a Changes tile shows when another tile\'s arrow jumps to it', () => {
+    show()
+    beside('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
+    expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  it('keeps the repo a Changes view shows when a panel opens beside it', () => {
+    showOwn('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(panelSwitch(1, 'Files'))
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs', panels: ['files'] })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    act(() => useStore.setState({ route: routeFromQuery(routeQuery(state().route)) }))
+    expect(state().route.params).toEqual({ runId: 'run_1', view: 'files', main: 'changes', repo: 'wsp_docs' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  it('shows the repo Changes showed beside a panel on Back to that entry', async () => {
+    const stop = bindRouteToUrl(useStore)
+    showOwn('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(panelSwitch(1, 'Files'))
+    act(() => state().navigate('run', { runId: 'run_2' }))
+    act(() => changeTiles((layout) => closeRun(layout, 'run_1')))
+    expect(tileList(state().tiles.root).flatMap((tile) => tile.tabs).some((tab) => tab.runId === 'run_1')).toBe(false)
+    act(() => window.history.back())
+    await waitFor(() => expect(state().route.params).toMatchObject({ runId: 'run_1', view: 'files', main: 'changes' }))
+    expect(tileList(state().tiles.root).flatMap((tile) => tile.tabs).find((tab) => tab.runId === 'run_1')).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    stop()
+  })
+
+  it('keeps the repo a background tab\'s Changes shows when a panel switch brings it forward', () => {
+    show()
+    arrange((layout, ctx) => openTab(layout, layout.focused, 'run_1', ctx, 'changes'))
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.mouseDown(strip(1).getAllByRole('tab')[0])
+    expect(names()).toEqual([`${first}, Chat, tile 1 of 1`])
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    expect(names()).toEqual([`${first}, Changes, tile 1 of 1`])
+    expect(tileList(state().tiles.root)[0].tabs[1]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  /** Chat at left with a git card for one file, and Changes at right on the docs repo. */
+  function changesOnDocs() {
+    useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
+    show()
+    beside('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+  }
+  const gitCard = () => within(tile(1).getByRole('region', { name: 'Changes' }))
+
+  it('keeps the repo a Changes tile shows when the git card\'s or the header\'s Review opens it', () => {
+    act(() => state().upsertRun({ ...seeds[0], status: 'needs-attention', state: 'finished' }))
+    changesOnDocs()
+    for (const review of [() => within(tiles()[0].querySelector('header')!).getByRole('button', { name: 'Review' }), () => gitCard().getByRole('button', { name: 'Review' })]) {
+      fireEvent.pointerDown(tiles()[0])
+      fireEvent.click(review())
+      expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
+      expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+      expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+      expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    }
+  })
+
+  it('shows the primary repo for a file the git card opens, which is one of the primary repo\'s', () => {
+    changesOnDocs()
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.click(gitCard().getByRole('button', { name: /1 file changed/ }))
+    fireEvent.click(gitCard().getByRole('button', { name: /a\.go/ }))
+    expect(tileList(state().tiles.root)[1].tabs[0]).not.toHaveProperty('repo')
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', file: 'a.go' })
+    expect(frames.get('run_1:changes')?.params).not.toHaveProperty('repo')
+  })
+
+  it('shows the primary repo the Repos tabs pick, and on Back the repo each entry showed, from its tile or another', async () => {
+    const stop = bindRouteToUrl(useStore)
+    useStore.setState((s) => ({ workspaces: { ...s.workspaces, wsp_docs: { ...workspace, id: 'wsp_docs', name: 'docs-site' } } }))
+    act(() => state().upsertRun({ ...seeds[0], repos: [
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1', primary: true },
+      { workspace_id: 'wsp_docs', name: 'docs-site', path: '/repos/docs-site', branch: 'aether/run-1-docs', primary: false },
+    ] }))
+    show()
+    beside('run_1', 'changes')
+    await tile(2).findByRole('tablist', { name: 'Repos' })
+    const repo = (name: string) => within(tile(2).getByRole('tablist', { name: 'Repos' })).getByRole('tab', { name: new RegExp(`^${name}`) })
+    fireEvent.mouseDown(repo('docs-site'))
+    expect(repo('docs-site').getAttribute('aria-selected')).toBe('true')
+    fireEvent.mouseDown(repo('main-repo'))
+    expect(repo('main-repo').getAttribute('aria-selected')).toBe('true')
+    expect(tileList(state().tiles.root)[1].tabs[0]).not.toHaveProperty('repo')
+
+    act(() => window.history.back())
+    await waitFor(() => expect(repo('docs-site').getAttribute('aria-selected')).toBe('true'))
+    fireEvent.pointerDown(tiles()[0])
+    act(() => window.history.back())
+    await waitFor(() => expect(repo('main-repo').getAttribute('aria-selected')).toBe('true'))
+    expect(tileList(state().tiles.root)[1].tabs[0]).not.toHaveProperty('repo')
+    stop()
+  })
+
+  it('names the repo Changes shows in a phone\'s address after its view tabs leave Changes and come back', () => {
+    const stop = bindRouteToUrl(useStore)
+    atViewport(390, { pointer: 'coarse' })
+    show('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Chat/ }))
+    expect(state().route.params.view).toBe('session')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Changes/ }))
+    expect(routeFromQuery(new URLSearchParams(window.location.search)).params).toEqual({ runId: 'run_1', view: 'changes', repo: 'wsp_docs' })
+    stop()
+  })
+
+  it('shows the primary repo for a file a phone\'s Chat opens, whatever repo its Changes showed', () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
+    show('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Chat/ }))
+    const card = within(screen.getByRole('region', { name: 'Changes' }))
+    const list = card.getByRole('button', { name: /1 file changed/ })
+    // The list stays open from an earlier test of this session.
+    if (list.getAttribute('aria-expanded') !== 'true') fireEvent.click(list)
+    fireEvent.click(card.getByRole('button', { name: /a\.go/ }))
+    expect(state().route.params).toMatchObject({ view: 'changes', file: 'a.go' })
+    expect(state().route.params).not.toHaveProperty('repo')
+    expect(tileList(state().tiles.root).flatMap((tile) => tile.tabs).find((tab) => tab.runId === 'run_1')).not.toHaveProperty('repo')
+  })
+
+  it('leaves the repo of the tab a phone\'s Changes tab brings forward as it was', () => {
+    show()
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    beside('run_1', 'changes')
+    fireEvent.pointerDown(tiles()[0])
+    expect(tileList(state().tiles.root).map((tile) => tile.tabs[0].repo)).toEqual(['wsp_docs', undefined])
+    atViewport(390, { pointer: 'coarse' })
+    cleanup()
+    render(<Page />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Changes/ }))
+    const holder = tileList(state().tiles.root).flatMap((tile) => tile.tabs).find((tab) => tab.view === 'changes')
+    expect(holder).not.toHaveProperty('repo')
+    expect(state().route.params).not.toHaveProperty('repo')
+  })
+
+  it('names a panel switch and where its view is on screen in one hint', async () => {
+    chatAndChanges()
+    expect(await hintOn(panelSwitch(1, 'Changes'))).toBe('Changes\nOn screen in the tile at right')
+  })
+
+  it('outlines the tile a Main view tab part points at while the pointer or the keyboard is on it', () => {
+    show()
+    beside('run_1', 'trace')
+    const outlined = () => tiles()[1].className.includes('after:border-dashed')
+    const trace = mainView(1).getByRole('tab', { name: /^Trace/ })
+    fireEvent.pointerEnter(trace)
+    expect(outlined()).toBe(true)
+    fireEvent.pointerLeave(trace)
+    expect(outlined()).toBe(false)
+    act(() => trace.focus())
+    expect(outlined()).toBe(true)
+    fireEvent.blur(trace)
+    expect(outlined()).toBe(false)
+  })
+
+  it('marks a view open as a panel in another tile with an arrow that says where', () => {
+    show()
+    beside('run_1', 'trace')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes' }))
+    expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'trace', panels: ['changes'] })
+    expect(frames.get('run_1:session')?.arrows.changes).toMatchObject({ where: 'On screen in the tile at right' })
+    expect(panelSwitch(1, 'Changes').querySelector('svg.lucide-arrow-up-right')).not.toBeNull()
+    expect(panelSwitch(2, 'Changes').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
+    expect(tabs()).toEqual([['run_1'], ['run_1']])
   })
 
   it('draws the lines under the header in each of its tiles, so focus moves no pane', () => {
@@ -383,7 +585,7 @@ describe('a session in two tiles', () => {
 
   it('stays in the other tile when the click on an arrowed view then focuses the tab it pressed', async () => {
     chatAndChanges()
-    await userEvent.click(within(tile(1).getByRole('tablist', { name: 'Session views' })).getByRole('tab', { name: 'Changes' }))
+    await userEvent.click(panelSwitch(1, 'Changes'))
     expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
     expect(state().route.params).toMatchObject({ runId: 'run_1', view: 'changes' })
     expect(document.activeElement).toBe(tile(2).getByRole('heading', { level: 1, name: first }))
@@ -407,12 +609,14 @@ describe('a session in two tiles', () => {
   })
 
   it('skips a view another tile holds on ] and [', () => {
-    chatAndChanges()
-    act(() => state().navigate('run', { runId: 'run_1', view: 'terminal' }))
+    show()
+    beside('run_1', 'trace')
+    fireEvent.pointerDown(tiles()[0])
     press(']')
-    expect(state().route.params.view).toBe('files')
+    expect(state().route.params.view).toBe('session')
     press('[')
-    expect(state().route.params.view).toBe('terminal')
+    expect(state().route.params.view).toBe('session')
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
   })
 
   it('gives the controls to the focused tile, then to the sibling when that tile closes', () => {
@@ -427,12 +631,81 @@ describe('a session in two tiles', () => {
   })
 
   it('keeps a hidden view mounted in its tile until another tile shows it', () => {
+    const chats = () => document.querySelectorAll('[role=tabpanel][aria-label=Chat]')
+    show()
+    act(() => state().navigate('run', { runId: 'run_1', view: 'trace' }))
+    expect(chats()).toHaveLength(1)
+    expect(chats()[0].closest('[inert]')).not.toBeNull()
+    beside('run_1', 'session')
+    expect(chats()).toHaveLength(1)
+    expect(tiles()[1].contains(chats()[0])).toBe(true)
+  })
+
+  it('opens a panel in a tile of its own, which takes it out of the first tile', () => {
+    sized(1600, 900)
     show('run_1', 'changes')
-    act(() => state().navigate('run', { runId: 'run_1', view: 'session' }))
+    expect(names()).toEqual([`${first}, Chat, tile 1 of 1`])
+    expect(within(tile(1).getByRole('region', { name: 'Changes' })).getByRole('group', { name: 'Changes' })).toBeDefined()
+    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
+    expect(tile(1).queryByRole('region', { name: 'Changes' })).toBeNull()
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelectorAll('[role=group][aria-label=Changes]')).toHaveLength(1)
-    beside('run_1', 'changes')
-    expect(document.querySelectorAll('[role=group][aria-label=Changes]')).toHaveLength(1)
-    expect(tiles()[1].querySelector('[role=group][aria-label=Changes]')).not.toBeNull()
+    // The new tile's own main view keeps its switch in place, pressed and doing nothing.
+    const own = panelSwitch(2, 'Changes')
+    expect([own.getAttribute('aria-pressed'), own.getAttribute('aria-disabled')]).toEqual(['true', 'true'])
+    const layout = state().tiles
+    fireEvent.click(own)
+    expect(state().tiles).toBe(layout)
+  })
+
+  it('keeps the repo picked in a Changes panel when it opens in a tile of its own', () => {
+    sized(1600, 900)
+    show('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    fireEvent.pointerDown(tiles()[0])
+    expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  it.each([[1000, []], [2000, ['files']]])('closes the panels a pop-out leaves covering all of Chat, in a %ipx area', (width, left) => {
+    // A tile is its share of the area wide; only the sessions' own rows report a new size.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return DOMRect.fromRect({ width: (width * parseFloat(this.closest<HTMLElement>('[data-tile]')?.style.width || '100')) / 100, height: 800 })
+    })
+    const rows: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.matches('.h-full.min-w-0.flex-col')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    show('run_1', 'changes')
+    fireEvent.click(panelSwitch(1, 'Files'))
+    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    act(() => rows.forEach((report) => report()))
+    expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
+    expect(tileList(state().tiles.root)[0].tabs[0].panels ?? []).toEqual(left)
+  })
+
+  it('names the button for a new tab where the area has no room for a tile beside, and opens one', () => {
+    sized(800, 900)
+    show('run_1', 'changes')
+    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in a new tab' }))
+    expect(tabs()).toEqual([['run_1', 'run_1']])
+    expect(names()).toEqual([`${first}, Changes, tile 1 of 1`])
+  })
+
+  it('tells each tile how far its right edge sits from the area\'s, where a floating assistant lands', async () => {
+    sized(1600, 900)
+    show()
+    expect(frames.get('run_1:session')).toMatchObject({ right: 0 })
+    beside('run_2')
+    await settled()
+    expect([frames.get('run_1:session')!.right, frames.get('run_2:session')!.right]).toEqual([800, 0])
   })
 })
 
@@ -448,7 +721,7 @@ describe('the header row', () => {
     await settled()
     const rows = () => tiles().flatMap((node) => {
       const [strip, body] = node.children
-      const row = body.querySelector(':scope > div > div > header:first-child')!
+      const row = body.querySelector(':scope > div > header:first-child')!
       expect(strip.className).toContain('h-8')
       expect(row.className).toContain('h-8')
       return [strip, row]
@@ -469,7 +742,7 @@ describe('the header row', () => {
     await settled()
     const toolbars = () => tiles().map((node) => within(node).queryAllByRole('toolbar', { name: 'Session actions' }).length)
     expect(toolbars()).toEqual([1, 0, 1])
-    expect(within(header(2)).queryAllByRole('button')).toEqual([])
+    expect(within(header(2)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Changes', 'Files', 'Browser', 'Terminal'])
     expect(within(header(2)).getByText('Needs you').getAttribute('role')).toBeNull()
     expect(within(header(1)).getByRole('button', { name: 'Reply' }).className).not.toContain('bg-action')
     expect(primary()).toEqual([within(header(3)).getByRole('button', { name: 'Reply' })])
@@ -483,10 +756,8 @@ describe('the header row', () => {
     expect(primary()).toEqual([within(header(2)).getByRole('button', { name: 'Reply' })])
   })
 
-  it('sizes the row from its own width: icons for the view names under 800px, and under 560px no reason and Session tree under More', async () => {
-    const chat = () => within(tile(1).getByRole('tablist', { name: 'Session views' })).getByRole('tab', { name: 'Chat' })
+  it('sizes the row from its own width: under 560px no reason and Session tree under More', async () => {
     show('run_3')
-    expect(chat().textContent).toBe('Chat')
     expect(header(1).textContent).toContain('Which schema?')
     expect(within(header(1)).getByRole('button', { name: /^Session tree: / })).toBeDefined()
     cleanup()
@@ -494,8 +765,6 @@ describe('the header row', () => {
     sized(700, 800)
     show('run_3')
     await settled()
-    expect(chat().textContent).toBe('')
-    expect(await hintOn(chat())).toBe('Chat')
     expect(header(1).textContent).toContain('Which schema?')
     expect(within(header(1)).getByRole('button', { name: /^Session tree: / })).toBeDefined()
     cleanup()
@@ -503,7 +772,6 @@ describe('the header row', () => {
     sized(500, 800)
     show('run_3')
     await settled()
-    expect(chat().textContent).toBe('')
     expect(within(header(1)).getByRole('status').textContent).toBe('Needs you')
     expect(header(1).textContent).not.toContain('Which schema?')
     expect(within(header(1)).queryByRole('button', { name: /^Session tree: / })).toBeNull()
@@ -628,7 +896,8 @@ describe('focus', () => {
     expect(tabs()).toEqual([['run_1'], ['run_2']])
 
     act(() => useStore.setState({ route: { name: 'run', params: { runId: 'run_4', view: 'changes' } } }))
-    expect(names()).toEqual(['tidy the readme, Changes, tile 1 of 2', `${second}, Chat, tile 2 of 2`])
+    expect(names()).toEqual(['tidy the readme, Chat, tile 1 of 2', `${second}, Chat, tile 2 of 2`])
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('true')
     stop()
   })
 })
@@ -667,7 +936,7 @@ describe('the composer', () => {
   })
 
   it('docks one line under another view until c opens it with a toolbar that takes no press before the pointer moves, keeps it open when its tile loses focus, and leaves the session with one field once its Chat is on screen', async () => {
-    show('run_1', 'changes')
+    show('run_1', 'trace')
     await settled()
     expect(tile(1).queryByText('Connecting to the agent…')).toBeNull()
     await live('run_1', 1)
@@ -676,7 +945,7 @@ describe('the composer', () => {
     press('c')
     expect(document.activeElement).toBe(docked)
     expect(docked.rows).toBe(2)
-    expect(state().route.params.view).toBe('changes')
+    expect(state().route.params.view).toBe('trace')
     const footer = tile(1).getByRole('button', { name: 'Attach files' }).closest('.wrap-from-end')!
     expect(footer.className).toContain('pointer-events-none')
     fireEvent.pointerMove(window)
@@ -706,15 +975,132 @@ describe('the composer', () => {
   })
 
   it('opens Chat for the header Reply even where a docked field could take the answer', async () => {
-    show('run_3', 'changes')
+    show('run_3', 'trace')
     await settled()
     await live('run_3', 1)
+    expect(fields(1)).toHaveLength(1)
     fireEvent.click(tile(1).getByRole('button', { name: 'Reply' }))
     expect(state().route.params).toEqual({ runId: 'run_3', view: 'session' })
   })
 
-  it('focuses the composer for Reply when the session\'s Chat is in a parked tile', async () => {
+  it('keeps the panels covering a narrow tile when its Main view tab picks a view another tile shows', async () => {
+    // Two tiles fit side by side, and each is narrow enough for its panels to cover its main view.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.closest('[data-tile]') ? 500 : 1000
+      return { width, height: 800, left: 0, top: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
     show('run_3', 'changes')
+    beside('run_3', 'trace')
+    await settled()
+    expect(mainView(1).getAllByRole('tab').map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false'])
+    const trace = mainView(1).getByRole('tab', { name: /^Trace/ })
+    fireEvent.mouseDown(trace)
+    fireEvent.click(trace)
+    expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
+  })
+
+  it('docks a field beside a Chat that panels cover, and leaves the message to Chat once they close', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.closest('[data-tile]') ? 500 : 1000
+      return { width, height: 800, left: 0, top: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    show('run_1', 'changes')
+    beside('run_1', 'trace')
+    await settled()
+    await live('run_1', 1)
+    await waitFor(() => expect(fields(2)).toHaveLength(1))
+    fireEvent.click(tile(1).getByRole('button', { name: 'Close Changes' }))
+    await settled()
+    expect(fields(2)).toEqual([])
+  })
+
+  it('leaves the message to Chat once its panels stop covering it after a trip to phone width', async () => {
+    const resize = atViewport(1280)
+    let width = 500
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const across = this.closest('[data-tile]') ? width : 1000
+      return { width: across, height: 800, left: 0, top: 0, right: across, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    const rows: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.matches('.h-full.min-w-0.flex-col')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    show('run_1', 'changes')
+    beside('run_1', 'trace')
+    await settled()
+    await live('run_1', 1)
+    await waitFor(() => expect(fields(2)).toHaveLength(1))
+    fireEvent.pointerDown(tiles()[0])
+    resize(700)
+    act(() => rows.forEach((report) => report()))
+    width = 900
+    resize(1920)
+    act(() => rows.forEach((report) => report()))
+    await settled()
+    expect(fields(2)).toEqual([])
+  })
+
+  it('closes the panels covering a view in a narrow tile when another tile\'s arrow to it is pressed, but not a panel pressed there', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.closest('[data-tile]') ? 500 : 1000
+      return { width, height: 800, left: 0, top: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    show('run_3', 'changes')
+    beside('run_3', 'trace')
+    await settled()
+    fireEvent.click(panelSwitch(2, 'Changes'))
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
+
+    fireEvent.pointerDown(tiles()[1])
+    const chat = mainView(2).getByRole('tab', { name: 'Chat, On screen in the tile at left' })
+    fireEvent.mouseDown(chat)
+    fireEvent.click(chat)
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0].panels).toBeUndefined()
+    expect(mainView(1).getByRole('tab', { name: 'Chat', selected: true })).toBeDefined()
+  })
+
+  it('closes the panels covering a view in a narrow tile when another tile\'s picker picks it', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.closest('[data-tile]') ? 500 : 1000
+      return { width, height: 800, left: 0, top: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    show('run_3', 'changes')
+    beside('run_3', 'trace')
+    await settled()
+    fireEvent.click(panelSwitch(2, 'Changes'))
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
+
+    const stop = bindRouteToUrl(useStore)
+    const entries = window.history.length
+    await userEvent.click(tile(2).getByRole('button', { name: 'Add a tab' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('option', { name: 'Chat' }))
+    stop()
+    expect(window.history.length).toBe(entries)
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0].panels).toBeUndefined()
+    expect(mainView(1).getByRole('tab', { name: 'Chat', selected: true })).toBeDefined()
+  })
+
+  it('keeps the repo a Changes tile shows when another tile\'s picker picks Changes', async () => {
+    showOwn('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    beside('run_1', 'trace')
+    await userEvent.click(tile(2).getByRole('button', { name: 'Add a tab' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('option', { name: 'Changes' }))
+    expect(state().tiles.focused).toBe(tiles()[0].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  it('focuses the composer for Reply when the session\'s Chat is in a parked tile', async () => {
+    show('run_3', 'trace')
     beside('run_3', 'session')
     await settled()
     await live('run_3', 2)
@@ -725,12 +1111,13 @@ describe('the composer', () => {
   })
 
   it('docks no field under a Browser or a Standard session', async () => {
-    show('run_2', 'browser')
+    showOwn('run_2', 'browser')
     await settled()
+    expect(names()).toEqual([`${second}, Browser, tile 1 of 1`])
     new ScriptedSession(StubSocket.last()).open()
     expect(fields(1)).toEqual([])
     act(() => state().upsertRun(run({ id: 'run_5', task: 'bump the lockfile' })))
-    act(() => state().navigate('run', { runId: 'run_5', view: 'changes' }))
+    act(() => changeTiles((layout, ctx) => openTab(layout, layout.focused, 'run_5', ctx, 'changes')))
     // React holds a view that suspends back until 300 ms after the last placeholder it showed.
     await waitFor(() => expect(names()).toEqual(['bump the lockfile, Changes, tile 1 of 1']))
     expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull()
@@ -1002,7 +1389,7 @@ describe('accessibility', () => {
       const panel = document.getElementById(selected.getAttribute('aria-controls')!)!
       expect(panel.getAttribute('role')).toBe('tabpanel')
       expect(panel.parentElement).toBe(node)
-      expect(within(panel).getByRole('tablist', { name: 'Session views' })).toBeDefined()
+      expect(within(panel).getByRole('tablist', { name: 'Main view' })).toBeDefined()
     }
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${second}, Chat, tile 2 of 2`])
     const headings = screen.getAllByRole('heading', { level: 1 })

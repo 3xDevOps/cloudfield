@@ -12,6 +12,7 @@ import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ApiError, type Api, readFileBase64 } from '@/lib/api'
+import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
 import { errorSentence, formatBytes } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
@@ -83,15 +84,6 @@ function Value({ text }: { text: string }) {
 }
 
 const memoryKinds = new Set(['decision', 'convention', 'gotcha', 'preference'])
-
-function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
-  const native = Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array<ArrayBuffer> }
-  if (native.fromBase64) return native.fromBase64(b64)
-  const text = atob(b64)
-  const bytes = new Uint8Array(text.length)
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i)
-  return bytes
-}
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   if (!crypto.subtle) throw new Error('this page is not a secure context, so the browser cannot check the file’s SHA-256; open the dashboard over https or on localhost. Nothing was saved')

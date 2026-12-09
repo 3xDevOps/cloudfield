@@ -31,7 +31,7 @@ describe('aether.ui persistence', () => {
     const store = createRootStore()
     expect(store.getState()).toMatchObject({ ownerFilter: '', activeWorkspace: 'wsp_1' })
     expect(store.getState()).not.toHaveProperty('mineOnly')
-    expect(stored()).toMatchObject({ version: 13 })
+    expect(stored()).toMatchObject({ version: 14 })
     expect(stored().state).not.toHaveProperty('mineOnly')
   })
 })

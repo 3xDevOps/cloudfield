@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { Toaster, toast } from 'sonner'
 import { ApiError } from '@/lib/api'
+import { bindRouteToUrl, historyDepth } from '@/lib/url-state'
 import type { Event, GatewayCapabilities, LinkStatus, Run, RunListResult } from '@/lib/types'
 import { board } from '@/routes/board/selectors'
 import { createRootStore } from '@/store'
@@ -13,6 +14,7 @@ import { addMergeProposal, dropMergeProposal, loadMergeProposals } from '@/store
 import { stateContextOf } from '@/store/selectors'
 import { saveSnapshot } from '@/lib/snapshot-cache'
 import { applyEvent, connect, hydrate } from '@/store/sync'
+import { splitTile } from '@/store/tiles'
 import {
   alice,
   bob,
@@ -300,6 +302,34 @@ describe('hydrate', () => {
         name: 'run',
         params: { runId: 'run_1' },
       })
+    })
+
+    it('names the main view beside a panel the link opens, in its own entry, so Back to it returns there', async () => {
+      window.history.replaceState({}, '', '/?run=run_1&view=changes')
+      const store = createRootStore()
+      onTestFinished(bindRouteToUrl(store))
+      await hydrate(store, fakeApi())
+
+      expect(store.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'changes', main: 'session' } })
+      expect(window.location.search).toBe('?run=run_1&view=changes&main=session')
+      expect(historyDepth()).toBe(0)
+    })
+
+    it('names the repo its tab\'s Changes shows when the link names none, so a reload shows that repo again', async () => {
+      window.history.replaceState({}, '', '/?run=run_1&view=changes&main=session')
+      const store = createRootStore()
+      const identity = `${window.location.origin}\u0000${serverInfoFixture.tailnet_hostname ?? ''}\u0000${serverInfoFixture.member.id}`
+      const saved = createRootStore()
+      saved.getState().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' })
+      saved.setState((state) => ({ tiles: splitTile(state.tiles, state.tiles.focused, 'right') }))
+      saved.getState().navigate('run', { runId: 'run_2' })
+      store.setState({ savedTiles: { [identity]: saved.getState().tiles } })
+      onTestFinished(bindRouteToUrl(store))
+      await hydrate(store, fakeApi())
+
+      expect(store.getState().route.params).toMatchObject({ runId: 'run_1', view: 'changes', repo: 'wsp_docs' })
+      expect(window.location.search).toBe('?run=run_1&view=changes&main=session&repo=wsp_docs')
+      expect(historyDepth()).toBe(0)
     })
 
     it('stays on the board for a completed member requesting a run they cannot see', async () => {

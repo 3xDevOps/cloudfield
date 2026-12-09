@@ -1033,7 +1033,7 @@ func atomicConfigWrite(owner, root *os.Root, name string, content []byte, mode o
 		beforeConfigRename()
 		rename := parent.Rename
 		if expectedTarget == nil {
-			rename = func(from, to string) error { return renameCacheEntry(parent, from, parent, to) }
+			rename = func(from, to string) error { return rootfs.RenameNoReplace(parent, from, parent, to) }
 		}
 		if err := rename(tmp, target); err != nil {
 			_ = parent.Remove(tmp)

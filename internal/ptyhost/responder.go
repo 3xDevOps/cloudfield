@@ -241,10 +241,18 @@ func appendColorReport(out []byte, index int, rgb uint32) []byte {
 	return fmt.Appendf(out, "rgb:%04x/%04x/%04x\x1b\\", ((rgb>>16)&255)*257, ((rgb>>8)&255)*257, (rgb&255)*257)
 }
 
+// OSC 104 (every indexed color), 110, 111 and 112 (foreground, background,
+// cursor) restore a viewer's own defaults, which are its theme.
+const restoreViewerColors = "\x1b]104\x1b\\\x1b]110\x1b\\\x1b]111\x1b\\\x1b]112\x1b\\"
+
+// A slot at its default stays in the viewer's theme rather than xterm's black
+// and white. Restoring first also clears a reconnecting viewer's prior palette.
 func (p *terminalPalette) appendSnapshot(out []byte) []byte {
+	out = append(out, restoreViewerColors...)
 	for i, color := range p.colors {
-		// Restore all slots: a reconnecting viewer may have a prior palette.
-		out = appendColorReport(out, i, color)
+		if color != defaultTerminalColor(i) {
+			out = appendColorReport(out, i, color)
+		}
 	}
 	return out
 }

@@ -1337,7 +1337,7 @@ with jsdom:
 ```sh
 cd web
 bun run test                               # all of them
-bun run test src/routes/files/home.test.tsx
+bun run test src/routes/files/explorer.test.tsx
 ```
 
 Each test file runs in its own process, two at a time locally and four at a
@@ -1609,7 +1609,7 @@ cloudfield 634dc0838 (634dc0838)
 
 ## The browser companion
 
-A session's Browser tab is a Chromium in its own container, the companion,
+A session's Browser view drives a Chromium in its own container, the companion,
 built from `images/browser/`. It needs no display, host browser or host
 browser libraries, but it does need a working kernel user-namespace and
 AppArmor policy on Ubuntu. A sandbox failure must fail the check: do not

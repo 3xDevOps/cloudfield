@@ -216,7 +216,7 @@ test('a file path opens that file in the run’s Files view', () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'notes.md' }))
 
-  expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: active.id, view: 'files', file: 'notes.md' } })
+  expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: active.id, view: 'files', file: 'notes.md', main: 'session' } })
   expect(screen.queryByRole('button', { name: 'db/schema.sql' })).toBeNull()
 })
 
@@ -234,6 +234,25 @@ test('nothing changed is an empty state with nothing to publish', async () => {
   renderDiff()
   expect(screen.getByRole('heading', { name: 'No changes yet' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Publish…' })).toBeNull()
+})
+
+test('a view under 520px tall shows the one-row git card, and neither card offers to review the changes it sits in', async () => {
+  seed(ready)
+  useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [] } })
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 480, height: 400 }))
+  const short = renderDiff()
+  const card = await screen.findByRole('region', { name: 'Branch and pull request' })
+  await waitFor(() => expect(card.textContent).toContain('0 ahead'))
+  expect(within(card).queryByRole('region', { name: 'Merge readiness' })).toBeNull()
+  expect(within(card).queryByRole('button', { name: 'Review changes' })).toBeNull()
+  short.unmount()
+
+  rect.mockReturnValue(DOMRect.fromRect({ width: 480, height: 700 }))
+  renderDiff()
+  const full = await screen.findByRole('region', { name: 'Branch and pull request' })
+  expect(await within(full).findByRole('region', { name: 'Merge readiness' })).toBeTruthy()
+  expect(within(full).queryByRole('button', { name: 'Review changes' })).toBeNull()
+  rect.mockRestore()
 })
 
 test('recorded changes remain readable without checkout-only publishing', () => {

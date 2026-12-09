@@ -43,7 +43,8 @@ function Page() {
 /**
  * Lays the page out as a browser would, which jsdom never does: the area fills
  * the window, each tile takes its percentages of it, a strip is 32px tall and
- * its tabs are 100px wide. A sidebar row and a view segment are 10px squares.
+ * its tabs are 100px wide. A sidebar row, a panel switch and a panel's drag
+ * handle are 10px squares.
  */
 function show(width = 1600, height = 900) {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -54,7 +55,7 @@ function show(width = 1600, height = 900) {
     const tile = box(share(node.style.left, width), share(node.style.top, height), share(node.style.width, width), share(node.style.height, height))
     const tab = this.closest<HTMLElement>('[data-tab]')
     if (tab) return box(tile.left + [...node.querySelectorAll('[data-tab]')].indexOf(tab) * 100, tile.top, 100, 32)
-    if (this.role === 'tab') return box(tile.left, tile.top + 32, 10, 10)
+    if (this.closest('[role=group][aria-label=Panels], [title="Drag to a tile to open it there"]')) return box(tile.left, tile.top + 32, 10, 10)
     return this === node.firstElementChild ? box(tile.left, tile.top, tile.width, 32) : tile
   })
   act(() => useStore.getState().navigate('run', { runId: 'run_1' }))
@@ -73,7 +74,7 @@ const tiles = () => screen.getAllByRole('region', { name: /, tile \d+ of \d+$/ }
 const names = () => tiles().map((node) => node.getAttribute('aria-label')!.replace(/, tile.*/, ''))
 const row = (title: string) => screen.getByRole('button', { name: new RegExp(` · ${title} · `) })
 const sessionTab = (n: number, title: string) => within(within(tiles()[n - 1]).getByRole('tablist', { name: 'Sessions in this tile' })).getByRole('tab', { name: new RegExp(title) })
-const segment = (n: number, name: string) => within(within(tiles()[n - 1]).getByRole('tablist', { name: 'Session views' })).getByRole('tab', { name })
+const panelSwitch = (n: number, name: string) => within(within(tiles()[n - 1]).getByRole('group', { name: 'Panels' })).getByRole('button', { name })
 const chip = () => document.querySelector('[data-slot=drag-chip]')?.textContent
 const preview = () => document.querySelector<HTMLElement>('[data-slot=drop-preview]')
 const said = (words: string) => screen.getByText(words, { selector: '[role=status]' })
@@ -322,25 +323,26 @@ describe('dragging a tab', () => {
 describe('dragging a view', () => {
   it('tears a view off to the side, leaving a dashed slot while it is lifted', () => {
     show()
-    lift(segment(1, 'Changes'))
-    expect(segment(1, 'Changes').className).toContain('outline-dashed')
+    lift(panelSwitch(1, 'Changes'))
+    expect(panelSwitch(1, 'Changes').className).toContain('outline-dashed')
     over(1500, 450)
     expect(chip()).toBe(`${first}·ChangesSplit right`)
     expect(document.querySelector('[data-slot=drop-stays]')!.textContent).toBe(first)
     release(1500, 450)
     expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
-    expect(segment(1, 'Changes').className).not.toContain('outline-dashed')
+    expect(panelSwitch(1, 'Changes').className).not.toContain('outline-dashed')
   })
 
-  it('opens the view when a shaky click travels 4px and ends on the segment', () => {
+  it('opens the panel when a shaky click travels 4px and ends on its switch', () => {
     show()
-    fireEvent.pointerDown(segment(1, 'Changes'), { button: 0, pointerType: 'mouse', clientX: 5, clientY: 37 })
+    fireEvent.pointerDown(panelSwitch(1, 'Changes'), { button: 0, pointerType: 'mouse', clientX: 5, clientY: 37 })
     over(9, 41)
     expect(state().tileDrag).not.toBeNull()
     expect(preview()).toBeNull()
     release(9, 41)
-    fireEvent.click(segment(1, 'Changes'))
-    expect(names()).toEqual([`${first}, Changes`])
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    expect(names()).toEqual([`${first}, Chat`])
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('offers nothing on the tile whose tab already holds the view', async () => {
@@ -348,7 +350,7 @@ describe('dragging a view', () => {
     await beside('run_1', 'changes')
     await tab('run_2')
     const before = tabIds()
-    lift(segment(1, 'Changes'))
+    lift(panelSwitch(1, 'Changes'))
     over(1200, 450)
     expect(preview()).toBeNull()
     release(1200, 450)
@@ -356,14 +358,28 @@ describe('dragging a view', () => {
     expect(tabIds()).toEqual(before)
   })
 
-  it('opens a view on the click, not the press, and does not drag the view it shows', () => {
+  it('opens a panel on the click, not the press, and does not drag the view the tile shows', () => {
     show()
-    fireEvent.mouseDown(segment(1, 'Changes'))
+    fireEvent.mouseDown(panelSwitch(1, 'Changes'))
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('true')
     expect(names()).toEqual([`${first}, Chat`])
-    lift(segment(1, 'Chat'))
+    lift(within(within(tiles()[0]).getByRole('tablist', { name: 'Main view' })).getByRole('tab', { name: 'Chat' }))
     expect(state().tileDrag).toBeNull()
-    fireEvent.click(segment(1, 'Changes'))
-    expect(names()).toEqual([`${first}, Changes`])
+  })
+
+  it('drags an open panel out of its column into a tile of its own', () => {
+    show()
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    const panel = () => within(tiles()[0]).queryByRole('region', { name: 'Changes' })
+    lift(within(panel()!).getByTitle('Drag to a tile to open it there'))
+    over(1500, 450)
+    expect(chip()).toBe(`${first}·ChangesSplit right`)
+    release(1500, 450)
+    expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
+    expect(panel()).toBeNull()
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
   })
 
   it('moves the tab that already holds the view and never makes a second one', async () => {
@@ -371,7 +387,7 @@ describe('dragging a view', () => {
     await beside('run_1', 'changes')
     act(() => changeTiles((layout) => ({ ...layout, focused: tileList(layout.root)[0].id })))
     const before = tabIds()
-    lift(segment(1, 'Changes'))
+    lift(panelSwitch(1, 'Changes'))
     over(400, 850)
     release(400, 850)
     expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
@@ -382,7 +398,7 @@ describe('dragging a view', () => {
   it('adds the view as a tab on the middle of another tile', async () => {
     show()
     await beside('run_2')
-    lift(segment(1, 'Files'))
+    lift(panelSwitch(1, 'Files'))
     over(1200, 450)
     release(1200, 450)
     expect(tree()).toEqual(['row', ['run_1'], ['run_2', 'run_1']])

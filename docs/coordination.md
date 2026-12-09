@@ -1232,6 +1232,8 @@ searches GitHub with that login after each report of the agent and on each
 `run.close_check`, at most once a minute for a session and 10 times in any
 minute for a login. A report or check during a session's minute, or a search
 the login's limit held back, searches once more when that minute ends.
+Search results carry no branches, so a search also reads each pull request
+whose head branch is not recorded yet, at most 10 per search.
 A recorded pull request counts in
 [Success rate](insights.md#success-rate), the close check and session watches.
 

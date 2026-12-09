@@ -129,7 +129,10 @@ import type {
   WorkspaceMirrorAuth,
   WorkspaceMirrorResult,
   FileDiff,
+  FileDownload,
   FileRead,
+  FilesFindResult,
+  FilesSearchResult,
   FilesTreeResult,
   Permission,
   CloseOutcome,
@@ -1218,12 +1221,22 @@ export const api = {
     ),
   filesTree: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
     call<FilesTreeResult>('files.tree', params),
+  filesFind: (params: { workspace_id: string; run_id?: string; repo?: string }) =>
+    call<FilesFindResult>('files.find', params),
+  filesSearch: (params: { workspace_id: string; run_id?: string; repo?: string; query: string; regex?: boolean; case_sensitive?: boolean }, signal?: AbortSignal) =>
+    call<FilesSearchResult>('files.search', params, signal),
   filesRead: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
     call<FileRead>('files.read', params),
   filesWrite: (params: { workspace_id: string; run_id?: string; repo?: string; path: string; content: string; revision: string }) =>
     call<FileRead>('files.write', params),
-  filesUpload: (params: { workspace_id: string; run_id: string; repo?: string; path: string; content_base64: string }) =>
-    call<unknown>('files.upload', params),
+  filesUpload: (params: { workspace_id: string; run_id: string; repo?: string; path: string; content_base64: string; overwrite?: boolean }, signal?: AbortSignal) =>
+    call<unknown>('files.upload', params, signal),
+  filesDownload: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
+    call<FileDownload>('files.download', params),
+  filesRename: (params: { workspace_id: string; run_id: string; repo?: string; from: string; to: string }) =>
+    call<unknown>('files.rename', params),
+  filesRemove: (params: { workspace_id: string; run_id: string; repo?: string; path: string }) =>
+    call<unknown>('files.remove', params),
   homeTree: (path: string) => call<FilesTreeResult>('home.tree', { path }),
   homeRead: (path: string) => call<FileRead>('home.read', { path }),
   homeWrite: (params: { path: string; content: string; revision: string }) =>
@@ -1231,10 +1244,9 @@ export const api = {
   homeMkdir: (path: string) => call<unknown>('home.mkdir', { path }),
   homeRename: (from: string, to: string) => call<unknown>('home.rename', { from, to }),
   homeRemove: (path: string) => call<unknown>('home.remove', { path }),
-  homeUpload: (path: string, contentBase64: string, overwrite: boolean) =>
-    call<unknown>('home.upload', { path, content_base64: contentBase64, overwrite }),
-  homeDownload: (path: string) =>
-    call<{ content_base64: string; size: number }>('home.download', { path }),
+  homeUpload: (path: string, contentBase64: string, overwrite: boolean, signal?: AbortSignal) =>
+    call<unknown>('home.upload', { path, content_base64: contentBase64, overwrite }, signal),
+  homeDownload: (path: string) => call<FileDownload>('home.download', { path }),
   filesDiff: (runID: string, path: string, repo?: string) =>
     call<FileDiff>('files.diff', { run_id: runID, path, ...(repo ? { repo } : {}) }),
   disk: (signal?: AbortSignal) => get<DiskUsage>('/disk', signal),

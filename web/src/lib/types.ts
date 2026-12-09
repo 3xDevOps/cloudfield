@@ -496,6 +496,11 @@ export interface RecordedPullRequest {
   state: string
   merged_at?: string
   checked_at: string
+  /** Absent from a server that does not record them. */
+  title?: string
+  head_branch?: string
+  base_branch?: string
+  draft?: boolean
 }
 
 export interface RunRepo {
@@ -503,6 +508,7 @@ export interface RunRepo {
   name: string
   path: string
   branch: string
+  base_branch?: string
   primary: boolean
 }
 
@@ -1566,6 +1572,26 @@ export interface FilesTreeResult {
   entries: FileTreeEntry[]
 }
 
+/** files.find: every file path of a checkout or base branch, sorted. */
+export interface FilesFindResult {
+  paths: string[]
+  truncated: boolean
+}
+
+/** One matching line; `text.slice` by UTF-8 bytes `match_start` to `match_end` is the line's first match. */
+export interface FilesSearchMatch {
+  path: string
+  line: number
+  text: string
+  match_start: number
+  match_end: number
+}
+
+export interface FilesSearchResult {
+  matches: FilesSearchMatch[]
+  truncated: boolean
+}
+
 export interface FileRead {
   content: string
   truncated: boolean
@@ -1573,6 +1599,11 @@ export interface FileRead {
   size: number
   revision: string
   writable: boolean
+}
+
+export interface FileDownload {
+  content_base64: string
+  size: number
 }
 
 export interface FileDiff {

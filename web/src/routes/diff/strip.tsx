@@ -15,6 +15,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { useCardPrimary } from '@/components/workflow/git-data'
 import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
+import { tabRoomWhileUp } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { ConflictChips } from '@/routes/diff/conflict-chips'
 import type { PatchFile } from '@/routes/diff/parse'
@@ -91,9 +92,10 @@ export function SummaryStrip({
 
   return (
     <div
+      ref={tabRoomWhileUp}
       role="group"
       aria-label="Changes"
-      className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-seam bg-chrome px-2 py-0.5 text-ui-sm text-muted"
+      className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-seam bg-chrome py-0.5 pr-2 pl-tab-2 text-ui-sm text-muted"
     >
       <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]:flex">{counts}</span>
       <Menu>
@@ -180,7 +182,8 @@ function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; comparison
       <MenuTrigger asChild>
         <Button variant="ghost" size="sm">
           <History />
-          <span className="@max-[640px]:sr-only">
+          {/* Only the full set folds to the icon: a narrower one must say so. */}
+          <span className={comparison.kind === 'all' ? '@max-[640px]:sr-only' : undefined}>
             {comparison.kind === 'all' && 'All changes'}
             {comparison.kind === 'start' && 'Since the session started'}
             {comparison.kind === 'since' && `Since ${clockTime(comparison.checkpoint.time)}`}

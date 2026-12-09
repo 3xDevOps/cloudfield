@@ -3492,6 +3492,14 @@ ALTER TABLE run_publish_refusals_v151 RENAME TO run_publish_refusals;
 	`
 CREATE INDEX idx_questions_closed ON questions(owner_member_id, closed_at, id) WHERE state <> 'open';
 `,
+	// v153: a session's pull requests keep their title, branches and draft
+	// state (store/insights.go).
+	`
+ALTER TABLE run_pull_requests ADD COLUMN title TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_pull_requests ADD COLUMN head_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_pull_requests ADD COLUMN base_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_pull_requests ADD COLUMN draft INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

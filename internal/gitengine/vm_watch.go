@@ -875,7 +875,11 @@ var vmReasons = []struct {
 	{guest.ReasonCheckoutNotFound, ErrCheckoutNotFound},
 	{guest.ReasonInvalidPath, ErrInvalidPath},
 	{guest.ReasonRevisionConflict, ErrRevisionConflict},
+	{guest.ReasonPathExists, ErrPathExists},
+	{guest.ReasonPathNotFound, ErrPathNotFound},
 	{guest.ReasonFileNotFound, fs.ErrNotExist},
+	{guest.ReasonInvalidQuery, ErrInvalidQuery},
+	{guest.ReasonSearchTimeout, ErrSearchTimeout},
 }
 
 // vmErr gives a git service failure the engine's own error for its reason.

@@ -57,16 +57,17 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
       onClick={(event) => onToggle(event.currentTarget)}
     >
       <StatusDot tone={toneOf(shown)} pulse={state === 'working'} />
-      <span>{label}</span>
-      {busy && <span className="hidden @min-[480px]/views:inline">· {busy}</span>}
+      <span data-fold="text">{label}</span>
+      {busy && <span data-fold="text" className="hidden @min-[480px]/views:inline">· {busy}</span>}
       <Network aria-hidden className="text-muted" />
     </Button>
   )
 }
 
-export function WorkflowPanel({ run, view, agent, nav, onClose, onLeave, className }: {
+export function WorkflowPanel({ run, shown, agent, nav, onClose, onLeave, className }: {
   run: RunRecord
-  view: RunView
+  /** The views on screen beside the tree. */
+  shown: RunView[]
   agent: AgentTerminal
   nav: RunNavigation
   onClose: () => void
@@ -75,7 +76,7 @@ export function WorkflowPanel({ run, view, agent, nav, onClose, onLeave, classNa
   className?: string
 }) {
   const tree = useRunWorkflow(run)
-  const primary = usePrimaryAction(run, view, agent, nav)
+  const primary = usePrimaryAction(run, shown, agent, nav)
   const navigate = useStore((s) => s.navigate)
   const select = (node: WorkflowNode) => {
     if (node.kind === 'run' && node.runId && node.runId !== run.id) {
@@ -106,7 +107,7 @@ export function WorkflowPanel({ run, view, agent, nav, onClose, onLeave, classNa
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2 [&>*]:shrink-0">
         <WorkflowTree root={tree} label="Session tree" onSelect={select} />
         <SubsessionsNotice run={run} className="px-1" />
-        {run.branch && view !== 'changes' && <GitFlow runId={run.id} compact />}
+        {run.branch && !shown.includes('changes') && <GitFlow runId={run.id} compact go={nav.go} />}
       </div>
     </div>
   )
