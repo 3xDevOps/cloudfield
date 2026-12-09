@@ -30,7 +30,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { hasFiles } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
-import { comparisonFrom, comparisonScope, initialDiff, readCheckpoints, type Comparison } from '@/store/diff'
+import { anchorName, comparisonFrom, comparisonScope, initialDiff, readAnchors, readPersistedDiff, type Comparison } from '@/store/diff'
 
 /** A stored patch longer than this is not re-fetched on a new snapshot: the reader chooses when. */
 const largeStored = 1024 * 1024
@@ -75,7 +75,7 @@ function RepoSwitch({ runID, agent, agentName }: { runID: string; agent: AgentTe
 }
 
 /** The run's changes against the comparison chosen in the strip: its effective
- * base, its starting point, or a recorded checkpoint. */
+ * base, its starting point, or a message or commit. */
 function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: AgentTerminal; agentName: string }) {
   const caps = useCapability()
   const run = useStore((s) => s.runs[runID])
@@ -131,9 +131,14 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const workspaceID = run?.workspace_id
   const live = useStore((s) => s.connection === 'live')
   const historyRead = state.history !== undefined || state.historyError !== undefined
+  // History also dates the last current snapshot, which a live one that is not current cannot.
+  const persistedRead = state.verifiedAt !== undefined || state.persisted !== undefined || state.persistedError !== undefined
   useEffect(() => {
-    if (workspaceID && live && !historyRead) void readCheckpoints(useStore, api, { id: runID, workspace_id: workspaceID })
-  }, [runID, workspaceID, live, historyRead])
+    if (!workspaceID || !live) return
+    const read = { id: runID, workspace_id: workspaceID }
+    if (!historyRead) void readAnchors(useStore, api, read)
+    if (!persistedRead) void readPersistedDiff(useStore, api, read)
+  }, [runID, workspaceID, live, historyRead, persistedRead])
 
   // A link to the current diff, or to one file in it, says so in the route;
   // the file is opened once the diff has it.
@@ -196,7 +201,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               onJump={jump}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
               publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0)}
-              asOf={notCurrent ? state.checkpoints[0]?.time : undefined}
+              asOf={notCurrent ? state.verifiedAt : undefined}
             />
             <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
           </div>
@@ -261,7 +266,7 @@ function Empty({ comparison, loading, recorded, against }: { comparison: Compari
   if (loading) return <DiffSkeleton />
   const icon = <GitBranch />
   if (comparison.kind === 'since') {
-    return <EmptyState icon={icon} title="No changes">Nothing changed since {clockTime(comparison.checkpoint.time)}.</EmptyState>
+    return <EmptyState icon={icon} title="No changes">Nothing changed since {anchorName(comparison.anchor)}.</EmptyState>
   }
   if (comparison.kind === 'start') return <EmptyState icon={icon} title="No changes">Nothing changed since the session started.</EmptyState>
   if (recorded) return <EmptyState icon={icon} title="No recorded changes">The last snapshot matched {against}.</EmptyState>

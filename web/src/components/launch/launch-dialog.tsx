@@ -24,6 +24,7 @@ import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/componen
 import { LoaderCircle, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Kbd } from '@/components/ui/kbd'
 import { SlideOut } from '@/components/ui/slide-out'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
@@ -34,6 +35,7 @@ import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
 import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
 import { useDrag, useReturnFocus } from '@/lib/hooks'
+import { isPress, shortcutLabel } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
 import { cn, focusRing, randomID, surface } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
@@ -610,6 +612,14 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
   const launchDisabled = launching || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null)
 
+  const submitIfReady = () => { if (open && !launchDisabled) void submit() }
+  const launchKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || !isPress(event.nativeEvent, 'launch-submit')) return
+    if (!(event.target instanceof Element) || event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== event.currentTarget) return
+    event.preventDefault()
+    if (!event.repeat) submitIfReady()
+  }
+
   if (!visible) return null
 
   if (phone) {
@@ -618,7 +628,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         open={open}
         onClose={() => discard(true)}
         onDelete={reopened ? () => discard(false) : undefined}
-        onSubmit={() => { if (!dictating) void submit() }}
+        onSubmit={submitIfReady}
+        onKeyDown={launchKeyDown}
         task={task}
         onTask={setTask}
         images={imagesOffered ? pictures : undefined}
@@ -660,6 +671,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       <DialogPrimitive.Content
         {...returnFocus}
         forceMount
+        onKeyDown={launchKeyDown}
         onCloseAutoFocus={(event) => {
           if (outsideClick.current) { event.preventDefault(); outsideClick.current = false }
           else returnFocus.onCloseAutoFocus(event)
@@ -688,7 +700,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         <form
           id="launch-form"
           className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1 [&>*]:shrink-0"
-          onSubmit={(event) => { event.preventDefault(); if (!dictating) void submit() }}
+          onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           {closedOffer}
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
@@ -707,7 +719,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           {reopened
             ? <Button variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={() => discard(false)}>Delete draft</Button>
             : <Button variant="secondary" onClick={() => discard(false)}>Cancel</Button>}
-          <Button type="submit" form="launch-form" disabled={launchDisabled}>{launchLabel}</Button>
+          <Button type="submit" form="launch-form" disabled={launchDisabled}>
+            {launchLabel}
+            <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
+          </Button>
         </DialogFooter>
         <DialogPrimitive.Close asChild>
           <Button variant="ghost" size="icon-sm" label="Close" hint="Close, keeping a task as a draft" className="absolute top-2 right-2 z-20">

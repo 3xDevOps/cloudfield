@@ -1,6 +1,6 @@
 import type { Api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
-import type { FileDiffStat, NotCurrent, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
+import type { Event, FileDiffStat, GitBranchPayload, NotCurrent, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
 import type { RootStore } from '@/store'
 import type { SliceCreator } from '@/store/slice'
 
@@ -15,9 +15,6 @@ export interface DiffSnapshot {
   truncated?: boolean
   /** The worktree's git tree at this snapshot; absent on a server that predates them. */
   tree?: string
-  /** The checkout's HEAD commit at this snapshot and its subject line. */
-  head?: string
-  headSubject?: string
   historyGap?: boolean
   snapshotError?: string
   /** Set when a snapshot failed: this entry has no files, and the one before it is out of date. */
@@ -30,8 +27,6 @@ export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
     files: p.files ?? [],
     truncated: p.truncated,
     tree: p.tree,
-    head: p.head,
-    headSubject: p.head_subject,
     historyGap: p.history_gap,
     snapshotError: p.snapshot_error,
     notCurrent: p.not_current,
@@ -54,68 +49,57 @@ export function diffTotals(files: { additions: number; deletions: number }[] | u
 }
 
 /**
- * What the Compare menu keeps of a snapshot: its tree and the numbers its row
- * shows, never the file list, so a long run's history stays small.
+ * A point in a run a person recognises, which the Compare menu offers to diff
+ * from: a message someone sent it, or a commit it made. `seq` is its place in
+ * the event log; the diff starts at the last snapshot recorded before it.
  */
-export interface Checkpoint {
-  time: string
-  tree?: string
-  head?: string
-  headSubject?: string
-  files: number
-  additions: number
-  deletions: number
-  truncated?: boolean
-  historyGap?: boolean
-  snapshotError?: string
+export type Anchor = { seq: number; time: string } & (
+  | { kind: 'message'; text: string; actorID: string; via?: string }
+  | { kind: 'commit'; commit: string }
+)
+
+/** The anchor an event makes, or undefined: an extra repo's branch and a new branch make none. */
+export function anchorOf(ev: Pick<Event, 'seq' | 'time' | 'type' | 'actor_id' | 'payload'>): Anchor | undefined {
+  if (ev.type === 'git.branch') {
+    const p = ev.payload as GitBranchPayload
+    return p.repo || !p.previous || !p.commit ? undefined : { kind: 'commit', seq: ev.seq, time: ev.time, commit: p.commit }
+  }
+  if (ev.type !== 'workspace.timeline') return undefined
+  const p = (ev.payload ?? {}) as { kind?: string; message?: string; via?: string }
+  const text = p.message?.trim()
+  if (p.kind !== 'steer' || !text) return undefined
+  return { kind: 'message', seq: ev.seq, time: ev.time, text, actorID: ev.actor_id, via: p.via }
 }
 
-function checkpointOf(snapshot: DiffSnapshot): Checkpoint {
-  const { additions, deletions } = diffTotals(snapshot.files)!
-  return {
-    time: snapshot.time,
-    tree: snapshot.tree,
-    head: snapshot.head,
-    headSubject: snapshot.headSubject,
-    files: snapshot.files.length,
-    additions,
-    deletions,
-    truncated: snapshot.truncated,
-    historyGap: snapshot.historyGap,
-    snapshotError: snapshot.snapshotError,
-  }
+/** How a sentence names an anchor: "the 2:42 PM message", "commit 1a2b3c4". */
+export function anchorName(anchor: Anchor): string {
+  return anchor.kind === 'commit' ? `commit ${anchor.commit.slice(0, 7)}` : `the ${clockTime(anchor.time)} message`
 }
 
 /**
  * What the Changes view diffs the run's current state against: its effective
- * base, the tree it was forked from, or a recorded checkpoint.
+ * base, the tree it was forked from, or the snapshot `tree` recorded before an
+ * anchor, '' when the run had changed nothing by then.
  */
-export type Comparison = { kind: 'all' } | { kind: 'start' } | { kind: 'since'; checkpoint: Checkpoint }
+export type Comparison = { kind: 'all' } | { kind: 'start' } | { kind: 'since'; anchor: Anchor; tree: string }
 
 /** The `from` tree the patch endpoint takes for `comparison`; '' for all changes. */
 export function comparisonFrom(comparison: Comparison, forkTree: string): string {
   if (comparison.kind === 'start') return forkTree
-  return comparison.kind === 'since' ? (comparison.checkpoint.tree ?? '') : ''
+  return comparison.kind === 'since' ? comparison.tree : ''
 }
 
 /** Review comments belong to the comparison they were written on: '' for all changes. */
 export function comparisonScope(comparison: Comparison): string {
   if (comparison.kind === 'start') return 'start'
-  return comparison.kind === 'since' ? `since:${comparison.checkpoint.tree}` : ''
+  return comparison.kind === 'since' && comparison.tree ? `since:${comparison.tree}` : ''
 }
 
-/** Newest first, one entry per tree, the newest for a tree a run returned to;
- * snapshots without a tree are told apart by time. */
-function mergeCheckpoints(known: Checkpoint[], incoming: Checkpoint[]): Checkpoint[] {
-  const seen = new Set<string>()
+function mergeAnchors(known: Anchor[], incoming: Anchor[]): Anchor[] {
+  const seen = new Set<number>()
   return [...known, ...incoming]
-    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
-    .filter((entry) => {
-      const key = entry.tree ?? `at ${entry.time}`
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
+    .sort((a, b) => b.seq - a.seq)
+    .filter((entry) => !seen.has(entry.seq) && seen.add(entry.seq))
 }
 
 /** What the Changes view knows about one run. */
@@ -148,9 +132,11 @@ export interface RunDiffState {
   fetched: number
   /** Live snapshots with their file lists, newest first. */
   snapshots: DiffSnapshot[]
-  /** Every recorded snapshot the Compare menu offers, newest first: history merged with live ones. */
-  checkpoints: Checkpoint[]
-  /** Set once history has been read; `before` is the cursor of the next older page. */
+  /** When the newest snapshot that is current was taken, which dates the file list while the diff is not current. */
+  verifiedAt?: string
+  /** The messages and commits the Compare menu offers, newest first: history merged with live ones. */
+  anchors: Anchor[]
+  /** Set once the anchors' history has been read; `before` is the cursor of the next older page. */
   history?: { more: boolean; before?: number }
   historyError?: string
   /**
@@ -174,7 +160,7 @@ export const initialDiff: RunDiffState = {
   repoRevision: 0,
   fetched: -1,
   snapshots: [],
-  checkpoints: [],
+  anchors: [],
 }
 
 const maxSnapshots = 40
@@ -189,7 +175,7 @@ export interface DiffSlice {
   overlapFiles: Record<string, number>
   setDiff: (runID: string, patch: Partial<RunDiffState>) => void
   applyPatch: (patch: RunPatch, revision: number, from: string) => void
-  applyCheckpoints: (runID: string, checkpoints: Checkpoint[], history: { more: boolean; before?: number }) => void
+  applyAnchors: (runID: string, anchors: Anchor[], history?: { more: boolean; before?: number }) => void
   noteDiffSnapshot: (runID: string, snapshot: DiffSnapshot) => void
   noteRepoDiff: (runID: string) => void
   refreshDiff: (runID: string) => void
@@ -235,18 +221,13 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
         },
       }
     }),
-  applyCheckpoints: (runID, checkpoints, history) =>
+  applyAnchors: (runID, anchors, history) =>
     set((s) => {
       const current = s.diffs[runID] ?? initialDiff
       return {
         diffs: {
           ...s.diffs,
-          [runID]: {
-            ...current,
-            checkpoints: mergeCheckpoints(current.checkpoints, checkpoints),
-            history,
-            historyError: undefined,
-          },
+          [runID]: { ...current, anchors: mergeAnchors(current.anchors, anchors), ...(history && { history, historyError: undefined }) },
         },
       }
     }),
@@ -262,7 +243,7 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
             ...current,
             revision: current.revision + 1,
             snapshots,
-            checkpoints: snapshot.notCurrent ? current.checkpoints : mergeCheckpoints(current.checkpoints, [checkpointOf(snapshot)]),
+            verifiedAt: snapshot.notCurrent ? current.verifiedAt : snapshot.time,
           },
         },
       }
@@ -300,6 +281,34 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
     }),
 })
 
+const diffPage = 50
+
+/**
+ * The run's own `run.diff` events from the newest history page that holds one
+ * `keep` accepts, oldest first, reading back from `before` when given, and
+ * the newest of its own in any page read. No page holds one `keep` accepts
+ * when `own` has none.
+ */
+async function readDiffs(client: Api, run: Pick<Run, 'id' | 'workspace_id'>, keep: (p: RunDiffPayload) => boolean, before?: number): Promise<{ own: Event[]; newest?: Event }> {
+  let newest: Event | undefined
+  for (;;) {
+    const page = await client.workspaceTimeline({
+      workspace_id: run.workspace_id,
+      run_id: run.id,
+      types: ['run.diff'],
+      newest: true,
+      limit: diffPage,
+      ...(before && { before_seq: before }),
+    })
+    const own = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo)
+    newest ??= own.at(-1)
+    if (own.some((ev) => keep(ev.payload as RunDiffPayload)) || !page.more || !page.older_seq) return { own, newest }
+    before = page.older_seq
+  }
+}
+
+const current = (p: RunDiffPayload) => !p.not_current
+
 /** Runs with a read in flight, and whether a reconnect asked for another after it. */
 const reading = new Map<string, boolean>()
 
@@ -312,22 +321,14 @@ export async function readPersistedDiff(store: RootStore, client: Api, run: Pick
   }
   reading.set(run.id, false)
   try {
-    let before: number | undefined
-    let ev: { time: string; payload: unknown } | undefined
-    for (;;) {
-      const page = await client.workspaceTimeline({
-        workspace_id: run.workspace_id,
-        run_id: run.id,
-        types: ['run.diff'],
-        newest: true,
-        limit: checkpointPage,
-        ...(before && { before_seq: before }),
-      })
-      ev = page.events.filter((e) => !(e.payload as RunDiffPayload).repo).at(-1)
-      if (ev || !page.more || !page.older_seq) break
-      before = page.older_seq
-    }
-    store.getState().setDiff(run.id, { persisted: ev ? diffSnapshot(ev.time, ev.payload as RunDiffPayload) : null, persistedError: undefined })
+    const { own } = await readDiffs(client, run, () => true)
+    const ev = own.at(-1)
+    store.getState().setDiff(run.id, {
+      persisted: ev ? diffSnapshot(ev.time, ev.payload as RunDiffPayload) : null,
+      persistedError: undefined,
+      // Any live snapshot is newer than history.
+      verifiedAt: store.getState().diffs[run.id]?.verifiedAt ?? own.filter((e) => current(e.payload as RunDiffPayload)).at(-1)?.time,
+    })
   } catch (err) {
     store.getState().setDiff(run.id, { persistedError: err instanceof Error ? err.message : String(err) })
   } finally {
@@ -337,33 +338,50 @@ export async function readPersistedDiff(store: RootStore, client: Api, run: Pick
   }
 }
 
+/**
+ * The tree of the last snapshot recorded before `anchor`, which a diff since
+ * it starts from; '' when the run had no snapshot by then. Rejects with the
+ * reason when it had some and none recorded a tree.
+ */
+export async function anchorTree(client: Api, run: Pick<Run, 'id' | 'workspace_id'>, anchor: Anchor): Promise<string> {
+  const recorded = (p: RunDiffPayload) => Boolean(p.tree) && current(p)
+  const { own, newest } = await readDiffs(client, run, recorded, anchor.seq)
+  const tree = own.map((ev) => ev.payload as RunDiffPayload).filter(recorded).at(-1)?.tree
+  if (tree || !newest) return tree ?? ''
+  const failed = newest.payload as RunDiffPayload
+  throw new Error(failed.snapshot_error ?? failed.not_current?.error ?? 'the server recorded no tree for the snapshots before it')
+}
+
 /** Runs with a history page in flight. */
 const paging = new Set<string>()
 
-const checkpointPage = 50
+const anchorPage = 200
 
 /**
- * Reads one page of the run's recorded snapshots: the newest, or with `older`
- * the page before the oldest already read.
+ * Reads one page of the run's messages and commits: the newest, or with
+ * `older` the page before the oldest already read.
  */
-export async function readCheckpoints(store: RootStore, client: Api, run: Pick<Run, 'id' | 'workspace_id'>, older = false): Promise<void> {
-  const before = store.getState().diffs[run.id]?.history?.before
+export async function readAnchors(store: RootStore, client: Api, run: Pick<Run, 'id' | 'workspace_id'>, older = false): Promise<void> {
+  let before = store.getState().diffs[run.id]?.history?.before
   if (paging.has(run.id) || (older && !before)) return
   paging.add(run.id)
   try {
-    const page = await client.workspaceTimeline({
-      workspace_id: run.workspace_id,
-      run_id: run.id,
-      types: ['run.diff'],
-      newest: true,
-      limit: checkpointPage,
-      ...(older && { before_seq: before }),
-    })
-    const primary = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo).map((ev) => diffSnapshot(ev.time, ev.payload as RunDiffPayload))
-    const read = primary.filter((snapshot) => !snapshot.notCurrent).map(checkpointOf)
-    store.getState().applyCheckpoints(run.id, read, { more: page.more, before: page.older_seq })
-    // The newest page answers the same question readPersistedDiff asks.
-    if (!older && primary.length > 0 && store.getState().diffs[run.id]?.persisted === undefined) store.getState().setDiff(run.id, { persisted: primary.at(-1) })
+    // A page can hold none: most of a run's timeline entries are notes and reports.
+    for (;;) {
+      const page = await client.workspaceTimeline({
+        workspace_id: run.workspace_id,
+        run_id: run.id,
+        types: ['workspace.timeline', 'git.branch'],
+        newest: true,
+        limit: anchorPage,
+        ...(older && { before_seq: before }),
+      })
+      const read = page.events.flatMap((ev) => anchorOf(ev) ?? [])
+      store.getState().applyAnchors(run.id, read, { more: page.more, before: page.older_seq })
+      if (read.length > 0 || !page.more || !page.older_seq) break
+      older = true
+      before = page.older_seq
+    }
   } catch (err) {
     store.getState().setDiff(run.id, { historyError: err instanceof Error ? err.message : String(err) })
   } finally {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
+import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
@@ -57,10 +57,10 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   )
   if (failed) {
     return (
-      <Callout tone="failed" title="Wake failed" actions={wakeButton('secondary')}>
-        <p>Asleep since {at}. {about}</p>
-        <p className="mt-1">{failure}</p>
-      </Callout>
+      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={wakeButton('secondary')} opensUp={opensUp}>
+        <p>{failure}</p>
+        <p className="mt-1 text-muted">Asleep since {at}. {about}</p>
+      </CalloutRow>
     )
   }
   return (

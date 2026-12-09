@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEventHandler, ReactNode } from 'react'
 import { customAgent, launchable } from '@/components/launch/agent-picker'
 import { agentLabel, modeLabel } from '@/components/launch/modes'
 import type { LaunchImages } from '@/components/launch/launch-images'
@@ -20,6 +20,7 @@ export function PhoneLaunchSheet({
   onClose,
   onDelete,
   onSubmit,
+  onKeyDown,
   task,
   onTask,
   images,
@@ -47,6 +48,7 @@ export function PhoneLaunchSheet({
   /** Deletes a reopened draft; the sheet's close keeps it. */
   onDelete?: () => void
   onSubmit: () => void
+  onKeyDown: KeyboardEventHandler<HTMLDivElement>
   task: string
   onTask: (task: string) => void
   images?: LaunchImages
@@ -78,7 +80,7 @@ export function PhoneLaunchSheet({
   const offered = (agents ?? []).filter(launchable)
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent {...returnFocus} variant="bottom" className="grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden">
+      <DialogContent {...returnFocus} onKeyDown={onKeyDown} variant="bottom" className="grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden">
         <div className="flex flex-col gap-0.5 pr-10">
           <DialogTitle>New session</DialogTitle>
           <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace&apos;s base branch.</DialogDescription>

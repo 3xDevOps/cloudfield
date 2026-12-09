@@ -1101,6 +1101,19 @@ container spent none of its quota, so it stays a candidate. A session that canno
 move parks or fails with a reason that says why
 ([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
 
+### Switch subscriptions mid-session
+
+Open **More → Switch subscription** in a running Claude Code or Codex session,
+choose a login and confirm. The session owner can switch in Enhanced or Standard
+mode once the agent has a conversation to resume. The picker includes eligible
+subscriptions on your account and accounts shared with you. Cloudfield replaces
+the sandbox, so running processes and terminals stop. The session keeps its
+checkout, branch and conversation. If the agent was working or waiting on a
+permission or question it asked mid-turn, Cloudfield asks it to continue; an
+agent that ended its turn waits for your next message. Logins you cannot switch
+to stay in the list, greyed out, with the reason. A manual switch works with
+fallback off.
+
 ### Saved launch choices
 
 The server keeps one set of saved launch choices per member, so every device

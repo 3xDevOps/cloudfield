@@ -132,7 +132,8 @@ const (
 	AskOwnerRule = "Need your owner's decision? Ask with a default and keep working: aether_ask to owner, or `aether-internal ask --owner`. " +
 		"The default is the option cheapest to undo; skipping a gate, such as merging without a review or pictures, is never one. " +
 		"Set in_person for releases, tags, credentials, repository settings or security disclosure; an Assistant's reply is not consent for those. " +
-		"Never ask in prose and stop; use needs-input only when nothing can proceed."
+		"Never ask in prose and stop; use needs-input only when nothing can proceed. " +
+		"If they answer it another way, such as in chat, withdraw it: aether_withdraw, or `aether-internal ask --withdraw <question-id>`."
 	BlockedUse = "a human must act, such as missing access or a broken environment; not a way to wait."
 	ReviewRule = "Success shows the session as Finished: review until the user marks it complete or later."
 	neverRule  = "Never report while still working, and report only what you verified."
