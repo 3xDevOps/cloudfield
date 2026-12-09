@@ -42,7 +42,7 @@ func (s *Scheduler) SubscriptionChoices(ctx context.Context, id domain.RunID, ow
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkSubscriptionRun(ctx, run); err != nil {
+	if err = s.checkSubscriptionRun(ctx, run); err != nil {
 		return nil, err
 	}
 	owners, err := s.cfg.Store.ListAccountOwners(ctx, owner)
@@ -142,7 +142,7 @@ func (s *Scheduler) checkSubscriptionLogin(ctx context.Context, run *domain.Run,
 	if refusal != "" {
 		return errors.New(refusal)
 	}
-	if err := s.checkSubscriptionCredential(ctx, run, account); err != nil {
+	if err = s.checkSubscriptionCredential(ctx, run, account); err != nil {
 		return err
 	}
 	allowed, err := s.FallbackLaunchable(ctx, run.HomeMember(), run.AccountMember(), account, run.Harness, run.Mode, run.Permission)
@@ -206,22 +206,22 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 	if entry == nil {
 		return fmt.Errorf("%w: the session has no live sandbox", ErrInvalidTransition)
 	}
-	if err := entry.lockLifecycle(ctx); err != nil {
+	if err = entry.lockLifecycle(ctx); err != nil {
 		return err
 	}
 	var midTurn bool
 	err = admit(func() error {
-		run, err := s.subscriptionRun(ctx, id, owner)
-		if err != nil {
-			return err
+		run, runErr := s.subscriptionRun(ctx, id, owner)
+		if runErr != nil {
+			return runErr
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !s.usageMovableLocked(entry, run.Mode == domain.LaunchTUI) || entry.finalizing || entry.moving || entry.exitObserved || entry.accountSwap != nil {
 			return fmt.Errorf("%w: the session cannot switch subscriptions in its current state", ErrInvalidTransition)
 		}
-		if err := s.superCtx.Err(); err != nil {
-			return err
+		if ctxErr := s.superCtx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
 		entry.usageHeld = nil

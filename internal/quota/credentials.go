@@ -114,7 +114,8 @@ func LoginProblem(agent string, data []byte, now time.Time) string {
 	return cred.err
 }
 
-// CodexSubscriptionProblem reports why a saved Codex login cannot use a subscription.
+// CodexSubscriptionProblem is why a Codex login file holds no ChatGPT login;
+// unlike LoginProblem, it refuses an API key.
 func CodexSubscriptionProblem(data []byte) string {
 	return parseCodexCredential(data, nil, time.Time{}).err
 }

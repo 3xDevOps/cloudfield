@@ -682,12 +682,13 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		if !domain.ValidAgentSessionID(session) {
 			return stop("the agent has not reported a conversation to resume")
 		}
-		release, err := s.reserveCapacity(ctx)
-		if err != nil {
-			return stop(err.Error())
+		release, capErr := s.reserveCapacity(ctx)
+		if capErr != nil {
+			return stop(capErr.Error())
 		}
 		defer release()
-		run, to, _, err := s.chooseMove(ctx, entry, f, m, run.ID, from, nil)
+		var to domain.Account
+		run, to, _, err = s.chooseMove(ctx, entry, f, m, run.ID, from, nil)
 		if err != nil {
 			return stop(err.Error())
 		}
@@ -830,8 +831,8 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 		if m.target == from {
 			return nil, none, nil, errors.New("the session is already on that subscription")
 		}
-		if err := s.checkSubscription(ctx, run, m.target); err != nil {
-			return nil, none, nil, err
+		if checkErr := s.checkSubscription(ctx, run, m.target); checkErr != nil {
+			return nil, none, nil, checkErr
 		}
 		to = m.target
 	} else {
@@ -848,7 +849,7 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 		return nil, none, nil, err
 	}
 	swap := &accountSwap{From: from.Member, FromLogin: from.Login, To: to.Member, ToLogin: to.Login, perUse: perUse}
-	if run.ACP && m.shouldContinue(run) {
+	if run.ACP && m.shouldContinue() {
 		swap.Continuation = m.continuation(s.accountLabel(ctx, from, run.Harness), s.accountLabel(ctx, to, run.Harness))
 	}
 	s.mu.Lock()
@@ -974,8 +975,8 @@ func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *UsageF
 		}
 	}
 	if m.actor != "" {
-		if err := s.checkSubscription(ctx, current, to); err != nil {
-			return 0, err
+		if checkErr := s.checkSubscription(ctx, current, to); checkErr != nil {
+			return 0, checkErr
 		}
 	}
 	s.mu.Lock()
@@ -1095,7 +1096,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	case run.ACP:
 	case run.Mode == domain.LaunchTUI:
 		argv = profile.ResumeCommand(session, run.Model, run.Effort)
-		if m.shouldContinue(run) {
+		if m.shouldContinue() {
 			argv = append(argv, m.continuation(fromName, toName))
 		}
 	default:

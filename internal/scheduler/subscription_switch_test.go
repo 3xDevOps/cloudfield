@@ -22,13 +22,13 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 	}
 	var originalSession string
 	waitFor(t, "the original conversation", func() bool {
-		row, err := e.db.GetRun(ctx, run.ID)
-		if err == nil {
+		row, getErr := e.db.GetRun(ctx, run.ID)
+		if getErr == nil {
 			originalSession = row.HarnessSessionID
 		}
 		return originalSession != ""
 	})
-	if err := e.db.SetAgentLoginAutomatic(ctx, e.member.ID, "claude", second.Login, false); err != nil {
+	if err = e.db.SetAgentLoginAutomatic(ctx, e.member.ID, "claude", second.Login, false); err != nil {
 		t.Fatal(err)
 	}
 	console := e.addLogin(t, e.member.ID, "lgn-console000", "console", "")
@@ -37,20 +37,20 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 		choices[1].Account != console || !strings.Contains(choices[1].Refusal, "billed per use") {
 		t.Fatalf("choices = %+v, %v; want second, then the console login refused with its reason", choices, err)
 	}
-	if err := e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); !errors.Is(err, permissions.ErrDenied) {
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); !errors.Is(err, permissions.ErrDenied) {
 		t.Fatalf("non-owner switch: %v", err)
 	}
-	if _, err := e.db.ShareAccount(ctx, e.member.ID, e.owner.ID); err != nil {
+	if _, err = e.db.ShareAccount(ctx, e.member.ID, e.owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.TransferRun(ctx, run.ID, e.owner.ID); err != nil {
+	if err = e.db.TransferRun(ctx, run.ID, e.owner.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	entry.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: usageLimitReason + "an earlier login", UsageLimit: true}
 	e.sched.mu.Unlock()
-	if err := e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); err == nil || !strings.Contains(err.Error(), "off for automatic use") {
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); err == nil || !strings.Contains(err.Error(), "off for automatic use") {
 		t.Fatalf("switch to a teammate's login with Automatic off after handoff: %v", err)
 	}
 	e.sched.mu.Lock()
@@ -59,13 +59,13 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 	if stale != "" {
 		t.Fatalf("a refused switch replayed a usage limit held before it: %q", stale)
 	}
-	if err := e.db.TransferRun(ctx, run.ID, e.member.ID); err != nil {
+	if err = e.db.TransferRun(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, needsInputReasonPrefix+"Which database should I use?", domain.ActivityNeedsYou, nil, nil); err != nil {
+	if _, err = e.db.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, needsInputReasonPrefix+"Which database should I use?", domain.ActivityNeedsYou, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow); err != nil {
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if sent := sentPrompts(t, rt.all()[1]); len(sent) != 0 {

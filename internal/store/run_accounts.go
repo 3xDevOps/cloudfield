@@ -28,16 +28,18 @@ func (s *RunAccountSegment) Account() domain.Account {
 // RunAccountLaunchReason is segment 0's reason.
 const RunAccountLaunchReason = "launch"
 
+// RunAccountManualReason is the reason of a segment the session owner
+// switched to.
 const RunAccountManualReason = "subscription switched"
 
 // SetRunAccount moves a running run to account and appends the segment that
 // starts at, recording segment 0 for the account it leaves on its first
 // move. Earlier segments are never rewritten. The run keeps the member whose
 // account it first asked for in requested_account_member_id, cleared when
-// the run moves back to it; a move between two logins of one member leaves
-// it alone. A manual switch clears it. perUse is whether account's login is billed per use. A run
-// already on account is left as it is. It returns the run's current
-// segment.
+// the run moves back to it or its owner switches it; any other move between
+// two logins of one member leaves it alone. perUse is whether account's
+// login is billed per use. A run already on account is left as it is. It
+// returns the run's current segment.
 func (d *DB) SetRunAccount(ctx context.Context, id domain.RunID, account domain.Account, perUse bool, reason string, at time.Time) (int, error) {
 	startedAt, err := encodeTime(at)
 	if err != nil {

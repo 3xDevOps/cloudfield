@@ -99,7 +99,7 @@ func (m accountMove) cannotContinue(from, cause string) string {
 	return m.stopped(from) + "cannot continue on another account: " + cause
 }
 
-func (m accountMove) shouldContinue(run *domain.Run) bool {
+func (m accountMove) shouldContinue() bool {
 	return m.actor == "" || m.midTurn
 }
 
