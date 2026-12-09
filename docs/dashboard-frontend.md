@@ -1985,6 +1985,13 @@ update.
 
 ### Actions
 
+The session’s **More → Switch subscription** dialog reads
+`run.subscription.list` when it opens. It shows the current login and waits
+for `run.subscription.switch` to finish before closing. The session owner
+sees it in the desktop and phone session headers when `server.info` lists
+`subscription-switch` and the gateway serves both `run.subscription.*`
+methods.
+
 Every action the dashboard sends falls in one of two categories:
 
 - **The client can predict the result**, such as adding a note: the change
