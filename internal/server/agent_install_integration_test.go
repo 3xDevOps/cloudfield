@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // busybox has no bash or curl, so the shipped Claude Code installer fails the
@@ -32,11 +31,10 @@ func TestIntegrationAgentInstall(t *testing.T) {
 	_, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "Installer",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleCollaborator,
 	}
-	if err := srv.Store().CreateMember(ctx, member); err != nil {
+	if err := storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	runCtx, stop := context.WithCancel(ctx)

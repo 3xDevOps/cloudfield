@@ -10,12 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // homeAgentScript is the member-home fake agent: task "write" drops a
@@ -68,14 +67,12 @@ func TestMemberHomePersistsAcrossContainers(t *testing.T) {
 	keyA, signerA := writeClientKey(t)
 	memberA := &domain.Member{
 		DisplayName: "Home Owner",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signerA.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleAdmin,
 	}
 	_, signerB := writeClientKey(t)
 	memberB := &domain.Member{
 		DisplayName: "Other Member",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signerB.PublicKey())),
 		Color:       "#e6194b",
 		Role:        domain.RoleCollaborator,
 	}
@@ -84,10 +81,11 @@ func TestMemberHomePersistsAcrossContainers(t *testing.T) {
 		Environment: domain.WorkspaceEnvironment{},
 		BaseBranch:  domain.DefaultBaseBranch,
 	}
-	for _, m := range []*domain.Member{memberA, memberB} {
-		if err = srv.Store().CreateMember(ctx, m); err != nil {
-			t.Fatalf("seed member: %v", err)
-		}
+	if err = storetest.GitHubMember(ctx, srv.db, memberA, signerA.PublicKey()); err != nil {
+		t.Fatalf("seed member: %v", err)
+	}
+	if err = storetest.GitHubMember(ctx, srv.db, memberB, signerB.PublicKey()); err != nil {
+		t.Fatalf("seed member: %v", err)
 	}
 	ws.OwnerID = memberA.ID
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {

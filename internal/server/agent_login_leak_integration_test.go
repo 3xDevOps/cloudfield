@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // pastedCode stands for the code a member pastes into a sign-in.
@@ -197,8 +198,8 @@ func TestIntegrationASignInKeepsNoPastedCode(t *testing.T) {
 	}()
 	addr := waitSSHAddr(t, srv)
 	_, signer := writeClientKey(t)
-	ada := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#4363d8", Role: domain.RoleSuperAdmin}
-	if err = srv.Store().CreateMember(ctx, ada); err != nil {
+	ada := &domain.Member{DisplayName: "Ada", Color: "#4363d8", Role: domain.RoleSuperAdmin}
+	if err = storetest.GitHubMember(ctx, srv.db, ada, signer.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	client := dialSSH(t, addr, signer)

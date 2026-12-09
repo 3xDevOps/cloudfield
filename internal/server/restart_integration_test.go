@@ -161,10 +161,9 @@ func newSoakEnv(ctx context.Context, t *testing.T) *soakEnv {
 		t.Fatalf("open store: %v", err)
 	}
 	member := &domain.Member{
-		DisplayName: "Soak Tester", PublicKey: string(ssh.MarshalAuthorizedKey(e.signer.PublicKey())),
-		Color: "#e6194b", Role: domain.RoleSuperAdmin,
+		DisplayName: "Soak Tester", Color: "#e6194b", Role: domain.RoleSuperAdmin,
 	}
-	if err = db.CreateMember(ctx, member); err != nil {
+	if err = storetest.GitHubMember(ctx, db, member, e.signer.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	e.ws = &domain.Workspace{Name: "soak", BaseBranch: domain.DefaultBaseBranch}

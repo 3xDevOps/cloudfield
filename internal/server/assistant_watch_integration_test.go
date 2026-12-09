@@ -14,12 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // The assistant watches every run it launches: the watch is listed and
@@ -213,8 +212,8 @@ func seedAssistantWorkspace(t *testing.T, ctx context.Context, env *assistantEnv
 	t.Helper()
 	store := env.srv.Store()
 	pusherPath, pusher := writeClientKey(t)
-	owner := &domain.Member{DisplayName: "Pusher", PublicKey: string(ssh.MarshalAuthorizedKey(pusher.PublicKey())), Color: "#3cb44b", Role: domain.RoleAdmin}
-	if err := store.CreateMember(ctx, owner); err != nil {
+	owner := &domain.Member{DisplayName: "Pusher", Color: "#3cb44b", Role: domain.RoleAdmin}
+	if err := storetest.GitHubMember(ctx, env.srv.db, owner, pusher.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	ws := &domain.Workspace{Name: name, BaseBranch: domain.DefaultBaseBranch, OwnerID: owner.ID}

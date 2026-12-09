@@ -10,14 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -90,8 +89,8 @@ func TestIntegrationReleaseChannelWaitsForTheLowerChannel(t *testing.T) {
 	addr := waitSSHAddr(t, srv.srv)
 	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleCollaborator, domain.RoleViewer} {
 		_, signer := writeClientKey(t)
-		m := &domain.Member{DisplayName: string(role), PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#3cb44b", Role: role}
-		if err := srv.srv.Store().CreateMember(ctx, m); err != nil {
+		m := &domain.Member{DisplayName: string(role), Color: "#3cb44b", Role: role}
+		if err := storetest.GitHubMember(ctx, srv.srv.db, m, signer.PublicKey()); err != nil {
 			t.Fatal(err)
 		}
 		ctrl := openControl(t, dialSSH(t, addr, signer))

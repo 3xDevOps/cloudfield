@@ -13,12 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationAssistantAutoApprove drives auto-approval through the wired
@@ -161,8 +160,8 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 	})
 
 	_, graceSigner := writeClientKey(t)
-	grace := &domain.Member{DisplayName: "Grace", PublicKey: string(ssh.MarshalAuthorizedKey(graceSigner.PublicKey())), Color: "#911eb4", Role: domain.RoleSuperAdmin}
-	if err = env.srv.Store().CreateMember(ctx, grace); err != nil {
+	grace := &domain.Member{DisplayName: "Grace", Color: "#911eb4", Role: domain.RoleSuperAdmin}
+	if err = storetest.GitHubMember(ctx, env.srv.db, grace, graceSigner.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	const graceTask = "grace's run"

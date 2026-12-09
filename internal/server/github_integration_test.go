@@ -19,14 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // githubAgentScript is the run half of the scenario. It reports the origin
@@ -130,10 +129,9 @@ func TestIntegrationGitHubOAuthDisconnectedWithBudgetService(t *testing.T) {
 	_, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "GitHub admin",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Role:        domain.RoleSuperAdmin,
 	}
-	if err := srv.Store().CreateMember(ctx, member); err != nil {
+	if err := storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	raw, perr := srv.ssh.Local(member.ID).Call(ctx, protocol.MethodGitHubOAuthStatus, json.RawMessage(`{}`))
@@ -194,12 +192,11 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	keyPath, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "Octo",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleSuperAdmin,
 	}
 	ws := &domain.Workspace{Name: "github", BaseBranch: domain.DefaultBaseBranch}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {

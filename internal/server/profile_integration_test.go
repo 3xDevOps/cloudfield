@@ -11,13 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	cliprofile "github.com/3xDevOps/cloudfield/internal/cli/profile"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // profileAgentScript is the profile-lifecycle fake agent: it records what
@@ -69,7 +68,6 @@ func TestIntegrationProfileSyncAndLogins(t *testing.T) {
 	keyPath, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "Prof Tester",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleSuperAdmin,
 	}
@@ -78,7 +76,7 @@ func TestIntegrationProfileSyncAndLogins(t *testing.T) {
 		Environment: domain.WorkspaceEnvironment{},
 		BaseBranch:  domain.DefaultBaseBranch,
 	}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {

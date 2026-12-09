@@ -11,12 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
@@ -56,9 +55,9 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 		}
 	}
 	keyPath, signer := writeClientKey(t)
-	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#e6194b", Role: domain.RoleSuperAdmin}
+	member := &domain.Member{DisplayName: "Ada", Color: "#e6194b", Role: domain.RoleSuperAdmin}
 	ws := &domain.Workspace{Name: "conditions", BaseBranch: domain.DefaultBaseBranch}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {

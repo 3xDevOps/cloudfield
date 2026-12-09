@@ -16,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationMasterTerminal drives the member terminal end to end over
@@ -49,11 +50,10 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 	_, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "Terminal Owner",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleSuperAdmin,
 	}
-	if err := srv.Store().CreateMember(ctx, member); err != nil {
+	if err := storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 

@@ -21,8 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -30,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // assistantRuntime serves every managed exec with the acpmock agent in
@@ -615,8 +614,8 @@ func fakeAssistantIssuer(t *testing.T) scheduler.AssistantIssuer {
 func seedAssistantMember(t *testing.T, ctx context.Context, srv *Server, data string, role domain.Role) *domain.Member {
 	t.Helper()
 	_, signer := writeClientKey(t)
-	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#4363d8", Role: role}
-	if err := srv.Store().CreateMember(ctx, member); err != nil {
+	member := &domain.Member{DisplayName: "Ada", Color: "#4363d8", Role: role}
+	if err := storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	login := filepath.Join(scheduler.AssistantHomeDir(filepath.Join(data, "assistant"), member.ID), ".claude", ".credentials.json")
