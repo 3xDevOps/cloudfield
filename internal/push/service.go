@@ -56,6 +56,7 @@ type Store interface {
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
+	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
 	store.PushStore
 }
 

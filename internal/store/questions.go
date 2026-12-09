@@ -629,6 +629,20 @@ func (d *DB) DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceI
 	return out, nil
 }
 
+// WithdrawnQuestions counts the questions of run its session withdrew
+// since since.
+func (d *DB) WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error) {
+	ts, err := encodeTime(since)
+	if err != nil {
+		return 0, fmt.Errorf("store: withdrawn questions of session %s: %w", run, err)
+	}
+	var n int
+	if err = d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM questions WHERE run_id = ? AND state = 'withdrawn' AND closed_at >= ?`, run, ts).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: withdrawn questions of session %s: %w", run, err)
+	}
+	return n, nil
+}
+
 // RunQuestions lists the open questions of runs, and those that took
 // their default at or after defaultedSince, oldest first, from
 // idx_questions_run.
