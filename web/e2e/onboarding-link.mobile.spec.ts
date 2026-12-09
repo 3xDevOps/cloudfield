@@ -43,8 +43,9 @@ test('the Connect step stays usable at the height a keyboard leaves', async ({
   await link.scrollIntoViewIfNeeded()
   await expect(link).toBeInViewport({ ratio: 1 })
   await link.tap()
-  // The suite's server has no tailnet, and an address signs in with nothing else.
-  await expect(wizard.connect.section).toContainText('a link by address signs in with your tailnet login alone')
+  // A new address would sign in by a tailnet login alone, which admits nobody,
+  // so the link is refused with the way in before any dial.
+  await expect(wizard.connect.section).toContainText('a link by address signs in by a tailnet login, which admits nobody new')
 })
 
 test('the repository page keeps its content inside the phone after a Git push', async ({
