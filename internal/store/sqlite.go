@@ -857,6 +857,9 @@ func (d *DB) DeleteMember(ctx context.Context, id, by domain.MemberID) error {
 	if err = removeConnectors(ctx, tx, `member_id = ?`, id); err != nil {
 		return err
 	}
+	if err = recordMemberRemoved(ctx, tx, id); err != nil {
+		return err
+	}
 	err = notFoundOnZeroRows(tx.ExecContext(ctx, `DELETE FROM members WHERE id = ?`, id))
 	if errors.Is(err, ErrNotFound) {
 		return err

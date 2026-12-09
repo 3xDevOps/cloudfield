@@ -103,9 +103,11 @@ again. List and revoke invitations with `cfd invite list`
 and `cfd invite revoke <invitation-id>`. When two open invitations name the
 same account, joining takes the newest and leaves the other open. Removing the
 member, unlinking the account from it or deleting the account at the edge
-deletes every open invitation that names the account and adds a new member, so
-it does not join again by signing in. An invitation that links the account to
-an existing member stays open: it takes its link's secret. When a member
+deletes the open invitations that add a new member and name a login or email
+the server recorded for the account. After that the account joins again only
+through an invitation's link, whatever login or email the invitation names;
+joining by a link clears this. An invitation that links the account to an
+existing member stays open: it takes its link's secret. When a member
 identity or device on the server still records the invited login or email under
 another GitHub account, joining needs the link: a GitHub login can be renamed
 and taken by someone else ([edge.md](edge.md#what-an-attacker-can-do)).
