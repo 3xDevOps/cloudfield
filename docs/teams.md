@@ -148,18 +148,19 @@ Both print the same kind of join link, valid for 7 days, and replace the
 member's open link; send it to the member. From a sign-in, only a super admin
 links another member, and the audit history records who made the link and the
 member it names, not the GitHub login. The console command needs root on the
-machine, not a role, and leaves no audit entry. A link from the
-console reaches the edge when the running server next reads the database,
-within about a minute; until then the edge refuses it with `not a member of
-this server`. Open it while signed in as `dana`: that sign-in binds the account
-to the member, and admits a member still pending from a release that let a
-tailnet login join. **Members** lists such a member under **Waiting for a
-GitHub account**, where a super admin finds **Attach GitHub account** and
+machine, not a role, and leaves no audit entry. A link from the console
+reaches the edge when the running server next reads the database, within about
+a minute; until then the edge refuses it with `not a member of this server`.
+Open it while signed in as `dana`: that sign-in binds the account to the
+member, and admits a member still pending from a release that let a tailnet
+login join. **Members** lists such a member under **Waiting for a GitHub
+account**, where a super admin finds **Attach GitHub account** and
 **Decline**, which removes the member. Nothing is bound before the link is
 opened: the server keeps an account by its GitHub user id, which the login
-does not give, and a login can be renamed and taken by someone else. Both need the edge on, and the console command refuses
-while the edge has not recorded the server; claim it first with `sudo
-cfd-server edge claim-code --admin <member-id>`.
+does not give, and a login can be renamed and taken by someone else. Both need
+the edge on, and the console command refuses while the edge has not recorded
+the server; claim it first with `sudo cfd-server edge claim-code --admin
+<member-id>`.
 
 Someone who already became two members can merge them. Run `cfd member merge
 start` on one sign-in, which prints a code valid for 10 minutes. On the other,

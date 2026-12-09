@@ -248,7 +248,7 @@ export function Roster({ client }: { client: Api }) {
                       <span className="truncate text-ui font-medium text-text">{member.display_name}</span>
                     </span>
                     <span className="text-ui-sm break-words text-muted">
-                      {login && `${login} · `}joins as {roleLabel[member.role]} once a GitHub account is attached
+                      {login && `Tailscale login ${login} · `}not a member yet · joins as {roleLabel[member.role]}
                     </span>
                   </span>
                   <span className="ml-auto flex shrink-0 items-center justify-end gap-2 max-sm:w-full">

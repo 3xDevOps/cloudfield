@@ -9008,13 +9008,15 @@ of one (no other member, none pending, no open invitation) sees its own
 row, then the empty state **Invite your team**, "Teammates sign in with
 GitHub. Invite them by their GitHub username.", with the same button.
 
-Each **Waiting for a GitHub account** row says the member's tailnet login
-and the role they join as ("joins as Collaborator once a GitHub account is
-attached"). A super admin sees a needs-you dot before the name, **Decline**
-and **Attach GitHub account**, the same dialog as the can't-sign-in notice
-below: opening the link its command prints admits the member. Anyone else
-reads "Waiting for a super admin". **Decline** asks first, then removes the
-member with `member.remove`; their tailnet login then signs nobody in.
+Each **Waiting for a GitHub account** row reads "Tailscale login
+gus@example.test · not a member yet · joins as Collaborator": the member's
+tailnet login, then the role they join as. A super admin sees a needs-you dot
+before the name, **Decline** and **Attach GitHub account**, the same dialog
+as the can't-sign-in notice below. Here it ends "When <name> opens it, they
+join as <role>.": opening the link its command prints admits the member.
+Anyone else reads "Waiting for a super admin". **Decline** asks first, then
+removes the member with `member.remove`; their tailnet login then signs
+nobody in.
 
 The people list shows each member on a row: avatar, name, then one line
 with their GitHub login (`@login`), the role as text when the viewer
@@ -9073,8 +9075,11 @@ in**, above the people list for the members whose sign-ins hold neither a
 GitHub account nor a tailnet login. Each has **Attach GitHub account**: for
 the viewer's own member it opens **Link a GitHub account** (below); for
 another member, a field for their GitHub username and the command
-`cloudfield member link --github <login> --member <member-id>` to run from
-a linked terminal ([teams.md](teams.md#link-or-merge-sign-ins)).
+`cloudfield member link --github <login> --member <member-id>` to run in a
+terminal where cloudfield is linked to this server
+([teams.md](teams.md#link-or-merge-sign-ins)), on one line that scrolls
+sideways when it is longer than the dialog. The dialog ends "When <name>
+opens it, they can sign in again.".
 
 **Invitations** lists the open invitations: `@login` or the email, the role
 (or **Links to <member>** for a link made in Profile), the workspaces it
