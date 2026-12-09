@@ -212,7 +212,7 @@ runs:
                     archive.writestr(entry, source.read())
         PY
         echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
-    # Without a CLI the shell's first act is its "aether CLI not found"
+    # Without a CLI the shell's first act is its "cloudfield CLI not found"
     # dialog, so seeing that text proves the packaged runtime and main.js
     # start on this architecture.
     - name: Launch the unpacked app
@@ -233,7 +233,7 @@ runs:
               $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
               $text = ($window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
                 ForEach-Object { $_.Current.Name }) -join ' | '
-              if ($text -like '*aether CLI not found*') { break }
+              if ($text -like '*cloudfield CLI not found*') { break }
             }
             if ([DateTime]::UtcNow -gt $deadline) { throw "aether-desktop.exe did not report the missing CLI. Window '$($app.MainWindowTitle)': $text" }
             Start-Sleep -Milliseconds 250

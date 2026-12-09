@@ -1,7 +1,9 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -66,6 +68,13 @@ func TestConfigureKeyModesAndStatus(t *testing.T) {
 	}
 	if mode := mustMode(t, paths.Public); mode != 0o644 {
 		t.Fatalf("public mode %o, want 644", mode)
+	}
+	private, err := os.ReadFile(paths.Private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block, _ := pem.Decode(private); block == nil || !bytes.Contains(block.Bytes, []byte("cloudfield mirror deploy key")) {
+		t.Fatal("the deploy key's comment is not cloudfield mirror deploy key")
 	}
 	status, err := svc.Status(ctx, "deploy")
 	if err != nil || status.PublicKey != deploy.PublicKey {

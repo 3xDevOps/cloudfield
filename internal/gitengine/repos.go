@@ -64,7 +64,18 @@ func (e *Engine) eachExtra(run domain.RunID, history bool, fn func(domain.RunID)
 	return errors.Join(errs...)
 }
 
+// ForgetFinalTrees stops taking the last commit of run and of its extra
+// repositories for what their VM checkouts hold: the session runs on, so a
+// capture of a stopped VM boots it instead.
+func (e *Engine) ForgetFinalTrees(run domain.RunID) error {
+	return errors.Join(e.forgetFinalTree(run), e.eachExtra(run, false, e.forgetFinalTree))
+}
+
 func (e *Engine) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
+	// The session runs again, even when a watch below fails to start.
+	if err := e.ForgetFinalTrees(run); err != nil {
+		return err
+	}
 	if err := e.startDiffWatch(ctx, workspace, run, false); err != nil {
 		return err
 	}
@@ -108,12 +119,14 @@ func (e *Engine) StopDiffWatch(run domain.RunID) {
 
 // CommitAll commits the extra repositories even when the main one's commit
 // fails, such as a VM's at its workspace's bound, and when the main checkout
-// is missing reports ErrCheckoutNotFound unless an extra failed.
+// is missing reports ErrCheckoutNotFound unless an extra failed. Each
+// repository's failure is a FinalFailure.
 func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	commit, err := e.commitAll(ctx, run, message, author, signingKey)
+	err = e.finalFailure(ctx, run, domain.PublishCommitFailed, err)
 	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.commitAll(ctx, key, message, author, signingKey)
-		return keyErr
+		return e.finalFailure(ctx, key, domain.PublishCommitFailed, keyErr)
 	})
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
 		return "", errors.Join(err, extraErr)
@@ -127,15 +140,16 @@ func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string
 // PublishRunBranch publishes the extra repositories even when the main
 // one's publish is refused at its workspace's bound; any other failure of
 // the main one stops it, as before the bound. It handles a missing main
-// checkout as CommitAll does.
+// checkout as CommitAll does. Each repository's failure other than a
+// refusal is a FinalFailure.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
 	commit, err := e.publishRunBranch(ctx, run, "")
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, errPackTooLarge) {
-		return "", err
+		return "", e.finalFailure(ctx, run, domain.PublishFailed, err)
 	}
 	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.publishRunBranch(ctx, key, "")
-		return keyErr
+		return e.finalFailure(ctx, key, domain.PublishFailed, keyErr)
 	})
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
 		return "", errors.Join(err, extraErr)
@@ -204,6 +218,7 @@ func (e *Engine) RemoveRunHistory(ctx context.Context, run domain.RunID) error {
 
 // FetchRunBranch copies branch of workspace ws into run into's checkout as
 // ref, and returns the commit. The branch outlives the run that made it.
+// It waits, within ctx, for the check of the checkout's objects.
 func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error) {
 	dst, err := e.readRunMeta(into)
 	if err != nil {
@@ -254,8 +269,10 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
 		return "", err
 	}
-	copies := objectCopies{dir: filepath.Join(scratch, "copies")}
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &copies); err != nil {
+	if err = e.untilChecked(ctx, into, func() error {
+		_, readerErr := e.scratchObjects(ctx, reader, checkout, into)
+		return readerErr
+	}); err != nil {
 		return "", err
 	}
 	shallow, err := checkoutShallow(gitDir)
@@ -299,7 +316,10 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = same(); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(check, "objects"), &copies); err != nil {
+	if err = e.untilChecked(ctx, into, func() error {
+		_, readerErr := e.scratchObjects(ctx, check, checkout, into)
+		return readerErr
+	}); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
 	if _, err = e.git(ctx, check, "cat-file", "-e", commit+"^{tree}"); err != nil {

@@ -16,17 +16,22 @@ import { useStore, type RootState } from '@/store'
 import { serverOffset } from '@/store/assistant-notice'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
-/** An empty workspace scopes nothing, as before hydration names one. */
+/** An empty workspace scopes nothing, as before hydration names one; an empty owner, a member id, filters nobody. */
 export interface RunsInput {
   workspace: string
-  mineOnly: boolean
+  owner: string
   ctx: StateContext
 }
 
-/** Mine is on and hides at least one teammate's session in scope. */
-export function hiddenByMine(s: RunsInput): boolean {
-  return s.mineOnly && Object.values(s.ctx.runs).some(
-    (run) => (!s.workspace || run.workspace_id === s.workspace) && run.member_id !== s.ctx.viewerID,
+/** Whether `run` is `owner`'s, following merges; every run is when `owner` is empty. */
+export function ownedBy(ctx: Pick<StateContext, 'members' | 'mergedInto'>, run: Pick<RunRecord, 'member_id'>, owner: string): boolean {
+  return !owner || resolveMember(ctx, run.member_id).member?.id === owner
+}
+
+/** An owner is chosen and at least one session in scope is someone else's. */
+export function hiddenByOwner(s: RunsInput): boolean {
+  return Object.values(s.ctx.runs).some(
+    (run) => (!s.workspace || run.workspace_id === s.workspace) && !ownedBy(s.ctx, run, s.owner),
   )
 }
 
@@ -230,7 +235,7 @@ export function runGroups(s: RunsInput): RunGroups {
   for (const tree of runTrees(runRows(s.ctx))) {
     if (tree.group !== 'needs-you') {
       if (s.workspace && tree.run.workspace_id !== s.workspace) continue
-      if (s.mineOnly && tree.run.member_id !== s.ctx.viewerID) continue
+      if (!ownedBy(s.ctx, tree.run, s.owner)) continue
     }
     groups[tree.group].push({
       ...(located(tree, s) as RunTree),
@@ -258,7 +263,7 @@ export function sidebarGroups(s: RunsInput, devices = 0): SidebarGroup[] {
       runs: groups[key].map((tree) => {
         if (!tree.childRuns) return tree
         const members = tree.childRuns.members
-          .filter((row) => key === 'needs-you' || !s.mineOnly || row.run.member_id === s.ctx.viewerID)
+          .filter((row) => key === 'needs-you' || ownedBy(s.ctx, row.run, s.owner))
           .sort((a, b) => a.run.created_at.localeCompare(b.run.created_at) || a.run.id.localeCompare(b.run.id))
           .map((row) => located(row, s))
         return { ...tree, children: members.filter((row) => !settled(row)), settled: members.filter(settled) }

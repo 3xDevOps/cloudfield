@@ -27,7 +27,7 @@ func hostFreezeGroupCmd(args []string) error {
 		return err
 	}
 	if fset.NArg() != 0 || (*reason != "stopped" && *reason != "sleep") {
-		return errors.New("usage: cloudfield-server host freeze-group [--data-dir <dir>] [--reason stopped|sleep]")
+		return errors.New(named("usage: cloudfield-server host freeze-group [--data-dir <dir>] [--reason stopped|sleep]"))
 	}
 	dir, err := filepath.Abs(*dataDir)
 	if err != nil {

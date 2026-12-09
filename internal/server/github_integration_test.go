@@ -41,7 +41,7 @@ printf 'from the run\n' > pushed.txt
 git add pushed.txt
 git commit -q -m "agent commit"
 git push -q origin HEAD:refs/heads/from-run
-printf '%s %s\n' "$GIT_AUTHOR_EMAIL" "$(cat "$HOME/.ssh/aether_signing.pub")" > /tmp/allowed-signers
+printf '%s %s\n' "$GIT_AUTHOR_EMAIL" "$(cat "$HOME/.ssh/cloudfield_signing.pub")" > /tmp/allowed-signers
 git -c gpg.ssh.allowedSignersFile=/tmp/allowed-signers log -1 --format='%G?' HEAD > sig.txt
 `
 
@@ -374,7 +374,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	if _, err = os.Lstat(filepath.Join(home, ".ssh", "aether_signing")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("private key in the member home: stat = %v, want none", err)
 	}
-	pub := readHomeFile(t, home, ".ssh/aether_signing.pub")
+	pub := readHomeFile(t, home, ".ssh/cloudfield_signing.pub")
 	if pub != conn.SigningKey+"\n" {
 		t.Errorf("signing key file = %q, want the reported key %q", pub, conn.SigningKey)
 	}
@@ -398,7 +398,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	wantCalls := []string{
 		"auth status --hostname github.com --json hosts",
 		"auth setup-git --hostname github.com",
-		"ssh-key add .ssh/aether_signing.pub --type signing --title cloudfield " + string(member.ID),
+		"ssh-key add .ssh/cloudfield_signing.pub --type signing --title cloudfield " + string(member.ID),
 		"ssh-key list",
 	}
 	// Every probe and every connect asks the version first; what this

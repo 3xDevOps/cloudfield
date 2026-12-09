@@ -17,6 +17,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
@@ -209,7 +211,7 @@ func (s *Scheduler) connectGitHubLocked(ctx context.Context, member domain.Membe
 	title := "cloudfield " + string(member)
 	// gh ssh-key add takes no --hostname: the key goes to gh's default
 	// host, which is github.com unless the home sets GH_HOST.
-	code, _, said, err = gh("gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", title)
+	code, _, said, err = gh("gh", "ssh-key", "add", ".ssh/cloudfield_signing.pub", "--type", "signing", "--title", title)
 	if err != nil {
 		return domain.GitHubConnection{}, fmt.Errorf("scheduler: register signing key on github: %w", err)
 	}
@@ -443,7 +445,7 @@ func (s *Scheduler) standardImageRemedy() string {
 	case releaseTagged(ref) || strings.Contains(ref, "@") || s.sessionVMs():
 		// config set rewrites the options file; the running server keeps
 		// the old flag until it is restarted.
-		return "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server"
+		return "sudo " + selfupdate.ServerCommand() + " config set standard-image <a newer image> && sudo systemctl restart " + serverunit.RestartName()
 	default:
 		return "docker pull " + ref
 	}

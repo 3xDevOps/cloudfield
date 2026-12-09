@@ -1,6 +1,6 @@
 [Unit]
-Description=Aether edge automatic update
-Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/edge.md#automatic-updates
+Description=Cloudfield edge automatic update
+Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#automatic-updates
 Wants=network-online.target
 After=network-online.target docker.service
 # Notification: add OnFailure=<your-notify-unit>.service in a drop-in. It

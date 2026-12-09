@@ -243,7 +243,7 @@ by its member, among the largest storage owners.
   on a history that diverged. The server sends the VM the commit's objects
   from the workspace's repository, with no fetch from a remote. The
   checkout then is the one a session started from that commit has: its
-  files, index, `HEAD`, `origin/<base branch>` and `aether.base`. The
+  files, index, `HEAD`, `origin/<base branch>` and `cloudfield.base`. The
   session's base branch, its fork point, its diff history and its diff
   watch are your launch's, so its changes and every diff in **Files** count
   from there, also after its VM is stopped and started. Two things make
@@ -259,7 +259,7 @@ by its member, among the largest storage owners.
 - **Subsessions.** When a lead session starts a subsession and one of your
   spares for subsessions waits, the subsession gets that spare's session
   ID, and its launch claims that spare alone. The spare's sandbox started
-  with `AETHER_SUBSESSION=1`, as every subsession's does, and names no
+  with `CLOUDFIELD_SUBSESSION=1`, as every subsession's does, and names no
   lead: the lead is recorded with the reservation, and the agent's
   instructions name it when the conversation opens. The server chooses the
   subsession's account and login when the lead asks for it, as it does
@@ -422,7 +422,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - Above the composer, a bar lists every subagent and workflow the agent
   launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
   with the first one and starts folded. Click it for one row each, running
-  ones first, and click a row to open that subagent or workflow beside the
+  ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
   chat.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent
@@ -445,9 +445,11 @@ timeline shows **Done** or **Failed**, and you can keep sending messages.
 default (`--run-container-ttl`)
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
 
-The **Multiplayer** strip under the view switch shows who controls the session and
-who watches, with **Take control** and **Release**. Control works as in a
-Standard session ([Session control](terminal.md#session-control)).
+When someone else watches or controls the session, the header row starts with
+who controls it and one button: **Take control**, **Request control**,
+**Cancel** or **Release**. The watchers follow as a pile that opens Details. A
+phone shows the same in the **Multiplayer** strip under its tabs. Control works
+as in a Standard session ([Session control](terminal.md#session-control)).
 
 ### The composer
 
@@ -877,7 +879,7 @@ The keeper and that exec run as root, out of the agent's reach; the adapter
 runs as the session's user with the session's environment, `PATH` included, as
 before ([security](security.md#permission-tiers)).
 
-A server restart or update (`systemctl restart aether-server`,
+A server restart or update (`systemctl restart cloudfield-server`,
 `cfd server update`, a boot trial or a rollback) leaves the keeper and the
 agent running. Terminals started with `cloudfield-internal terminal` run under a
 keeper of their own and keep their output, input and exit status through it
@@ -1036,7 +1038,7 @@ enhanced session failed: open the agent conversation: acphost: session/new: {"co
 enhanced session ended: the agent's ACP server exited with code 1; stderr: ...
 ```
 
-Fix the cause (for a login, run the agent's login command in the Terminal tab).
+Fix the cause (for a login, run the agent's login command in the Terminal panel).
 Then choose **Retry Enhanced** in the Chat view, or pause and resume the session,
 to start a fresh ACP server. **Open in Standard** switches the session when the agent
 can switch and has reported a conversation, which it does on its first turn.

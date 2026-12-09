@@ -1,6 +1,6 @@
 [Unit]
-Description=Aether edge (sign-in service and relay)
-Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/edge.md
+Description=Cloudfield edge (sign-in service and relay)
+Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md
 Wants=network-online.target
 After=network-online.target
 

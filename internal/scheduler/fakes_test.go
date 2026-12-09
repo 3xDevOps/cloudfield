@@ -35,6 +35,8 @@ type fakeRuntime struct {
 	containerIP string
 	createErr   error
 	createHook  func()
+	// pauseErr, when set, is what every Pause fails with.
+	pauseErr error
 	// resumeHook, when set, runs as each Resume starts.
 	resumeHook func()
 	idByName   bool // one id per container name, as the VM runtime gives a session
@@ -285,6 +287,12 @@ func (r *fakeRuntime) Start(_ context.Context, id runtime.ID) error {
 }
 
 func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
+	r.mu.Lock()
+	pauseErr := r.pauseErr
+	r.mu.Unlock()
+	if pauseErr != nil {
+		return pauseErr
+	}
 	c, err := r.get(id)
 	if err != nil {
 		return err
@@ -834,9 +842,16 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	authors       map[domain.RunID][]domain.GitIdentity
 	signed        map[domain.RunID][]bool
-	// commitBudget is the time the last CommitAll had left before its
-	// deadline.
-	commitBudget time.Duration
+	// commitBudget and publishBudget are the time the last CommitAll and
+	// PublishRunBranch had left before their deadlines.
+	commitBudget  time.Duration
+	publishBudget time.Duration
+	// commitFail fails CommitAll; publishHook runs at the top of
+	// PublishRunBranch.
+	commitFail  error
+	publishHook func(run domain.RunID)
+	// vm makes every checkout a session VM's.
+	vm bool
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -935,9 +950,13 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	return path, branch, nil
 }
 
-func (g *fakeGit) IsVMCheckout(domain.RunID) bool { return false }
+func (g *fakeGit) IsVMCheckout(domain.RunID) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.vm
+}
 
-func (g *fakeGit) HostCheckout(domain.RunID) bool { return true }
+func (g *fakeGit) HostCheckout(run domain.RunID) bool { return !g.IsVMCheckout(run) }
 
 func (g *fakeGit) baseCommitFor(run domain.RunID) string {
 	g.mu.Lock()
@@ -963,8 +982,14 @@ func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message strin
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		g.commitBudget = time.Until(deadline)
+	}
+	if g.commitFail != nil {
+		return "", g.commitFail
 	}
 	g.commits[run] = append(g.commits[run], message)
 	g.authors[run] = append(g.authors[run], author)
@@ -978,9 +1003,18 @@ func (g *fakeGit) commitSignings(run domain.RunID) []bool {
 	return slices.Clone(g.signed[run])
 }
 
-func (g *fakeGit) PublishRunBranch(_ context.Context, run domain.RunID) (string, error) {
+func (g *fakeGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	g.mu.Lock()
+	hook := g.publishHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		g.publishBudget = time.Until(deadline)
+	}
 	if g.publishErr != nil {
 		return "", g.publishErr
 	}
@@ -1040,6 +1074,8 @@ func (g *fakeGit) StartDiffWatch(_ context.Context, workspace domain.WorkspaceID
 	g.watching[run] = workspace
 	return nil
 }
+
+func (g *fakeGit) ForgetFinalTrees(domain.RunID) error { return nil }
 
 func (g *fakeGit) StopDiffWatch(run domain.RunID) {
 	g.mu.Lock()
@@ -1396,4 +1432,10 @@ func (g *fakeGit) lastCommitBudget() time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.commitBudget
+}
+
+func (g *fakeGit) lastPublishBudget() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.publishBudget
 }

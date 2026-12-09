@@ -49,8 +49,8 @@ export function useFileSuggestions(workspaceID: string, runID: string, query: st
     const path = dir.replace(/\/$/, '')
     useStore.getState().setTree(key, { entries: [], loading: true })
     api.filesTree({ workspace_id: workspaceID, run_id: runID, path }).then(
-      (result) => useStore.getState().setTree(key, { entries: result.entries }),
-      (err: unknown) => useStore.getState().setTree(key, { entries: [], error: String(err) }),
+      (result) => useStore.getState().setTree(key, { entries: result.entries, loading: false }),
+      (err: unknown) => useStore.getState().setTree(key, { entries: [], loading: false, error: String(err) }),
     )
   }, [key, dir, tree, workspaceID, runID])
   if (!tree || dir === null) return []

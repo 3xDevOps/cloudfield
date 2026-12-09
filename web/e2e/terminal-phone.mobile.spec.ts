@@ -4,7 +4,7 @@
 // claim under test is that a phone is not one of them - watching or
 // steering - while still rendering what the desktop viewer sees.
 
-import type { Locator, Page } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 import type { Member } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
@@ -60,30 +60,14 @@ async function attach(
 }
 
 /** Raw attach holders cannot answer a dialog, so exercise the real auto grant. */
-async function takeControlFromRawHolder(page: Page, presence: Locator): Promise<void> {
-  const button = presence.getByRole('button', { name: 'Take control', exact: true })
+async function takeControlFromRawHolder(presence: Locator): Promise<void> {
+  const button = presence.getByRole('button', { name: 'Request control', exact: true })
   await expect(button).toHaveAttribute('aria-disabled', 'false')
-  await button.scrollIntoViewIfNeeded()
-  const box = await button.boundingBox()
-  if (!box) throw new Error('the Take control button is missing')
-  const cdp = await page.context().newCDPSession(page)
-  try {
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 }],
-    })
-    try {
-      // Keep the real contact down until the server acknowledges the 3s hold.
-      await expect(button).toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 })
-    } finally {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    }
-    // No holder browser can Accept: wait through the server's 7s decision window.
-    await expect(presence.getByRole('button', { name: 'Release', exact: true }))
-      .toBeVisible({ timeout: 15_000 })
-  } finally {
-    await cdp.detach()
-  }
+  await button.tap()
+  await expect(presence.getByRole('button', { name: 'Cancel request', exact: true })).toBeVisible()
+  // No holder browser can Accept: wait through the server's 3s notice and 7s decision window.
+  await expect(presence.getByRole('button', { name: 'Release', exact: true }))
+    .toBeVisible({ timeout: 15_000 })
 }
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
@@ -153,7 +137,7 @@ done`)
 
   // Owning the run does not take the desktop's lease: the phone starts
   // watching until Alice explicitly requests control.
-  await expect(page.getByRole('button', { name: 'Take control' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Request control' })).toBeVisible()
   await expect(page.getByRole('toolbar', { name: 'Terminal keys' })).toBeHidden()
 
   // The phone draws the desktop viewer's grid: every row of it, at its
@@ -184,11 +168,11 @@ done`)
   await expect(prompt).toHaveCount(1)
   await expect.poll(promptVisible).toBe(true)
 
-  // The raw desktop attach still owns the controller lease. Hold Take control,
+  // The raw desktop attach still owns the controller lease. Request control,
   // then let its unanswered decision window grant the phone control.
   const presence = page.getByRole('group', { name: 'Session presence' })
   await expect(presence.getByText(/in another tab|controls/)).toBeVisible()
-  await takeControlFromRawHolder(page, presence)
+  await takeControlFromRawHolder(presence)
   await expect(page.getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible()
   expect(await sessionGeometry()).toEqual({ cols: desktopCols, rows: desktopRows })
   await expect(rows).toHaveCount(desktopRows)
@@ -396,7 +380,7 @@ done`)
     // Browsing while steering must not focus xterm's keyboard or emit input.
     const presence = page.getByRole('group', { name: 'Session presence' })
     await expect(presence.getByText(/in another tab|controls/)).toBeVisible()
-    await takeControlFromRawHolder(page, presence)
+    await takeControlFromRawHolder(presence)
     await expect(page.getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible()
     await page.evaluate(() => {
       document.documentElement.dataset.phoneHistoryInputFocus = ''

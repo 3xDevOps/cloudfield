@@ -1,7 +1,10 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -445,5 +448,252 @@ func TestRemovingAStoreWaitsForAGitReadingIt(t *testing.T) {
 				t.Fatalf("the store after removal: %v", err)
 			}
 		})
+	}
+}
+
+// replaceIndexBlob points the checkout index's entry for path at blob,
+// keeping the entry's stat data, and seals the index again.
+func replaceIndexBlob(t *testing.T, checkout, path, blob string) {
+	t.Helper()
+	index := filepath.Join(checkout, ".git", "index")
+	data, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(gitOutput(t, checkout, "ls-files", "-s", "--", path))
+	old, err := hex.DecodeString(fields[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := hex.DecodeString(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(data, old) != 1 {
+		t.Fatalf("the index names %s other than once", fields[1])
+	}
+	data = bytes.Replace(data, old, replacement, 1)
+	sum := sha1.Sum(data[:len(data)-sha1.Size])
+	copy(data[len(data)-sha1.Size:], sum[:])
+	if err = os.WriteFile(index, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whatever the checkout's index says of a file, the live patch, the file
+// diff, a snapshot, evidence and the commit all show the file as it is.
+func TestEverySurfaceShowsTheFileTheCommitLands(t *testing.T) {
+	const want = "one\nthree\n"
+	forge := func(t *testing.T, checkout string) {
+		file := filepath.Join(checkout, "file.txt")
+		writeGitFile(t, file, want)
+		// Older than the index, so git takes the entry's stat data as is.
+		past := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(file, past, past); err != nil {
+			t.Fatal(err)
+		}
+		gitOutput(t, checkout, "add", "file.txt")
+		other := filepath.Join(t.TempDir(), "other")
+		writeGitFile(t, other, "one\nfour\n")
+		replaceIndexBlob(t, checkout, "file.txt", gitOutput(t, checkout, "hash-object", "-w", other))
+	}
+	for name, c := range map[string]struct {
+		before, after func(t *testing.T, checkout string)
+	}{
+		"assume-unchanged, then not": {
+			before: func(t *testing.T, checkout string) {
+				gitOutput(t, checkout, "update-index", "--assume-unchanged", "file.txt")
+				writeGitFile(t, filepath.Join(checkout, "file.txt"), want)
+			},
+			after: func(t *testing.T, checkout string) {
+				gitOutput(t, checkout, "update-index", "--no-assume-unchanged", "file.txt")
+			},
+		},
+		"another blob with the file's stat data": {before: forge, after: func(*testing.T, string) {}},
+		"another blob, then the file's": {
+			before: forge,
+			after: func(t *testing.T, checkout string) {
+				gitOutput(t, checkout, "rm", "-q", "-f", "--cached", "file.txt")
+				gitOutput(t, checkout, "add", "file.txt")
+			},
+		},
+		"a cache tree of another blob": {
+			before: func(t *testing.T, checkout string) {
+				file := filepath.Join(checkout, "file.txt")
+				writeGitFile(t, file, want)
+				past := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(file, past, past); err != nil {
+					t.Fatal(err)
+				}
+				other := filepath.Join(t.TempDir(), "other")
+				writeGitFile(t, other, "one\nfour\n")
+				gitOutput(t, checkout, "update-index", "--cacheinfo", "100644,"+gitOutput(t, checkout, "hash-object", "-w", other)+",file.txt")
+				gitOutput(t, checkout, "write-tree")
+				replaceIndexBlob(t, checkout, "file.txt", gitOutput(t, checkout, "hash-object", "-w", file))
+				gitOutput(t, checkout, "update-index", "-q", "--refresh")
+			},
+			after: func(*testing.T, string) {},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, checkout := gitFilesCheckout(t, "ws-index", "run-index")
+			c.before(t, checkout)
+			if err := e.writeSnapshotTreeOnce(t, "run-index", checkout); err != nil {
+				t.Fatal(err)
+			}
+			c.after(t, checkout)
+
+			patch, err := e.RunPatch(t.Context(), "run-index", PatchRequest{})
+			if err != nil || !strings.Contains(patch.Text, "+three") {
+				t.Errorf("live patch = %q, %v; want file.txt as it is", patch.Text, err)
+			}
+			diff, err := e.FileDiff(t.Context(), "run-index", "file.txt")
+			if err != nil || !strings.Contains(diff.Text, "+three") {
+				t.Errorf("file diff = %q, %v; want file.txt as it is", diff.Text, err)
+			}
+			if err = e.writeSnapshotTreeOnce(t, "run-index", checkout); err != nil {
+				t.Fatal(err)
+			}
+			store, err := e.snapshotStorePath("run-index")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, store, "show", e.lastSnapshotTree("run-index")+":file.txt"); got+"\n" != want {
+				t.Errorf("snapshot holds %q, want %q", got, want)
+			}
+			revision, err := e.CaptureEvidence(t.Context(), "run-index", "packet-index")
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo, err := e.existingRepoPath("ws-index")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, repo, "show", revision.Tree+":file.txt"); got+"\n" != want {
+				t.Errorf("evidence holds %q, want %q", got, want)
+			}
+			commit, err := e.CommitAll(t.Context(), "run-index", "a commit", domain.GitIdentity{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, checkout, "show", commit+":file.txt"); got+"\n" != want {
+				t.Errorf("commit holds %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A sparse index holds a directory outside the sparse checkout as one tree
+// entry, which a copy keeps, before the store exists and after.
+func TestACommitKeepsADirectoryASparseIndexFolds(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprint("store ", stored), func(t *testing.T) {
+			e, checkout := gitFilesCheckout(t, "ws-sparse", "run-sparse")
+			writeGitFile(t, filepath.Join(checkout, "a", "x.txt"), "x\n")
+			writeGitFile(t, filepath.Join(checkout, "b", "y.txt"), "y\n")
+			gitOutput(t, checkout, "add", "-A")
+			gitOutput(t, checkout, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "two folders")
+			gitOutput(t, checkout, "sparse-checkout", "set", "--cone", "--sparse-index", "a")
+			if !strings.Contains(gitOutput(t, checkout, "ls-files", "--sparse", "-s"), "040000") {
+				t.Fatal("the checkout's index folds no directory")
+			}
+			store, err := e.snapshotStorePath("run-sparse")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored {
+				if err = e.writeSnapshotTreeOnce(t, "run-sparse", checkout); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, statErr := os.Stat(filepath.Join(store, "HEAD")); !os.IsNotExist(statErr) {
+				t.Fatalf("the store exists before any snapshot: %v", statErr)
+			}
+			if _, err = e.CommitAll(t.Context(), "run-sparse", "a commit", domain.GitIdentity{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, checkout, "ls-tree", "-r", "--name-only", "HEAD", "--", "b"); got != "b/y.txt" {
+				t.Fatalf("the commit holds %q under b, want b/y.txt", got)
+			}
+		})
+	}
+}
+
+// A folded directory whose tree the checkout lacks makes the copy's
+// refresh report an error: the commit fails with it and commits nothing.
+func TestACommitFailsWhenTheCopyOfASparseIndexCannotBeChecked(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprint("store ", stored), func(t *testing.T) {
+			e, checkout := gitFilesCheckout(t, "ws-unread", "run-unread")
+			writeGitFile(t, filepath.Join(checkout, "a", "x.txt"), "x\n")
+			writeGitFile(t, filepath.Join(checkout, "b", "y.txt"), "y\n")
+			gitOutput(t, checkout, "add", "-A")
+			gitOutput(t, checkout, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "two folders")
+			gitOutput(t, checkout, "sparse-checkout", "set", "--cone", "--sparse-index", "a")
+			if stored {
+				if err := e.writeSnapshotTreeOnce(t, "run-unread", checkout); err != nil {
+					t.Fatal(err)
+				}
+			}
+			head := gitOutput(t, checkout, "rev-parse", "HEAD")
+			folded := gitOutput(t, checkout, "rev-parse", "HEAD:b")
+			if err := os.Remove(filepath.Join(checkout, ".git", "objects", folded[:2], folded[2:])); err != nil {
+				t.Fatal(err)
+			}
+			writeGitFile(t, filepath.Join(checkout, "a", "x.txt"), "changed\n")
+			commit, err := e.CommitAll(t.Context(), "run-unread", "a commit", domain.GitIdentity{}, nil)
+			if err == nil || !strings.Contains(err.Error(), folded) {
+				t.Fatalf("CommitAll = %q, %v; want git's error naming the unreadable tree %s", commit, err, folded)
+			}
+			// Without a store the copy is made for this commit, and its
+			// refresh is the first git to meet the tree.
+			if !stored && !strings.Contains(err.Error(), "update-index") {
+				t.Fatalf("CommitAll = %v; want the refresh of the index copy to fail it", err)
+			}
+			if got := gitOutput(t, checkout, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("HEAD moved to %s, want it left at %s", got, head)
+			}
+		})
+	}
+}
+
+// The store's index records the checkout index its seed copied, so one
+// that changes between the store's look at it and the seed is seeded
+// again: here it changes to one that keeps file.txt's old blob and back.
+func TestTheStoreIndexRecordsTheIndexItWasSeededFrom(t *testing.T) {
+	e, checkout := gitFilesCheckout(t, "ws-seed", "run-seed")
+	if err := e.writeSnapshotTreeOnce(t, "run-seed", checkout); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(checkout, ".git", "index")
+	writeGitFile(t, filepath.Join(checkout, "file.txt"), "one\nthree\n")
+	writeGitFile(t, filepath.Join(checkout, "added.txt"), "added\n")
+	gitOutput(t, checkout, "add", "added.txt")
+	gitOutput(t, checkout, "update-index", "--assume-unchanged", "file.txt")
+	kept, err := os.ReadFile(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, checkout, "update-index", "--no-assume-unchanged", "file.txt")
+	real, err := os.ReadFile(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.beforeIndexSeed = func() {
+		e.beforeIndexSeed = nil
+		writeGitFile(t, own, string(kept))
+	}
+	if err = e.writeSnapshotTreeOnce(t, "run-seed", checkout); err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, own, string(real))
+	if err = e.writeSnapshotTreeOnce(t, "run-seed", checkout); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath("run-seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOutput(t, store, "show", e.lastSnapshotTree("run-seed")+":file.txt"); got != "one\nthree" {
+		t.Fatalf("snapshot holds %q, want file.txt as the checkout's index now has it", got)
 	}
 }

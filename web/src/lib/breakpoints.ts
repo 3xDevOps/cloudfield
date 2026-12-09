@@ -10,3 +10,6 @@ export function useIsMobile(): boolean {
 
 /** The narrowest a run's content stays beside a docked panel. Narrower, the panel overlays instead. */
 export const minReadableWidth = 560
+
+/** What a panel lying over the main view leaves of it uncovered, at its left. */
+export const uncoveredWidth = 240

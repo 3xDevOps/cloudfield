@@ -14,7 +14,7 @@ function agent(release: () => void, holderProgress?: number): AgentTerminal {
     steerable: true,
     starting: false,
     controlUnavailable: false,
-    takeover: { interaction: undefined, holderProgress },
+    takeover: { interaction: {}, holderProgress },
     session: { takeControl: vi.fn(), releaseControl: release, state: { connection: 'live' } },
   } as unknown as AgentTerminal
 }
@@ -138,6 +138,20 @@ it('supports touch drag and cancellation', () => {
   settle()
   expect(group.querySelector('.control-matrix')!.hasAttribute('data-dot-grid-active')).toBe(false)
   view.unmount()
+})
+
+it('fades the watcher row’s right edge while a watcher is scrolled out of it', () => {
+  useStore.setState({
+    roomStatus: {
+      [run.id]: { workspace_id: run.workspace_id, run_id: run.id, protected: false, watchers: ['mem_2', 'mem_3', 'mem_4'], queued_steers: 0 },
+    },
+  })
+  vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(72)
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(63)
+  render(<MultiplayerControls run={run} agent={agent(vi.fn())} onPeople={vi.fn()} />)
+  const row = screen.getByRole('group', { name: 'Session watchers' })
+  expect(row.tabIndex).toBe(0)
+  expect(row.style.maskImage).toMatch(/, transparent\)$/)
 })
 
 it('keeps the static dots with reduced motion', () => {

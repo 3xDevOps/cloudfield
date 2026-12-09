@@ -279,7 +279,7 @@ func callBound(method string) time.Duration {
 		return protocol.EnvSaveCheckTimeout + callTimeout
 	case protocol.MethodAssistantStart, protocol.MethodAssistantPrompt:
 		return protocol.AssistantStartTimeout + callTimeout
-	case protocol.MethodHomeUpload, protocol.MethodHomeDownload, protocol.MethodTerminalFile, protocol.MethodWorkspaceImport, protocol.MethodFilesUpload:
+	case protocol.MethodHomeUpload, protocol.MethodHomeDownload, protocol.MethodTerminalFile, protocol.MethodWorkspaceImport, protocol.MethodFilesUpload, protocol.MethodFilesDownload:
 		return transferTimeout
 	case protocol.MethodTerminalExec, protocol.MethodEnvDraft:
 		return protocol.TerminalExecTimeout + callTimeout
@@ -289,6 +289,8 @@ func callBound(method string) time.Duration {
 		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout
 	case protocol.MethodAgentLoginCancel:
 		return protocol.AgentLoginCancelWait + callTimeout
+	case protocol.MethodRunRepublish:
+		return protocol.RunRepublishTimeout + callTimeout
 	}
 	return callTimeout
 }
@@ -596,6 +598,8 @@ var noReplay = map[string]bool{
 	protocol.MethodConfigImport: true,
 	protocol.MethodFilesWrite:   true,
 	protocol.MethodFilesUpload:  true,
+	protocol.MethodFilesRename:  true,
+	protocol.MethodFilesRemove:  true,
 
 	protocol.MethodTerminalExec:  true,
 	protocol.MethodTerminalImage: true,

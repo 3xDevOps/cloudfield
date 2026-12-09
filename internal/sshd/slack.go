@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -53,7 +54,7 @@ func init() {
 func (s *Server) slack(method string) (SlackService, *protocol.Error) {
 	if s.cfg.Services.Slack == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: method +
-			": Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)"}
+			": Slack is not set up on this server; an admin sets it up with: sudo " + selfupdate.ServerCommand() + " slack setup (docs/slack.md)"}
 	}
 	return s.cfg.Services.Slack, nil
 }

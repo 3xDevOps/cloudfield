@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 // Cursor-addressed output exposes a wrong grid where plain echo does not.
 // Request each paint only after its shared grid has settled. The server nudges
@@ -135,10 +136,11 @@ test('new runs keep desktop viewers on the shared grid through resize and reatta
       await expect(scrollback).toBeHidden()
       await assertGrid(72, 22)
     }
-    await expect(page.getByRole('button', { name: 'Take control' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Request control', exact: true })).toBeVisible()
     await assertGrid(72, 22)
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
-    await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
+    const views = new SessionViews(page)
+    await views.show('Chat')
+    await views.show('Terminal')
     await assertGrid(72, 22)
   } finally {
     writer.close()

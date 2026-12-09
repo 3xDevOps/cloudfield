@@ -229,14 +229,14 @@ describe('run view memory', () => {
 
   it('keeps the view each session last showed across a reload, for the signed-in member only', () => {
     useStore.getState().setIdentityKey(alice)
-    useStore.getState().navigate('run', { runId: 'run_1', view: 'changes' })
+    useStore.getState().navigate('run', { runId: 'run_1', view: 'session' })
     useStore.getState().navigate('board')
     useStore.getState().navigate('run', { runId: 'run_1' })
-    expect(useStore.getState().runViewMemory).toEqual({ run_1: 'changes' })
+    expect(useStore.getState().runViewMemory).toEqual({ run_1: 'session' })
 
     const reloaded = createRootStore()
     reloaded.getState().setIdentityKey(alice)
-    expect(reloaded.getState().runViewMemory).toEqual({ run_1: 'changes' })
+    expect(reloaded.getState().runViewMemory).toEqual({ run_1: 'session' })
     reloaded.getState().setIdentityKey('origin\u0000\u0000mem_bob')
     expect(reloaded.getState().runViewMemory).toEqual({})
     forget()
@@ -244,8 +244,8 @@ describe('run view memory', () => {
 
   it('keeps the newest sessions and forgets a deleted one', () => {
     useStore.getState().setIdentityKey(alice)
-    for (let i = 0; i <= 200; i++) useStore.getState().navigate('run', { runId: `run_${i}`, view: 'files' })
-    useStore.getState().navigate('run', { runId: 'run_1', view: 'changes' })
+    for (let i = 0; i <= 200; i++) useStore.getState().navigate('run', { runId: `run_${i}`, view: 'trace' })
+    useStore.getState().navigate('run', { runId: 'run_1', view: 'session' })
     const kept = useStore.getState().runViewMemory
     expect(Object.keys(kept)).toHaveLength(200)
     expect(kept).not.toHaveProperty('run_0')
@@ -258,11 +258,11 @@ describe('run view memory', () => {
   })
 
   it('shows a view without remembering it when the navigation does not choose it', () => {
-    useStore.getState().navigate('run', { runId: 'run_1', view: 'changes' })
+    useStore.getState().navigate('run', { runId: 'run_1', view: 'session' })
     useStore.getState().navigate('run', { runId: 'run_1', view: 'terminal' }, { remember: false })
 
     expect(useStore.getState().route.params.view).toBe('terminal')
-    expect(useStore.getState().runViewMemory).toEqual({ run_1: 'changes' })
+    expect(useStore.getState().runViewMemory).toEqual({ run_1: 'session' })
     forget()
   })
 })

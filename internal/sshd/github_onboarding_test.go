@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,9 @@ type githubRepositoryFixture struct {
 	pages   []int
 	pr      githubservice.PullRequest
 	snap    githubservice.Snapshot
+	// session is what SessionPullRequests finds, and sessionErr its error.
+	session    []githubservice.SessionPullRequest
+	sessionErr error
 	// betweenPages runs between MemberPullRequestSnapshot's two pages.
 	betweenPages func()
 	lookups      []string
@@ -84,6 +88,13 @@ func (f *githubRepositoryFixture) MemberPullRequestSnapshot(ctx context.Context,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.account, f.snap, f.err
+}
+
+func (f *githubRepositoryFixture) SessionPullRequests(_ context.Context, member domain.MemberID, run domain.RunID) ([]githubservice.SessionPullRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookups = append(f.lookups, fmt.Sprintf("search %s %s", member, run))
+	return slices.Clone(f.session), f.sessionErr
 }
 
 func (f *githubRepositoryFixture) setup(c *Config, mirrorConfig *mirrorservice.Config) {

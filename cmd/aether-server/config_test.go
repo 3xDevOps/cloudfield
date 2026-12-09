@@ -139,7 +139,7 @@ func TestConfigSetPreservesOtherKeys(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, values[k], v)
 		}
 	}
-	if !strings.Contains(out.String(), serversetup.RestartCommand) {
+	if !strings.Contains(out.String(), serversetup.RestartCommand()) {
 		t.Errorf("output = %q, want the restart reminder", out.String())
 	}
 }

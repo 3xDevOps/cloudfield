@@ -25,7 +25,7 @@ func statusCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(statusUsage)
+		return errors.New(named(statusUsage))
 	}
 	// No pid when the unit is not running: the server's own stall is then
 	// left out.

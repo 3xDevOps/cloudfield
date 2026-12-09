@@ -10,7 +10,8 @@ document.addEventListener(
   'keydown',
   (event) => {
     navigating = navigationKeys.has(event.key)
-    if (navigating) setTimeout(() => (navigating = false))
+    // Two turns: Radix's roving focus, as in a tab list, moves focus in a timeout of its own.
+    if (navigating) setTimeout(() => setTimeout(() => (navigating = false)))
   },
   true,
 )

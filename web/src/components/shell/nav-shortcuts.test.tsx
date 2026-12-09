@@ -2,7 +2,7 @@
 // test asserts that nothing happened, it presses the same key somewhere it
 // does work first, so it cannot pass by the shortcut never having fired.
 
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
@@ -172,11 +172,11 @@ describe('navigation shortcuts', () => {
     render(<AppShell />)
 
     press('g')
-    press('Escape', screen.getByRole('tab', { name: 'Chat' }))
+    press('Escape', within(screen.getByRole('tablist', { name: 'Main view' })).getAllByRole('tab')[0]!)
     expect(useStore.getState().route.name).toBe('run')
 
     // The same Escape with no chord pending is the one that leaves.
-    press('Escape', screen.getByRole('tab', { name: 'Chat' }))
+    press('Escape', within(screen.getByRole('tablist', { name: 'Main view' })).getAllByRole('tab')[0]!)
     expect(useStore.getState().route.name).toBe('board')
   })
 
@@ -192,7 +192,7 @@ describe('navigation shortcuts', () => {
 
     // Dispatched at an element so the document listener is on the path,
     // exactly as a real key press reaches Radix before the window.
-    const tab = screen.getByRole('tab', { name: 'Chat' })
+    const tab = within(screen.getByRole('tablist', { name: 'Main view' })).getAllByRole('tab')[0]!
     press('Escape', tab)
     expect(useStore.getState().route.name).toBe('run')
 

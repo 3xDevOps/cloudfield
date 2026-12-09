@@ -81,8 +81,8 @@ EDGE_PLATFORMS= CLI_PLATFORMS=` for one server binary.
 
 ## Run a development build
 
-`./dist/aether` does not replace the `aether` on your `PATH`. Call it by its
-path; `aether` keeps meaning the installed release.
+`./dist/aether` does not replace the `cfd` on your `PATH`. Call it by its
+path; `cfd` keeps meaning the installed release.
 
 The two share everything a client stores: the link config
 (`~/.config/aether/config.json` on Linux,
@@ -157,7 +157,9 @@ The server needs Linux, Docker and systemd; see
 
 ## Test your change
 
-Run these before you open a pull request:
+Pull request CI runs these. Before you open a pull request, run the ones
+that cover what you changed, narrowed to your own tests (`go test -run`)
+where you can:
 
 | Command | Catches |
 | --- | --- |
@@ -174,9 +176,13 @@ Run these before you open a pull request:
 pinned toolchain can flag files CI accepts. Check with the pinned one:
 `"$(GOTOOLCHAIN=go1.26.11 go env GOROOT)/bin/gofmt" -l .`
 
-Then run the suites for what you changed: `make test-integration` (real
-Docker and git) for server work that touches containers, git or storage, and
-`make test-e2e` for dashboard flows.
+The merge queue runs the integration and dashboard end-to-end suites, so
+you need not run them before you open a pull request. Run one locally to
+reproduce or debug a failure: `make test-integration` (real Docker and git)
+for server work that touches containers, git or storage, and
+`make test-e2e` for dashboard flows. No job before `main` runs the
+Assistant eval, the Session prompt eval, `make android` or the edge image,
+so run the one your change touches.
 [docs/testing.md](docs/testing.md#which-suite-to-run) maps each kind of
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
@@ -220,8 +226,10 @@ descends from (`ghcr.io/3xdevops/aether-standard:v0.7.1-beta.1` for
 Browser tab needs `aether/browser:test`, which the server never pulls, and
 fails with `runtime: image aether/browser:test is built locally and is
 missing from the daemon` until you run `make browser-image` on the target or
-`sudo cloudfield-server config set browser-image ghcr.io/3xdevops/aether-browser:<tag>`
-and restart.
+`sudo cfd-server config set browser-image ghcr.io/3xdevops/aether-browser:<tag>`
+and restart. The server links `cfd-server` beside its binary when systemd
+starts it; where `cfd-server` is not found, type `cloudfield-server`, the same
+command.
 
 ### On a server that runs a release
 
@@ -244,7 +252,7 @@ The server accepts clients at or past the release it descends from. An older
 client is refused with:
 
 ```text
-rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
+rpc error -32005: this client is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
 
 A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or
@@ -255,17 +263,17 @@ A server stamped `dev` or a bare hash refuses no client. The rule works the
 other way too: a release server refuses a dev CLI built from an older
 release.
 
-Once a newer release exists, `sudo cloudfield-server update` and the dashboard's
+Once a newer release exists, `sudo cfd-server update` and the dashboard's
 server update prompt offer it, and installing it replaces your dev build and
 the `aether` beside it. Nothing installs on its own: the server only checks,
-about every six hours. Add `AETHER_NO_UPDATE_CHECK=1` to
+about every six hours. Add `CLOUDFIELD_NO_UPDATE_CHECK=1` to
 `/etc/aether/aether-server.env` to stop the check.
 
 If the server has data you want to keep, copy its data directory while it is
 stopped, then deploy:
 
 ```sh
-sudo cloudfield-server config show              # the data-dir row
+sudo cfd-server config show              # the data-dir row
 sudo systemctl stop aether-server
 backup=/var/lib/aether.bak-$(date +%Y%m%d-%H%M%S)
 sudo cp -a /var/lib/aether "$backup"
@@ -283,8 +291,8 @@ CLI and desktop app follow their default linked server
 ([docs/install.md](docs/install.md#release-channel)):
 
 ```sh
-sudo cloudfield-server update --channel nightly --yes
-sudo cloudfield-server update
+sudo cfd-server update --channel nightly --yes
+sudo cfd-server update
 ```
 
 For a `main` commit that is not in a nightly yet, build it yourself:
@@ -303,7 +311,7 @@ checksums, and nothing installs them for you:
 
 ```sh
 gh run list --workflow ci.yml --event push --branch main --commit "$(git rev-parse origin/main)" --limit 1
-gh run download <run-id> --name binaries-go --dir aether-main
+gh run download <run-id> --name binaries-go --dir cloudfield-main
 ```
 
 ## Go back to a release
@@ -311,7 +319,7 @@ gh run download <run-id> --name binaries-go --dir aether-main
 On the server, if your branch added no migration:
 
 ```sh
-sudo cloudfield-server update --version <tag>
+sudo cfd-server update --version <tag>
 ```
 
 `<tag>` is the release your build descends from or a newer one. The update
@@ -338,7 +346,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 sudo systemctl start aether-server
 ```
 
-On a client the installed `aether` was never replaced. If you ran
+On a client the installed CLI was never replaced. If you ran
 `./dist/aether gui build`, run `cfd gui build` to tie the desktop app to
 the release again. `make clean` deletes `dist/`.
 
@@ -371,10 +379,10 @@ The Docker image is electron-builder's Wine image. Run it as your own user
 with a writable cache, or it leaves root-owned files in `dist/`:
 
 ```sh
-mkdir -p ~/.cache/aether-desktop-build
+mkdir -p ~/.cache/cloudfield-desktop-build
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/home/builder \
   -v "$PWD:/project" \
-  -v "$HOME/.cache/aether-desktop-build:/home/builder" \
+  -v "$HOME/.cache/cloudfield-desktop-build:/home/builder" \
   electronuserland/builder:wine \
   npx electron-builder --win --publish never
 ```
@@ -512,7 +520,8 @@ Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
 affects in the same pull request. An agent working inside a Cloudfield session ends
 every pull request description with `Opened from Cloudfield session <session id>`, using
-the `run_id` that `cloudfield-internal status` reports.
+the `run_id` that `cloudfield-internal status` reports, so the server records the
+pull request for that session.
 
 A pull request description follows `.github/pull_request_template.md`: the
 goal in one sentence, `What it looks like` for a change to what a person
@@ -911,7 +920,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
    `gh variable set NIGHTLY_ENABLED` ([Nightlies](#nightlies)). The first
    nightly is `v0.9.0-nightly.1`, build 2. Run the prune dry run, then set
    `NIGHTLY_PRUNE_ENABLED`. Turn them off with `gh variable delete`.
-10. **Point the project's own server at nightly:** `sudo cloudfield-server update
+10. **Point the project's own server at nightly:** `sudo cfd-server update
    --channel nightly --yes` on it.
 
 <details>

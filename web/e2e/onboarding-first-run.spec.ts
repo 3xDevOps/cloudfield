@@ -7,6 +7,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 /** What the installed `claude` shim runs: the seed repository's own script,
@@ -45,11 +46,7 @@ test('the first run completes', async ({ page, aether }) => {
   await expect(
     page.getByRole('heading', { name: 'write the result file', exact: true }),
   ).toBeVisible()
-  const tabs = page.getByRole('tablist', { name: 'Session views' })
-  await expect(tabs.getByRole('tab', { name: 'Terminal' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  )
+  await new SessionViews(page).expectShown('Terminal')
 
   // The agent's marker is pre-work output, not completion: only the
   // supervisor's exit line proves that the reusable login shell is ready.

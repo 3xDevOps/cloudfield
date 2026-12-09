@@ -1,7 +1,7 @@
 'use strict'
 
-// The link schemes the app answers to. Old apps only know aether://, so the
-// edge keeps writing that; cloudfield:// is the product's new name.
+// The link schemes the app answers to. Apps before v0.8.7 know only
+// aether://, which claim links still use; cloudfield:// is the product's name.
 const SCHEMES = ['aether', 'cloudfield']
 
 // The link among a process's argv: Windows and Linux hand one to the app as
@@ -54,8 +54,8 @@ function deepLinkSuffix(raw) {
   if (!/^[a-z2-7]{26}$/.test(params.get('server'))) return ''
   if (names.includes('invitation') && !/^inv-[0-9a-hjkmnp-tv-z]{10}$/.test(params.get('invitation'))) return ''
   if (!/^#[a-z2-7]{16}$/.test(parsed.hash)) return ''
-  // The dashboard reads aether:// links only (web/src/lib/claim-link.ts),
-  // and a shell can run beside an older dashboard than its own.
+  // Dashboards before cloudfield:// read aether:// links only, and a shell
+  // can run beside an older dashboard than its own.
   const link = 'aether:' + parsed.href.slice(parsed.protocol.length)
   return '#' + parsed.hostname + '=' + encodeURIComponent(link)
 }

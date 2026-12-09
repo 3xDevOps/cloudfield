@@ -22,6 +22,7 @@ import {
   type TakeoverAction,
   type TakeoverState,
 } from '@/routes/terminal/attach'
+import { takeoverDenied } from '@/routes/terminal/use-takeover'
 import { initialTerminal, type TerminalRunFence, type TerminalState } from '@/store/terminal'
 import { useStore } from '@/store'
 
@@ -486,7 +487,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
           setTakeover(active ? { ...result.takeover, receivedAt: performance.now() } : undefined)
           if (result.takeover.phase === 'denied' &&
             result.takeover.requester_session_id === attachment.controlMetadata?.().control_session_id) {
-            setTerminal(runID, { message: 'The controller denied your takeover request.' })
+            setTerminal(runID, { message: takeoverDenied })
           }
         }
       },
@@ -731,7 +732,10 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
 
   const requestTakeover = useCallback((action: TakeoverAction, id: string, generation?: number) => {
     const sent = attachmentRef.current?.requestTakeover(action, id, generation) ?? false
-    if (sent && action === 'start') takeoverRequestedRef.current = true
+    if (sent && action === 'start') {
+      takeoverRequestedRef.current = true
+      setTakeoverError(undefined)
+    }
     if (action === 'cancel') takeoverRequestedRef.current = false
     return sent
   }, [])
