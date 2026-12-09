@@ -4741,7 +4741,8 @@ three sessions stay whole; the least recently
 opened others keep their newest 200 items. Rows: `user` (a
 right-aligned bubble; the author shows only when it is not the viewer or the
 message came through a connector, and the session's appended instructions hide
-under its task), `steps`, `assistant` (markdown through `react-markdown` and
+under its task; **Copy the message** after its time shows on hover or focus,
+and always on touch), `steps`, `assistant` (markdown through `react-markdown` and
 `remark-gfm`, split into blocks with `marked`'s lexer so only the streaming
 block re-renders; code in a streaming reply is highlighted with the Lezer
 languages once its block is complete, when another block follows or the reply
@@ -4774,8 +4775,9 @@ edited path with `+a −d`, or an MCP tool's name; a spinner and seconds while
 running, the duration, **Failed** or **Exit N** once returned, and "Waiting
 for approval" while its permission is pending), the plan as its segment
 last updated it, with each entry's state, subagent cards, answered requests, notices and mode changes. A tool
-step with detail expands to the command and output tail, a `DiffBlock` per
-file, or its **Input** and **Result** (JSON highlighted, ten lines until
+step with detail expands to the command and output tail (the last 40 lines;
+**Copy the output** copies all of it, and a copy without clipboard access first
+shows every line so the selection holds them), a `DiffBlock` per file, or its **Input** and **Result** (JSON highlighted, ten lines until
 **Show all**, which a copy without clipboard access also opens so the
 selection holds every line); a body cut to fit the wire is read whole with `run.acp.item`.
 A block over 40 steps shows its first 5 and last 30 around **Show N more
