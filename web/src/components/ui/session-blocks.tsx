@@ -87,8 +87,8 @@ export function ToolValue({ label, value, failed = false }: { label: string; val
 const lineClass = {
   add: 'bg-diff-add-bg',
   del: 'bg-diff-del-bg',
-  hunk: 'text-muted',
-  meta: 'text-muted',
+  hunk: 'text-muted select-none',
+  meta: 'text-muted select-none',
   context: '',
 }
 
@@ -104,7 +104,7 @@ export function DiffLines({ file }: { file: PatchFile }) {
     <pre className="overflow-x-auto font-code text-ui-sm text-text">
       {file.lines.map((line, index) => (
         <code key={index} className={cn('block min-w-max px-2 whitespace-pre', lineClass[line.kind])}>
-          {prefix[line.kind]}{line.text || ' '}
+          <span className="select-none">{prefix[line.kind]}</span>{line.text || <br />}
         </code>
       ))}
     </pre>
@@ -130,16 +130,19 @@ const tailLines = 40
 
 export function OutputTail({ output, exitCode }: { output: string; exitCode?: number }) {
   const lines = output.replace(/\n$/, '').split('\n')
-  const cut = lines.length > tailLines
+  const [all, setAll] = useState(false)
+  const cut = !all && lines.length > tailLines
+  const shown = useRef<HTMLElement>(null)
   return (
     <figure data-slot="output-tail" className="flex flex-col gap-0.5 text-ui-sm">
       <pre className="max-h-64 overflow-auto rounded-control border border-seam bg-chrome px-2 py-1 font-code whitespace-pre text-text">
-        {cut && <span className="block text-muted">… {lines.length - tailLines} earlier lines</span>}
-        <PathText>{lines.slice(-tailLines).join('\n')}</PathText>
+        {cut && <span className="block text-muted select-none">… {lines.length - tailLines} earlier lines</span>}
+        <code ref={shown}><PathText>{cut ? lines.slice(-tailLines).join('\n') : lines.join('\n')}</PathText></code>
       </pre>
-      {exitCode !== undefined && (
-        <figcaption className={cn('tabular-nums', exitCode === 0 ? 'text-muted' : 'text-state-failed')}>Exit code {exitCode}</figcaption>
-      )}
+      <figcaption className="flex h-6 items-center justify-between gap-2 coarse:h-11">
+        <span className={cn('tabular-nums select-none', exitCode === 0 ? 'text-muted' : 'text-state-failed')}>{exitCode !== undefined && `Exit code ${exitCode}`}</span>
+        <CopyButton text={output} label="Copy the output" source={shown} reveal={() => flushSync(() => setAll(true))} />
+      </figcaption>
     </figure>
   )
 }

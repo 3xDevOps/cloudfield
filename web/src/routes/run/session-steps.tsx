@@ -244,7 +244,7 @@ export function StepDetail({ entry, last, runID }: { entry: WorkItem; last: bool
   return (
     <StepRow last={last}>
       <div data-slot="step-detail" className="flex flex-col gap-2 pb-2">
-        {entry.command && <code className="font-code text-ui-sm break-all text-text">$ <PathText>{entry.command}</PathText></code>}
+        {entry.command && <code className="font-code text-ui-sm break-all text-text"><span className="select-none">$ </span><PathText>{entry.command}</PathText></code>}
         {entry.output && <OutputTail output={entry.output} exitCode={entry.exitCode} />}
         {entry.diffs?.map((diff) => <DiffBlock key={diff.path} path={diff.path} patch={diff.patch} />)}
         {entry.input !== undefined && <ToolValue label="Input" value={entry.input} />}

@@ -401,14 +401,16 @@ An Enhanced session opens on **Chat**: one timeline, newest at the bottom.
 terminal as plain lines: messages, thoughts, plans, tool calls, requests and
 notices ([terminal.md](terminal.md#scrollback-and-history)).
 
-- Your messages are bubbles on the right. Everything the agent writes to
-  you renders Markdown under them; its last message is the answer, with the
-  turn's outcome ("Finished in 12s") and **Copy the reply**.
+- Your messages are bubbles on the right, with **Copy the message** beside
+  the time on hover (always shown on a touch screen). Everything the agent
+  writes to you renders Markdown under them; its last message is the answer,
+  with the turn's outcome ("Finished in 12s") and **Copy the reply**.
 - The work between two of its messages, its thoughts, tool calls, plan,
   subagents and answered requests, folds into one header ("Read 2 files, ran
   1 command and edited 1 file"). Click it for one step per call, and click a
-  call for its command, output, diff, or input and result. Files the agent
-  read are chips that open in **Files**.
+  call for its command, output, diff, or input and result. A command's
+  output shows its last 40 lines; **Copy the output** copies all of it.
+  Files the agent read are chips that open in **Files**.
 - Claude's API can replace what Claude Code writes between tool calls with a
   short summary of it. The summary shows as the agent's message, not as a
   thought. Claude Code's thoughts appear once each one is complete.

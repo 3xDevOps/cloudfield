@@ -153,7 +153,9 @@ toolbar reads **You can watch this session but not type in it.**
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
 text size** (on a phone, **Fit to width** in its place), **Copy selection**, **Copy screen**, **Paste** and **Upload
 image…**. Sessions add **Captures…**. **Copy screen** copies the visible rows, which
-is how to copy on a touch screen.
+is how to copy on a touch screen. It, and any copy while reading older output,
+gives one line per terminal line: wrapped rows are joined and trailing padding
+is trimmed.
 
 During agent sign-in, resize the Environment terminal by dragging its visible
 top grip or using its expand/shrink button. It stops at the height available
