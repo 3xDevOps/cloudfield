@@ -94,6 +94,12 @@ the tailnet login eve@example.com is not a member of this server, and a tailnet 
 ```
 
 and on the server-hosted dashboard with a plain page that says the same.
+On a server with no members yet and `edge-url` empty, nobody can be invited,
+so the refusal and the server's start-up log name the claim instead:
+
+```
+the tailnet login eve@example.com is not a member of this server, which has no members yet and no edge (edge-url is empty): on the server run `sudo cloudfield-server config set edge-url https://edge.cloudfield.ai`, `sudo systemctl restart aether-server` and `sudo cloudfield-server edge claim-code`, then here `cloudfield login` and `cloudfield link --claim <code>`
+```
 
 Only members who joined by tailnet login, in a release before GitHub sign-in,
 have one; nothing gives a member a new one now. A [member

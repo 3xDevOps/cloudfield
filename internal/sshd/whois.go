@@ -157,13 +157,21 @@ func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, err
 var ErrTaggedNode = errors.New("sshd: tagged tailnet node")
 
 // NotMemberError is a tailnet login no member holds. A tailnet login
-// alone admits nobody: people join by a GitHub invitation.
-type NotMemberError struct{ Login string }
+// alone admits nobody: people join by a GitHub invitation. Unclaimed is a
+// server with no members and no edge, where no admin can invite anyone.
+type NotMemberError struct {
+	Login     string
+	Unclaimed bool
+}
 
 func (e *NotMemberError) Error() string { return e.Message("cloudfield") }
 
 // Message names the way in with cli, the command the person runs.
 func (e *NotMemberError) Message(cli string) string {
+	if e.Unclaimed {
+		return "the tailnet login " + e.Login + " is not a member of this server, which has no members yet and no edge (edge-url is empty): " +
+			claimSteps(cli)
+	}
 	return "the tailnet login " + e.Login + " is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub, " +
 		joinSteps(cli)
 }
@@ -194,7 +202,15 @@ func (s *Server) tailnetIdentity(ctx context.Context, remoteAddr string) (WhoIsI
 func (s *Server) tailnetMember(ctx context.Context, id WhoIsIdentity) (*domain.Member, error) {
 	m, err := s.cfg.Store.GetMemberByTailnetLogin(ctx, id.Login)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, &NotMemberError{Login: id.Login}
+		unclaimed := false
+		if s.currentEdgeOwner() == nil {
+			members, lerr := s.cfg.Store.ListMembers(ctx)
+			if lerr != nil {
+				return nil, fmt.Errorf("sshd: list members: %w", lerr)
+			}
+			unclaimed = len(members) == 0
+		}
+		return nil, &NotMemberError{Login: id.Login, Unclaimed: unclaimed}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("sshd: resolve tailnet login %s: %w", id.Login, err)
