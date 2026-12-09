@@ -1,8 +1,9 @@
 // The local gateway runs the GitHub sign-in and keeps the device token;
 // this screen never sees it.
 
-import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from 'react'
+import { type Dispatch, type Ref, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { Confirm } from '@/components/confirm'
 import { CopyableCommand } from '@/components/copyable-command'
 import { GitHub } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
@@ -14,15 +15,17 @@ import type { Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { copyText } from '@/lib/clipboard'
 import { edgeHost, message, providerName } from '@/lib/format'
-import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeStatus, EdgeStatusNotice } from '@/lib/types'
+import { savedServers } from '@/lib/saved-servers'
+import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeServer, EdgeStatus, EdgeStatusNotice } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
 import { cn } from '@/lib/utils'
 import { ServerPicker } from '@/routes/onboarding/servers'
+import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
 
 const pollMs = 2000
 
-export type Phase =
+type Phase =
   | { name: 'checking' }
   | { name: 'signed-out' }
   | { name: 'waiting'; login: EdgeLogin }
@@ -31,8 +34,13 @@ export type Phase =
 type SignedInEdge = { edge: string; account: EdgeAccount }
 
 // Pre-wrapped: a server's refusal lists the commands that fix it, one per line.
+// Under a title the text is the detail, so it is muted.
 export function ErrorLine({ title, children }: { title?: string; children: string }) {
-  return <Callout tone="failed" role="alert" title={title} className="self-stretch text-left whitespace-pre-wrap">{children}</Callout>
+  return (
+    <Callout tone="failed" role="alert" title={title} className="self-stretch text-left whitespace-pre-wrap">
+      {title ? <span className="text-muted">{children}</span> : children}
+    </Callout>
+  )
 }
 
 export type SignIn = {
@@ -43,6 +51,8 @@ export type SignIn = {
   revoked: boolean
   starting: boolean
   signIn: () => Promise<void>
+  /** Stops waiting on the code, at the gateway too, so confirming it later signs nothing in. */
+  cancel: () => Promise<void>
   /** Back to signing in, saying why. */
   signOut: (error: string) => void
 }
@@ -64,7 +74,7 @@ function edgeOrigin(edge: string): string {
 }
 
 /** The edge a claim or invite link names, as the gateway spells it. */
-export function linkEdge(link: HandedLink | null): string | undefined {
+function linkEdge(link: HandedLink | null): string | undefined {
   if (!link) return undefined
   const edge = link.kind === 'join' ? parseJoin(link.link)?.edge : parseClaim(link.link)?.edge
   return edge === undefined ? undefined : edgeOrigin(edge)
@@ -216,17 +226,27 @@ function useEdgeSignIn(client: Api, edge?: string): SignIn {
     }
   }
 
+  const cancel = async () => {
+    if (phase.name !== 'waiting') return
+    try {
+      await client.localEdgeLoginCancel(phase.login.edge)
+    } catch (err) {
+      setError(message(err))
+    }
+    setPhase((p) => (p.name === 'waiting' ? { name: 'signed-out' } : p))
+  }
+
   const signOut = (why: string) => {
     setError(why)
     setRevoked(true)
     setPhase({ name: 'signed-out' })
   }
 
-  return { phase, setPhase, error, revoked, starting, signIn, signOut }
+  return { phase, setPhase, error, revoked, starting, signIn, cancel, signOut }
 }
 
 /** The sign-in button, then the code to confirm while the gateway waits. */
-function SignInBody({ signIn: { phase, setPhase, error, revoked, starting, signIn } }: { signIn: SignIn }) {
+function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, primary }: { signIn: SignIn; primary: Ref<HTMLButtonElement> }) {
   const code = useRef<HTMLSpanElement>(null)
   return (
     <div className="flex w-full flex-col items-center gap-4">
@@ -237,6 +257,7 @@ function SignInBody({ signIn: { phase, setPhase, error, revoked, starting, signI
             {phase.login.user_code}
           </span>
           <Button
+            ref={primary}
             className="h-9 w-full"
             onClick={() => {
               void copyText(phase.login.user_code, code.current)
@@ -245,16 +266,9 @@ function SignInBody({ signIn: { phase, setPhase, error, revoked, starting, signI
           >
             Copy code and open sign-in page
           </Button>
-          <p role="status" className="flex items-center gap-2 text-ui-sm text-muted">
-            <Spinner />
-            Waiting for you to confirm the code
-          </p>
-          <Button variant="quiet" onClick={() => setPhase({ name: 'signed-out' })}>
-            Cancel
-          </Button>
         </>
       ) : phase.name === 'signed-out' ? (
-        <Button className="h-9 w-full" disabled={starting} onClick={() => void signIn()}>
+        <Button ref={primary} className="h-9 w-full" disabled={starting} onClick={() => void signIn()}>
           <GitHub aria-hidden />
           {starting ? 'Signing in…' : error ? 'Sign in again' : 'Sign in with GitHub'}
         </Button>
@@ -291,6 +305,17 @@ export function EdgeSignIn({
   const edge = linkEdge(link)
   const signIn = useEdgeSignIn(client, edge)
   const { phase, setPhase } = signIn
+  const saved = savedServers(useStore((s) => s.linkStatus))
+  const primary = useRef<HTMLButtonElement>(null)
+  const settled = useRef(false)
+  useLayoutEffect(() => {
+    if (phase.name === 'checking') return
+    // The first state the screen shows takes no focus; a later one takes it when the control in use left with the old one.
+    if (settled.current && (document.activeElement ?? document.body) === document.body) primary.current?.focus()
+    settled.current = true
+  }, [phase.name, signIn.starting])
+  const [confirming, setConfirming] = useState(false)
+  const [listed, setListed] = useState<EdgeServer[]>([])
   const notices = useEdgeNotices(client, phase.name === 'signed-in')
   // Each notices answer also says which edges are signed in now: the choice
   // follows it, keeps the chosen edge while it is there, and falls back as
@@ -312,8 +337,21 @@ export function EdgeSignIn({
         <h1 className="text-title text-text">Sign in to Cloudfield</h1>
         <p className="text-ui text-muted">{phase.name === 'waiting' ? 'Enter this code in your browser.' : leads[link?.kind ?? 'none']}</p>
         <div key={phase.name} className="mt-6 flex w-full justify-center">
-          <SignInBody signIn={signIn} />
+          <SignInBody signIn={signIn} primary={primary} />
         </div>
+        <p role="status" className="mt-2 text-ui-sm text-muted">
+          {phase.name === 'waiting' && (
+            <span className="flex items-center gap-2 animate-[signin-rise_260ms_var(--ease-enter)_150ms_both] motion-reduce:animate-none">
+              <Spinner />
+              Waiting for you to confirm the code
+            </span>
+          )}
+        </p>
+        {phase.name === 'waiting' && (
+          <Button variant="quiet" className="mt-2" onClick={() => void signIn.cancel()}>
+            Cancel
+          </Button>
+        )}
       </div>
     )
   }
@@ -321,27 +359,42 @@ export function EdgeSignIn({
   const picked = phase.edges.find((e) => e.edge === phase.chosen)
   const shown = picked ?? phase.edges[0]
   const login = shown.account.login ?? shown.account.email ?? shown.account.name ?? shown.account.subject
-  const leave = async () => {
-    try {
-      await client.localEdgeLogout(shown.edge)
-      setPhase(signedInPhase(await client.localEdgeStatus(), edge) ?? { name: 'signed-out' })
-    } catch (err) {
-      toast.error(message(err))
-    }
+  const who = shown.account.login ? `@${login}` : login
+  const signOut = async () => {
+    await client.localEdgeLogout(shown.edge)
+    setPhase(signedInPhase(await client.localEdgeStatus(), edge) ?? { name: 'signed-out' })
   }
+  // Signing out revokes this computer at the edge, which cuts every saved
+  // link through that edge.
+  const host = edgeHost(shown.edge)
+  const active = current?.edge === shown.edge ? listed.find((s) => s.id === current.server)?.name ?? current.server : null
+  const others = saved.some((s) => !s.active && s.edge === shown.edge)
+  const cut = active && others
+    ? `${active} and the other servers this computer reaches through ${host}`
+    : active ? `${active} on this computer` : others ? `the servers this computer reaches through ${host}` : null
   return (
-    <div key="servers" data-signed-in className="signin-rise flex w-full flex-col items-center gap-2 text-center">
+    <div key="servers" className="signin-rise flex w-full flex-col items-center gap-2 text-center">
       <h1 className="text-title text-text">Your servers</h1>
       <p className="flex flex-wrap items-center justify-center gap-x-2 text-ui text-muted">
         <Avatar name={login} size="header" />
         <span>
-          Signed in as <span className="font-medium text-text">{shown.account.login ? `@${login}` : login}</span>
+          Signed in as <span className="font-medium text-text">{who}</span>
         </span>
         <span aria-hidden>·</span>
-        <Button variant="quiet" onClick={() => void leave()}>
+        <Button variant="quiet" onClick={() => (cut ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
           Sign out
         </Button>
       </p>
+      {confirming && cut && (
+        <Confirm
+          title={`Sign out ${who}?`}
+          description={`Signing out disconnects ${cut} until you sign in again.`}
+          action="Sign out"
+          pending="Signing out…"
+          onConfirm={signOut}
+          onClose={() => setConfirming(false)}
+        />
+      )}
       <div className="mt-6 flex w-full flex-col gap-4 text-left">
         <EdgeChoice edges={phase.edges} chosen={phase.chosen} notices={notices} onChoose={(e) => setPhase({ ...phase, chosen: e })} />
         {phase.edges.map((e) => e.edge !== picked?.edge && retiringNotice(e.edge, notices))}
@@ -356,6 +409,7 @@ export function EdgeSignIn({
             link={link}
             current={current?.edge === picked.edge ? current : undefined}
             signIn={signIn}
+            onServers={setListed}
             onLink={onLink}
             onLinked={onLinked}
           />
@@ -423,7 +477,7 @@ export function RetiringNotice({ edge, notice, signedInThere }: { edge: string; 
   )
 }
 
-export function accountName(account: EdgeAccount): string {
+function accountName(account: EdgeAccount): string {
   const name = account.login ?? account.email ?? account.name ?? account.subject
   const provider = providerName[account.provider] ?? account.provider
   return `${name} (${provider})`

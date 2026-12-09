@@ -51,7 +51,7 @@ web() {
 
 go() {
 	case $1 in
-	web/*.go | docs/*.go | android/*.go | web/public/* | web/src/components/ui/agent-glyph.tsx | \
+	web/*.go | docs/*.go | android/*.go | web/public/* | web/src/components/ui/agent-glyph.tsx | web/src/components/icons.ts | \
 		docs/agents.md | docs/harnesses.md | docs/install.md | \
 		go.mod | go.sum | Makefile | scripts/ci-classify-* | \
 		.github/actions/* | .github/workflows/ci.yml)

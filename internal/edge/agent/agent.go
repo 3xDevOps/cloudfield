@@ -5,7 +5,6 @@
 package edgeagent
 
 import (
-	"cmp"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -41,7 +40,7 @@ type SSH interface {
 	// and see succeed right before it binds or admits the account: admit
 	// refuses without a live control connection, and destroys a code that
 	// names an admin.
-	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error)
+	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin, device string, admit func() error) error) error)
 	// EdgeAccountDeleted removes the identity of an account the edge
 	// deleted, and the devices registered through it.
 	EdgeAccountDeleted(ctx context.Context, provider, subject string) error
@@ -75,10 +74,6 @@ type Config struct {
 	// RemoteAddr is not the client's: edgeproto.HeaderClientAddr carries
 	// the address the edge saw. Nil refuses those connections.
 	HTTP http.Handler
-	// AccessPolicy is the policy the hello announces for display at the
-	// edge. Empty is PolicyAccount, the only way this server admits
-	// devices; tests set PolicyApprovedDevices to play an older server.
-	AccessPolicy edgeproto.AccessPolicy
 }
 
 const (
@@ -98,7 +93,6 @@ type Agent struct {
 	name     string
 	origin   string
 	serverID string
-	policy   edgeproto.AccessPolicy
 	state    *State
 
 	// Timings are fields so tests can shorten them.
@@ -146,7 +140,6 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.HostKey == nil || cfg.DataDir == "" {
 		return nil, errors.New("edgeagent: config requires HostKey and DataDir")
 	}
-	policy := cmp.Or(cfg.AccessPolicy, edgeproto.PolicyAccount)
 	state := OpenState(cfg.DataDir)
 	serverID := edgeproto.ServerID(cfg.HostKey.PublicKey())
 	edgeState, err := state.EdgeState(serverID)
@@ -158,7 +151,7 @@ func New(cfg Config) (*Agent, error) {
 	// Encoding a hello now turns a hostname the edge would refuse into a
 	// startup error instead of a retry loop.
 	probe := edgeproto.Hello{Version: edgeproto.Version, HostKey: cfg.HostKey.PublicKey().Marshal(),
-		AgentVersion: version.Version, Name: name, AccessPolicy: policy}
+		AgentVersion: version.Version, Name: name, AccessPolicy: edgeproto.PolicyAccount}
 	if _, err := edgeproto.EncodeControl(probe); err != nil {
 		return nil, fmt.Errorf("edgeagent: hostname %q or version %q: %w", name, version.Version, err)
 	}
@@ -167,7 +160,6 @@ func New(cfg Config) (*Agent, error) {
 		name:             name,
 		origin:           origin,
 		serverID:         serverID,
-		policy:           policy,
 		state:            state,
 		minBackoff:       edgeproto.ReconnectMinBackoff,
 		maxBackoff:       edgeproto.ReconnectMaxBackoff,

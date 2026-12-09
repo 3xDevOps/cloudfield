@@ -35,7 +35,7 @@ func TestRevocationsEndRelayedSessions(t *testing.T) {
 		}
 		return e.msg, true
 	})
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	cs := h.login(alice, bob, carol, dave, erin)
 	al, bo, ca, da, er := cs[0], cs[1], cs[2], cs[3], cs[4]
 	h.claimServer(al, s)
@@ -136,7 +136,7 @@ func (h *harness) carriedOn(s *serverNode, from, nth int) (edgeproto.Carried, er
 func TestRelayedSessionsAcrossControlChannels(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, s)
@@ -197,7 +197,7 @@ func TestRelayedSessionsAcrossControlChannels(t *testing.T) {
 func TestRelayedSessionEndsWhenItsServerStaysAway(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	sc := h.dialThrough(al, s, g)
@@ -219,7 +219,7 @@ func TestRelayedSessionEndsWhenItsServerStaysAway(t *testing.T) {
 func TestRelayedSessionOutlivesAFlappingControlChannel(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	sc := h.dialThrough(al, s, g)

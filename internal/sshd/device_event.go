@@ -31,8 +31,8 @@ func (s *Server) publishDeviceOf(ctx context.Context, actor domain.MemberID, id 
 }
 
 // publishDroppedDevices publishes member.device revoked for each device in
-// before that ids no longer holds: a deleted member or invitation takes
-// its devices with it.
+// before that ids no longer holds: a deleted member takes its devices
+// with it.
 func (s *Server) publishDroppedDevices(ctx context.Context, actor domain.MemberID, ids store.IdentityStore, before []*domain.Device) {
 	after, err := ids.ListDevices(ctx, "")
 	if err != nil {

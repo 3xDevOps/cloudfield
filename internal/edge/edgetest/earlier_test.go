@@ -27,7 +27,7 @@ import (
 func TestServerVerifiesGrants(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
 	h.mustDial(al, a)
@@ -139,7 +139,7 @@ func (s replaySigner) Sign(io.Reader, []byte) (*ssh.Signature, error) { return s
 func TestEnrollmentSignatureIsNotAHostSignature(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
 
@@ -197,7 +197,7 @@ func TestEnrollmentSignatureIsNotAHostSignature(t *testing.T) {
 func TestNoBootstrapOverTheRelay(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	fresh := h.newServer(edgeproto.PolicyAccount)
+	fresh := h.newServer()
 	al := h.login(alice)[0]
 	_, err := h.dial(al, h.link(fresh))
 	wantRefusal(t, "connect to an unclaimed server", err, edgeproto.RefusalUnknownServer)
@@ -214,7 +214,7 @@ func TestNoBootstrapOverTheRelay(t *testing.T) {
 		t.Fatalf("members after relayed contact = %d, %v; want none", len(members), lerr)
 	}
 
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	h.claimServer(al, a)
 	code := call[protocol.MemberInviteResult](t, h.control(al, a), protocol.MethodMemberInvite, protocol.MemberInviteParams{}).Code
 	nc, err = h.forge(t, a, forgery{kind: edgeproto.KindSSH, account: mallory.account(), key: attacker.PublicKey()})
@@ -238,7 +238,7 @@ func TestNoBootstrapOverTheRelay(t *testing.T) {
 func TestRelayedFloodDoesNotBlockDirect(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
 	attacker := newSigner(t)

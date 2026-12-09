@@ -195,17 +195,23 @@ describe('LaunchSplash', () => {
     vi.doUnmock('../../public/cloudfield-logo-small.svg?raw')
   })
 
+  /** The sign-in screen's logo, and its words 40px under it; `lockup.box` is where the lockup is drawn. */
   function landingTarget() {
     const target = document.body.appendChild(document.createElement('div'))
     target.dataset.splashTarget = ''
+    const words = target.appendChild(document.createElement('div'))
+    words.className = 'signin-rise'
+    const lockup = { box: new DOMRect(397, 326, 486, 96) }
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return this === target ? new DOMRect(540, 160, 200, 40) : this.classList.contains('launch-splash__lockup') ? new DOMRect(397, 326, 486, 96) : new DOMRect()
+      if (this === target) return new DOMRect(540, 160, 200, 40)
+      if (this === words) return new DOMRect(440, 240, 400, 120)
+      return this.classList.contains('launch-splash__lockup') ? lockup.box : new DOMRect()
     })
-    return target
+    return { target, lockup }
   }
 
   it('holds the sign-in screen back while it plays and lands its lockup on that screen\'s logo', () => {
-    const target = landingTarget()
+    const { target, lockup: glide } = landingTarget()
     const idle = holdIdle()
     const canvas = fakeCanvas()
     useStore.setState({ hydrated: true })
@@ -234,10 +240,15 @@ describe('LaunchSplash', () => {
       act(() => vi.advanceTimersByTime(100))
       expect(canvas.clearRect.mock.calls.length).toBe(drawn)
 
-      // The words rise in the glide's last third; the logo waits for its end.
-      act(() => vi.advanceTimersByTime(245))
+      // The words rise once the lockup is drawn above them, however late
+      // its frames come; the logo waits for the glide's end.
+      act(() => vi.advanceTimersByTime(400))
       expect(document.documentElement.dataset.splash).toBe('')
-      act(() => vi.advanceTimersByTime(1))
+      glide.box = new DOMRect(430, 200, 420, 82)
+      act(() => vi.advanceTimersByTime(16))
+      expect(document.documentElement.dataset.splash).toBe('')
+      glide.box = new DOMRect(465, 158, 350, 69)
+      act(() => vi.advanceTimersByTime(16))
       expect(document.documentElement.dataset.splash).toBe('rise')
       act(() => lockup.querySelector('path')!.dispatchEvent(new Event('transitionend', { bubbles: true })))
       expect(splash.classList.contains('launch-splash--landed')).toBe(false)
@@ -255,7 +266,7 @@ describe('LaunchSplash', () => {
   })
 
   it('ends a glide that reports no end 100ms after its 520ms', () => {
-    const target = landingTarget()
+    const { target } = landingTarget()
     const idle = holdIdle()
     useStore.setState({ hydrated: true })
     try {
@@ -275,7 +286,7 @@ describe('LaunchSplash', () => {
   })
 
   it('glides at 2500ms without playing when the app is never idle', () => {
-    const target = landingTarget()
+    const { target } = landingTarget()
     holdIdle()
     useStore.setState({ hydrated: true })
     try {

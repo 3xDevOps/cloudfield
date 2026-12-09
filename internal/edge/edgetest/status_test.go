@@ -29,8 +29,7 @@ func TestServerProcess(t *testing.T) {
 	if dir == "" {
 		t.Skip("runs only as the server process of TestKilledServerStatusIsStale")
 	}
-	s := &serverNode{h: &harness{t: t, relayURL: os.Getenv(childEdgeEnv)}, dir: dir,
-		policy: edgeproto.PolicyApprovedDevices}
+	s := &serverNode{h: &harness{t: t, relayURL: os.Getenv(childEdgeEnv)}, dir: dir}
 	s.start()
 	select {}
 }
@@ -140,7 +139,7 @@ func TestKilledServerStatusIsStale(t *testing.T) {
 func TestStatusFollowsTheConnection(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
 	first := a.waitStatus("connected", live)
@@ -186,7 +185,7 @@ func TestStatusFollowsTheConnection(t *testing.T) {
 func TestUnclaimedServerIsNotReportedDisconnected(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	a.waitStatus("connected, unclaimed", live)
 	if h.relay().Online(a.id) {
 		t.Fatal("an unclaimed server is listed online")

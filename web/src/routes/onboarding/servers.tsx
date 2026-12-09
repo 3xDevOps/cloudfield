@@ -3,10 +3,8 @@ import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
 import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
-import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -40,6 +38,7 @@ export function ServerPicker({
   link,
   current,
   signIn,
+  onServers,
   onLink,
   onLinked,
 }: {
@@ -54,6 +53,7 @@ export function ServerPicker({
   link: HandedLink | null
   current?: { server: string; open: () => void }
   signIn: SignIn
+  onServers: (servers: EdgeServer[]) => void
   onLink: (link: HandedLink) => void
   onLinked: (result: EdgeLinkResult) => void
 }) {
@@ -62,15 +62,18 @@ export function ServerPicker({
   const [busy, setBusy] = useState<string | null>(null)
   const [trusting, setTrusting] = useState<string | null>(null)
   const [refused, setRefused] = useState<{ row: string; text: string; again?: string } | null>(null)
+  const cancelledRow = useRef<string | null>(null)
 
   const load = useCallback(async () => {
     setError(null)
     try {
-      setServers((await client.localEdgeServers(edge)).servers)
+      const { servers } = await client.localEdgeServers(edge)
+      setServers(servers)
+      onServers(servers)
     } catch (err) {
       setError(message(err))
     }
-  }, [client, edge])
+  }, [client, edge, onServers])
 
   useEffect(() => {
     void load()
@@ -156,9 +159,9 @@ export function ServerPicker({
       )}
       {!retired && notice}
       {!retired && none && (
-        <EmptyState title="No servers yet" className="py-2">
-          Ask an admin to invite {login}, or set up a server.
-        </EmptyState>
+        <p className="rounded-panel border border-seam px-3 py-2.5 text-ui text-muted">
+          No servers yet. Ask the person who runs your server to invite {login}, or set up your own below.
+        </p>
       )}
       {!retired && !none && (
         <InsetList aria-label="Your servers">
@@ -171,14 +174,26 @@ export function ServerPicker({
           {listed.map((server) => (
             <InsetListItem key={server.id} className="flex-wrap">
               <Presence online={server.online} />
-              <Row name={server.name} meta={`${role(server.role)} · ${server.online ? 'Online' : 'Offline'}`} />
+              <Row name={server.name} muted={!server.online} meta={`${role(server.role)} · ${server.online ? 'Online' : 'Offline'}`} />
               {current?.server === server.id ? (
                 <Button size="sm" variant="secondary" aria-label={`Open ${server.name}`} onClick={current.open}>
                   Open
                 </Button>
               ) : (
                 trusting !== server.id && (
-                  <Button size="sm" variant="secondary" disabled={busy !== null} aria-label={`Open ${server.name}`} onClick={() => setTrusting(server.id)}>
+                  <Button
+                    ref={(button) => {
+                      if (button && cancelledRow.current === server.id) {
+                        cancelledRow.current = null
+                        button.focus()
+                      }
+                    }}
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy !== null}
+                    aria-label={`Open ${server.name}`}
+                    onClick={() => setTrusting(server.id)}
+                  >
                     {busy === server.id ? 'Opening…' : 'Open'}
                   </Button>
                 )
@@ -188,7 +203,10 @@ export function ServerPicker({
                   server={server}
                   busy={busy === server.id}
                   onTrust={() => void open(server.id, async () => ({ ...(await client.localEdgeLink(server.id, edge)), server_name: server.name }))}
-                  onCancel={() => setTrusting(null)}
+                  onCancel={() => {
+                    cancelledRow.current = server.id
+                    setTrusting(null)
+                  }}
                 />
               )}
               {refusal(server.id)}
@@ -197,7 +215,8 @@ export function ServerPicker({
         </InsetList>
       )}
       {!retired && <LinkField onLink={onLink} />}
-      {!retired && (servers !== null || error) && <OwnServer defaultOpen={none} />}
+      {/* Keyed so a pasted link folds it: the link's row is what to use next. */}
+      {!retired && (servers !== null || error) && <OwnServer key={String(none)} defaultOpen={none} />}
     </div>
   )
 }
@@ -212,10 +231,10 @@ function Presence({ online }: { online?: boolean }) {
   )
 }
 
-function Row({ name, meta }: { name: string; meta: string }) {
+function Row({ name, meta, muted = false }: { name: string; meta: string; muted?: boolean }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col">
-      <span className="truncate font-medium text-text">{name}</span>
+      <span className={cn('truncate font-medium', muted ? 'text-muted' : 'text-text')}>{name}</span>
       <span className="truncate text-ui-sm text-muted">{meta}</span>
     </span>
   )
@@ -224,18 +243,24 @@ function Row({ name, meta }: { name: string; meta: string }) {
 /** The one step between a listed server and trusting it on this computer. */
 function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: boolean; onTrust: () => void; onCancel: () => void }) {
   const id = useRef<HTMLElement>(null)
+  const trust = useRef<HTMLButtonElement>(null)
+  useEffect(() => trust.current?.focus(), [])
   return (
-    <section aria-label={`Check ${server.name}`} className="flex basis-full flex-col items-start gap-2 rounded-control bg-chrome p-3 text-ui-sm text-muted">
-      <p className="text-text">Check this server ID with an admin before you open {server.name} on this computer.</p>
-      <span className="flex items-center gap-1 self-stretch">
-        <code ref={id} className="min-w-0 font-code break-all text-text select-all">{server.id}</code>
-        <CopyButton text={server.id} label="Copy server ID" source={id} />
-      </span>
-      <p>
-        They see it with <Code className="bg-canvas whitespace-nowrap">sudo cloudfield-server edge status</Code>.
+    <section aria-label={`Check ${server.name}`} className="flex min-w-0 basis-full flex-col gap-3 rounded-control bg-chrome p-3 text-ui-sm text-muted">
+      <p className="text-text">
+        Make sure this is really {server.name}: ask the person who runs it to compare this ID with the one their server shows.
       </p>
-      <div className="mt-1 flex gap-2">
-        <Button size="sm" disabled={busy} onClick={onTrust}>
+      <span className="flex items-center gap-1">
+        <code ref={id} className="min-w-0 font-code break-all text-text select-all">{server.id}</code>
+        {/* A touch-sized button overhangs the gaps, so the ID keeps the box's 12px rhythm. */}
+        <span className="flex coarse:-my-3">
+          <CopyButton text={server.id} label="Copy server ID" source={id} />
+        </span>
+      </span>
+      <p>Their server shows it with:</p>
+      <CopyableCommand command="sudo aether-server edge status" />
+      <div className="flex gap-2">
+        <Button ref={trust} size="sm" disabled={busy} onClick={onTrust}>
           {busy ? 'Opening…' : 'Trust and open'}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
@@ -268,14 +293,14 @@ function LinkField({ onLink }: { onLink: (link: HandedLink) => void }) {
       }}
     >
       <label id={id} htmlFor={`${id}-input`} className="text-ui font-medium text-text">
-        Have a claim or invite link?
+        Have a link to a server?
       </label>
       <div className="flex min-w-0 gap-2">
         <Input
           id={`${id}-input`}
-          className="min-w-0 flex-1 font-code"
+          className="min-w-0 flex-1 font-code placeholder:font-sans"
           autoComplete="off"
-          placeholder="Paste it here"
+          placeholder="Paste an invite or claim link"
           aria-invalid={error ? true : undefined}
           value={text}
           onChange={(e) => {
@@ -299,11 +324,12 @@ function OwnServer({ defaultOpen }: { defaultOpen: boolean }) {
       <CollapsibleTrigger className="-ml-2 w-auto text-muted">Set up your own server</CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5 text-ui-sm text-muted">
         <p>On a Linux machine with Docker, run:</p>
-        <CopyableCommand wrap command={installCommand} />
+        <CopyableCommand command={installCommand} />
         <p>
           Setup ends by printing a claim link: paste it above. Whoever uses it first becomes the server&apos;s admin. It
-          lasts 30 minutes; <Code>sudo cloudfield-server edge claim-code</Code> prints a new one.
+          lasts 30 minutes; to print a new one, run:
         </p>
+        <CopyableCommand command="sudo cloudfield-server edge claim-code" />
       </CollapsibleContent>
     </Collapsible>
   )

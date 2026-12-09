@@ -65,22 +65,6 @@ func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params 
 		return protocol.MemberRoleResult{Member: protocol.MemberFromDomain(m)}, nil
 	}
 	s.cfg.Runs.DropSpares(ctx, m.ID, false)
-	// An invitation grants its role and workspaces when accepted, and only
-	// admins create them, so SetMemberRole revokes an admin's open
-	// invitations with any demotion. createInvitation and
-	// acceptInvitation hold registerMu too.
-	var (
-		ids  store.IdentityStore
-		devs []*domain.Device
-	)
-	if m.Role == domain.RoleSuperAdmin || (m.Role == domain.RoleAdmin && !role.Admin()) {
-		if ids, perr = s.rpcIdentityStore(); perr != nil {
-			return nil, perr
-		}
-		if devs, err = ids.ListDevices(ctx, ""); err != nil {
-			return nil, rpcError(err)
-		}
-	}
 	var activeRuns []*domain.Run
 	if s.cfg.Control != nil {
 		var listErr error
@@ -122,9 +106,6 @@ func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params 
 		}
 	}
 	m.Role = role
-	if ids != nil {
-		s.publishDroppedDevices(ctx, member, ids, devs)
-	}
 	noteChange(ctx)
 	s.accessChanged()
 	// The change is committed, so a failed notice is logged, not returned;

@@ -39,7 +39,7 @@ func signsSince(t *testing.T, es *edgestore.Store, serverID string) time.Time {
 func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	s.waitStatus("connected", live)
@@ -94,7 +94,7 @@ func TestServerRecordedAsSigningIsRefusedUnsigned(t *testing.T) {
 func TestClaimNeedsSignedMessages(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	s, owned := h.newServer(edgeproto.PolicyAccount), h.newServer(edgeproto.PolicyAccount)
+	s, owned := h.newServer(), h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, owned)
 	// The claim recorded owned as signing; cleared, it is a claimed server

@@ -2,8 +2,8 @@ package events
 
 import "github.com/3xDevOps/cloudfield/internal/domain"
 
-// TypeMemberDevice reports a device recorded, approved or revoked. It never
-// carries the approval code.
+// TypeMemberDevice reports a device registered, revoked or moved by a
+// merge. It never carries the approval code.
 const TypeMemberDevice Type = "member.device"
 
 // ServerScope is the workspace id of events that belong to no workspace:

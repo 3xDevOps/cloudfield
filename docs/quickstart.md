@@ -75,7 +75,8 @@ it, and people link by this host's tailnet name with their tailnet login
 **edge**, a relay the Cloudfield project runs at `https://edge.cloudfield.ai`.
 The server and your computer both dial out to it, so neither needs an open port.
 SSH runs end to end through it: the edge cannot read your traffic, but sees
-host names, IP addresses and who signs in ([edge.md](edge.md));
+host names, IP addresses and who signs in ([edge.md](edge.md)). It signs
+people in, so whoever controls the edge can sign in as any member.
 `cfd-server config set edge-url ""` turns it off.
 
 Setup asks these questions. Enter accepts the default shown in brackets:
@@ -91,35 +92,36 @@ Setup asks these questions. Enter accepts the default shown in brackets:
 | `Write it` | Enter writes `/etc/aether/server.conf` and the systemd unit. |
 | `Let agents use Docker inside their sessions?` | Enter installs Sysbox, the container runtime that lets agents run Docker inside their sessions (Ubuntu and Debian only). |
 
-Setup ends with the commands left for you. With the edge on, it prints a claim
-link first:
+Setup ends on what it did and the three steps left for you. With the edge on,
+the last step holds the claim code and the claim link:
 
 ```
-claim link: aether://claim?edge=https%3A%2F%2Fedge.cloudfield.ai&server=<server id>#<secret> (valid for 30 min, until 2026-10-25 15:04 UTC, 5 attempts)
-
-next:
-  1. start the server on this machine:
+Done: the server is set up. Server id <server id>.
+Next:
+  1. Start the server here:
        sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
-  2. on your computer, install Cloudfield if it is not there yet (Windows: docs/install.md):
+  2. On your computer, install Cloudfield (Windows: docs/install.md) and sign in with GitHub:
        curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
-  3. on your computer: in the Cloudfield app, sign in with GitHub and paste
-     the claim link above; in a terminal:
        cloudfield login
+  3. Claim the server. The first GitHub account to claim it owns it:
        cloudfield link --claim <server id>-<secret>
-  4. optional, to run agents from ChatGPT or Claude, on that computer:
-       cloudfield mcp
+     or paste the claim link into the app: aether://claim?edge=https%3A%2F%2Fedge.cloudfield.ai&server=<server id>#<secret>
+     The code is valid for 30 min, until 2026-10-25 15:04 UTC, 5 attempts. New code: sudo cloudfield-server edge claim-code
 ```
 
-On a tailnet, item 3 names this host instead, and the dashboard address when
-setup turned it on. With the edge on too, the claim follows as the
-alternative for a computer off the tailnet; do one or the other, because the
-first link makes its account the super admin:
+In a terminal the commands are orange, `Done:` is green and the deadline is
+yellow. `NO_COLOR=1` or `TERM=dumb` turns color off. sudo drops `NO_COLOR`,
+so run the server command as `sudo NO_COLOR=1 cloudfield-server setup` or
+with `TERM=dumb`.
 
-```
-  3. on your computer, on the same tailnet, in a terminal:
-       cloudfield link my-server.tail1234.ts.net
-     or, with nothing installed, open https://my-server.tail1234.ts.net/ in a browser there
-```
+On a tailnet without the edge or a key requirement, item 2 only installs
+Cloudfield and item 3 is `cloudfield link <tailnet name>`, this host's
+MagicDNS name, plus the dashboard's `https://` address when setup turned it
+on. Any other setup without the edge (no tailnet, a key required too, or SSH
+bound to an address off the tailnet) gets an item 1 that first turns the edge
+on with `cloudfield-server config set edge-url https://edge.cloudfield.ai`,
+and an item 3 that prints a claim code with `cloudfield-server edge claim-code`
+before using it.
 
 > [!WARNING]
 > Whoever uses the claim link first becomes the server's super admin. It is
@@ -127,15 +129,13 @@ first link makes its account the super admin:
 > prints a new one until someone has joined.
 
 Item 1 starts the server: run it now, on the server. Item 2 is step 1 on your
-computer, if you have not done it. Item 3 links your computer: that is step 3,
-so keep the claim link or host name. Item 4 is optional
-([connectors.md](connectors.md)); skip it for now.
+computer, if you have not done it, and with the edge signs you in. Item 3 is
+step 3, so with the edge keep the claim code.
 
-With neither, item 3 is `cloudfield link <this-host>:2222`. With the edge, linking
-by address before the claim works only on the server or through an SSH tunnel
-([networking.md](networking.md#the-first-admin)). Setup from an older
-release, such as v0.10.0, says `aether` where these steps say `cloudfield`:
-the same CLI.
+With the edge, linking by address before the claim works only on the server
+or through an SSH tunnel ([networking.md](networking.md#the-first-admin)).
+Setup from an older release, such as v0.10.0, says `aether` where these steps
+say `cloudfield`: the same CLI.
 
 It worked if `sudo cfd-server edge status` shows `connection  connected since
 <time>`, or without the edge, `systemctl status cloudfield-server` shows `active`.
@@ -169,7 +169,7 @@ linked:
 1. Click **Sign in with GitHub**. Your browser opens the sign-in page; enter
    the code the app shows there.
 2. The app lists **Your servers**: the servers your GitHub account reaches.
-   Paste the claim link into **Have a claim or invite link?** and click
+   Paste the claim link into **Have a link to a server?** and click
    **Use link**. A **Your new server** row appears; click **Claim**.
 
 Opening the claim link on your computer opens the same screen with the link
@@ -177,10 +177,12 @@ filled in, so after signing in you only click **Claim**. An invite link from
 an admin works the same way and makes a row with **Join**. A server already
 in the list opens with **Open**; the first time on a computer, the row shows
 the server's ID and opens it only on **Trust and open**, so check that ID
-with an admin (`sudo cfd-server edge status` prints it). With no servers the
-screen says **No servers yet**, names the account an admin should invite,
-and shows the install command under **Set up your own server**. Signed in
-with the wrong GitHub account, click **Sign out** beside its name.
+with the person who runs the server (`sudo cfd-server edge status` prints
+it). With no servers the screen says `No servers yet.`, names the account
+to invite, and shows the install command under **Set up your own server**.
+Signed in with the wrong GitHub account, click **Sign out** beside its name.
+When this computer is already linked through that account, it asks first:
+signing out disconnects that server until you sign in again.
 
 Or in a terminal:
 
@@ -195,8 +197,8 @@ link: `cfd.cmd` passes it to `cmd.exe`, which splits it at the `&`
 ([install.md](install.md#old-names)).
 
 It worked if the app moves on to **Onboarding → Repository**, or `cfd link`
-ends with `linked to <server>` and your role, such as `linked to server
-<server id> through edge.cloudfield.ai as <your name> (super_admin)`.
+prints `Connected to <server>` and your role, such as `Connected to server
+<server id> through edge.cloudfield.ai as <your name> (super_admin).`
 
 `cfd status` shows where you are:
 
@@ -365,7 +367,8 @@ starts on **Default**: the agent runs unprivileged and every `sudo` waits for
 you to allow it. **Root access** lets `sudo` run
 without asking, and **Isolated** keeps every change outside the checkout
 inside the session ([permission tiers](security.md#permission-tiers)). Enter the
-**Task**, pick the **Agent** and the **Mode**, and click **Launch**.
+**Task**, pick the **Agent** and the **Mode**, and click **Launch** or press
+**Cmd+Enter** on Mac or **Ctrl+Enter** on Windows and Linux.
 **Background** mode runs the task once with no interaction. On a phone, tap
 **New**, type the task and tap **Launch**: the repository and agent start on
 your last session's unless you saved a default agent, and Permission and Mode

@@ -186,9 +186,9 @@ func (r *Refused) Error() string {
 		}
 		return r.Account + " is not a member of this server"
 	case RefusedTooManyWaiting:
-		return fmt.Sprintf("%d devices of %s are waiting for approval on this server already, so no new one is recorded. "+
-			"An admin approves or revokes them with:\n  cloudfield device list\nor on the server:\n  sudo aether-server device review",
-			r.Waiting, r.Account)
+		return fmt.Sprintf("%d devices of %s are waiting for approval on this server already, so no new one is recorded: "+
+			"this server is older and still approves each device. "+
+			"Its admin updates it, or approves or revokes them on the server with:\n  sudo aether-server device review", r.Waiting, r.Account)
 	case RefusedKeyOfAnotherAccount:
 		return "this device key is registered to another account on this server"
 	case RefusedAccountMismatch:

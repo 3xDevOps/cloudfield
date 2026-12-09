@@ -34,8 +34,8 @@ cfd link my-server
 ```
 
 Tailscale proves who they are, and the server adds them as a pending
-collaborator with no workspaces. `cfd link` prints `linked to <server> as <name> (collaborator,
-pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
+collaborator with no workspaces. `cfd link` prints `Connected to <server> as <name> (collaborator,
+pending).` and `Next: an admin runs cloudfield member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
 to run: cloudfield member approve <member-id>`.
 
@@ -128,7 +128,9 @@ cfd link my-server:2222 --invite <code> --name "Dana"
 ```
 
 The member is a collaborator at once, because the code was the approval. A code
-stops working when the member who minted it stops being an admin or super admin.
+stops working when the member who minted it stops being an admin or super admin,
+and a code minted from a device signed in with GitHub stops working when that
+device is revoked.
 
 ### Link or merge sign-ins
 
@@ -137,7 +139,9 @@ accounts. They join one member only through an explicit step, never by matching
 emails or names. Add a GitHub account to your own member with **Profile →
 Sign-ins → Link a GitHub account** or `cfd member link --github dana`. Open the
 link it prints while signed in with that account: the account is bound to your
-member and the device joins as you.
+member and the device joins as you. A link binds the account that opens it to
+the member who made it, with no confirmation: open only a link you made
+yourself, and never send your own link to someone else as an invitation.
 
 For a member who cannot sign in to run that, such as one whose only sign-in is
 an SSH key or a tailnet login, run it on the server:
@@ -1127,6 +1131,19 @@ in the session's sandbox. A shared account whose login never reached the
 container spent none of its quota, so it stays a candidate. A session that cannot
 move parks or fails with a reason that says why
 ([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
+
+### Switch subscriptions mid-session
+
+Open **More → Switch subscription** in a running Claude Code or Codex session,
+choose a login and confirm. The session owner can switch in Enhanced or Standard
+mode once the agent has a conversation to resume. The picker includes eligible
+subscriptions on your account and accounts shared with you. Cloudfield replaces
+the sandbox, so running processes and terminals stop. The session keeps its
+checkout, branch and conversation. If the agent was working or waiting on a
+permission or question it asked mid-turn, Cloudfield asks it to continue; an
+agent that ended its turn waits for your next message. Logins you cannot switch
+to stay in the list, greyed out, with the reason. A manual switch works with
+fallback off.
 
 ### Saved launch choices
 

@@ -1,5 +1,7 @@
+import type * as React from 'react'
 import { toast } from 'sonner'
 import { message } from '@/lib/format'
+import { clipboardFiles } from '@/lib/term-clipboard'
 
 /**
  * Put `text` on the clipboard. jsdom, plain-http origins and older engines
@@ -29,4 +31,9 @@ export async function copyText(text: string, fallback: HTMLElement | null | (() 
     toast.info('Selected. Press Ctrl+C to copy.')
     return false
   }
+}
+
+/** Office apps add a picture of copied text, so only a paste without text gets the note. */
+export function noteTextOnlyPaste(event: React.ClipboardEvent, note: string): void {
+  if (!event.clipboardData.getData('text/plain') && clipboardFiles(event.clipboardData).length) toast.info(note)
 }

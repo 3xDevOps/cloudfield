@@ -244,7 +244,7 @@ func TestLoginNeverPrintsTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"WXYZ-1234", edge.URL + "/device", "octo", "does not expire and is not refreshed"} {
+	for _, want := range []string{"WXYZ-1234", edge.URL + "/device", "Signed in as octo", named("It stays signed in until cloudfield logout.")} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("login output %q lacks %q", out, want)
 		}

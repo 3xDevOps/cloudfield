@@ -25,9 +25,10 @@ it('keeps two names for one address as two rows, each its own switch target', ()
 })
 
 it('labels an unnamed server by its address and skips a top-level link that names no server', () => {
-  expect(savedServers(link({ default: { name: '', addr: 'edge:2222' }, links: [{ name: 'srv-1', addr: 'srv-1' }] }))).toEqual([
+  const edge = 'https://edge.example.test'
+  expect(savedServers(link({ default: { name: '', addr: 'edge:2222' }, links: [{ name: 'srv-1', addr: 'srv-1', edge_url: edge }] }))).toEqual([
     { name: '', label: 'edge:2222', addr: '', active: true },
-    { name: 'srv-1', label: 'srv-1', addr: '', active: false },
+    { name: 'srv-1', label: 'srv-1', addr: '', edge, active: false },
   ])
   expect(savedServers(link({ default: { name: '', addr: '' }, links: [{ name: 'prod', addr: 'host:2222' }], active: 'prod' }))).toEqual([
     { name: 'prod', label: 'prod', addr: 'host:2222', active: true },

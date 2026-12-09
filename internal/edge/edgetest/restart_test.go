@@ -39,7 +39,7 @@ func deadAddr(t *testing.T) string {
 func TestEdgeRestartAndDirectFallback(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
 	relayed := h.mustDial(al, a)
@@ -113,7 +113,7 @@ func TestEdgeRestartAndDirectFallback(t *testing.T) {
 func TestServerRemovedWhileOffline(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
 	b, err := h.signIn(alice)
@@ -158,7 +158,7 @@ func TestServerRemovedWhileOffline(t *testing.T) {
 func TestBlockedServerStatusSaysWhy(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	h.claimServer(h.login(alice)[0], a)
 	if err := h.edgeStore().BlockServer(context.Background(), a.id, time.Now()); err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func dialKey(s *serverNode, key ssh.Signer) (*ssh.Client, error) {
 func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	cs := h.login(alice, alice, bob)
 	al, al2, bo := cs[0], cs[1], cs[2]
 	h.claimServer(al, a)
@@ -216,15 +216,8 @@ func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	h.mustDial(al2, a)
 	keyed, key := keyMember(t, a, "Keyed", domain.RoleCollaborator)
 
-	from := h.proxy.mark()
-	a.restart(edgeproto.PolicyApprovedDevices)
-	hello := h.proxy.await(t, "the hello after the restart", from, func(e logEntry) bool {
-		_, ok := e.msg.(edgeproto.Hello)
-		return ok && e.serverID == a.id
-	}).msg.(edgeproto.Hello)
-	if hello.AccessPolicy != edgeproto.PolicyApprovedDevices {
-		t.Fatalf("hello announces %q", hello.AccessPolicy)
-	}
+	h.announceOlder(t)
+	a.restart()
 	eventually(t, "the edge lists the new policy", func() error {
 		servers, err := bo.edge.Servers(context.Background())
 		if err == nil && (len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyApprovedDevices) {
@@ -280,7 +273,7 @@ func newKeyFile(t *testing.T) (ssh.Signer, string) {
 func TestExistingPathsWithoutTheEdge(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
 	code := call[protocol.MemberInviteResult](t, h.control(al, a), protocol.MethodMemberInvite, protocol.MemberInviteParams{}).Code
@@ -321,7 +314,7 @@ func TestExistingPathsWithoutTheEdge(t *testing.T) {
 func TestRelayHostNameChangeKeepsPinAndOwner(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, a)
@@ -333,7 +326,7 @@ func TestRelayHostNameChangeKeepsPinAndOwner(t *testing.T) {
 	oldRelay := h.relayURL
 
 	h.renameHosts()
-	a.restart(a.policy)
+	a.restart()
 	if h.relayURL == oldRelay {
 		t.Fatalf("the relay origin is still %s", oldRelay)
 	}

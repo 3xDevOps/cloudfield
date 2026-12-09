@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -20,7 +19,7 @@ import (
 func TestAdminConnectsTheirAccount(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	admin, adminKey := keyMember(t, a, "Admin", domain.RoleSuperAdmin)
 	_, collabKey := keyMember(t, a, "Collab", domain.RoleCollaborator)
 	sc, err := dialKey(a, adminKey)

@@ -3,7 +3,7 @@
 // plainly what failed, and reconnect without a reload when the phone returns.
 
 import type { WebSocketRoute } from '@playwright/test'
-import { seedWorkspace } from './harness/setup'
+import { keepSavedState, seedWorkspace } from './harness/setup'
 import { expect, test } from './mobile'
 
 test('a returning phone paints the saved state, shows the real error and reconnects', async ({
@@ -13,6 +13,7 @@ test('a returning phone paints the saved state, shows the real error and reconne
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server, repo)
+  await keepSavedState(page)
 
   let offline = false
   const sockets: WebSocketRoute[] = []

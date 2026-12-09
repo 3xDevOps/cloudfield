@@ -86,6 +86,12 @@ sudo systemctl restart cloudfield-server
 sudo cfd-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
 ```
 
+Leaving an edge, or trusting a new key, after the edge or its key was
+compromised does not undo what it admitted: every device it registered keeps
+working on the direct and tailnet port. Review them with `sudo cfd-server
+device review`, which shows when each was first seen, and revoke those first
+seen since the compromise could have begun.
+
 ### Moving to another address of the edge
 
 The project's edge answers at `https://edge.cloudfield.ai`, which new setups
@@ -346,14 +352,14 @@ and without `--admin` while it has members.
 1. Start the server: `sudo systemctl daemon-reload && sudo systemctl enable
    --now aether-server`.
 2. On your computer, open the claim link (the desktop app's sign-in screen
-   also takes it pasted into **Have a claim or invite link?**), or run `cfd link --claim '<claim link>'` (`aether`
+   also takes it pasted into **Have a link to a server?**), or run `cfd link --claim '<claim link>'` (`aether`
    on Windows, where `cloudfield.cmd` splits a link at its `&`). The claim
    link names its edge, so `--edge` is not needed; `cfd link --claim <code>`
    takes the bare code and claims through `--edge`, else the one edge you are
    signed in to.
 
-The claiming account becomes the owner and the super admin, and its device is approved
-under either policy, because the code came from the machine's console. A claim
+The claiming account becomes the owner and the super admin, and its device is
+approved, because the code came from the machine's console. A claim
 from a device signed in as another account is refused with `this device claims
 as github account <subject>, but the edge signed the connection in as github
 account <login>; the claim was not attempted`.
@@ -502,7 +508,7 @@ which case you are in:
 
 ### Checking the connection
 
-`sudo cfd-server edge status` prints the edge, policy, server id, the
+`sudo cfd-server edge status` prints the edge, server id, the
 [connector](#mcp-connectors) URL (the universal one while the server is connected
 at edge protocol 3), the pinned edge key, whether its edge has proved it holds that key, the
 owner and the connection. `connection` reads `connected since <time>`, `stale: ...` when the
@@ -716,9 +722,13 @@ cfd servers            # servers your account reaches
 cfd logout             # revokes this device's token at the edge and deletes it here
 ```
 
-Confirm only a code you started. `--edge <url>` takes the relay origin; without
-it commands use the one edge this machine is signed in to, else the project's
-edge at the address this machine already uses, else `https://edge.cloudfield.ai`
+The address is the edge's **Sign in a device** page. After you enter the code it
+shows the same code, the device's name and key, and the address the sign-in
+came from, marked **Not this browser's address** when it differs from yours;
+choose **Confirm sign-in**, or **Deny** for a code you did not start.
+`--edge <url>` takes the relay origin; without it commands use the one edge
+this machine is signed in to, else the project's edge at the address this
+machine already uses, else `https://edge.cloudfield.ai`
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)). The device key `edge-device-key` and the token file
 `edge-tokens.json` live in the client's config directory with mode 0600.
 `cfd servers` shows the access policy each server announced to the edge:
@@ -820,8 +830,8 @@ address of its Devices page. A `410` that names no replacement, or that comes
 without the edge's protocol version header, keeps the token, as any other
 refusal does.
 
-In the desktop and Android apps, the sign-in step shows the notice under the
-signed-in edge as text, `<old relay host> says it is retiring[ on <date>] and
+In the desktop and Android apps, the sign-in screen shows the notice above
+the server list as text, `<old relay host> says it is retiring[ on <date>] and
 that its new address is <new>.`, followed by `You are already signed in at
 <new>.` when this computer is, or else the line asking you to confirm the
 address. The app fills in no address and starts no sign-in because of a notice;
@@ -847,7 +857,9 @@ id>#<secret>`. Opening it shows a page that opens the desktop app (**Open in
 Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**, or
 run `aether link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
-no claim secret passes through the edge.
+no claim secret passes through the edge. Until you join, the edge's Servers
+page marks that server **Invited**. A link whose server id or invitation id is
+malformed gets a 404 page that says so.
 
 ### Access policy
 
@@ -961,13 +973,29 @@ expire, and stay on every server until revoked.
 2. On each server, run `cfd device list` and `cfd device revoke
    <device-id>` for each unknown device. On the machine, `sudo cfd-server
    device review` shows each device with its account and first-seen time.
-3. If the account was an admin's or super admin's, check what they could have
+   Revoking a device also ends a claim code made on it.
+3. Whatever the role, a sign-in alone lets the attacker link their own GitHub
+   account to your member and add connectors that act as you. On each server,
+   `cfd member identities <member-id>` (your id is in `cfd member list`) lists
+   the accounts linked to you: run `cfd member unlink <member-id> github:<user
+   id>` for each you did not link. `cfd invite list` also shows a link you did
+   not make that nobody has opened yet: end it with `cfd invite revoke <id>`.
+   `cfd mcp` lists your connectors: run `cfd mcp revoke <id>` for each you did
+   not add.
+4. If the account was an admin's or super admin's, check what they could have
    done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
    logins `device review` lists. Revoke with `cfd invite revoke <id>` and
-   `cfd member remove <id>`. An invite code minted by any of its devices is a
-   file in the server's invites directory until redeemed or expired, and no
-   command lists it.
-4. If the account was linked to a member while someone else held it, remove the
+   `cfd member remove <id>`. An invite code minted on one of its devices stops
+   working when that device is revoked; one minted before this release does
+   not. Invite codes have no list command and no upper limit on their lifetime
+   (`cfd invite --ttl <seconds>`). Each open one is a file in the data
+   directory's `invites/`, so this ends every one at once (put your `data-dir`
+   in place of `/var/lib/aether` if you set another):
+
+   ```sh
+   sudo find /var/lib/aether/invites -type f -delete
+   ```
+5. If the account was linked to a member while someone else held it, remove the
    account without removing the member. Its devices are revoked, the
    connectors its sign-in authorized are deleted, and the member, role, SSH
    keys and tailnet identity stay:
@@ -1159,9 +1187,8 @@ server as too old and signs it none.
 TLS ends at the edge, because ChatGPT and Claude connect only to a host with a
 public certificate. A compromised edge, while it runs, can read and alter every
 connector request and answer, including tokens and the pairing code typed on the
-consent page, and act as that connector's member under either policy. Under
-`account`, its key can also sign an assertion for any member, as it can sign a
-grant.
+consent page, and act as that connector's member. Its key can also sign an
+assertion for any member, as it can sign a grant.
 
 The edge answers `404 unknown server`, `503 server is not connected to the edge`,
 `409 server is connected to the edge but not claimed` (retry), `501 server <name>
@@ -1793,8 +1820,9 @@ this edge is at <new>`, since a client reads only the first 1024 bytes of a
 refused upgrade. A browser page request (a `GET` outside `/v1/` whose
 `Accept` names `text/html` with a nonzero quality) gets a static page with the same commands, naming the replacement's sign-in
 origin on the sign-in host and its relay origin on the relay host; on a join
-link it says to ask whoever sent the link for a new one. The page loads nothing,
-shows nothing of the request, and clears the edge's `__Host-` cookies on that
+link it says to ask whoever sent the link for a new one. The page loads nothing
+(its logo is inline, and its stylesheet, inline and admitted by hash, carries
+the edge's fonts as `data:` URLs), shows nothing of the request, and clears the edge's `__Host-` cookies on that
 host with `Max-Age=0`. Behind a reverse proxy, keep both hosts' `server` blocks
 and certificates until the pair is removed. The edge's own refusals of a
 connection come before the 410: too many open connections from one address

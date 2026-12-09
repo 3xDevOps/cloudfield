@@ -13,7 +13,7 @@ export function ViaMark({ via, own = false }: { via?: string; own?: boolean }) {
   if (!via || via === agentMailVia) return null
   if (via === assistantVia) {
     if (own) return <Badge>Assistant</Badge>
-    return <><span className="sr-only">&apos;s Assistant</span> <Badge aria-hidden>Assistant</Badge></>
+    return <><span className="sr-only">&apos;s Assistant</span> <Badge aria-hidden className="select-none">Assistant</Badge></>
   }
   return <span className="min-w-0 truncate font-normal text-muted">({via} connector)</span>
 }

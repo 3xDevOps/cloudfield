@@ -451,7 +451,7 @@ type fakeSSH struct {
 // the client would present.
 type fakeClaim struct {
 	grant   edgeproto.Grant
-	attempt func(code string, claim func(admin string, admit func() error) error) error
+	attempt func(code string, claim func(admin, device string, admit func() error) error) error
 	done    chan struct{}
 }
 
@@ -469,7 +469,7 @@ func (f *fakeSSH) ServeEdgeConn(_ context.Context, nc net.Conn, g edgeproto.Gran
 	_, _ = io.Copy(nc, nc)
 }
 
-func (f *fakeSSH) ServeEdgeClaim(_ context.Context, _ net.Conn, g edgeproto.Grant, attempt func(string, func(string, func() error) error) error) {
+func (f *fakeSSH) ServeEdgeClaim(_ context.Context, _ net.Conn, g edgeproto.Grant, attempt func(string, func(string, string, func() error) error) error) {
 	c := fakeClaim{grant: g, attempt: attempt, done: make(chan struct{})}
 	f.claims <- c
 	<-c.done
@@ -1029,7 +1029,7 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	state := OpenState(dir)
 	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
 	a := newAgent(t, edge.srv.URL, dir, nil)
-	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+	if _, _, err := state.IssueClaimCode(a.serverID, "", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if answer, err := a.Leave(context.Background(), waitFor); err != nil || answer != LeaveApplied {
@@ -1072,7 +1072,7 @@ func TestLeaveAnswers(t *testing.T) {
 			owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}
 			setOwner(t, state, edge.pub, owner)
 			a := newAgent(t, edge.srv.URL, dir, nil)
-			if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+			if _, _, err := state.IssueClaimCode(a.serverID, "", "", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			answer, err := a.Leave(context.Background(), waitFor)
@@ -1107,7 +1107,7 @@ func TestLeaveCancelledKeepsTheOwner(t *testing.T) {
 	state := OpenState(dir)
 	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
 	a := newAgent(t, edge.srv.URL, dir, nil)
-	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+	if _, _, err := state.IssueClaimCode(a.serverID, "", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1200,22 +1200,16 @@ func TestFetchEdgeInfoRefusesAnInconsistentAnswer(t *testing.T) {
 	}
 }
 
-// The hello announces account, the way this server admits devices, unless
-// a test plays an older server.
+// The hello announces account, the way this server admits devices.
 func TestHelloAnnouncesThePolicy(t *testing.T) {
-	for configured, want := range map[edgeproto.AccessPolicy]edgeproto.AccessPolicy{
-		"":                              edgeproto.PolicyAccount,
-		edgeproto.PolicyApprovedDevices: edgeproto.PolicyApprovedDevices,
-	} {
-		edge := newFakeEdge(t)
-		a := newAgentWith(t, Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH(), AccessPolicy: configured})
-		stop, _ := run(t, a)
-		edge.nextControl(t)
-		if got := nextHello(t, edge); got.AccessPolicy != want {
-			t.Errorf("configured %q: hello announced %q, want %q", configured, got.AccessPolicy, want)
-		}
-		stop()
+	edge := newFakeEdge(t)
+	a := newAgentWith(t, Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH()})
+	stop, _ := run(t, a)
+	edge.nextControl(t)
+	if got := nextHello(t, edge); got.AccessPolicy != edgeproto.PolicyAccount {
+		t.Errorf("hello announced %q, want %q", got.AccessPolicy, edgeproto.PolicyAccount)
 	}
+	stop()
 }
 
 func nextHello(t *testing.T, e *fakeEdge) edgeproto.Hello {

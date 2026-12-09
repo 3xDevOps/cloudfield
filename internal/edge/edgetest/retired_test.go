@@ -52,10 +52,9 @@ func TestRetiredPair(t *testing.T) {
 		return n
 	}
 
-	stays := h.newServer(edgeproto.PolicyAccount)
+	stays := h.newServer()
 	connectors := newConnectorClient(t)
-	policy := edgeproto.PolicyApprovedDevices
-	moves := h.newConnectorServer(policy, connectors, sshd.Services{})
+	moves := h.newConnectorServer(connectors, sshd.Services{})
 	alA, noOrigin := h.login(alice)[0], h.login(alice)[0]
 	h.claimServer(alA, moves)
 	h.signinURL, h.relayURL = signinB, relayB

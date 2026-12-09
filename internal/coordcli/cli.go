@@ -313,6 +313,14 @@ Set --in-person for releases, tags, credentials, repository settings and
 security disclosure: only a person in the Cloudfield app or CLI may answer.
 A session and its lead's other live subsessions hold at most 3 open questions.
 Report needs-input only when nothing can proceed without an answer.
+
+usage: aether-internal ask --withdraw <question-id>
+
+--withdraw closes one of your open questions to your owner, from ask --owner
+or report --questions-file, once they answered it another way, such as in
+chat: Needs you drops it and its default is never taken. A question already
+answered or defaulted is refused; its answer is in your inbox. A needs-input
+report's question is refused too: your next report closes it.
 `
 
 // reportQuestionsUsage follows report's usage where coord.status lists
@@ -322,7 +330,9 @@ const reportQuestionsUsage = `
 questions for your owner, each {"text", "options": [{"id", "label"}], "pick",
 "reason", "default", "deadline_minutes", "urgency", "in_person"} as for
 ask --owner; each is listed until answered, and the result's question_ids
-names them. A question written only in the summary reaches nobody.
+names them. A question written only in the summary reaches nobody. Once your
+owner answers one another way, such as in your terminal, close it with
+ask --withdraw <question-id>.
 `
 
 // optInUsage is the help a command has beyond today's where coord.status
@@ -612,8 +622,16 @@ func send(ctx context.Context, socket string, args []string, in io.Reader, errOu
 	return out, nil
 }
 
-func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (protocol.CoordAskResult, error) {
+func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (any, error) {
 	fs := newFlags("ask")
+	var withdraw *string
+	fs.Func("withdraw", "the question_id of your open question to withdraw", func(v string) error {
+		if withdraw != nil {
+			return errors.New("given twice")
+		}
+		withdraw = &v
+		return nil
+	})
 	to := fs.String("to", "", "peer session ID from aether-internal status")
 	owner := fs.Bool("owner", false, "ask the person who owns this session (only when the workspace's questions setting is on)")
 	body := fs.String("body", "", "question body")
@@ -629,6 +647,14 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 	inPerson := fs.Bool("in-person", false, "with --owner: only a person in the Cloudfield app or CLI may answer")
 	if err := parseFlags(fs, args); err != nil {
 		return protocol.CoordAskResult{}, err
+	}
+	if withdraw != nil {
+		if *withdraw == "" || strings.HasPrefix(*withdraw, "-") || fs.NFlag() != 1 || fs.NArg() > 0 {
+			return protocol.CoordWithdrawResult{}, usageError("ask --withdraw takes one question id and nothing else")
+		}
+		var out protocol.CoordWithdrawResult
+		err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, protocol.CoordWithdrawParams{QuestionID: *withdraw}, &out)
+		return out, err
 	}
 	target := to
 	if *owner {

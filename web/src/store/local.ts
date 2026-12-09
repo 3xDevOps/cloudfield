@@ -74,9 +74,8 @@ export const createLocalSlice: SliceCreator<LocalSlice> = (set, get) => ({
     if (state.launchDraftError === launchDraftLinkStatusPending && state.identityKey && state.paletteDialog !== 'launch' && !state.launchDraft) {
       const restored = readLaunchDraft(state.identityKey)
       set({ linkStatus, launchDraft: restored.draft, launchDraftError: restored.error })
-      return
-    }
-    set({ linkStatus })
+    } else set({ linkStatus })
+    get().syncClosedLaunchDrafts()
   },
   pulls: {},
   recordPull: (runID, result) =>

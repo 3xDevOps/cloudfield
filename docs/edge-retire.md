@@ -416,13 +416,11 @@ are these:
    ```
 
    ```
-   auth-new.example.com signs you in for the edge edge-new.example.com
-   open https://auth-new.example.com/device and enter the code <code>
-   waiting for you to confirm the code...
-   signed in to edge-new.example.com as <login> (github); this device is "<label>"
+   Sign in with GitHub: open https://auth-new.example.com/device and enter the code <code>
+   Waiting for you to confirm the code...
+   Signed in as <login> (github) on edge-new.example.com. This device is "<label>".
+   It stays signed in until cfd logout.
    ```
-
-   Five lines on how long the token lasts follow.
 
 2. Link each server again that a link reaches through the old address,
    with the same name and direct address it had:
@@ -432,15 +430,16 @@ are these:
    ```
 
    ```
-   linked to server <server id> through edge-new.example.com as <display name> (<role>)
+   Connected to server <server id> through edge-new.example.com as <display name> (<role>).
+   Next: cfd status shows the next setup step
    ```
 
-   With `--addr` the line reads `linked to server <server id> at <addr>,
+   With `--addr` the line reads `Connected to server <server id> at <addr>,
    then through edge-new.example.com as ...` whichever path answered, since
    the direct address is tried first. To see the relay work, link once
    without `--addr`, then again with it. A member who waits for approval
-   gets `(<role>, pending); an admin runs: cloudfield member approve <member
-   id>`.
+   gets `(<role>, pending).` and `Next: an admin runs cloudfield member
+   approve <member id>`.
 
    Every `link` makes its server the default link, and `--name` also
    writes the saved link of that name. A link that replaces a default link
@@ -528,8 +527,8 @@ servers. That is the edge's list, not a connection to a server; the `link`
 lines of step 2 are. Then delete `config.json.before-move`.
 
 The desktop app uses the same token file and links as the CLI on that
-computer, so the steps above move it too. The app's sign-in step for the
-Cloudfield relay shows the notice under the signed-in edge, as text:
+computer, so the steps above move it too. The app's sign-in screen shows
+the notice above the server list, as text:
 `edge-old.example.com says it is retiring on <date> and that its new address
 is https://edge-new.example.com.`, then `You are already signed in at
 https://edge-new.example.com.` when this computer is, else `Confirm that
@@ -539,7 +538,7 @@ starts no sign-in from a notice.
 
 The Android app keeps its own device key and tokens in private storage and
 has no terminal ([install.md](install.md#android-app)), so none of the
-steps above runs on a phone, and its sign-in step has no field for an edge
+steps above runs on a phone, and its sign-in screen has no field for an edge
 address. A join link names its edge, so the phone moves with one:
 
 1. Once the server has moved, an admin makes a join link for the GitHub
@@ -551,10 +550,9 @@ address. A join link names its edge, so the phone moves with one:
 2. On the phone, open the link in the browser. Its page at the new
    address opens the app, by itself or with **Open in Cloudfield**. The
    app signs in at the edge the link names; use the same GitHub account,
-   then select **Join**. The app's own fields for a link, `Have an
-   invitation or claim link?` while signed out and `Claim or invite link`
-   while signed in, are not there when its only sign-in is at a retired
-   address.
+   then select **Join**. The app's own field for a link, **Have a link to
+   a server?**, shows only once the app is signed in, and not while the
+   address it lists servers for is retired.
 3. The server finds the member by that GitHub account before it looks at
    the invitation, so the phone joins as the member it already is.
 4. The invitation was not used and stays open for 7 days: the admin
@@ -622,9 +620,10 @@ A connector's grant and tokens are bound to the URL it was added at, so it
 cannot be moved: you add it again at the new address and revoke the old one.
 
 Check: the app's connector settings show the URL you added. In the
-dashboard, **Settings → ChatGPT and Claude** shows `Universal URL` for a
-connector at `/mcp` and `This server’s own URL, <url>` for one at
-`/mcp/<server id>`; `cfd mcp` prints `universal URL` and `at <url>`.
+dashboard, **Settings → Connections → ChatGPT and Claude** shows
+`Universal URL` for a connector at `/mcp` and `This server’s own URL,
+<url>` for one at `/mcp/<server id>`; `cfd mcp` prints `universal URL`
+and `at <url>`.
 
 The server reads the state of an address from the notices its edge signs
 ([Moving a server](#moving-a-server)). From those it marks each of your
@@ -654,9 +653,9 @@ you. Each text below drops ` on <date>` when the operator set none.
   edge sign-in, it adds `Reconnecting one at the server's own URL asks for a
   code: cloudfield mcp code`. When no code can be minted, it prints this list
   before the error.
-- **Settings → ChatGPT and Claude** shows the connector as `Added at <url>`
-  under the title `This address is retiring on <date>` or `This address is
-  retired`. With a new URL named, the text is `Add it again in <client
+- **Settings → Connections → ChatGPT and Claude** shows the connector as
+  `Added at <url>` under the title `This address is retiring on <date>`
+  or `This address is retired`. With a new URL named, the text is `Add it again in <client
   name> at this URL and check that it works, then remove the old connector
   in <client name> and select Revoke on this row.` (for a retired address,
   `This connector no longer works. Add it again in <client name> at this

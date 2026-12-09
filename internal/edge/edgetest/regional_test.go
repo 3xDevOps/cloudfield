@@ -173,11 +173,11 @@ func TestServersChooseTheFastestRegionalRelay(t *testing.T) {
 	// Every path is slow but the one to the relay each server should
 	// choose; the edge's is 300ms.
 	far.delay.Store(int64(700 * time.Millisecond))
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	waitRegional(t, a, "server a choosing near", chose(near.origin))
 	near.delay.Store(int64(700 * time.Millisecond))
 	far.delay.Store(0)
-	b := h.newServer(edgeproto.PolicyAccount)
+	b := h.newServer()
 	r := waitRegional(t, b, "server b choosing far", chose(far.origin))
 	if len(r.Times) != 3 || r.Times[0].Origin != h.relayURL || r.Times[1].Origin != near.origin || r.Times[2].Origin != far.origin ||
 		r.Times[0].Took < 300*time.Millisecond || r.Times[1].Took < 700*time.Millisecond {
@@ -256,7 +256,7 @@ func TestOlderServersIgnoreRegionalRelays(t *testing.T) {
 func TestServerWithoutRegionalRelays(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	h.mustDial(al, s)

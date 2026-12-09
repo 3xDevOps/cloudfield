@@ -53,12 +53,6 @@ const waitTimeout = 20 * time.Second
 // place of edgeproto.HTTPReturnWait.
 const returnWait = 10 * time.Second
 
-// policies are the two access policies a server's hello announces:
-// account, which this server does, and approved-devices, which an older
-// one does. The edge only reports the policy, so a test that holds for
-// both runs under each.
-var policies = []edgeproto.AccessPolicy{edgeproto.PolicyAccount, edgeproto.PolicyApprovedDevices}
-
 // harness is one edge, the servers enrolled with it and the clients
 // signed in to it. The edge serves two origins from one process, as in
 // production: the sign-in origin on the host name localhost and the relay
@@ -838,15 +832,14 @@ func (noRuns) WithStoppedTerminal(_ context.Context, _ domain.MemberID, afterSto
 }
 
 // serverNode is one Aether server: sshd over a real store, and the edge
-// agent enrolled with the harness's edge, under an access policy. mcp,
-// when set, serves the MCP connector requests the edge relays; client,
-// when set, has the real connector handler serve them instead, trusting
-// that client's metadata document, and run launches recorded in the store.
+// agent enrolled with the harness's edge. mcp, when set, serves the MCP
+// connector requests the edge relays; client, when set, has the real
+// connector handler serve them instead, trusting that client's metadata
+// document, and run launches recorded in the store.
 type serverNode struct {
 	h      *harness
 	id     string
 	dir    string
-	policy edgeproto.AccessPolicy
 	mcp    http.Handler
 	client *connectorClient
 	// services are the team-feature services a connector server serves.
@@ -869,15 +862,15 @@ type serverNode struct {
 	edge string
 }
 
-func (h *harness) newServer(policy edgeproto.AccessPolicy) *serverNode {
+func (h *harness) newServer() *serverNode {
 	h.t.Helper()
-	return h.newMCPServer(policy, nil)
+	return h.newMCPServer(nil)
 }
 
 // newMCPServer is newServer with mcp serving its MCP connector requests.
-func (h *harness) newMCPServer(policy edgeproto.AccessPolicy, mcp http.Handler) *serverNode {
+func (h *harness) newMCPServer(mcp http.Handler) *serverNode {
 	h.t.Helper()
-	s := &serverNode{h: h, dir: h.t.TempDir(), policy: policy, mcp: mcp}
+	s := &serverNode{h: h, dir: h.t.TempDir(), mcp: mcp}
 	s.start()
 	h.t.Cleanup(func() { s.stop() })
 	return s
@@ -947,8 +940,7 @@ func (s *serverNode) start() {
 			t.Fatal(err)
 		}
 	}
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv,
-		AccessPolicy: s.policy, HTTP: mcp})
+	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -992,11 +984,23 @@ func (s *serverNode) start() {
 	s.addr = srv.Addr().String()
 }
 
-// restart stops the server and starts it again announcing policy.
-func (s *serverNode) restart(policy edgeproto.AccessPolicy) {
+// restart stops the server and starts it again.
+func (s *serverNode) restart() {
 	s.stop()
-	s.policy = policy
 	s.start()
+}
+
+// announceOlder has every hello a server sends from now on announce
+// approved-devices on its way to the edge, as a server older than this
+// release does, until the test ends.
+func (h *harness) announceOlder(t *testing.T) {
+	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
+		if hello, ok := e.msg.(edgeproto.Hello); ok && !e.fromEdge {
+			hello.AccessPolicy = edgeproto.PolicyApprovedDevices
+			return hello, true
+		}
+		return e.msg, true
+	})
 }
 
 func (s *serverNode) waitEnrolled() {
@@ -1020,7 +1024,7 @@ func (s *serverNode) state() *edgeagent.State { return edgeagent.OpenState(s.dir
 // edgeproto.ClaimCodeTTL.
 func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
 	t.Helper()
-	code, _, err := s.state().IssueClaimCode(s.id, "", issued)
+	code, _, err := s.state().IssueClaimCode(s.id, "", "", issued)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1031,7 +1035,7 @@ func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
 // as `aether-server edge claim-code --admin <member id>` does.
 func (s *serverNode) recoveryCode(t *testing.T, admin domain.MemberID) string {
 	t.Helper()
-	code, _, err := s.state().IssueClaimCode(s.id, string(admin), time.Now())
+	code, _, err := s.state().IssueClaimCode(s.id, string(admin), "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

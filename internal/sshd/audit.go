@@ -200,7 +200,8 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = ids.MemberID
 	case protocol.MethodMemberDeviceRevoke:
 		target = ids.DeviceID
-		// A refused call may carry a live approval code as its device id.
+		// A refused call may carry a live pairing or Slack link code, which
+		// has this shape, as its device id.
 		if store.IsApprovalCode(target) {
 			target = ""
 		}

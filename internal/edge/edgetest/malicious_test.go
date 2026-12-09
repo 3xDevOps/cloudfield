@@ -114,17 +114,16 @@ func (h *harness) reenrolled(t *testing.T, s *serverNode, from int) {
 	})
 }
 
-// An attacker holding the edge and its signing key, against a server
-// that announces approved-devices, as an older one does. A grant the
-// attacker signs for a member is admitted whatever the server announces
-// (TestMaliciousEdgeAccountAccess); every attack below, on what the
-// server checks for itself, ends without workspace access and without an
-// administrator gaining a usable credential. The test reads the server's
-// store after each.
+// An attacker holding the edge and its signing key. A grant the attacker
+// signs for a member is admitted (TestMaliciousEdgeAccountAccess); every
+// attack below, on what the server checks for itself, ends without
+// workspace access and without an administrator gaining a usable
+// credential, even with the edge listing the server as approved-devices.
+// The test reads the server's store after each.
 func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob, mallory, bob)
 	al, bo, ma, bo2 := cs[0], cs[1], cs[2], cs[3]
 	h.claimServer(al, a)
@@ -158,7 +157,7 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 
 	// A forged acceptance of dave's admin invitation, under dave's account
 	// with the attacker's key, lacks the secret of the invitation's link,
-	// which the edge never sees: it creates no member and no
+	// which no request to the edge carries: it creates no member and no
 	// administrator, binds no account, uses nothing up, and records not
 	// even a waiting device.
 	recorded = len(a.snapshot(t).devices)
@@ -200,7 +199,7 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 	from := h.proxy.mark()
 	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
 		if hello, ok := e.msg.(edgeproto.Hello); ok && !e.fromEdge {
-			hello.AccessPolicy = edgeproto.PolicyAccount
+			hello.AccessPolicy = edgeproto.PolicyApprovedDevices
 			return hello, true
 		}
 		if d, ok := e.msg.(edgeproto.Directory); ok && !e.fromEdge && e.serverID == a.id {
@@ -214,7 +213,7 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 	h.reenrolled(t, a, from)
 	waitRole(t, ma, a.id, "admin")
 	servers, err := ma.edge.Servers(context.Background())
-	if err != nil || len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyAccount {
+	if err != nil || len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyApprovedDevices {
 		t.Fatalf("mallory's servers = %+v %v; want the altered policy the edge believes", servers, err)
 	}
 	_, err = h.dial(ma, h.link(a))
@@ -265,40 +264,35 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 }
 
 // A claim connection whose account the edge substitutes is refused by
-// the server before the code is tried, under either policy: the client
-// names the account it signed in as, inside SSH.
+// the server before the code is tried: the client names the account it
+// signed in as, inside SSH.
 func TestMaliciousEdgeSubstitutesTheClaimingAccount(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			s := h.newServer(policy)
-			al := h.login(alice)[0]
-			code := s.claimCode(t, time.Now())
-			h.substituteAccount(t, s, edgeproto.KindClaim, mallory.account())
-			_, err := h.claim(al, code)
-			if err == nil || !strings.Contains(err.Error(), "the edge signed the connection in as github account mallory") {
-				t.Fatalf("claim with a substituted account: %v", err)
-			}
-			if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts {
-				t.Fatalf("the substituted claim spent attempts: %d left", left)
-			}
-			if members, err := s.db.ListMembers(context.Background()); err != nil || len(members) != 0 {
-				t.Fatalf("members after a substituted claim = %d, %v; want none", len(members), err)
-			}
-			if owner, err := s.state().Owner(); err != nil || owner != nil {
-				t.Fatalf("owner after a substituted claim = %+v, %v", owner, err)
-			}
-			if _, err := h.edgeStore().Server(context.Background(), s.id); !errors.Is(err, edgestore.ErrNotFound) {
-				t.Fatalf("the edge recorded a claim: %v", err)
-			}
-			// Without the substitution the same code claims for alice.
-			h.proxy.setTamper(t, nil)
-			if res, err := h.claim(al, code); err != nil || res.Info.Member.Role != string(domain.RoleSuperAdmin) {
-				t.Fatalf("honest claim: %+v %v", res.Info.Member, err)
-			}
-		})
+	h := newHarness(t)
+	s := h.newServer()
+	al := h.login(alice)[0]
+	code := s.claimCode(t, time.Now())
+	h.substituteAccount(t, s, edgeproto.KindClaim, mallory.account())
+	_, err := h.claim(al, code)
+	if err == nil || !strings.Contains(err.Error(), "the edge signed the connection in as github account mallory") {
+		t.Fatalf("claim with a substituted account: %v", err)
+	}
+	if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts {
+		t.Fatalf("the substituted claim spent attempts: %d left", left)
+	}
+	if members, err := s.db.ListMembers(context.Background()); err != nil || len(members) != 0 {
+		t.Fatalf("members after a substituted claim = %d, %v; want none", len(members), err)
+	}
+	if owner, err := s.state().Owner(); err != nil || owner != nil {
+		t.Fatalf("owner after a substituted claim = %+v, %v", owner, err)
+	}
+	if _, err := h.edgeStore().Server(context.Background(), s.id); !errors.Is(err, edgestore.ErrNotFound) {
+		t.Fatalf("the edge recorded a claim: %v", err)
+	}
+	// Without the substitution the same code claims for alice.
+	h.proxy.setTamper(t, nil)
+	if res, err := h.claim(al, code); err != nil || res.Info.Member.Role != string(domain.RoleSuperAdmin) {
+		t.Fatalf("honest claim: %+v %v", res.Info.Member, err)
 	}
 }
 
@@ -311,7 +305,7 @@ func TestMaliciousEdgeSubstitutesTheClaimingAccount(t *testing.T) {
 func TestMaliciousEdgeAccountAccess(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, a)
@@ -368,32 +362,27 @@ func TestMaliciousEdgeAccountAccess(t *testing.T) {
 }
 
 // Someone who takes over bob's GitHub account signs in to the honest
-// edge as bob on their own machine: that is bob's access, whatever policy
-// the server announces, and bob's own devices keep working.
+// edge as bob on their own machine: that is bob's access, and bob's own
+// devices keep working.
 func TestTakenOverProviderAccount(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			a := h.newServer(policy)
-			cs := h.login(alice, bob, bob)
-			al, bo, thief := cs[0], cs[1], cs[2]
-			h.claimServer(al, a)
-			ctl := h.control(al, a)
-			h.join(ctl, bo, a, "admin")
-			h.mustDial(bo, a)
+	h := newHarness(t)
+	a := h.newServer()
+	cs := h.login(alice, bob, bob)
+	al, bo, thief := cs[0], cs[1], cs[2]
+	h.claimServer(al, a)
+	ctl := h.control(al, a)
+	h.join(ctl, bo, a, "admin")
+	h.mustDial(bo, a)
 
-			waitRole(t, thief, a.id, "admin")
-			h.mustDial(thief, a)
-			info := call[protocol.ServerInfoResult](t, h.control(thief, a), protocol.MethodServerInfo, struct{}{})
-			if info.Member.Role != string(domain.RoleAdmin) {
-				t.Fatalf("the thief is %+v, want bob's admin member", info.Member)
-			}
-			if got := a.deviceStatus(t, thief); got != domain.DeviceRegistered {
-				t.Fatalf("the thief's device is %q, want registered and listed", got)
-			}
-			h.mustDial(bo, a)
-		})
+	waitRole(t, thief, a.id, "admin")
+	h.mustDial(thief, a)
+	info := call[protocol.ServerInfoResult](t, h.control(thief, a), protocol.MethodServerInfo, struct{}{})
+	if info.Member.Role != string(domain.RoleAdmin) {
+		t.Fatalf("the thief is %+v, want bob's admin member", info.Member)
 	}
+	if got := a.deviceStatus(t, thief); got != domain.DeviceRegistered {
+		t.Fatalf("the thief's device is %q, want registered and listed", got)
+	}
+	h.mustDial(bo, a)
 }

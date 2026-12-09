@@ -26,9 +26,9 @@ func newRetiringHarness(t *testing.T, date string) *harness {
 }
 
 const (
-	bannerDated    = "This address of the edge is retiring on 2027-03-01. Its new address is <code>" + testSignin2 + "</code>: sign in there."
+	bannerDated    = "This address of the edge is retiring on <time>2027-03-01</time>. Its new address is <code>" + testSignin2 + "</code>: sign in there."
 	bannerUndated  = "This address of the edge is retiring. Its new address is <code>" + testSignin2 + "</code>: sign in there."
-	joinBannerDate = "This address of the edge is retiring on 2027-03-01. Its new address is <code>" + testRelay2 + "</code>."
+	joinBannerDate = "This address of the edge is retiring on <time>2027-03-01</time>. Its new address is <code>" + testRelay2 + "</code>."
 )
 
 // TestRetiringHeader checks that every answer on either host of the

@@ -236,7 +236,7 @@ func TestClaimBindsNothingUnlessAdmitSucceeds(t *testing.T) {
 						panic(r)
 					}
 				}()
-				if _, err := e.srv.claimServer(ctx, claimGrantFor(octo, key), key.PublicKey(), admin, tc.admit); !errors.Is(err, refused) {
+				if _, err := e.srv.claimServer(ctx, claimGrantFor(octo, key), key.PublicKey(), admin, "", tc.admit); !errors.Is(err, refused) {
 					t.Fatalf("claim = %v, want admit's error", err)
 				}
 			}()

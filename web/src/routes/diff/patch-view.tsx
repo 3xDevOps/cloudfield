@@ -31,8 +31,8 @@ const statusWord: Record<FileStatus, string> = {
 const lineTint = {
   add: 'bg-diff-add-bg',
   del: 'bg-diff-del-bg',
-  hunk: 'bg-chrome text-muted',
-  meta: 'text-muted',
+  hunk: 'bg-chrome text-muted select-none',
+  meta: 'text-muted select-none',
   context: '',
 }
 
@@ -361,8 +361,8 @@ const Line = memo(function Line({
         </LineGutter>
       ) : numbers}
       <code className={cn('min-w-0 flex-1 px-2', wrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre')}>
-        {linePrefix[line.kind]}
-        {line.text.length > longLine ? line.text.slice(0, longLine) : line.text || ' '}
+        <span className="select-none">{linePrefix[line.kind]}</span>
+        {line.text.length > longLine ? line.text.slice(0, longLine) : line.text || <br />}
         {line.text.length > longLine && (
           <span className="text-muted select-none"> … {(line.text.length - longLine).toLocaleString('en-US')} more characters</span>
         )}

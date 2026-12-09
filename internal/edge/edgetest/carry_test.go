@@ -29,11 +29,11 @@ func carrying(t *testing.T) (*harness, *regionalRelay) {
 	return h, h.listRegionals(1)[0]
 }
 
-// serverAt starts a server under policy and waits until it chose the
-// regional relay at origin and the edge counts servers servers there.
-func (h *harness) serverAt(origin string, policy edgeproto.AccessPolicy, servers int) *serverNode {
+// serverAt starts a server and waits until it chose the regional relay
+// at origin and the edge counts servers servers there.
+func (h *harness) serverAt(origin string, servers int) *serverNode {
 	h.t.Helper()
-	s := h.newServer(policy)
+	s := h.newServer()
 	h.chosen(s, origin, servers)
 	return s
 }
@@ -151,7 +151,7 @@ func (h *harness) route(c *client, s *serverNode) (status int, relayOrigin, pass
 func TestSSHThroughARegionalRelay(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyApprovedDevices, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 
@@ -202,7 +202,7 @@ func TestSSHThroughARegionalRelayWithTwoKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := h.listRegionals(1, other)[0]
-	s := h.serverAt(g.origin, edgeproto.PolicyApprovedDevices, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	sc := h.dialThrough(al, s, g)
@@ -221,7 +221,7 @@ func TestSSHThroughARegionalRelayWithTwoKeys(t *testing.T) {
 func TestOlderPeersGoThroughTheEdge(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 
@@ -247,7 +247,7 @@ func TestOlderPeersGoThroughTheEdge(t *testing.T) {
 		return e.msg, true
 	})
 	from := h.proxy.mark()
-	old := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	old := h.serverAt(g.origin, 1)
 	if got := h.relay().Metrics().ServersByProtocol[edgeproto.VersionRegionalRelay-1]; got != 1 {
 		t.Fatalf("%d servers at the protocol before regional relays", got)
 	}
@@ -280,7 +280,7 @@ func TestOlderPeersGoThroughTheEdge(t *testing.T) {
 func TestRegionalRelayThatRefusesConnections(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 
@@ -319,7 +319,7 @@ func TestRegionalRelayThatRefusesConnections(t *testing.T) {
 func TestRegionalRelayStops(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, s)
@@ -350,7 +350,7 @@ func TestRegionalRelayStops(t *testing.T) {
 func TestRegionalRelayKilled(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	sc := h.dialThrough(al, s, g)
@@ -370,7 +370,7 @@ func TestRegionalRelayKilled(t *testing.T) {
 func TestHandOffsOfOneDeviceAreCapped(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	res, err := h.claim(al, s.claimCode(t, time.Now()))

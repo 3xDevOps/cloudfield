@@ -104,7 +104,7 @@ func (s *Service) deviceLookup(w http.ResponseWriter, r *http.Request, v visitor
 		s.render(w, status, "device", page)
 		return nil
 	}
-	s.render(w, http.StatusOK, "device_confirm", s.view(&v, "Confirm this device", deviceConfirm{
+	s.render(w, http.StatusOK, "device_confirm", s.view(&v, "Confirm sign-in", deviceConfirm{
 		UserCode:    code[:4] + "-" + code[4:],
 		Label:       a.Label,
 		Fingerprint: keyFingerprint(a.Key),
@@ -155,7 +155,7 @@ func (s *Service) deviceDecide(w http.ResponseWriter, r *http.Request, v visitor
 	if err != nil {
 		return err
 	}
-	title := "Device denied"
+	title := "Sign-in denied"
 	if approve {
 		title = "Device signed in"
 	}
@@ -220,7 +220,9 @@ var invitationID = regexp.MustCompile(`^inv-[0-9a-hjkmnp-tv-z]{10}$`)
 func (s *Service) joinPage(w http.ResponseWriter, r *http.Request) {
 	server, invitation := r.PathValue("server_id"), r.PathValue("invitation_id")
 	if !edgeproto.ValidServerID(server) || !invitationID.MatchString(invitation) {
-		http.NotFound(w, r)
+		page := s.view(nil, "This invitation link is not valid", nil)
+		page.Error = "the server id or invitation id in this link is malformed, so it opens nothing; ask whoever sent it for a new one"
+		s.render(w, http.StatusNotFound, "join_invalid", page)
 		return
 	}
 	relay := s.pair(r).relay

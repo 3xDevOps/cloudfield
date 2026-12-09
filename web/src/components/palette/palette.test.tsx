@@ -8,9 +8,10 @@ import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { agentInfo, alice, assistantOn, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
-vi.mock('@/lib/api', async () => {
+vi.mock('@/lib/api', async (importOriginal) => {
   const { fakeApi } = await import('@/test/fixtures')
-  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error }
+  const { MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType } = await importOriginal<typeof import('@/lib/api')>()
+  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error, MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType }
 })
 
 const active = run({ id: 'run_1', task: 'rewrite the checkout flow' })

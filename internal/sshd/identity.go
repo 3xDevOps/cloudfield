@@ -37,8 +37,8 @@ func (s *Server) rpcIdentityStore() (store.IdentityStore, *protocol.Error) {
 	return ids, nil
 }
 
-// actingOn allows an approval on owner's member: approving it, revoking a
-// device no person approved, or reading what it signs in with. Its own
+// actingOn allows acting on owner's member: approving the member, revoking
+// a device no person approved, or reading what it signs in with. Its own
 // member and super admins may, and an admin may for a member below admin.
 // A member the caller does not see reads as one that does not exist.
 func (s *Server) actingOn(ctx context.Context, caller, owner domain.MemberID, method string) *protocol.Error {
@@ -410,19 +410,12 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 	inv.SecretHash = edgeproto.HashToken(secret)
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
-	var replaced []*domain.Device
 	if inv.Member == "" {
 		if perr := s.checkInvitation(ctx, inv, method); perr != nil {
 			return nil, perr
 		}
-	} else {
-		if m, err := s.memberFor(ctx, inv.CreatedBy); err != nil || m.Pending || inv.Member != inv.CreatedBy {
-			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a link is to its creator's own member, which must be approved"}
-		}
-		var err error
-		if replaced, err = ids.ListDevices(ctx, ""); err != nil {
-			return nil, rpcError(err)
-		}
+	} else if m, err := s.memberFor(ctx, inv.CreatedBy); err != nil || m.Pending || inv.Member != inv.CreatedBy {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a link is to its creator's own member, which must be approved"}
 	}
 	if err := DirectoryRoom(ctx, ids, s.cfg.Store, inv.Member); err != nil {
 		if errors.Is(err, errDirectoryFull) {
@@ -434,9 +427,6 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 		return nil, rpcError(err)
 	}
 	s.notifyDirectory()
-	if replaced != nil {
-		s.publishDroppedDevices(ctx, inv.CreatedBy, ids, replaced)
-	}
 	slog.Info("sshd: invitation created", "actor", inv.CreatedBy, "invitation", inv.ID,
 		"provider", inv.Provider, "login", inv.Login, "email", inv.Email, "role", inv.Role, "link", inv.Member)
 	serverID := edgeproto.ServerID(s.hostKey.PublicKey())

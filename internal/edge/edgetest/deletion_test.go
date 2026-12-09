@@ -48,7 +48,7 @@ func identityGone(t *testing.T, s *serverNode, u ghUser) {
 func TestDeleteAccountAfterTransfer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, a)
@@ -92,72 +92,67 @@ func TestDeleteAccountAfterTransfer(t *testing.T) {
 // naming the admin claims it.
 func TestDeleteAccountLeavesTheServerOwnerless(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			a := h.newServer(policy)
-			cs := h.login(carol, dave)
-			ca, da := cs[0], cs[1]
-			h.claimServer(ca, a)
-			ctl := h.control(ca, a)
-			h.join(ctl, da, a, "collaborator")
-			ctx := context.Background()
-			if err := a.db.CreateWorkspace(ctx, &domain.Workspace{Name: "kept", BaseBranch: "main"}); err != nil {
-				t.Fatal(err)
-			}
-			carolID := a.memberOf(t, carol).ID
-			before := a.snapshot(t)
+	h := newHarness(t)
+	a := h.newServer()
+	cs := h.login(carol, dave)
+	ca, da := cs[0], cs[1]
+	h.claimServer(ca, a)
+	ctl := h.control(ca, a)
+	h.join(ctl, da, a, "collaborator")
+	ctx := context.Background()
+	if err := a.db.CreateWorkspace(ctx, &domain.Workspace{Name: "kept", BaseBranch: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	carolID := a.memberOf(t, carol).ID
+	before := a.snapshot(t)
 
-			h.deleteAccount(ca)
-			identityGone(t, a, carol)
-			h.waitEdgeOwner(t, a, nil)
-			eventually(t, "the server gives up its owner", func() error {
-				owner, err := a.state().Owner()
-				if err == nil && owner != nil {
-					err = errors.New("still owned by " + owner.Login)
-				}
-				return err
-			})
-			after := a.snapshot(t)
-			if len(after.members) != len(before.members) || len(after.admins()) != len(before.admins()) || after.members[carolID] != domain.RoleSuperAdmin {
-				t.Fatalf("members %v -> %v; want every member and role kept", before.members, after.members)
-			}
-			if ws, err := a.db.ListWorkspaces(ctx); err != nil || len(ws) != 1 || ws[0].Name != "kept" {
-				t.Fatalf("workspaces = %+v %v", ws, err)
-			}
-			if !h.relay().Online(a.id) {
-				t.Fatal("the ownerless server is off the edge")
-			}
-			h.mustDial(da, a)
+	h.deleteAccount(ca)
+	identityGone(t, a, carol)
+	h.waitEdgeOwner(t, a, nil)
+	eventually(t, "the server gives up its owner", func() error {
+		owner, err := a.state().Owner()
+		if err == nil && owner != nil {
+			err = errors.New("still owned by " + owner.Login)
+		}
+		return err
+	})
+	after := a.snapshot(t)
+	if len(after.members) != len(before.members) || len(after.admins()) != len(before.admins()) || after.members[carolID] != domain.RoleSuperAdmin {
+		t.Fatalf("members %v -> %v; want every member and role kept", before.members, after.members)
+	}
+	if ws, err := a.db.ListWorkspaces(ctx); err != nil || len(ws) != 1 || ws[0].Name != "kept" {
+		t.Fatalf("workspaces = %+v %v", ws, err)
+	}
+	if !h.relay().Online(a.id) {
+		t.Fatal("the ownerless server is off the edge")
+	}
+	h.mustDial(da, a)
 
-			// A member who is not an admin cannot take the ownerless server
-			// with a code naming no admin, such as one issued before it had
-			// members: the claim makes no new admin.
-			code := a.claimCode(t, time.Now())
-			_, err := h.claim(da, code)
-			wantClaimRefused(t, "a collaborator's claim of the ownerless server", err, edgeproto.RefusalClaimed)
-			if got := a.snapshot(t); len(got.admins()) != len(before.admins()) {
-				t.Fatalf("admins after the refused claim = %v", got.admins())
-			}
+	// A member who is not an admin cannot take the ownerless server
+	// with a code naming no admin, such as one issued before it had
+	// members: the claim makes no new admin.
+	code := a.claimCode(t, time.Now())
+	_, err := h.claim(da, code)
+	wantClaimRefused(t, "a collaborator's claim of the ownerless server", err, edgeproto.RefusalClaimed)
+	if got := a.snapshot(t); len(got.admins()) != len(before.admins()) {
+		t.Fatalf("admins after the refused claim = %v", got.admins())
+	}
 
-			// Recovery on the machine: carol's member, on the tailnet
-			// dashboard, links her account again, and a code naming her
-			// member claims.
-			if err = a.local(t, carolID, protocol.MethodMemberIdentityLink,
-				protocol.MemberIdentityLinkParams{Login: carol.Login}, nil); err != nil {
-				t.Fatalf("link carol's account: %v", err)
-			}
-			ca2 := h.login(carol)[0]
-			res, err := h.claim(ca2, a.recoveryCode(t, carolID))
-			if err != nil || res.Info.Member.ID != string(carolID) || res.Info.Member.Role != "super_admin" {
-				t.Fatalf("recovery claim: %+v %v", res.Info.Member, err)
-			}
-			h.waitEdgeOwner(t, a, &carol)
-			if got := a.snapshot(t); len(got.members) != len(before.members) || len(got.admins()) != len(before.admins()) {
-				t.Fatalf("members after recovery %v; want %v", got.members, before.members)
-			}
-		})
+	// Recovery on the machine: carol's member, on the tailnet
+	// dashboard, links her account again, and a code naming her
+	// member claims.
+	if err = a.local(t, carolID, protocol.MethodMemberIdentityLink,
+		protocol.MemberIdentityLinkParams{Login: carol.Login}, nil); err != nil {
+		t.Fatalf("link carol's account: %v", err)
+	}
+	ca2 := h.login(carol)[0]
+	res, err := h.claim(ca2, a.recoveryCode(t, carolID))
+	if err != nil || res.Info.Member.ID != string(carolID) || res.Info.Member.Role != "super_admin" {
+		t.Fatalf("recovery claim: %+v %v", res.Info.Member, err)
+	}
+	h.waitEdgeOwner(t, a, &carol)
+	if got := a.snapshot(t); len(got.members) != len(before.members) || len(got.admins()) != len(before.admins()) {
+		t.Fatalf("members after recovery %v; want %v", got.members, before.members)
 	}
 }
 
@@ -166,7 +161,7 @@ func TestDeleteAccountLeavesTheServerOwnerless(t *testing.T) {
 func TestAccountDeletionReachesAnOfflineServer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	cs := h.login(alice, erin)
 	al, er := cs[0], cs[1]
 	h.claimServer(al, a)
@@ -210,46 +205,41 @@ func TestAccountDeletionReachesAnOfflineServer(t *testing.T) {
 // who is not an admin claims nothing, and no member or admin is added.
 func TestConsoleRecoveryOfAnAdminWithoutAnAccount(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			a := h.newServer(policy)
-			cs := h.login(carol, dave)
-			ca, da := cs[0], cs[1]
-			h.claimServer(ca, a)
-			h.join(h.control(ca, a), da, a, "collaborator")
-			carolID, daveID := a.memberOf(t, carol).ID, a.memberOf(t, dave).ID
-			before := a.snapshot(t)
+	h := newHarness(t)
+	a := h.newServer()
+	cs := h.login(carol, dave)
+	ca, da := cs[0], cs[1]
+	h.claimServer(ca, a)
+	h.join(h.control(ca, a), da, a, "collaborator")
+	carolID, daveID := a.memberOf(t, carol).ID, a.memberOf(t, dave).ID
+	before := a.snapshot(t)
 
-			h.deleteAccount(ca)
-			identityGone(t, a, carol)
-			h.waitEdgeOwner(t, a, nil)
-			ca2 := h.login(carol)[0]
-			if _, err := h.claim(ca2, a.claimCode(t, time.Now())); err == nil {
-				t.Fatal("a plain claim code bound an account no admin holds")
-			}
-
-			_, err := h.claim(ca2, a.recoveryCode(t, daveID))
-			if err == nil || !strings.Contains(err.Error(), "is collaborator, not an admin") {
-				t.Fatalf("a recovery code naming a collaborator: %v", err)
-			}
-			res, err := h.claim(ca2, a.recoveryCode(t, carolID))
-			if err != nil || res.Info.Member.ID != string(carolID) || res.Info.Member.Role != string(domain.RoleSuperAdmin) {
-				t.Fatalf("console recovery claim: %+v %v; want carol's admin member", res.Info.Member, err)
-			}
-			h.waitEdgeOwner(t, a, &carol)
-			if a.deviceStatus(t, ca2) != domain.DeviceApproved {
-				t.Fatal("the recovering device is not approved")
-			}
-			after := a.snapshot(t)
-			if len(after.members) != len(before.members) || len(after.admins()) != len(before.admins()) ||
-				after.members[daveID] != domain.RoleCollaborator {
-				t.Fatalf("members %v -> %v; want the same members and roles", before.members, after.members)
-			}
-			h.mustDial(ca2, a)
-		})
+	h.deleteAccount(ca)
+	identityGone(t, a, carol)
+	h.waitEdgeOwner(t, a, nil)
+	ca2 := h.login(carol)[0]
+	if _, err := h.claim(ca2, a.claimCode(t, time.Now())); err == nil {
+		t.Fatal("a plain claim code bound an account no admin holds")
 	}
+
+	_, err := h.claim(ca2, a.recoveryCode(t, daveID))
+	if err == nil || !strings.Contains(err.Error(), "is collaborator, not an admin") {
+		t.Fatalf("a recovery code naming a collaborator: %v", err)
+	}
+	res, err := h.claim(ca2, a.recoveryCode(t, carolID))
+	if err != nil || res.Info.Member.ID != string(carolID) || res.Info.Member.Role != string(domain.RoleSuperAdmin) {
+		t.Fatalf("console recovery claim: %+v %v; want carol's admin member", res.Info.Member, err)
+	}
+	h.waitEdgeOwner(t, a, &carol)
+	if a.deviceStatus(t, ca2) != domain.DeviceApproved {
+		t.Fatal("the recovering device is not approved")
+	}
+	after := a.snapshot(t)
+	if len(after.members) != len(before.members) || len(after.admins()) != len(before.admins()) ||
+		after.members[daveID] != domain.RoleCollaborator {
+		t.Fatalf("members %v -> %v; want the same members and roles", before.members, after.members)
+	}
+	h.mustDial(ca2, a)
 }
 
 // An account deletion lost between the edge and the server, with the
@@ -261,7 +251,7 @@ func TestConsoleRecoveryOfAnAdminWithoutAnAccount(t *testing.T) {
 func TestLostAccountDeletionIsSentAgain(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, erin)
 	al, er := cs[0], cs[1]
 	h.claimServer(al, a)

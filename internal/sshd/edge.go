@@ -93,7 +93,7 @@ func (s *Server) ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto
 // because the code came from this machine's console or from
 // server.edge.claimcode, which answers only an admin. The connection then
 // continues as that member's.
-func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error) {
+func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin, device string, admit func() error) error) error) {
 	if grant.Kind != edgeproto.KindClaim {
 		slog.Warn("sshd: relayed claim refused: grant is not for a claim", "kind", grant.Kind)
 		_ = nc.Close()
@@ -177,7 +177,7 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 // own signature: a grant naming any other account is refused before an
 // attempt is spent, so an edge cannot make the claim for an account of its
 // choosing.
-func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string, func() error) error) error) *ssh.ServerConfig {
+func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string, string, func() error) error) error) *ssh.ServerConfig {
 	keyOK := grantKeyCallback(grant)
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -200,9 +200,9 @@ func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt
 			authCtx, cancel := context.WithTimeout(ctx, authTimeout)
 			defer cancel()
 			var perms *ssh.Permissions
-			err := attempt(code, func(admin string, admit func() error) error {
+			err := attempt(code, func(admin, device string, admit func() error) error {
 				var cerr error
-				perms, cerr = s.claimServer(authCtx, grant, key, domain.MemberID(admin), admit)
+				perms, cerr = s.claimServer(authCtx, grant, key, domain.MemberID(admin), domain.DeviceID(device), admit)
 				return cerr
 			})
 			if err != nil {
@@ -338,9 +338,10 @@ func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Perm
 // edgeInvitee handles an account no member holds. One that presents the
 // secret of an open invitation it matches accepts it: it becomes the new
 // member the invitation adds, or is bound to the member a link names.
-// Without the secret nothing is recorded: the edge never sees it, so an
-// edge that signs a grant for an invited account cannot create a member,
-// bind an account, record a device or use up the invitation.
+// Without the secret nothing is recorded, so an edge that signs a grant
+// for an invited account cannot create a member, bind an account, record
+// a device or use up the invitation, unless it read the secret through
+// its join page.
 func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, invitation, secret string) (*domain.Member, error) {
 	notMember := refusal(fmt.Errorf("sshd: %s: %w", accountName(account), edgeproto.RefusalNotMember),
 		&edgeproto.Refused{Kind: edgeproto.RefusedNotMember, Server: s.cfg.Name, Account: accountName(account)})
@@ -529,7 +530,7 @@ func displayNameOf(a edgeproto.Account) string {
 // checked here stays an admin until the claim is done. Under registerMu
 // and before anything changes it calls admit, and stops with admit's
 // error.
-func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID, admit func() error) (*ssh.Permissions, error) {
+func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID, device domain.DeviceID, admit func() error) (*ssh.Permissions, error) {
 	ids, err := s.identityStore()
 	if err != nil {
 		return nil, err
@@ -539,7 +540,7 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 	defer s.registerMu.Unlock()
 	var m *domain.Member
 	if admin != "" {
-		m, err = s.recoverAdmin(ctx, ids, admin, account, admit)
+		m, err = s.recoverAdmin(ctx, ids, admin, device, account, admit)
 	} else if err = admit(); err == nil {
 		m, err = s.claimMember(ctx, ids, account)
 	}
@@ -563,9 +564,10 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 // code from `aether-server edge claim-code --admin` names: the machine's
 // administrator restores an admin who can no longer reach the server. It
 // creates no member and changes no role. An account bound to another
-// member is refused. It calls admit once the checks pass and before it
+// member is refused, and so is a code issued from device once that
+// device no longer admits. It calls admit once the checks pass and before it
 // binds the account.
-func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account, admit func() error) (*domain.Member, error) {
+func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, device domain.DeviceID, account edgeproto.Account, admit func() error) (*domain.Member, error) {
 	m, err := s.cfg.Store.GetMember(ctx, admin)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, refusal(fmt.Errorf("sshd: claim for member %s: %w", admin, err),
@@ -577,6 +579,16 @@ func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admi
 	if !m.Role.Admin() {
 		return nil, refusal(fmt.Errorf("sshd: claim for member %s, who is %s", admin, m.Role),
 			&edgeproto.Refused{Kind: edgeproto.RefusedClaimMemberNotAdmin, MemberID: string(admin), Role: string(m.Role)})
+	}
+	if device != "" {
+		if derr := s.checkConnIdentity(ctx, connIdentity{member: admin, device: device}); errors.As(derr, new(GrantRefused)) {
+			return nil, refusal(fmt.Errorf("sshd: claim code issued from device %s: %w", device, derr),
+				&edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: fmt.Sprintf(
+					"the claim code was issued from device %s, which this server no longer admits; get a new code: sudo %s edge claim-code --admin %s",
+					device, selfupdate.ServerCommand(), admin)})
+		} else if derr != nil {
+			return nil, fmt.Errorf("sshd: claim: %w", derr)
+		}
 	}
 	bound, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
 	switch {

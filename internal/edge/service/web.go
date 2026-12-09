@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
@@ -32,11 +34,47 @@ var templateFS embed.FS
 func parsePages() (*template.Template, error) {
 	t, err := template.New("").Funcs(template.FuncMap{
 		"fingerprint": keyFingerprint,
+		"accountName": accountName,
+		"initials":    initials,
+		"sentence":    sentence,
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("edge: parse templates: %w", err)
 	}
 	return t, nil
+}
+
+func accountName(a edgeproto.AccountInfo) string {
+	switch {
+	case a.Login != "":
+		return a.Login
+	case a.Email != "":
+		return a.Email
+	}
+	return a.Name
+}
+
+// initials matches the dashboard's Avatar (web/src/components/ui/avatar.tsx).
+func initials(name string) string {
+	words := strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '_' || r == '-' })
+	if len(words) == 0 {
+		return "?"
+	}
+	first, _ := utf8.DecodeRuneInString(words[0])
+	out := string(first)
+	if len(words) > 1 {
+		last, _ := utf8.DecodeRuneInString(words[len(words)-1])
+		out += string(last)
+	}
+	return strings.ToUpper(out)
+}
+
+func sentence(msg string) string {
+	r, n := utf8.DecodeRuneInString(msg)
+	if n == 0 {
+		return msg
+	}
+	return string(unicode.ToUpper(r)) + msg[n:]
 }
 
 // pageAssets are the files every page may load, by URL path, served
@@ -46,6 +84,7 @@ var pageAssets = []struct{ path, file, contentType string }{
 	{"/fonts/dm-sans-latin-wght-normal.woff2", "fonts/dm-sans-latin-wght-normal.woff2", "font/woff2"},
 	{"/fonts/open-sans-latin-wght-normal.woff2", "fonts/open-sans-latin-wght-normal.woff2", "font/woff2"},
 	{"/cloudfield-logo-small.svg", "images/cloudfield-logo-small.svg", "image/svg+xml"},
+	{"/cloudfield-mark.svg", "images/cloudfield-mark.svg", "image/svg+xml"},
 	{"/cloudfield-favicon.svg", "images/cloudfield-favicon.svg", "image/svg+xml"},
 	{"/github-mark.svg", "images/github-mark.svg", "image/svg+xml"},
 	{"/favicon-32.png", "images/favicon-32.png", "image/png"},

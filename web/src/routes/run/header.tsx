@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState, type Ref } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
+import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -16,6 +16,7 @@ import { StatusDot } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/lib/breakpoints'
+import { copyText } from '@/lib/clipboard'
 import { memberName } from '@/lib/member-name'
 import { runLoginName, useRunAccountOwner, useRunAccountWords, useRunPayer } from '@/lib/run-account'
 import { extraRepoCount, repoLabel } from '@/lib/repos'
@@ -34,6 +35,7 @@ import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
+import { useSubscriptionSwitch } from '@/routes/run/subscription-switch'
 import { PresenceControls, PresenceErrors, usePresenceSummary, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
@@ -454,6 +456,7 @@ export function RunHeader({
   const accountOwner = useRunAccountOwner(run)
   const primary = usePrimaryAction(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
+  const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const editor = useOpenInEditor(run)
   const childRunsItems = useChildRunsItems(run)
   const focused = useContext(FrameFocusContext)
@@ -490,15 +493,18 @@ export function RunHeader({
   const extra = [
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
     ...(modeSwitch.item ? [modeSwitch.item] : []),
+    ...(subscriptionSwitch.item ? [subscriptionSwitch.item] : []),
     ...(editor.item ? [editor.item] : []),
     ...childRunsItems,
     ...(run.mode === 'acp' && !shared && agent.localControl ? [{ id: 'release-control', label: 'Release control', Icon: Users, onSelect: agent.session.releaseControl }] : []),
     { id: 'captures', label: 'Captures…', Icon: Camera, onSelect: onCaptures },
     { id: 'events', label: 'Raw events…', Icon: ScrollText, onSelect: onEvents },
+    { id: 'copy-id', label: 'Copy session ID', Icon: Copy, onSelect: () => void copyText(run.id, null) },
   ]
   const dialogs = (
     <>
       {modeSwitch.dialog}
+      {subscriptionSwitch.dialog}
       {pullRequest.panel}
       {editor.dialog}
     </>

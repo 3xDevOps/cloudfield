@@ -13,7 +13,7 @@ const localCaps: GatewayCapabilities = {
   gateway: 'local',
   methods: ['*'],
   ws: ['events', 'attach', 'terminal'],
-  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.hostkey', 'edge.link', 'edge.claim', 'edge.join'],
+  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.link', 'edge.claim', 'edge.join'],
 }
 
 const unlinked: LinkStatus = { server_configured: false, linked: false, addr: '', user: '', repo: '' }
@@ -132,7 +132,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     window.dispatchEvent(new Event('focus'))
     await vi.waitFor(() => expect(noticeText()).toContain('says it is retired'))
     expect(screen.queryByRole('button', { name: 'Open work box' })).toBeNull()
-    expect(screen.queryByRole('form', { name: 'Have a claim or invite link?' })).toBeNull()
+    expect(screen.queryByRole('form', { name: 'Have a link to a server?' })).toBeNull()
   })
 
   it('offers the new sign-in beside a retired edge, choosing nothing for the person', async () => {
@@ -252,7 +252,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     const refusal = await screen.findByText(/refused: retired \(HTTP 410\)/)
     expect(refusal.compareDocumentPosition(noticeCallout()!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-    expect(screen.queryByRole('form', { name: 'Have a claim or invite link?' })).toBeNull()
+    expect(screen.queryByRole('form', { name: 'Have a link to a server?' })).toBeNull()
   })
 
   it('shows the notice of an edge signed in to just now, without a remount', async () => {

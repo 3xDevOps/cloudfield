@@ -176,7 +176,7 @@ func TestBehindNginx(t *testing.T) {
 		return nil
 	})
 
-	s := h.newServer(edgeproto.PolicyApprovedDevices)
+	s := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	ctl := h.control(al, s)
@@ -196,7 +196,7 @@ func TestBehindNginx(t *testing.T) {
 		}
 		return nil
 	})
-	s.restart(s.policy)
+	s.restart()
 	h.chosen(s, g.origin, 1)
 	asked := time.Now()
 	_, route, err := websocket.Dial(t.Context(), relayURL+edgeproto.ConnectPath(s.id), &websocket.DialOptions{HTTPHeader: http.Header{

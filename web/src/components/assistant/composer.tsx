@@ -10,6 +10,7 @@ import { desktopBridge } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
+import { noteTextOnlyPaste } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
@@ -155,6 +156,7 @@ export function AssistantComposer({ textarea, running, dock }: {
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             onChange={(event) => setDraft(event.target.value)}
+            onPaste={(event) => noteTextOnlyPaste(event, "The Assistant takes text only. Paste images into a session's message box.")}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing || coarse) return
               event.preventDefault()

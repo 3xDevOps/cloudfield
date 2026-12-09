@@ -15,6 +15,7 @@ import {
   Folder as LucideFolder,
   FolderGit2 as LucideFolderGit2,
   GitBranch as LucideGitBranch,
+  GitCommitHorizontal as LucideGitCommitHorizontal,
   GitPullRequest as LucideGitPullRequest,
   History as LucideHistory,
   Keyboard as LucideKeyboard,
@@ -53,6 +54,7 @@ import {
   ClipboardPaste as LucideClipboardPaste,
   ScanText as LucideScanText,
   ImageUp as LucideImageUp,
+  ImagePlus as LucideImagePlus,
   Camera as LucideCamera,
   ScrollText as LucideScrollText,
   PanelRight as LucidePanelRight,
@@ -200,6 +202,7 @@ export const Ellipsis = icon(LucideEllipsis)
 export const FileText = icon(LucideFileText)
 export const FolderGit2 = icon(LucideFolderGit2)
 export const GitBranch = icon(LucideGitBranch)
+export const GitCommitHorizontal = icon(LucideGitCommitHorizontal)
 export const GitPullRequest = icon(LucideGitPullRequest)
 export const History = icon(LucideHistory)
 export const ChartColumn = icon(LucideChartColumn)
@@ -266,6 +269,7 @@ export const ClipboardCopy = icon(LucideClipboardCopy)
 export const ClipboardPaste = icon(LucideClipboardPaste)
 export const ScanText = icon(LucideScanText)
 export const ImageUp = icon(LucideImageUp)
+export const ImagePlus = icon(LucideImagePlus)
 export const Camera = icon(LucideCamera)
 export const WrapText = icon(LucideWrapText)
 export const ScrollText = icon(LucideScrollText)

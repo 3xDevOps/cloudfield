@@ -102,7 +102,7 @@ func gatewaySignIn(t *testing.T, h *harness, g *localgw.Gateway, user ghUser, la
 // device at once.
 func TestGatewaySignsInClaimsAndLinks(t *testing.T) {
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyApprovedDevices)
+	s := h.newServer()
 	testhome.Isolate(t)
 	g, err := localgw.New(localgw.Config{Backend: localgw.NewSSHBackend(cli.Config{})})
 	if err != nil {
@@ -138,7 +138,7 @@ func TestGatewaySignsInClaimsAndLinks(t *testing.T) {
 		t.Fatalf("member.device.list through the gateway = %+v", devices.Devices)
 	}
 
-	other := h.newServer(edgeproto.PolicyApprovedDevices)
+	other := h.newServer()
 	bo := h.login(bob)[0]
 	h.claimServer(bo, other)
 	bctl := h.control(bo, other)
@@ -248,7 +248,7 @@ func reachable(t *testing.T, g *localgw.Gateway, what string) {
 // link made in a terminal names, while the gateway runs.
 func TestGatewayNamesTheFailedLayerAndRecovers(t *testing.T) {
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	testhome.Isolate(t)
 	g, err := localgw.New(localgw.Config{Backend: localgw.NewSSHBackend(cli.Config{})})
 	if err != nil {
@@ -286,7 +286,7 @@ func TestGatewayNamesTheFailedLayerAndRecovers(t *testing.T) {
 	// The server is reinstalled under a new id: the edge sees the new one
 	// online, and the gateway's link still names the old one.
 	s.stop()
-	other := h.newServer(edgeproto.PolicyAccount)
+	other := h.newServer()
 	h.claimServer(h.login(alice)[0], other)
 	f = failsAt(t, g, cli.LayerRegistration, s.id, edgeHost, edgeproto.RefusedNotConnected)
 	if len(f.EdgePath.Online) != 1 || f.EdgePath.Online[0].ID != other.id {
@@ -312,7 +312,7 @@ func TestGatewayNamesTheFailedLayerAndRecovers(t *testing.T) {
 		t.Fatalf("link.status names %s after the relink, want %s", status.ServerID, other.id)
 	}
 
-	unclaimed := h.newServer(edgeproto.PolicyAccount)
+	unclaimed := h.newServer()
 	saved.ServerID = unclaimed.id
 	if err := cli.Save(saved); err != nil {
 		t.Fatal(err)

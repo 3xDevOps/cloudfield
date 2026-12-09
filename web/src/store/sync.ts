@@ -35,7 +35,7 @@ import type { RootStore } from '@/store'
 import type { AgentPayload } from '@/store/activity'
 import { applyAssistantNotice, noteServerTime } from '@/store/assistant-notice'
 import { batchNotifications } from '@/store/batch'
-import { diffSnapshot } from '@/store/diff'
+import { anchorOf, diffSnapshot } from '@/store/diff'
 import { coalesce } from '@/store/coalesce'
 import { tileList, viewContext, withMain } from '@/store/tiles'
 import { keepsLaunches, launchUnsettled, loadWaitingLaunches, refreshWaitingLaunches } from '@/store/waiting-launches'
@@ -737,6 +737,7 @@ export async function applyEvent(
       const p = ev.payload as GitBranchPayload
       if (!(await readRun(store, client, ev.run_id, signal))) return false
       if (p.commit && !p.repo) store.getState().applyLastCommit(ev.run_id, p.commit, ev.time)
+      noteAnchor(store, ev)
       store.getState().bumpWorkflowSignal('gitSeq', ev.run_id)
       break
     }
@@ -761,6 +762,7 @@ export async function applyEvent(
       break
     }
     case 'workspace.timeline': {
+      noteAnchor(store, ev)
       // A paused run still reads `running`, so the board's paused badge comes
       // from the pause and resume steering entries.
       const paused = pausedFromTimeline(ev.payload)
@@ -1223,3 +1225,9 @@ export function connect(store: RootStore, client: Api = api): () => void {
 // A workspace list we could not refresh leaves the store as it was; the next
 // event for that workspace tries again.
 function ignore(): void {}
+
+/** A message or commit joins the Compare menu of a run's Changes view as it happens. */
+function noteAnchor(store: RootStore, ev: Event): void {
+  const anchor = anchorOf(ev)
+  if (anchor && ev.run_id) store.getState().applyAnchors(ev.run_id, [anchor])
+}

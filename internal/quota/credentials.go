@@ -114,6 +114,12 @@ func LoginProblem(agent string, data []byte, now time.Time) string {
 	return cred.err
 }
 
+// CodexSubscriptionProblem is why a Codex login file holds no ChatGPT login;
+// unlike LoginProblem, it refuses an API key.
+func CodexSubscriptionProblem(data []byte) string {
+	return parseCodexCredential(data, nil, time.Time{}).err
+}
+
 func parseCodexCredential(data []byte, readErr error, _ time.Time) credential {
 	if readErr != nil {
 		return credential{status: "unavailable", err: "credential file unavailable", fingerprint: fingerprint("codex-read-error")}

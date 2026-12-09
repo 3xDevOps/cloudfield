@@ -4,7 +4,7 @@ import type { EdgeLogin, EdgeServer, EdgeStatus, GatewayCapabilities, LinkStatus
 import { bindRouteToUrl, forgetHandedLink } from '@/lib/url-state'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 import { useStore } from '@/store'
-import { fakeApi, serverInfo, workspace } from '@/test/fixtures'
+import { fakeApi, serverInfo, updateStatus, workspace } from '@/test/fixtures'
 
 const edge = 'https://edge.example.test'
 const serverID = 'abcdefghijklmnopqrstuvwxyz'
@@ -16,7 +16,7 @@ const localCaps: GatewayCapabilities = {
   gateway: 'local',
   methods: ['*'],
   ws: ['events', 'attach', 'terminal'],
-  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.hostkey', 'edge.link', 'edge.claim', 'edge.join'],
+  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.link', 'edge.claim', 'edge.join'],
 }
 
 const unlinked: LinkStatus = { server_configured: false, linked: false, addr: '', user: '', repo: '' }
@@ -62,7 +62,7 @@ async function row(name: string) {
 }
 
 async function paste(link: string) {
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Have a claim or invite link?' }), { target: { value: link } })
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Have a link to a server?' }), { target: { value: link } })
   fireEvent.click(screen.getByRole('button', { name: 'Use link' }))
 }
 
@@ -86,6 +86,7 @@ describe('the first screen, signed out', () => {
     expect(buttons[0].querySelector('svg')).not.toBeNull()
     expect(container.querySelector('[data-splash-target] img')?.getAttribute('src')).toBe('/cloudfield-logo-small.svg')
     expect(container.textContent).not.toMatch(/relay|edge|tailnet|SSH/i)
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('shows the code large with one button that copies it and opens the sign-in page, then the servers once the gateway reports the sign-in', async () => {
@@ -105,13 +106,20 @@ describe('the first screen, signed out', () => {
       localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
     })
     render(<SignInScreen client={client} />)
+    const signInButton = await screen.findByRole('button', { name: 'Sign in with GitHub' })
+    // Mounted empty before the sign-in, so its text is announced when it changes.
+    const status = screen.getByRole('status')
+    expect(status.textContent).toBe('')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
+    signInButton.focus()
+    fireEvent.click(signInButton)
 
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     expect(open).toHaveBeenLastCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
     expect(screen.getByText('Enter this code in your browser.')).toBeDefined()
-    expect(screen.getByRole('status').textContent).toBe('Waiting for you to confirm the code')
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status.textContent).toBe('Waiting for you to confirm the code')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Copy code and open sign-in page' }))
     open.mockClear()
     fireEvent.click(screen.getByRole('button', { name: 'Copy code and open sign-in page' }))
     expect(writeText).toHaveBeenCalledWith('WDJB-MJHT')
@@ -148,14 +156,30 @@ describe('the first screen, signed out', () => {
     expect((screen.getByRole('button', { name: 'Sign in again' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('cancels a sign-in waiting on its code', async () => {
+  it('cancels a sign-in waiting on its code at the gateway, so reopening the screen does not bring the code back', async () => {
     seed()
-    render(<SignInScreen client={fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: pending })) })} />)
+    let cancelled = false
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => (cancelled ? { edges: [] } : { edges: [], login: pending })),
+      localEdgeLoginCancel: vi.fn(async (signedOut: string) => {
+        cancelled = true
+        return { edge: signedOut }
+      }),
+    })
+    const view = render(<SignInScreen client={client} />)
+    const cancel = await screen.findByRole('button', { name: 'Cancel' })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    cancel.focus()
+    fireEvent.click(cancel)
 
+    const signInButton = await screen.findByRole('button', { name: 'Sign in with GitHub' })
+    expect(document.activeElement).toBe(signInButton)
     expect(screen.queryByText('WDJB-MJHT')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    expect(client.localEdgeLoginCancel).toHaveBeenCalledWith(edge)
+    view.unmount()
+    render(<SignInScreen client={client} />)
+    expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    expect(screen.queryByText('WDJB-MJHT')).toBeNull()
   })
 
   it('resumes a sign-in still pending', async () => {
@@ -180,13 +204,14 @@ describe('the first screen, signed out', () => {
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
 
-  it('shows why a sign-in failed, word for word', async () => {
+  it('shows why a sign-in failed, word for word, as muted detail under the title', async () => {
     seed()
-    const text = 'sign in: code WDJB-MJHT expired before it was confirmed; run cloudfield login again'
+    const text = 'sign in: code WDJB-MJHT expired before it was confirmed'
     const client = fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: { ...pending, state: 'failed' as const, error: text } })) })
     render(<SignInScreen client={client} />)
 
     expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish.${text}`)
+    expect(screen.getByText(text).className).toBe('text-muted')
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
 
@@ -216,12 +241,21 @@ describe('the servers an account reaches', () => {
     useStore.setState({ onboardingStep: 'First session', onboardingFurthest: 'First session' })
     render(<SignInScreen client={client} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
-    const check =within(screen.getByRole('region', { name: 'Check build-box' }))
+    const openButton = await screen.findByRole('button', { name: 'Open build-box' })
+    openButton.focus()
+    fireEvent.click(openButton)
+    const check = within(screen.getByRole('region', { name: 'Check build-box' }))
+    expect(
+      check.getByText('Make sure this is really build-box: ask the person who runs it to compare this ID with the one their server shows.'),
+    ).toBeDefined()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
-    expect(check.getByText('sudo cloudfield-server edge status')).toBeDefined()
+    // A server older than v0.8.7 has only aether-server, and this client still reaches it.
+    expect(check.getByRole('button', { name: 'Copy sudo aether-server edge status' })).toBeDefined()
+    expect(document.activeElement).toBe(check.getByRole('button', { name: 'Trust and open' }))
     expect((await row('old-box')).textContent).toContain('Viewer · Offline')
+    expect(within(await row('old-box')).getByText('old-box').className).toContain('text-muted')
+    expect(within(await row('build-box')).getByText('build-box').className).toContain('text-text')
     expect(client.localEdgeLink).not.toHaveBeenCalled()
 
     fireEvent.click(check.getByRole('button', { name: 'Trust and open' }))
@@ -243,10 +277,12 @@ describe('the servers an account reaches', () => {
     render(<SignInScreen client={client} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    cancel.focus()
+    fireEvent.click(cancel)
 
     expect(screen.queryByRole('region', { name: 'Check build-box' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Open build-box' })).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open build-box' }))
     expect(client.localEdgeLink).not.toHaveBeenCalled()
   })
 
@@ -273,14 +309,21 @@ describe('the servers an account reaches', () => {
       />,
     )
 
-    expect(await screen.findByRole('heading', { name: 'No servers yet' })).toBeDefined()
-    expect(screen.getByText('Ask an admin to invite @octocat, or set up a server.')).toBeDefined()
+    expect(await screen.findByText('No servers yet. Ask the person who runs your server to invite @octocat, or set up your own below.')).toBeDefined()
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your servers'])
     expect(screen.queryByRole('list', { name: 'Your servers' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('true')
-    expect(
-      screen.getByText('curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'),
-    ).toBeDefined()
+    const install = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'
+    // Each command stays on one line and scrolls sideways beside its copy button.
+    for (const command of [install, 'sudo cloudfield-server edge claim-code']) {
+      expect(screen.getByText(command).className).toContain('whitespace-pre')
+      expect(screen.getByText(command).className).not.toContain('pre-wrap')
+      expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeDefined()
+    }
     expect(screen.getByText(/Setup ends by printing a claim link/)).toBeDefined()
+    const field = screen.getByRole('textbox', { name: 'Have a link to a server?' })
+    expect(field.getAttribute('placeholder')).toBe('Paste an invite or claim link')
+    expect(field.className).toContain('placeholder:font-sans')
   })
 
   it('claims with a pasted claim link, and says it is one', async () => {
@@ -295,7 +338,9 @@ describe('the servers an account reaches', () => {
     await paste(claimLink)
 
     expect((await row('Your new server')).textContent).toContain('Claim link · makes @octocat its admin')
-    expect(screen.queryByRole('heading', { name: 'No servers yet' })).toBeNull()
+    expect(screen.queryByText(/No servers yet/)).toBeNull()
+    // The claim row is what to use next, so the setup steps fold away.
+    expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'Claim' }))
     await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
     expect(client.localEdgeClaim).toHaveBeenCalledWith(claimCode, edge)
@@ -424,7 +469,8 @@ describe('a link handed over by the OS', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     handOver('join', joinLink)
     seed()
-    const text = 'device "laptop", signed in as github account octocat, is waiting for approval. Approve it as an admin:\n  aether device approve ABCD-EFGH'
+    const text = 'device "laptop", signed in as github account octocat, is waiting for approval: this server is older and still approves each device. ' +
+      'Its admin updates it, or approves the device on the server with:\n  sudo aether-server device approve ABCD-EFGH'
     const client = fakeApi({
       localEdgeStatus: vi.fn(async () => signedIn),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
@@ -501,6 +547,60 @@ describe('a link handed over by the OS', () => {
     expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
   })
 
+  it('asks before a sign-out that disconnects the server this computer links through that edge', async () => {
+    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID })
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    render(<SignInScreen client={client} />)
+    await row('build-box')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    const asked = within(await screen.findByRole('alertdialog'))
+    expect(asked.getByText('Signing out disconnects build-box on this computer until you sign in again.')).toBeDefined()
+    fireEvent.click(asked.getByRole('button', { name: 'Cancel' }))
+    expect(client.localEdgeLogout).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sign out' }))
+    await vi.waitFor(() => expect(client.localEdgeLogout).toHaveBeenCalledWith(edge))
+  })
+
+  it('asks before a sign-out that disconnects other saved servers this computer reaches through that edge', async () => {
+    const lab = { name: 'lab', addr: serverID, edge_url: edge }
+    seed({ server_configured: true, linked: true, addr: 'box:2222', user: 'aether', repo: '', default: { name: '', addr: 'box:2222' }, links: [lab] })
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    const view = render(<SignInScreen client={client} />)
+    await row('build-box')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(
+      within(await screen.findByRole('alertdialog')).getByText(
+        'Signing out disconnects the servers this computer reaches through edge.example.test until you sign in again.',
+      ),
+    ).toBeDefined()
+    expect(client.localEdgeLogout).not.toHaveBeenCalled()
+    view.unmount()
+
+    // On a server through the same edge, it is named with the rest.
+    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID, default: { name: '', addr: serverID, edge_url: edge }, links: [{ ...lab, addr: 'zyxwvutsrqponmlkjihgfedcba' }] })
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
+    render(<SignInScreen client={client} />)
+    await row('build-box')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(
+      within(await screen.findByRole('alertdialog')).getByText(
+        'Signing out disconnects build-box and the other servers this computer reaches through edge.example.test until you sign in again.',
+      ),
+    ).toBeDefined()
+  })
+
   it('replaces a handed link with one handed over later', async () => {
     seed()
     const client = fakeApi({
@@ -510,7 +610,7 @@ describe('a link handed over by the OS', () => {
     render(<SignInScreen client={client} />)
     useStore.setState({ route: { name: 'board', params: {} } })
     const unbind = bindRouteToUrl(useStore)
-    expect(await screen.findByRole('heading', { name: 'No servers yet' })).toBeDefined()
+    expect(await screen.findByText(/No servers yet/)).toBeDefined()
 
     handOver('claim', claimLink)
     window.dispatchEvent(new HashChangeEvent('hashchange'))
@@ -547,5 +647,35 @@ describe('a link handed over by the OS', () => {
     handOver('claim', `aether://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
     render(<SignInScreen client={client} />)
     expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`aether link --claim ${claimCode} --edge ${custom}`)).toBeDefined()
+  })
+})
+
+describe('an update before sign-in', () => {
+  const updating: GatewayCapabilities = { ...localCaps, local: [...localCaps.local!, 'update.check', 'update.apply'] }
+
+  it('offers the sidebar update line at the bottom of an unlinked computer, and its Update opens the same dialog', async () => {
+    seed()
+    useStore.setState({ capabilities: updating, update: updateStatus(), clientApply: { name: 'idle' }, updatesOpen: false })
+    const client = fakeApi()
+    render(<SignInScreen client={client} />)
+    await screen.findByRole('button', { name: 'Sign in with GitHub' })
+
+    const line = screen.getByText('Cloudfield 1.3.0 is available').closest('p')!
+    fireEvent.click(within(line).getByRole('button', { name: 'Update' }))
+
+    expect(useStore.getState().updatesOpen).toBe(true)
+    const dialog = within(await screen.findByRole('dialog', { name: 'Updates' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Update now' }))
+    await vi.waitFor(() => expect(client.localUpdateApply).toHaveBeenCalledOnce())
+  })
+
+  it('shows no update line while this computer is current', async () => {
+    seed()
+    useStore.setState({ capabilities: updating, update: updateStatus({ cli: { ...updateStatus().cli, latest: 'v1.2.3', update_available: false } }), clientApply: { name: 'idle' }, updatesOpen: false })
+    render(<SignInScreen client={fakeApi()} />)
+    await screen.findByRole('button', { name: 'Sign in with GitHub' })
+
+    expect(screen.queryByText(/is available/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
   })
 })

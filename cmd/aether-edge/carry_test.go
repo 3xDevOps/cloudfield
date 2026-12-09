@@ -39,7 +39,7 @@ func (echoSSH) ServeEdgeConn(_ context.Context, nc net.Conn, _ edgeproto.Grant) 
 	}
 }
 
-func (echoSSH) ServeEdgeClaim(context.Context, net.Conn, edgeproto.Grant, func(string, func(string, func() error) error) error) {
+func (echoSSH) ServeEdgeClaim(context.Context, net.Conn, edgeproto.Grant, func(string, func(string, string, func() error) error) error) {
 }
 func (echoSSH) EdgeAccountDeleted(context.Context, string, string) error { return nil }
 func (s echoSSH) EdgeDirectory(context.Context) ([]edgeproto.DirectoryEntry, error) {
@@ -215,7 +215,7 @@ func TestServeHandsConnectionsToRelayProcesses(t *testing.T) {
 	// origin and the edge holds that choice, and returns what stops it.
 	enrollUntil := func(origin string) (stop func()) {
 		for range 40 {
-			agent, aerr := edgeagent.New(edgeagent.Config{EdgeURL: relayOrigin, DataDir: serverDir, HostKey: hostKey, SSH: echoSSH{account}, AccessPolicy: edgeproto.PolicyAccount})
+			agent, aerr := edgeagent.New(edgeagent.Config{EdgeURL: relayOrigin, DataDir: serverDir, HostKey: hostKey, SSH: echoSSH{account}})
 			if aerr != nil {
 				t.Fatal(aerr)
 			}

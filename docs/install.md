@@ -436,6 +436,22 @@ If the directory is not on your `PATH`, the script prints the line to add (it
 never edits a profile), and it prints the `sudo rm -f` for an older `aether`
 in `/usr/local/bin` that would run first.
 
+It ends on one `Done:` line, at most three numbered steps and the quickstart
+link. On a client:
+
+```
+Done: Cloudfield <tag> is installed.
+Open Cloudfield from your applications to connect your server, or connect here:
+  1. cfd login                          # sign in with GitHub
+  2. cfd link --claim <code>            # your server, with the code its setup printed
+     cfd link '<invite link>'           # or a server you were invited to
+Guide: https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md
+```
+
+In a terminal the commands are orange and `Done:` is green; `NO_COLOR=1` or
+`TERM=dumb` turns color off. When setup ran and wrote the server's files,
+setup's own steps end the run, followed only by the quickstart link.
+
 Beside `aether` and `aether-server` the script adds `cloudfield` and
 `cloudfield-server`, relative symlinks to them; the files keep the `aether`
 names. On Linux it adds `cfd` and `cfd-server` the same way. On macOS it makes no `cfd` and
@@ -449,8 +465,8 @@ and keeps `aether` the link, so a reinstall, upgrade or downgrade moves
 script, or `install -m 0755 ... aether` by hand, writes a file at `aether`
 and leaves `cloudfield` on the release before. If the filesystem refuses the
 link, the script prints the `ln` error and the install still succeeds.
-`next:` names a command on this machine by its new name only where that
-name, link or file, runs the CLI just installed and `PATH` finds it there.
+The closing steps name a command on this machine by its new name only where
+that name, link or file, runs the CLI just installed and `PATH` finds it there.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
   the command that sets the server up from flags
@@ -469,20 +485,20 @@ name, link or file, runs the CLI just installed and `PATH` finds it there.
   as root or over `ssh -t`, such as `ssh -t <user>@<host> '<install command>'`.
 
 - When setup does not run on a host whose server unit already exists,
-  `next:` says `sudo cfd-server update --version <tag>`, which restarts the
+  step 1 is `sudo cfd-server update --version <tag>`, which restarts the
   running server onto the new binary.
 - When the desktop build fails, the script still exits 0 and its last line says
   the CLI is installed and the app is not, with the exit status of
   `cfd gui build`.
 - When the desktop build succeeds, the script opens Cloudfield through the
   launcher the build installed: `gio launch`, or `gtk-launch` without `gio`, on
-  the `.desktop` entry on Linux, and `open` on the `.app` on macOS. `next:` then
-  starts with `Cloudfield is starting`. It does this only when you run it from
+  the `.desktop` entry on Linux, and `open` on the `.app` on macOS. The steps
+  then start with `Cloudfield is open`. It does this only when you run it from
   a terminal, as yourself rather than as root or through `sudo`, `doas` or
   `pkexec`, in a desktop session (`DISPLAY` or `WAYLAND_DISPLAY` set on Linux,
   which over SSH means X forwarding; a login window session on macOS, never
   SSH), with `CI` empty or unset.
-  Otherwise `next:` says to open Cloudfield from your applications. If the
+  Otherwise they say to open Cloudfield from your applications. If the
   launcher fails, or the temp directory cannot hold the FIFO the build's output
   is read through, the last line shows that error and the script still exits 0.
 
@@ -539,8 +555,8 @@ user `PATH`. Then it runs `aether gui build`, which installs the
 [desktop app](#desktop-app) and adds **Cloudfield** to the Start Menu, then
 opens Cloudfield through that Start Menu entry. It opens it only from a
 PowerShell window that is not elevated, with `CI` empty or unset, and whose
-input and output are not redirected; otherwise `next:` says to open Cloudfield
-from the Start menu. If the shortcut fails to start, the line before `done:`
+input and output are not redirected; otherwise the closing steps say to open
+Cloudfield from the Start menu. If the shortcut fails to start, the last line
 shows the error. It does not ask for administrator rights or change the
 execution policy or Defender settings: `-ExecutionPolicy Bypass` applies to
 that one process only. Open a new terminal afterwards: open ones keep their
@@ -548,8 +564,9 @@ old `PATH`.
 
 Beside `aether.exe` it writes `cloudfield.cmd` and `cfd.cmd`, which run
 `aether.exe` with the same arguments, unless something already holds that
-name; it prints one line when it leaves a `cfd.cmd` that is not its own. `next:` keeps
-the `aether` names: PowerShell passes an argument without spaces to a `.cmd`
+name; it prints one line when it leaves a `cfd.cmd` that is not its own. Its
+closing steps, like the client's above, take the claim code rather than the
+claim link: PowerShell passes an argument without spaces to a `.cmd`
 unquoted, so `cmd.exe` would split an `aether://` link at its `&`.
 
 Run as a file, it takes `-Version <tag>`, `-BinDir <dir>` and `-Role client|none`
@@ -735,7 +752,7 @@ In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
 bytes.
 The app keeps a device key and edge tokens in private storage, excluded from
 backups. Uninstalling the app or clearing its storage deletes the key, so the
-phone signs in as a new device and may need approval again. To switch mode or
+phone signs in as a new device. To switch mode or
 check for updates, long-press the app icon and choose **Connection**.
 
 **Share** text or a link to Cloudfield's **New session** from any app and the
@@ -753,8 +770,8 @@ old app, built from the same source, shows a **Cloudfield moved to a new
 app** banner at the bottom, hidden while the keyboard is open, with
 **Download the new app**, which opens
 `cloudfield-android.apk` from the release the old app is running. Install it
-and set it up again: in **Cloudfield Edge** mode it signs in as a new device,
-which may need approval; in **Tailscale** mode type the server's MagicDNS name
+and set it up again: in **Cloudfield Edge** mode it signs in as a new device;
+in **Tailscale** mode type the server's MagicDNS name
 again. Once it is installed the banner
 offers **Remove this app**, which opens the old app's App info. The old app
 keeps checking for updates against its own `aether-android.apk`; the new app
@@ -823,14 +840,20 @@ nothing written.
 | `Turn on the edge too` | no | Asked after a tailnet yes. Without a tailnet, setup turns the edge on without asking. |
 | `Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)` | yes | Skipped when Docker already has Sysbox or does not answer. |
 
-With the edge on and no owner yet, setup prints a claim link holding a code
-valid for 30 minutes (`sudo cfd-server edge claim-code` prints a new one).
-Setup starts nothing; it ends on `next:`: start the service, then on your
-machine link it. On a tailnet that is `cfd link <MagicDNS name>`; through
-the edge, `cfd login` and `cfd link --claim <code>`, or **Sign in with
-GitHub** in the app and the claim link; with neither, `cfd link
-<this-host>:2222`. When the edge is not the project's
-at `https://edge.cloudfield.ai`, both client commands carry `--edge <url>`,
+Setup starts nothing. It ends on a `Done:` line with the server id and three
+steps under `Next:` ([quickstart](quickstart.md#2-start-the-server) shows
+them): start the service; on your computer install Cloudfield and run
+`cfd login`; then claim the server with `cfd link --claim <code>`. With the
+edge on and no owner yet, the last step holds a claim code valid for 30
+minutes, its claim link to paste into the app after **Sign in with GitHub**,
+and `sudo cfd-server edge claim-code`, which prints a new one. On a tailnet
+without the edge, the second step only installs Cloudfield and the last is
+`cfd link <MagicDNS name>`. Without the edge or a tailnet sign-in (no Tailscale, a key
+required too, or SSH bound to an address off the tailnet), the first step turns the edge on
+with `cfd-server config set edge-url https://edge.cloudfield.ai` and the last
+prints the code with `cfd-server edge claim-code`. On a server that already has an owner, the last step is
+`cfd link <server id>`. When the edge is not the project's at
+`https://edge.cloudfield.ai`, the client commands carry `--edge <url>`,
 because a claim code names no edge; as of 2026-11-26 the edge's former
 address, `https://edge.onaether.dev`, counts as the project's too.
 
@@ -852,11 +875,13 @@ It installs Sysbox unless you pass `--sysbox=false` or
 `--session-runtime vm`, turns the edge on only with `--edge-url`, and issues
 no claim code. With Tailscale on the host, the first tailnet login becomes the
 super admin unless you pass `--tailnet-require-key`.
-With the edge on, install also prints the edge and server id. It
-prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
+It prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-`next:` with `sudo cfd-server edge claim-code`, then `cloudfield login` and
-`cloudfield link --claim <code>` on your computer.
+the same `Done:` line and steps as setup. On a tailnet host without the edge
+or a key requirement, the last step is `cfd link <MagicDNS name>`; otherwise,
+until the server has an owner, it prints a claim code with
+`sudo cfd-server edge claim-code`. `sudo cfd-server edge status` shows the
+edge, server id and pinned edge key.
 
 A rerun that names an option the kept config file sets differently exits 1,
 writes nothing, and prints `cfd-server config set <key> <value>` for each

@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -16,14 +17,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"golang.org/x/term"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -50,7 +50,7 @@ func install(args []string) error {
 			return err
 		}
 	}
-	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox)
+	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox, tailnetNode(localTailscaled()))
 }
 
 // Install keeps an existing config file, so an option a rerun names and
@@ -98,7 +98,7 @@ func configFlag(configPath string) string {
 // When sessions are to run in VMs it prepares the host for them first, so a
 // host without KVM gets nothing written, and leaves Sysbox out: sessions
 // and environment terminals then run their own Docker daemon in their VM.
-func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool) error {
+func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool, node reachability.Node) error {
 	vm, kernel, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
@@ -134,10 +134,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 		return err
 	}
 	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
-	if _, err := reportEdge(w, options, false); err != nil {
-		return err
-	}
-	return printNextSteps(w, configPath, options, "", docker, "")
+	return printNextSteps(w, configPath, options, docker, false, node)
 }
 
 // installsVMs reports whether the config file install leaves behind, the
@@ -249,7 +246,6 @@ func writeAndReport(w io.Writer, unitPath, configPath string, values map[string]
 	} else {
 		_, _ = fmt.Fprintf(w, "wrote %s\n", res.ConfigPath)
 	}
-	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  %s config set <key> <value>\n", selfupdate.ServerCommand())
 	return nil
 }
 
@@ -282,88 +278,97 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 	return fs, nil
 }
 
-// printNextSteps prints the commands left for the person to run. Setup
-// and install print it last, so the Sysbox installer's output cannot bury
-// it. It never runs systemctl itself: installing must not restart a live
+// printNextSteps ends setup and install on what they did and the steps
+// left for the person, last so the Sysbox installer's output cannot bury
+// them. It never runs systemctl itself: installing must not restart a live
 // server as a side effect (this is the `aether daemon install` convention
-// - render and tell). claimCode is the code reportEdge issued, or "";
-// docker is whether the Docker daemon answered; tailnetHost is this host's
-// MagicDNS name, or "". The tailnet line follows the saved config: a key
-// requirement means a tailnet login alone does not link.
-func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claimCode string, docker bool, tailnetHost string) error {
-	sudo := sudoPrefix()
-	show := func(s string) string { return s }
-	// NO_COLOR: https://no-color.org
-	if f, ok := w.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("NO_COLOR") == "" {
-		show = func(s string) string { return "\x1b[1m" + attribution.Sprint("#f58231", s) }
-	}
+// - render and tell). docker is whether the Docker daemon answered; with
+// claim set, a server with the edge on and no owner gets its claim code
+// here, so the code's minutes start when the person can use it.
+// node is this host on the tailnet, or zero without one: a server on the
+// tailnet without the edge is linked by its MagicDNS name.
+func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool, node reachability.Node) error {
+	c := attribution.ColorsFor(w)
+	cmd := func(s string) string { return "\n       " + c.Cmd(s) }
+	server := sudoPrefix() + selfupdate.ServerCommand()
 	edgeURL := options.Lookup("edge-url").Value.String()
-	var owner *edgeproto.Account
-	if edgeURL != "" && claimCode == "" {
-		var err error
-		if owner, err = edgeagent.OpenState(options.Lookup("data-dir").Value.String()).Owner(); err != nil {
+	edge := edgeFlag(cmp.Or(edgeURL, edgeagent.DefaultURL))
+	newCode := server + " edge claim-code" + configFlag(configPath)
+
+	tailnet := ""
+	if edgeURL == "" && node.DNSName != "" && options.Lookup("tailnet-require-key").Value.String() == "false" {
+		addr := options.Lookup("addr").Value.String()
+		listen, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return fmt.Errorf("addr %q: %w", addr, err)
+		}
+		// The MagicDNS name resolves only to the node's own tailnet addresses.
+		if ip, err := netip.ParseAddr(listen); listen == "" || err == nil && (ip.IsUnspecified() || slices.Contains(node.Addrs, ip)) {
+			// aether link gives a bare name the port 2222.
+			tailnet = node.DNSName
+			if port != "2222" {
+				tailnet = net.JoinHostPort(node.DNSName, port)
+			}
+		}
+	}
+	turnOn := edgeURL == "" && tailnet == ""
+
+	start := "Start the server here"
+	if turnOn {
+		start = "Turn on sign in with GitHub and start the server here"
+	}
+	if docker {
+		start += ":"
+	} else {
+		start += ", once Docker runs (" + dockerInstall + "):"
+	}
+	if turnOn {
+		start += cmd(server + " config set edge-url " + edgeagent.DefaultURL + configFlag(configPath))
+	}
+	start += cmd(strings.ReplaceAll(serversetup.ActivateCommand, "systemctl", sudoPrefix()+"systemctl"))
+
+	done := c.Done("Done:") + " the server is set up."
+	last := "Print a claim code here, then use it on your computer.\n" +
+		"     The first GitHub account to claim the server owns it:" + cmd(newCode) + cmd("cloudfield link --claim <code>"+edge)
+	if edgeURL != "" {
+		dataDir := options.Lookup("data-dir").Value.String()
+		id, err := serverID(dataDir)
+		if err != nil {
 			return err
 		}
-	}
-	claim := func(code string) string {
-		commands := claimCommands(edgeURL, code)
-		return show(commands[0]) + "\n       " + show(commands[1])
-	}
-	addr := options.Lookup("addr").Value.String()
-	listen, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("addr %q: %w", addr, err)
-	}
-	// SSH bound to one address answers only there, so that address is the
-	// one to link to, not the MagicDNS name.
-	if ip := net.ParseIP(listen); ip != nil && ip.IsUnspecified() {
-		listen = ""
-	}
-	var here, computer []string
-	tailnet := tailnetHost != "" && listen == "" && options.Lookup("tailnet-require-key").Value.String() == "false"
-	relayFrom := "on your computer"
-	if tailnet {
-		// Linking over the tailnet first makes an admin the claim cannot
-		// then bind to, so the relay is the alternative, not the next step.
-		relayFrom = "or, on a computer off the tailnet"
-		// aether link gives a bare name the port 2222.
-		host := tailnetHost
-		if port != "2222" {
-			host = net.JoinHostPort(host, port)
-		}
-		line := "on your computer, on the same tailnet, in a terminal:\n       " + show("cloudfield link "+host)
-		if web := options.Lookup("web-port").Value.String(); web != "0" {
-			url := "https://" + tailnetHost + "/"
-			if web != "443" {
-				url = "https://" + net.JoinHostPort(tailnetHost, web) + "/"
+		done += " " + c.Dim("Server id "+id+".")
+		state := edgeagent.OpenState(dataDir)
+		owner, err := state.Owner()
+		switch {
+		case err != nil:
+			return err
+		case owner != nil:
+			last = "Link it on your computer, signed in as " + describeAccount(*owner) + ":" + cmd("cloudfield link "+id+edge)
+		case claim:
+			now := time.Now()
+			code, link, expires, err := issueClaimCode(w, state, edgeURL, id, "", now)
+			if err != nil {
+				return err
 			}
-			line += "\n     or, with nothing installed, open " + show(url) + " in a browser there"
+			last = "Claim the server. The first GitHub account to claim it owns it:" + cmd("cloudfield link --claim "+code+edge) +
+				"\n     or paste the claim link into the app: " + link +
+				"\n     " + c.Warn(claimDeadline(expires, now)) + " New code: " + c.Cmd(newCode)
 		}
-		computer = append(computer, line)
 	}
-	switch {
-	case claimCode != "":
-		computer = append(computer, relayFrom+": in the Cloudfield app, sign in with GitHub and paste\n"+
-			"     the claim link above; in a terminal:\n       "+claim(claimCode))
-	case edgeURL != "" && owner == nil:
-		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+selfupdate.ServerCommand()+" edge claim-code"+configFlag(configPath)))
-		computer = append(computer, relayFrom+", sign in and claim the server with that code:\n       "+claim("<code>"))
-	case !tailnet:
-		computer = append(computer, "on your computer (the first link on a fresh server becomes admin):\n       "+
-			show("cloudfield link "+net.JoinHostPort(cmp.Or(listen, "<this-host>"), port)))
+	install := "On your computer, install Cloudfield (Windows: docs/install.md) and sign in with GitHub:" + cmd(clientInstall) + cmd("cloudfield login"+edge)
+	if tailnet != "" {
+		install = "On your computer, install Cloudfield (Windows: docs/install.md):" + cmd(clientInstall)
+		last = "Link it from your computer, on the same tailnet:" + cmd("cloudfield link "+tailnet)
+		if web := options.Lookup("web-port").Value.String(); web != "0" {
+			url := "https://" + node.DNSName + "/"
+			if web != "443" {
+				url = "https://" + net.JoinHostPort(node.DNSName, web) + "/"
+			}
+			last += "\n     or, with nothing installed, open " + url + " in a browser there"
+		}
 	}
-	install := "on your computer, install Cloudfield if it is not there yet (Windows: docs/install.md):\n       " + show(clientInstall)
-	reach := append(here, append([]string{install}, computer...)...)
-	steps := append([]string{
-		"start the server on this machine:\n       " + show(strings.ReplaceAll(serversetup.ActivateCommand, "systemctl", sudo+"systemctl")),
-	}, reach...)
-	if !docker {
-		steps = slices.Insert(steps, 0, "install or start Docker on this machine:\n       "+show(dockerInstall))
-	}
-	if edgeURL != "" {
-		steps = append(steps, "optional, to run agents from ChatGPT or Claude, on that computer:\n       "+show("cloudfield mcp"))
-	}
-	_, _ = fmt.Fprintf(w, "\n%s\n", show("next:"))
+	steps := []string{start, install, last}
+	_, _ = fmt.Fprintf(w, "\n%s\nNext:\n", done)
 	for i, step := range steps {
 		_, _ = fmt.Fprintf(w, "  %d. %s\n", i+1, step)
 	}
@@ -373,13 +378,12 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 const clientInstall = "curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client"
 
 // A claim code names no edge, and the client falls back to the project's,
-// so a server on another edge needs --edge on both commands.
-func claimCommands(edgeURL, code string) []string {
-	edge := ""
-	if !edgeclient.Hosted(edgeURL) {
-		edge = " --edge " + edgeURL
+// so a server on another edge needs --edge on every client command.
+func edgeFlag(edgeURL string) string {
+	if edgeclient.Hosted(edgeURL) {
+		return ""
 	}
-	return []string{"cloudfield login" + edge, "cloudfield link --claim " + code + edge}
+	return " --edge " + edgeURL
 }
 
 // requireRoot refuses before anything is written rather than leaving a

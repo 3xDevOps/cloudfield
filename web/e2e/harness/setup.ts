@@ -7,6 +7,7 @@
 
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
+import type { Page } from '@playwright/test'
 
 import type { Member } from '../fixtures'
 import type { InviteResult, RepoPushResult, WorkspaceResult } from './client'
@@ -76,6 +77,21 @@ async function signIn(member: Member, server: Server, role: string, displayName:
   const seeded = JSON.parse(out) as { member_id: string; server_id: string }
   await member.api.local('edge.link', { server_id: seeded.server_id, addr: server.addr, edge: noEdge, name: link })
   return seeded.member_id
+}
+
+/**
+ * Shows `page` its link without the edge. A page linked through an edge
+ * keeps no saved state and no unfinished New session form across a reload
+ * (docs/privacy.md), so scenarios about those need a page that keeps them,
+ * as the server's own dashboard does. Every call still takes the link
+ * signIn made.
+ */
+export async function keepSavedState(page: Page): Promise<void> {
+  await page.route('**/local/v1/link.status', async (route) => {
+    const response = await route.fetch()
+    const { edge_url: _edge, ...status } = (await response.json()) as Record<string, unknown>
+    await route.fulfill({ response, json: status })
+  })
 }
 
 /**

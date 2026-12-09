@@ -30,8 +30,7 @@ func TestEdgeMove(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	policy := edgeproto.PolicyAccount
-	s := h.newConnectorServer(policy, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	relayA := h.relayURL
@@ -61,8 +60,8 @@ func TestEdgeMove(t *testing.T) {
 		t.Errorf("servers by origin after a refused move %v, want the server at %s", m, relayA)
 	}
 	srv, err := h.edgeStore().Server(t.Context(), s.id)
-	if err != nil || srv.AccessPolicy != policy {
-		t.Errorf("edge records policy %q (%v) after a refused move, want %s", srv.AccessPolicy, err, policy)
+	if err != nil || srv.AccessPolicy != edgeproto.PolicyAccount {
+		t.Errorf("edge records policy %q (%v) after a refused move, want %s", srv.AccessPolicy, err, edgeproto.PolicyAccount)
 	}
 
 	h.stopEdge()
@@ -82,7 +81,7 @@ func TestEdgeMove(t *testing.T) {
 	// dials A again until restarted with the new edge-url.
 	backOnline(t, h, s)
 	s.edge = relayB
-	s.restart(policy)
+	s.restart()
 	backOnline(t, h, s)
 	eventually(t, "the server enrolled at "+relayB, func() error {
 		if m := h.relay().Metrics().ServersByOrigin; m[relayB] != 1 || m[relayA] != 0 {
@@ -121,7 +120,7 @@ func TestEdgeMove(t *testing.T) {
 	}
 	backOnline(t, h, s)
 	s.edge = relayA
-	s.restart(policy)
+	s.restart()
 	backOnline(t, h, s)
 	mustCall(t, baseA, before.AccessToken)
 	mustCall(t, relayB+edgeproto.MCPPath(s.id), atB.AccessToken)
@@ -137,14 +136,14 @@ func TestEdgeMoveKeepsAPendingClaimCode(t *testing.T) {
 	h.stopEdge()
 	h.pairB = true
 	h.startEdge()
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	relayA, relayB := h.relayURL, h.relayB
 	code := s.claimCode(t, time.Now())
 	if _, err := moveHeld(t, s, relayA, relayB); err != nil {
 		t.Fatalf("move to %s: %v", relayB, err)
 	}
 	s.edge = relayB
-	s.restart(edgeproto.PolicyAccount)
+	s.restart()
 	res, err := h.claim(h.login(alice)[0], code)
 	if err != nil || res.Config.ServerID != s.id {
 		t.Fatalf("claim through %s of the server moved to %s: %+v, %v", relayA, relayB, res.Config, err)
@@ -163,7 +162,7 @@ func TestEdgeMoveRefusesBelowProtocol6(t *testing.T) {
 		}
 		return e.msg, true
 	})
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	h.claimServer(h.login(alice)[0], s)
 	relayA := h.relayURL
 	h.stopEdge()
@@ -192,7 +191,7 @@ func TestEdgeMoveRefusesAnotherEdge(t *testing.T) {
 		}
 		return e.msg, true
 	})
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	pinned, err := s.state().PinnedKey()
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +217,7 @@ func TestEdgeMoveRefusesAnotherEdge(t *testing.T) {
 func TestEdgeMoveRefusesAMissingOrUnreachableAddress(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	h.claimServer(h.login(alice)[0], s)
 	relayA := h.relayURL
 	const elsewhere, unreachable = "http://127.0.0.1:2", "http://127.0.0.1:1"
@@ -257,7 +256,7 @@ func TestEdgeMoveRefusesAMissingOrUnreachableAddress(t *testing.T) {
 func TestEdgeMoveChecksTheTargetToo(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	h.claimServer(h.login(alice)[0], s)
 	relayA := h.relayURL
 	h.stopEdge()
@@ -321,14 +320,14 @@ var moveCommands = edgeagent.Commands{
 }
 
 // moveAgent is the agent `aether-server edge move` builds over s's data
-// directory, with edge-url from and the server's edge-access.
+// directory, with edge-url from.
 func moveAgent(t *testing.T, s *serverNode, from string) *edgeagent.Agent {
 	t.Helper()
 	hostKey, err := sshd.LoadOrCreateHostKey(filepath.Join(s.dir, "ssh", "host_ed25519_key"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := edgeagent.New(edgeagent.Config{EdgeURL: from, DataDir: s.dir, HostKey: hostKey, AccessPolicy: s.policy})
+	a, err := edgeagent.New(edgeagent.Config{EdgeURL: from, DataDir: s.dir, HostKey: hostKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +343,7 @@ func moveAgent(t *testing.T, s *serverNode, from string) *edgeagent.Agent {
 func TestEdgeMoveFromARetiredAddress(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	h.claimServer(h.login(alice)[0], s)
 	relayA := h.relayURL
 	hostA := strings.TrimPrefix(relayA, "http://")
@@ -423,7 +422,7 @@ func TestEdgeMoveRefusesARetiringTarget(t *testing.T) {
 	h.stopEdge()
 	h.retiring = []edge.Retiring{{RelayOrigin: relayB, Replacement: relayA, Date: "2027-03-01"}}
 	h.startEdge()
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	h.claimServer(h.login(alice)[0], s)
 	_, err := moveHeld(t, s, relayA, relayB)
 	if want := fmt.Sprintf("the edge says, signed with the pinned key, that %s is retiring on 2027-03-01 and names %s, where this server already is; edge-url was not changed",

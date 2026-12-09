@@ -2968,7 +2968,7 @@ describe('connect', () => {
 
     const diff = store.getState().diffs.run_1
     expect(diff.snapshots.map((snapshot) => snapshot.tree)).toEqual(['primary-tree'])
-    expect(diff.checkpoints.map((checkpoint) => checkpoint.tree)).toEqual(['primary-tree'])
+    expect(diff.anchors).toEqual([])
     expect(diff.repoRevision).toBe(1)
     expect(store.getState().runs.run_1.last_commit).toBe('primary-sha')
     stop()

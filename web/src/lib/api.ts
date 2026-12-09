@@ -31,7 +31,6 @@ import type {
   DaemonStatusResult,
   Device,
   DiskUsage,
-  EdgeHostKey,
   EdgeLinkResult,
   EdgeRefusal,
   EdgeLogin,
@@ -590,6 +589,13 @@ export interface DictationStreamResult {
   tentative: string
 }
 
+export interface RunSubscription {
+  account_member_id: string
+  login: string
+  label: string
+  refusal?: string
+}
+
 export const api = {
   serverInfo: () => call<ServerInfo>('server.info'),
   serverEdge: () => call<ServerEdge>('server.edge'),
@@ -828,6 +834,10 @@ export const api = {
     }),
   runACPItem: (runID: string, seq: number) =>
     call<{ item: SessionItem }>('run.acp.item', { run_id: runID, seq }).then((r) => r.item),
+  runSubscriptionList: (runID: string) =>
+    call<{ subscriptions: RunSubscription[] }>('run.subscription.list', { run_id: runID }).then((r) => r.subscriptions),
+  runSubscriptionSwitch: (runID: string, { account_member_id, login }: RunSubscription, lease?: SessionLease) =>
+    call<{ run: Run }>('run.subscription.switch', { run_id: runID, account_member_id, login, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
   /** acknowledged: the boot_error of the run.close_check warning the person was shown. */
@@ -1256,6 +1266,8 @@ export const api = {
   localLinkReset: () => local<{ deleted: string }>('link.reset'),
   /** Starts a sign-in at the edge; edge.status reports how it ends. */
   localEdgeLogin: (edge?: string) => local<EdgeLogin>('edge.login', edge ? { edge } : {}),
+  /** Stops the sign-in edge.login started at `edge`, so its code signs nothing in. */
+  localEdgeLoginCancel: (edge: string) => local<{ edge: string }>('edge.login.cancel', { edge }),
   /** Revokes this computer's sign-in at `edge` and forgets its token. */
   localEdgeLogout: (edge: string) => local<{ edge: string }>('edge.logout', { edge }),
   /** With `notices`, the gateway asks each signed-in edge for its retiring
@@ -1263,8 +1275,6 @@ export const api = {
   localEdgeStatus: (notices = false) => local<EdgeStatus>('edge.status', notices ? { notices } : {}),
   localEdgeServers: (edge: string) =>
     local<{ edge: string; servers: EdgeServer[] }>('edge.servers', { edge }),
-  localEdgeHostKey: (serverID: string, edge: string) =>
-    local<EdgeHostKey>('edge.hostkey', { server_id: serverID, edge }),
   localEdgeLink: (serverID: string, edge: string) =>
     local<EdgeLinkResult>('edge.link', { server_id: serverID, edge }),
   localEdgeClaim: (code: string, edge: string) =>
