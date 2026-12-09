@@ -741,9 +741,9 @@ it pushes (`join_by_sign_in`). `cfd servers` shows the mark as `yes` under
 `INVITED` and prints the command that joins the server. An invitation that
 links an account to an existing member, one whose login or email the server
 has recorded on a GitHub account, or one from a server older than this
-release, gets no mark, and joining by it needs the invitation's link, though an
-account that no member holds may join by signing in where the server recorded
-the login or email on that account alone. An edge
+release, gets no mark, and joining by it needs the invitation's link. (The one
+account the server recorded that login or email on still joins by signing in.)
+An edge
 older than this release marks no server: the app shows **Open** instead of
 **Join**, and linking the server by its id still joins a server of this
 release, which accepts the invitation itself. No order of edge, server and
