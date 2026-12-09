@@ -3501,11 +3501,15 @@ ALTER TABLE run_pull_requests ADD COLUMN base_branch TEXT NOT NULL DEFAULT '';
 ALTER TABLE run_pull_requests ADD COLUMN draft INTEGER NOT NULL DEFAULT 0;
 `,
 	// v154: no device waits for approval (sshd/edge.go). A member's
-	// pending device is registered. A device on an invitation, waiting or
-	// denied, is deleted: its account registers a device again when it
-	// signs in with the invitation, as accepting one always deleted them.
+	// pending device is registered. An open invitation whose device was
+	// denied is revoked, since it would now admit that account. A device
+	// on an invitation is deleted: its account registers a device again
+	// when it signs in with the invitation, as accepting one always
+	// deleted them.
 	`
 UPDATE member_devices SET status = 'registered' WHERE status = 'pending' AND member_id IS NOT NULL;
+DELETE FROM identity_invitations WHERE consumed_at IS NULL AND id IN
+	(SELECT invitation_id FROM member_devices WHERE invitation_id IS NOT NULL AND status = 'revoked');
 DELETE FROM member_devices WHERE invitation_id IS NOT NULL;
 `,
 }

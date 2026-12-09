@@ -872,7 +872,8 @@ Upgrading a server that approved each device admits every device a member's
 account left waiting, including one an admin left waiting on purpose: revoke
 those with `sudo cfd-server device review`. A device that waited on an
 invitation is forgotten, and its account registers it again when it signs in
-with the invitation's link.
+with the invitation's link. An open invitation whose device an admin denied is
+revoked, so that account needs a new invitation.
 
 #### What an attacker can do
 

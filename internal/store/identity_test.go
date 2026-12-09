@@ -128,8 +128,8 @@ func TestJoinSecretMigrationDropsOpenInvitations(t *testing.T) {
 
 // TestDeviceApprovalMigration upgrades a database from before devices
 // stopped waiting for approval: a member's pending device is registered,
-// the devices on an invitation are gone, and every other device keeps its
-// status.
+// the devices on an invitation are gone, an open invitation whose device
+// was denied is revoked, and every other device keeps its status.
 func TestDeviceApprovalMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, 153)
@@ -139,14 +139,16 @@ func TestDeviceApprovalMigration(t *testing.T) {
 		INSERT INTO member_identities (provider, subject, member_id, login, created_at)
 			VALUES ('github', '1', 'm1', 'ada', 1);
 		INSERT INTO identity_invitations (id, provider, login, email, role, member_id, created_by, created_at, expires_at, secret_hash)
-			VALUES ('inv', 'github', 'carol', '', 'viewer', NULL, 'm1', 1, 9e18, 'h');
+			VALUES ('inv', 'github', 'carol', '', 'viewer', NULL, 'm1', 1, 9e18, 'h'),
+			       ('open', 'github', 'dave', '', 'viewer', NULL, 'm1', 1, 9e18, 'h2');
 		INSERT INTO member_devices (id, member_id, invitation_id, provider, subject, credential, label, status, approval_code, created_at)
 			VALUES ('pending', 'm1', NULL, 'github', '1', 'c1', 'a', 'pending', 'AAAA-AAAA', 1),
 			       ('registered', 'm1', NULL, 'github', '1', 'c2', 'b', 'registered', 'BBBB-BBBB', 1),
 			       ('approved', 'm1', NULL, 'github', '1', 'c3', 'c', 'approved', '', 1),
 			       ('revoked', 'm1', NULL, 'github', '1', 'c4', 'd', 'revoked', '', 1),
 			       ('waiting', NULL, 'inv', 'github', '3', 'c5', 'e', 'pending', 'CCCC-CCCC', 1),
-			       ('denied', NULL, 'inv', 'github', '3', 'c6', 'f', 'revoked', '', 1);
+			       ('denied', NULL, 'inv', 'github', '3', 'c6', 'f', 'revoked', '', 1),
+			       ('left', NULL, 'open', 'github', '4', 'c7', 'g', 'pending', 'DDDD-DDDD', 1);
 	`); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -168,10 +170,16 @@ func TestDeviceApprovalMigration(t *testing.T) {
 			t.Errorf("device %s after migration = %+v, %v; want %s", id, dev, err, want)
 		}
 	}
-	for _, id := range []domain.DeviceID{"waiting", "denied"} {
+	for _, id := range []domain.DeviceID{"waiting", "denied", "left"} {
 		if _, err := db.GetDevice(ctx, id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("device %s on an invitation after migration: %v; want ErrNotFound", id, err)
 		}
+	}
+	if _, err := db.GetInvitation(ctx, "inv"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("invitation with a denied device after migration: %v; want ErrNotFound", err)
+	}
+	if _, err := db.GetInvitation(ctx, "open"); err != nil {
+		t.Errorf("invitation with only a waiting device after migration: %v", err)
 	}
 }
 
