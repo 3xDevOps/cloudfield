@@ -361,7 +361,7 @@ describe('the servers an account reaches', () => {
     render(<SignInScreen client={client} />)
 
     expect(
-      await screen.findByText('An invitation names @octocat, which GitHub last confirmed over 24 hours ago. Sign in again to see its server.'),
+      await screen.findByText('An invitation names your GitHub login or email, which GitHub last confirmed over 24 hours ago. Sign in again to see its server.'),
     ).toBeDefined()
     expect(screen.queryByText(/No servers yet/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))

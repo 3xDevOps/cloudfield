@@ -164,7 +164,7 @@ export function ServerPicker({
       {!retired && stale && (
         <div className="flex min-w-0 flex-col items-start gap-2">
           <p className="text-ui-sm text-muted">
-            An invitation names {login}, which GitHub last confirmed over 24 hours ago. Sign in again to see its server.
+            An invitation names your GitHub login or email, which GitHub last confirmed over 24 hours ago. Sign in again to see its server.
           </p>
           <Button size="sm" variant="secondary" disabled={signIn.starting} onClick={() => void signIn.signIn()}>
             <GitHub aria-hidden />

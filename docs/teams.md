@@ -95,10 +95,11 @@ a link at its `&`).
 An invitation expires after 7 days, and an invited login or email matches only
 within 24 hours of the teammate's last GitHub sign-in at the edge. A teammate
 whose last sign-in is older does not see the server yet: the app says
-`An invitation names @<login>, which GitHub last confirmed over 24 hours ago`
-with **Sign in again**, and `cfd servers` says to sign in again with
-`cfd login`. If you see `open this edge in a browser to confirm them`, open any
-edge page to sign in again. List and revoke invitations with `cfd invite list`
+`An invitation names your GitHub login or email, which GitHub last confirmed
+over 24 hours ago` with **Sign in again**, and `cfd servers` says to sign in
+again with `cfd login`. If you see
+`open this edge in a browser to confirm them`, open any edge page to sign in
+again. List and revoke invitations with `cfd invite list`
 and `cfd invite revoke <invitation-id>`. When two open invitations name the
 same account, joining takes the newest and leaves the other open. Removing the
 member, unlinking the account from it or deleting the account at the edge
