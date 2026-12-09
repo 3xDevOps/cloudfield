@@ -847,15 +847,19 @@ owner yet, the last step holds a claim code valid for 30 minutes, its claim
 link to paste into the app after **Sign in with GitHub**, and `sudo
 cfd-server edge claim-code`, which prints a new one. A kept config with the
 edge off gets a first step that turns it on with `cfd-server config set
-edge-url https://edge.cloudfield.ai`, and a last that prints the code with
+edge-url https://edge.cloudfield.ai` and restarts the server, which is usually
+running, with `systemctl restart`, and a last that prints the code with
 `cfd-server edge claim-code`. On a server that already has members but no
 owner, such as one a tailnet team set up, setup issues no code: the last step
 names its admins and claims it for one with `sudo cfd-server edge claim-code
---admin <member-id>`. On a server that already has an owner, the last step is
-`cfd link <server id>`. When the edge is not the project's at
-`https://edge.cloudfield.ai`, the client commands carry `--edge <url>`,
-because a claim code names no edge; as of 2026-11-26 the edge's former
-address, `https://edge.onaether.dev`, counts as the project's too.
+--admin <member-id>`. A database from a release before 2026-10-14 has no
+member list setup can read until the server migrates it: setup and install
+say so in one line, keep `tailnet-sign-in` as configured, and end on
+`cfd-server edge claim-code` instead of a code. On a server that already has
+an owner, the last step is `cfd link <server id>`. When the edge is not the
+project's at `https://edge.cloudfield.ai`, the client commands carry `--edge
+<url>`, because a claim code names no edge; as of 2026-11-26 the edge's
+former address, `https://edge.onaether.dev`, counts as the project's too.
 
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now aether-server

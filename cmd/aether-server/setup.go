@@ -156,9 +156,10 @@ func askSysbox(p *prompter, docker bool) bool {
 // server install actually chooses, seeding each default from the existing
 // config file so re-running setup is not destructive. tailscaled is the
 // LocalAPI client when tailscaled is on this host, and nil otherwise. Only
-// a server with members who sign in by a tailnet login is asked about
-// tailnet sign-in, where tailscaled runs; every other one gets it off. It
-// returns a nil map when the operator declines the summary.
+// a server with members who sign in by a tailnet login, or whose older
+// database cannot list them, is asked about tailnet sign-in, where
+// tailscaled runs; every other one gets it off. It returns a nil map when
+// the operator declines the summary.
 func askServerOptions(p *prompter, configPath string, tailscaled *reachability.Tailscale) (map[string]string, error) {
 	w := p.w
 	current, err := serversetup.Load(configPath)
@@ -184,11 +185,14 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	values["data-dir"] = p.ask("data-dir", "Data directory", def("data-dir"))
 
 	members, err := serverMembers(values["data-dir"])
-	if err != nil {
+	unknown := errors.Is(err, errOlderDatabase)
+	if unknown {
+		_, _ = fmt.Fprintln(w, err)
+	} else if err != nil {
 		return nil, err
 	}
 	switch {
-	case !slices.ContainsFunc(members, func(m *domain.Member) bool { return m.TailnetLogin != "" }):
+	case !unknown && !slices.ContainsFunc(members, func(m *domain.Member) bool { return m.TailnetLogin != "" }):
 		values["tailnet-sign-in"] = "false"
 	case tailscaled != nil:
 		askTailnet(p, tailscaled, current, def, values)

@@ -116,9 +116,10 @@ with `TERM=dumb`.
 A config with the edge off, which only an earlier release or `config set
 edge-url ""` leaves and `cloudfield-server install` keeps, gets an item 1 that
 first turns the edge on with `cloudfield-server config set edge-url
-https://edge.cloudfield.ai`, and an item 3 that prints a claim code with
-`cloudfield-server edge claim-code` before using it. The claim code is the only
-way to a fresh server's first admin.
+https://edge.cloudfield.ai` and restarts the running server with `systemctl
+restart`, and an item 3 that prints a claim code with `cloudfield-server edge
+claim-code` before using it. The claim code is the only way to a fresh
+server's first admin.
 
 > [!WARNING]
 > Whoever uses the claim link first becomes the server's super admin. It is

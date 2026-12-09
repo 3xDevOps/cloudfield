@@ -23,8 +23,8 @@ func TestWriteInstallWarnsAndContinuesWithoutDocker(t *testing.T) {
 		installs int
 		first    string
 	}{
-		"docker down":    {errors.New(dockerDown), 0, "  1. Turn on sign in with GitHub and start the server here, once Docker runs (https://docs.docker.com/engine/install/):\n"},
-		"docker answers": {nil, 1, "  1. Turn on sign in with GitHub and start the server here:\n"},
+		"docker down":    {errors.New(dockerDown), 0, "  1. Turn on sign in with GitHub and restart the server here, once Docker runs (https://docs.docker.com/engine/install/):\n"},
+		"docker answers": {nil, 1, "  1. Turn on sign in with GitHub and restart the server here:\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fakeDocker(t, tc.err)
@@ -172,8 +172,8 @@ func TestInstallLinksTheUnitsSecondName(t *testing.T) {
 				if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false); err != nil {
 					t.Fatal(err)
 				}
-				want := "  1. Turn on sign in with GitHub and start the server here:\n       cloudfield-server config set edge-url https://edge.cloudfield.ai --config " + configPath +
-					"\n       systemctl daemon-reload && systemctl enable --now aether-server\n"
+				want := "  1. Turn on sign in with GitHub and restart the server here:\n       cloudfield-server config set edge-url https://edge.cloudfield.ai --config " + configPath +
+					"\n       systemctl daemon-reload && systemctl enable aether-server && systemctl restart aether-server\n"
 				if got := nextSteps(t, out.String()); !strings.HasPrefix(got, want) || strings.Contains(out.String(), alias) {
 					t.Errorf("next steps:\n%s\nwant them to start:\n%s", out.String(), want)
 				}

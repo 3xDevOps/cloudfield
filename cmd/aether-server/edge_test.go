@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,10 +167,12 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 // claim-code --admin names the existing admin a console recovery binds
 // the claiming account to. A member who is not an admin, or none, is
 // refused before a code exists, and so is a code without --admin on a
-// server that has members.
+// server that has members. The server may still run an older release on
+// the database, so claim-code leaves its schema as it found it.
 func TestClaimCodeForAnAdmin(t *testing.T) {
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	path := filepath.Join(dir, "aether.db")
+	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,11 +180,19 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	admin := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleAdmin}
 	viewer := &domain.Member{DisplayName: "Vic", PublicKey: deviceKey(t), Color: "#3cb44b", Role: domain.RoleViewer}
 	for _, m := range []*domain.Member{admin, viewer} {
-		if err := db.CreateMember(ctx, m); err != nil {
+		if err = db.CreateMember(ctx, m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_ = db.Close()
+	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = ?`, store.SchemaVersion()); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
 	state := edgeagent.OpenState(dir)
 	var out bytes.Buffer
 	for id, want := range map[domain.MemberID]string{
@@ -205,6 +217,9 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	if !strings.Contains(out.String(), "or paste the claim link into the app: aether://claim?edge=") ||
 		!strings.Contains(out.String(), "binds the claiming account to admin Ada ("+string(admin.ID)+")") {
 		t.Fatalf("claim-code --admin does not say what the claim does:\n%s", out.String())
+	}
+	if v, err := store.ReadSchemaVersion(path); err != nil || v != store.SchemaVersion()-1 {
+		t.Fatalf("schema version = %d, %v after claim-code; want %d, as it was", v, err, store.SchemaVersion()-1)
 	}
 }
 

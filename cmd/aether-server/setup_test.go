@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -164,6 +166,70 @@ func tailnetMemberDir(t *testing.T) (string, *domain.Member) {
 		t.Fatal(err)
 	}
 	return dataDir, tia
+}
+
+// olderDatabaseDir is the data dir of a server whose database is at schema
+// version 62, as releases before 2026-10-14 left it: its members table has
+// every column ListMembers reads but merged_into, which v63 added.
+func olderDatabaseDir(t *testing.T) string {
+	t.Helper()
+	dataDir := t.TempDir()
+	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(server.StorePath(dataDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close() //nolint:errcheck // test database
+	if _, err = raw.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		WITH RECURSIVE v(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM v WHERE n < 62)
+			INSERT INTO schema_migrations SELECT n, 0 FROM v;
+		CREATE TABLE members (id TEXT PRIMARY KEY, display_name TEXT, public_key TEXT, tailnet_login TEXT, pending INTEGER,
+			color TEXT, role TEXT, created_at INTEGER, image TEXT, git_name TEXT, git_email TEXT);
+		INSERT INTO members VALUES ('m1', 'Tia', '', 'tia@example.com', 0, '#e6194b', 'super_admin', 1, '', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	return dataDir
+}
+
+// A database too old for the member list query, until the server migrates
+// it on its next start, does not stop setup or install: they say so in one
+// line, keep tailnet-sign-in as configured, asking where tailscaled runs,
+// and issue no claim code, which a server with members would refuse.
+func TestSetupGoesOnWhenAnOlderDatabaseCannotListMembers(t *testing.T) {
+	t.Setenv("SUDO_USER", "")
+	dataDir := olderDatabaseDir(t)
+	const said = "the member list could not be read from this older database (schema version 62, this release's is "
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"tailnet-sign-in": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		tailscaled *reachability.Tailscale
+		input      []string
+	}{
+		"without Tailscale": {nil, []string{"", dataDir, "yes"}},
+		"on a tailnet":      {fakeTailscaled(t, true, startable), []string{"", dataDir, "", "", "yes"}},
+	} {
+		var out bytes.Buffer
+		values, err := askServerOptions(newPrompter(&out, answers(tc.input...)), path, tc.tailscaled)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		asked := strings.Contains(out.String(), "Keep signing in members by their Tailscale login")
+		if values["tailnet-sign-in"] != "true" || asked != (tc.tailscaled != nil) ||
+			strings.Count(out.String(), said) != 1 || !strings.Contains(out.String(), "no such column: merged_into") {
+			t.Errorf("%s: tailnet-sign-in = %q, asked %v:\n%s", name, values["tailnet-sign-in"], asked, out.String())
+		}
+	}
+	var out bytes.Buffer
+	if err := printNextSteps(&out, path, optionsOf(t, map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}), true, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), said) || !strings.HasSuffix(out.String(), "\n       cloudfield link --claim <code>\n") {
+		t.Errorf("next steps:\n%s", out.String())
+	}
+	if _, issued, err := edgeagent.OpenState(dataDir).ClaimCode(); err != nil || issued {
+		t.Errorf("a claim code was issued (%v, %v)", issued, err)
+	}
 }
 
 // Without Tailscale nothing asks about the tailnet. A server whose members
@@ -861,14 +927,14 @@ func optionsOf(t *testing.T, values map[string]string) *flag.FlagSet {
 }
 
 // A config with the edge off, which only a kept file or config set leaves,
-// is told to turn on sign in with GitHub first, on a tailnet too, and no
-// step names an SSH address or a tailnet name: the claim code is the only
-// way to the first admin.
+// is told to turn on sign in with GitHub first and restart the server,
+// which usually runs, on a tailnet too, and no step names an SSH address
+// or a tailnet name: the claim code is the only way to the first admin.
 func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
-	want := "  1. Turn on sign in with GitHub and start the server here:\n" +
+	want := "  1. Turn on sign in with GitHub and restart the server here:\n" +
 		"       cloudfield-server config set edge-url " + edgeagent.DefaultURL + "\n" +
-		"       " + serversetup.ActivateCommand + "\n" +
+		"       systemctl daemon-reload && systemctl enable aether-server && systemctl restart aether-server\n" +
 		installStep + strings.ReplaceAll(claimCodeStep(""), "sudo ", "")
 	for _, values := range []map[string]string{
 		{"addr": ":2300", "edge-url": "", "web-port": "443"},
@@ -887,10 +953,22 @@ func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 
 // A server whose members signed in by tailnet login refuses a plain claim,
 // so setup rerun there issues no claim code: with the edge on or still to
-// turn on, the last step claims the server for one of its admins.
+// turn on, the last step claims the server for one of its admins. A
+// pending admin is not one: a claim would bind it an account without
+// admitting it.
 func TestPrintNextStepsClaimsAServerWithMembersForAnAdmin(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dataDir, tia := tailnetMemberDir(t)
+	db, err := store.Open(server.StorePath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.CreateMember(context.Background(), &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Role: domain.RoleAdmin, Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	want := "  3. The server has members, so claim it for one of its admins, " + string(tia.ID) + " (Tia):\n" +
 		"       cloudfield-server edge claim-code --admin <member-id>\n" +
 		"     That admin signs in with GitHub and runs the cloudfield link --claim <code> it prints.\n"
@@ -912,8 +990,8 @@ func TestPrintNextStepsClaimsAServerWithMembersForAnAdmin(t *testing.T) {
 // gets the bare one.
 func TestPrintNextStepsPrefixesSudoForASudoUser(t *testing.T) {
 	for sudoUser, want := range map[string]string{
-		"ubuntu": "sudo systemctl daemon-reload && sudo systemctl enable --now aether-server",
-		"":       "\n       " + serversetup.ActivateCommand + "\n",
+		"ubuntu": "sudo systemctl daemon-reload && sudo systemctl enable aether-server && sudo systemctl restart aether-server",
+		"":       "\n       systemctl daemon-reload && systemctl enable aether-server && systemctl restart aether-server\n",
 	} {
 		t.Setenv("SUDO_USER", sudoUser)
 		var out bytes.Buffer

@@ -327,8 +327,9 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 // claim set, a server with the edge on, no owner and no member gets its
 // claim code here, so the code's minutes start when the person can use
 // it; one with members, which refuses a plain claim, is told to claim it
-// for an admin. A kept config with the edge off turns it on first: the
-// claim goes through it.
+// for an admin; one whose older database cannot list its members gets no
+// code. A kept config with the edge off turns it on first: the claim goes
+// through it.
 func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool) error {
 	c := attribution.ColorsFor(w)
 	cmd := func(s string) string { return "\n       " + c.Cmd(s) }
@@ -339,8 +340,12 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	turnOn := edgeURL == ""
 
 	start := "Start the server here"
+	activate := serversetup.ActivateCommand
 	if turnOn {
-		start = "Turn on sign in with GitHub and start the server here"
+		start = "Turn on sign in with GitHub and restart the server here"
+		// Only a kept config has the edge off, and its server usually runs,
+		// which enable --now would leave on the old config and binary.
+		activate = "systemctl daemon-reload && systemctl enable " + serversetup.ServiceName + " && " + serversetup.RestartCommand()
 	}
 	if docker {
 		start += ":"
@@ -350,12 +355,15 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	if turnOn {
 		start += cmd(server + " config set edge-url " + edgeagent.DefaultURL + configFlag(configPath))
 	}
-	start += cmd(strings.ReplaceAll(serversetup.ActivateCommand, "systemctl", sudoPrefix()+"systemctl"))
+	start += cmd(strings.ReplaceAll(activate, "systemctl", sudoPrefix()+"systemctl"))
 
 	done := c.Done("Done:") + " the server is set up."
 	dataDir := options.Lookup("data-dir").Value.String()
 	members, err := serverMembers(dataDir)
-	if err != nil {
+	unknown := errors.Is(err, errOlderDatabase)
+	if unknown {
+		_, _ = fmt.Fprintln(w, err)
+	} else if err != nil {
 		return err
 	}
 	last := "Print a claim code here, then use it on your computer.\n" +
@@ -377,7 +385,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 			return err
 		case owner != nil:
 			last = "Link it on your computer, signed in as " + describeAccount(*owner) + ":" + cmd("cloudfield link "+id+edge)
-		case claim && len(members) == 0:
+		case claim && len(members) == 0 && !unknown:
 			now := time.Now()
 			code, link, expires, err := issueClaimCode(w, state, edgeURL, id, "", now)
 			if err != nil {

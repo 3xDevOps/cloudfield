@@ -385,13 +385,14 @@ func edgeClaimCode(w io.Writer, dataDir, edgeURL string, admin domain.MemberID) 
 }
 
 // recoveryAdmin is the member claim-code --admin names, which must exist
-// and be an admin or a super admin.
+// and be an admin or a super admin. It only reads, so it never migrates
+// the database under a running server, which may be an older release.
 func recoveryAdmin(dataDir string, id domain.MemberID) (*domain.Member, error) {
-	db, err := store.Open(server.StorePath(dataDir))
+	db, err := store.OpenReadOnly(server.StorePath(dataDir))
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close() //nolint:errcheck // read only
+	defer db.Close() //nolint:errcheck // opened for reading
 	ctx := context.Background()
 	m, err := db.GetMember(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -423,6 +424,10 @@ func refuseClaimWithMembers(dataDir string) error {
 		selfupdate.ServerCommand(), adminsOf(members))
 }
 
+// errOlderDatabase is a member list the database cannot give until the
+// server migrates it, on its next start on this release.
+var errOlderDatabase = errors.New("the member list could not be read from this older database")
+
 // serverMembers lists the members of the server at dataDir, none before
 // its database exists. It only reads, so the server may be running.
 func serverMembers(dataDir string) ([]*domain.Member, error) {
@@ -434,13 +439,23 @@ func serverMembers(dataDir string) ([]*domain.Member, error) {
 		return nil, err
 	}
 	defer db.Close() //nolint:errcheck // opened for reading
-	return db.ListMembers(context.Background())
+	ctx := context.Background()
+	members, err := db.ListMembers(ctx)
+	if err != nil {
+		if v, verr := db.SchemaVersion(ctx); verr == nil && v < store.SchemaVersion() {
+			return nil, fmt.Errorf("%w (schema version %d, this release's is %d): %w", errOlderDatabase, v, store.SchemaVersion(), err)
+		}
+		return nil, err
+	}
+	return members, nil
 }
 
+// adminsOf names the admins a claim code can be issued for. A pending
+// member is left out: a claim binds it an account without admitting it.
 func adminsOf(members []*domain.Member) string {
 	var admins []string
 	for _, a := range members {
-		if a.Role.Admin() {
+		if a.Role.Admin() && !a.Pending {
 			admins = append(admins, fmt.Sprintf("%s (%s)", a.ID, a.DisplayName))
 		}
 	}
