@@ -91,7 +91,7 @@ record, so check the login before you invite again.
 
 | Error | Meaning |
 | --- | --- |
-| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), or a member identity or device on the server still records the login or email under another account |
+| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), an open link to an existing member also names the account's login or email, the server let the account go (its member removed, the account unlinked, or deleted at the edge), or a member identity or device on the server still records the login or email under another account |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
 | `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 

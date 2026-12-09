@@ -9071,9 +9071,11 @@ refusal belongs to the member it was about: one that arrives after its
 dialog closed never shows on another member's.
 
 A super admin sees **<name> can't sign in**, or **N members can't sign
-in**, above the people list for the members whose sign-ins hold neither a
-GitHub account nor a tailnet login. Each has **Attach GitHub account**: for
-the viewer's own member it opens **Link a GitHub account** (below); for
+in**, above the people list for the members with no GitHub account among
+their sign-ins, unless they have a tailnet login and the server signs people
+in by it (`server.info` carries `tailnet_identity_auth`). With tailnet
+sign-in off, a member whose only sign-in is a tailnet login is listed. Each
+has **Attach GitHub account**: for the viewer's own member it opens **Link a GitHub account** (below); for
 another member, a field for their GitHub username and the command
 `cloudfield member link --github <login> --member <member-id>` to run in a
 terminal where cloudfield is linked to this server
