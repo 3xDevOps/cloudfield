@@ -52,9 +52,8 @@ export function readClosedLaunchDrafts(identity: string, persistent = true): { d
   if (!persistent) return { drafts: [], error: null }
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(storageKey(identity, true)) ?? '[]')
-    const list: unknown[] = Array.isArray(stored) ? stored : [stored]
-    const drafts = list.filter((draft): draft is LaunchDraft => validDraft(draft, true))
-    return { drafts, error: drafts.length === list.length ? null : 'A saved closed launch draft has an invalid format.' }
+    const drafts = Array.isArray(stored) ? stored.filter((draft): draft is LaunchDraft => validDraft(draft, true)) : []
+    return { drafts, error: Array.isArray(stored) && drafts.length === stored.length ? null : 'A saved closed launch draft has an invalid format.' }
   } catch (error) {
     return { drafts: [], error: `Could not read saved closed launch drafts: ${message(error)}` }
   }
@@ -93,7 +92,7 @@ export function saveClosedLaunchDrafts(identity: string | null, drafts: LaunchDr
   } catch (error) { return message(error) }
 }
 
-/** Removes both the open form's draft and the closed one. */
+/** Removes the open form's draft and every closed draft. */
 export function clearLaunchDraft(identity: string | null): string | null {
   if (!identity) return null
   try {

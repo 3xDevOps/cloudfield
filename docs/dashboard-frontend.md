@@ -3393,7 +3393,9 @@ the newest closed draft at its top: its task, "Closed <time ago>",
 **Restore** and **Discard**. **N more closed drafts** lists the others.
 **Restore** loads that draft into the form; a task typed in the fresh
 form joins the closed drafts in its place. A closed draft stays until it is
-restored or discarded, even after a launch. A fresh form's second button is
+restored or discarded, even after another launch; a form closed while its own
+launch is in flight leaves the list when that launch succeeds.
+A fresh form's second button is
 **Cancel**, which deletes it. A reopened form (restored, recovered after a
 reload, or collapsed with task text and resumed) shows **Delete draft** there
 instead, in the failed colour, and the phone sheet shows it beside

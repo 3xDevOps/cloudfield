@@ -60,7 +60,8 @@ request ([What an edge stores](#what-an-edge-stores)).
   task text, active dictation or a launch in progress keep it, as does Escape.
   X, or closing the phone sheet, adds a form with a task to the list under
   `aether.launch-drafts.closed.v1:<encoded identity>`, with the time it
-  closed; each stays until Restore or Discard on a New session form.
+  closed; each stays until Restore or Discard on a New session form, or until
+  the launch it was closed during succeeds.
   Edge-linked pages keep drafts in memory only because another app could serve
   script from the gateway's loopback port. Elsewhere, reopening the same dashboard in the
   same browser profile restores it collapsed. It is not

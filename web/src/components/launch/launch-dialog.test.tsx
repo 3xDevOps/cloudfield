@@ -330,6 +330,25 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
   })
 
+  it('drops the closed draft of a form closed with X during its launch once the launch succeeds', async () => {
+    let finish!: (value: ReturnType<typeof run>) => void
+    vi.mocked(api.runLaunch).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('launched, then closed')
+    fireEvent.click(launchButton())
+    expect(api.runLaunch).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['launched, then closed']))
+    await act(async () => finish(run()))
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+  })
+
+  it('reports saved closed drafts that are not a list', () => {
+    localStorage.setItem('aether.launch-drafts.closed.v1:server%2Falice', JSON.stringify(draft({ closedAt: '2026-12-01T10:00:00Z' })))
+    expect(readClosedLaunchDrafts('server/alice')).toEqual({ drafts: [], error: 'A saved closed launch draft has an invalid format.' })
+  })
+
   it('keeps a pending blank-task launch on an outside click and clears the draft on success', async () => {
     let finish!: (value: ReturnType<typeof run>) => void
     vi.mocked(api.runLaunch).mockImplementation(() => new Promise((resolve) => { finish = resolve }))

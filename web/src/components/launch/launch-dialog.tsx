@@ -413,6 +413,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
     if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
+    // X or a restore during the launch moved this form to the closed drafts.
+    if (useStore.getState().closedLaunchDrafts.some((kept) => kept.id === draftID)) discardClosed(draftID)
     if (useStore.getState().launchDraft?.id === draftID) discard(false)
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
     const lowered = asked && given ? loweredText(asked, given) : ''
