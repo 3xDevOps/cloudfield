@@ -235,6 +235,20 @@ test('leaves a copy of the status line to the browser', async () => {
   view.dispose()
 })
 
+test('copies the status line with the copy-selection key', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const client = fakeApi({ terminalHistory: vi.fn(async () => historyResult([historyLine('retained-output')], { truncated_before: true })) })
+  const view = mountHistory(cacheFor(client))
+  const output = await beginReading(view)
+  fireEvent.scroll(output, { target: { scrollTop: 0 } })
+  const status = await screen.findByText(/Earlier recorded output has expired/)
+  window.getSelection()!.selectAllChildren(status)
+  fireEvent.keyDown(output, { ctrlKey: true, shiftKey: true, code: 'KeyC', key: 'C' })
+  expect(writeText).toHaveBeenCalledWith(status.textContent)
+  view.dispose()
+})
+
 test('shows the retained-prefix boundary without blocking a keyboard return to live output', async () => {
   const client = fakeApi({ terminalHistory: vi.fn(async () => historyResult([historyLine('retained-output')], { truncated_before: true })) })
   const view = mountHistory(cacheFor(client))

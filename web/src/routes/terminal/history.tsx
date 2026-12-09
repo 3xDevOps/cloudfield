@@ -568,8 +568,10 @@ export function TerminalHistory({
 
   tools.current = {
     copySelection: () => {
-      const text = scroller.current ? selectedRowsText(scroller.current, window.getSelection()) : undefined
-      if (text !== undefined) void copyTerminalText(text)
+      const selection = window.getSelection()
+      if (selection?.anchorNode && scroller.current?.contains(selection.anchorNode)) {
+        void copyTerminalText(selectedRowsText(scroller.current, selection) ?? selection.toString())
+      }
     },
     copyScreen: () => {
       const element = scroller.current
