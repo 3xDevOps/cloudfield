@@ -1,5 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -115,7 +116,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected }: 
     {error && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{error}</p>}
     <div className="flex flex-wrap gap-2">
       {waiting ? <Button type="button" size="sm" variant="secondary" disabled={busy || !result?.session_id} onClick={() => command.current('cancel')}>Cancel connection</Button>
-        : result?.state !== 'connected' && <Button type="button" size="sm" disabled={busy} onClick={() => command.current('start')}>Connect GitHub</Button>}
+        : result?.state !== 'connected' && <Button type="button" size="sm" disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
       {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
     </div>
   </section>

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { GitHub } from '@/components/icons'
 import { ApiError } from '@/lib/api'
 import type { EdgeLogin, EdgeServer, EdgeStatus, GatewayCapabilities, LinkStatus } from '@/lib/types'
 import { bindRouteToUrl, forgetHandedLink } from '@/lib/url-state'
@@ -152,7 +153,8 @@ describe('onboarding link through an edge', () => {
     expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).toBeNull()
 
     await chooseRelay()
-    expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    const signIn = await screen.findByRole('button', { name: 'Sign in with GitHub' })
+    expect(signIn.firstElementChild?.outerHTML).toBe(render(<GitHub aria-hidden />).container.innerHTML)
     expect(screen.queryByRole('form', { name: 'Link server' })).toBeNull()
 
     fireEvent.click(screen.getByRole('radio', { name: 'SSH address' }))

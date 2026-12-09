@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Copy } from '@/components/icons'
+import { Copy, GitHub } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -171,7 +171,7 @@ export function SignInsSection({ client, self, focus }: { client: Api; self: Mem
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
       {identities && <SignInList identities={identities} />}
       <div className="flex flex-wrap gap-2">
-        {caps.hasMethod('member.identity.link') && <Button size="sm" variant="secondary" onClick={() => setLinking(true)}>Link a GitHub account</Button>}
+        {caps.hasMethod('member.identity.link') && <Button size="sm" variant="secondary" onClick={() => setLinking(true)}><GitHub aria-hidden />Link a GitHub account</Button>}
         {caps.hasMethod('member.merge.start') && <Button size="sm" variant="secondary" onClick={() => setMerging(true)}>Merge with another member</Button>}
       </div>
       {caps.hasMethod('member.merge.list') && <MergeHistory client={client} />}
