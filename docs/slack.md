@@ -96,7 +96,9 @@ connected to Slack, and your link.
 A link acts as you, judged by the device you ran `cfd slack link` on, like a
 [connector](connectors.md). It stops working when you unlink, that device is
 revoked, or your member is removed. A link made over a tailnet connection has
-no device.
+no device, and keeps acting as its member after that member can no longer sign
+in. An admin ends it by removing the member (`cfd member remove`); no command
+unlinks another member's Slack.
 
 Whatever ends or replaces a link first sends its Slack user a last message:
 the link ended, how, when, from which `cloudfield` client, the dashboard,
