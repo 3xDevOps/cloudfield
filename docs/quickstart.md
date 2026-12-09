@@ -113,28 +113,14 @@ yellow. `NO_COLOR=1` or `TERM=dumb` turns color off. sudo drops `NO_COLOR`,
 so run the server command as `sudo NO_COLOR=1 cloudfield-server setup` or
 with `TERM=dumb`.
 
-A config with the edge off, which only an earlier release or `config set
-edge-url ""` leaves and `cloudfield-server install` keeps, gets an item 1 that
-first turns the edge on with `cloudfield-server config set edge-url
-https://edge.cloudfield.ai` and restarts the running server with `systemctl
-restart`, and an item 3 that prints a claim code with `cloudfield-server edge
-claim-code` before using it. The claim code is the only way to a fresh
-server's first admin.
-
 > [!WARNING]
 > Whoever uses the claim link first becomes the server's super admin. It is
 > valid for 30 minutes and 5 attempts. `sudo cfd-server edge claim-code`
-> prints a new one until someone has joined.
+> prints a new one until someone has claimed the server.
 
 Item 1 starts the server: run it now, on the server. Item 2 is step 1 on your
 computer, if you have not done it, and signs you in. Item 3 is step 3, so keep
 the claim code.
-
-Setup always leaves the edge on: it is how a person signs in and joins. Run
-again on a server set up with Tailscale alone, it says it turns the edge on
-and that the tailnet logins signing in today keep working. Setup from an older
-release, such as v0.10.0, says `aether` where these steps say `cloudfield`: the
-same CLI.
 
 It worked if `sudo cfd-server edge status` shows `connection  connected since
 <time>`.
@@ -156,11 +142,10 @@ If the wait times out, `sudo cloudfield-server edge status`
 prints the `connection` line that says why; fix that before you claim. The
 claim code goes to step 3: `cfd login`, then `cfd link --claim <code>`.
 
-## 3. Link from your machine
+## 3. Sign in and claim your server
 
-Do this on your computer, with the claim link step 2 printed. Linking saves
-the server in your client config. The first person to claim a fresh server
-becomes its **super admin**; there is no password.
+Do this on your computer, with the claim link from step 2. Whoever claims the
+server first becomes its **super admin**; there is no password.
 
 The desktop app opens on **Sign in to Cloudfield** until this computer is
 linked:
@@ -172,23 +157,18 @@ linked:
    **Use link**. A **Your new server** row appears; click **Claim**.
 
 Opening the claim link on your computer opens the same screen with the link
-filled in, so after signing in you only click **Claim**. An invite link from
-an admin works the same way and makes a row with **Join**. A server already
-in the list opens with **Open**, and one an admin invited you to comes first,
-`Invited as <role>`, with **Join**; the first time on a computer, the row shows the
-server's ID and goes on only on **Trust and open** (**Trust and join**), so
-check that ID with the person who runs the server (`sudo cfd-server edge
-status` prints it). With no servers the screen says `No servers yet.`, names
-the account to invite, and shows the install command under **Set up your own
-server**. Signed in with the wrong GitHub account, click **Sign out** beside
-its name. When this computer is already linked through that account, it asks
-first: signing out disconnects that server until you sign in again.
+filled in, so after signing in you only click **Claim**. On your next
+computer the server is already in the list, with **Open**; the first time,
+the row shows the server's ID and goes on only on **Trust and open**, so
+compare it with what `sudo cfd-server edge status` prints on the server.
+Signed in with the wrong GitHub account, click **Sign out** beside its name.
 
 Or in a terminal:
 
-Run `cfd login`, open the address it prints, sign in with GitHub, and enter
-the code on that edge page. Then run `cfd link --claim '<claim link>'`, or
-`cfd link --claim <server id>-<secret>`.
+```sh
+cfd login                          # open the address it prints and enter the code
+cfd link --claim '<claim link>'    # or cfd link --claim <server id>-<secret>
+```
 
 On Windows, type `aether` instead of `cfd` for a command that takes a
 link: `cfd.cmd` passes it to `cmd.exe`, which splits it at the `&`
@@ -211,9 +191,9 @@ prints `Connected to <server>` and your role, such as `Connected to server
 cannot be reached, `cfd status` prints what this computer holds and the
 error, then exits 1.
 
-The server knows you by the GitHub account you signed in with; SSH keys and
-tailnet logins let nobody new in. On the server's tailnet your computer
-connects directly, with nothing to type ([networking.md](networking.md#tailscale)).
+The server knows you by your GitHub account. On the server's tailnet your
+computer connects directly, with nothing to type
+([networking.md](networking.md#tailscale)).
 
 Optional: set the name and email your agents commit as (otherwise they commit
 as your display name at `<member-id>@aether.local`):
@@ -467,9 +447,7 @@ From the CLI, on your computer:
 
 For VS Code, Cursor or Zed, run `cfd ssh-config` once, then **Open in
 editor…** in the session's **More** menu ([terminal.md](terminal.md)). On a phone,
-use the [Android app](install.md#android-app) in **Cloudfield Edge** mode; the
-tailnet dashboard ([networking.md](networking.md#the-dashboard)) serves only
-members who joined by Tailscale login before GitHub sign-in.
+use the [Android app](install.md#android-app) in **Cloudfield Edge** mode.
 
 ## 8. Review and publish the result
 
@@ -555,6 +533,15 @@ wait on the rest. It reads the sessions in the order given and stops at the one 
 wait, so an unknown id after that one is not reported. On timeout it prints every session, and
 with `--json` nothing.
 
+## Invite a teammate
+
+In **Members**, click **Invite member** and enter their GitHub username, or
+run `cfd invite --github <login> --workspace <workspace>`: a member reaches
+only the workspaces they are granted. Tell them: they install Cloudfield on
+their computer (step 1), click **Sign in with GitHub** in the app and
+select **Join** beside your server. Roles, workspaces, the invite link and
+the terminal steps are in [teams.md](teams.md#join-the-server).
+
 ## Prove the plumbing without an agent subscription
 
 The CLI-only agent `fake` runs a script from your repository, so you can try
@@ -575,7 +562,7 @@ mkdir demo && cd demo && git init -b main
 echo 'echo hello > result.txt' > agent.sh
 git add -A && git commit -m seed
 cfd workspace add demo --base main
-cfd link <server-address-or-id> --workspace demo --repo "$PWD"
+cfd link <server-id> --workspace demo --repo "$PWD"
 git push aether main
 cfd session "write a result file" --workspace demo --agent fake
 cfd close <session-id> --outcome merged
@@ -597,8 +584,8 @@ foreground server with Ctrl-C, then `sudo systemctl start cloudfield-server`.
 | `claim code is wrong`, `claim code expired` or `claim code has no attempts left` | On the server, `sudo cfd-server edge claim-code` prints a new link. |
 | `... refused: server is not connected to the edge (HTTP 503)` | On the server, `sudo cfd-server edge status` says why: the service is stopped, still starting, or cannot reach the edge. |
 | `device "<label>", signed in as <account>, is waiting for approval: this server is older ...` | The server runs a release that still approves each device. Its admin updates it, or runs the command the message prints on the server. |
-| `ssh: unable to authenticate, attempted methods [none], no supported methods remain`, then `a link by address signs in with your tailnet login alone; ...` | A link by address signs in by tailnet login only, and the server did not get one: this computer is off the server's tailnet, or the server has tailnet sign-in off. Sign in through the edge instead: `cfd login`, then `cfd link '<invite link>'` ([teams.md](teams.md#through-an-edge)). |
-| `this server signs people in with GitHub, not SSH keys or invite codes: ...` | A client from before GitHub sign-in offered an SSH key or invite code. Update it, run `cfd login`, then link with the invite link an admin sends you ([teams.md](teams.md#through-an-edge)). A member who signed in by SSH key before asks a super admin to link them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)). |
+| `ssh: unable to authenticate, attempted methods [none], no supported methods remain`, then `a link by address signs in with your tailnet login alone; ...` | A link by address signs in by tailnet login only, and the server did not get one: this computer is off the server's tailnet, or the server has tailnet sign-in off. Sign in through the edge instead: `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). |
+| `this server signs people in with GitHub, not SSH keys or invite codes: ...` | A client from before GitHub sign-in offered an SSH key or invite code. Update it, run `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). A member who signed in by SSH key before asks a super admin to link them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)). |
 | `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cloudfield workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |
 | `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push aether main`. |
 | `workspace "myproject" not found` or `--workspace is required when more than one workspace exists` | Pass a name that `cfd workspace list` prints. |

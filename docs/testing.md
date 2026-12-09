@@ -87,7 +87,7 @@ When you write a test:
   data directory and builds the schema.
 - Create a member who connects with `storetest.GitHubMember`: a member, a
   GitHub identity and an approved device whose key signs in on the direct
-  listener, as a member signed in through the relay does.
+  listener, as a member signed in through the edge does.
   `storetest.GitHubDevice` gives an existing member, such as one an upgrade
   test seeds with an SSH key, the same identity and device, as `member link`
   and a sign-in through it do. On a device's connection `watchDevice` ends
@@ -1446,10 +1446,10 @@ Each test gets its own stack:
   `AETHER_CONFIG_DIR`, so nothing touches your own keys or links.
 - Real git repositories on disk.
 
-The suite has no relay, so `signInAdmin` and `join` in
-`web/e2e/harness/setup.ts` write a member into the server's database as a
-first GitHub sign-in leaves it, with `internal/store/storetest/seedmember`:
-a GitHub identity and the gateway's device key, approved. The gateway then
+The suite has no edge, so `signInAdmin` and `join` in
+`web/e2e/harness/setup.ts` write a member into the server's database with
+`internal/store/storetest/seedmember`: a GitHub identity and the gateway's
+device key with status `approved`, as a claim leaves it. The gateway then
 links by server id and the server's direct address, with an edge address
 nothing listens on. `join` also grants the admin's workspaces, as an
 invitation does. A link by address alone signs in only by tailnet login, which

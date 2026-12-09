@@ -121,10 +121,10 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 			if _, errOut := run(tc.path, "sessions", "--needs-you", "--archived"); !strings.Contains(errOut, tc.name+": "+tc.name+" sessions: --needs-you and --archived cannot be used together\n") {
 				t.Errorf("sessions --needs-you --archived printed %q, want the refusal naming %s", errOut, tc.name)
 			}
-			if _, errOut := run(tc.path, "sessions"); !strings.Contains(errOut, tc.name+": not linked; run "+tc.name+" login, then "+tc.name+" link --claim <code> or "+tc.name+" link '<invite link>'\n") {
+			if _, errOut := run(tc.path, "sessions"); !strings.Contains(errOut, tc.name+": not linked; run "+tc.name+" login, then "+tc.name+" servers, or "+tc.name+" link --claim <code> for a server you set up\n") {
 				t.Errorf("sessions not linked printed %q, want the refusal naming %s", errOut, tc.name)
 			}
-			if out, _ := run(tc.path, "status"); !strings.Contains(out, "next        "+tc.name+" login, then "+tc.name+" link --claim <code> or "+tc.name+" link '<invite link>'\n") {
+			if out, _ := run(tc.path, "status"); !strings.Contains(out, "next        "+tc.name+" login, then "+tc.name+" servers, or "+tc.name+" link --claim <code> for a server you set up\n") {
 				t.Errorf("status =\n%s\nwant the next step naming %s", out, tc.name)
 			}
 			if _, errOut := run(tc.path, "link"); !strings.Contains(errOut, "usage: "+tc.name+" link <join link> ") ||

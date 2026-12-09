@@ -90,8 +90,9 @@ request ([What an edge stores](#what-an-edge-stores)).
   output, and no disk usage. It is rewritten after a load, ten seconds after
   the last change and when the page is hidden, deleted when the dashboard
   sees a different member or server, or any refusal of access (a rejected
-  token, a refused or removed member, a revoked or pending device); after a
-  refusal nothing is saved again until a load succeeds. It is skipped above
+  token, a refused or removed member, a revoked device, or one an older
+  server holds for approval); after a refusal nothing is saved again until a
+  load succeeds. It is skipped above
   1 MB. In Cloudfield Edge mode the dashboard never saves it and deletes any
   copy, because another app could serve script from the gateway's loopback
   port. `localStorage` itself stays on in the app's WebView there; the app
@@ -108,9 +109,8 @@ device key and token above are credentials, kept only on the phone. An app
 login in the remote development browser is separate server-side state, as
 described below. Uninstalling the app deletes everything stored on the phone,
 which in Edge mode includes the device key: the phone then signs in again as a
-new device and needs approval again where the server requires it. None of it
-is backed up: the app opts out of Google's cloud backup and of
-device-to-device transfer (`allowBackup=false` and
+new device. None of it is backed up: the app opts out of Google's cloud
+backup and of device-to-device transfer (`allowBackup=false` and
 `data_extraction_rules.xml`), so setting up a new phone starts again.
 
 ## What leaves the phone
@@ -296,10 +296,11 @@ or removing the bot does not delete messages already sent. The tokens stay in
 
 ## What an edge stores
 
-An **edge** is the relay and sign-in service that lets a computer running
-`cloudfield` reach a server over SSH without Tailscale ([edge.md](edge.md)). The
-Android app uses it only in Edge mode. Whoever runs an edge, the publisher for
-`auth.cloudfield.ai` and `edge.cloudfield.ai`, holds the following. The edge
+An **edge** is the GitHub sign-in service members use, and the relay that lets
+a computer running `cloudfield` reach a server over SSH with no open port
+([edge.md](edge.md)). The Android app uses it only in Edge mode. Whoever runs
+an edge, the publisher for `auth.cloudfield.ai` and `edge.cloudfield.ai`,
+holds the following. The edge
 cannot read terminal, agent, file or dashboard content you reach over SSH,
 which is encrypted end to end between your computer and your server. An MCP
 connector's traffic is different: TLS ends at the edge, which decrypts each
@@ -323,7 +324,7 @@ addresses too.
 | Each server you claim: its id, its host name, the access policy it announces, you as its owner | To route connections and show you your servers | Until the owner removes it, or the edge's operator removes or blocks it. Deleting your account removes you as its owner |
 | Each server the edge let your account connect to: its id and your GitHub user id | To tell every server that may hold your identity when you delete your account | Until you delete your account |
 | A deletion owed to a server that was offline when you deleted your account: that server's id and your GitHub user id | To tell that server to remove your identity | Until it is sent, when the server next connects; at most 1000 per server |
-| Each server's directory: the GitHub user id, login, email and role of its members and open invitations | To refuse strangers before they reach the server | Replaced every time the server sends it |
+| Each server's directory: the GitHub user id, login, email and role of its members and open invitations, and each invitation's expiry and whether its account joins by signing in | To refuse strangers before they reach the server, and list the servers an account is invited to | Replaced every time the server sends it |
 | Bytes relayed per month, not per person | To enforce the operator's bandwidth budget | Indefinitely |
 | A server id the operator blocked, and when | To refuse that server | Until the operator unblocks it |
 | An account the operator blocked: its GitHub user id, and when | To refuse its sign-ins and claims | Until the operator unblocks it, also after the account is deleted |

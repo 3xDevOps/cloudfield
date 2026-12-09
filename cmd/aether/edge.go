@@ -17,7 +17,7 @@ import (
 func init() {
 	register(command{
 		name:    "edge",
-		short:   "connect your GitHub account to the linked server's edge",
+		short:   "claim the linked server at its edge for your GitHub account",
 		usage:   "cloudfield edge connect",
 		example: "cloudfield edge connect",
 		run:     runEdge,

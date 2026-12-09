@@ -582,7 +582,7 @@ not_ran "aether-server setup"
 	"Open Cloudfield from your applications to connect your server, or connect here:" \
 	"  1. cfd login                          # sign in with GitHub" \
 	"  2. cfd link --claim <code>            # your server, with the code its setup printed" \
-	"     cfd link '<invite link>'           # or a server you were invited to" \
+	"     cfd servers                        # or join a server you were invited to" \
 	"$guide")" ] || fail "the client's closing lines are not what happened, two steps and the guide"
 plain
 
@@ -719,7 +719,7 @@ not_ran "aether-server setup"
 	"  1. sudo cfd-server setup              # on the server: set it up; it prints a claim code" \
 	"  2. cloudfield login                   # on your computer: sign in with GitHub" \
 	"  3. cloudfield link --claim <code>     # your server, with the code its setup printed" \
-	"     cloudfield link '<invite link>'    # or a server you were invited to" \
+	"     cloudfield servers                 # or join a server you were invited to" \
 	"$guide")" ] || fail "the closing lines are not what happened, three steps and the guide"
 plain
 

@@ -8,7 +8,7 @@ the [quickstart](quickstart.md).
 
 | Term | Meaning | Guide |
 | --- | --- | --- |
-| Server | `cloudfield-server`, the Linux program that runs agents in Docker containers or virtual machines and stores your workspaces. The guides type it as `cfd-server`; where that is not found, `cloudfield-server` is the same command. Clients reach it over SSH, on port `2222` by default, over a tailnet, or through an edge. | [install.md](install.md) |
+| Server | `cloudfield-server`, the Linux program that runs agents in Docker containers or virtual machines and stores your workspaces. The guides type it as `cfd-server`; where that is not found, `cloudfield-server` is the same command. Clients reach it over SSH: through an edge, or directly on port `2222` by default, such as over a tailnet. | [install.md](install.md) |
 | Client | What you use to reach a server: the `cloudfield` CLI (Linux, macOS, Windows), the desktop app, or the Android app. | [install.md](install.md) |
 | Dashboard | The web app for sessions, agents, files and settings. The desktop app, `cfd gui` and the Android app show it, and the server can host it on a tailnet. | [networking.md](networking.md#the-dashboard) |
 | Tailnet | A private network made with Tailscale. On a tailnet, members who signed in with GitHub reach the server directly; the dashboard it hosts serves only members who joined by Tailscale login before GitHub sign-in. A Tailscale login admits nobody new. | [networking.md](networking.md) |
@@ -55,8 +55,8 @@ flowchart LR
 
 ## Reading order
 
-1. [Quickstart](quickstart.md): install, link, add a repository and finish
-   your first session.
+1. [Quickstart](quickstart.md): install, sign in with GitHub, claim your
+   server, add a repository and finish your first session.
 2. [Coding agents](agents.md): a prompt that lets Claude Code, Codex or
    another coding agent set Cloudfield up and drive it from the CLI.
 
@@ -73,8 +73,9 @@ Daily use:
    want to know about permissions, restarts and the session log.
 7. [Teams](teams.md): when you invite people, change roles, share agent
    accounts, set budgets or launch subsessions.
-8. [Networking](networking.md) and [edge](edge.md): when you choose how
-   people reach the server, or host the dashboard for phones.
+8. [Networking](networking.md) and [edge](edge.md): how a signed-in device
+   reaches the server (through the edge, a tailnet or a direct address), and
+   running your own edge.
 9. [Assistant](assistant.md): when you want to ask Cloudfield for things in
    plain language.
 10. [Team memory](memory.md): when sessions should share what they learn.

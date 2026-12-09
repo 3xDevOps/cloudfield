@@ -12,17 +12,12 @@ You need a running server and a first member, who is its super admin. See
 
 ## Join the server
 
-A person joins one way: as a GitHub account, by an invitation through an
-[edge](edge.md) (a relay that lets people reach the server without sharing a
-network). The invited account joins by signing in, then reaches the server
-from every device it signs in on. Being on the server's tailnet admits nobody;
-for a member it is a shorter route to the server
-([networking.md](networking.md#tailscale)). The phone dashboard over Tailscale
-serves only members who joined by tailnet login before GitHub sign-in;
-everyone else reaches the server from the Cloudfield app, the CLI, and the
-Android app in **Cloudfield Edge** mode.
-
-### Through an edge
+Everyone joins as a GitHub account, one way: an admin invites the account,
+and the person signs in with GitHub and joins. From then on they reach the
+server from every device they sign in on. Sign-in goes through the
+[edge](edge.md), the relay with GitHub sign-in that the server and every
+client dial out to. Being on the server's tailnet admits nobody; for a member
+it is a shorter route to the server ([networking.md](networking.md#tailscale)).
 
 An admin or super admin invites a teammate by GitHub login, or by the verified
 primary email of their GitHub account. `--workspace` names a workspace the
@@ -41,10 +36,13 @@ may invite any role into any workspaces, or none. In the dashboard, **Invite
 member** at the top of **Members** takes the GitHub username (or a pasted
 profile link), a role and the workspaces.
 
-The teammate then joins by signing in: in the desktop app they click **Sign in
-with GitHub**, and the server shows first under **Your servers**, `Invited as
-<role>`, with **Join**. Nothing notifies the teammate, so tell them. In a
-terminal:
+Nothing notifies the teammate, so tell them. They install Cloudfield on their
+computer ([quickstart.md](quickstart.md#1-install)) and join by signing in: in
+the desktop app they click **Sign in with GitHub**, and the server shows first
+under **Your servers**, `Invited as <role>`, with **Join**. The first time,
+the app shows the server's ID and joins only on **Trust and join**, so they
+check that ID with you (`sudo cfd-server edge status` prints it on the
+server). In a terminal:
 
 ```sh
 cfd login            # or cfd login --json, for a script or coding agent
@@ -53,16 +51,15 @@ cfd link --from-edge <server id>   # or cfd link <server id> with the id you gav
 ```
 
 Joining creates the member, with their grants, and admits the device at once;
-signing in alone adds nobody. From then on the teammate signs in with the same
-GitHub account on any other device and reaches the server from it too, with no
-approval ([edge.md](edge.md#access-policy)).
+signing in alone adds nobody. On any other device the teammate signs in with
+the same GitHub account and reaches the server from it too
+([edge.md](edge.md#access-policy)).
 
 The invitation also prints an invite link of the form `https://<edge
 host>/join/<server id>/<invitation id>#<secret>`, shown once (the dashboard
-shows it with **Copy link**). It names the server, so the teammate need not
-check its id. They open it and select **Join** in the desktop app, or run
-`cfd link '<invite link>'` (`aether link` on Windows: `cloudfield.cmd` splits
-a link at its `&`).
+shows it with **Copy link**). It names the server, so the teammate skips the
+ID check: they open it and select **Join** in the desktop app, or run `cfd
+link '<invite link>'`.
 
 While an open link to an existing member (`cfd member link`, or `sudo
 cfd-server member link`) names the same login or email, signing in joins
@@ -94,7 +91,7 @@ record, so check the login before you invite again.
 
 | Error | Meaning |
 | --- | --- |
-| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), or a member identity or device on the server still records the login or email under another account |
+| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), an open link to an existing member also names the account's login or email, the server let the account go (its member removed, the account unlinked, or deleted at the edge), or a member identity or device on the server still records the login or email under another account |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
 | `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
@@ -117,13 +114,6 @@ A revoked device key is refused on every path, and its open connections
 close. Revoking one device blocks only that key: the same GitHub account signs
 in again on a new device. To take a person's access away, remove the member or
 unlink the GitHub account ([Remove access](#remove-access)).
-
-SSH keys and one-time invite codes no longer sign anyone in. A client from
-before GitHub sign-in that offers one is refused with:
-
-```
-this server signs people in with GitHub, not SSH keys or invite codes: run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
-```
 
 ### Link or merge sign-ins
 
@@ -288,8 +278,9 @@ admin admits a member a tailnet login left pending, by linking it a GitHub
 account. An admin may revoke a
 device of a member below admin, and may list the sign-ins of a member below
 admin. Renaming, recoloring or setting the git identity of another member,
-revoking their device that a person approved, unlinking their sign-in or revoking
-their connector is for that member and super admins only. An admin revokes
+revoking their device that claimed the server (or that a person approved
+under an older release), unlinking their sign-in or revoking their connector
+is for that member and super admins only. An admin revokes
 only invitations they created. Another member's connector fails as an
 unknown connector id.
 
@@ -302,12 +293,12 @@ sudo cfd-server member role <id> super_admin   # on the server
 server's database, like `cfd-server device review`. Use it from a script or
 to restore a locked-out server. The role applies to connections that are
 already open: a demoted member's live attach drops with `detached: you can no
-longer control this session`. An approval, removal, role or owner change,
-grant, revocation or session limit change that was already running re-reads
+longer control this session`. A removal, role or owner change, grant,
+revocation or session limit change that was already running re-reads
 its caller's role as it writes, so a demotion landing first refuses it with
 `cloudfield: rpc error -32003: store: conflict: member <id> is no longer a super
 admin` (or `... no longer an admin`, `... no longer administers workspace
-<id>`). Member approvals, removals and role changes,
+<id>`). Member removals and role changes,
 account shares and connector writes are kept in the audit history; `cfd
 audit` shows yours, or everyone's to a super admin
 ([connectors.md](connectors.md#audit-history)).

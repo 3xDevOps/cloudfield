@@ -59,7 +59,7 @@ func SelfRunsAs(name string) bool {
 // with --addr for an edge link that also has a direct address. With no
 // server it names a placeholder for one.
 func LinkCommand(name string, cfg Config) string {
-	target := "<server-address-or-id>"
+	target := "<server-id>"
 	if server := cmp.Or(cfg.ServerID, cfg.Addr); server != "" {
 		target = shellquote.Quote(server)
 	}
@@ -237,7 +237,7 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 	case cfg.ServerID == "" && !prev.linksAddr(cfg.Addr):
 		name := SelfCommand()
 		return LinkResult{}, fmt.Errorf("cli: a link by address signs in by a tailnet login, which admits nobody new: sign in with GitHub, "+
-			"run %[1]s login, then %[1]s link '<invite link>'; a member links a server by its id: %[1]s link <server id> --addr %[2]s", name, cfg.Addr)
+			"run %[1]s login, then %[1]s servers; to reach a server at this address, link it by its id: %[1]s link <server id> --addr %[2]s", name, cfg.Addr)
 	default:
 		conn, err = DialContext(ctx, cfg)
 	}

@@ -78,7 +78,7 @@ func (s *Service) signout(w http.ResponseWriter, r *http.Request, v visitor) err
 }
 
 func (s *Service) devicePage(w http.ResponseWriter, r *http.Request, v visitor) error {
-	s.render(w, http.StatusOK, "device", s.view(&v, "Sign in a device", nil))
+	s.render(w, http.StatusOK, "device", s.view(&v, "Enter a code", nil))
 	return nil
 }
 
@@ -99,7 +99,7 @@ func (s *Service) deviceLookup(w http.ResponseWriter, r *http.Request, v visitor
 	if err != nil {
 		status := errorStatus(err)
 		logFailure(r, status, err)
-		page := s.view(&v, "Sign in a device", nil)
+		page := s.view(&v, "Enter a code", nil)
 		page.Error = err.Error()
 		s.render(w, status, "device", page)
 		return nil
@@ -122,12 +122,12 @@ func (s *Service) pendingDevice(r *http.Request, v visitor) (edgestore.DeviceAut
 	code, ok := normalizeUserCode(r.PostForm.Get("user_code"))
 	if !ok {
 		return edgestore.DeviceAuth{}, "", pageErr(http.StatusBadRequest,
-			"a code has 8 letters, like BCDF-GHJK; check what your terminal shows")
+			"a code has 8 letters, like BCDF-GHJK; check what the app or your terminal shows")
 	}
 	a, err := s.store.PendingDeviceAuth(r.Context(), edgeproto.HashToken(code), s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return edgestore.DeviceAuth{}, "", pageErr(http.StatusNotFound,
-			"no sign-in is waiting for code %s; codes expire after %s, so run cloudfield login or aether login again", code, deviceCodeTTL)
+			"no sign-in is waiting for code %s; codes expire after %s, so start the sign-in again from the app or with cloudfield login", code, deviceCodeTTL)
 	}
 	if p := s.pair(r); err == nil && !startedAt(a, p) && sameOrigin(a.SigninOrigin, p.signin) {
 		return edgestore.DeviceAuth{}, "", pageErr(http.StatusForbidden,
@@ -150,7 +150,7 @@ func (s *Service) deviceDecide(w http.ResponseWriter, r *http.Request, v visitor
 	approve := r.PostForm.Get("decision") == "approve"
 	err = s.store.DecideDeviceAuth(r.Context(), a.UserCodeHash, v.AccountID, approve, s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return pageErr(http.StatusNotFound, "the sign-in for code %s ended before you confirmed it; run cloudfield login or aether login again", code)
+		return pageErr(http.StatusNotFound, "the sign-in for code %s ended before you confirmed it; start the sign-in again from the app or with cloudfield login", code)
 	}
 	if err != nil {
 		return err

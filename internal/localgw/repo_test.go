@@ -203,7 +203,7 @@ func TestLocalRepoPushWithNoLinkHintsAServerPlaceholder(t *testing.T) {
 	g := newVerbGateway(t, &verbStubBackend{}, cli.Config{})
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", `{}`, true)
 	perr := decodeError(t, rec.Body.Bytes())
-	if want := "`cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
+	if want := "`cloudfield link <server-id> --repo <path> --workspace <name-or-id>`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
 		t.Fatalf("error = %+v, want it to end with %s", perr, want)
 	}
 }

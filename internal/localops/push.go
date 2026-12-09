@@ -225,7 +225,7 @@ func pushPreflight(cfg cli.Config, repo, branch string) (Remote, error) {
 		return Remote{}, fmt.Errorf("localops: read git remotes: %w", err)
 	}
 	if remote.Name == "" {
-		return Remote{}, noRemoteRefusal{pushRefusal{fmt.Sprintf("%s has no aether or cloudfield remote for this server; add one with the Add remote button or `%s link <server-address-or-id> --repo <path> --workspace <name-or-id>`", repo, cli.SelfCommand())}}
+		return Remote{}, noRemoteRefusal{pushRefusal{fmt.Sprintf("%s has no aether or cloudfield remote for this server; add one with the Add remote button or `%s link <server-id> --repo <path> --workspace <name-or-id>`", repo, cli.SelfCommand())}}
 	}
 	return remote, nil
 }

@@ -29,7 +29,7 @@ export function ConfigPrompt() {
       <p>
         That computer needs the <code className="font-code">cloudfield</code> CLI,{' '}
         <Quickstart to="1-install">installed</Quickstart> and{' '}
-        <Quickstart to="3-link-from-your-machine">linked to this server</Quickstart> with{' '}
+        <Quickstart to="3-sign-in-and-claim-your-server">linked to this server</Quickstart> with{' '}
         <code className="font-code">cloudfield link</code>.
       </p>
       <CodeBlock

@@ -96,20 +96,20 @@ unless you pass `--port`, and a taken `--port` fails with
 
 To give the dev CLI its own device key and links on Linux or macOS, point
 `HOME` and `CLOUDFIELD_CONFIG_DIR` at an empty directory for every dev CLI
-command, sign in to the edge, and link with an invite link
-([docs/teams.md](docs/teams.md)):
+command, sign in to the edge, and link the server by its id
+([docs/teams.md](docs/teams.md#join-the-server)):
 
 ```sh
 devhome=$(mktemp -d)
 HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether login
-HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether link '<invite link>'
+HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether servers
+HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether link --from-edge <server id>
 HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether gui
 ```
 
-A new device key is not a new person: the server signs people in by GitHub
-account or tailnet login, and the same account reaches the same member from
-every device. For a second person, sign in with a different invited GitHub
-account or a different tailnet login.
+A new device key is not a new person: the same GitHub account reaches the
+same member from every device. For a second person, sign in with a different
+invited GitHub account.
 
 > [!WARNING]
 > `cfd gui` checks for a newer release when it starts, and the dashboard

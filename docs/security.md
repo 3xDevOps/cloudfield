@@ -35,7 +35,7 @@ credentials out of the report.
 | [Remote development and browser companion](#remote-development-and-browser-isolation) | Terminals, the app browser and captures need permission to steer the session. Chromium mounts none of your files. | Pages and captures can contain secrets. Anyone who can view the session can read a retained capture. |
 | [Workspace mirrors](#workspace-source-mirrors) | Nobody can push to a mirrored base. A failed refresh blocks the launch instead of using stale code. | The configuring admin's gh token or the deploy key sits on the server, readable by the server administrator. |
 | [Dashboard gateways](#the-dashboard-gateways) | `cfd gui` listens on loopback with a per-process token. The server's dashboard is tailnet-only HTTPS with per-request identity. | Any process on the server host that connects to the host's own tailnet address is served as the node's owner. |
-| [Dictation](#dictation) | The speech-to-text engine runs in a sandbox with no network and a memory cap, as an unprivileged user, reachable only through a Unix socket in a `0700` directory. Only approved members call it, never connectors, one clip at a time. Audio stays in memory. | The engine and model are third-party binaries, checked only against pinned SHA-256 sums. |
+| [Dictation](#dictation) | The speech-to-text engine runs in a sandbox with no network and a memory cap, as an unprivileged user, reachable only through a Unix socket in a `0700` directory. Only members call it, never connectors, one clip at a time. Audio stays in memory. | The engine and model are third-party binaries, checked only against pinned SHA-256 sums. |
 | [Push notifications](#push-notifications) | The server posts only to public HTTPS endpoints, and the payload is encrypted to your browser. | A notice shows run text (title and reason) on your device. |
 | [Agent configuration and Files](#agent-configuration-and-files) | `cfd config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
 | [SSH into a session and port forwarding](#ssh-into-a-session) | Same admission as a session shell. Forwards reach only the session's own loopback. | Sessions are not recorded. Attaching an editor lets the session's agent reach your computer through the editor. |
@@ -1255,11 +1255,11 @@ container runs as uid 65534 with a read-only root, every capability dropped,
 `no-new-privileges`, the engine and model mounted read-only, at most 4 CPUs,
 2.5 GiB of memory and 256 processes, and the engine at nice 10
 ([dictation.md](dictation.md#the-engine-container)). `dictation.transcribe`
-takes any approved member's clip; pending members, connectors and the assistant
-are refused, and the server queues at most four clips behind the one it
-transcribes, one per member, so dictation takes no more than one engine's CPU
-from sessions. `dictation.stream` takes the same callers and decodes in the
-same one-at-a-time slot; a member has one live dictation, the server holds at
+takes any member's clip; connectors and the assistant are refused, and the
+server queues at most four clips behind the one it transcribes, one per
+member, so dictation takes no more than one engine's CPU from sessions.
+`dictation.stream` takes the same callers and decodes in the same
+one-at-a-time slot; a member has one live dictation, the server holds at
 most 16, and each keeps at most 120 s of audio in memory.
 
 ## Agent configuration and Files
@@ -1349,10 +1349,9 @@ for it. In this release it runs none: it joins and keeps a link.
 - The host checks the server's SSH host key against the server id in the
   code at the join and at every reconnection, before it authenticates.
 - It signs in as the reserved SSH user `host`, which no member can use and
-  which never reaches member sign-in, the first-admin bootstrap, invites or
-  tailnet identity. A host's key under any other user name is refused. A
-  host's key signs in no member or device, and a member's or a device's
-  key cannot join as a host.
+  which never reaches member sign-in or tailnet identity. A host's key under
+  any other user name is refused. A host's key signs in no member or device,
+  and a device's key cannot join as a host.
 - On its connections it may say hello, send heartbeats and report its
   memory, disk and load, and hold one more connection open. Every other
   channel, call and request is refused: it cannot open a terminal, reach a
@@ -1381,21 +1380,20 @@ The server's SSH port takes these and nothing else:
 
 - The device key of an account that signed in through the edge. It reaches
   the server at its address as well as through the edge, the shorter path on
-  a LAN and the way in while the relay is down, until the device is revoked on
+  a LAN and the way in while the edge is down, until the device is revoked on
   the server. The host key must derive the server id on both paths.
 - A host's key, for the machines that run session VMs ([Hosts](#hosts)).
 - With tailnet sign-in on, no key at all: the tailnet login tailscaled
   reports for the connection, when a member has it. A login no member has is
   refused with the way in, and registers nothing.
 
-SSH keys and invite codes sign nobody in. A member's SSH key from before
-GitHub sign-in, an invite code, and the first key to reach a fresh server are
-refused with the way in, so nobody who finds port 2222 open becomes a member
-or an admin. A member who signed in by SSH key keeps their member, sessions
-and role once a super admin, or the machine's administrator with `sudo
-cfd-server member link`, links them a GitHub account; until then they cannot
-sign in, and the server lists them at start and in `sudo cfd-server edge
-status`.
+Anything else is refused with the way in, an SSH key or invite code from
+before GitHub sign-in included, on a fresh server too, so nobody who finds
+port 2222 open becomes a member or an admin. A member who signed in by
+SSH key keeps their member, sessions and role once a super admin, or the
+machine's administrator with `sudo cfd-server member link`, links them a
+GitHub account; until then they cannot sign in, and the server lists them at
+start and in `sudo cfd-server edge status`.
 
 Only a member who joined by tailnet login, in a release that allowed it, has
 one; nothing binds a new tailnet login to a member now (a member merge only
@@ -1418,7 +1416,8 @@ the server decides who is a member.
 - A server uses an edge only when its config names one. `cfd-server setup`
   and `cfd-server install` turn on the project's edge, and say so.
 - A fresh server takes its first super admin only through the claim code
-  `sudo cfd-server edge claim-code` prints on the machine.
+  `cfd-server setup` or `sudo cfd-server edge claim-code` prints on the
+  machine.
 - SSH is encrypted end to end. The edge cannot read it or pose as your server.
 - The server pins the edge's signing key. A different key is refused until you
   compare fingerprints and run `sudo cfd-server edge trust`.
@@ -1463,12 +1462,12 @@ the server decides who is a member.
   account is bound on its first sign-in. Merging two members needs proof from both
   sign-ins and a person's approval. A merged member keeps the lower role. Do
   not enter a merge code you did not ask for.
-- A super admin can link a GitHub account they control to any approved member,
+- A super admin can link a GitHub account they control to any member,
   another super admin included, and then sign in as that member with that
   member's role. The audit history records the link with the super admin who
   made it and the member it names, but not the GitHub login: only the server
   log line `sshd: invitation created` has that. `sudo cfd-server member link`
-  on the machine does the same for any approved member, needs no sign-in, and
+  on the machine does the same for any member, needs no sign-in, and
   leaves no audit entry or log line.
 - A link binds the account that opens it to the member it names, with no
   confirmation: open only a link you made yourself, and never send your own

@@ -26,7 +26,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | [An edge](#through-an-edge) | A GitHub account. No open port | `cloudfield` | Works behind any NAT. A third party relays traffic but cannot read SSH |
 | [Tailscale](#tailscale) | The edge sign-in, and the server and the computer on one tailnet | Tailscale and `cloudfield` | The shorter path, found with nothing typed. The dashboard for phones, with push, serves only members who joined by tailnet login before GitHub sign-in |
-| [A direct address](#a-direct-address) | The edge sign-in, and a reachable `host:2222` | `cloudfield` | The shorter path on a LAN or VPN, and the way in while the relay is down. Keep the port behind a firewall |
+| [A direct address](#a-direct-address) | The edge sign-in, and a reachable `host:2222` | `cloudfield` | The shorter path on a LAN or VPN, and the way in while the edge is down. Keep the port behind a firewall |
 
 Everyone joins the same way, by a GitHub invitation through the edge
 ([teams.md](teams.md#join-the-server)); the paths differ only in how a
@@ -51,18 +51,13 @@ signed in with GitHub and are on the tailnet too. It admits nobody new.
    the edge on. A server where no member signs in by a tailnet login, which
    includes every new one, gets `tailnet-sign-in = false` with no question.
    Where some do and tailscaled runs, setup asks `Keep signing in members by
-   their Tailscale login`: Enter keeps `tailnet-sign-in` on, no writes
-   `false`, and a yes also asks for the [dashboard](#the-dashboard)'s port.
+   their Tailscale login`: Enter keeps the config file's `tailnet-sign-in`
+   (on when it sets none), no writes `false`, and a yes also asks for the
+   [dashboard](#the-dashboard)'s port.
    The route below works either way.
 
-3. On each computer, join the same tailnet, then sign in and link with the
-   claim or invite link, exactly as through the edge:
-
-   ```sh
-   sudo tailscale up
-   cfd login
-   cfd link '<invite link>'
-   ```
+3. On each computer, run `sudo tailscale up`, then claim or join the server
+   through the edge as usual ([teams.md](teams.md#join-the-server)).
 
    `server.info` announces `tailnet_addr`, the server's MagicDNS name and SSH
    port, whenever the SSH listener answers on the tailnet. The link records
@@ -142,29 +137,10 @@ tailscaled is down.
 | --- | --- |
 | ``tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login` `` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
 
-`tailnet-require-key`, the option that demanded a member SSH key on top of the
-tailnet login, is gone with SSH key sign-in. A config that still sets it to
-`true` reads as `tailnet-sign-in = false`, so tailnet sign-in stays off after
-the upgrade; the next `cfd-server config set`, or Enter through `cfd-server
-setup --force`, writes the file that way. With `edge-url` empty as well,
-nobody can sign in until you turn on GitHub sign-in through the edge and claim
-the server for an existing admin:
-
-```sh
-sudo cfd-server config set edge-url https://edge.cloudfield.ai
-sudo systemctl restart cloudfield-server
-sudo cfd-server edge claim-code --admin <member-id>
-```
-
-That admin runs the `cfd link --claim <code>` it prints. Then link each other
-member a GitHub account with `sudo cfd-server member link <member-id> --github
-<login>`; `sudo cfd-server edge status` lists who still cannot sign in.
-
-A unit whose `ExecStart` still passes `--tailnet-require-key` does not start:
-`flag provided but not defined: -tailnet-require-key`. Where it was true,
-replace it with `--tailnet-sign-in=false`: deleting it alone turns tailnet
-sign-in on, its default. Edit it with `sudo systemctl edit --full
-cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
+`tailnet-require-key` and `tailnet-auto-join`, the options that demanded an
+SSH key beside a tailnet login and let an unknown one join, are retired:
+[Upgrading to GitHub sign-in](install.md#upgrading-to-github-sign-in) says
+what an upgraded config or unit needs.
 
 A release from before SSH key sign-in was removed does not know
 `tailnet-sign-in` and does not start where it is set: `serversetup: unknown
@@ -175,17 +151,6 @@ unit) and the unit's `ExecStart`: replace `tailnet-sign-in = false` with
 `tailnet-require-key = true` and `--tailnet-sign-in=false` with
 `--tailnet-require-key`, and delete `tailnet-sign-in = true` or
 `--tailnet-sign-in=true`.
-
-`tailnet-auto-join`, which let an unknown tailnet login join approved instead
-of pending, is gone too: a config that sets it starts with it ignored, and a
-unit whose `ExecStart` still passes `--tailnet-auto-join` does not start:
-`flag provided but not defined: -tailnet-auto-join`. Delete the flag with
-`sudo systemctl edit --full cloudfield-server`, then `sudo systemctl restart
-cloudfield-server`. The
-upgrade deletes the members a tailnet login left pending that own nothing;
-one that owns a session, a schedule, a workspace or a grant is kept, logged
-at start and listed by `cfd-server edge status`, and a GitHub account linked
-to it admits it.
 
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
@@ -207,23 +172,24 @@ without tailscaled checks none of this, as for members.
 
 ## Through an edge
 
-An edge is a relay on the public internet. The server and the client both dial
-out to it, so neither needs an open port, a tailnet or a copied SSH key, and
-people sign in with GitHub. The project runs one at
+An edge is a relay on the public internet, and where people sign in with
+GitHub. The server and the client both dial out to it, so neither needs an
+open port or a tailnet. The project runs one at
 `https://edge.cloudfield.ai`. `cfd-server setup` and `cfd-server install`
-turn it on; `sudo cfd-server config set edge-url ""` turns it off for whoever
-insists, and then nobody new can join, and only tailnet logins and devices that
-signed in before reach the server, at its address. You can also [run your own](edge.md#running-your-own-edge).
+turn it on; `sudo cfd-server config set edge-url ""` turns it off, and then
+nobody new can join, and only tailnet logins and devices that signed in
+before reach the server, at its address. You can also [run your
+own](edge.md#running-your-own-edge).
 
 ```sh
 cfd login                        # sign in with GitHub; --json prints the address and code as JSON
 cfd link --claim '<claim link>'  # the owner, with the claim link or code cfd-server setup printed
-cfd link '<invite link>'         # anyone an admin invited, with the link the admin sent
 cfd status                       # what this computer is linked to, and the next step
 ```
 
-On Windows, run the two `link` lines with `aether`: `cloudfield.cmd` splits a
-link at its `&`.
+On Windows, run `link --claim` with a claim link as `aether`:
+`cloudfield.cmd` splits a link at its `&`. An invited member joins as in
+[Join the server](teams.md#join-the-server).
 
 `cfd link` takes a server id, a claim code or link after `--claim`, or a join
 link. A claim link or code given without `--claim`, or any other value with
@@ -231,14 +197,14 @@ link. A claim link or code given without `--claim`, or any other value with
 signs in by a tailnet login, only links again a server this computer already
 links at that address; a new one is refused before any dial with `cli: a link
 by address signs in by a tailnet login, which admits nobody new: sign in with
-GitHub, run cloudfield login, then cloudfield link '<invite link>'; a member
-links a server by its id: cloudfield link <server id> --addr my-server:2222`.
+GitHub, run cloudfield login, then cloudfield servers; to reach a server at
+this address, link it by its id: cloudfield link <server id> --addr
+my-server:2222`.
 
-An invited GitHub account reaches the server from every device it signs in on,
-with no device approval. SSH is end to end, so the edge cannot read it, but it
-sees who connects to which server and when. The [edge guide](edge.md) covers
-what an attacker needs and claiming. Invitations and devices are in
-[teams.md](teams.md#through-an-edge).
+An invited GitHub account reaches the server from every device it signs in
+on. SSH is end to end, so the edge cannot read it, but it sees who connects to
+which server and when. The [edge guide](edge.md) covers what an attacker needs
+and claiming. Devices are in [teams.md](teams.md#devices).
 
 An edge can also list [regional relays](edge.md#regional-relays), hosts
 that carry connections on a shorter path. The server then sends HTTPS
@@ -265,17 +231,17 @@ cfd link <server-id> --addr 192.168.1.50:2222
 
 The device key from `cfd login` signs in at the address exactly as through
 the edge, and the host key must derive the server id on both paths. This is
-the shorter path on a LAN or VPN, and the way in while the relay is down. The
-address takes no other sign-in: an SSH key, an invite code, or the first key
-to reach a fresh server is refused with
+the shorter path on a LAN or VPN, and the way in while the edge is down.
+Anything else, such as an SSH key or invite code from before GitHub sign-in,
+is refused, on a fresh server too, with
 
 ```
 this server signs people in with GitHub, not SSH keys or invite codes: run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
 ```
 
-A client from before GitHub sign-in prints it as the server sent it. A member
-who signed in by SSH key keeps their member and sessions once a super admin links
-them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)).
+A member who signed in by SSH key before GitHub sign-in keeps their member
+and sessions once a super admin links them a GitHub account
+([teams.md](teams.md#link-or-merge-sign-ins)).
 
 A member can run code in containers on the host, so keep the port behind a
 firewall or a VPN, and do not open it to the whole internet on a cloud box.

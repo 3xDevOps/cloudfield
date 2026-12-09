@@ -19,7 +19,7 @@ import (
 func init() {
 	register(command{
 		name:    "login",
-		short:   "sign in to an edge to reach servers without SSH or network setup",
+		short:   "sign in with GitHub to reach your servers through the edge",
 		usage:   "cloudfield login [--edge <url>] [--label <name>] [--json]",
 		example: "cloudfield login --json",
 		flags:   true,
@@ -87,7 +87,7 @@ func runLogin(args []string) error {
 	fmt.Printf("%s as %s on %s. This device is %q.\n", c.Done("Signed in"), accountName(session.Account.Account), client.Host(), session.Device.Label)
 	fmt.Println(c.Dim("It stays signed in until " + name + " logout."))
 	if _, err := cli.Load(); errors.Is(err, cli.ErrNotLinked) {
-		fmt.Printf("Next: %s or %s\n", c.Cmd(name+" link --claim <code>"), c.Cmd(name+" link '<invite link>'"))
+		fmt.Printf("Next: %s lists the servers you can open or join; %s claims one you set up\n", c.Cmd(name+" servers"), c.Cmd(name+" link --claim <code>"))
 	}
 	return nil
 }

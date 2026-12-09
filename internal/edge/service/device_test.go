@@ -283,7 +283,7 @@ func TestServersList(t *testing.T) {
 	if got := servers.Servers[0]; got.AccessPolicy != edgeproto.PolicyApprovedDevices || got.Name != "renamed" {
 		t.Errorf("servers after a new hello = %+v", got)
 	}
-	if _, page := b.get(t, "/servers"); !strings.Contains(page, "approved devices only") || !strings.Contains(page, "its owner's hardware") {
+	if _, page := b.get(t, "/servers"); !strings.Contains(page, "Runs an older Cloudfield release: an admin there approves each new device") || !strings.Contains(page, "its owner's hardware") {
 		t.Errorf("servers page lacks the policy and kind:\n%s", page)
 	}
 }
@@ -453,7 +453,7 @@ func TestPagesNameTheClientAsCloudfield(t *testing.T) {
 	h := newRecordingHarness(t)
 	b := signedInBrowser(t, h)
 	resp, page := b.post(t, "/device", url.Values{"user_code": {"BCDF-GHJK"}})
-	if want := "run cloudfield login or aether login again"; resp.StatusCode != http.StatusNotFound || !strings.Contains(page, want) {
+	if want := "start the sign-in again from the app or with cloudfield login"; resp.StatusCode != http.StatusNotFound || !strings.Contains(page, want) {
 		t.Errorf("POST /device with an unknown code: %s, want a page containing %q\n%s", resp.Status, want, page)
 	}
 	start := startDevice(t, h)

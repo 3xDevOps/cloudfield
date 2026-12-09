@@ -24,7 +24,7 @@ func TestStatusNotLinkedShowsWhatThisComputerHoldsAndTheFirstStep(t *testing.T) 
 		"config      ", filepath.Join("aether", "config.json") + "\n",
 		"github      not signed in\n",
 		"link        not linked\n",
-		named("next        cloudfield login, then cloudfield link --claim <code> or cloudfield link '<invite link>'\n"),
+		named("next        cloudfield login, then cloudfield servers, or cloudfield link --claim <code> for a server you set up\n"),
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())

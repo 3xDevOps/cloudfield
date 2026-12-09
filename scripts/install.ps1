@@ -1336,7 +1336,7 @@ function Invoke-AetherInstall {
         # it at &, so the step asks for the code.
         Write-AetherNextStep '1.' "$cliName login" 'sign in with GitHub'
         Write-AetherNextStep '2.' "$cliName link --claim <code>" 'your server, with the code its setup printed'
-        Write-AetherNextStep '' "$cliName link '<invite link>'" 'or a server you were invited to'
+        Write-AetherNextStep '' "$cliName servers" 'or join a server you were invited to'
         if ($null -ne $openFailure) {
             Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }

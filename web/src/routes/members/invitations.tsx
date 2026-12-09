@@ -395,7 +395,7 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
     >
       <DialogHeader>
         <DialogTitle>Invite a member</DialogTitle>
-        <DialogDescription>They sign in with GitHub. You get a link to send them.</DialogDescription>
+        <DialogDescription>They join by signing in with GitHub. You also get a link to send them.</DialogDescription>
       </DialogHeader>
       <div className="flex min-w-0 flex-col gap-2">
         <FormField

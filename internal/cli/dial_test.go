@@ -63,7 +63,7 @@ func TestDialByAddressSignsInWithoutAKey(t *testing.T) {
 				return
 			}
 			for _, want := range []string{"attempted methods [none]", "server said:\n    tailnet identity unavailable",
-				"to sign in with GitHub, run " + SelfCommand() + " login, then " + SelfCommand() + " link '<invite link>'"} {
+				"to sign in with GitHub instead, run " + SelfCommand() + " login, then " + SelfCommand() + " servers"} {
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Errorf("Dial = %v, want it to contain %q", err, want)
 				}

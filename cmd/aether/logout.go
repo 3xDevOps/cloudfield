@@ -17,7 +17,7 @@ import (
 func init() {
 	register(command{
 		name:    "logout",
-		short:   "revoke this device's edge sign-in, or show how to delete the edge account",
+		short:   "sign this computer out of the edge, or show how to delete your edge account",
 		usage:   "cloudfield logout [--edge <url>] [--delete-account]",
 		example: "cloudfield logout",
 		flags:   true,

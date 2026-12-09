@@ -1,5 +1,5 @@
 {{define "devices"}}{{template "top" .}}
-{{if .Data}}<p class="lead">Each computer you signed in with <code>cloudfield login</code> or <code>aether login</code>. Revoke ends that device's token and closes its open connections.</p>
+{{if .Data}}<p class="lead">Each computer signed in with your GitHub account. Revoke signs it out of this edge and closes its connections through it.</p>
 <ul class="rows">
 {{range .Data}}<li>
 <div class="row-text">
@@ -16,6 +16,6 @@
 {{end}}</ul>
 {{else}}<div class="empty">
 <h2>No devices</h2>
-<p>Run <code>cloudfield login</code> or <code>aether login</code> on a computer to sign it in.</p>
+<p>Sign in from the Cloudfield app, or run <code>cloudfield login</code> or <code>aether login</code>, and the computer shows here.</p>
 </div>{{end}}
 {{template "bottom" .}}{{end}}

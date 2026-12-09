@@ -16,7 +16,7 @@ import (
 func TestHintedCommandsParse(t *testing.T) {
 	hint := regexp.MustCompile("(?:cloudfield|%s) (?:link|close|sync) [^`\"),]*")
 	subst := strings.NewReplacer(
-		"<server-address-or-id>", "127.0.0.1:1",
+		"<server-id>", strings.Repeat("a", 26),
 		"<path>", t.TempDir(),
 		"<local-dir>", t.TempDir(),
 		"<name-or-id>", "myws",
@@ -49,7 +49,7 @@ func TestHintedCommandsParse(t *testing.T) {
 			}
 			if args[0] == "link" {
 				opts, err := parseLinkArgs(args[1:])
-				if err != nil || opts.addr != "127.0.0.1:1" || strings.HasPrefix(opts.repo, "-") || (strings.Contains(h, "--repo") && (opts.repo == "" || opts.workspace == "")) {
+				if err != nil || opts.addr != strings.Repeat("a", 26) || strings.HasPrefix(opts.repo, "-") || (strings.Contains(h, "--repo") && (opts.repo == "" || opts.workspace == "")) {
 					t.Errorf("%s: %q does not parse as a link: %+v, %v", f.path, h, opts, err)
 				}
 				continue

@@ -1,10 +1,10 @@
 # Edge remote access
 
-An **edge** is a relay that lets members reach a server through a public host
-name with a GitHub sign-in. The server and the client both dial out to it, so
-a laptop reaches a server with no Tailscale, no open router port and no SSH
-key to copy. The project runs one at `https://edge.cloudfield.ai`, and
-`aether-edge` runs your own. A server still enrolled at its former address,
+An **edge** is a relay with GitHub sign-in: members sign in through it, and
+the server and the client both dial out to it, so a laptop reaches a server
+with no Tailscale and no open router port. The project runs one at
+`https://edge.cloudfield.ai`, and `aether-edge` runs your own. A server still
+enrolled at its former address,
 `https://edge.onaether.dev`, keeps working there (as of 2026-11-26)
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)).
 
@@ -70,9 +70,9 @@ Where `cfd-server` is not found, type `cloudfield-server`, the same command
 `/etc/aether/aether-server.env`.
 
 Every member signs in with GitHub through the edge, and an invited account
-reaches the server from every device it signs in on, with no per-device
-approval ([Access policy](#access-policy)). A config file that still sets the
-retired `edge-access` key starts the server, which names the key as ignored.
+reaches the server from every device it signs in on ([Access
+policy](#access-policy)). A config file that still sets the retired
+`edge-access` key starts the server, which names the key as ignored.
 
 The server pins the edge's signing key on first connection, so a new host name
 for the same edge keeps the pin and the owner. An edge with another key is
@@ -359,9 +359,8 @@ and without `--admin` while it has members.
    takes the bare code and claims through `--edge`, else the one edge you are
    signed in to.
 
-The claiming account becomes the owner and the super admin, and its device is
-approved, because the code came from the machine's console. A claim
-from a device signed in as another account is refused with `this device claims
+The claiming account becomes the owner and the super admin. A claim from a
+device signed in as another account is refused with `this device claims
 as github account <subject>, but the edge signed the connection in as github
 account <login>; the claim was not attempted`.
 
@@ -520,12 +519,13 @@ run `sudo systemctl status aether-server` and `sudo journalctl -u aether-server 
 connection opened through the edge tests the whole path.
 
 Below the table it lists the members without a GitHub account, each with the
-command that links them one. Those who can no longer sign in come first:
-approved, with no tailnet login or with tailnet sign-in off, such as one who
-signed in by SSH key before GitHub sign-in. Then, while tailnet sign-in is on,
-those who sign in by a tailnet login alone, which a later release stops
-accepting. Last, members a tailnet login left pending that the upgrade kept
-because they own something; the link admits them:
+command that links them one. Those who can no longer sign in come first, such
+as one who signed in by SSH key before GitHub sign-in, or by a tailnet login
+while tailnet sign-in is off. Then, while tailnet sign-in is on, those who
+sign in by a tailnet login alone, which a later release stops accepting. Last,
+under `never admitted`, members a tailnet login left pending in an older
+release that the upgrade kept because they own something; the link admits
+them:
 
 ```
 cannot sign in, with no GitHub account linked; link each one, which keeps their sessions:
@@ -739,7 +739,7 @@ cfd servers            # servers your account reaches
 cfd logout             # revokes this device's token at the edge and deletes it here
 ```
 
-The address is the edge's **Sign in a device** page. After you enter the code it
+The address is the edge's **Enter a code** page. After you enter the code it
 shows the same code, the device's name and key, and the address the sign-in
 came from, marked **Not this browser's address** when it differs from yours;
 choose **Confirm sign-in**, or **Deny** for a code you did not start.
@@ -784,9 +784,10 @@ The second line has `"state":"failed"` and `"error"` instead when the code is
 refused or expires, and the command exits 1. The token is never printed.
 
 Only a 26-character server id goes through the edge. Any other argument, such as
-`my-server`, is an SSH address. A link pins the server id: every later connection,
-direct or through the edge, must present a host key that derives it. Ways to link,
-safest first:
+`my-server`, is an SSH address, which only links again a server this computer
+already links there ([networking.md](networking.md#through-an-edge)). A link
+pins the server id: every later connection, direct or through the edge, must
+present a host key that derives it. Ways to link, safest first:
 
 | Command | Where the id comes from | Who you trust |
 | --- | --- | --- |
@@ -796,7 +797,7 @@ safest first:
 | `cfd link --from-edge <server id>` | `cfd servers`, which the edge supplies | The edge. One that lists a false id can send your first link to another server |
 
 On a server `cfd servers` marks invited, `cfd link <server id>` and
-`--from-edge` join it ([teams.md](teams.md#through-an-edge)).
+`--from-edge` join it ([teams.md](teams.md#join-the-server)).
 
 `--from-edge` shows the server's name, id, host key and policy, then asks `link
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
@@ -886,15 +887,15 @@ own pair; an edge that does not know the field ignores it.
 ### Members, invitations and devices
 
 Invitations, devices and removing access are in
-[teams.md](teams.md#through-an-edge). `cfd member identities <id>` lists the
+[teams.md](teams.md#join-the-server). `cfd member identities <id>` lists the
 GitHub accounts bound to a member.
 
 #### Join page
 
 An invitation's link is `https://<relay host>/join/<server id>/<invitation
 id>#<secret>`. Opening it shows a page that opens the desktop app (**Open in
-Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**, or
-run `aether link <link>`. The secret is the link's fragment, which a browser
+Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**,
+for the app's **Have a link to a server?** field, or to run `aether link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
 no claim secret passes through the edge. Until you join, the edge's Servers
 page marks that server **Invited**, and, for an invitation the account joins by
@@ -906,9 +907,9 @@ malformed gets a 404 page that says so.
 
 A server admits a member's device when the member's GitHub account signs in
 through the edge: an invited account from the first time it joins, then on
-every device it signs in on, with its role. No
-person approves a device. Every device is listed and revocable, and a member
-who loses every device signs in on a new one.
+every device it signs in on, with its role. No person approves a device.
+Every device is listed and revocable, and a member who loses every device
+signs in on a new one.
 
 The trade: whoever controls a member's GitHub account reaches the server as
 that member, with that member's role, from a device of their own. So does
@@ -922,11 +923,11 @@ the policy. The tailnet logins of members do not depend on the edge, and
 `edge-url ""` leaves them working, though nobody new can join;
 `sudo cfd-server device review` lists them.
 
-Upgrading a server that approved each device admits every device a member's
-account left waiting, including one an admin left waiting on purpose: revoke
-those with `sudo cfd-server device review`. A device that waited on an
-invitation is forgotten, and its account registers it again when it joins. An
-open invitation whose device an admin denied is
+Upgrading a server from a release that held each new device for approval
+admits every device a member's account left waiting, including one an admin
+left waiting on purpose: revoke those with `sudo cfd-server device review`. A
+device that waited on an invitation is forgotten, and its account registers it
+again when it joins. An open invitation whose device an admin denied is
 revoked, so that account needs a new invitation.
 
 #### What an attacker can do
@@ -1104,12 +1105,15 @@ within 5m0s`. `cfd logout --delete-account` lists the same servers and where to
 delete.
 
 Transfer ownership of each server the account owns first. Deleting ends the
-account's sign-ins and device tokens, and each server removes that identity and
-its edge devices (when it next connects, if it is offline). No server loses a
-member, role or data. A tailnet identity of the same person keeps working
-until an admin removes it, and invitations to the login or email stay until
-revoked. Signing in again creates a new account that no server knows: link
-it with `cfd member link`, or an admin invites it, which creates a new member.
+account's sign-ins and device tokens, and each server (when it next connects,
+if it is offline) unlinks that GitHub account from its member, revokes the
+devices it signed in and the connectors it authorized, and deletes the open
+invitations that would add it as a new member. No server loses a member, role
+or data, and a tailnet login or other GitHub account linked to the member
+keeps working. Signing in again creates a new account at the edge, and each
+of those servers lets it in again only through a link: the one `cfd member
+link` prints, which keeps the member, or a new invitation's link, which
+creates a new member.
 Before deleting the only way a super admin reaches a server, make sure another super admin
 exists or that they still have a tailnet login there from before GitHub sign-in.
 Otherwise only the machine's administrator can restore them
@@ -1305,8 +1309,8 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
   killed edge loses no committed write. A power loss or kernel crash can roll
   back every other write since the last sync to disk, at one of those or at a
   checkpoint of the write-ahead log, never one of them, and the database stays
-  consistent: a browser signs in again, a device sign-in code approved just
-  before is pending again until it is approved again or expires (if its
+  consistent: a browser signs in again, a device sign-in code confirmed just
+  before is pending again until it is confirmed again or expires (if its
   creation rolled back too, the CLI reports it expired and
   `cfd login` starts again), and a
   server's directory goes back to the one it pushed before until it
@@ -1907,7 +1911,7 @@ each person revokes those device tokens on the Devices page (`/devices`) of
 that sign-in origin, which does not end browser sessions; a browser session
 ends when that browser signs out or after 30 days unused. It logs
 `edge: deleted the sign-ins of retired pairs and those with no recorded origin
-devices=<n> sessions=<n> authorizations=<n>`. A server keeps its record of each device and its approval,
+devices=<n> sessions=<n> authorizations=<n>`. A server keeps its record of each device,
 as after a sign-out; the person signs the device in again at the replacement.
 Deleted tokens and sessions stay deleted when the option is removed. An image
 rollback, or any run without either option, issues rows without a recorded
@@ -2928,7 +2932,7 @@ edge's binary or image, as `docker exec <container> aether-edge servers list`
 does. `reviewer`, `relay` and `relays list` are the exceptions: none opens
 `edge.db`; `relay` runs on a host of its own and `relays list` reads only the
 metrics listener, as `healthcheck` does. None grants anything: no command
-approves a device, records an owner or admits an account to a server.
+admits a device or an account to a server, or records an owner.
 
 ```sh
 sudo -u aether-edge aether-edge servers list

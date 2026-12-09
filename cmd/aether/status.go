@@ -131,7 +131,7 @@ func gatherStatus() (statusReport, error) {
 	cfg, err := cli.Load()
 	if errors.Is(err, cli.ErrNotLinked) {
 		name := cli.SelfCommand()
-		r.Next = name + " link --claim <code> or " + name + " link '<invite link>'"
+		r.Next = name + " servers, or " + name + " link --claim <code> for a server you set up"
 		if len(r.Edges) == 0 {
 			r.Next = name + " login, then " + r.Next
 		}

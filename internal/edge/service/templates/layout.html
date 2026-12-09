@@ -16,7 +16,7 @@
 <nav aria-label="Cloudfield">
 <a href="/servers"{{if eq $t "Servers"}} aria-current="page"{{end}}>Servers</a>
 <a href="/devices"{{if eq $t "Devices"}} aria-current="page"{{end}}>Devices</a>
-<a href="/device"{{if or (eq $t "Sign in a device") (eq $t "Confirm sign-in") (eq $t "Device signed in") (eq $t "Sign-in denied")}} aria-current="page"{{end}}>Sign in a device</a>
+<a href="/device"{{if or (eq $t "Enter a code") (eq $t "Confirm sign-in") (eq $t "Device signed in") (eq $t "Sign-in denied")}} aria-current="page"{{end}}>Enter a code</a>
 <a href="/account"{{if eq $t "Account"}} aria-current="page"{{end}}>Account</a>
 </nav>
 <div class="who">
