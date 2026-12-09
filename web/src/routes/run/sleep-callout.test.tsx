@@ -53,6 +53,13 @@ describe('SleepCallout', () => {
     expect(row.compareDocumentPosition(document.getElementById(row.getAttribute('aria-controls')!)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
   })
 
+  it('folds the server\'s "wake the session" prefix out of the row and keeps it in the opened error', () => {
+    render(<SleepCallout run={record({ asleep_since: since, wake_error: 'wake the session: scheduler: disk full' })} />)
+    const row = screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })
+    fireEvent.click(row)
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain('wake the session: scheduler: disk full')
+  })
+
   it('leaves no empty strip for the Wake a member who cannot steer is not offered', () => {
     useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
     const { container } = render(<SleepCallout run={record({ asleep_since: since, wake_error: 'scheduler: disk full' })} />)

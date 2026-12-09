@@ -57,7 +57,7 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   )
   if (failed) {
     return (
-      <CalloutRow tone="failed" title="Wake failed" inline={failure} actions={wakeButton('secondary')} opensUp={opensUp}>
+      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={wakeButton('secondary')} opensUp={opensUp}>
         <p>{failure}</p>
         <p className="mt-1 text-muted">Asleep since {at}. {about}</p>
       </CalloutRow>
