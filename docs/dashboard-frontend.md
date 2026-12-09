@@ -10789,7 +10789,6 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `⌘Shift+Space` / `Ctrl+Shift+Space` | global | Open or close the assistant, from a field, an editor or a terminal too |
 | `?` | global | Open the shortcuts dialog |
 | `n` | global | New session |
-| `⌘Enter` / `Ctrl+Enter` | New session | Launch when the form is ready |
 | `u` | global | Open the next session that needs you |
 | `j` / `k` | global | Focus the next or previous session in the sidebar |
 | `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to Home, all workspaces, activity, files, agents, environment, settings |
@@ -10812,15 +10811,18 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `⌘Shift+C` / `Ctrl+Shift+C` | browser | Annotate the page for the agent |
 | `Enter` | composer | Send the message, or steer the running turn |
 | `⌘Shift+Enter` / `Ctrl+Shift+Enter` | composer | Queue the message for after this turn |
+| `⌘Enter` / `Ctrl+Enter` | launch | Launch when the New session form is ready |
 | `1` to `4` | request | Pick that option of the focused Session request; Escape does not deny it |
 
 A component answers its bindings with `useKeybindings(scope, handlers)`, which
 pushes the scope onto the stack in `src/lib/key-scope.ts` while it is mounted.
-The scopes are `global`, `run`, `browser`, `card`, `request` and `composer`;
-`card` is the board's `r`/`o` on the focused card, `request` the option
-digits on a focused Session request, `composer` the send keys while the
-Chat composer has focus and `browser` the keys of a session's Browser
-while it is on screen. `Esc` is the session's, to leave it, and the table gives a
+The scopes are `global`, `run`, `browser`, `card`, `request`, `composer` and
+`launch`; `card` is the board's `r`/`o` on the focused card, `request` the
+option digits on a focused Session request, `composer` the send keys while
+the Chat composer has focus and `browser` the keys of a session's Browser
+while it is on screen. `launch` is the New session form's Cmd/Ctrl+Enter,
+which the form answers itself in its keydown handler with `isPress`, so no
+component pushes it. `Esc` is the session's, to leave it, and the table gives a
 key to one binding; while a page is being annotated the Browser answers
 `Esc` itself first and stops annotating instead. When a key matches in two live scopes, the
 innermost wins. A binding without a handler does
