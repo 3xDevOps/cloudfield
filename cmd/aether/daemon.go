@@ -53,6 +53,8 @@ func daemonFlags(fs *flag.FlagSet) *syncd.Config {
 	fs.StringVar(&cfg.Server, "server", "", "cloudfield-server SSH address, host:port (default: the linked server)")
 	fs.StringVar(&cfg.ServerID, "server-id", "", "server id of an edge link; pins the host key and authenticates with the device key from cloudfield login")
 	fs.StringVar(&cfg.EdgeURL, "edge-url", "", "edge URL of an edge link, tried after --server when both are set")
+	// Units an earlier release installed for a link with a chosen key still pass it.
+	fs.String("key", "", "ignored: an SSH key signs nobody in")
 	fs.StringVar(&cfg.KnownHostsPath, "known-hosts", "", "known_hosts file for host key verification (default ~/.ssh/known_hosts)")
 	fs.StringVar(&cfg.User, "user", "", "SSH username (default cloudfield)")
 	fs.StringVar(&cfg.RepoPath, "repo", ".", "local git repository to sync")

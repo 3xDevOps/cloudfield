@@ -8,6 +8,16 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/syncd"
 )
 
+// A unit an earlier release installed for a link with a chosen key keeps
+// starting: --key is read and ignored.
+func TestDaemonRunTakesTheKeyOfAnEarlierUnit(t *testing.T) {
+	fs := newFlagSet("daemon run")
+	cfg := daemonFlags(fs)
+	if err := fs.Parse([]string{"--server", "host:2222", "--key", "/home/dana/.ssh/work", "--repo", "/src/app"}); err != nil || cfg.Server != "host:2222" || cfg.RepoPath != "/src/app" {
+		t.Fatalf("daemon run flags of an earlier unit = %+v, %v", cfg, err)
+	}
+}
+
 // A daemon unit installed with no --remote, as every unit is, syncs through
 // the clone's remote for its server: never a cloudfield remote that points
 // elsewhere, and an explicit name the clone lacks falls back once.
