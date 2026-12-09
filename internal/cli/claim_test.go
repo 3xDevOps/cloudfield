@@ -335,7 +335,7 @@ func edgeRefusal(t *testing.T, banner string) error {
 		return conf
 	})
 	w.signIn(t, r.URL)
-	_, err := DialLinked(context.Background(), Config{EdgeURL: r.URL, ServerID: w.serverID()}, "aether")
+	_, err := DialLinked(context.Background(), Config{EdgeURL: r.URL, ServerID: w.serverID()})
 	if err == nil {
 		t.Fatal("DialLinked succeeded for a pending device")
 	}

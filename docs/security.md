@@ -1401,17 +1401,26 @@ tailnet login in a release that allowed it keeps signing in with it, listed
 at start and in `edge status` until a GitHub account is linked; a later
 release will require one. And a member's signed-in device that connects over
 the tailnet binds the login of the node it came from, while tailnet sign-in
-is on, to a member with none, if no other member holds it and the node is a
-person's own: never a tagged node, a host's address or a node shared in from
-another tailnet. Each binding is audited as `member.tailnet.bound`, and the
-member or a super admin removes it with `cfd member unlink <member-id>
-tailnet:<login>`.
+is on, to a member with none, only when that login is one of the member's
+GitHub accounts (`<login>@github`, or the account's verified email) and no
+other member holds it, and never for a tagged node, a host's address or a
+node shared in from another tailnet. A teammate's login on a computer you
+signed in on is never bound to you. Each binding is audited as
+`member.tailnet.bound`.
+
+A bound login goes, and the connections it signed in close, when the member
+or a super admin runs `cfd member unlink <member-id> tailnet:<login>`, when
+any device of the member is revoked, and when the GitHub account it names is
+unlinked. A super admin may remove a member's only sign-in this way; the
+member may not. The member's next device that connects over the tailnet from
+that login binds it again, and every computer signed in to it then signs in
+again with no key, so remove a lost computer from the tailnet too.
 
 > [!WARNING]
-> A tailnet device that several people use belongs to one tailnet login. The
-> first member to sign in to Cloudfield on it gets that login, and everyone
-> on the device then connects, and opens the server-hosted dashboard, as that
-> member. Do not sign in to Cloudfield on a shared tailnet device, or turn
+> A bound tailnet login signs in every device of that login, and every OS
+> user on each, as its member, over SSH and on the server-hosted dashboard.
+> A shared machine that runs as your login, or an untagged subnet router of
+> yours, lets everyone behind it in as you. Tag such machines, or turn
 > `tailnet-sign-in` off.
 
 ## Edge remote access

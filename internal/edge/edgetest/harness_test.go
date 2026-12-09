@@ -723,7 +723,7 @@ func (h *harness) dial(c *client, link cli.Config) (*ssh.Client, error) {
 	return as(c, func() (*ssh.Client, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 		defer cancel()
-		return cli.DialLinked(ctx, link, "aether")
+		return cli.DialLinked(ctx, link)
 	})
 }
 

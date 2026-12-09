@@ -212,9 +212,10 @@ func askTailnet(p *prompter, tailscaled *reachability.Tailscale, current map[str
 		host = node.DNSName
 	}
 	_, _ = fmt.Fprintln(p.w, "People sign in with GitHub. A member whose computer is also on this tailnet can")
-	_, _ = fmt.Fprintln(p.w, "connect to this server directly instead of through the relay, and open its")
-	_, _ = fmt.Fprintln(p.w, "dashboard on a phone on the tailnet, with push notifications. A tailnet login")
-	_, _ = fmt.Fprintln(p.w, "alone lets nobody in.")
+	_, _ = fmt.Fprintln(p.w, "connect to this server directly instead of through the relay. Once it connects")
+	_, _ = fmt.Fprintln(p.w, "from a tailnet login that is their GitHub account (<login>@github) or its verified")
+	_, _ = fmt.Fprintln(p.w, "email, that login signs them in from every device it owns, and opens the dashboard")
+	_, _ = fmt.Fprintln(p.w, "on their phone, with push notifications. A tailnet login alone lets nobody in.")
 	on, _ := strconv.ParseBool(def("tailnet-sign-in"))
 	on = p.confirm("Let members on the tailnet connect directly", on)
 	values["tailnet-sign-in"] = strconv.FormatBool(on)

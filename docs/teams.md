@@ -165,21 +165,26 @@ Nothing undoes a merge.
 
 ### Remove access
 
-A GitHub account is the whole of an edge member's access, so take access away
-on the server, which checks it on every connection:
+A member's access is their GitHub accounts, the devices signed in with them,
+and a tailnet login bound to them, so take access away on the server, which
+checks it on every connection:
 
 - `cfd member remove <id>` deletes a member, their environment, their added
   Claude Code logins and their private signing key, and closes their
   connections.
 - `cfd member unlink <member-id> github:<user id>` unbinds one GitHub account,
-  revokes the devices that signed in with it and deletes the connectors its
-  sign-in authorized. The member stays.
+  revokes the devices that signed in with it, deletes the connectors its
+  sign-in authorized and unbinds a tailnet login that is that account's. The
+  member stays.
 - `cfd member unlink <member-id> tailnet:<login>` removes the member's tailnet
-  login and closes the connections it signed in, unless it is their only
-  sign-in ([networking.md](networking.md#who-is-let-in)).
-- `cfd device revoke <id>`, or `sudo cfd-server device review` on the machine,
-  refuses one device key everywhere. The account can sign in again on another
-  device.
+  login and closes the connections it signed in. A member cannot remove their
+  own only sign-in; a super admin can ([networking.md](networking.md#who-is-let-in)).
+- `cfd device revoke <id>` refuses one device key everywhere, and unbinds the
+  member's tailnet login when it is one of their GitHub accounts. That login
+  binds again when another of their devices connects over the tailnet, so
+  remove a lost computer from your tailnet too. `sudo cfd-server device
+  review` on the machine refuses keys the same way, and lists tailnet logins
+  without unbinding them. The account can sign in again on another device.
 - `cfd invite revoke <id>` kills a link nobody used yet.
 - Signing out at the edge (`cfd logout`, or the edge's Devices page) closes
   the device's relayed connections. Its key still reaches the server's direct

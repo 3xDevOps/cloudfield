@@ -25,7 +25,7 @@ flowchart LR
 | Path | You need | Each person installs | Trade-offs |
 | --- | --- | --- | --- |
 | [An edge](#through-an-edge) | A GitHub account. No open port | `cloudfield` | Works behind any NAT. A third party relays traffic but cannot read SSH |
-| [Tailscale](#tailscale) | The edge sign-in, and the server and the computer on one tailnet | Tailscale and `cloudfield` | The shorter path, found with nothing typed. Enables the dashboard for phones, with push |
+| [Tailscale](#tailscale) | The edge sign-in, and the server and the computer on one tailnet | Tailscale and `cloudfield` | The shorter path, found with nothing typed. Enables the dashboard for phones, with push, for a member whose tailnet login is their GitHub account |
 | [A direct address](#a-direct-address) | The edge sign-in, and a reachable `host:2222` | `cloudfield` | The shorter path on a LAN or VPN, and the way in while the relay is down. Keep the port behind a firewall |
 
 Everyone joins the same way, by a GitHub invitation through the edge
@@ -89,14 +89,17 @@ the tailnet login eve@example.com is not a member of this server, and a tailnet 
 and on the server-hosted dashboard with a plain page that says the same. A
 login is bound to a member in two ways:
 
-- A member's signed-in device connects over the tailnet. The server records
-  the login of the node it came from on that member, writes the audit record
+- A member's signed-in device connects over the tailnet from a node whose
+  login is one of the member's GitHub accounts: `<login>@github`, as
+  Tailscale names a GitHub user, or the account's verified email. The server
+  records that login on the member, writes the audit record
   `member.tailnet.bound` and logs `sshd: tailnet login bound to the signed-in
   member connecting from it`. It does so only while `tailnet-sign-in` is on,
-  only for a person's own node (never a tagged node, or one shared in from
-  another tailnet), only for a login no other member holds, and only for a
-  member with no tailnet login yet. The login then opens the dashboard on
-  that person's phone and signs in their tailnet devices with no key.
+  never for a tagged node or one shared in from another tailnet, only for a
+  login no other member holds, and only for a member with no tailnet login
+  yet. Any other login, such as a teammate's on a computer you signed in on,
+  is never bound. The login then opens the dashboard on that person's phone
+  and signs in every device of that login with no key.
 - A release before this one let tailnet logins join. Those members keep
   signing in with their login, over SSH and on the dashboard, while
   `tailnet-sign-in` is on: the grace path for teams that set up on a tailnet
@@ -109,10 +112,15 @@ login is bound to a member in two ways:
 
 A member, or a super admin, removes a member's tailnet login with
 `cfd member unlink <member-id> tailnet:<login>` (`cfd member identities
-<member-id>` lists it). The connections it signed in close. It is refused
-while the login is the member's only sign-in. The member's device connecting
-from that node binds it again, so on a machine that is not theirs, revoke the
-device too (`cfd member device revoke <device-id>`).
+<member-id>` lists it). The connections it signed in close. A member cannot
+remove their own only sign-in this way; a super admin can, which locks the
+member out until a GitHub account is linked. A login a device bound also goes,
+with the connections it signed in, when any device of the member is revoked
+(`cfd device revoke <device-id>`) and when the GitHub account it names is
+unlinked. Either way, the member's next device that connects over the
+tailnet from that login binds it again, and every computer signed in to that
+login then signs in again with no key: remove a lost computer from your
+tailnet in the Tailscale admin console as well.
 
 Removing someone from the tailnet, or denying them the server in your
 Tailscale ACLs, takes this route away. Their GitHub sign-in stays until
@@ -124,11 +132,12 @@ The lookup names the owner of the device, not the person at the keyboard. Any
 process or OS user on a tailnet machine connects as its owner's member. That
 is fine for a single-user laptop and wrong for a shared box:
 
-- A tailnet device that several people use belongs to one tailnet login. Do
-  not sign in to Cloudfield on a shared tailnet device: the first member whose
-  device connects from it gets its login, and everyone on that device then
-  connects, and opens the dashboard, as that member. Where you cannot rule
-  that out, turn `tailnet-sign-in` off.
+- A tailnet login bound to a member signs in every device of that login, and
+  every OS user on each, as that member, over SSH and on the dashboard. A
+  shared machine that runs as your login, or an untagged subnet router of
+  yours, which makes every machine behind it you, lets their users in as you:
+  tag such machines. Where you cannot rule that out, turn `tailnet-sign-in`
+  off.
 - A tagged node (CI runners, shared machines) gets no identity and binds
   nothing. It is refused with ``tagged tailnet node; sign in with GitHub
   instead: run `cloudfield login` ``: run `cfd login` on it once, then link
@@ -297,8 +306,9 @@ A device on the tailnet whose login is bound to a member then opens the
 server's MagicDNS name, already signed in as that member, with no token or
 install: `https://my-server.tailnet-name.ts.net/` (other ports append
 `:<port>`). A member's login is bound once their computer, signed in with
-GitHub, connects to the server over the tailnet ([Who is let
-in](#who-is-let-in)). `web-port` defaults to `0`, SSH only. `cfd-server
+GitHub, connects to the server over the tailnet from a login that is one of
+their GitHub accounts ([Who is let in](#who-is-let-in)). Any other login gets
+a plain page that says so. `web-port` defaults to `0`, SSH only. `cfd-server
 setup` offers `443` after you answer yes to its tailnet question, and
 `cfd-server install --web-port 443` sets it without questions.
 

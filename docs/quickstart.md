@@ -86,7 +86,7 @@ Setup asks these questions. Enter accepts the default shown in brackets:
 | `Continue without Docker` | Asked only when Docker does not answer. Enter stops with nothing written. Install or start Docker, then run setup again. |
 | `SSH listen address for Cloudfield, not the system sshd` | Enter keeps `:2222`. |
 | `Data directory` | Enter keeps `/var/lib/aether`. |
-| `Let members on the tailnet connect directly` | Asked only when Tailscale runs on this host. A **tailnet** is a private network made with Tailscale. Enter (yes) lets members signed in with GitHub who are on it connect to the server directly and open its dashboard on a phone ([networking.md](networking.md#tailscale)); no turns that off. |
+| `Let members on the tailnet connect directly` | Asked only when Tailscale runs on this host. A **tailnet** is a private network made with Tailscale. Enter (yes) lets members signed in with GitHub who are on it connect to the server directly, and one whose tailnet login is their GitHub account open its dashboard on a phone ([networking.md](networking.md#tailscale)); no turns that off. |
 | `Dashboard HTTPS port` | Asked after a yes. Enter serves the dashboard on port 443 to phones on the tailnet. |
 | `Write it` | Enter writes `/etc/aether/server.conf` and the systemd unit. |
 | `Let agents use Docker inside their sessions?` | Enter installs Sysbox, the container runtime that lets agents run Docker inside their sessions (Ubuntu and Debian only). |

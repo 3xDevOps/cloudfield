@@ -16,6 +16,7 @@ import (
 
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // edgeDomain is the domain of the logical host names git remotes use for
@@ -52,15 +53,17 @@ func ServerIDFromEdgeHost(host string) (string, bool) {
 // DialLinked opens an SSH client connection to the server of cfg, a link
 // with a server id. Syncd and Dial share it. The host key must derive the
 // server id on every path; nothing is trusted on first use and nothing is
-// written to known_hosts. The device key authenticates, as user on the
-// direct path and as the signed-in account through the edge. With an
+// written to known_hosts. The device key authenticates, as
+// protocol.DeviceUser on a direct path, so a tailnet login bound to
+// another member never signs it in, and as the signed-in account through
+// the edge. With an
 // address the server is dialed there first, and with an edge as well the
 // edge is the fallback; when both fail the error carries both causes, and
 // when only the address fails its cause goes to stderr, because a host key
 // that is not the server's there means the address reaches another host.
 // Without an address, the one the server announced on its tailnet is tried
 // first, and the edge after it in silence.
-func DialLinked(ctx context.Context, cfg Config, user string) (*ssh.Client, error) {
+func DialLinked(ctx context.Context, cfg Config) (*ssh.Client, error) {
 	if !edgeproto.ValidServerID(cfg.ServerID) {
 		return nil, fmt.Errorf("cli: %q is not a server id", cfg.ServerID)
 	}
@@ -78,7 +81,7 @@ func DialLinked(ctx context.Context, cfg Config, user string) (*ssh.Client, erro
 	var directErr error
 	switch {
 	case cfg.Addr != "":
-		client, err := dialDirect(ctx, cfg, cfg.Addr, directTimeout, user, signer)
+		client, err := dialDirect(ctx, cfg, cfg.Addr, directTimeout, signer)
 		if err == nil || cfg.EdgeURL == "" {
 			return client, err
 		}
@@ -86,7 +89,7 @@ func DialLinked(ctx context.Context, cfg Config, user string) (*ssh.Client, erro
 	case cfg.TailnetAddr != "":
 		// Off the tailnet the address the server announced does not answer,
 		// which is no news, so the edge follows without a word.
-		if client, err := dialDirect(ctx, cfg, cfg.TailnetAddr, tailnetTimeout, user, signer); err == nil {
+		if client, err := dialDirect(ctx, cfg, cfg.TailnetAddr, tailnetTimeout, signer); err == nil {
 			return client, nil
 		}
 	}
@@ -114,12 +117,12 @@ func DialLinked(ctx context.Context, cfg Config, user string) (*ssh.Client, erro
 	return nil, fmt.Errorf("cli: server %s is unreachable\n  direct: %w\n  edge: %w", cfg.ServerID, directErr, edgeErr)
 }
 
-func dialDirect(ctx context.Context, cfg Config, addr string, timeout time.Duration, user string, signer ssh.Signer) (*ssh.Client, error) {
+func dialDirect(ctx context.Context, cfg Config, addr string, timeout time.Duration, signer ssh.Signer) (*ssh.Client, error) {
 	nc, err := (&net.Dialer{Timeout: timeout, Control: dialControl}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
-	return pinnedHandshake(ctx, nc, addr, user, signer, pinnedHostKey(cfg.ServerID, "the linked server"))
+	return pinnedHandshake(ctx, nc, addr, protocol.DeviceUser, signer, pinnedHostKey(cfg.ServerID, "the linked server"))
 }
 
 // dialEdge reaches the server through the edge. The SSH user name is

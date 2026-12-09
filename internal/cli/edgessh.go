@@ -152,13 +152,9 @@ func GitSSHEnv(rawURL string) ([]string, error) {
 // RunRemote runs command on the server of cfg, a link with a server id,
 // the way ssh runs a remote command for git: stdin, stdout and stderr are
 // wired through and the remote exit status is returned. A failure to run
-// the command at all returns 255, as ssh does. An empty user is the
-// link's.
-func RunRemote(ctx context.Context, cfg Config, user, command string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	if user == "" {
-		user = cfg.user()
-	}
-	client, err := DialLinked(ctx, cfg, user)
+// the command at all returns 255, as ssh does.
+func RunRemote(ctx context.Context, cfg Config, command string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	client, err := DialLinked(ctx, cfg)
 	if err != nil {
 		return 255, err
 	}

@@ -200,7 +200,7 @@ func TestAskServerOptionsOnATailnet(t *testing.T) {
 	}{
 		"named tailnet, Enter": {named, []string{"", "", "", "", "yes"},
 			map[string]string{"tailnet-sign-in": "true", "web-port": "443"},
-			[]string{"\nThis host is on the tailnet alice@example.com.\nPeople sign in with GitHub.", "alone lets nobody in.",
+			[]string{"\nThis host is on the tailnet alice@example.com.\nPeople sign in with GitHub.", "is their GitHub account (<login>@github) or its verified\n", "A tailnet login alone lets nobody in.",
 				"Let members on the tailnet connect directly (yes/no) [yes]: ", "https://box.tail1234.ts.net/"},
 		},
 		"named tailnet, no": {named, []string{"", "", "no", "yes"},

@@ -24,6 +24,7 @@ import (
 
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
@@ -35,6 +36,8 @@ type edgeWorld struct {
 	token  string
 	// refusal, when set, is the banner the server refuses every key with.
 	refusal string
+	// user is the SSH user name the device key last signed in as.
+	user atomic.Value
 }
 
 // newEdgeWorld isolates the config directory and creates the device key.
@@ -63,11 +66,12 @@ func (w *edgeWorld) serverID() string { return edgeproto.ServerID(w.host.PublicK
 // and exits with status 3.
 func (w *edgeWorld) serve(nc net.Conn) {
 	conf := &ssh.ServerConfig{
-		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		PublicKeyCallback: func(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if w.refusal != "" {
 				return nil, &ssh.BannerError{Err: errors.New("refused"), Message: w.refusal}
 			}
 			if bytes.Equal(key.Marshal(), w.device.Marshal()) {
+				w.user.Store(cm.User())
 				return nil, nil
 			}
 			return nil, errors.New("unknown key")
@@ -230,8 +234,9 @@ func TestDialLinkedTriesAddressBeforeEdge(t *testing.T) {
 }
 
 // A link with no address tries the one its server announced on the
-// tailnet first; off the tailnet that fails without a word and the edge
-// takes over.
+// tailnet first, as the device user, which a tailnet login bound to
+// another member never signs in; off the tailnet that fails without a word
+// and the edge takes over.
 func TestDialLinkedTriesTheTailnetAddressBeforeEdge(t *testing.T) {
 	w := newEdgeWorld(t)
 	edge := w.edge(t, "")
@@ -244,6 +249,9 @@ func TestDialLinkedTriesTheTailnetAddressBeforeEdge(t *testing.T) {
 	_ = conn.Close()
 	if n := edge.hits.Load(); n != 0 {
 		t.Fatalf("the edge was dialed %d times while the tailnet address answered", n)
+	}
+	if user := w.user.Load(); user != protocol.DeviceUser {
+		t.Fatalf("the device signed in over the tailnet as user %q, want %q", user, protocol.DeviceUser)
 	}
 
 	stderr := captureStderr(t)
@@ -373,7 +381,7 @@ func TestDialLinkedNamesTheFailedLayer(t *testing.T) {
 			}
 			edge := w.edge(t, c.refusal)
 			w.signIn(t, edge.URL)
-			_, err := DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: edge.URL}, "aether")
+			_, err := DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: edge.URL})
 			var path *EdgePathError
 			if !errors.As(err, &path) {
 				t.Fatalf("DialLinked = %v, want an *EdgePathError", err)
@@ -385,14 +393,14 @@ func TestDialLinkedNamesTheFailedLayer(t *testing.T) {
 		})
 	}
 	w := newEdgeWorld(t)
-	_, err := DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: "http://" + closedAddr(t)}, "aether")
+	_, err := DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: "http://" + closedAddr(t)})
 	var path *EdgePathError
 	if !errors.As(err, &path) || path.Layer != LayerAuthorization || path.Account != "" {
 		t.Fatalf("not signed in: %v", err)
 	}
 	down := "http://" + closedAddr(t)
 	w.signIn(t, down)
-	_, err = DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: down}, "aether")
+	_, err = DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: down})
 	if !errors.As(err, &path) || path.Layer != LayerClientEdge {
 		t.Fatalf("edge down: %v", err)
 	}
@@ -405,7 +413,7 @@ func TestDialLinkedNamesTheFailedLayer(t *testing.T) {
 		}))
 		t.Cleanup(between.Close)
 		w.signIn(t, between.URL)
-		_, err = DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: between.URL}, "aether")
+		_, err = DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: between.URL})
 		if !errors.As(err, &path) || path.Layer != LayerClientEdge {
 			t.Fatalf("HTTP %d from something in between: %v", status, err)
 		}
@@ -512,7 +520,7 @@ func TestDialLinkedLayerAfterARegionalRelayFailure(t *testing.T) {
 			var asked atomic.Int32
 			edge := relayFirstEdge(t, relay.URL, &asked, tc.then)
 			w.signIn(t, edge.URL)
-			_, err := DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: edge.URL}, "aether")
+			_, err := DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: edge.URL})
 			var path *EdgePathError
 			if !errors.As(err, &path) || path.Layer != tc.layer || asked.Load() != 1 ||
 				!strings.Contains(err.Error(), strings.TrimPrefix(relay.URL, "http://")+" refused: pass refused") {
@@ -549,7 +557,7 @@ func TestRunRemoteWiresStdioAndExitStatus(t *testing.T) {
 	w := newEdgeWorld(t)
 	cfg := Config{Addr: w.listen(t), ServerID: w.serverID()}
 	var stdout, stderr bytes.Buffer
-	code, err := RunRemote(context.Background(), cfg, "aether", "git-upload-pack '/ws.git'",
+	code, err := RunRemote(context.Background(), cfg, "git-upload-pack '/ws.git'",
 		strings.NewReader("have abc\n"), &stdout, &stderr)
 	if err != nil {
 		t.Fatal(err)

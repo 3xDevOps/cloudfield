@@ -154,13 +154,17 @@ device-to-device transfer (`allowBackup=false` and
   owns the connecting device. The app sends no name, email, or identifier of
   its own. In Edge mode the phone's device key and your edge account identify
   you instead ([edge.md](edge.md)).
-- **Your server records you as a member on the app's first request.** In
-  Tailscale mode, from that answer it stores your tailnet login, which is an email address, and a
-  display name taken from the part before the `@`, and writes one log line
-  carrying that login and your device's Tailscale node ID. The record is how
-  your administrator approves you and how your teammates see who did what
-  ([teams.md](teams.md#roles)). It is kept by your own server, not by the
-  publisher, and lasts until an administrator removes it.
+- **Your server keeps your tailnet login on your member.** In Tailscale mode
+  the app reaches the server as the member your tailnet login is bound to. A
+  login is bound when your computer, signed in with GitHub, connects to the
+  server over the tailnet and that login is your GitHub account
+  (`<login>@github`) or its verified email
+  ([networking.md](networking.md#who-is-let-in)). The server then stores the
+  login, records `member.tailnet.bound` in the audit history and writes one
+  log line carrying it and your computer's Tailscale node ID. A login bound to
+  no member is refused and creates no member. The login is kept by your own
+  server, not by the publisher, until it is unbound or an administrator
+  removes you.
 - **Your teammates see when you are online and what you have open.** The
   dashboard tells the server every 15 seconds that you are there and which
   workspace you have open, and an open session terminal adds you to that session's
