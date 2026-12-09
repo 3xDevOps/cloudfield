@@ -82,7 +82,7 @@ export function Heatmap({ days }: { days: { date: string; runs: number }[] }) {
             viewBox={`-${gutter} -14 ${width + gutter} ${7 * (cell + gap) + 14}`}
             className="block"
             // A touch fires pointerleave as the finger lifts; a tapped day keeps its tip until the next tap, blur or scroll.
-          onPointerLeave={(event) => event.pointerType !== 'touch' && setTip(null)}
+            onPointerLeave={(event) => event.pointerType !== 'touch' && setTip(null)}
           >
             {months.map((m) => (
               <text key={`${m.col}-${m.name}`} x={m.col * (cell + gap)} y={-4} aria-hidden className="fill-current text-ui-xs text-muted">
