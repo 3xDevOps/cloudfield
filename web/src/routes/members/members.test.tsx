@@ -274,7 +274,7 @@ describe('members page', () => {
     render(<MembersRoute params={{}} client={pendingClient()} />)
 
     const waiting = within(await screen.findByRole('region', { name: 'Pending members' }))
-    expect(await waiting.findByText('cara@example.com · joins as Collaborator once a GitHub account is attached')).toBeDefined()
+    expect(await waiting.findByText('Tailscale login cara@example.com · not a member yet · joins as Collaborator')).toBeDefined()
     expect(waiting.getByRole('heading', { name: 'Waiting for a GitHub account 1' })).toBeDefined()
     expect(waiting.getByRole('img', { name: 'Needs you' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
@@ -282,6 +282,7 @@ describe('members page', () => {
 
     fireEvent.click(waiting.getByRole('button', { name: 'Attach a GitHub account to Cara' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Cara' }))
+    expect(dialog.getByText(/When Cara opens it, they join as Collaborator\.$/)).toBeDefined()
     fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'cara-d' } })
     expect(dialog.getByText('cloudfield member link --github cara-d --member mem_cara')).toBeDefined()
   })
@@ -683,7 +684,7 @@ describe('members who cannot sign in', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Attach a GitHub account to Erin' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Erin' }))
-    expect(dialog.getByText("Enter Erin's GitHub username, then run this from a linked terminal. It prints a link for Erin to open while signed in to GitHub.")).toBeDefined()
+    expect(dialog.getByText("Enter Erin's GitHub username, then run this in a terminal where cloudfield is linked to this server. It prints a link for Erin to open while signed in to GitHub. When Erin opens it, they can sign in again.")).toBeDefined()
     fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'https://github.com/erin-s' } })
 
     expect(dialog.getByText('cloudfield member link --github erin-s --member mem_erin')).toBeDefined()
