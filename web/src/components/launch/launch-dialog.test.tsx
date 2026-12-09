@@ -544,6 +544,17 @@ describe('new run', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
   })
 
+  it('says a pasted image waits for the message box, which a Background session never has', async () => {
+    const info = vi.spyOn(toast, 'info')
+    await open()
+    const pasteImage = () => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], items: [], getData: () => '' } })
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith("The task takes text only. Paste images into the session's message box once it starts.")
+    fireEvent.click(modeSegment('Background'))
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts.')
+  })
+
   it('returns focus to what had it before the dialog opened', async () => {
     render(<button type="button">Board</button>)
     const before = screen.getByRole('button', { name: 'Board' })
@@ -2268,5 +2279,21 @@ describe('images', () => {
     await user.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
     expect(takeLaunchImages(run().id)).toEqual([])
+  })
+
+  it('attaches a pasted image in Enhanced mode and points the other modes to Enhanced', async () => {
+    const info = vi.spyOn(toast, 'info')
+    offerImages()
+    await open()
+    const pasteImage = () => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('shot.png')], items: [], getData: () => '' } })
+    pasteImage()
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(1)
+    expect(info).not.toHaveBeenCalled()
+    fireEvent.click(modeSegment('Standard'))
+    pasteImage()
+    expect(info).toHaveBeenCalledExactlyOnceWith("Enhanced attaches images to the task. In Standard, paste them into the session's message box once it starts.")
+    fireEvent.click(modeSegment('Background'))
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts. Enhanced attaches images to the task.')
   })
 })

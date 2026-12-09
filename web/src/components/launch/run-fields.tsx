@@ -13,6 +13,7 @@ import { FormField } from '@/components/ui/form-field'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
+import { noteTextOnlyPaste } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import { clipboardFiles } from '@/lib/term-clipboard'
 import type { AgentInfo, LaunchDefaultsResult, LaunchMode } from '@/lib/types'
@@ -211,6 +212,11 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
   const help = brief
     ? (headless ? 'Required in Background mode.' : offersImages ? 'Optional. Images too.' : 'Optional.')
     : (headless ? 'Required. A Background session starts with this task and takes no input.' : `Optional. Leave it blank to open the agent with no prompt${offersImages ? ', or paste images' : ''}.`)
+  const imageNote = headless
+    ? `A Background session cannot take images: its task is text only and it takes no input after it starts.${images ? ' Enhanced attaches images to the task.' : ''}`
+    : images
+      ? "Enhanced attaches images to the task. In Standard, paste them into the session's message box once it starts."
+      : "The task takes text only. Paste images into the session's message box once it starts."
   return (
     <>
       {shared && (
@@ -221,7 +227,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
       <div className="flex min-w-0 flex-col gap-2">
         {linked}
         <FormField label="Task" help={help}>
-          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} />
+          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
         </FormField>
       </div>
     </>
@@ -246,7 +252,7 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
 }
 
 /** Takes the id and descriptions FormField gives its child, so the label still names the textarea above the mic. */
-function TaskBox({ onTask, images, ...props }: React.ComponentProps<'textarea'> & { value: string; onTask: (task: string) => void; images?: LaunchImages }) {
+function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'textarea'> & { value: string; onTask: (task: string) => void; images?: LaunchImages; imageNote: string }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const textSize = useStore((s) => s.textSize)
   useLayoutEffect(() => {
@@ -292,12 +298,12 @@ function TaskBox({ onTask, images, ...props }: React.ComponentProps<'textarea'> 
         rows={3}
         placeholder="What should the agent do?"
         onChange={(event) => onTask(event.target.value)}
-        onPaste={images && !props.readOnly ? (event) => {
+        onPaste={images ? (event) => {
           const files = clipboardFiles(event.clipboardData)
-          if (!files.length) return
+          if (props.readOnly || !files.length) return
           if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
           images.add(files)
-        } : undefined}
+        } : (event) => noteTextOnlyPaste(event, imageNote)}
         {...props}
         ref={textarea}
       />
