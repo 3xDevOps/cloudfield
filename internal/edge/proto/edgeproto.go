@@ -25,8 +25,10 @@ import (
 // every relayed request, and whose servers bind connector tokens to it.
 // VersionRegionalRelay is the first whose servers take an Open that names
 // a regional relay, Carried and CloseConn, and send ConnClosed.
+// VersionDeviceSignOut is the first whose servers take a DeviceRevoked
+// with a DeviceKey and answer it with DeviceSignOutApplied.
 const (
-	Version                = 7
+	Version                = 8
 	MinVersion             = 1
 	VersionHTTP            = 2
 	VersionUniversalMCP    = 3
@@ -34,6 +36,7 @@ const (
 	VersionReviewer        = 5
 	VersionRelayOrigin     = 6
 	VersionRegionalRelay   = 7
+	VersionDeviceSignOut   = 8
 )
 
 // CheckVersion refuses a peer older than MinVersion with

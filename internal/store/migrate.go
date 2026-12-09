@@ -3539,6 +3539,13 @@ DELETE FROM members WHERE pending = 1 AND merged_into = ''
 	AND NOT EXISTS (SELECT 1 FROM workspace_grants WHERE member_id = members.id)
 	AND NOT EXISTS (SELECT 1 FROM account_shares WHERE members.id IN (owner_member_id, grantee_member_id));
 `,
+	// v157: by the edge's clock, the latest time the edge signed a device
+	// out and the issue time of the latest grant that admitted it
+	// (store/device.go), 0 for never.
+	`
+ALTER TABLE member_devices ADD COLUMN signed_out_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE member_devices ADD COLUMN signed_in_at INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

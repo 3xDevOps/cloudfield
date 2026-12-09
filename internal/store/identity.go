@@ -78,7 +78,16 @@ type IdentityStore interface {
 	// RevokeDevice revokes id while its status is from, or any status when
 	// from is empty.
 	RevokeDevice(ctx context.Context, id domain.DeviceID, from domain.DeviceStatus) error
-	TouchDevice(ctx context.Context, id domain.DeviceID, at time.Time) error
+	// TouchDevice records that device id was seen at at, admitted by a
+	// grant issued at issuedAt, which raises its SignedInAt to issuedAt.
+	// ErrConflict: the device
+	// is signed out at or after issuedAt, and nothing is recorded.
+	TouchDevice(ctx context.Context, id domain.DeviceID, at, issuedAt time.Time) error
+	// MarkDeviceSignedOut raises the SignedOutAt of the device with
+	// credential, registered through the edge account provider and
+	// subject, to at and returns the device. ErrNotFound: no device has
+	// that credential and account.
+	MarkDeviceSignedOut(ctx context.Context, credential, provider, subject string, at time.Time) (*domain.Device, error)
 }
 
 var _ IdentityStore = (*DB)(nil)

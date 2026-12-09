@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -188,9 +189,28 @@ type Directory struct {
 }
 
 // DeviceRevoked (edge to server) reports a revoked device token; the server
-// closes that device's connections.
+// closes that device's relayed connections. DeviceKey, the device's key as
+// Grant.DeviceKey writes it, RevokedAt, the edge's time of the
+// revocation, and Account, the account the device signed in with, are set
+// together, only to a server at VersionDeviceSignOut or later: the server
+// then also signs its device with that key, if it was registered through
+// Account, out of its direct connections until a grant issued after
+// RevokedAt admits it, and answers DeviceSignOutApplied.
 type DeviceRevoked struct {
-	DeviceID string `json:"device_id"`
+	DeviceID  string    `json:"device_id"`
+	DeviceKey string    `json:"device_key,omitempty"`
+	RevokedAt time.Time `json:"revoked_at,omitzero"`
+	Account   Account   `json:"account,omitzero"`
+}
+
+// DeviceSignOutApplied (server to edge) answers a DeviceRevoked with a
+// DeviceKey once the server stored the sign-out, or holds no device with
+// that key, naming the RevokedAt it applied. The edge sends the
+// revocation again at each enrollment until this answer arrives for it or
+// a later sign-out of the key.
+type DeviceSignOutApplied struct {
+	DeviceKey string    `json:"device_key"`
+	RevokedAt time.Time `json:"revoked_at"`
 }
 
 // AccountDeleted (edge to server) reports that the account Provider and
@@ -306,6 +326,7 @@ func (OwnerTransferResult) controlType() string    { return "owner_transfer_resu
 func (Ownerless) controlType() string              { return "ownerless" }
 func (Directory) controlType() string              { return "directory" }
 func (DeviceRevoked) controlType() string          { return "device_revoked" }
+func (DeviceSignOutApplied) controlType() string   { return "device_sign_out_applied" }
 func (AccountDeleted) controlType() string         { return "account_deleted" }
 func (AccountDeletionApplied) controlType() string { return "account_deletion_applied" }
 func (Unenroll) controlType() string               { return "unenroll" }
@@ -475,6 +496,40 @@ func (m DeviceRevoked) validate() error {
 	if !validRequiredText(m.DeviceID, maxIDText) {
 		return errors.New("invalid device id")
 	}
+	noAccount := m.Account == (Account{})
+	if m.DeviceKey == "" && m.RevokedAt.IsZero() && noAccount {
+		return nil
+	}
+	if m.DeviceKey == "" || m.RevokedAt.IsZero() || noAccount {
+		return errors.New("a device key, a revocation time and an account are set together")
+	}
+	if err := validRevokedAt(m.RevokedAt); err != nil {
+		return err
+	}
+	if err := m.Account.Validate(); err != nil {
+		return err
+	}
+	_, err := ParseDeviceKey(m.DeviceKey)
+	return err
+}
+
+func (m DeviceSignOutApplied) validate() error {
+	if err := validRevokedAt(m.RevokedAt); err != nil {
+		return err
+	}
+	_, err := ParseDeviceKey(m.DeviceKey)
+	return err
+}
+
+// validRevokedAt refuses a revocation time that is unset or that Unix
+// nanoseconds, as both sides store it, cannot hold.
+func validRevokedAt(at time.Time) error {
+	if at.IsZero() {
+		return errors.New("no revocation time")
+	}
+	if at.Before(time.Unix(0, 0)) || !time.Unix(0, at.UnixNano()).Equal(at) {
+		return fmt.Errorf("revocation time %s is before 1970 or after 2262", at.UTC().Format(time.RFC3339))
+	}
 	return nil
 }
 
@@ -598,6 +653,8 @@ func DecodeControl(data []byte) (Message, error) {
 		return decodeAs[Directory](data)
 	case "device_revoked":
 		return decodeAs[DeviceRevoked](data)
+	case "device_sign_out_applied":
+		return decodeAs[DeviceSignOutApplied](data)
 	case "account_deleted":
 		return decodeAs[AccountDeleted](data)
 	case "account_deletion_applied":

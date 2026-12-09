@@ -42,6 +42,9 @@ func (echoSSH) ServeEdgeConn(_ context.Context, nc net.Conn, _ edgeproto.Grant) 
 func (echoSSH) ServeEdgeClaim(context.Context, net.Conn, edgeproto.Grant, func(string, func(string, string, func() error) error) error) {
 }
 func (echoSSH) EdgeAccountDeleted(context.Context, string, string) error { return nil }
+func (echoSSH) EdgeDeviceSignedOut(context.Context, string, edgeproto.Account, time.Time) error {
+	return nil
+}
 func (s echoSSH) EdgeDirectory(context.Context) ([]edgeproto.DirectoryEntry, error) {
 	return []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: s.member.Provider, Subject: s.member.Subject, Role: "admin"}}, nil
 }

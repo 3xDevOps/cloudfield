@@ -284,10 +284,14 @@ func (s *Server) admitEdge(ctx context.Context, grant edgeproto.Grant, key ssh.P
 	if err != nil {
 		return nil, err
 	}
-	if err := deviceRefusal(dev); err != nil {
-		return nil, err
+	if dev.Status == domain.DeviceRevoked {
+		return nil, deviceRefusal(dev)
 	}
-	if err := ids.TouchDevice(ctx, dev.ID, time.Now().UTC()); err != nil {
+	err = ids.TouchDevice(ctx, dev.ID, time.Now().UTC(), grant.IssuedAt)
+	if errors.Is(err, store.ErrConflict) {
+		return nil, deviceRefused(dev, "sshd: device signed out at the edge before the grant was issued")
+	}
+	if err != nil {
 		return nil, fmt.Errorf("sshd: edge auth: %w", err)
 	}
 	slog.Debug("sshd: edge auth", "member", m.ID, "device", dev.ID, "status", dev.Status,
@@ -302,15 +306,22 @@ func deviceLabel(grant edgeproto.Grant, key ssh.PublicKey) string {
 	return ssh.FingerprintSHA256(key)
 }
 
-// deviceRefusal refuses a revoked device. Any other device is admitted
-// on every path: the edge vouched for its member's account when it was
-// registered, so it also authenticates that member on a direct or tailnet
-// connection.
+// deviceRefusal refuses a revoked device, and one the edge signed out.
+// Any other device is admitted on every path: the edge vouched for its
+// member's account when it was registered, so it also authenticates that
+// member on a direct or tailnet connection.
 func deviceRefusal(dev *domain.Device) error {
-	if dev.Status != domain.DeviceRevoked {
-		return nil
+	switch {
+	case dev.Status == domain.DeviceRevoked:
+		return deviceRefused(dev, "sshd: device revoked")
+	case dev.SignedOut():
+		return deviceRefused(dev, "sshd: device signed out at the edge")
 	}
-	return refusal(errors.New("sshd: device revoked"), &edgeproto.Refused{Kind: edgeproto.RefusedDeviceRevoked,
+	return nil
+}
+
+func deviceRefused(dev *domain.Device, reason string) error {
+	return refusal(errors.New(reason), &edgeproto.Refused{Kind: edgeproto.RefusedDeviceRevoked,
 		Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
 }
 
@@ -650,6 +661,9 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 	account := grant.Account
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
+	if err = claimSignIn(ctx, ids, grant, edgeproto.DeviceKeyLine(key)); err != nil {
+		return nil, err
+	}
 	var m *domain.Member
 	if admin != "" {
 		m, err = s.recoverAdmin(ctx, ids, admin, device, account, admit)
@@ -1091,8 +1105,11 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 	if err != nil {
 		return fmt.Errorf("sshd: device %s: %w", id.device, err)
 	}
-	if deviceRefusal(dev) != nil {
+	if dev.Status == domain.DeviceRevoked {
 		return GrantRefused{Err: fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)}
+	}
+	if dev.SignedOut() {
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s was signed out at the edge", id.device)}
 	}
 	return nil
 }

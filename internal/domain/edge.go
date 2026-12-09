@@ -62,7 +62,16 @@ type Device struct {
 	// ApprovedBy is the member who approved the device; empty when the
 	// machine's administrator did, by a claim code or on the console.
 	ApprovedBy MemberID
+	// SignedOutAt is the latest time, by the edge's clock, the edge signed
+	// the device out, and SignedInAt the issue time of the latest grant
+	// that admitted it; zero for never.
+	SignedOutAt time.Time
+	SignedInAt  time.Time
 }
+
+// SignedOut reports whether the edge signed the device out after the last
+// grant that admitted it was issued.
+func (d *Device) SignedOut() bool { return d.SignedOutAt.After(d.SignedInAt) }
 
 // InvitationID identifies an Invitation.
 type InvitationID string

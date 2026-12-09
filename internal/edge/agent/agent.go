@@ -44,6 +44,10 @@ type SSH interface {
 	// EdgeAccountDeleted removes the identity of an account the edge
 	// deleted, and the devices registered through it.
 	EdgeAccountDeleted(ctx context.Context, provider, subject string) error
+	// EdgeDeviceSignedOut signs out the device with deviceKey, registered
+	// through account, which the edge signed out at at by its clock, and
+	// closes its connections.
+	EdgeDeviceSignedOut(ctx context.Context, deviceKey string, account edgeproto.Account, at time.Time) error
 	EdgeDirectory(ctx context.Context) ([]edgeproto.DirectoryEntry, error)
 	EdgeDirectoryChanged() <-chan struct{}
 }

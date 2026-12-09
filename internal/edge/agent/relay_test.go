@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -186,6 +187,82 @@ func TestRevokedDeviceLosesItsConnections(t *testing.T) {
 	defer cancel()
 	if _, _, err := data.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatalf("relayed connection still open after revocation: %v", err)
+	}
+}
+
+// A revocation without a device key closes the device's relayed
+// connections only: sshd hears nothing and the edge gets no answer.
+func TestDeviceRevokedWithoutKeyStaysAtTheEdge(t *testing.T) {
+	_, sshd, _, ec := enrolled(t)
+	ec.send(edgeproto.DeviceRevoked{DeviceID: "dev-1"})
+	ec.send(edgeproto.Ping{})
+	for deadline := time.After(waitFor); ; {
+		select {
+		case m, open := <-ec.msgs:
+			if !open {
+				t.Fatal("the control connection closed")
+			}
+			if applied, ok := m.(edgeproto.DeviceSignOutApplied); ok {
+				t.Fatalf("a revocation without a key was answered %+v", applied)
+			}
+			if _, ok := m.(edgeproto.Pong); !ok {
+				continue
+			}
+		case <-deadline:
+			t.Fatal("no pong after the revocation")
+		}
+		break
+	}
+	select {
+	case got := <-sshd.signedOut:
+		t.Fatalf("sshd signed out %+v", got)
+	default:
+	}
+}
+
+// A revocation with a device key reaches sshd, and the edge hears it was
+// applied.
+func TestDeviceRevokedWithKeySignsTheDeviceOut(t *testing.T) {
+	_, sshd, _, ec := enrolled(t)
+	revoked := edgeproto.DeviceRevoked{DeviceID: "dev-1", DeviceKey: deviceKeyLine(t), RevokedAt: time.Now().UTC(),
+		Account: edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}}
+	ec.send(revoked)
+	select {
+	case got := <-sshd.signedOut:
+		if got.DeviceKey != revoked.DeviceKey || !got.RevokedAt.Equal(revoked.RevokedAt) || got.Account != revoked.Account {
+			t.Fatalf("EdgeDeviceSignedOut(%+v), want %+v", got, revoked)
+		}
+	case <-time.After(waitFor):
+		t.Fatal("sshd was not told about the sign-out")
+	}
+	if got := expect[edgeproto.DeviceSignOutApplied](t, ec); got.DeviceKey != revoked.DeviceKey || !got.RevokedAt.Equal(revoked.RevokedAt) {
+		t.Fatalf("applied %+v, want key %q at %s", got, revoked.DeviceKey, revoked.RevokedAt)
+	}
+}
+
+// A sign-out the server failed to store is not answered, and the control
+// connection ends.
+func TestDeviceSignOutNotAppliedIsNotAnswered(t *testing.T) {
+	_, sshd, _, ec := enrolled(t)
+	sshd.mu.Lock()
+	sshd.signOutErr = errors.New("database is locked")
+	sshd.mu.Unlock()
+	ec.send(edgeproto.DeviceRevoked{DeviceID: "dev-1", DeviceKey: deviceKeyLine(t), RevokedAt: time.Now(),
+		Account: edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}})
+	<-sshd.signedOut
+	for deadline := time.After(waitFor); ; {
+		select {
+		case m, open := <-ec.msgs:
+			if applied, ok := m.(edgeproto.DeviceSignOutApplied); ok {
+				t.Fatalf("a failed sign-out was answered %+v", applied)
+			}
+			if open {
+				continue
+			}
+		case <-deadline:
+			t.Fatal("the control connection stayed open after a sign-out failed")
+		}
+		break
 	}
 }
 

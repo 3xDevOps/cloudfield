@@ -902,6 +902,16 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			a.open(s, m)
 		case edgeproto.DeviceRevoked:
 			a.revokeDevice(m.DeviceID)
+			if m.DeviceKey != "" {
+				// Unanswered, the edge sends the revocation again at the
+				// next enrollment.
+				if err := a.cfg.SSH.EdgeDeviceSignedOut(ctx, m.DeviceKey, m.Account, m.RevokedAt); err != nil {
+					return fmt.Errorf("apply the sign-out of device %s at the edge: %w", m.DeviceID, err)
+				}
+				if err := s.send(edgeproto.DeviceSignOutApplied{DeviceKey: m.DeviceKey, RevokedAt: m.RevokedAt}); err != nil {
+					return err
+				}
+			}
 		case edgeproto.Carried:
 			if err := a.carried(s, m); err != nil {
 				return err

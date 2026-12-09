@@ -246,8 +246,9 @@ func (a *Agent) graceEndedLocked(t *time.Timer) {
 }
 
 // revokeDevice closes the relayed connections of a device whose token the
-// edge revoked. The device keeps its status on this server, so its direct
-// connections are unaffected; `aether device revoke` ends those.
+// edge revoked. The device keeps its status on this server; a revocation
+// that names the device key also signs it out of its direct connections
+// (SSH.EdgeDeviceSignedOut), and `aether device revoke` revokes it.
 func (a *Agent) revokeDevice(deviceID string) {
 	a.mu.Lock()
 	var hit []*relayConn

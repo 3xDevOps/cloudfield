@@ -462,7 +462,7 @@ func TestDeviceStatusIsTheCallers(t *testing.T) {
 		t.Fatalf("duplicate credential = %v, want ErrConflict", err)
 	}
 	now := time.Now().UTC()
-	if err = db.TouchDevice(ctx, registered.ID, now); err != nil {
+	if err = db.TouchDevice(ctx, registered.ID, now, now); err != nil {
 		t.Fatalf("TouchDevice: %v", err)
 	}
 	byKey, err := db.GetDeviceByCredential(ctx, registered.Credential)

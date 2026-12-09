@@ -443,6 +443,9 @@ type fakeSSH struct {
 	deleted chan edgeproto.AccountDeleted
 	// deleteErr is what EdgeAccountDeleted returns.
 	deleteErr error
+	signedOut chan edgeproto.DeviceRevoked
+	// signOutErr is what EdgeDeviceSignedOut returns.
+	signOutErr error
 	// dirErr is what EdgeDirectory returns.
 	dirErr error
 }
@@ -457,10 +460,11 @@ type fakeClaim struct {
 
 func newFakeSSH() *fakeSSH {
 	return &fakeSSH{
-		changed: make(chan struct{}, 1),
-		served:  make(chan edgeproto.Grant, 8),
-		claims:  make(chan fakeClaim, 8),
-		deleted: make(chan edgeproto.AccountDeleted, 8),
+		changed:   make(chan struct{}, 1),
+		served:    make(chan edgeproto.Grant, 8),
+		claims:    make(chan fakeClaim, 8),
+		deleted:   make(chan edgeproto.AccountDeleted, 8),
+		signedOut: make(chan edgeproto.DeviceRevoked, 8),
 	}
 }
 
@@ -480,6 +484,13 @@ func (f *fakeSSH) EdgeAccountDeleted(_ context.Context, provider, subject string
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.deleteErr
+}
+
+func (f *fakeSSH) EdgeDeviceSignedOut(_ context.Context, deviceKey string, account edgeproto.Account, at time.Time) error {
+	f.signedOut <- edgeproto.DeviceRevoked{DeviceKey: deviceKey, RevokedAt: at, Account: account}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.signOutErr
 }
 
 func (f *fakeSSH) EdgeDirectory(context.Context) ([]edgeproto.DirectoryEntry, error) {

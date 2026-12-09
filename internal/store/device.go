@@ -75,20 +75,28 @@ func IsApprovalCode(s string) bool {
 }
 
 const deviceCols = `id, member_id, provider, subject, email, login, name, credential, label, status,
-	approval_code, created_at, last_seen_at, approved_by`
+	approval_code, created_at, last_seen_at, approved_by, signed_out_at, signed_in_at`
 
 func scanDevice(row interface{ Scan(...any) error }) (*domain.Device, error) {
 	var (
 		dev       domain.Device
 		createdAt int64
 		lastSeen  *int64
+		signedOut int64
+		signedIn  int64
 	)
 	if err := row.Scan(&dev.ID, &dev.Member, &dev.Provider, &dev.Subject, &dev.Email, &dev.Login, &dev.Name,
-		&dev.Credential, &dev.Label, &dev.Status, &dev.ApprovalCode, &createdAt, &lastSeen, &dev.ApprovedBy); err != nil {
+		&dev.Credential, &dev.Label, &dev.Status, &dev.ApprovalCode, &createdAt, &lastSeen, &dev.ApprovedBy, &signedOut, &signedIn); err != nil {
 		return nil, err
 	}
 	dev.CreatedAt = decodeTime(createdAt)
 	dev.LastSeenAt = decodeTimePtr(lastSeen)
+	if signedOut != 0 {
+		dev.SignedOutAt = decodeTime(signedOut)
+	}
+	if signedIn != 0 {
+		dev.SignedInAt = decodeTime(signedIn)
+	}
 	return &dev, nil
 }
 
@@ -202,15 +210,46 @@ func (d *DB) RevokeDevice(ctx context.Context, id domain.DeviceID, from domain.D
 	return err
 }
 
-func (d *DB) TouchDevice(ctx context.Context, id domain.DeviceID, at time.Time) error {
+func (d *DB) TouchDevice(ctx context.Context, id domain.DeviceID, at, issuedAt time.Time) error {
 	seen, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: touch device: %w", err)
 	}
-	err = notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE member_devices SET last_seen_at = ? WHERE id = ?`, seen, id))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("store: touch device: %w", err)
+	issued, err := encodeTime(issuedAt)
+	if err != nil {
+		return fmt.Errorf("store: touch device: %w", err)
 	}
-	return err
+	err = notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE member_devices SET last_seen_at = ?1, signed_in_at = MAX(signed_in_at, ?2)
+		 WHERE id = ?3 AND NOT (signed_out_at > signed_in_at AND signed_out_at >= ?2)`, seen, issued, id))
+	if errors.Is(err, ErrNotFound) {
+		if _, gerr := d.GetDevice(ctx, id); gerr == nil {
+			return fmt.Errorf("store: touch device: %s is signed out: %w", id, ErrConflict)
+		}
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("store: touch device: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) MarkDeviceSignedOut(ctx context.Context, credential, provider, subject string, at time.Time) (*domain.Device, error) {
+	if at.IsZero() {
+		return nil, errors.New("store: sign device out: no time")
+	}
+	n, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: sign device out: %w", err)
+	}
+	dev, err := scanDevice(d.db.QueryRowContext(ctx,
+		`UPDATE member_devices SET signed_out_at = MAX(signed_out_at, ?) WHERE credential = ? AND provider = ? AND subject = ?
+		 RETURNING `+deviceCols, n, credential, provider, subject))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: sign device out: %w", err)
+	}
+	return dev, nil
 }

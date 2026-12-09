@@ -34,6 +34,7 @@ func TestNoEdgeMessageChangesThePolicy(t *testing.T) {
 		"ownerless":                edgeproto.Ownerless{},
 		"directory":                edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: "x", Role: "admin", ExpiresAt: now.Add(time.Hour)}}},
 		"device_revoked":           edgeproto.DeviceRevoked{DeviceID: "dev-1"},
+		"device_sign_out_applied":  edgeproto.DeviceSignOutApplied{DeviceKey: deviceKeyLine(t), RevokedAt: now},
 		"account_deleted":          edgeproto.AccountDeleted{Provider: edgeproto.ProviderGitHub, Subject: "1"},
 		"account_deletion_applied": edgeproto.AccountDeletionApplied{Provider: edgeproto.ProviderGitHub, Subject: "1"},
 		"unenroll":                 edgeproto.Unenroll{},
