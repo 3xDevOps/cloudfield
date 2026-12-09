@@ -69,7 +69,7 @@ func (s *Service) summary(ctx context.Context, a edgeproto.AccountInfo) (edgepro
 		switch {
 		case row.Owner:
 			out.Owned = append(out.Owned, row.ServerInfo)
-		case row.Member:
+		case !row.Invited:
 			out.Member = append(out.Member, row.ServerInfo)
 		}
 	}

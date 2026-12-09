@@ -23,10 +23,27 @@ func (h *harness) linkByID(c *client, s *serverNode) (cli.LinkResult, error) {
 	return res, err
 }
 
-// The admin invites a GitHub login, the invitee signs in and links the
-// server by its id with no link, and is a member with the invited role on
-// that device and every other one its account signs in on. An invitation
-// that binds an account to an existing member still takes its link.
+// invitedOn reports whether c's server list marks serverID invited.
+func invitedOn(t *testing.T, c *client, serverID string) bool {
+	t.Helper()
+	servers, err := c.edge.Servers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range servers {
+		if s.ID == serverID {
+			return s.Invited
+		}
+	}
+	t.Fatalf("%s's servers %+v lack %s", c.user.Login, servers, serverID)
+	return false
+}
+
+// The admin invites a GitHub login, the edge lists the server to the
+// invitee as invited, the invitee links it by its id with no link, and is
+// a member with the invited role on that device and every other one its
+// account signs in on. An invitation that binds an account to an existing
+// member still takes its link.
 func TestJoinBySigningIn(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -37,11 +54,20 @@ func TestJoinBySigningIn(t *testing.T) {
 	ctl := h.control(al, a)
 
 	inviteLogin(t, ctl, bo, a.id, "collaborator")
+	if !invitedOn(t, bo, a.id) {
+		t.Fatal("bob's server list does not mark the server invited")
+	}
 	res, err := h.linkByID(bo, a)
 	if err != nil || res.Info.Member.Role != "collaborator" || res.Config.ServerID != a.id {
 		t.Fatalf("bob links by server id: %+v, %v", res.Info.Member, err)
 	}
 	member := a.memberOf(t, bob)
+	eventually(t, "the edge lists bob as a member", func() error {
+		if invitedOn(t, bo, a.id) {
+			return errors.New("still invited")
+		}
+		return nil
+	})
 	if invs := call[protocol.MemberInvitationListResult](t, ctl, protocol.MethodMemberInvitationList, struct{}{}); len(invs.Invitations) != 0 {
 		t.Fatalf("invitations after bob joined = %+v", invs.Invitations)
 	}

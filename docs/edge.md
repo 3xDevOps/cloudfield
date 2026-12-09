@@ -733,7 +733,11 @@ machine already uses, else `https://edge.cloudfield.ai`
 `edge-tokens.json` live in the client's config directory with mode 0600.
 `cfd servers` shows the access policy each server announced to the edge:
 `account` for every server of this release, `approved-devices` for an older
-one that still has a person approve each device.
+one that still has a person approve each device. The edge's server list
+(`GET /v1/servers`) sets `"invited": true` on a server that only an open
+invitation lists, which the account has not joined. An edge older than this
+release sends no such field; a server you are invited to then looks like any
+other until you join it.
 
 `cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm
@@ -860,8 +864,10 @@ id>#<secret>`. Opening it shows a page that opens the desktop app (**Open in
 Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**, or
 run `aether link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
-no claim secret passes through the edge. Until you join, the edge's Servers
-page marks that server **Invited**. A link whose server id or invitation id is
+no claim secret passes through the edge. The page also says the invited
+account can open the app, sign in with GitHub and select **Join** instead.
+Until you join, the edge's Servers page marks that server **Invited** and says
+the same. A link whose server id or invitation id is
 malformed gets a 404 page that says so.
 
 ### Access policy
