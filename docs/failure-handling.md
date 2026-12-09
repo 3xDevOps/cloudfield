@@ -2655,7 +2655,8 @@ server (at least one), each with one thread, in the order asked; a session
 asking again waits behind every session already waiting. A pack's check
 stops after 45 seconds plus a second per 25 KiB of the pack, at most 15
 minutes, which refuses the pack with `the check of the <n>-byte pack passed
-its <limit> limit` until it changes. A pack's check is not bound by a
+its <limit> limit` until it changes. A pause of a session's VM, whose clock
+goes on, takes at most a 64th of the limit. A pack's check is not bound by a
 read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
 when the check ends` until it ends. Evidence capture and checkout removal,
