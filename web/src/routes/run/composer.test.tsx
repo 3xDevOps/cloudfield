@@ -46,7 +46,9 @@ describe('session drop target status', () => {
     const dataTransfer = { types: ['Files'], items: [{ kind: 'file' }], files: [file] }
 
     fireEvent.dragEnter(field, { dataTransfer })
-    expect(screen.getByText('Drop to attach 1 file')).toBeDefined()
+    const label = screen.getByText('Drop to attach 1 file')
+    expect(label.previousElementSibling?.tagName, 'one row: the upload icon beside the label').toBe('svg')
+    expect(label.closest('[data-slot="drop-overlay"]')!.classList.contains('bg-chrome'), 'opaque over the one-line bar').toBe(true)
     fireEvent.drop(field, { dataTransfer })
     expect(screen.queryByText('Drop to attach 1 file')).toBeNull()
     await waitFor(() => expect(api.uploadTerminalFile).toHaveBeenCalledWith(file, 'run_docked_drop'))

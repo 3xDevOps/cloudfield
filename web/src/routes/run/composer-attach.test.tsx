@@ -302,4 +302,9 @@ describe('the drop overlay', () => {
     rerender(<DropOverlay count={1} refused={false} blocked="Uploading…" limit={0} />)
     expect(screen.getByRole('status').textContent).toBe('Uploading…')
   })
+
+  it('keeps its label on a solid card so the chat behind never runs through it', () => {
+    render(<DropOverlay count={1} refused={false} limit={8} />)
+    expect(screen.getByRole('status').parentElement!.classList.contains('bg-raised')).toBe(true)
+  })
 })

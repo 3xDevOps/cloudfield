@@ -713,7 +713,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
 export function Composer(props: ComposerProps) {
   const { run, dock } = props
-  const drop = useComposerDrop()
+  const drop = useComposerDrop(props.docked)
   const onDropStatus = props.onDropStatus ?? drop.reportStatus
   const self = useSelf(run.workspace_id)
   const cap = useCapability()

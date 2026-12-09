@@ -4997,10 +4997,11 @@ the same rows; closing it with files attached returns focus to the field unless 
 coarse pointer skips the popover: **+** opens the chooser directly and the
 chips carry the progress.
 
-Dragging files over the Chat pane shows a translucent dashed veil reading
-"Drop to attach n files". The conversation and composer use the same drop
-target, with the composer's current capacity and disabled state. The docked
-composer shows the same veil over its frame. Text and link drags are ignored.
+Dragging files over the Chat pane shows a translucent dashed veil with a solid
+card in its centre reading "Drop to attach n files". The conversation and
+composer use the same drop target, with the composer's current capacity and
+disabled state. The docked composer shows an opaque veil over its frame with
+the upload icon beside the label on one line. Text and link drags are ignored.
 The veil takes no pointer events, so the field keeps its caret. A refused drop
 reads "At most n files fit", "Uploading…", "At most 8 files" or "Files cannot
 be attached now" (the cursor then shows no drop). `useFileDrop` in
