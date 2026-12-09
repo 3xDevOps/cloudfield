@@ -1442,7 +1442,11 @@ first GitHub sign-in leaves it, with `internal/store/storetest/seedmember`:
 a GitHub identity and the gateway's device key, approved. The gateway then
 links by server id and the server's direct address. `join` also grants the
 admin's workspaces, as an invitation does. Specs about linking by address,
-invite codes or the Connect step still link through those.
+invite codes or the Connect step still link through those. A page linked
+through an edge keeps no saved state and no unfinished New session form
+across a reload ([privacy.md](privacy.md#what-the-app-stores-on-the-phone)),
+so specs about those call `keepSavedState(page)`, which shows the page its
+link without the edge.
 
 `aether.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a

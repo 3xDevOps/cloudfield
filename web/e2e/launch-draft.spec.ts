@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures'
-import { memberID, seedWorkspace } from './harness/setup'
+import { keepSavedState, memberID, seedWorkspace } from './harness/setup'
 
 test('outside clicks discard blank drafts and preserve drafts with tasks', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -7,6 +7,7 @@ test('outside clicks discard blank drafts and preserve drafts with tasks', async
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   aether.installClaudeACPMock(await memberID(alice))
+  await keepSavedState(page)
 
   await page.goto(alice.url)
   const nav = page.getByRole('navigation', { name: 'Cloudfield' })

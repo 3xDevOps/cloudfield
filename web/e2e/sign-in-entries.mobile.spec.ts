@@ -5,7 +5,6 @@
 import { expect } from '@playwright/test'
 
 import { dockerReachable } from './harness/server'
-import { seedWorkspace } from './harness/setup'
 import { test } from './mobile'
 import { expectLink, memberWithStandIn, pasteCode, signInDialog } from './sign-in'
 
@@ -14,8 +13,7 @@ test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 test.use({ colorScheme: 'dark' })
 
 test('Add a login… in the launch sheet adds one and comes back with it picked', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()
   const sheet = page.getByRole('dialog', { name: 'New session' })
