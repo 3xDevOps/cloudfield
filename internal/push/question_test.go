@@ -116,6 +116,33 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 	}
 }
 
+// Once a run's session withdrew loopingWithdrawals of its questions within
+// the hour, its next question goes to the digest instead of the phone.
+func TestWithdrawnQuestionsSendTheNextToTheDigest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Ask and withdraw", domain.LaunchACP)
+	for i := range loopingWithdrawals {
+		q := h.ask(run, fmt.Sprint("w", i), protocol.QuestionUrgencyBlocking)
+		phone.expect(t, notification{Title: "Ask and withdraw", Body: "Asks you: " + q.Text, Run: string(run.ID)})
+		if _, err := h.db.WithdrawQuestion(h.ctx, q.ID, run.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run, events.RunQuestionPayload{QuestionID: q.ID, State: protocol.QuestionWithdrawn})
+		phone.expect(t, notification{Title: "Ask and withdraw", Body: clearedBody, Run: string(run.ID), Clear: true})
+	}
+	next := h.ask(run, "w-next", protocol.QuestionUrgencyBlocking)
+	h.eventuallyQueued(h.ada, 1)
+	if item := h.digestItems(h.ada)[0]; item.Key != string(h.ada.ID)+"|question:"+next.ID {
+		t.Fatalf("digest item %+v, want the question after the withdrawals", item)
+	}
+	phone.expectNone(t, testQuiet)
+}
+
 // A question never stands in for the run's own status: a run that waits
 // on input pushes that, fyi question or not. Of a run's questions the most
 // urgent pushes, so an fyi asked first does not hide a blocking one, and
