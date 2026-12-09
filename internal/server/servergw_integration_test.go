@@ -95,7 +95,8 @@ func TestIntegrationServerGateway(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") ||
 		!strings.Contains(string(page), "the tailnet login ada@example.com is not a member of this server") ||
-		!strings.Contains(string(page), "run `cloudfield login`, then `cloudfield link '<invite link>'`") {
+		!strings.Contains(string(page), "run `cloudfield login`, then `cloudfield link '<invite link>'`") ||
+		!strings.Contains(string(page), "if that login is your GitHub account (<login>@github) or its verified email") {
 		t.Fatalf("dashboard page for an unknown login = %d %q: %s", resp.StatusCode, resp.Header.Get("Content-Type"), page)
 	}
 	var notMember webgate.ErrorBody

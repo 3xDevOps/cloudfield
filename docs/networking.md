@@ -65,7 +65,9 @@ signed in with GitHub and are on the tailnet too. It admits nobody.
    `server.info` announces `tailnet_addr`, the server's MagicDNS name and SSH
    port. The link records it, and the client tries it for two seconds before
    the edge on every connection. Off the tailnet it does not answer, and the
-   edge carries the connection with nothing printed.
+   edge carries the connection with nothing printed. A computer linked before
+   the server announced it, such as one linked before this release, takes the
+   route after `cfd link <server-id>` once.
 
 > [!WARNING]
 > The server looks for the tailscaled socket once, at startup. Start

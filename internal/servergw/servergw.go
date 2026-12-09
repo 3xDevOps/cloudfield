@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/webgate"
@@ -76,8 +77,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if _, err := g.member(r); errors.As(err, &notMember) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(w, notMember.Error()+".\n\nOnce your computer signed in with GitHub connects to this server over the tailnet, "+
-				"this dashboard knows you by your tailnet login.\n")
+			_, _ = io.WriteString(w, notMember.Error()+".\n\nThis dashboard knows you by your tailnet login once your computer, signed in with GitHub, "+
+				"connects to this server over the tailnet, if that login is your GitHub account (<login>@github) or its verified email. "+
+				"A computer linked before this server announced its tailnet address connects over the tailnet after: cloudfield link "+
+				edgeproto.ServerID(g.ssh.HostKey().PublicKey())+"\n")
 			return
 		}
 	}
