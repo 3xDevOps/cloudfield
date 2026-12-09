@@ -152,6 +152,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	defer e.fileWriteMu.Unlock()
 	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()
+	ctx = underEngineLocks(ctx)
 	if err = ctx.Err(); err != nil {
 		return EvidenceRevision{}, err
 	}
@@ -170,7 +171,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 			checkout = ""
 		}
 	}
-	staging, err := os.MkdirTemp("", "aether-evidence-")
+	staging, err := os.MkdirTemp("", "cloudfield-evidence-")
 	if err != nil {
 		return EvidenceRevision{}, fmt.Errorf("gitengine: stage evidence: %w", err)
 	}

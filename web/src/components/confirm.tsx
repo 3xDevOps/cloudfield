@@ -19,6 +19,8 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
  * Holds open until the server answers, and keeps its refusal on screen. Past
  * the deadline it can be closed; the request still finishes, `onDone` learns
  * whether the dialog is still open, and a failure then shows as a toast.
+ * After a confirmed action the opener may be gone, so `focusAfter`, when
+ * given, picks where focus goes.
  */
 export function Confirm({
   title,
@@ -27,6 +29,7 @@ export function Confirm({
   pending,
   onConfirm,
   onDone,
+  focusAfter,
   onClose,
   children,
 }: {
@@ -36,6 +39,7 @@ export function Confirm({
   pending?: string
   onConfirm: () => Promise<unknown>
   onDone?: (open: boolean) => void
+  focusAfter?: () => void
   onClose: () => void
   children?: ReactNode
 }) {
@@ -43,6 +47,7 @@ export function Confirm({
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
   const closed = useRef(false)
+  const confirmed = useRef(false)
   const returnFocus = useReturnFocus()
   const close = () => {
     closed.current = true
@@ -53,6 +58,7 @@ export function Confirm({
     setError(null)
     try {
       await onConfirm()
+      confirmed.current = true
       onDone?.(!closed.current)
       if (!closed.current) onClose()
     } catch (err) {
@@ -63,7 +69,14 @@ export function Confirm({
   }
   return (
     <AlertDialog open onOpenChange={() => (!busy || late) && close()}>
-      <AlertDialogContent {...returnFocus}>
+      <AlertDialogContent
+        {...returnFocus}
+        onCloseAutoFocus={(event) => {
+          if (!confirmed.current || !focusAfter) return returnFocus.onCloseAutoFocus(event)
+          event.preventDefault()
+          focusAfter()
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

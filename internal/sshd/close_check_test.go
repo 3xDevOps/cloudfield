@@ -15,9 +15,24 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+type fetchingMirrors struct {
+	*mirrorRPCFake
+	fetch func()
+}
+
+func (f fetchingMirrors) WarmAhead(context.Context, domain.WorkspaceID) error {
+	f.fetch()
+	return nil
+}
+
 func TestRunCloseCheckKinds(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	var fetch func()
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.Mirrors = fetchingMirrors{&mirrorRPCFake{}, func() { fetch() }}
+	})
+	// The merge of "dddd" reaches the server's repository only with a fetch.
+	fetch = func() { e.git.land("dddd") }
 	ctx := context.Background()
 	db := e.db
 	committed := time.Now().Add(-2 * time.Hour)
@@ -108,6 +123,20 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	mergedAfter := committed.Add(time.Hour)
 	shipped := newRun("shipped", pushed)
 	pr(shipped, 10, "merged", &mergedAfter)
+	// No pull request is recorded: the base branch holds the commit.
+	squashed := newRun("squashed", func(r *domain.Run) {
+		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "cccc", committed
+	})
+	e.git.land("cccc")
+	behind := newRun("behind", func(r *domain.Run) {
+		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "dddd", committed
+	})
+	ahead := newRun("ahead", func(r *domain.Run) {
+		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "eeee", committed
+	})
+	unreadable := newRun("unreadable", func(r *domain.Run) {
+		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "unreadable", committed
+	})
 	mailed := newRun("mailed", finished)
 	mail(quiet, mailed, time.Now().Add(-5*time.Minute))
 	read(mailed)
@@ -175,6 +204,16 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	}
 	e.runs.mu.Unlock()
 
+	t.Run("fetches the base branch", func(t *testing.T) {
+		// The merge reaches the server's repository only with the fetch.
+		var res protocol.RunCloseCheckResult
+		if err := controlClient(t, e).Call(protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{string(behind.ID)}}, &res); err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Runs) != 1 || !res.Runs[0].MergedPullRequest || len(res.Runs[0].Warnings) != 0 {
+			t.Errorf("run.close_check after the fetch = %+v, want merged with no warning", res.Runs)
+		}
+	})
 	for _, c := range []struct {
 		run     *domain.Run
 		outcome string
@@ -183,11 +222,15 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		{quiet, "", nil},
 		{protected, "", []protocol.CloseWarning{{Kind: "protected", Detail: "Protected: only its owner or an admin can steer, message or close it"}}},
 		{openPR, "", []protocol.CloseWarning{{Kind: "pull_request", Detail: "Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z", URL: "https://github.com/acme/api/pull/7", Number: 7, ObservedAt: "2026-11-03T18:20:00Z"}}},
-		{unmerged, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unmerged may not be merged: no merged pull request includes its last commit"}}},
+		{unmerged, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unmerged are not merged into its base branch"}}},
 		{unmerged, "merged", nil},
-		{stale, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-stale-merge may not be merged: no merged pull request includes its last commit"}}},
+		{stale, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-stale-merge are not merged into its base branch"}}},
 		{shipped, "", nil},
-		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge may not be merged: no merged pull request includes its last commit"}}},
+		{squashed, "", nil},
+		{behind, "", nil},
+		{ahead, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-ahead are not merged into main"}}},
+		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unreadable are not merged into main"}}},
+		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge are not merged into its base branch"}}},
 		{mailed, "", []protocol.CloseWarning{{Kind: "messages", Count: 2, RunIDs: []string{string(quiet.ID)},
 			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes"}}},
 		{member, "", nil},
@@ -227,7 +270,7 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		})
 	}
 	t.Run("merged pull request", func(t *testing.T) {
-		ids := []string{string(shipped.ID), string(stale.ID), string(extra.ID), string(unmerged.ID)}
+		ids := []string{string(shipped.ID), string(stale.ID), string(extra.ID), string(unmerged.ID), string(squashed.ID), string(ahead.ID)}
 		var res protocol.RunCloseCheckResult
 		if err := controlClient(t, e).Call(protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: ids}, &res); err != nil {
 			t.Fatal(err)
@@ -236,9 +279,10 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		for _, check := range res.Runs {
 			got[check.RunID] = check.MergedPullRequest
 		}
-		want := map[string]bool{string(shipped.ID): true, string(stale.ID): false, string(extra.ID): false, string(unmerged.ID): false}
+		want := map[string]bool{string(shipped.ID): true, string(stale.ID): false, string(extra.ID): false, string(unmerged.ID): false,
+			string(squashed.ID): true, string(ahead.ID): false}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("merged_pull_request = %v, want %v (only a merged pull request of the run's own repository that holds its last commit counts)", got, want)
+			t.Errorf("merged_pull_request = %v, want %v (the base branch holds the last commit, or a merged pull request of the run's own repository does)", got, want)
 		}
 	})
 
@@ -374,5 +418,34 @@ func TestRunCloseCheckLeavesOutADeletedSender(t *testing.T) {
 		if w.Kind == protocol.CloseWarningMessages && (len(w.RunIDs) != 0 || strings.Contains(w.Detail, string(sender.ID))) {
 			t.Fatalf("messages warning = %+v, want the deleted sender counted, not named", w)
 		}
+	}
+}
+
+func TestWorkMergedKeepsToItsTimeAndItsFetches(t *testing.T) {
+	t.Parallel()
+	git := &fakeGit{}
+	git.land("cccc")
+	s := &Server{cfg: Config{Git: git}}
+	run := &domain.Run{ID: "run-1", WorkspaceID: "ws-1", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: "cccc"}
+	if !s.workMerged(context.Background(), run, nil, true) {
+		t.Fatal("a commit the base branch holds reads as not merged")
+	}
+	spent := context.WithValue(context.Background(), landedByKey{}, time.Now().Add(-time.Second))
+	if s.workMerged(spent, run, nil, true) {
+		t.Fatal("a request past its time still read the repository")
+	}
+
+	if !s.claimLandedRefresh("ws-1") || s.claimLandedRefresh("ws-1") {
+		t.Fatal("want the first fetch of a workspace claimed and the next one refused")
+	}
+	// A refused check does not push the next fetch back.
+	started := time.Now().Add(-landedRefreshEvery + 5*time.Second)
+	s.landedRefreshed["ws-1"] = started
+	if s.claimLandedRefresh("ws-1") || !s.landedRefreshed["ws-1"].Equal(started) {
+		t.Fatal("a check inside the window claimed a fetch or moved the window")
+	}
+	s.landedRefreshed["ws-1"] = time.Now().Add(-landedRefreshEvery)
+	if !s.claimLandedRefresh("ws-1") {
+		t.Fatal("no fetch once the last one is old")
 	}
 }

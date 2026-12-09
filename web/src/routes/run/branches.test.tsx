@@ -1,0 +1,207 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { api } from '@/lib/api'
+import type { RecordedPullRequest, RunGitStatusResult, RunPRFeedbackResult, RunPullRequest } from '@/lib/types'
+import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { RunBranches } from '@/routes/run/branches'
+import { useRunPullRequest } from '@/routes/run/pull-request'
+import { byRank, joinPullRequests, useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
+import { useStore } from '@/store'
+import { toRecord } from '@/store/runs'
+import { bob, run, serverInfo, workspace } from '@/test/fixtures'
+
+vi.mock('@/lib/api', async () => {
+  const { fakeApi } = await import('@/test/fixtures')
+  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error }
+})
+
+const output = { exit_code: 0, truncated: false }
+const origin = 'git@github.com:acme/app.git'
+const docs = { ...workspace, id: 'wsp_docs', name: 'docs-site' }
+const agent = { localControl: true, steerable: true, controlUnavailable: false } as AgentTerminal
+const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+const old = '2026-08-14T10:00:00Z'
+
+function status(branch: string): RunGitStatusResult {
+  return {
+    branch, head: 'a'.repeat(40), detached: false, unborn: false, changes: [], truncated: false,
+    account_member_id: serverInfo.member.id, account_name: 'Alice', identity: 'alice',
+    remotes: [{ name: 'origin', fetch_urls: [origin], push_urls: [origin] }], output,
+  }
+}
+
+function tracked(number: number, over: Partial<RunPullRequest> = {}): RunPRFeedbackResult {
+  return {
+    identity: 'alice', account_member_id: serverInfo.member.id, checks: [{ name: 'lint', status: 'completed', conclusion: 'failure' }],
+    comments: [], reviews: [], review_comments: [], truncated: false, output,
+    pull_request: {
+      number, url: `https://github.com/acme/app/pull/${number}`, state: 'open', title: 'Retry uploads', draft: false, repository: 'acme/app',
+      base_branch: 'main', head_repository: 'acme/app', head_branch: 'fix/retry', head_oid: 'a'.repeat(40), ...over,
+    },
+  }
+}
+
+function recorded(number: number, over: Partial<RecordedPullRequest> = {}): RecordedPullRequest {
+  return { repository: 'acme/app', number, url: `https://github.com/acme/app/pull/${number}`, state: 'merged', checked_at: old, title: `Change ${number}`, ...over }
+}
+
+function Harness({ record }: { record: ReturnType<typeof toRecord> }) {
+  useRecordedPullRequestReads(record)
+  const pullRequest = useRunPullRequest(record, agent, 'Claude Code', nav)
+  return <>{pullRequest.panel}<RunBranches run={record} pullRequest={pullRequest} nav={nav} inset={false} /></>
+}
+
+let sequence = 0
+function renderFor(prs: RecordedPullRequest[], over: Parameters<typeof run>[0] = {}) {
+  const record = toRecord(run({ id: `run_branches_${++sequence}`, ...over }))
+  useStore.setState({ runs: { [record.id]: record } })
+  vi.mocked(api.runWithPullRequests).mockResolvedValue({ run: record, pull_requests: prs })
+  render(<Harness record={record} />)
+  return record
+}
+
+const titles = (list: HTMLElement) => within(list).getAllByRole('link').map((link) => link.textContent)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  useStore.setState({
+    info: serverInfo, capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    workspaces: { [workspace.id]: { ...workspace, origin }, [docs.id]: { ...docs, origin: 'git@github.com:acme/docs.git' } },
+  })
+  vi.mocked(api.runGitStatus).mockResolvedValue(status('fix/retry'))
+  vi.mocked(api.runPRFeedback).mockResolvedValue({ ...tracked(7), pull_request: null })
+})
+
+it('joins the tracked pull request into the recorded ones by repository and number, tracked fields first', () => {
+  const live = { ...tracked(7).pull_request!, checks: { tone: 'failed' as const, text: '1 failing' } }
+  const joined = joinPullRequests([recorded(9, { state: 'open' }), recorded(7, { repository: 'Acme/App', state: 'open', title: 'Old title' })], [live])
+  expect(joined.map((pr) => [pr.number, pr.title, pr.checked_at])).toEqual([[9, 'Change 9', old], [7, 'Retry uploads', old]])
+  expect(joinPullRequests([recorded(9)], [live]).map((pr) => pr.number)).toEqual([7, 9])
+  expect([recorded(3), recorded(9, { state: 'open' }), { ...live, number: 8 }].sort(byRank).map((pr) => pr.number)).toEqual([8, 9, 3])
+})
+
+it('names a base branch only when it is not the repo\'s, falling back to the workspace setting', async () => {
+  renderFor([recorded(9, { state: 'open', head_branch: 'fix/docs', base_branch: workspace.base_branch })], { base_branch: undefined })
+  const list = await screen.findByRole('list', { name: 'Pull requests' })
+  expect(within(list).getByRole('listitem').textContent).not.toContain(' into ')
+})
+
+it('lists the tracked pull request with its checks, then the other open ones, then the newest finished ones', async () => {
+  vi.mocked(api.runPRFeedback).mockResolvedValue(tracked(7))
+  renderFor([
+    recorded(9, { state: 'open', draft: true, head_branch: 'fix/docs', base_branch: 'release' }),
+    recorded(8),
+    recorded(7, { repository: 'Acme/App', state: 'open', title: 'Old title' }),
+    recorded(6, { state: 'closed', head_branch: 'fix/old', base_branch: 'main' }),
+    recorded(5),
+    recorded(4),
+    recorded(3),
+  ], { base_branch: 'main' })
+
+  const list = await screen.findByRole('list', { name: 'Pull requests' })
+  await waitFor(() => expect(titles(list)).toEqual(['Retry uploads', 'Change 9', 'Change 8', 'Change 6', 'Change 5']))
+  expect(within(list).getByRole('link', { name: 'Pull request #7 on GitHub: Retry uploads' })).toHaveProperty('href', 'https://github.com/acme/app/pull/7')
+  expect(within(list).getAllByRole('listitem')[1]!.textContent).toMatch(/^Change 9#9fix\/docs into release · Draft · checked .+ ago$/)
+  expect(within(list).getByRole('img', { name: 'Closed' })).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 earlier' }))
+  expect(titles(list)).toEqual(['Retry uploads', 'Change 9', 'Change 8', 'Change 6', 'Change 5', 'Change 4', 'Change 3'])
+  expect(screen.queryByRole('button', { name: /earlier/ })).toBeNull()
+
+  fireEvent.click(within(list).getByRole('button', { name: '1 failing' }))
+  expect(await screen.findByRole('dialog', { name: 'Pull request #7' })).toBeTruthy()
+})
+
+it('shows the checks as text on a touch screen, where the title takes the tap', async () => {
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({ ...original(query), matches: query === '(pointer: coarse)' })) as typeof window.matchMedia
+  try {
+    vi.mocked(api.runPRFeedback).mockResolvedValue(tracked(7))
+    renderFor([recorded(7, { state: 'open' })])
+    const list = await screen.findByRole('list', { name: 'Pull requests' })
+    await waitFor(() => expect(within(list).getByText('1 failing')).toBeTruthy())
+    expect(within(list).queryByRole('button')).toBeNull()
+  } finally {
+    window.matchMedia = original
+  }
+})
+
+it.each([[2, 2, null], [4, 4, null], [10, 3, 'Show 7 earlier']])('shows %i finished pull requests as %i rows', async (count, rows, more) => {
+  renderFor(Array.from({ length: count }, (_, i) => recorded(100 - i)))
+  const list = await screen.findByRole('list', { name: 'Pull requests' })
+  expect(within(list).getAllByRole('listitem')).toHaveLength(rows)
+  expect(screen.queryByRole('button', { name: /earlier/ })?.textContent ?? null).toBe(more)
+})
+
+it('keeps the branch and last commit, and the branch the checkout moved to, with no list while there is no pull request', async () => {
+  vi.mocked(api.runGitStatus).mockResolvedValue(status('fix/elsewhere'))
+  const record = renderFor([], { last_commit: 'b'.repeat(40), last_commit_at: old })
+  const section = within(await screen.findByRole('region', { name: 'Branch and pull requests' }))
+  expect(section.getByRole('button', { name: `Copy branch ${record.branch}` })).toBeTruthy()
+  expect(section.getByText('bbbbbbbb')).toBeTruthy()
+  await waitFor(() => expect(section.getByText('fix/elsewhere').parentElement!.textContent).toBe('now on fix/elsewhere'))
+  expect(section.queryByRole('list')).toBeNull()
+})
+
+it('groups a multi-repo session by repo, each with its changes and its own checks', async () => {
+  const url = 'https://github.com/acme/docs/pull/4'
+  vi.mocked(api.runPRFeedback).mockImplementation(async ({ repo }) => (repo ? tracked(4, { repository: 'acme/docs', url }) : { ...tracked(7), pull_request: null }))
+  renderFor([recorded(4, { repo: docs.id, repository: 'acme/docs', url }), recorded(3, { repo: docs.id, repository: 'acme/docs', url: 'https://github.com/acme/docs/pull/3' })], {
+    repos: [
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
+      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
+    ],
+  })
+  const section = within(await screen.findByRole('region', { name: 'Branches and pull requests' }))
+  expect(section.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([workspace.name, docs.name])
+  const list = await section.findByRole('list', { name: 'Pull requests in docs-site' })
+  await waitFor(() => expect(titles(list)).toEqual(['Retry uploads', 'Change 3']))
+  expect(section.queryByRole('list', { name: `Pull requests in ${workspace.name}` })).toBeNull()
+  fireEvent.click(section.getByRole('button', { name: 'Open changes in docs-site' }))
+  expect(nav.go).toHaveBeenCalledWith('changes', undefined, { repo: docs.id })
+  fireEvent.click(within(list).getByRole('button', { name: '1 failing' }))
+  expect(await screen.findByRole('dialog', { name: 'Pull request #4' })).toBeTruthy()
+})
+
+it('reads again on a run.pr event for the session', async () => {
+  const record = renderFor([])
+  await waitFor(() => expect(api.runWithPullRequests).toHaveBeenCalledTimes(1))
+  vi.mocked(api.runWithPullRequests).mockResolvedValue({ run: record, pull_requests: [recorded(3)] })
+  act(() => useStore.getState().bumpWorkflowSignal('prSeq', record.id))
+  expect(await screen.findByRole('link', { name: 'Pull request #3 on GitHub: Change 3' })).toBeTruthy()
+  act(() => useStore.getState().bumpWorkflowSignal('prSeq', 'run_other'))
+  expect(api.runWithPullRequests).toHaveBeenCalledTimes(2)
+})
+
+it('asks GitHub again, once per repo and visit, about an ended session\'s open pull requests checked over 10 minutes ago', async () => {
+  const site = { ...docs, id: 'wsp_site', name: 'site' }
+  const record = renderFor([
+    recorded(5, { state: 'open' }),
+    recorded(4, { state: 'open' }),
+    recorded(3, { state: 'open', repo: docs.id }),
+    recorded(2, { state: 'open', repo: site.id, checked_at: new Date().toISOString() }),
+  ], {
+    status: 'completed',
+    repos: [
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
+      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
+      { workspace_id: site.id, name: site.name, path: '/repos/site', branch: 'aether/run-multi', primary: false },
+    ],
+  })
+  await waitFor(() => expect(api.runWithPullRequests).toHaveBeenCalledTimes(3))
+  expect(vi.mocked(api.runPRStatus).mock.calls).toEqual([[{ run_id: record.id }], [{ run_id: record.id, repo: docs.id }]])
+})
+
+it('refreshes an ended session you launched or pay for, and leaves the others to their account', async () => {
+  const ended = { status: 'completed' as const }
+  for (const over of [{ member_id: bob.id, account_member_id: bob.id }, { launched_by: bob.id, account_member_id: bob.id }]) {
+    renderFor([recorded(5, { state: 'open' })], { ...ended, ...over })
+    await screen.findByRole('list', { name: 'Pull requests' })
+    cleanup()
+  }
+  expect(api.runPRStatus).not.toHaveBeenCalled()
+  const launched = renderFor([recorded(5, { state: 'open' })], { ...ended, account_member_id: bob.id })
+  await waitFor(() => expect(api.runPRStatus).toHaveBeenCalledWith({ run_id: launched.id }))
+  cleanup()
+  const paid = renderFor([recorded(5, { state: 'open' })], { ...ended, member_id: bob.id })
+  await waitFor(() => expect(api.runPRStatus).toHaveBeenCalledWith({ run_id: paid.id }))
+})

@@ -11,7 +11,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
+import { CalloutRow } from '@/components/ui/callout'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, errorSentence, timeAgo } from '@/lib/format'
@@ -67,6 +67,7 @@ export function StallCallout({ run, agent, rows, nav }: {
     if (!stalled) setConfirm(undefined)
   }, [stalled])
   if (!stalled) return null
+  const reason = `${plainReason(run.reason!)}.`
   const lastPrompt = [...rows].reverse().find((row): row is Extract<SessionRow, { kind: 'user' }> =>
     row.kind === 'user' && (row.delivery === undefined || row.delivery === 'Sent') && !reportReminderLeads.some((lead) => row.body.startsWith(lead)))
 
@@ -102,9 +103,11 @@ export function StallCallout({ run, agent, rows, nav }: {
 
   return (
     <>
-      <Callout
+      <CalloutRow
         tone="waiting"
         title="Possibly stalled"
+        inline={reason}
+        note={error && `Could not read the agent’s progress: ${error}`}
         actions={
           <>
             <Button size="sm" variant="secondary" disabled={busy || !control.canAct} hint={control.canAct ? 'Cancels the agent’s turn. Costs nothing.' : 'Take control of the conversation to stop its turn'} onClick={stop}>
@@ -127,9 +130,9 @@ export function StallCallout({ run, agent, rows, nav }: {
           </>
         }
       >
-        <p>{plainReason(run.reason!)}.</p>
+        <p>{reason}</p>
         {liveness && (
-          <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-ui-sm text-muted">
+          <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-muted">
             <dt>Last progress</dt>
             <dd><LastProgress liveness={liveness} now={now} /></dd>
             {liveness.phase && (
@@ -142,9 +145,8 @@ export function StallCallout({ run, agent, rows, nav }: {
             <dd>{liveness.transport}</dd>
           </dl>
         )}
-        {error && <p className="mt-1 text-ui-sm text-muted">Could not read the agent’s progress: {error}</p>}
-        <p className="mt-1 text-ui-sm text-muted">Cloudfield restarts nothing on its own. A slow model can still answer.</p>
-      </Callout>
+        <p className="mt-1 text-muted">Cloudfield restarts nothing on its own. A slow model can still answer.</p>
+      </CalloutRow>
       <AlertDialog open={confirm !== undefined} onOpenChange={(open) => { if (!open) setConfirm(undefined) }}>
         <AlertDialogContent>
           <AlertDialogHeader>

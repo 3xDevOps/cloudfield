@@ -108,7 +108,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// a sign-in of the other kind there.
 	sign := purpose == EnvironmentPurposeLogin
 	mounts := []runtime.Mount{
-		{HostPath: dir, Subpath: memberhome.LoginCredentials, ContainerPath: path.Join(home, paths[0]), ReadOnly: !sign && console},
+		s.pinned(runtime.Mount{HostPath: dir, Subpath: memberhome.LoginCredentials, ContainerPath: path.Join(home, paths[0]), ReadOnly: !sign && console}),
 		{HostPath: dir, Subpath: memberhome.LoginAnthropic, ContainerPath: path.Join(home, memberhome.AnthropicProfileDir), ReadOnly: !sign && !console},
 	}
 	configDir := filepath.Join(s.accountConfigRoot(), string(run.ID))

@@ -1,4 +1,6 @@
-import type { Run, RunAccountPayload, RunHistory, RunInputRequest, RunReviewPayload, RunStatus, RunStatusPayload } from '@/lib/types'
+import { resolveMember } from '@/lib/member-name'
+import type { Run, RunAccountPayload, RunHistory, RunInputRequest, RunOwnerCounts, RunReviewPayload, RunStatus, RunStatusPayload } from '@/lib/types'
+import type { RootState } from '@/store'
 import { nextActivity, type AgentPayload, type ToolActivity } from '@/store/activity'
 import type { SliceCreator } from '@/store/slice'
 import { closeRun, tilesAfter } from '@/store/tiles'
@@ -116,22 +118,28 @@ export interface PredictionMarker {
   waiting?: boolean
 }
 
+export interface OwnerCounts {
+  finished: number
+  archived: number
+  /** Of the finished sessions of any depth that are not archived, and of the archived ones, those that ended failed or interrupted. */
+  failed: number
+  archivedFailed: number
+}
+
 /**
  * One workspace's finished sessions the server holds and this store does
  * not: `run.list` answers them a page at a time. `before` and
  * `archivedBefore` start the next pages; each is absent when nothing older
  * is left.
  */
-export interface RunsLeft {
-  finished: number
-  finishedMine: number
-  archived: number
-  archivedMine: number
-  /** Of the finished sessions of any depth that are not archived, and of the archived ones, those that ended failed or interrupted. */
-  failed: number
-  failedMine: number
-  archivedFailed: number
-  archivedFailedMine: number
+export interface RunsLeft extends OwnerCounts {
+  /**
+   * The same counts by the member id each session names. A server from
+   * before them counts only the viewer's: `owners` then holds theirs alone
+   * and `viewerOnly` is set, or is absent while the viewer is unknown.
+   */
+  owners?: Record<string, OwnerCounts>
+  viewerOnly?: true
   before?: string
   archivedBefore?: string
   /** The workspace's own newest finished sessions are read: a load answers one page across every workspace. */
@@ -233,34 +241,53 @@ function endedBadly(run: Pick<Run, 'status'>): boolean {
 }
 
 /** `left` less one finished session the store now holds; `runs` are the sessions held with it. */
-function fewer(left: Counts, run: RunRecord, runs: Record<string, RunRecord>, viewerID: string | undefined): Counts {
-  const next = { ...left }
-  const take = (all: keyof Counts, mine: keyof Counts) => {
-    next[all] = Math.max(0, next[all] - 1)
-    if (run.member_id === viewerID) next[mine] = Math.max(0, next[mine] - 1)
+function fewer(left: Counts, run: RunRecord, runs: Record<string, RunRecord>): Counts {
+  const less = (counts: OwnerCounts): OwnerCounts => {
+    const next = { ...counts }
+    const take = (key: keyof OwnerCounts) => {
+      next[key] = Math.max(0, next[key] - 1)
+    }
+    // A held subsession is no row, and still one of the sessions that failed.
+    if (!listedUnder(run, runs)) take(run.archived_at ? 'archived' : 'finished')
+    if (endedBadly(run)) take(run.archived_at ? 'archivedFailed' : 'failed')
+    return next
   }
-  // A held subsession is no row, and still one of the sessions that failed.
-  if (!listedUnder(run, runs)) {
-    if (run.archived_at) take('archived', 'archivedMine')
-    else take('finished', 'finishedMine')
-  }
-  if (endedBadly(run)) {
-    if (run.archived_at) take('archivedFailed', 'archivedFailedMine')
-    else take('failed', 'failedMine')
-  }
+  const next: Counts = { ...left, ...less(left) }
+  const own = left.owners?.[run.member_id]
+  if (own) next.owners = { ...left.owners, [run.member_id]: less(own) }
   return next
 }
 
+const ownerCounts = (c: Omit<RunOwnerCounts, 'member_id'>): OwnerCounts => ({ finished: c.finished, archived: c.archived, failed: c.failed, archivedFailed: c.archived_failed })
+
 /** What `h` counts less the finished sessions of its workspace that `runs` holds. */
 function runsLeft(h: RunHistory, runs: Record<string, RunRecord>, viewerID: string | undefined): Counts {
-  let left: Counts = {
-    finished: h.finished, finishedMine: h.finished_mine, archived: h.archived, archivedMine: h.archived_mine,
-    failed: h.failed, failedMine: h.failed_mine, archivedFailed: h.archived_failed, archivedFailedMine: h.archived_failed_mine,
+  let left: Counts = ownerCounts(h)
+  if (h.owners) {
+    left.owners = Object.fromEntries(h.owners.map((o) => [o.member_id, ownerCounts(o)]))
+  } else if (viewerID) {
+    left.owners = { [viewerID]: { finished: h.finished_mine, archived: h.archived_mine, failed: h.failed_mine, archivedFailed: h.archived_failed_mine } }
+    left.viewerOnly = true
   }
   for (const run of Object.values(runs)) {
-    if (run.workspace_id === h.workspace_id && isTerminal(run.status)) left = fewer(left, run, runs, viewerID)
+    if (run.workspace_id === h.workspace_id && isTerminal(run.status)) left = fewer(left, run, runs)
   }
   return left
+}
+
+/**
+ * What `left` counts of the sessions of `owner`, a member id, with every
+ * id merged into that member; everyone's when `owner` is empty, or when an
+ * older server, which counts only the viewer's, did not count theirs.
+ */
+export function leftFor(left: RunsLeft, owner: string, names: Pick<RootState, 'members' | 'mergedInto'>): OwnerCounts {
+  if (!owner || !left.owners || (left.viewerOnly && !left.owners[owner])) return left
+  const sum: OwnerCounts = { finished: 0, archived: 0, failed: 0, archivedFailed: 0 }
+  for (const [id, counts] of Object.entries(left.owners)) {
+    if (resolveMember(names, id).member?.id !== owner) continue
+    for (const key of Object.keys(sum) as (keyof OwnerCounts)[]) sum[key] += counts[key]
+  }
+  return sum
 }
 
 export interface RunsSlice {
@@ -340,12 +367,11 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       )
       countSubsessions(records, runs, [], true)
       const listed = (runID: string) => runID in records || runID in s.deletingRuns
-      const viewerID = s.info?.member.id
       const left: Record<string, RunsLeft> = {}
-      for (const h of history ?? []) left[h.workspace_id] = { ...runsLeft(h, records, viewerID), before: h.next_before, read: h.next_before === undefined, archivedRead: false }
+      for (const h of history ?? []) left[h.workspace_id] = { ...runsLeft(h, records, s.info?.member.id), before: h.next_before, read: h.next_before === undefined, archivedRead: false }
       for (const h of archived) {
         const finished = left[h.workspace_id]
-        left[h.workspace_id] = { before: finished?.before, read: finished?.read === true, ...runsLeft(h, records, viewerID), archivedBefore: h.next_before, archivedRead: true }
+        left[h.workspace_id] = { before: finished?.before, read: finished?.read === true, ...runsLeft(h, records, s.info?.member.id), archivedBefore: h.next_before, archivedRead: true }
       }
       return {
         runs: records,
@@ -385,7 +411,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         const run = records[id]
         const counted = run && left[run.workspace_id]
         // A finished session read outside its page was one the server counted and the store did not hold.
-        if (counted && !s.runs[id] && isTerminal(run.status)) left[run.workspace_id] = { ...counted, ...fewer(counted, run, records, s.info?.member.id) }
+        if (counted && !s.runs[id] && isTerminal(run.status)) left[run.workspace_id] = { ...counted, ...fewer(counted, run, records) }
       }
       return { runs: records, runsLeft: left }
     }),
@@ -397,7 +423,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       const runs = { ...s.runs, [run.id]: next }
       const left = s.runsLeft[next.workspace_id]
       if (current || !left || !isTerminal(next.status)) return { runs }
-      return { runs, runsLeft: { ...s.runsLeft, [next.workspace_id]: { ...left, ...fewer(left, next, runs, s.info?.member.id) } } }
+      return { runs, runsLeft: { ...s.runsLeft, [next.workspace_id]: { ...left, ...fewer(left, next, runs) } } }
     }),
   removeRun: (runID) =>
     set((s) => {

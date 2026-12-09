@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { flushSync } from 'react-dom'
 
 /** True only once `active` has held for `delayMs`, so a fast operation never flashes a spinner. */
 export function useDelayed(active: boolean, delayMs = 200): boolean {
@@ -42,8 +43,14 @@ export function useDrag(): () => AbortController {
   }, [])
 }
 
-/** The element's content box in whole CSS pixels; zero until it is laid out. */
-export function useElementSize<T extends HTMLElement>(): [(node: T | null) => void, { width: number; height: number }] {
+/**
+ * The element's content box in whole CSS pixels; zero until it is laid out.
+ * With `beforePaint`, a new size re-renders inside the observer's callback, so a
+ * layout chosen from it is painted in the frame the size changes, not one later.
+ * Not the default: a re-render that resizes an element observed higher up ends the
+ * observer loop with an error.
+ */
+export function useElementSize<T extends HTMLElement>(beforePaint = false): [(node: T | null) => void, { width: number; height: number }] {
   const [node, setNode] = useState<T | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
@@ -55,11 +62,43 @@ export function useElementSize<T extends HTMLElement>(): [(node: T | null) => vo
     }
     // The observer's first report lands after a paint; a layout chosen from the size must not flash.
     measure(node.getBoundingClientRect())
-    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect))
+    const observer = new ResizeObserver(([entry]) => (beforePaint ? flushSync(() => measure(entry.contentRect)) : measure(entry.contentRect)))
     observer.observe(node)
     return () => observer.disconnect()
   }, [node])
   return [setNode, size]
+}
+
+/**
+ * A ref that gives a bar room for the main view tab only while it sits beside it, as a bar stuck to the top of a scroller
+ * under other rows does once they scroll away or go. It sets the style itself, so a scroll re-renders nothing.
+ */
+export function tabRoomWhileUp(bar: HTMLElement | null) {
+  const pane = bar?.closest<HTMLElement>('[data-main-pane]')
+  if (!bar || !pane) return
+  const place = () => {
+    const tab = getComputedStyle(pane)
+    const corner = pane.getBoundingClientRect()
+    const at = bar.getBoundingClientRect()
+    // Rounded: at a fractional zoom a bar laid right under the tab measures a hair less than the tab's height.
+    const beside = Math.round(at.top - corner.top) < parseFloat(tab.getPropertyValue('--main-tab-h'))
+      && Math.round(at.left - corner.left) < parseFloat(tab.getPropertyValue('--main-tab-w'))
+    bar.style.setProperty('--tab-room', beside ? '1' : '0')
+  }
+  place()
+  pane.addEventListener('scroll', place, { capture: true, passive: true })
+  // A row coming or going above the bar moves it without resizing anything it sits in.
+  const resized = new ResizeObserver(place)
+  const changed = new MutationObserver(place)
+  for (let node: HTMLElement | null = bar; node && node !== pane.parentElement; node = node.parentElement) {
+    resized.observe(node)
+    changed.observe(node, { childList: true })
+  }
+  return () => {
+    pane.removeEventListener('scroll', place, { capture: true })
+    resized.disconnect()
+    changed.disconnect()
+  }
 }
 
 export const coarsePointer = '(pointer: coarse)'

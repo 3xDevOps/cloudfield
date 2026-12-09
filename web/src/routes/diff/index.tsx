@@ -10,6 +10,7 @@ import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
 import { extraRepoCount } from '@/lib/repos'
 import { coarsePointer, useElementSize, useMediaQuery } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
@@ -20,6 +21,7 @@ import { PublishHosts } from '@/routes/diff/publish-dialog'
 import { ReviewBar } from '@/routes/diff/review-bar'
 import { allRepos, AllRepos, RepoChanges, RepoTabs, useSelectedRepo } from '@/routes/diff/repo-changes'
 import { useRepoRuns } from '@/routes/diff/repos'
+import { SessionReported } from '@/routes/diff/session-reported'
 import { SummaryStrip } from '@/routes/diff/strip'
 import { Unplaced } from '@/routes/diff/unplaced'
 import { openInFiles } from '@/routes/files/open'
@@ -32,6 +34,9 @@ import { comparisonFrom, comparisonScope, initialDiff, readCheckpoints, type Com
 
 /** A stored patch longer than this is not re-fetched on a new snapshot: the reader chooses when. */
 const largeStored = 1024 * 1024
+
+/** A view shorter than this shows the one-row git card, so the strip and the first files stay in sight under it. */
+const fullCardHeight = 520
 
 function useParsed(patch: string): PatchFile[] {
   const previous = useRef<PatchFile[]>([])
@@ -52,7 +57,7 @@ function RepoSwitch({ runID, agent, agentName }: { runID: string; agent: AgentTe
   const primary = repos.find((item) => item.repo.primary)!.repo.workspace_id
   const caps = useCapability()
   const views = (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
+    <div className="tab-room-first flex h-full min-h-0 min-w-0 flex-col">
       <RepoTabs run={run} selected={selected === allRepos ? allRepos : (entry?.repo.workspace_id ?? primary)} />
       <div className="min-h-0 flex-1">
         {selected === allRepos ? (
@@ -93,6 +98,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const [start, setStart] = useState<HTMLDivElement | null>(null)
   const startMargin = useOffsetTop(content, start)
   const [setToolbar, toolbar] = useElementSize<HTMLDivElement>()
+  const [setPane, pane] = useElementSize<HTMLDivElement>(true)
   const from = comparisonFrom(comparison, state.forkTree)
   const behind = usePatch(run ? runID : '', from)
   // The stored patch answers for one comparison; another one's is not shown as this one's.
@@ -161,17 +167,17 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
     />
   )
   return (
-    <div className="@container flex h-full min-h-0 min-w-0 bg-canvas">
+    <div ref={setPane} className="@container flex h-full min-h-0 min-w-0 bg-canvas">
       {files.length > 0 && <FileList files={files} current={current} onJump={jump} />}
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
+        className={cn('min-w-0 flex-1 overflow-x-hidden overflow-y-auto', files.length > 0 && '@min-[780px]:clear-of-tab')}
       >
-        <div ref={setContent} className="relative">
+        <div ref={setContent} className="tab-room-first relative">
           <Land run={run} />
-          <div className="p-2 empty:hidden">
-            <GitFlow runId={run.id} />
+          <div className="px-2 pt-tab-2 pb-2 empty:hidden">
+            <GitFlow runId={run.id} compact={pane.height > 0 && pane.height < fullCardHeight} onChanges />
           </div>
           <div ref={setToolbar} className="sticky top-0 z-20">
             <SummaryStrip
@@ -190,6 +196,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               onJump={jump}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
               publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0)}
+              asOf={notCurrent ? state.checkpoints[0]?.time : undefined}
             />
             <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
           </div>
@@ -208,7 +215,10 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
             </Callout>
           )}
           {notCurrent && (
-            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>{notCurrent.error}</Callout>
+            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>
+              <p>{notCurrent.error}</p>
+              <SessionReported text={notCurrent.reported} />
+            </Callout>
           )}
           {failed && (
             <Callout tone="failed" role="alert" className="m-2">

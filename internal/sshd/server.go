@@ -173,6 +173,9 @@ type Config struct {
 	// re-checks its authorization; zero means defaultRevalidateInterval.
 	// Unexported test knob.
 	revalidateInterval time.Duration
+	// prSearchEvery is how often a session's pull requests are searched
+	// for at most; zero means defaultPRSearchEvery. Unexported test knob.
+	prSearchEvery time.Duration
 	// release, build and hotfix are the release this server reports and
 	// gates clients on; an empty release means this binary's.
 	// Unexported test knobs.
@@ -184,8 +187,19 @@ type Server struct {
 	cfg Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
+	// landedRefreshed holds, under landedMu, when a close check last
+	// started a fetch of each workspace's base branch.
+	landedMu        sync.Mutex
+	landedRefreshed map[domain.WorkspaceID]time.Time
 	sshCfg          *ssh.ServerConfig
 	hostKey         ssh.Signer
+	// prSearched holds, under prMu, the sessions whose pull requests were
+	// searched for in the last prSearchEvery, true for one to search again
+	// when that ends. prSearches holds each member's *rate.Limiter of
+	// those searches.
+	prMu       sync.Mutex
+	prSearched map[domain.RunID]bool
+	prSearches sync.Map
 	// handshakes and edgeHandshakes are separate pre-auth budgets, so a
 	// flood relayed by an edge cannot shed direct and tailnet clients.
 	handshakes     chan struct{}
@@ -342,6 +356,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.revalidateInterval <= 0 {
 		cfg.revalidateInterval = defaultRevalidateInterval
 	}
+	if cfg.prSearchEvery <= 0 {
+		cfg.prSearchEvery = defaultPRSearchEvery
+	}
 	if cfg.release == "" {
 		running := selfupdate.Running()
 		cfg.release, cfg.build, cfg.hotfix = running.Version, running.Build, running.Hotfix
@@ -364,6 +381,7 @@ func New(cfg Config) (*Server, error) {
 		controlFrames:    make(map[domain.MemberID]struct{}),
 		controlAttaches:  make(map[string]map[string]controlAttach),
 		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]int),
+		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
 		hosts:            newHostRegistry(),
@@ -455,17 +473,22 @@ func fromLoopback(cm ssh.ConnMetadata) bool {
 
 // The CLI folds a banner onto one line, so every command is quoted. A
 // claim code names no edge, so a server on another edge needs --edge on
-// both client commands.
+// both client commands. The banner comes before the client gate, so a
+// client older than the cloudfield command is told aether.
 func firstAdminBanner(origin string, cm ssh.ConnMetadata) string {
 	edge := ""
 	if !edgeclient.Hosted(origin) {
 		edge = " --edge " + origin
 	}
 	_, port, _ := net.SplitHostPort(cm.LocalAddr().String())
+	cli := "cloudfield"
+	if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
+		cli = "aether"
+	}
 	return fmt.Sprintf("%[3]s, so it takes its first admin by SSH key only from itself or through an SSH tunnel.\n"+
-		"Claim it with a code instead: on the server run `sudo cloudfield-server edge claim-code`; on this machine run `aether login%[1]s`, then `aether link --claim <code>%[1]s`.\n"+
-		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `aether link 127.0.0.1:%[2]s`.\n",
-		edge, port, protocol.FirstAdminRefusal)
+		"Claim it with a code instead: on the server run `sudo %[4]s edge claim-code`; on this machine run `%[5]s login%[1]s`, then `%[5]s link --claim <code>%[1]s`.\n"+
+		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `%[5]s link 127.0.0.1:%[2]s`.\n",
+		edge, port, protocol.FirstAdminRefusal, selfupdate.ServerCommand(), cli)
 }
 
 // storeIsFresh reports whether no member exists yet (bootstrap window).
@@ -545,6 +568,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer s.wg.Done()
 		s.replayHandoffOutbox(serveCtx, outbox, rooms, evidenceCapture)
 	}()
+	s.followReports(serveCtx)
 	s.mu.Unlock()
 
 	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
@@ -641,7 +665,8 @@ func (s *Server) isClosed() bool {
 }
 
 // authCtx is the context the publickey callback derives its store lookup
-// from: the Serve context once serving, Background before.
+// from, and a pull request search its GitHub calls: the Serve context once
+// serving, Background before.
 func (s *Server) authCtx() context.Context {
 	s.mu.Lock()
 	defer s.mu.Unlock()

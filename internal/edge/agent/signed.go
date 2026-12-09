@@ -7,6 +7,7 @@ import (
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // signedFile, beside ownerFile, records when the edge holding the key
@@ -133,9 +134,9 @@ func (a *Agent) verifiedReady(key ed25519.PublicKey, origin string, nonce []byte
 	if !signed && !since.IsZero() {
 		return nil, fmt.Errorf("the edge at %s presented the pinned key %s but did not sign its control messages on this connection (the ready is not signed); "+
 			"it has signed them since %s, and since then this server refuses a connection without them. Ask the edge's operator; "+
-			"if they rolled the edge back, update it again or accept it with `sudo cloudfield-server edge trust` "+
+			"if they rolled the edge back, update it again or accept it with `sudo %s edge trust` "+
 			"(with the service's --config <file>, if it has one)",
-			origin, edgeproto.EdgeKeyFingerprint(key), since.Format(time.DateOnly))
+			origin, edgeproto.EdgeKeyFingerprint(key), since.Format(time.DateOnly), selfupdate.ServerCommand())
 	}
 	notices, err := a.verifiedNotices(key, origin, nonce, ready)
 	if err != nil || !signed || !since.IsZero() {
@@ -169,7 +170,7 @@ func (a *Agent) verifiedNotices(key ed25519.PublicKey, origin string, nonce []by
 	}
 	return nil, fmt.Errorf("the edge at %s presented the pinned key %s but did not prove on this connection that it holds it (%w); "+
 		"it first proved it on %s, and since then this server refuses a connection without the proof. Ask the edge's operator; "+
-		"if they rolled the edge back to a release that does not prove it, accept it with `sudo cloudfield-server edge trust` "+
+		"if they rolled the edge back to a release that does not prove it, accept it with `sudo %s edge trust` "+
 		"(with the service's --config <file>, if it has one)",
-		origin, edgeproto.EdgeKeyFingerprint(key), verr, since.Format(time.DateOnly))
+		origin, edgeproto.EdgeKeyFingerprint(key), verr, since.Format(time.DateOnly), selfupdate.ServerCommand())
 }

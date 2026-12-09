@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // DefaultConfigPath is the system config file every release before
@@ -159,15 +161,16 @@ func Apply(set *flag.FlagSet, values map[string]string) ([]string, error) {
 // file is stable across rewrites.
 func Render(values map[string]string) string {
 	var b strings.Builder
-	b.WriteString("# Options for the aether-server service.\n")
+	command := selfupdate.ServerCommand()
+	b.WriteString("# Options for the Cloudfield server.\n")
 	b.WriteString("#\n" +
 		"# This file is operator-owned: binary updates and unit reinstalls never\n" +
-		"# rewrite it. Keys are exactly the `cloudfield-server serve` flag names\n" +
+		"# rewrite it. Keys are exactly the `" + command + " serve` flag names\n" +
 		"# without their leading dashes, and a flag passed on the command line\n" +
 		"# wins over the value here.\n" +
 		"#\n" +
-		"# Change it with `cloudfield-server config set <key> <value>`, then\n" +
-		"# `systemctl restart aether-server` to apply.\n\n")
+		"# Change it with `" + command + " config set <key> <value>`, which\n" +
+		"# prints the restart that applies it.\n\n")
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		fmt.Fprintf(&b, "%s = %s\n", key, values[key])
 	}

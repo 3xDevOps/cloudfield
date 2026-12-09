@@ -10,14 +10,17 @@ const page: DevBrowserPage = {
   width: 390, height: 844, url: 'http://localhost:3000', title: 'App',
 }
 
-function frame(shown = page, sequence = 1): ArrayBuffer {
+/** The image of a test frame is just its pixel size, which the stubbed decoder reads. */
+function frame(shown = page, sequence = 1, density = 1): ArrayBuffer {
   const metadata: DevBrowserFrameMetadata = { ...shown, run_id: 'run_1', sequence, mime_type: 'image/png', timestamp: '2026-09-26T00:00:00Z' }
   const json = new TextEncoder().encode(JSON.stringify(metadata))
-  const packet = new ArrayBuffer(8 + json.length + 1)
+  const packet = new ArrayBuffer(8 + json.length + 8)
   const view = new DataView(packet)
   view.setUint32(0, json.length)
-  view.setUint32(4, 1)
+  view.setUint32(4, 8)
   new Uint8Array(packet, 8, json.length).set(json)
+  view.setUint32(8 + json.length, shown.width * density)
+  view.setUint32(12 + json.length, shown.height * density)
   return packet
 }
 
@@ -43,7 +46,10 @@ const painted = () => waitFor(() => expect(canvas().getAttribute('aria-busy')).t
 
 beforeEach(() => {
   StubSocket.install()
-  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close: () => {} })))
+  vi.stubGlobal('createImageBitmap', vi.fn(async (image: Blob) => {
+    const size = new DataView(await image.arrayBuffer())
+    return { width: size.getUint32(0), height: size.getUint32(4), close: () => {} }
+  }))
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ clearRect: () => {}, drawImage: () => {} } as unknown as CanvasRenderingContext2D)
   vi.spyOn(api, 'devBrowserAction').mockResolvedValue({ page })
 })
@@ -272,6 +278,22 @@ it('paints a frame that arrives before its new viewport is reported', async () =
   view.rerender(<BrowserSurface {...props} page={resized} />)
   await painted()
   expect(canvas().width).toBe(1280)
+  view.unmount()
+})
+
+it('paints a denser frame at its own pixels, shows it at the page’s size and maps presses on and beside it as before', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 844 } as DOMRect)
+  const props = surfaceProps(null)
+  const view = render(<BrowserSurface {...props} />)
+  await stream(frame(page, 1, 2))
+  await painted()
+  expect([canvas().width, canvas().height]).toEqual([780, 1688])
+  expect([canvas().style.getPropertyValue('--frame-width'), canvas().style.getPropertyValue('--frame-height')]).toEqual(['390px', '844px'])
+  fireEvent.pointerDown(canvas(), { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 50 })
+  expect(props.acquire).toHaveBeenCalledTimes(1)
+  view.rerender(<BrowserSurface {...props} control={{ control_session_id: 'tab', control_generation: 4 }} />)
+  fireEvent.pointerDown(canvas(), { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 500, clientY: 50 })
+  await waitFor(() => expect(api.devBrowserAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'pointer', phase: 'down', x: 195, y: 50 })))
   view.unmount()
 })
 

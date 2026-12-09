@@ -745,7 +745,7 @@ func TestWriteSetupWithoutDockerStartsNextOnDocker(t *testing.T) {
 		"  2. start the server on this machine:\n       sudo systemctl daemon-reload && sudo systemctl enable --now aether-server\n" +
 		"  3. on this machine, print a claim code:\n       sudo cloudfield-server edge claim-code --config " + configPath + "\n" +
 		installStep(4) +
-		"  5. on your computer, sign in and claim the server with that code:\n       aether login\n       aether link --claim <code>\n" +
+		"  5. on your computer, sign in and claim the server with that code:\n       cloudfield login\n       cloudfield link --claim <code>\n" +
 		mcpStep(6)
 	if got := nextSteps(t, out.String()); got != want {
 		t.Errorf("next steps:\n%s\nwant:\n%s", got, want)
@@ -795,7 +795,7 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 	}
 	got := out.String()
 	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
-	code := strings.TrimPrefix(lines[len(lines)-3], "       aether link --claim ")
+	code := strings.TrimPrefix(lines[len(lines)-3], "       cloudfield link --claim ")
 	if claim, ok, err := edgeagent.OpenState(dataDir).ClaimCode(); err != nil || !ok || claim.Hash != edgeproto.HashToken(code) {
 		t.Fatalf("line %q does not carry the issued claim code (%v, %v):\n%s", lines[len(lines)-3], ok, err, got)
 	}
@@ -806,8 +806,8 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 	if !strings.HasSuffix(got, "\n       "+serversetup.ActivateCommand+"\n"+installStep(2)+
 		"  3. on your computer: in the Cloudfield app's Connect step choose Cloudfield relay, sign in\n"+
 		"     with GitHub and paste the claim link above; in a terminal:\n"+
-		"       aether login\n"+
-		"       aether link --claim "+code+"\n"+mcpStep(4)) {
+		"       cloudfield login\n"+
+		"       cloudfield link --claim "+code+"\n"+mcpStep(4)) {
 		t.Errorf("output does not end on starting the server, claiming it and adding it to ChatGPT or Claude:\n%s", got)
 	}
 	if n := strings.Count(got, "systemctl daemon-reload"); n != 1 {
@@ -826,7 +826,7 @@ func installStep(n int) string {
 // mcpStep is the next step, numbered n, that a server with the edge on
 // ends with.
 func mcpStep(n int) string {
-	return fmt.Sprintf("  %d. optional, to run agents from ChatGPT or Claude, on that computer:\n       aether mcp\n", n)
+	return fmt.Sprintf("  %d. optional, to run agents from ChatGPT or Claude, on that computer:\n       cloudfield mcp\n", n)
 }
 
 // optionsOf is the serve options with values set, as configuredOptions
@@ -841,7 +841,7 @@ func optionsOf(t *testing.T, values map[string]string) *flag.FlagSet {
 }
 
 // On a tailnet the next steps name this host's MagicDNS name, with the
-// port only when aether link would not assume it, and the dashboard's
+// port only when cloudfield link would not assume it, and the dashboard's
 // address when the server serves it.
 func TestPrintNextStepsNamesTheTailnetHost(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
@@ -859,7 +859,7 @@ func TestPrintNextStepsNamesTheTailnetHost(t *testing.T) {
 		want := installStep(2) +
 			"  3. on your computer, on the same tailnet: in the Cloudfield app's Connect step choose\n" +
 			"     Tailscale and enter " + tc.link + "; in a terminal:\n" +
-			"       aether link " + tc.link + "\n" + tc.open
+			"       cloudfield link " + tc.link + "\n" + tc.open
 		if !strings.HasSuffix(out.String(), want) || strings.Contains(out.String(), "<this-host>") {
 			t.Errorf("addr %s, web-port %s: next steps do not end on linking %s:\n%s", tc.addr, tc.web, tc.link, out.String())
 		}
@@ -877,7 +877,7 @@ func TestPrintNextStepsFollowsTheSavedTailnetConfig(t *testing.T) {
 	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "", true, "box.tail1234.ts.net"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), "box.tail1234.ts.net") || !strings.Contains(out.String(), "aether link <this-host>:2222") {
+	if strings.Contains(out.String(), "box.tail1234.ts.net") || !strings.Contains(out.String(), "cloudfield link <this-host>:2222") {
 		t.Errorf("a key requirement still gets the tailnet line:\n%s", out.String())
 	}
 
@@ -886,7 +886,7 @@ func TestPrintNextStepsFollowsTheSavedTailnetConfig(t *testing.T) {
 	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "", true, "box.tail1234.ts.net"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), "box.tail1234.ts.net") || !strings.Contains(out.String(), "aether link 192.168.1.10:2222") {
+	if strings.Contains(out.String(), "box.tail1234.ts.net") || !strings.Contains(out.String(), "cloudfield link 192.168.1.10:2222") {
 		t.Errorf("SSH bound to one address does not send the link there:\n%s", out.String())
 	}
 
@@ -895,7 +895,7 @@ func TestPrintNextStepsFollowsTheSavedTailnetConfig(t *testing.T) {
 	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "code", true, "box.tail1234.ts.net"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "aether link box.tail1234.ts.net\n  4. or, on a computer off the tailnet: in the Cloudfield app's Connect step choose Cloudfield relay") {
+	if !strings.Contains(out.String(), "cloudfield link box.tail1234.ts.net\n  4. or, on a computer off the tailnet: in the Cloudfield app's Connect step choose Cloudfield relay") {
 		t.Errorf("the claim does not read as the alternative to the tailnet link:\n%s", out.String())
 	}
 }
@@ -912,7 +912,7 @@ func TestPrintNextStepsPrefixesSudoForASudoUser(t *testing.T) {
 		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2300"}), "", true, ""); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "\n       aether link <this-host>:2300\n") {
+		if !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "\n       cloudfield link <this-host>:2300\n") {
 			t.Errorf("SUDO_USER=%q: want %q and a link to the configured port:\n%s", sudoUser, want, out.String())
 		}
 	}
@@ -923,7 +923,7 @@ func TestPrintNextStepsPrefixesSudoForASudoUser(t *testing.T) {
 // signs in before claiming, on the server's edge: a claim code names none.
 func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
-	claim := installStep(3) + "  4. on your computer, sign in and claim the server with that code:\n       aether login\n       aether link --claim <code>\n"
+	claim := installStep(3) + "  4. on your computer, sign in and claim the server with that code:\n       cloudfield login\n       cloudfield link --claim <code>\n"
 	var out bytes.Buffer
 	o := optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": edgeagent.DefaultURL})
 	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "", true, ""); err != nil {
@@ -955,7 +955,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "", true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "\n       aether login --edge https://edge.example\n       aether link --claim <code> --edge https://edge.example\n") {
+	if !strings.Contains(out.String(), "\n       cloudfield login --edge https://edge.example\n       cloudfield link --claim <code> --edge https://edge.example\n") {
 		t.Errorf("want both client commands on the server's edge:\n%s", out.String())
 	}
 }

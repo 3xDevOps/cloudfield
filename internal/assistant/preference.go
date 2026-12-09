@@ -508,7 +508,7 @@ func (s *Service) preferenceNotes(ctx context.Context, member domain.MemberID) (
 	if len(notes) == 0 {
 		return nil, func() {}, nil
 	}
-	block := acp.TextBlock("\n\n<aether-preference-changes>\n" + strings.Join(notes, "\n") + "\n</aether-preference-changes>")
+	block := acp.TextBlock("\n\n<cloudfield-preference-changes>\n" + strings.Join(notes, "\n") + "\n</cloudfield-preference-changes>")
 	block.Text.Annotations = &acp.Annotations{Audience: []acp.Role{acp.RoleAssistant}}
 	return []acp.ContentBlock{block}, func() { s.cfg.Preferences.RestoreChanges(member, changes) }, nil
 }

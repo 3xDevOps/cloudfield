@@ -201,7 +201,7 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const owner = useStore((s) => memberName(s, run.member_id))
   return (
-    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 py-6 [scrollbar-gutter:stable_both-edges]">
+    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-tab-6 pb-6 [scrollbar-gutter:stable_both-edges]">
       <div className="m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
         <div
           aria-hidden="true"
@@ -243,7 +243,7 @@ function LoadingChat() {
   )
 }
 
-export function SessionView({ run, agent, agentName, room, nav, active, textarea, focusComposer, onComposing, shells, switchable, notesWide }: {
+export function SessionView({ run, agent, agentName, room, nav, active, textarea, focusComposer, onComposing, shells, switchable, notesWide, changesBeside }: {
   run: RunRecord
   agent: AgentTerminal
   agentName: string
@@ -257,6 +257,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   switchable: boolean
   /** Whether the Chat pane is wide enough for the sticky rail instead of the notes strip. */
   notesWide: boolean
+  /** The Changes panel is open beside Chat in this tile: it is the changes bar's expanded form, so the bar gives way to it. */
+  changesBeside: boolean
 }) {
   useRefuseStrayFileDrops()
   const tileFocused = useContext(FrameFocusContext)
@@ -447,10 +449,12 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
     onFiles: (files) => void droppedUpload.current(files),
   })
 
+  // The log's first row is the view's top unless a notice sits above it.
+  const logTop = !session?.truncatedBefore && !log?.error && !roomError && !olderError
   return (
     <div className="relative flex h-full min-h-0 flex-col" {...drop.handlers}>
       {session?.truncatedBefore && (
-        <div className={cn(sessionColumn, 'shrink-0 pt-2')}>
+        <div className={cn(sessionColumn, 'shrink-0 pt-tab-2')}>
           <Callout tone="needs-you" role="status">
             Earlier Enhanced history has expired. Retained items and the current conversation remain available.
           </Callout>
@@ -466,7 +470,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         onPointerDownCapture={markPointer}
       >
         {(log?.error || roomError || olderError) && (
-          <div className={cn(sessionColumn, 'flex flex-col gap-2 pt-3')}>
+          <div className={cn(sessionColumn, 'flex flex-col gap-2', session?.truncatedBefore ? 'pt-3' : 'pt-tab-3')}>
             {log?.error && (
               <Callout tone="failed" title="The conversation history could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void readSessionLog(useStore, api, run)}>Retry</Button>}>
                 {log.error}
@@ -508,7 +512,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
           onResize={loadEarlier}
         >
           {(item: FlatRow | null, index: number) => item === null ? (
-            <div key="older" className={cn(sessionColumn, 'flex justify-center pt-4')}>
+            <div key="older" className={cn(sessionColumn, 'flex justify-center', logTop ? 'pt-tab-4' : 'pt-4')}>
               {enhanced ? (
                 <span role="status" className="flex h-7 items-center text-ui-sm text-muted">
                   {loadingOlder ? 'Loading earlier…' : ''}
@@ -531,7 +535,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
               }}
-              className={cn(sessionColumn, rowGap(item), index === count - 1 && 'pb-4', index === 0 && 'pt-4')}
+              className={cn(sessionColumn, rowGap(item), index === count - 1 && 'pb-4', index === 0 && (logTop ? 'pt-tab-4' : 'pt-4'))}
             >
               <RunFileLinks run={run}>
                 <TimelineRow item={item} ctx={ctx} />
@@ -541,13 +545,13 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         </VList>
         {notesWide && <NotesRail run={run} room={room} />}
       </div>
-      <div className={cn(sessionColumn, 'pb-2 empty:hidden')}>
+      <div className={cn(sessionColumn, 'flex flex-col gap-2 pb-2 empty:hidden')}>
         {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
         {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
         <SleepCallout run={run} />
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
-      <ChangesBar run={run} />
+      {!changesBeside && <ChangesBar run={run} go={nav.go} />}
       <AgentsBar runID={run.id} />
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={reportDropStatus} />

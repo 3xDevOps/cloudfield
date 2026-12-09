@@ -127,7 +127,7 @@ describe('DictationButton', () => {
     expect(box.value).toBe('fix the bug')
   })
 
-  it.each(['cloudfield-server', 'aether-server'])('sets the %s install command apart in the server error', async (binary) => {
+  it.each(['cfd-server', 'cloudfield-server', 'aether-server'])('sets the %s install command apart in the server error', async (binary) => {
     const command = `sudo ${binary} dictation install`
     vi.mocked(api.dictationTranscribe).mockRejectedValue(new Error(`dictation is not installed; run: ${command}`))
     mount()

@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/dictation"
 	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 )
 
@@ -18,7 +19,7 @@ const dictationUsage = "usage: cloudfield-server dictation <install [--gpu]|stat
 
 func dictationCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(dictationUsage)
+		return errors.New(named(dictationUsage))
 	}
 	sub := args[0]
 	if sub == "engine" {
@@ -36,7 +37,7 @@ func dictationCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(dictationUsage)
+		return errors.New(named(dictationUsage))
 	}
 	dir := dictation.Dir(*o.dataDir)
 	switch sub {
@@ -45,7 +46,7 @@ func dictationCmd(args []string) error {
 		defer stop()
 		if *o.sessionRuntime == server.SessionRuntimeVM {
 			if *gpu {
-				return errors.New("cloudfield-server dictation install: --gpu needs session-runtime docker: the engine cannot use a GPU in a VM")
+				return errors.New(selfupdate.ServerCommand() + " dictation install: --gpu needs session-runtime docker: the engine cannot use a GPU in a VM")
 			}
 			// The server turns the image into the engine VM's disk itself.
 			return dictation.Install(ctx, dir, runtime.GOARCH, false, noPull{}, os.Stdout)

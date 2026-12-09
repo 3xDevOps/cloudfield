@@ -1,11 +1,12 @@
 const claimSecret = /^[a-z2-7]{16}$/
 const serverId = /^[a-z2-7]{26}$/
+const linkSchemes = ['cloudfield:', 'aether:']
 
 /** Reads a claim code from a bare code or a pasted claim link,
- * `aether://claim?edge=<relay origin>&server=<server id>#<secret>`, which
- * also names the edge to claim through. A bare code is lowercased as
- * edgeproto.ParseClaimCode does. Null when the text is neither, so nothing
- * unchecked reaches a shell command. */
+ * `cloudfield://claim?edge=<relay origin>&server=<server id>#<secret>`, also
+ * spelled `aether://`, which also names the edge to claim through. A bare
+ * code is lowercased as edgeproto.ParseClaimCode does. Null when the text is
+ * neither, so nothing unchecked reaches a shell command. */
 export function parseClaim(input: string): { code: string; edge?: string } | null {
   const text = input.trim()
   let url: URL
@@ -17,7 +18,7 @@ export function parseClaim(input: string): { code: string; edge?: string } | nul
     return code.length === 43 && serverId.test(server) && claimSecret.test(secret) ? { code } : null
   }
   const secret = url.hash.slice(1)
-  if (url.protocol === 'aether:' && url.host === 'claim') {
+  if (linkSchemes.includes(url.protocol) && url.host === 'claim') {
     const server = url.searchParams.get('server')
     const edge = url.searchParams.get('edge')
     if (server && edge && serverId.test(server) && claimSecret.test(secret)) return { code: `${server}-${secret}`, edge }
@@ -27,7 +28,8 @@ export function parseClaim(input: string): { code: string; edge?: string } | nul
 
 /** Reads the edge and ids a join link names:
  * `<https or loopback http>://<edge host>/join/<server id>/<invitation id>#<secret>` or
- * `aether://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`.
+ * `cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`,
+ * also spelled `aether://`.
  * The server checks the secret. Null when the text is neither. */
 export function parseJoin(input: string): { edge: string; server: string; invitation: string } | null {
   const text = input.trim()
@@ -44,7 +46,7 @@ export function parseJoin(input: string): { edge: string; server: string; invita
     const host = /^https?:\/\/([^/?#]+)/i.exec(text)?.[1]
     if (ids && host) return { edge: `${url.protocol}//${host.toLowerCase()}`, server: ids[1], invitation: ids[2] }
   }
-  if (url.protocol === 'aether:' && url.host === 'join') {
+  if (linkSchemes.includes(url.protocol) && url.host === 'join') {
     const edge = url.searchParams.get('edge')
     const server = url.searchParams.get('server')
     const invitation = url.searchParams.get('invitation')

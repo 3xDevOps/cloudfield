@@ -52,41 +52,43 @@ and servers at its first pair, `https://auth.onaether.dev` and
 
 ### Turning it on
 
-The edge is off until you turn it on. `cloudfield-server setup` turns on
+The edge is off until you turn it on. `cfd-server setup` turns on
 `https://edge.cloudfield.ai` when the host has no Tailscale or you turn tailnet
 sign-in off, and prints what the edge can see. With tailnet sign-in on, it asks
 `Turn on the edge too`, defaulting to no. Otherwise use
-`cloudfield-server install --edge-url <url> --edge-access <policy>` (it refuses
+`cfd-server install --edge-url <url> --edge-access <policy>` (it refuses
 `--edge-url` without `--edge-access`), or the config keys:
 
 ```sh
-sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
-sudo cloudfield-server config set edge-access approved-devices
-sudo cloudfield-server config set edge-url ""     # off
-sudo systemctl restart aether-server          # apply the change
+sudo cfd-server config set edge-url https://edge.cloudfield.ai
+sudo cfd-server config set edge-access approved-devices
+sudo cfd-server config set edge-url ""     # off
+sudo systemctl restart cloudfield-server      # apply the change
 ```
 
-`edge-access` defaults to `approved-devices`. The server honours `HTTPS_PROXY`
-from `/etc/aether/aether-server.env`.
+Where `cfd-server` is not found, type `cloudfield-server`, the same command
+([Old names](install.md#old-names)). `edge-access` defaults to
+`approved-devices`. The server honours `HTTPS_PROXY` from
+`/etc/aether/aether-server.env`.
 
 The server pins the edge's signing key on first connection, so a new host name
 for the same edge keeps the pin and the owner. An edge with another key is
-refused with `edge key changed` until you run `sudo cloudfield-server edge trust`.
+refused with `edge key changed` until you run `sudo cfd-server edge trust`.
 To move to another edge:
 
 ```sh
-sudo cloudfield-server edge leave                 # unenroll at the old edge, forget its owner
-sudo cloudfield-server config set edge-url https://<edge-host>
-sudo cloudfield-server edge trust                 # compare the key with the one the edge's operator publishes, type yes
-sudo systemctl restart aether-server
-sudo cloudfield-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
+sudo cfd-server edge leave                 # unenroll at the old edge, forget its owner
+sudo cfd-server config set edge-url https://<edge-host>
+sudo cfd-server edge trust                 # compare the key with the one the edge's operator publishes, type yes
+sudo systemctl restart cloudfield-server
+sudo cfd-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
 ```
 
 ### Moving to another address of the edge
 
 The project's edge answers at `https://edge.cloudfield.ai`, which new setups
 use, and at `https://edge.onaether.dev`. Updates never change `edge-url` in
-`/etc/aether/server.conf`, and `cloudfield-server setup` keeps it, so a server set
+`/etc/aether/server.conf`, and `cfd-server setup` keeps it, so a server set
 up at `https://edge.onaether.dev` stays there, with its links, connectors and
 join links. To move it, at a quiet time:
 
@@ -96,7 +98,7 @@ join links. To move it, at a quiet time:
    ```sh
    systemctl cat aether-server | grep ExecStart
    grep edge-url /etc/aether/server.conf
-   sudo cloudfield-server edge status
+   sudo cfd-server edge status
    ```
 
    Expect `ExecStart=/usr/local/bin/aether-server serve --config
@@ -109,17 +111,21 @@ join links. To move it, at a quiet time:
 2. Move. The server keeps running:
 
    ```sh
-   sudo cloudfield-server edge move https://edge.cloudfield.ai
+   sudo cfd-server edge move https://edge.cloudfield.ai
    ```
 
    ```
    enrolled at https://edge.cloudfield.ai, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge announces https://edge.onaether.dev too, so links and connectors made there keep working
    /etc/aether/server.conf: edge-url = https://edge.cloudfield.ai (was https://edge.onaether.dev)
    apply it with:
-     sudo systemctl restart aether-server
+     sudo systemctl restart cloudfield-server
    to move back:
      sudo cloudfield-server edge move https://edge.onaether.dev
    ```
+
+   A server names the unit `cloudfield-server` in its restart lines where
+   systemd resolves that name, and `aether-server` where it does not and in
+   an older release, such as v0.10.0; both restart the same unit.
 
    A refusal prints one line from the table below, exits 1 and writes
    nothing. Each of the two enrollments replaces the running server's
@@ -140,7 +146,7 @@ join links. To move it, at a quiet time:
    sudo systemctl restart aether-server
    ```
 
-4. Check with `sudo cloudfield-server edge status`: it exits 0, prints
+4. Check with `sudo cfd-server edge status`: it exits 0, prints
    `edge         https://edge.cloudfield.ai`, the connector URLs under
    `https://edge.cloudfield.ai/mcp`, the same `edge key` and `owner`, and
    `connection   connected since <time>; ...`, with no `running` line.
@@ -208,9 +214,9 @@ After the move:
 
 - The edge key stays pinned and the owner stays: the server keeps both per edge
   key, not per address.
-- `cloudfield-server edge status` names the new address and the connector URLs at
+- `cfd-server edge status` names the new address and the connector URLs at
   it. Until the restart it also prints `running      the running server is at
-  <old address>; restart to apply edge-url: sudo systemctl restart aether-server`.
+  <old address>; restart to apply edge-url: sudo systemctl restart cloudfield-server`.
 - Connectors registered at the old address keep working while the edge
   announces it. New ones are added at the new address
   ([connectors.md](connectors.md#prerequisites)).
@@ -260,7 +266,7 @@ A retired address answers the control path with `410 Gone`. The server keeps
 retrying, and `edge status` exits 3 with `connection   disconnected since
 <time>: dial <old>/v1/server/control: 410 Gone: <text>`, each control or
 line-separator character shown as `?`, and still prints the `retiring` row from
-the notice stored before. `sudo cloudfield-server edge move <new>` then skips the
+the notice stored before. `sudo cfd-server edge move <new>` then skips the
 old address. It moves only when the new address's own `ready` in this run,
 verified against the pinned key and the nonce of that enrollment, carries a
 `retired` notice for the old address that names `<new>`. A `410`, its text or a
@@ -271,11 +277,11 @@ It prints no way back, since nothing made at the old address works any more:
 enrolled at <new>, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge says <old> is retired
 /etc/aether/server.conf: edge-url = <new> (was <old>)
 apply it with:
-  sudo systemctl restart aether-server
+  sudo systemctl restart cloudfield-server
 ```
 
 Until the restart `edge status` prints `running      the server last dialed
-<old>; restart to apply edge-url: sudo systemctl restart aether-server`. Settings
+<old>; restart to apply edge-url: sudo systemctl restart cloudfield-server`. Settings
 › Remote access and Needs you read the config file's `edge-url` again and, while
 it names another address than the running one, show super admins only the
 restart command and other members that a restart is pending. When the
@@ -284,7 +290,7 @@ retired, whatever they say of the running address, a restart would land on a
 leaving address: `edge status` prints
 `running      the running server is at <old>; edge-url names <new>, but <new>
 is retired; move this server with: sudo cloudfield-server edge move <next>,
-then sudo systemctl restart aether-server` (with the first-use note when the
+then sudo systemctl restart cloudfield-server` (with the first-use note when the
 notice came on first use), Settings and Needs you give super
 admins the same two commands, and other members read that the configured
 address is itself leaving.
@@ -313,7 +319,7 @@ steps. After a `410` the new address's enrollment can still record the first
 key proof, as above. The steps: `If
 <old> no longer answers for this edge: confirm <new> and the edge key's
 fingerprint with whoever runs the edge, then run sudo cloudfield-server config
-set edge-url <new> and sudo systemctl restart aether-server`, with `--config
+set edge-url <new> and sudo systemctl restart cloudfield-server`, with `--config
 <file>` when it read another config file. With no key pinned, `sudo
 cloudfield-server edge trust` comes before the restart, so the key pinned is
 the one whose fingerprint was confirmed. A refusal whose status arrived counts
@@ -329,7 +335,7 @@ new host key is a new server that must be claimed and linked again.
 Until an account claims it, the edge relays nothing for a server except claim
 connections. Setup ends with a claim link,
 `aether://claim?edge=...&server=<server id>#<secret>`, and the claim code
-`<server id>-<secret>`, valid for 30 minutes and 5 attempts. `sudo cloudfield-server
+`<server id>-<secret>`, valid for 30 minutes and 5 attempts. `sudo cfd-server
 edge claim-code` prints a new one, with its expiry as `valid for 30 min, until
 2026-10-25 15:04 UTC`, and says when it replaces an earlier code that still
 worked, which then stops working. It is refused while the server has an owner,
@@ -380,7 +386,7 @@ keeps the owner and logs a warning, `relay: kept the owner of a server that
 reported itself ownerless: the edge records an ownership change only from
 signed control messages`, with the server id and the text above.
 
-The edge removes a claimed server at its request (`cloudfield-server edge
+The edge removes a claimed server at its request (`cfd-server edge
 leave`) only over a connection whose control messages are signed. On any other
 connection it keeps the server and its owner, logs `relay: kept a server that
 asked to leave: the edge removes a server at its request only on a connection
@@ -443,7 +449,7 @@ already claimed`. `cfd link --claim` adds `; link it with: cloudfield link
 succeeded. Until the edge has recorded the server, `cfd invite
 --github|--email`, the Invite dialog and `cfd member link` are refused with
 `the edge has not recorded this server yet ... connect your GitHub account
-first`. If the edge cannot record a claim, `sudo cloudfield-server edge status`
+first`. If the edge cannot record a claim, `sudo cfd-server edge status`
 shows `ownership report refused: <reason>`. A claim while the server is not
 connected to the edge is refused by the edge with `server is not connected to
 the edge` and spends no attempt. A claim already open is served by the control
@@ -461,7 +467,7 @@ server destroys the code before it records the owner, so a server stopped in
 between keeps neither. The claiming account is then already an admin, except
 with a code from `claim-code --admin` (below), where a stop before the bind
 leaves it unbound. If `edge status` then shows no owner, run `sudo
-cloudfield-server edge claim-code --admin <member id>` with the id of the
+cfd-server edge claim-code --admin <member id>` with the id of the
 existing admin member: the one the claiming account became, or the one the
 `--admin` code named. Without `--admin` the command refuses and lists the
 admins.
@@ -483,18 +489,18 @@ which case you are in:
   claim was stored. Run `cfd link <server id>`.
 - `claim code is wrong`, `claim code expired` or `claim code has no attempts
   left`: the code is spent, or the edge never stored the claim and the server
-  dropped the owner when it reconnected. Run `sudo cloudfield-server edge
+  dropped the owner when it reconnected. Run `sudo cfd-server edge
   claim-code` and claim with the new code; once the failed claim made you a
   member, it refuses without `--admin <member id>` and lists the admins.
 - `cfd link <server id>` is then refused with `server is connected to
   the edge but not claimed`: the edge and the server disagree about the owner.
-  Run `sudo systemctl restart aether-server`, which reconnects the server and
+  Run `sudo systemctl restart cloudfield-server`, which reconnects the server and
   leaves it without an owner on both sides, then claim with a code from `sudo
-  cloudfield-server edge claim-code --admin <member id>`.
+  cfd-server edge claim-code --admin <member id>`.
 
 ### Checking the connection
 
-`sudo cloudfield-server edge status` prints the edge, policy, server id, the
+`sudo cfd-server edge status` prints the edge, policy, server id, the
 [connector](#mcp-connectors) URL (the universal one while the server is connected
 at edge protocol 3), the pinned edge key, whether its edge has proved it holds that key, the
 owner and the connection. `connection` reads `connected since <time>`, `stale: ...` when the
@@ -509,7 +515,7 @@ when the edge is on but the server is not connected (never connected, stale or
 disconnected), so a script can wait on it:
 
 ```sh
-timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'
+timeout 300 sh -c 'until sudo cfd-server edge status >/dev/null; do sleep 5; done'
 ```
 
 It exits 1 on any other error, such as the edge being off or the state being
@@ -648,7 +654,7 @@ messages is applied: owner, ownerless, directory, claim or leave. The edge
 logs:
 
 ```
-relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image)
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>`
 ```
 
 and the server, in its log and after `disconnected since <time>:`, from a
@@ -677,7 +683,7 @@ claiming](#server-id-and-claiming)).
 
 On the project's edge at `https://edge.cloudfield.ai` a server's operator
 cannot clear the record: only the edge's operator can. Without them, update the
-server again. `sudo cloudfield-server edge
+server again. `sudo cfd-server edge
 leave` on a refused server reports success, and the server forgets its owner,
 but the edge refuses the leave and keeps the server; remove it at the edge too.
 
@@ -737,7 +743,7 @@ safest first:
 | --- | --- | --- |
 | `cfd link <join link>` | The invitation link an admin sent | The admin and the channel they used |
 | `cfd link --claim <code>` | The claim link printed on the server's console | Whoever handed it to you |
-| `cfd link <server id>` | The admin, from Settings → Remote access or `sudo cloudfield-server edge status` | The admin and the channel. The edge cannot substitute another server |
+| `cfd link <server id>` | The admin, from Settings → Remote access or `sudo cfd-server edge status` | The admin and the channel. The edge cannot substitute another server |
 | `cfd link --from-edge <server id>` | `cfd servers`, which the edge supplies | The edge. One that lists a false id can send your first link to another server |
 
 `--from-edge` shows the server's name, id, host key and policy, then asks `link
@@ -839,14 +845,14 @@ GitHub accounts bound to a member.
 
 An invitation's link is `https://<relay host>/join/<server id>/<invitation
 id>#<secret>`. Opening it shows a page that opens the desktop app (**Open in
-Cloudfield**) and offers the link to **Copy**, or run `aether link <link>`. The
-secret is the link's fragment, which a browser never sends, so no request to the
-edge carries it. There is no claim page, so no claim secret passes through the
-edge.
+Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**, or
+run `aether link <link>`. The secret is the link's fragment, which a browser
+never sends, so no request to the edge carries it. There is no claim page, so
+no claim secret passes through the edge.
 
 ### Access policies
 
-Each server chooses its policy and enforces it itself. `cloudfield-server setup`
+Each server chooses its policy and enforces it itself. `cfd-server setup`
 asks `Who may reach this server through the edge?`: `1` is `account`, `2` is
 `approved-devices`.
 
@@ -871,9 +877,9 @@ administrator approves.
 Only on the server's host. No dashboard action or client command changes it.
 
 ```sh
-sudo cloudfield-server config set edge-access approved-devices
-sudo cloudfield-server device review     # before restarting: see what a switch affects
-sudo systemctl restart aether-server
+sudo cfd-server config set edge-access approved-devices
+sudo cfd-server device review     # before restarting: see what a switch affects
+sudo systemctl restart cloudfield-server
 ```
 
 Switching changes no device's status. A device registered under `account` is
@@ -914,7 +920,7 @@ traffic is the exception to end to end encryption, under both policies.
 | Action | Relayed connections | Direct connections with the device key |
 | --- | --- | --- |
 | `cfd member remove <id>`, `cfd device revoke <id>` | Closed at once | Closed at once |
-| Revoking in `sudo cloudfield-server device review` | Closed within 3 seconds | The same |
+| Revoking in `sudo cfd-server device review` | Closed within 3 seconds | The same |
 | `cfd logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device is still approved on the server |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
@@ -967,7 +973,7 @@ expire, and stay on every server until revoked.
 1. Sign in on the edge's Devices page (`https://auth.cloudfield.ai/devices` on the
    project's edge) and revoke every device you do not recognize.
 2. On each server, run `cfd device list` and `cfd device revoke
-   <device-id>` for each unknown device. On the machine, `sudo cloudfield-server
+   <device-id>` for each unknown device. On the machine, `sudo cfd-server
    device review` shows each device with its account and first-seen time.
 3. Under `account`, if the account was an admin's or super admin's, check what
    they could have done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
@@ -995,7 +1001,7 @@ account is restored on the machine. The server must have no owner, as after the 
 deletes their account:
 
 ```sh
-sudo cloudfield-server edge claim-code --admin <member id>
+sudo cfd-server edge claim-code --admin <member id>
 ```
 
 This prints a claim link bound to that member. They open it signed in with
@@ -1060,7 +1066,7 @@ sessions as a member ([connectors.md](connectors.md)). The edge forwards it at t
 URLs, and the server authenticates every request:
 
 - `https://<relay host>/mcp`, the universal URL every server on the edge
-  shares. `cfd mcp` and `sudo cloudfield-server edge status` print it once the
+  shares. `cfd mcp` and `sudo cfd-server edge status` print it once the
   server and the edge both speak edge protocol 3 or later.
 - `https://<relay host>/mcp/<server id>`, the server's own URL. Connectors
   added there keep working.
@@ -1154,7 +1160,7 @@ malformed ones.
 
 The server decides the rest. It takes the assertion only under
 `edge-access account`, with `edge-reviewer` on (off by default; set it on
-the server's host with `sudo cloudfield-server config set edge-reviewer true`
+the server's host with `sudo cfd-server config set edge-reviewer true`
 and restart), and once an admin bound the login to a member who is no admin
 with `cfd member link --reviewer <login> <member-id>`. Otherwise the
 consent page refuses with the reason; under `approved-devices` it asks for a
@@ -1435,6 +1441,13 @@ The edge refuses a data directory it cannot use, with the fix in the message:
 ```
 aether-edge: data directory /var/lib/aether-edge (uid 0, gid 0, mode 0755) is not writable by uid 65532, the user aether-edge runs as: permission denied; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA
 ```
+
+The edge names itself after the command it was started as, except in
+`release-check`. A container whose image has the entrypoint
+`/usr/local/bin/cloudfield-edge` (`docker image inspect --format
+'{{json .Config.Entrypoint}}' <image>`) logs and refuses with
+`cloudfield-edge` where this guide shows `aether-edge`, as in
+`cloudfield-edge: serving`.
 
 #### Verifying an image
 
@@ -2307,10 +2320,10 @@ Check from another machine:
 4. Enroll a canary server on another machine and keep it running:
 
    ```sh
-   sudo cloudfield-server install --edge-url https://<relay-host> --edge-access approved-devices
+   sudo cfd-server install --edge-url https://<relay-host> --edge-access approved-devices
    sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
-   sudo cloudfield-server edge status        # edge key matches step 2; connection: connected since ...
-   sudo cloudfield-server edge claim-code
+   sudo cfd-server edge status        # edge key matches step 2; connection: connected since ...
+   sudo cfd-server edge claim-code
    ```
 
    Then `cfd link --claim <code> --edge https://<relay-host>` and `cfd
@@ -2678,7 +2691,7 @@ verify a nightly release: update it once on `beta` or `stable` first.
 
 Without cosign or jq `--check` fails with `cosign not found` or `jq not found`.
 An edge whose image predates `version --json`, `release-check`, `backup` and
-`schema` makes every run exit 1 with `<image>@<digest> predates aether-edge ...`.
+`schema` makes every run exit 1 with `<image>@<digest> predates ...`.
 Upgrade it by hand once ([First upgrade](#first-upgrade)). To be told about
 failures, add `OnFailure=` to the service.
 

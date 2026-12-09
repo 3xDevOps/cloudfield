@@ -1352,7 +1352,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 			}
 			msg += fmt.Sprintf(". Its work is on branch %s: %s", target.Branch, next)
 			if target.OutcomeHeld() {
-				msg += fmt.Sprintf("; its parent session fetches that work with `aether-internal subsession fetch --run-id %s`, merges it and starts a new subsession", to)
+				msg += fmt.Sprintf("; its parent session fetches that work with `%s subsession fetch --run-id %s`, merges it and starts a new subsession", s.cli(ctx, target.ParentRunID), to)
 			}
 		}
 		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: msg}

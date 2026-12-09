@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -25,7 +26,7 @@ func (s *Service) authorize(ctx context.Context, method string, sender, target *
 		return internalError(method, err)
 	}
 	if owner == nil {
-		return deniedPeer(method, sender.ID, target.ID, reason)
+		return s.deniedPeer(ctx, method, sender.ID, target.ID, reason)
 	}
 	if s.cfg.Children != nil {
 		related, relErr := s.cfg.Children.Related(ctx, sender.ID, target.ID)
@@ -48,7 +49,7 @@ func (s *Service) authorize(ctx context.Context, method string, sender, target *
 		return internalError(method, err)
 	}
 	if err := checkMessage(owner, ws, target.MemberID, target.Protected, target.ExtraWorkspaces()); err != nil {
-		return deniedPeer(method, sender.ID, target.ID, ownerDenial(owner, err))
+		return s.deniedPeer(ctx, method, sender.ID, target.ID, ownerDenial(owner, err))
 	}
 	return nil
 }
@@ -229,10 +230,17 @@ func ownerDenial(owner *domain.Member, err error) string {
 		owner.ID, owner.Role, strings.TrimPrefix(err.Error(), permissions.ErrDenied.Error()+": "))
 }
 
-func deniedPeer(method string, from, to domain.RunID, reason string) *protocol.Error {
+func (s *Service) deniedPeer(ctx context.Context, method string, from, to domain.RunID, reason string) *protocol.Error {
 	return &protocol.Error{
 		Code: protocol.CodeDenied,
 		Message: fmt.Sprintf("%s: session %s is not an authorized peer of session %s: %s; "+
-			"run `aether-internal status` to list the sessions it can message", method, to, from, reason),
+			"run `%s status` to list the sessions it can message", method, to, from, reason, s.cli(ctx, from)),
 	}
+}
+
+func (s *Service) cli(ctx context.Context, run domain.RunID) string {
+	if s.cfg.CLI == nil {
+		return coordhooks.OldCLI
+	}
+	return s.cfg.CLI(ctx, run)
 }

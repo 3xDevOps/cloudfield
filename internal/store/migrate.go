@@ -1735,8 +1735,8 @@ CREATE TABLE assistant_settings (
 	// v67: share_view sends the assistant the member's dashboard view context.
 	`ALTER TABLE assistant_settings ADD COLUMN share_view INTEGER NOT NULL DEFAULT 1;`,
 	// v68: insights. Every run status or reason change is kept as a
-	// transition, and every pull request a run opened through run.pr.create
-	// with the state Aether last observed; both go with their run.
+	// transition, and every pull request a run opened with the state Aether
+	// last observed; both go with their run.
 	// swarm_run marks a swarm's worker and integrator runs on the run itself,
 	// so they stay out of top-level counts after their swarm is deleted.
 	`
@@ -3460,6 +3460,45 @@ ALTER TABLE assistant_sessions ADD COLUMN default_model TEXT NOT NULL DEFAULT ''
 	`
 ALTER TABLE assistant_settings ADD COLUMN assistant_off INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE watches ADD COLUMN adopted INTEGER NOT NULL DEFAULT 0;
+`,
+	// v151: run_publish_refusals also keeps a session's final commit or
+	// publish that failed, with git's error, and a checkout the server
+	// kept; those rows have no bound. The table is rebuilt to change its
+	// checks.
+	`
+CREATE TABLE run_publish_refusals_v151 (
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key     TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	branch       TEXT NOT NULL,
+	refused_tip  TEXT NOT NULL,
+	head         TEXT NOT NULL,
+	size         INTEGER NOT NULL CHECK (size >= 0),
+	whole        INTEGER NOT NULL CHECK (whole IN (0, 1)),
+	bound        INTEGER NOT NULL,
+	outcome      TEXT NOT NULL CHECK (outcome IN ('refused', 'branch-moved', 'branch-deleted', 'commit-failed', 'publish-failed', 'checkout-kept')),
+	error        TEXT NOT NULL DEFAULT '' CHECK (length(error) <= 2048),
+	updated_at   INTEGER NOT NULL,
+	PRIMARY KEY (run_id, repo_key),
+	CHECK (bound > 0 OR outcome IN ('commit-failed', 'publish-failed', 'checkout-kept'))
+);
+INSERT INTO run_publish_refusals_v151 (run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, updated_at)
+SELECT run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, updated_at FROM run_publish_refusals;
+DROP TABLE run_publish_refusals;
+ALTER TABLE run_publish_refusals_v151 RENAME TO run_publish_refusals;
+`,
+	// v152: the history of a member's questions reads the closed questions
+	// of their sessions, the last closed first.
+	`
+CREATE INDEX idx_questions_closed ON questions(owner_member_id, closed_at, id) WHERE state <> 'open';
+`,
+	// v153: a session's pull requests keep their title, branches and draft
+	// state (store/insights.go).
+	`
+ALTER TABLE run_pull_requests ADD COLUMN title TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_pull_requests ADD COLUMN head_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_pull_requests ADD COLUMN base_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_pull_requests ADD COLUMN draft INTEGER NOT NULL DEFAULT 0;
 `,
 }
 

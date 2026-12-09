@@ -48,6 +48,9 @@ type ChildStore interface {
 	ChildrenInSpell(ctx context.Context, cutoff time.Time, in func(domain.RunActivity, string) bool) ([]ChildSpell, error)
 	// SetChildState moves a reservation from one of from to to.
 	SetChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error
+	// SetAttachedChildState is SetChildState for a child still attached to
+	// its parent; for a detached one it is ErrConflict.
+	SetAttachedChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error
 	// MarkChildEndNotified reports whether this call set the flag.
 	MarkChildEndNotified(ctx context.Context, run domain.RunID) (bool, error)
 	// UnfinishedChildren counts parent's attached children still queued,
@@ -307,8 +310,16 @@ func (d *DB) ChildCounts(ctx context.Context, parent domain.RunID) (ChildCounts,
 }
 
 func (d *DB) SetChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	return d.setChildState(ctx, run, to, errText, "", from...)
+}
+
+func (d *DB) SetAttachedChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	return d.setChildState(ctx, run, to, errText, " AND detached = 0", from...)
+}
+
+func (d *DB) setChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText, attached string, from ...domain.ChildState) error {
 	query := `UPDATE run_children SET state = ?, error = ?
-		WHERE run_id = ? AND state IN (?` + repeatPlaceholders(len(from)-1) + `)`
+		WHERE run_id = ?` + attached + ` AND state IN (?` + repeatPlaceholders(len(from)-1) + `)`
 	args := []any{to, errText, run}
 	for _, s := range from {
 		args = append(args, s)

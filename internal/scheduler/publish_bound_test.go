@@ -44,9 +44,8 @@ func TestAnUncapturedCheckoutIsPublishedAsCleanupDoes(t *testing.T) {
 	}
 }
 
-// The post-exit work's one-minute budget starts once the diff watch has
-// stopped, which waits for a publish it is making: the final commit gets
-// the whole budget.
+// The final commit's budget starts once the diff watch has stopped, which
+// waits for a publish it is making: the final commit gets the whole budget.
 func TestTheFinalCommitsBudgetStartsAfterTheWatchStops(t *testing.T) {
 	e := newTestEnv(t, nil)
 	run, c := e.launchFake(t, "slow last publish")
@@ -55,7 +54,7 @@ func TestTheFinalCommitsBudgetStartsAfterTheWatchStops(t *testing.T) {
 	e.git.mu.Unlock()
 	c.exitNow(0)
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if left := e.git.lastCommitBudget(); left < finalizeTimeout-5*time.Second {
-		t.Fatalf("the final commit had %s of its %s budget left, want nearly all of it", left, finalizeTimeout)
+	if left := e.git.lastCommitBudget(); left < finalCommitTimeout-5*time.Second {
+		t.Fatalf("the final commit had %s of its %s budget left, want nearly all of it", left, finalCommitTimeout)
 	}
 }

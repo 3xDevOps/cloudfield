@@ -301,26 +301,48 @@ func TestRemovingACheckoutKeepsAllWhenTheWorkspaceLacksTheForkPoint(t *testing.T
 
 // TestRemovingACheckoutWithAnObjectGitCannotReadKeepsIt removes checkouts
 // whose index names a blob only the workspace repository holds, with other
-// content listed under its id, or with a damaged pack entry under it: each
-// removal fails, and the checkout and the history stay as they were.
+// content listed under its id, or with a damaged pack entry under it.
 func TestRemovingACheckoutWithAnObjectGitCannotReadKeepsIt(t *testing.T) {
 	for _, damaged := range []bool{false, true} {
 		t.Run(fmt.Sprint("damaged=", damaged), func(t *testing.T) {
-			c := newHistoryCase(t)
-			id, _ := heldOnlyByTheRepository(t, c.repo)
-			newListedPack(t, damaged).put(t, filepath.Join(c.checkout, ".git", "objects"), id)
-			c.name(t, id)
-			c.snapshot(t)
-			alternates, packs := c.alternates(t), c.packs(t)
-			err := c.e.RemoveRunCheckout(t.Context(), c.run)
-			t.Logf("remove: %v", err)
-			if err == nil {
-				t.Fatal("a removal of a checkout with an object git cannot read finished")
-			}
-			if _, statErr := os.Stat(c.checkout); statErr != nil || c.alternates(t) != alternates || c.pinned(t) || !slices.Equal(c.packs(t), packs) {
-				t.Fatalf("a failed removal changed the history: checkout %v, alternates %q, pinned %v, packs %v", statErr, c.alternates(t), c.pinned(t), c.packs(t))
-			}
+			newHistoryCase(t).removeWithListed(t, damaged)
 		})
+	}
+}
+
+// removeWithListed lists a pack's object under the id of a blob only the
+// workspace repository holds and names it in the checkout's index. No
+// snapshot reads it. A damaged pack fails the removal, which leaves the
+// checkout and the history as they were; an intact one is taken by its
+// content, so the removal finishes and the history reads under that id the
+// repository's blob or nothing.
+func (c *historyCase) removeWithListed(t *testing.T, damaged bool) {
+	t.Helper()
+	id, content := heldOnlyByTheRepository(t, c.repo)
+	newListedPack(t, damaged).put(t, filepath.Join(c.checkout, ".git", "objects"), id)
+	c.name(t, id)
+	if _, err := c.e.writeWatchSnapshot(t.Context(), c.run, c.checkout, "", func(string) error { return nil }); err == nil {
+		t.Fatal("a snapshot read the object listed under " + id)
+	}
+	alternates, packs := c.alternates(t), c.packs(t)
+	err := c.e.RemoveRunCheckout(t.Context(), c.run)
+	t.Logf("remove: %v", err)
+	if !damaged {
+		if err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+		cmd := exec.Command("git", "--git-dir", c.store, "cat-file", "-p", id)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		if out, catErr := cmd.Output(); catErr == nil && string(out) != content {
+			t.Fatalf("the history reads %q under %s", out, id)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatal("a removal of a checkout with an object git cannot read finished")
+	}
+	if _, statErr := os.Stat(c.checkout); statErr != nil || c.alternates(t) != alternates || c.pinned(t) || !slices.Equal(c.packs(t), packs) {
+		t.Fatalf("a failed removal changed the history: checkout %v, alternates %q, pinned %v, packs %v", statErr, c.alternates(t), c.pinned(t), c.packs(t))
 	}
 }
 
@@ -653,8 +675,8 @@ func TestDetachingAHistoryWhoseFilesCannotBeRead(t *testing.T) {
 	}
 }
 
-// TestARemovalThatCannotReadACheckoutFileLogsIt makes the loose object of
-// the checkout's fork-point tree unreadable: the removal fails, keeps the
+// TestARemovalThatCannotReadACheckoutFileLogsIt makes the checkout
+// reader's copy of the checkout's fork-point tree unreadable: the removal fails, keeps the
 // checkout and the history, and logs the line docs/failure-handling.md
 // names.
 func TestARemovalThatCannotReadACheckoutFileLogsIt(t *testing.T) {
@@ -665,7 +687,7 @@ func TestARemovalThatCannotReadACheckoutFileLogsIt(t *testing.T) {
 	c.snapshot(t)
 	alternates := c.alternates(t)
 	tree := runCheckoutGit(t, c.checkout, "rev-parse", "HEAD^{tree}")
-	loose := filepath.Join(c.checkout, ".git", "objects", tree[:2], tree[2:])
+	loose := filepath.Join(c.store, checkoutReaderDir, "objects", tree[:2], tree[2:])
 	if err := os.Chmod(loose, 0); err != nil {
 		t.Fatal(err)
 	}
