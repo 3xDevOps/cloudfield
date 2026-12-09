@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -628,7 +627,7 @@ func newEnv(t *testing.T) *env {
 	}
 
 	runs := &fakeRuns{}
-	whois := &tailnet{}
+	whois := tailnet{login: member.TailnetLogin}
 	srv, err := sshd.New(sshd.Config{Addr: "127.0.0.1:0", HostKeyPath: filepath.Join(dir, "ssh", "host_ed25519_key"),
 		Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: runs, Name: "devbox", WhoIs: whois})
 	if err != nil {
@@ -675,23 +674,17 @@ func newEnv(t *testing.T) *env {
 	h.(*handler).now = func() time.Time { return start.Add(time.Duration(skew.Load())) }
 	serve(t, ln, h, false)
 
-	device := dialControl(t, srv.Addr().String(), ssh.PublicKeys(deviceKey))
-	whois.login.Store(member.TailnetLogin)
 	return &env{db: db, runs: runs, ws: ws, edge: edge, origin: origin, base: srv.ConnectorURL(), deviceID: dev.ID,
 		clientID: clientID, clientHost: clientHost, redirect: redirect,
-		device: device, admin: dialControl(t, srv.Addr().String()), skew: skew}
+		device: dialControl(t, srv.Addr().String(), protocol.DeviceUser, ssh.PublicKeys(deviceKey)),
+		admin:  dialControl(t, srv.Addr().String(), "aether"), skew: skew}
 }
 
-// tailnet is the server's WhoIs: no connection comes from the tailnet
-// until login is set, and every later one comes from login.
-type tailnet struct{ login atomic.Value }
+// tailnet is the server's WhoIs: every connection comes from login.
+type tailnet struct{ login string }
 
-func (w *tailnet) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
-	login, _ := w.login.Load().(string)
-	if login == "" {
-		return sshd.WhoIsIdentity{}, errors.New("not a tailnet address")
-	}
-	return sshd.WhoIsIdentity{Login: login, NodeID: "node-" + login}, nil
+func (w tailnet) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
+	return sshd.WhoIsIdentity{Login: w.login, NodeID: "node-" + w.login}, nil
 }
 
 func listen(t *testing.T) net.Listener {
@@ -934,11 +927,12 @@ func newSigner(t *testing.T) ssh.Signer {
 	return signer
 }
 
-// dialControl opens the control channel as the CLI does: over the tailnet,
-// else with auth.
-func dialControl(t *testing.T, addr string, auth ...ssh.AuthMethod) *protocol.Client {
+// dialControl opens the control channel as the CLI does: a device as
+// protocol.DeviceUser with its key, a tailnet member as any other user
+// with no key.
+func dialControl(t *testing.T, addr, user string, auth ...ssh.AuthMethod) *protocol.Client {
 	t.Helper()
-	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Auth: auth,
+	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: user, Auth: auth,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
