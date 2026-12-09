@@ -201,6 +201,25 @@ test('copies a selection across recorded rows as lines without their padding', a
   view.dispose()
 })
 
+test('copies part of one recorded row without a line break when the drag passes its end', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const client = fakeApi({ terminalHistory: vi.fn(async () => historyResult([historyLine('a', 'EARLIEST-LONG'), historyLine('b', 'LONG-HISTORY-00000')])) })
+  const view = mountHistory(cacheFor(client))
+  const output = await beginReading(view)
+  fireEvent.scroll(output, { target: { scrollTop: 0 } })
+  const row = await screen.findByText('EARLIEST-LONG')
+  const range = document.createRange()
+  range.setStart(row.firstChild!, 0)
+  // Chromium ends a drag past a row's text at the start of the next row.
+  range.setEnd(screen.getByText('LONG-HISTORY-00000'), 0)
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  view.tools.current!.copySelection()
+  expect(writeText).toHaveBeenCalledWith('EARLIEST-LONG')
+  view.dispose()
+})
+
 test('copies a soft-wrapped screen row as one line with the row before it', async () => {
   const rows = [...frozenScreen.rows]
   rows[20] = '<span>$ curl https://example.test/a/</span>'

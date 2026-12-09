@@ -73,15 +73,18 @@ function rowsText(rows: HTMLElement[], text: (row: HTMLElement) => string): stri
 function selectedRowsText(scroller: HTMLElement, selection: Selection | null): string | undefined {
   if (!selection?.rangeCount || selection.isCollapsed || !selection.anchorNode || !scroller.contains(selection.anchorNode)) return undefined
   const range = selection.getRangeAt(0)
-  const rows = [...scroller.querySelectorAll<HTMLElement>('[data-history-row]')].filter((row) => range.intersectsNode(row))
-  if (!rows.length) return undefined
-  return rowsText(rows, (row) => {
+  const selected = (row: HTMLElement) => {
     const part = document.createRange()
     part.selectNodeContents(row)
     if (row.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset)
     if (row.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset)
     return part.toString()
-  })
+  }
+  const rows = [...scroller.querySelectorAll<HTMLElement>('[data-history-row]')].filter((row) => range.intersectsNode(row))
+  // A drag past the end of a row's text ends the selection at the start of the next row, selecting none of it.
+  if (rows.length > 1 && !selected(rows[rows.length - 1])) rows.pop()
+  if (!rows.length) return undefined
+  return rowsText(rows, selected)
 }
 
 export function TerminalHistory({
