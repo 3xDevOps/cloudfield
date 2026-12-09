@@ -830,8 +830,8 @@ address of its Devices page. A `410` that names no replacement, or that comes
 without the edge's protocol version header, keeps the token, as any other
 refusal does.
 
-In the desktop and Android apps, the sign-in step shows the notice under the
-signed-in edge as text, `<old relay host> says it is retiring[ on <date>] and
+In the desktop and Android apps, the sign-in screen shows the notice above
+the server list as text, `<old relay host> says it is retiring[ on <date>] and
 that its new address is <new>.`, followed by `You are already signed in at
 <new>.` when this computer is, or else the line asking you to confirm the
 address. The app fills in no address and starts no sign-in because of a notice;

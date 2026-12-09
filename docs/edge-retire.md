@@ -538,7 +538,7 @@ starts no sign-in from a notice.
 
 The Android app keeps its own device key and tokens in private storage and
 has no terminal ([install.md](install.md#android-app)), so none of the
-steps above runs on a phone, and its sign-in step has no field for an edge
+steps above runs on a phone, and its sign-in screen has no field for an edge
 address. A join link names its edge, so the phone moves with one:
 
 1. Once the server has moved, an admin makes a join link for the GitHub
@@ -550,10 +550,9 @@ address. A join link names its edge, so the phone moves with one:
 2. On the phone, open the link in the browser. Its page at the new
    address opens the app, by itself or with **Open in Cloudfield**. The
    app signs in at the edge the link names; use the same GitHub account,
-   then select **Join**. The app's own fields for a link, `Have an
-   invitation or claim link?` while signed out and `Claim or invite link`
-   while signed in, are not there when its only sign-in is at a retired
-   address.
+   then select **Join**. The app's own field for a link, **Have a link to
+   a server?**, shows only once the app is signed in, and not while the
+   address it lists servers for is retired.
 3. The server finds the member by that GitHub account before it looks at
    the invitation, so the phone joins as the member it already is.
 4. The invitation was not used and stays open for 7 days: the admin
