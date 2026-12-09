@@ -305,15 +305,14 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time)
 // server logs them at start, each with the command that links it a GitHub
 // account. tailnet is whether the server signs members in by tailnet login.
 func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
-	path := server.StorePath(dataDir)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+	db, err := store.OpenReadOnly(server.StorePath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	db, err := store.Open(path)
 	if err != nil {
 		return err
 	}
-	defer db.Close() //nolint:errcheck // read only
+	defer db.Close() //nolint:errcheck // opened for reading
 	locked, err := sshd.MembersWithoutSignIn(context.Background(), db, db, tailnet)
 	if err != nil || len(locked) == 0 {
 		return err
