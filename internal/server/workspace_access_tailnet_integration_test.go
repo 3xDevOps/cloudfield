@@ -22,7 +22,8 @@ func TestIntegrationWorkspaceAccessTailnetNewcomer(t *testing.T) {
 	dataDir := filepath.Join(shortTempDir(t), "data")
 	_, key := writeClientKey(t)
 	workspaces := []string{"ws-one", "ws-two"}
-	seedPreAccess(t, dataDir, []*preAccessMember{{id: "m-ada", role: "admin", key: key}}, workspaces)
+	members := []*preAccessMember{{id: "m-ada", role: "admin", key: key}}
+	seedPreAccess(t, dataDir, members, workspaces)
 
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{}, errors.New("not a tailnet address"))
@@ -40,6 +41,7 @@ func TestIntegrationWorkspaceAccessTailnetNewcomer(t *testing.T) {
 		}
 	})
 	addr := waitSSHAddr(t, srv)
+	linkPreAccess(ctx, t, srv, members)
 	ada := openControl(t, dialSSH(t, addr, key))
 
 	whois.set(sshd.WhoIsIdentity{Login: "tia@example.com", NodeID: "node-tia"}, nil)
