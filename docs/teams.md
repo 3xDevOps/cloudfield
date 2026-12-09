@@ -1184,22 +1184,30 @@ fallback off.
 
 To carry a session on in another agent, such as Codex when Claude Code is
 out of usage, open **More → Continue in another agent…** in the session. Only
-its owner or an admin sees it, and only for a session in one repository.
-Cloudfield writes a handoff task from what the server stored: the session's
-task, its branch, the commit it started from and the last ten messages of its
-conversation, each cut to 1500 characters. A Standard session's handoff has
-no messages. Nothing asks the old agent, so a session stopped on its usage
-limit can be continued. **New session** opens on that task and the session's
-repository with a **Continues …** chip; pick the agent, mode and model, edit
-the task, and launch. **Start fresh** on the chip launches without continuing.
+its owner or an admin of its workspace sees it, and not for a subsession or a
+session in more than one repository. Cloudfield writes a handoff task from
+what the server stored: the session's task, its branch, the commit it started
+from and the last ten messages of its conversation, each cut to 1500
+characters. A Standard session's handoff has no messages. Nothing asks the old
+agent, so a session stopped on its usage limit can be continued. **New
+session** opens on that task and the session's repository with a **Continues
+…** chip; pick another agent, its mode and model, edit the task, and launch.
+**Launch** stays off while the agent picked is the one the session runs. To
+start without its work, cancel and open a fresh **New session**. The built-in
+assistant cannot continue a session, and a connector needs the control scope
+`run.close` needs.
 
-The launch commits the old session's work, uncommitted changes included, and
-publishes its branch. The new session starts from that commit on a branch of
-its own. Once it is created, the old session closes as completed with
-"Continued in session <id> with <agent>" on its timeline; its branch and
-sandbox are kept as for any close. If that close fails, the new session still
-runs and the dashboard shows the error; close the old session yourself. Such a
-launch never waits for room: with none, it is refused and nothing closes.
+The launch pauses a running session, waking it first if it is asleep, commits
+its work, uncommitted changes included, and publishes its branch; an ended
+session gives the last commit it published. The new session starts from that commit on a branch of its own,
+with the old session's base branch, such as `main`, as its own. Once it is
+created, the old session closes as completed with "Continued in session <id>
+with <agent>" on its timeline; its branch and sandbox are kept as for any
+close. The new session's header reads **Continued from** with a link to it. A
+session handed to another member while the new one started stays open. If the launch is refused, the old session is resumed and stays open.
+If the close fails, the old session is resumed, the new session still runs and
+the dashboard shows the error; close the old session yourself. Such a launch never waits for room:
+with none, it is refused.
 
 ### Saved launch choices
 

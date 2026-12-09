@@ -2,11 +2,14 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
 
 const (
@@ -21,40 +24,69 @@ const (
 
 // ContinueBase commits the work of run, uncommitted changes included, and
 // publishes its branch, for a session that continues it in another agent.
-// It answers the commit that session starts from and run's branch. It asks
-// nothing of run's agent, so a session stopped on its usage limit can be
-// continued.
-func (s *Scheduler) ContinueBase(ctx context.Context, id domain.RunID) (commit, branch string, err error) {
+// It answers the commit that session starts from and the branch run itself
+// started from. It asks nothing of run's agent, so a session stopped on its
+// usage limit can be continued. A running sandbox is paused first, so its
+// agent changes nothing after the commit; resume thaws it again, for a
+// launch that failed, and does nothing when ContinueBase paused nothing.
+func (s *Scheduler) ContinueBase(ctx context.Context, id domain.RunID, actor domain.MemberID) (commit, branch string, resume func() error, err error) {
+	resume = func() error { return nil }
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
-		return "", "", err
+		return "", "", resume, err
+	}
+	if run.ParentRunID != "" {
+		return "", "", resume, fmt.Errorf("%w: session %s is a subsession; its parent takes its work", ErrInvalidTransition, id)
 	}
 	s.mu.Lock()
 	pending, live := s.pending[id] != nil, s.runs[id] != nil
 	s.mu.Unlock()
 	if pending {
-		return "", "", fmt.Errorf("%w: session %s is still provisioning", ErrInvalidTransition, id)
+		return "", "", resume, fmt.Errorf("%w: session %s is still provisioning", ErrInvalidTransition, id)
 	}
-	if live {
-		res := s.commitAndPublish(ctx, id, "wip: "+taskLine(run.Task))
-		switch {
-		case res.commitErr != nil:
-			return "", "", fmt.Errorf("commit the work of session %s: %w", id, res.commitErr)
-		case res.publishErr != nil:
-			return "", "", fmt.Errorf("publish the branch of session %s: %w", id, res.publishErr)
+	if !live {
+		commit, err = s.cfg.Git.PublishRunBranch(ctx, id)
+		// A session whose checkout is gone published its last commit.
+		if errors.Is(err, gitengine.ErrCheckoutNotFound) && run.LastCommit != "" {
+			return run.LastCommit, run.BaseBranch, resume, nil
 		}
-		return res.published, run.Branch, nil
+		if err != nil {
+			return "", "", resume, fmt.Errorf("publish the branch of session %s: %w", id, err)
+		}
+		return commit, run.BaseBranch, resume, nil
 	}
-	if commit, err = s.cfg.Git.PublishRunBranch(ctx, id); err != nil {
-		return "", "", fmt.Errorf("publish the branch of session %s: %w", id, err)
+	// An asleep sandbox wakes to commit in; one already paused or ending
+	// runs no agent to stop.
+	s.mu.Lock()
+	asleep := s.runs[id] != nil && !s.runs[id].asleepSince.IsZero() && !s.runs[id].retained
+	s.mu.Unlock()
+	if asleep {
+		if err := s.WakeRun(ctx, id, actor); err != nil {
+			return "", "", resume, fmt.Errorf("wake session %s to take its work: %w", id, err)
+		}
 	}
-	return commit, run.Branch, nil
+	switch err := s.Pause(ctx, id, actor); {
+	case err == nil:
+		// Every failure path of the launch may resume; only the first does.
+		resume = sync.OnceValue(func() error { return s.Resume(context.WithoutCancel(ctx), id, actor) })
+	case !errors.Is(err, ErrInvalidTransition):
+		return "", "", resume, fmt.Errorf("pause session %s before taking its work: %w", id, err)
+	}
+	res := s.commitAndPublish(ctx, id, "wip: "+taskLine(run.Task))
+	switch {
+	case res.commitErr != nil:
+		return "", "", resume, errors.Join(fmt.Errorf("commit the work of session %s: %w", id, res.commitErr), resume())
+	case res.publishErr != nil:
+		return "", "", resume, errors.Join(fmt.Errorf("publish the branch of session %s: %w", id, res.publishErr), resume())
+	}
+	return res.published, run.BaseBranch, resume, nil
 }
 
 // CloseContinued closes run, which session next continues in agent, as
 // completed, with a timeline note naming next. A run already ended is left
-// as it is.
-func (s *Scheduler) CloseContinued(ctx context.Context, id domain.RunID, actor domain.MemberID, next domain.RunID, agent string) error {
+// as it is, and one no longer owner's, handed to another member since it
+// was continued, stays open.
+func (s *Scheduler) CloseContinued(ctx context.Context, id domain.RunID, actor, owner domain.MemberID, next domain.RunID, agent string) error {
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
@@ -62,8 +94,18 @@ func (s *Scheduler) CloseContinued(ctx context.Context, id domain.RunID, actor d
 	if !run.Status.Live() {
 		return nil
 	}
+	stillOwned := func() error {
+		current, err := s.cfg.Store.GetRun(ctx, id)
+		if err != nil {
+			return err
+		}
+		if current.MemberID != owner {
+			return fmt.Errorf("%w: session %s was handed to another member while session %s started", ErrInvalidTransition, id, next)
+		}
+		return nil
+	}
 	note := fmt.Sprintf("Continued in session %s with %s", next, agent)
-	if err := s.closeRun(ctx, id, closeSpec{outcome: domain.RunCompleted, actor: actor, reason: "closed", retained: retainedCloseReason, note: note}); err != nil {
+	if err := s.closeRun(ctx, id, closeSpec{outcome: domain.RunCompleted, actor: actor, reason: "closed", retained: retainedCloseReason, note: note, allowed: stillOwned}); err != nil {
 		return err
 	}
 	return s.dismissFinished(ctx, id, actor)

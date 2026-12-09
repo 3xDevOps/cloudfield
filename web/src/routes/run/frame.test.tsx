@@ -947,6 +947,12 @@ it('switches subscriptions from a Standard terminal using its control lease', as
   await waitFor(() => expect(document.activeElement).toBe(more))
 })
 
+it('names the session this one continues above its header', async () => {
+  open({ continued_from: 'run_old' })
+  const line = await screen.findByRole('navigation', { name: 'Continued from' })
+  expect(within(line).getByRole('button')).toBeTruthy()
+})
+
 it('opens New session on this session\'s work with the handoff the server wrote', async () => {
   useStore.setState({ info: { ...serverInfo, features: ['continue-run'] } })
   vi.mocked(api.runContinueBrief).mockResolvedValueOnce('You are continuing Cloudfield session run_1.')

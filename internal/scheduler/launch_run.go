@@ -70,6 +70,7 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		AccountLogin:    opts.AccountLogin,
 		Extras:          extras.repos,
 		LinearIssueURL:  opts.LinearIssueURL,
+		ContinuedFrom:   opts.ContinuedFrom,
 	}
 	run.AccountLoginPerUse = perUse
 	if opts.RequestedAccount != account {

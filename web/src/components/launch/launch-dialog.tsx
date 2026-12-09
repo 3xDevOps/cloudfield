@@ -157,7 +157,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     <>
       {phone && closedOffer}
       {link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
-      {continues && <ContinuedSession title={continues.title} onRemove={() => setContinues(null)} />}
+      {continues && <ContinuedSession title={continues.title} />}
       {pendingContinue && (
         <OfferedContinue
           title={pendingContinue.title}
@@ -167,13 +167,14 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             setPickedWorkspace(pendingContinue.workspace)
             setLink(null)
             setFollowUp(null)
+            setExtras([])
             setContinues(pendingContinue)
             setAnsweredContinue(pendingContinue)
           }}
           onKeep={() => setAnsweredContinue(pendingContinue)}
         />
       )}
-      {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending); setFollowUp(null) }} />}
+      {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending); setFollowUp(null); setContinues(null) }} />}
       {pendingFollowUp && (
         <OfferedFollowUp
           onUse={() => {
@@ -181,6 +182,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             setHanded({ text: offeredTask, title: followUpNotice })
             setPickedWorkspace(pendingFollowUp.workspace)
             setLink(null)
+            setContinues(null)
             setFollowUp(pendingFollowUp)
             setAnsweredOffer(pendingFollowUp)
           }}
@@ -238,6 +240,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const ownForm = severalLogins || (listMatters && !ownLogins)
   const accountName = accounts.find((member) => member.id === account)?.display_name ?? account
   const taskMissing = needsTask(mode, task)
+  const sameAgent = continues !== null && harness === continues.harness
   const promptSetting = saved?.permission_prompts?.state
   const promptsOffered = (features?.includes(autoAllowFeature) ?? false) && promptSetting !== undefined && mode === 'acp'
   const promptsChoice = promptsOffered && <PermissionPromptsControl value={prompts ?? promptSetting} setting={promptSetting} onChange={setPrompts} disabled={launching} />
@@ -427,7 +430,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       ...(sharedAccount ? { account_member_id: account } : {}),
       ...(pickedLogin ? { login: pickedLogin } : {}),
       ...fallbackParams(fallback, accounts, account, ownForm),
-      ...extraRepos,
+      ...(continues ? {} : extraRepos),
       ...(childRunsOffered && childRuns && mode !== 'headless' ? { children: childRuns } : {}),
       ...(Object.keys(parsedLimits.limits).length ? { limits: parsedLimits.limits } : {}),
     }
@@ -505,6 +508,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           {phone ? 'Choose another repository; your task is kept.' : 'Pick another workspace in the sidebar; your task is kept.'}
         </Callout>
       )}
+      {sameAgent && <p className="text-ui-sm text-state-needs-you">{continues.title} already runs {agentLabel(choice.agent, harness)}. Pick another agent to continue it.</p>}
       {agentError && <Callout tone="failed" role="alert">{agentError}</Callout>}
       {listMatters && ownRead?.error && (
         <Callout
@@ -634,7 +638,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     </>
   )
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
-  const launchDisabled = launching || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null)
+  const launchDisabled = launching || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null) || sameAgent
 
   const submitIfReady = () => { if (open && !launchDisabled) void submit() }
   const launchKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -676,7 +680,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             <AgentOptions choice={choice} onSetUp={setUp} onChoice={() => setError(null)} disabled={launching} />
             {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
             {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
-            {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
+            {reposOffered && !continues && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
           </>
         }
         notes={notes}
@@ -732,7 +736,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} images={imagesOffered ? pictures : undefined} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
-          {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
+          {reposOffered && !continues && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
           {notes}
           {failure}
         </form>

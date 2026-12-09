@@ -2013,12 +2013,18 @@ methods.
 
 **More → Continue in another agent…** reads `run.continue.brief` and opens
 **New session** with that task, the session's workspace and a **Continues …**
-chip, kept in the launch draft as `continues`. It shows for the session's
-owner or an admin when `server.info` lists `continue-run`, the gateway serves
-`run.continue.brief` and `run.launch`, and the session has at most one
-repository. The launch sends `continue_run_id`; a `continue_error` in the
+chip, kept in the launch draft as `continues`. It shows where `allowed('handoff')`
+passes (the session's owner or a workspace admin) when `server.info` lists
+`continue-run`, the gateway serves `run.continue.brief` and `run.launch`, and
+the session is not a subsession and has at most one repository. The form
+hides extra repositories while it continues a session, and keeps **Launch**
+off with a note while the agent picked is the one that session runs.
+Accepting a Linear issue or follow-up offer drops the continued session. A
+session with `continued_from` shows a **Continued from** line with a link to
+it under its header, beside the subsession lineage. The launch sends `continue_run_id`; a `continue_error` in the
 answer is shown as an error toast. Chosen while a draft is open, the form
-keeps the draft and offers **Continue … instead** or **Keep the draft**.
+keeps the draft and offers **Continue … instead**, which also drops the
+draft's extra repositories, or **Keep the draft**.
 
 Every action the dashboard sends falls in one of two categories:
 

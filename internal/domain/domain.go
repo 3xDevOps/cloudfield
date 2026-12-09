@@ -417,6 +417,8 @@ type LaunchOptions struct {
 	Queue bool
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
+	// ContinuedFrom is recorded on the run as the run it continues.
+	ContinuedFrom RunID
 	// Scheduled marks a launch a template's schedule fired, which says
 	// nothing of the member being at work.
 	Scheduled bool
@@ -1041,6 +1043,9 @@ type Run struct {
 	// LinearIssueURL is the canonical URL of the Linear issue the run works
 	// on, or empty.
 	LinearIssueURL string
+	// ContinuedFrom is the run this run continues in another agent, which
+	// it started from and closed; empty for none.
+	ContinuedFrom RunID
 	// Limits override the server's run limits for this run; a zero field
 	// follows them.
 	Limits RunLimits

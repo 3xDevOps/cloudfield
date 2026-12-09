@@ -10,6 +10,7 @@ test.skip(!dockerReachable(), 'the sessions need a reachable Docker daemon')
 
 interface RunRow {
   id: string
+  continued_from?: string
   status: string
   harness: string
   task: string
@@ -49,5 +50,9 @@ test('a session out of usage continues in another agent from its work', async ({
   expect(next?.task).toContain('hit the usage limit')
   const closed = await get(old.id)
   expect(closed.last_commit).toBeTruthy()
-  expect((await get(next!.id)).base_commit).toBe(closed.last_commit)
+  const continued = await get(next!.id)
+  expect(continued.base_commit).toBe(closed.last_commit)
+  expect(continued.continued_from).toBe(old.id)
+  await expect(page.getByRole('navigation', { name: 'Continued from' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('continued-desktop.png') })
 })

@@ -35,7 +35,7 @@ import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
-import { useContinueInAnotherAgent } from '@/routes/run/continue-agent'
+import { ContinuedFrom, useContinueInAnotherAgent } from '@/routes/run/continue-agent'
 import { useSubscriptionSwitch } from '@/routes/run/subscription-switch'
 import { PresenceControls, PresenceErrors, usePresenceSummary, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
@@ -533,6 +533,7 @@ export function RunHeader({
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
+        {!keyboard && <ContinuedFrom run={run} />}
         <RunRetention run={run} className="border-b border-seam px-4 py-2" />
         <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
         {dialogs}
@@ -614,6 +615,7 @@ export function RunHeader({
         {run.mode === 'acp' && <PresenceErrors run={run} agent={agent} />}
       </div>
       <RunLineage run={run} />
+      <ContinuedFrom run={run} />
       <RunRetention run={run} className="border-b border-seam px-4 py-2" />
       <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
       <div aria-hidden={!controls || undefined} className="contents">

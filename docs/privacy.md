@@ -55,7 +55,7 @@ request ([What an edge stores](#what-an-edge-stores)).
   dashboard origin, server hostname and signed-in member. It holds the task,
   repository choices, agent, account and fallback choices, mode, model,
   effort, permission, subsession choice, resource limits and the session it
-  continues (its id, workspace and title). Changes save
+  continues (its id, workspace, title and agent). Changes save
   immediately. Cancel, Delete draft, a successful launch or clicking outside
   the desktop form with a blank task deletes the draft. Outside clicks with
   task text, active dictation or a launch in progress keep it, as does Escape.

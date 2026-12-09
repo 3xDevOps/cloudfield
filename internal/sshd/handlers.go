@@ -313,6 +313,8 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		}
 	}
 	var skipped []protocol.SkippedAccount
+	// resumeContinued thaws the continued session for a launch that failed.
+	resumeContinued := func() error { return nil }
 	var childrenErr *protocol.Error
 	var waiting *domain.LaunchIntent
 	run, replayed, perr := s.idempotentLaunch(ctx, member, key, protocol.MethodRunLaunch, p, earlier, func(created func(domain.RunID)) (*domain.Run, *protocol.Error) {
@@ -352,7 +354,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		var from domain.LaunchBase
 		if continued != nil {
 			var baseErr error
-			if from.Commit, from.Branch, baseErr = s.cfg.Runs.ContinueBase(ctx, continued.ID); baseErr != nil {
+			if from.Commit, from.Branch, resumeContinued, baseErr = s.cfg.Runs.ContinueBase(ctx, continued.ID, member); baseErr != nil {
 				return nil, rpcError(baseErr)
 			}
 		}
@@ -398,7 +400,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		return started, launchErr
 	})
 	if perr != nil {
-		return nil, perr
+		return nil, resumedAfter(perr, continued, resumeContinued)
 	}
 	if waiting != nil {
 		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}
@@ -411,6 +413,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	// member setting it overrode, and must not survive to be launched again
 	// by a retry of this failed call.
 	if childrenErr != nil {
+		childrenErr = resumedAfter(childrenErr, continued, resumeContinued)
 		if killErr := s.cfg.Runs.Kill(context.WithoutCancel(ctx), run.ID, member); killErr != nil {
 			return nil, &protocol.Error{Code: childrenErr.Code, Message: fmt.Sprintf("%s; stopping session %s also failed: %v", childrenErr.Message, run.ID, killErr)}
 		}
@@ -418,9 +421,14 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	}
 	res := protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped}
 	res.Limits, res.LimitsAsked = limitsReceipt(run.Limits, p.Limits)
-	if continued != nil && !replayed {
-		if err := s.cfg.Runs.CloseContinued(ctx, continued.ID, member, run.ID, run.Harness); err != nil {
+	// A replay closes it too, once the replayed session started: the first
+	// answer, and its close, may have been lost.
+	if continued != nil && (!replayed || continueStarted(run)) {
+		if err := s.cfg.Runs.CloseContinued(ctx, continued.ID, member, continued.MemberID, run.ID, run.Harness); err != nil {
 			res.ContinueError = fmt.Sprintf("session %s started from the work of session %s, which is still open: closing it failed: %v", run.ID, continued.ID, err)
+			if rerr := resumeContinued(); rerr != nil {
+				res.ContinueError += fmt.Sprintf("; it stays paused: resuming it failed: %v", rerr)
+			}
 		}
 	}
 	return res, nil
@@ -542,6 +550,9 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		Admitted: unlockAuthorization, Created: created, Queue: queue,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL,
 		FromCommit: from.Commit, FromBranch: from.Branch,
+	}
+	if from.Commit != "" {
+		opts.ContinuedFrom = domain.RunID(p.ContinueRunID)
 	}
 	if attempt != nil {
 		in := attempt.intent

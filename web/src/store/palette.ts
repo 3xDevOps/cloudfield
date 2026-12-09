@@ -20,6 +20,8 @@ export interface LaunchContinue {
   run: string
   workspace: string
   title: string
+  /** The agent it runs, which the launch must not pick. */
+  harness: string
 }
 
 export interface PaletteSlice {

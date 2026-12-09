@@ -72,7 +72,7 @@ function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
     !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
     !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||
     !(draft.followUp === undefined || (typeof draft.followUp?.question === 'string' && typeof draft.followUp.workspace === 'string')) ||
-    !(draft.continues === undefined || ['run', 'workspace', 'title'].every((key) => typeof draft.continues?.[key as keyof LaunchContinue] === 'string')) ||
+    !(draft.continues === undefined || ['run', 'workspace', 'title', 'harness'].every((key) => typeof draft.continues?.[key as keyof LaunchContinue] === 'string')) ||
     !['tui', 'acp', 'headless'].includes(draft.mode) || !draft.limits ||
     !['cpus', 'memory', 'pids'].every((key) => typeof draft.limits[key as keyof LimitsDraft] === 'string'))
 }

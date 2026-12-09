@@ -157,7 +157,7 @@ function Usage({ result, root }: { result: RunChildrenResult; root: boolean }) {
   )
 }
 
-function RunLink({ runID }: { runID: string }) {
+export function RunLink({ runID }: { runID: string }) {
   const navigate = useStore((s) => s.navigate)
   const label = useStore((s) => (s.runs[runID] ? runLabel(s.runs[runID]) : runID))
   return (

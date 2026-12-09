@@ -2456,7 +2456,7 @@ describe('images', () => {
 })
 
 describe('continue in another agent', () => {
-  const continues = { run: 'run-old', workspace: workspace.id, title: 'Fix the flaky upload test' }
+  const continues = { run: 'run-old', workspace: workspace.id, title: 'Fix the flaky upload test', harness: 'codex' }
   const handoff = 'You are continuing Cloudfield session run-old.\n\nIts task:\nFix the flaky upload test'
 
   it('launches from the continued session with its handoff and says when that session stayed open', async () => {
@@ -2474,12 +2474,10 @@ describe('continue in another agent', () => {
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('closing it failed: boom')))
   })
 
-  it('launches a fresh session, continuing nothing, after Start fresh', async () => {
-    useStore.getState().openLaunchWithTask(handoff, undefined, undefined, continues)
-    await open()
-    await userEvent.click(screen.getByRole('button', { name: 'Do not continue Fix the flaky upload test' }))
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0].continue_run_id).toBeUndefined()
+  it('keeps Launch off while the agent picked is the one the session already runs', async () => {
+    useStore.getState().openLaunchWithTask(handoff, undefined, undefined, { ...continues, harness: 'claude' })
+    render(<LaunchDialog />)
+    await screen.findByText('Fix the flaky upload test already runs Claude Code. Pick another agent to continue it.')
+    expect(launchButton().disabled).toBe(true)
   })
 })

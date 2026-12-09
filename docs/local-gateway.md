@@ -860,12 +860,17 @@ Session snapshots carry `linear_issue` (`ENG-123`) and `linear_issue_url`
 has no link. The link is fixed at launch. A subsession gets the first Linear
 issue link in its own task, else its parent's link.
 
-`run.launch` takes an optional `continue_run_id`, a session in the same
-workspace whose owner or an admin is the caller, with no extra repositories.
-The server commits and publishes that session's work and starts the new one
-from the published commit, then closes it as completed. The answer's
-`continue_error` says why it was not closed; it is omitted when it was. Such
-a launch ignores `wait`. `run.continue.brief` `{run_id}`, under the same
+`run.launch` takes an optional `continue_run_id`: a session in the same
+workspace, not a subsession, with no extra repositories and another agent
+than `harness`, whose owner or a workspace admin is the caller. The assistant
+is refused, and a connector needs the control scope. The server pauses that session if it runs,
+commits and publishes its work, and starts the new one from the published
+commit with that session's base branch. A refused launch resumes it. Once the
+new session is created the server closes it as completed, and again on a
+replay of the same `idempotency_key` whose session got past provisioning; a
+close it cannot make resumes it. The answer's `continue_error` says why it was
+not closed; it is omitted when it was. Such a launch ignores `wait`. Session snapshots carry `continued_from`, the
+session a session continues, omitted for none. `run.continue.brief` `{run_id}`, under the same
 rule, answers `{task}`: the handoff task the dashboard offers. `server.info`
 lists the `continue-run` feature when both are served.
 

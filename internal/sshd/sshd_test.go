@@ -369,6 +369,8 @@ func (p *fakePTY) setErr(err error) {
 }
 
 type fakeRuns struct {
+	// continueCloseErr, when set, is what CloseContinued answers.
+	continueCloseErr error
 	handoffOps map[string]bool
 	mu         sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the

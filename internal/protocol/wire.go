@@ -162,6 +162,8 @@ type Run struct {
 	// the run works on; LinearIssueURL is its canonical URL.
 	LinearIssue    string `json:"linear_issue,omitempty"`
 	LinearIssueURL string `json:"linear_issue_url,omitempty"`
+	// ContinuedFrom is the session this one continues in another agent.
+	ContinuedFrom string `json:"continued_from,omitempty"`
 	// Immutable base provenance captured at launch.
 	BaseCommit    string  `json:"base_commit,omitempty"`
 	BaseBranch    string  `json:"base_branch,omitempty"`
@@ -377,6 +379,7 @@ func RunFromDomain(r *domain.Run) Run {
 		Children:            r.Children,
 		LinearIssue:         linearIssue(r.LinearIssueURL),
 		LinearIssueURL:      r.LinearIssueURL,
+		ContinuedFrom:       string(r.ContinuedFrom),
 		BaseCommit:          r.BaseCommit,
 		BaseBranch:          r.BaseBranch,
 		BaseSource:          r.BaseSource,

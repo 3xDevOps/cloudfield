@@ -362,6 +362,8 @@ export interface Run {
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
   linear_issue?: string
   linear_issue_url?: string
+  /** The session this one continues in another agent, which it started from and closed. */
+  continued_from?: string
   workspace_id: string
   member_id: string
   /** Account backing the run; absent on servers predating account sharing. */

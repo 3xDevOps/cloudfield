@@ -3512,6 +3512,11 @@ DELETE FROM identity_invitations WHERE consumed_at IS NULL AND id IN
 	(SELECT invitation_id FROM member_devices WHERE invitation_id IS NOT NULL AND status = 'revoked');
 DELETE FROM member_devices WHERE invitation_id IS NOT NULL;
 `,
+	// v155: the session a session continues in another agent, which it
+	// started from and closed; empty for none. Set at launch, never changed.
+	`
+ALTER TABLE runs ADD COLUMN continued_from TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
