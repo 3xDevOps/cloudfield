@@ -159,6 +159,15 @@ const persistedUi = (s: RootState) => ({
 
 /** Partial: an older release stored fewer keys, and a migration may drop one. */
 type PersistedState = Partial<ReturnType<typeof persistedUi>>
+function normalizePersistedRoute(value: unknown, fallback: RootState['route']): RootState['route'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback
+  const route = value as { name?: unknown; params?: unknown }
+  if (typeof route.name !== 'string' || !route.params || typeof route.params !== 'object' || Array.isArray(route.params)) return fallback
+  const params = route.params as Record<string, unknown>
+  if (Object.values(params).some((param) => typeof param !== 'string')) return fallback
+  return { name: route.name, params: params as Record<string, string> }
+}
+
 
 export function createRootStore() {
   const storage = createJSONStorage<PersistedState>(() => localStorage)
@@ -277,7 +286,7 @@ export function createRootStore() {
             ...stored,
             // A deep link or a phone's bare address wins; a desktop relaunch
             // starts at the gateway root and resumes the saved location.
-            route: current.route.name === 'board' && !addressHasRoute && stored.route ? stored.route : current.route,
+            route: current.route.name === 'board' && !addressHasRoute ? normalizePersistedRoute(stored.route, current.route) : current.route,
             theme: stored.theme === 'light' || stored.theme === 'system' ? stored.theme : current.theme,
             boardViews: normalizeBoardViews(stored.boardViews),
             boardMapAllWorkspaces: stored.boardMapAllWorkspaces === true,

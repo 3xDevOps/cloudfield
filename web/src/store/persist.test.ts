@@ -35,6 +35,16 @@ describe('aether.ui persistence', () => {
 
     expect(reloaded.getState().route).toEqual({ name: 'run', params: { runId: 'run_link' } })
   })
+  it('ignores a malformed saved route', () => {
+    localStorage.setItem('aether.ui', JSON.stringify({
+      state: { route: { name: 'run', params: null } },
+      version: 15,
+    }))
+
+    const store = createRootStore()
+
+    expect(store.getState().route).toEqual({ name: 'board', params: {} })
+  })
 
   it('retries a preference write the browser refused', () => {
     const store = createRootStore()
