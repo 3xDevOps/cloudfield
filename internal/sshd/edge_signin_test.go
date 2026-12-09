@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -332,36 +333,62 @@ func TestAccountLinkNeedsItsSecret(t *testing.T) {
 	}
 }
 
-// An open link for an account takes its secret even beside an invitation
-// that adds a member for the same login: signing in alone joins neither,
-// the directory marks neither, and the link's secret binds the account to
-// the member the link names.
+// A super admin's open link of an account to a member takes its secret even
+// beside an invitation that adds a member for the same login: signing in
+// alone joins neither, the directory marks neither, and the link's secret
+// binds the account to the member the link names. A member's link of a
+// login to their own member does not hold up that invitation.
 func TestAccountLinkNeedsItsSecretBesideAnInvitationThatAddsAMember(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
 	ctx := context.Background()
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "OCTO", Role: domain.RoleViewer})
-	entries, err := e.srv.EdgeDirectory(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, en := range entries {
-		if en.Kind == edgeproto.EntryInvitation && en.JoinBySignIn {
-			t.Fatalf("directory marks %+v joined by signing in beside an open link", en)
+	marked := func(t *testing.T, e *testEnv) bool {
+		t.Helper()
+		entries, err := e.srv.EdgeDirectory(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return slices.ContainsFunc(entries, func(en edgeproto.DirectoryEntry) bool {
+			return en.Kind == edgeproto.EntryInvitation && en.JoinBySignIn
+		})
 	}
-	_, banner, err := e.signInAs(t, octo)
-	if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
-		t.Fatalf("signing in beside an account link = %v, banner %q; want %s", err, banner, edgeproto.RefusedInvitationNeedsLink)
-	}
-	if m, ok := joinedAs(t, e, octo); ok {
-		t.Fatalf("signing in alone joined octo as %+v", m)
-	}
-	e.mustDialEdge(t, octo, newSigner(t), "laptop")
-	if m, ok := joinedAs(t, e, octo); !ok || m.ID != e.member.ID {
-		t.Fatalf("with its secret the link bound octo to %+v, want %s", m, e.member.ID)
-	}
+	t.Run("a super admin's link to another member", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		asSuperAdmin(t, e)
+		_, xavier := addMember(t, e, "Xavier", domain.RoleCollaborator, false)
+		inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: xavier.ID})
+		inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "OCTO", Role: domain.RoleViewer})
+		if marked(t, e) {
+			t.Fatal("the directory marks an invitation joined by signing in beside an open link")
+		}
+		_, banner, err := e.signInAs(t, octo)
+		if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
+			t.Fatalf("signing in beside an account link = %v, banner %q; want %s", err, banner, edgeproto.RefusedInvitationNeedsLink)
+		}
+		if m, ok := joinedAs(t, e, octo); ok {
+			t.Fatalf("signing in alone joined octo as %+v", m)
+		}
+		e.mustDialEdge(t, octo, newSigner(t), "laptop")
+		if m, ok := joinedAs(t, e, octo); !ok || m.ID != xavier.ID {
+			t.Fatalf("with its secret the link bound octo to %+v, want %s", m, xavier.ID)
+		}
+	})
+	t.Run("a member's link to their own member", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		_, vic := addMember(t, e, "Vic", domain.RoleViewer, false)
+		inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: vic.ID, CreatedBy: vic.ID})
+		inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
+		if !marked(t, e) {
+			t.Fatal("a member's own link unmarked the invitation that adds octo")
+		}
+		if _, banner, err := e.signInAs(t, octo); err != nil {
+			t.Fatalf("invited octo: %v (banner %q)", err, banner)
+		}
+		if m, ok := joinedAs(t, e, octo); !ok || m.ID == vic.ID {
+			t.Fatalf("signing in joined octo as %+v, want a new member", m)
+		}
+	})
 }
 
 // A login the server has recorded on a GitHub account pins an invitation

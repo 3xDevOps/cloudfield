@@ -374,7 +374,7 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 // login or email on another GitHub account (heldElsewhere). A link to an
 // existing member is never accepted without its secret, nor is any
 // invitation for an account the server let go (store.AccountRemoved) or
-// for an account an open link also matches.
+// for an account a super admin's open link to a member also matches.
 func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, notMember error) (*domain.Invitation, error) {
 	invs, err := matchingInvitations(ctx, ids, account)
 	if err != nil {
@@ -387,10 +387,13 @@ func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore
 	if err != nil {
 		return nil, err
 	}
-	linked := slices.ContainsFunc(invs, func(inv *domain.Invitation) bool { return inv.Member != "" })
+	linked := slices.ContainsFunc(invs, linksAnother)
 	for _, inv := range slices.Backward(invs) {
 		if removed || linked {
 			break
+		}
+		if inv.Member != "" {
+			continue
 		}
 		held, err := heldElsewhere(ctx, ids, inv, account)
 		if err != nil {
@@ -402,6 +405,13 @@ func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore
 	}
 	return nil, refusal(fmt.Errorf("sshd: %s is invited and presented no join secret", accountName(account)),
 		&edgeproto.Refused{Kind: edgeproto.RefusedInvitationNeedsLink, Server: s.cfg.Name, Account: accountName(account)})
+}
+
+// linksAnother reports whether inv links an account to a member other than
+// its creator's, which only a super admin can make (checkLink); any member
+// can link a login or email to their own.
+func linksAnother(inv *domain.Invitation) bool {
+	return inv.Member != "" && inv.Member != inv.CreatedBy
 }
 
 // heldElsewhere reports whether the server has recorded inv's login or
@@ -871,10 +881,10 @@ func edgeDirectory(ctx context.Context, ids store.IdentityStore, ml MemberLister
 		return nil, fmt.Errorf("sshd: edge directory: %w", err)
 	}
 	now := time.Now()
-	// Nor is one whose login or email an open link also matches.
+	// Nor is one whose login or email a super admin's open link also matches.
 	linked := func(inv *domain.Invitation) bool {
 		named := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Login: inv.Login, Email: inv.Email, IdentityAt: now}
-		return slices.ContainsFunc(invs, func(l *domain.Invitation) bool { return l.Member != "" && invitationMatches(l, named, now) })
+		return slices.ContainsFunc(invs, func(l *domain.Invitation) bool { return linksAnother(l) && invitationMatches(l, named, now) })
 	}
 	for _, inv := range invs {
 		if inv.Provider != "" && inv.Provider != edgeproto.ProviderGitHub {
