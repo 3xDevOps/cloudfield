@@ -240,7 +240,7 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
         </span>
       </span>
       <p>Their server shows it with:</p>
-      <CopyableCommand command="sudo cloudfield-server edge status" />
+      <CopyableCommand command="sudo aether-server edge status" />
       <div className="flex gap-2">
         <Button size="sm" disabled={busy} onClick={onTrust}>
           {busy ? 'Opening…' : 'Trust and open'}

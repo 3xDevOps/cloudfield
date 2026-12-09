@@ -10099,7 +10099,7 @@ name (muted offline), its role and Online or Offline, and its action:
   server, so the row first unfolds `Make sure this is really <name>: ask
   the person who runs it to compare this ID with the one their server
   shows.` with the id and a copy button, then `Their server shows it with:`
-  over `sudo cloudfield-server edge status` in a copyable block, and links (`edge.link`, which pins the host key the id
+  over `sudo aether-server edge status` in a copyable block, and links (`edge.link`, which pins the host key the id
   derives from) only on **Trust and open**; **Cancel** folds it. The
   server this computer already links opens the board without a link.
 - **Join** on the row of a join link, named by the listed server it

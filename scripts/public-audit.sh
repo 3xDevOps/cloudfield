@@ -149,9 +149,9 @@ stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether li
 stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
 stays 'web/src/routes/settings/notifications\.tsx' 'sudo aether-server slack setup' # an admin at that server's host
-stays 'web/src/(components/(connection-error|shell/connection)|routes/(settings/connectors|onboarding/edge-link))\.tsx' 'aether-server edge (status|claim-code)' # an admin at that server's host
+stays 'web/src/(components/(connection-error|shell/connection)|routes/(settings/connectors|onboarding/servers))\.tsx' 'aether-server edge (status|claim-code)' # an admin at that server's host
 stays 'docs/dashboard-frontend\.md' 'and shows `sudo aether-server$' # an admin at that server's host: the dashboard's command, see connection-error.tsx
-stays 'web/src/routes/onboarding/connect-step\.tsx' 'sudo aether-server setup' # an admin at a server no client gate has checked yet
+stays 'docs/dashboard-frontend\.md' 'over `sudo aether-server edge status`' # an admin at that server's host: the dashboard's command, see servers.tsx
 stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings/connectors\.tsx)' 'aether-server update' # an admin whose server is too old for connectors or this edge address
 stays 'docs/(connectors|edge|edge-retire)\.md' '(an admin first runs `sudo aether-server update`|upgrade it: sudo aether-server update`|runs sudo aether-server update`|aether-server update`, `403 this server|   sudo aether-server update$)' # an admin whose server is too old for connectors or this edge address
 stays 'docs/edge-retire\.md' '`aether-server install` writes' # an admin whose server is too old for this edge address

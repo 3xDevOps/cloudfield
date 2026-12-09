@@ -237,7 +237,8 @@ describe('the servers an account reaches', () => {
     ).toBeDefined()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
-    expect(check.getByRole('button', { name: 'Copy sudo cloudfield-server edge status' })).toBeDefined()
+    // A server older than v0.8.7 has only aether-server, and this client still reaches it.
+    expect(check.getByRole('button', { name: 'Copy sudo aether-server edge status' })).toBeDefined()
     expect((await row('old-box')).textContent).toContain('Viewer · Offline')
     expect(within(await row('old-box')).getByText('old-box').className).toContain('text-muted')
     expect(within(await row('build-box')).getByText('build-box').className).toContain('text-text')
