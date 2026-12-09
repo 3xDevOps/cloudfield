@@ -297,8 +297,8 @@ function ResetSection({ client }: { client: Api }) {
             <>
               Deletes <Code>config.json</Code>, the edge device key and tokens, and this app's saved settings.
               This computer disconnects from its server and onboarding starts over. Your clone and the server's
-              data stay. This computer stays signed in at the edge until you revoke it on the edge&apos;s Devices page, so run{' '}
-              <Code>{cli} logout</Code> first to sign it out there too.
+              data stay. The edge keeps listing this computer as signed in until you revoke it on its Devices page; run{' '}
+              <Code>{cli} logout</Code> first to avoid that.
             </>
           )}
           action="Clear local state"
