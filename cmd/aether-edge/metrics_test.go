@@ -139,6 +139,30 @@ aether_edge_retired_requests_total{origin="https://edge.example.test",kind="serv
 	}
 }
 
+// TestMetricsUnderBothNames: /metrics writes every series as written, then
+// again under cloudfield_edge_; a label value keeps what it holds.
+func TestMetricsUnderBothNames(t *testing.T) {
+	const written = `# HELP aether_edge_refusals_total Refused connections by reason.
+# TYPE aether_edge_refusals_total counter
+aether_edge_refusals_total{reason="aether_edge_x"} 2
+`
+	srv := httptest.NewServer(probeHandler(nil, func(w io.Writer) { _, _ = io.WriteString(w, written) }))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	want := written + `# HELP cloudfield_edge_refusals_total Refused connections by reason.
+# TYPE cloudfield_edge_refusals_total counter
+cloudfield_edge_refusals_total{reason="aether_edge_x"} 2
+`
+	if err != nil || string(body) != want {
+		t.Errorf("/metrics: %v\n%s\nwant\n%s", err, body, want)
+	}
+}
+
 // TestRelaysList reads an edge's regional relays from its /readyz, as
 // aether-edge relays list does: a table, the same list as JSON, and a
 // line naming the setting when the edge lists none. A relay answering

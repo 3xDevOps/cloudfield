@@ -17,6 +17,7 @@ import type {
   Run,
   RunGitStatusResult,
   RunHistory,
+  RunOwnerCounts,
   Schedule,
   ServerInfo,
   ServerUpdateStatus,
@@ -91,9 +92,14 @@ export function runHistory(over: Partial<RunHistory> = {}): RunHistory {
   return { workspace_id: workspace.id, finished: 0, finished_mine: 0, archived: 0, archived_mine: 0, failed: 0, failed_mine: 0, archived_failed: 0, archived_failed_mine: 0, ...over }
 }
 
+/** One member's share of a `runHistory`: none, but for `over`. */
+export function ownerCounts(member: Member, over: Partial<RunOwnerCounts> = {}): RunOwnerCounts {
+  return { member_id: member.id, finished: 0, archived: 0, failed: 0, archived_failed: 0, ...over }
+}
+
 /** A workspace with its newest page read and nothing left unread, but for `over`. */
 export function runsLeft(over: Partial<RunsLeft> = {}): RunsLeft {
-  return { finished: 0, finishedMine: 0, archived: 0, archivedMine: 0, failed: 0, failedMine: 0, archivedFailed: 0, archivedFailedMine: 0, read: true, archivedRead: false, ...over }
+  return { finished: 0, archived: 0, failed: 0, archivedFailed: 0, read: true, archivedRead: false, ...over }
 }
 
 export function run(over: Partial<Run> = {}): Run {
@@ -632,6 +638,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     attentionList: vi.fn(async () => ({ items: [] })),
     questionAnswer: vi.fn(async () => needsOverride('questionAnswer')),
     questionDismiss: vi.fn(async () => needsOverride('questionDismiss')),
+    questionHistory: vi.fn(async () => ({ items: [] })),
     runACPCancel: vi.fn(async () => needsOverride('runACPCancel')),
     runACPSetOption: vi.fn(async () => needsOverride('runACPSetOption')),
     runACPHistory: vi.fn(async () => needsOverride('runACPHistory')),
@@ -683,6 +690,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       truncated: false,
     })),
     filesTree: vi.fn(async () => ({ entries: [] })),
+    filesFind: vi.fn(async () => ({ paths: [], truncated: false })),
+    filesSearch: vi.fn(async () => ({ matches: [], truncated: false })),
     filesRead: vi.fn(async () => ({
       content: '', truncated: false, binary: false, size: 0, revision: '', writable: true,
     })),
@@ -691,6 +700,9 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       size: new TextEncoder().encode(content).length, revision: 'saved', writable: true,
     })),
     filesUpload: vi.fn(async () => ({})),
+    filesDownload: vi.fn(async () => ({ content_base64: '', size: 0 })),
+    filesRename: vi.fn(async () => ({})),
+    filesRemove: vi.fn(async () => ({})),
     filesDiff: vi.fn(async () => ({ patch: '', truncated: false })),
     disk: vi.fn(async () => ({
       used_bytes: 512 * 1024 * 1024,
@@ -834,6 +846,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       }),
     ),
     runRelaunch: vi.fn(async () => run({ id: 'run_2' })),
+    runRepublish: vi.fn(async () => []),
     runSeen: vi.fn(async (runID: string) => run({ id: runID, status: 'completed' })),
     pushStatus: vi.fn(async () => ({ public_key: 'BA', subscribed: false })),
     pushSubscribe: vi.fn(async () => ({})),

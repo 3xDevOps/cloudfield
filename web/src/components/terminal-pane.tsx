@@ -359,7 +359,7 @@ export function TerminalPane({
       <div
         role="toolbar"
         aria-label="Terminal toolbar"
-        className={cn('relative z-10 flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome px-1 coarse:h-11', controlAppearance && 'overflow-clip')}
+        className={cn('relative z-10 flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome pr-1 pl-tab-1 coarse:h-11', controlAppearance && 'overflow-clip')}
       >
         {controlAppearance && (
           <ControlMatrix
@@ -393,7 +393,8 @@ export function TerminalPane({
         )}
       </div>
       {notice}
-      <div className="relative z-0 flex min-h-0 min-w-0 flex-1">
+      {/* Dark in either theme: programs in the terminal are told its background is black (internal/ptyhost). */}
+      <div className="dark relative z-0 flex min-h-0 min-w-0 flex-1">
       <div
         ref={controller.hostRef}
         inert={replaying || !!readingSurface}

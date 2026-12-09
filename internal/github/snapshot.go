@@ -39,6 +39,7 @@ type Snapshot struct {
 	Title    string     `json:"title"`
 	URL      string     `json:"html_url"`
 	HeadSHA  string     `json:"head_sha"`
+	HeadRef  string     `json:"head_ref"`
 	BaseRef  string     `json:"base_ref"`
 	// ReviewRequested is whether any user or team review request is open.
 	ReviewRequested bool `json:"review_requested"`
@@ -51,8 +52,9 @@ type Snapshot struct {
 	Mergeable      *bool  `json:"mergeable,omitempty"`
 	MergeableState string `json:"mergeable_state,omitempty"`
 	// Reused marks a snapshot a caller returned from its own store without
-	// asking GitHub.
-	Reused bool `json:"-"`
+	// asking GitHub, read at ReadAt.
+	Reused bool      `json:"-"`
+	ReadAt time.Time `json:"-"`
 
 	CheckRuns []CheckRun     `json:"check_runs"`
 	Suites    []CheckSuite   `json:"check_suites"`
@@ -190,6 +192,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		ClosedAt *time.Time `json:"closed_at"`
 		Head     struct {
 			SHA string `json:"sha"`
+			Ref string `json:"ref"`
 		} `json:"head"`
 		Base struct {
 			Ref string `json:"ref"`
@@ -210,7 +213,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return Snapshot{}, &PullRequestError{Err: err}
 	}
 	if notModified {
-		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.BaseRef = prev.State, prev.MergedAt, prev.Draft, prev.Title, prev.URL, prev.HeadSHA, prev.BaseRef
+		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.HeadRef, snap.BaseRef = prev.State, prev.MergedAt, prev.Draft, prev.Title, prev.URL, prev.HeadSHA, prev.HeadRef, prev.BaseRef
 		snap.ClosedAt = prev.ClosedAt
 		snap.ReviewRequested = prev.ReviewRequested
 		snap.Mergeable, snap.MergeableState = prev.Mergeable, prev.MergeableState
@@ -218,7 +221,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		if pull.Number != number || pull.State != "open" && pull.State != "closed" || !validSHA(pull.Head.SHA) || !strings.HasPrefix(pull.URL, "https://github.com/") {
 			return Snapshot{}, errors.New("github: API returned invalid pull request metadata")
 		}
-		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.BaseRef = pull.State, pull.MergedAt, pull.Draft, pull.Title, pull.URL, pull.Head.SHA, pull.Base.Ref
+		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.HeadRef, snap.BaseRef = pull.State, pull.MergedAt, pull.Draft, pull.Title, pull.URL, pull.Head.SHA, pull.Head.Ref, pull.Base.Ref
 		snap.ClosedAt = pull.ClosedAt
 		snap.ReviewRequested = len(pull.RequestedReviewers)+len(pull.RequestedTeams) > 0
 		snap.Mergeable, snap.MergeableState = pull.Mergeable, pull.MergeableState

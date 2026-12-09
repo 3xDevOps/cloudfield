@@ -96,7 +96,7 @@ it('links a path a run terminal printed once it is a file in the checkout, and o
   expect(link).toMatchObject({ text: 'src/app.ts:12:3', range: { start: { x: 72, y: 1 }, end: { x: 6, y: 2 } } })
 
   act(() => link!.activate(new MouseEvent('click'), link!.text))
-  expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'files', file: 'src/app.ts', line: '12', column: '3' })
+  expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'files', file: 'src/app.ts', line: '12', column: '3', main: 'terminal' })
   view.unmount()
 })
 

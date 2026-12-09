@@ -57,7 +57,7 @@ const (
 
 	engineRoot    = "/opt/dictation"
 	socketDir     = "/run/dictation"
-	wrapperTarget = "/aether-dictation"
+	wrapperTarget = "/cloudfield-dictation"
 )
 
 // sidecar runs the installed engine in a container on the first request

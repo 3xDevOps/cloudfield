@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { onTestFinished } from 'vitest'
 import { ConnectionError } from '@/components/connection-error'
 import { useStore } from '@/store'
 import { fakeApi, updateStatus } from '@/test/fixtures'
@@ -227,7 +228,7 @@ describe('ConnectionError', () => {
       reload.mockClear()
       vi.stubGlobal('location', { ...window.location, reload })
       useStore.setState({
-        capabilities: local(['link.status', 'link.switch']),
+        capabilities: local(['link.status', 'link.switch', 'edge.link']),
         linkStatus: {
           server_configured: true,
           linked: false,
@@ -274,10 +275,25 @@ describe('ConnectionError', () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Switch to lab' }).disabled).toBe(false)
     })
 
-    it('offers no switch where the gateway cannot answer: a dead token, a stopped gateway, a server-hosted dashboard', () => {
+    it('offers Link another server, the only way out when no other server is saved', () => {
+      useStore.setState({
+        capabilities: local(['link.status', 'link.switch', 'edge.link']),
+        linkStatus: { server_configured: true, linked: false, addr: 'home:2222', user: 'alice', repo: '', default: { name: '', addr: 'home:2222' } },
+      })
+      onTestFinished(() => void useStore.setState({ route: { name: 'board', params: {} } }))
+      render(<ConnectionError kind="server" dead={false} error={null} onRetry={vi.fn()} />)
+
+      expect(screen.queryByRole('list', { name: 'Other saved servers' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Link another server' }))
+
+      expect(useStore.getState().route).toEqual({ name: 'onboarding', params: { link: 'another' } })
+    })
+
+    it('offers neither where the gateway cannot answer: a dead token, a stopped gateway, a server-hosted dashboard', () => {
       const none = () => {
         expect(screen.queryByRole('list', { name: 'Other saved servers' })).toBeNull()
         expect(screen.queryByText('home:2222')).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Link another server' })).toBeNull()
       }
       const dead = render(<ConnectionError kind={null} dead error="a valid gateway token is required" onRetry={vi.fn()} />)
       none()

@@ -37,11 +37,8 @@ export function TakeoverDialog({ open, requesterName, seconds, pending, error, o
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>Session control requested</AlertDialogTitle>
-          <AlertDialogDescription>
-            {requesterName} held Take control for 3 seconds and is requesting this session.
-            Accept to hand over control, or deny to keep it.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{requesterName} asks for control</AlertDialogTitle>
+          <AlertDialogDescription>Accept to hand over control, or Deny to keep it.</AlertDialogDescription>
         </AlertDialogHeader>
         <p role="status" aria-live="polite" aria-atomic="true" className="text-ui tabular-nums">
           {seconds > 0 ? `Control transfers automatically in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.` : 'Waiting for the server’s decision…'}

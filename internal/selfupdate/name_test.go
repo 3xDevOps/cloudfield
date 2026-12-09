@@ -93,6 +93,51 @@ func TestCommandNameTriesCfdThenCloudfield(t *testing.T) {
 	})
 }
 
+// ServerCommandName says cfd-server only where it runs this server from
+// the shell, and otherwise cloudfield-server, never aether-server.
+func TestServerCommandNameTriesCfdServerThenCloudfieldServer(t *testing.T) {
+	server := func(t *testing.T) (dir, self string) {
+		t.Helper()
+		dir = t.TempDir()
+		self = filepath.Join(dir, "aether-server")
+		if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir, self
+	}
+	t.Run("linked, on PATH", func(t *testing.T) {
+		dir, self := server(t)
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir)
+		if got := ServerCommandName(self); got != "cfd-server" {
+			t.Fatalf("ServerCommandName = %q, want cfd-server", got)
+		}
+	})
+	t.Run("another cfd-server earlier on PATH", func(t *testing.T) {
+		dir, self := server(t)
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+		other := t.TempDir()
+		if err := os.WriteFile(filepath.Join(other, "cfd-server"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
+		if got := ServerCommandName(self); got != "cloudfield-server" {
+			t.Fatalf("ServerCommandName = %q, want cloudfield-server: cfd-server runs the other program", got)
+		}
+	})
+	t.Run("no links", func(t *testing.T) {
+		dir, self := server(t)
+		t.Setenv("PATH", dir)
+		if got := ServerCommandName(self); got != "cloudfield-server" {
+			t.Fatalf("ServerCommandName = %q, want cloudfield-server", got)
+		}
+	})
+}
+
 func TestCommandNameNeedsOurCloudfieldToRunFromTheShell(t *testing.T) {
 	t.Run("link beside the binary, on PATH", func(t *testing.T) {
 		dir, self := cloudfieldOnly(t)

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { expect } from '../fixtures'
 import type { DevBrowserActionResult, DevBrowserSnapshotResult, DevControlAcquireResult } from '../../src/lib/types'
+import { SessionViews } from '../pages/session-views'
 import { addressBar, appAddress, browserAction, chooseViewport, clickRemote, expectLive, remotePage, remotePoint, showBrowser, typeRemote, type BrowserFixture } from './fixture'
 
 const driving = (page: Page) => page.getByRole('img', { name: 'You are driving', exact: true })
@@ -21,7 +22,8 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   // The first page opens at the pane's size, so nothing is letterboxed.
   const fitted = await remotePage(page).evaluate((element) => {
     const pane = element.parentElement!.getBoundingClientRect()
-    return { frame: [(element as HTMLCanvasElement).width, (element as HTMLCanvasElement).height], pane: [Math.floor(pane.width), Math.floor(pane.height)] }
+    const style = getComputedStyle(element)
+    return { frame: [parseFloat(style.getPropertyValue('--frame-width')), parseFloat(style.getPropertyValue('--frame-height'))], pane: [Math.floor(pane.width), Math.floor(pane.height)] }
   })
   expect(fitted.frame).toEqual(fitted.pane)
   await fixture.waitText(`Viewport ${fitted.pane[0]}`)
@@ -51,7 +53,8 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   expect((await fixture.currentPage()).page_revision).toBe(signedIn.page_revision)
 
   // Leaving the view gives the lease up; coming back needs no button to take it again.
-  await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
+  if (phone) await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
+  else await new SessionViews(page).hide('Browser')
   await showBrowser(page)
   await expectLive(page)
   await fixture.waitText('Signed in as test@example.invalid')
@@ -64,7 +67,9 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   await expect(driving(page)).toBeVisible()
   await fixture.waitText('Signed in as test@example.invalid')
   await expectLive(page)
-  await expect(remotePage(page)).toHaveAttribute('width', phone ? '390' : '1280')
+  await expect(remotePage(page)).toHaveCSS('--frame-width', phone ? '390px' : '1280px')
+  // A frame has up to twice the page's CSS pixels, shrunk to fit 2560x1600, so the page is sharp on a dense screen.
+  await expect(remotePage(page)).toHaveAttribute('width', phone ? '739' : '2560')
 }
 
 /** A person marks up the page the agent is driving. Nothing here presses the

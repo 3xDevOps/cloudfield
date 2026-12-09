@@ -80,6 +80,7 @@ func init() {
 			WakeSweep:         d.Config.WakeSweep,
 			Questions:         questions,
 			MailWakes:         d.Runs.MailWakes,
+			CLI:               d.Runs.RunCLI,
 			Events:            memberEvents,
 		})
 		if err != nil {

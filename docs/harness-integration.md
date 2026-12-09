@@ -74,9 +74,9 @@ Export a ready-made adapter from the installed binary. It needs POSIX `sh`:
 
 ```sh
 adapter_dir=$(mktemp -d)
-/usr/local/bin/aether-internal hook file generic.sh > "$adapter_dir/aether-context.sh"
-chmod +x "$adapter_dir/aether-context.sh"
-"$adapter_dir/aether-context.sh"
+/usr/local/bin/aether-internal hook file generic.sh > "$adapter_dir/cloudfield-context.sh"
+chmod +x "$adapter_dir/cloudfield-context.sh"
+"$adapter_dir/cloudfield-context.sh"
 rm -rf "$adapter_dir"
 ```
 

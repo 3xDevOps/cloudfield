@@ -222,7 +222,7 @@ func (r *Relay) serveControl(w http.ResponseWriter, req *http.Request) {
 			r.busy.add()
 		case errors.As(err, &refusal):
 			r.countRefusal("enrollment refused")
-			refusedUnsigned(refusal)
+			refusedUnsigned(r.command, refusal)
 		default:
 			r.countRefusal("enrollment refused")
 			slog.Info("relay: enrollment refused", "client", remote, "error", err)

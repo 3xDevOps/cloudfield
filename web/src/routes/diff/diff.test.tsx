@@ -220,7 +220,7 @@ test('a file path opens that file in the run’s Files view', () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'notes.md' }))
 
-  expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: active.id, view: 'files', file: 'notes.md' } })
+  expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: active.id, view: 'files', file: 'notes.md', main: 'session' } })
   expect(screen.queryByRole('button', { name: 'db/schema.sql' })).toBeNull()
 })
 
@@ -238,6 +238,25 @@ test('nothing changed is an empty state with nothing to publish', async () => {
   renderDiff()
   expect(screen.getByRole('heading', { name: 'No changes yet' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Publish…' })).toBeNull()
+})
+
+test('a view under 520px tall shows the one-row git card, and neither card offers to review the changes it sits in', async () => {
+  seed(ready)
+  useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [] } })
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 480, height: 400 }))
+  const short = renderDiff()
+  const card = await screen.findByRole('region', { name: 'Branch and pull request' })
+  await waitFor(() => expect(card.textContent).toContain('0 ahead'))
+  expect(within(card).queryByRole('region', { name: 'Merge readiness' })).toBeNull()
+  expect(within(card).queryByRole('button', { name: 'Review changes' })).toBeNull()
+  short.unmount()
+
+  rect.mockReturnValue(DOMRect.fromRect({ width: 480, height: 700 }))
+  renderDiff()
+  const full = await screen.findByRole('region', { name: 'Branch and pull request' })
+  expect(await within(full).findByRole('region', { name: 'Merge readiness' })).toBeTruthy()
+  expect(within(full).queryByRole('button', { name: 'Review changes' })).toBeNull()
+  rect.mockRestore()
 })
 
 test('recorded changes remain readable without checkout-only publishing', () => {
@@ -455,6 +474,24 @@ test('says beside the patch that the diff is not current, until a snapshot succe
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(12), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree2' }))
   expect(screen.queryByText(/^Diff not current/)).toBeNull()
+})
+
+test('dates the file count with the last verified snapshot while the diff is not current', async () => {
+  seed(ready)
+  vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'abcdef1234567890', patch, truncated: false })
+  renderDiff()
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(10), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree1' }))
+  expect(await screen.findByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
+  const strip = screen.getByRole('group', { name: 'Changes' })
+  expect(strip.textContent).not.toContain('as of')
+
+  act(() => useStore.getState().noteDiffSnapshot(active.id, {
+    time: hour(11), files: [], notCurrent: { since: hour(11), error: 'git diff: exit status 128' },
+  }))
+  expect(strip.textContent).toContain(`as of ${clockTime(hour(10))}`)
+
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(12), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree2' }))
+  expect(strip.textContent).not.toContain('as of')
 })
 
 test('reads whether the diff is current when the view opens before any live snapshot', async () => {

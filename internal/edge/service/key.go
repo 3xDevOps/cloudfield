@@ -26,7 +26,7 @@ const maxKeyFileSize = 16 << 10
 // loadKey loads the data directory's signing key. It makes a new one only
 // for a database that holds no account or server, since every server
 // enrolled at this edge pins the key that signed its grants.
-func loadKey(dataDir string, store *edgestore.Store) (ed25519.PrivateKey, error) {
+func loadKey(dataDir, command string, store *edgestore.Store) (ed25519.PrivateKey, error) {
 	path := filepath.Join(dataDir, keyFile)
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -36,7 +36,7 @@ func loadKey(dataDir string, store *edgestore.Store) (ed25519.PrivateKey, error)
 		}
 		if has {
 			return nil, fmt.Errorf("edge: signing key %s is missing, and edge.db holds accounts or servers that pin it, so the edge does not make a new one: "+
-				"put the key back with aether-edge restore --key <key file> <database backup>, or copy it to %s with mode 0600, or move edge.db aside to start a new edge identity", path, path)
+				"put the key back with %s restore --key <key file> <database backup>, or copy it to %s with mode 0600, or move edge.db aside to start a new edge identity", path, command, path)
 		}
 		return createKey(path)
 	}
@@ -71,7 +71,7 @@ func createKey(path string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("edge: generate signing key: %w", err)
 	}
-	block, err := ssh.MarshalPrivateKey(key, "aether edge")
+	block, err := ssh.MarshalPrivateKey(key, "cloudfield edge")
 	if err != nil {
 		return nil, fmt.Errorf("edge: encode signing key: %w", err)
 	}

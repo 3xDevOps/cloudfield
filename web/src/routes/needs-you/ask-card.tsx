@@ -19,7 +19,7 @@ import { sameIdentity, useStore } from '@/store'
 import { useStale } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
-const label = (q: AttentionQuestion, id: string) => q.options?.find((option) => option.id === id)?.label ?? id
+export const optionLabel = (q: Pick<AttentionQuestion, 'options'>, id: string) => q.options?.find((option) => option.id === id)?.label ?? id
 
 /**
  * The server's refusal of each question's last answer, by question id. Kept apart from the card: an answer whose
@@ -67,7 +67,7 @@ export function followUpTask(item: AttentionItem, q: AttentionQuestion, answer: 
     '',
     `Its question, as the session wrote it: ${quoted(q.text)}`,
     '',
-    `My answer: ${'option_id' in answer ? `option ${answer.option_id}, ${quoted(label(q, answer.option_id))}` : answer.text}`,
+    `My answer: ${'option_id' in answer ? `option ${answer.option_id}, ${quoted(optionLabel(q, answer.option_id))}` : answer.text}`,
   ].join('\n')
 }
 
@@ -80,14 +80,14 @@ function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAh
     <ul className="mt-2 flex flex-col gap-1 text-ui-sm text-muted">
       {q.pick && (
         <li>
-          Its pick: <span className="text-text">{label(q, q.pick)}</span>
+          Its pick: <span className="text-text">{optionLabel(q, q.pick)}</span>
           {q.reason && <> · {q.reason}</>}
         </li>
       )}
-      {q.default && wentAhead && <li>Went ahead with: <span className="text-text">{label(q, q.default)}</span></li>}
+      {q.default && wentAhead && <li>Went ahead with: <span className="text-text">{optionLabel(q, q.default)}</span></li>}
       {q.default && !wentAhead && (
         <li>
-          Default: <span className="text-text">{label(q, q.default)}</span>
+          Default: <span className="text-text">{optionLabel(q, q.default)}</span>
           {q.deadline && <>, taken at {clockTime(q.deadline)} (<RelativeTime at={q.deadline} />) if nobody answers</>}
         </li>
       )}

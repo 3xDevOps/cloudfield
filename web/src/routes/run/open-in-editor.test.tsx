@@ -5,7 +5,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RunActions } from '@/components/run-actions'
 import type { Run } from '@/lib/types'
-import { editors, runHost, useOpenInEditor } from '@/routes/run/open-in-editor'
+import { editors, OpenInEditorButton, runHost, useOpenInEditor } from '@/routes/run/open-in-editor'
 import { useStore } from '@/store'
 import { alice, bob, run, runRecords, serverInfo, vera, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
@@ -121,5 +121,22 @@ describe('Open in editor', () => {
     atViewport(390, { height: 844, pointer: 'coarse' })
     open()
     expect((await more()).queryByRole('menuitem', { name: /Open in editor/ })).toBeNull()
+  })
+  it('opens the same dialog from the Files toolbar button, under the same rules', async () => {
+    function Toolbar() {
+      return <OpenInEditorButton run={useStore((s) => Object.values(s.runs)[0]!)} />
+    }
+    open()
+    const { unmount } = render(<Toolbar />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open in editor' }))
+    expect(await screen.findByRole('dialog', { name: 'Open in editor' })).toBeDefined()
+    unmount()
+
+    useStore.setState({ pausedRuns: { [runID]: true } })
+    render(<Toolbar />)
+    const button = screen.getByRole('button', { name: 'Open in editor' })
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await userEvent.click(button)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

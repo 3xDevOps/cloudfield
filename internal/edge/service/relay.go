@@ -24,6 +24,7 @@ func (s *Service) RelayConfig(budget int64) relay.Config {
 		Directory:    d,
 		Egress:       d,
 		EgressBudget: budget,
+		Command:      s.command,
 	}
 	if s.recordOrigins {
 		cfg.Connectors = d

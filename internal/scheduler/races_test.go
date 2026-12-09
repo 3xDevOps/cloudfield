@@ -40,8 +40,9 @@ func TestKillDuringProvisioning(t *testing.T) {
 	if err := e.sched.Kill(ctx, runID, e.member.ID); err != nil {
 		t.Fatalf("Kill during provisioning: %v", err)
 	}
-	waitTimelineEvent(t, sub, runID, events.TimelineKill)
 	close(release)
+	// The stop shows where it ends the launch, once the container exists.
+	waitTimelineEvent(t, sub, runID, events.TimelineKill)
 
 	if err := <-done; err == nil {
 		t.Fatal("Launch must not succeed after a kill during provisioning")

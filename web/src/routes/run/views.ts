@@ -33,6 +33,15 @@ export function defaultView(run: { mode: string; acp?: boolean }): RunView {
   return run.mode === 'acp' || run.acp ? 'session' : 'terminal'
 }
 
+/** The views that fill a session's tile. On a desktop the others open beside them, as panels. */
+export function mainViews(run: { mode: string; acp?: boolean }): RunView[] {
+  return defaultView(run) === 'session' ? ['session', 'trace'] : ['terminal', 'session']
+}
+
+export function isPanelView(run: { mode: string; acp?: boolean }, view: RunView): boolean {
+  return !mainViews(run).includes(view)
+}
+
 /** A live run on a gateway that serves the browser has a Browser view. */
 export function hasBrowser(run: Pick<RunRecord, 'status'>, cap: Capability): boolean {
   return cap.hasMethod('dev.browser.status') && !isTerminal(run.status)
