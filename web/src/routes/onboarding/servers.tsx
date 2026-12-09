@@ -174,7 +174,7 @@ export function ServerPicker({
           {listed.map((server) => (
             <InsetListItem key={server.id} className="flex-wrap">
               <Presence online={server.online} />
-              <Row name={server.name} muted={!server.online} meta={`${role(server.role)} · ${server.online ? 'Online' : 'Offline'}`} />
+              <Row name={server.name} muted={!server.online} meta={`${role(server.role)} · ${server.invited ? 'Invited' : server.online ? 'Online' : 'Offline'}`} />
               {current?.server === server.id ? (
                 <Button size="sm" variant="secondary" aria-label={`Open ${server.name}`} onClick={current.open}>
                   Open
@@ -189,12 +189,12 @@ export function ServerPicker({
                       }
                     }}
                     size="sm"
-                    variant="secondary"
+                    variant={server.invited ? 'primary' : 'secondary'}
                     disabled={busy !== null}
-                    aria-label={`Open ${server.name}`}
+                    aria-label={`${server.invited ? 'Join' : 'Open'} ${server.name}`}
                     onClick={() => setTrusting(server.id)}
                   >
-                    {busy === server.id ? 'Opening…' : 'Open'}
+                    {server.invited ? 'Join' : 'Open'}
                   </Button>
                 )
               )}
@@ -261,7 +261,7 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
       <CopyableCommand command="sudo aether-server edge status" />
       <div className="flex gap-2">
         <Button ref={trust} size="sm" disabled={busy} onClick={onTrust}>
-          {busy ? 'Opening…' : 'Trust and open'}
+          {busy ? (server.invited ? 'Joining…' : 'Opening…') : server.invited ? 'Trust and join' : 'Trust and open'}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel

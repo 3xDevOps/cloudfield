@@ -9118,10 +9118,11 @@ admin invitee takes none. A refusal shows above **Create invite** under
 **Couldn't create the invite**, with the server's text unchanged. The
 answer turns
 the dialog into its result: "@login is invited", the role and workspaces it
-grants, "Send them this link. They sign in with GitHub and they are in - no
-approval step.", the link in a read-only field with **Copy link**, when it
-expires, that it stays under **Invitations** until they join, and **Invite
-another**, which keeps the role and workspaces. On a phone the form's
+grants, "@login can now sign in to Cloudfield with GitHub and join. You can
+also send them this link.", the link in a read-only field with **Copy link**,
+when the invitation expires, that it stays under **Invitations** until they
+join, and **Invite another**, which keeps the role and workspaces. Revoking
+an invitation confirms that the person "can no longer join this server". On a phone the form's
 **Cancel** and **Create invite** stay pinned to the bottom of the sheet.
 When `server.edge` shows no edge URL,
 or an edge that has not recorded the server (no owner and not claimed), the
@@ -10206,7 +10207,8 @@ disconnects <server> and the other servers this computer reaches through
 <relay host> until you sign in again.` when both do. `src/routes/onboarding/servers.tsx` lists
 the servers `edge.servers` reports in one `InsetList`, each row with the
 shell's connection dot (filled in `state-done` online, hollow offline), its
-name (muted offline), its role and Online or Offline, and its action:
+name (muted offline), its role and Online or Offline (Invited on a server
+the account is invited to), and its action:
 
 - **Open** on a server the edge lists. The edge supplies that server id,
   and an edge that lists a false id could send a first link to another
@@ -10217,6 +10219,10 @@ name (muted offline), its role and Online or Offline, and its action:
   derives from) only on **Trust and open**, which takes the focus;
   **Cancel** folds it and gives the focus back to the row's **Open**. The
   server this computer already links opens the board without a link.
+- **Join**, the primary button, on a server the edge marks `invited`. It
+  unfolds the same check and joins with **Trust and join**: `edge.link`
+  with the id alone, which the server accepts for the account its
+  invitation names.
 - **Join** on the row of a join link, named by the listed server it
   invites to when the edge lists it, else by its server id, with the role
   and `Invite link`, and no dot until the server is the account's. It sends the link to `edge.join`, which admits the device at once and pins the host
@@ -10226,12 +10232,12 @@ name (muted offline), its role and Online or Offline, and its action:
   the link names; the gateway pins the host key the code's server id
   derives from.
 
-The edge's list does not say which servers the account is only invited
-to, so a listed invitation shows **Open** until its join link is opened or
-pasted. **Have a link to a server?** (placeholder `Paste an invite or claim
-link` in the UI font; a pasted link shows in the code font) takes either
-link, or a bare claim code, and **Use link** turns it into that row;
-anything else answers `That is not a claim or invite link.` A claim link naming another edge than the
+An edge older than the `invited` field lists such a server with **Open**,
+which joins the same way on a server of this release. **Have a link to a
+server?** (placeholder `Paste an invite or claim link` in the UI font; a
+pasted link shows in the code font) takes either link, or a bare claim code,
+and **Use link** turns it into that row; anything else answers `That is not
+a claim or invite link.` A claim link naming another edge than the
 one signed in to moves the sign-in there, as a handed one does. With no
 servers and no link a bordered box the list's width replaces it, with one
 muted line, `No servers yet. Ask the person who runs your server to invite

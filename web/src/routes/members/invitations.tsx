@@ -252,7 +252,7 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
           title={`Revoke the invitation for ${invitee(revoking)}?`}
           description={revoking.member_id
             ? `${invitee(revoking)} can no longer sign in as ${nameOf(revoking.member_id)} with this link.`
-            : `${invitee(revoking)} can no longer join this server with this link.`}
+            : `${invitee(revoking)} can no longer join this server.`}
           action="Revoke"
           onConfirm={async () => revoke(revoking)}
           onDone={() => {}}
@@ -494,7 +494,7 @@ function Invited({ created, onClose, onAnother }: { created: InvitationResult; o
         <DialogTitle>{who} is invited</DialogTitle>
         {granted && <p className="text-ui-sm text-muted">{granted}</p>}
         <DialogDescription className="text-text">
-          Send them this link. They sign in with GitHub and they are in - no approval step.
+          {who} can now sign in to Cloudfield with GitHub and join. You can also send them this link.
         </DialogDescription>
       </DialogHeader>
       <div className="flex min-w-0 flex-col gap-1">
@@ -503,7 +503,7 @@ function Invited({ created, onClose, onAnother }: { created: InvitationResult; o
           <Input id={linkID} readOnly value={created.link} className="min-w-0 font-code text-ui-sm sm:flex-1" onFocus={(e) => e.currentTarget.select()} />
           <CopyLink text={created.link} />
         </div>
-        <p className="text-ui-sm text-muted">The link expires {expiresIn(invitation.expires_at)}. It stays under Invitations until they join.</p>
+        <p className="text-ui-sm text-muted">The invitation expires {expiresIn(invitation.expires_at)}. It stays under Invitations until they join.</p>
       </div>
       <DialogFooter>
         <Button variant="secondary" onClick={onAnother}>Invite another</Button>

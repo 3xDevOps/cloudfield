@@ -268,6 +268,30 @@ describe('the servers an account reaches', () => {
     expect(screen.getByRole('button', { name: 'Opening…' })).toBeDefined()
   })
 
+  it('joins a server the account is invited to with Join, after the same check of its id', async () => {
+    seed()
+    const invited: EdgeServer = { ...oldBox, name: 'team-box', online: true, invited: true }
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox, invited] })),
+      localEdgeLink: vi.fn(async () => ({ ...linkResult, server_id: invited.id, member: { ...linkResult.member, role: 'viewer' } })),
+    })
+    render(<SignInScreen client={client} />)
+
+    const item = within(await row('team-box'))
+    expect(item.getByText('Viewer · Invited')).toBeDefined()
+    expect(within(await row('build-box')).getByText('Admin · Online')).toBeDefined()
+    fireEvent.click(item.getByRole('button', { name: 'Join team-box' }))
+    const check = within(screen.getByRole('region', { name: 'Check team-box' }))
+    expect(check.getByText('Make sure this is really team-box: ask the person who runs it to compare this ID with the one their server shows.')).toBeDefined()
+    expect(check.getByText(invited.id)).toBeDefined()
+    expect(client.localEdgeLink).not.toHaveBeenCalled()
+    fireEvent.click(check.getByRole('button', { name: 'Trust and join' }))
+
+    await vi.waitFor(() => expect(client.localEdgeLink).toHaveBeenCalledWith(invited.id, edge))
+    expect(await screen.findByRole('button', { name: 'Joining…' })).toBeDefined()
+  })
+
   it('cancels the check without opening anything', async () => {
     seed()
     const client = fakeApi({

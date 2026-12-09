@@ -1824,6 +1824,9 @@ export interface EdgeServer {
   online: boolean
   role: string
   kind: 'self-hosted' | 'hosted'
+  /** Only an open invitation lists the server: the account has not joined
+   * it. An edge before the field never sets it. */
+  invited?: boolean
 }
 
 /** A refusal on the edge path, as internal/edge/proto's Refused carries
