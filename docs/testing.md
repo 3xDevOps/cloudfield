@@ -1445,7 +1445,11 @@ admin's workspaces, as an invitation does. Specs about linking by address
 or invite codes still link through those. The sign-in screen is driven only
 as far as the gateway answers: `unreachableClaimLink` is a claim link
 through an address nothing listens on, so **Sign in with GitHub** shows the
-gateway's own refusal.
+gateway's own refusal. A page linked
+through an edge keeps no saved state and no unfinished New session form
+across a reload ([privacy.md](privacy.md#what-the-app-stores-on-the-phone)),
+so specs about those call `keepSavedState(page)`, which shows the page its
+link without the edge.
 
 `aether.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a

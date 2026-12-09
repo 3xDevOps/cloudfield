@@ -9,7 +9,7 @@ import type { Locator, Page } from '@playwright/test'
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { memberID } from './harness/setup'
 import { expectLink, memberWithStandIn, pasteCode, signInDialog } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
@@ -17,8 +17,7 @@ test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
 test('Add a login… in the launch dialog adds one and comes back with it picked', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const launch = page.getByRole('dialog', { name: 'New session' })

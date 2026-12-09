@@ -49,12 +49,12 @@ func TestCheckDocker(t *testing.T) {
 	}
 }
 
-// nextSteps is the next: block at the end of out.
+// nextSteps is the Next: block at the end of out.
 func nextSteps(t *testing.T, out string) string {
 	t.Helper()
-	at := strings.LastIndex(out, "\nnext:\n")
+	at := strings.LastIndex(out, "\nNext:\n")
 	if at < 0 {
-		t.Fatalf("no next: block in:\n%s", out)
+		t.Fatalf("no Next: block in:\n%s", out)
 	}
-	return out[at+len("\nnext:\n"):]
+	return out[at+len("\nNext:\n"):]
 }

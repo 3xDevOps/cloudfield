@@ -255,6 +255,7 @@ function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
 function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }>; ctx: RowContext; name: (id: string) => string }) {
   const self = useStore((s) => s.info?.member.id)
   const body = row.body.startsWith(`${ctx.task}\n\n`) ? ctx.task : row.body
+  const text = useRef<HTMLSpanElement>(null)
   const authorID = row.authorID ?? (row.images?.length || row.files?.length ? undefined : ctx.ownerID)
   const color = useStore((s) => (authorID ? resolveMember(s, authorID).member?.color : undefined))
   const own = authorID === self
@@ -283,6 +284,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
         </>
       )}
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}
+      copy={<CopyButton text={body} label="Copy the message" source={text} />}
       meta={
         <>
           {author && <span aria-hidden>·</span>}
@@ -299,7 +301,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
       }
       status={row.behindTurnSince && `Queued behind a turn running since ${clockTime(row.behindTurnSince)}`}
     >
-      {body}
+      <span ref={text}>{body}</span>
       {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
     </MessageRow>
   )

@@ -13,6 +13,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
+func (f *fakeRuns) SubscriptionChoices(context.Context, domain.RunID, domain.MemberID) ([]scheduler.Subscription, error) {
+	return nil, nil
+}
+
+func (f *fakeRuns) SwitchSubscription(_ context.Context, _ domain.RunID, _ domain.MemberID, _ domain.Account, admit func(func() error) error) error {
+	return admit(func() error { return nil })
+}
+
 func (f *fakeRuns) SwitchMode(_ context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error {
 	if err := f.record(fmt.Sprintf("mode.switch:%s:%s:%s", run, actor, mode)); err != nil {
 		return err

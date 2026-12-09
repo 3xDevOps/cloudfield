@@ -24,7 +24,7 @@ describe('SleepCallout', () => {
     expect(container.textContent).toBe('')
   })
 
-  it('wakes on Wake and shows the real error of a failed wake', async () => {
+  it('wakes on Wake and folds a failed wake to one row that keeps the real error', async () => {
     const wake = vi.spyOn(api, 'runWake').mockRejectedValue(new Error('scheduler: insufficient host memory headroom: 1.2 GiB available'))
     render(<SleepCallout run={record({ asleep_since: since })} />)
     expect(screen.getByText(/Asleep since/)).toBeDefined()
@@ -32,7 +32,39 @@ describe('SleepCallout', () => {
     await waitFor(() => expect(wake).toHaveBeenCalledWith('run_1'))
     expect(await screen.findByText('Wake failed')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Wake' })).toBeDefined()
-    expect(screen.getByText(/insufficient host memory headroom: 1.2 GiB available/)).toBeDefined()
+    const row = screen.getByRole('button', { name: /Wake failed · insufficient host memory headroom: 1.2 GiB available/ })
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    const details = document.getElementById(row.getAttribute('aria-controls')!)!
+    expect(details.hidden).toBe(true)
+    fireEvent.click(row)
+    expect(details.hidden).toBe(false)
+    expect(details.textContent).toContain('insufficient host memory headroom: 1.2 GiB available')
+    expect(row.textContent).toBe('Wake failed')
+  })
+
+  it('opens a failed wake downward at the top of the Terminal view and upward above the composer', () => {
+    const failed = record({ asleep_since: since, wake_error: 'scheduler: disk full' })
+    const view = render(<SleepCallout run={failed} />)
+    let row = screen.getByRole('button', { name: /Wake failed/ })
+    expect(row.compareDocumentPosition(document.getElementById(row.getAttribute('aria-controls')!)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    view.unmount()
+    render(<SleepCallout run={failed} opensUp />)
+    row = screen.getByRole('button', { name: /Wake failed/ })
+    expect(row.compareDocumentPosition(document.getElementById(row.getAttribute('aria-controls')!)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+
+  it('folds the server\'s "wake the session" prefix out of the row and keeps it in the opened error', () => {
+    render(<SleepCallout run={record({ asleep_since: since, wake_error: 'wake the session: scheduler: disk full' })} />)
+    const row = screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })
+    fireEvent.click(row)
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain('wake the session: scheduler: disk full')
+  })
+
+  it('leaves no empty strip for the Wake a member who cannot steer is not offered', () => {
+    useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
+    const { container } = render(<SleepCallout run={record({ asleep_since: since, wake_error: 'scheduler: disk full' })} />)
+    expect(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })).toBeDefined()
+    expect(container.querySelector('div:empty')).toBeNull()
   })
 
   it('offers no Wake to a member who cannot steer, nor for a closed session', () => {

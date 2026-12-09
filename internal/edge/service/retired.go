@@ -3,8 +3,11 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -35,8 +38,37 @@ const (
 
 var retiredKinds = []string{RetiredServer, RetiredClient, RetiredConnector, RetiredBrowser}
 
-// retiredCSP lets the retired page load nothing.
-const retiredCSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+// A retired host serves no files, so its page carries edge.css, with the
+// fonts as data: URLs, and the logo inline.
+var (
+	retiredStyle = template.CSS(inlineFonts(mustAsset("edge.css")))
+	retiredLogo  = template.HTML(mustAsset("images/cloudfield-logo-small.svg"))
+)
+
+// retiredCSP lets the retired page load nothing: it admits only
+// retiredStyle, by its hash, and the fonts inside it.
+var retiredCSP = func() string {
+	sum := sha256.Sum256([]byte(retiredStyle))
+	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; font-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+}()
+
+func mustAsset(file string) string {
+	b, err := templateFS.ReadFile("templates/" + file)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func inlineFonts(css string) string {
+	var pairs []string
+	for _, a := range pageAssets {
+		if a.contentType == "font/woff2" {
+			pairs = append(pairs, "url('"+a.path+"')", "url(data:font/woff2;base64,"+base64.StdEncoding.EncodeToString([]byte(mustAsset(a.file)))+")")
+		}
+	}
+	return strings.NewReplacer(pairs...).Replace(css)
+}
 
 // retiredHost is one host of a retired pair, with its answers rendered at
 // start, so no answer depends on the request.
@@ -130,7 +162,9 @@ func (s *Service) retiredAnswers(origin string, repl *pair, signin bool) (*retir
 		if err = s.pages.ExecuteTemplate(&buf, "retired", struct {
 			Old, Address, Relay string
 			SignIn, Join        bool
-		}{origin, address, repl.relay, signin, page == &h.join}); err != nil {
+			Style               template.CSS
+			Logo                template.HTML
+		}{origin, address, repl.relay, signin, page == &h.join, retiredStyle, retiredLogo}); err != nil {
 			return nil, fmt.Errorf("edge: render the retired page of %s: %w", origin, err)
 		}
 		*page = buf.Bytes()

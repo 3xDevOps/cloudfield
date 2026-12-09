@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Terminal } from '@xterm/xterm'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import {
@@ -34,6 +35,7 @@ function Probe({
   return (
     <>
       <Chooser image={image} />
+      <button type="button" onClick={() => void image.pasteClipboard()}>Paste</button>
       {image.dialog}
     </>
   )
@@ -81,6 +83,36 @@ describe('terminal image upload', () => {
     render(<Probe terminal={terminal} imageUploadEnabled={false} />)
     const button = screen.getByRole('button', { name: 'Upload image to terminal' }) as HTMLButtonElement
     expect(button.disabled).toBe(true)
+  })
+
+  it('still pastes text from the Paste item while images are unavailable, even beside a picture of it', async () => {
+    const office = { types: ['text/plain', 'image/png'], getType: async (type: string) => (type === 'text/plain' ? new Blob(['npm test'], { type }) : new Blob([new Uint8Array(4)], { type })) }
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { read: async () => [office], readText: async () => 'not this read' } })
+    const terminal = {
+      textarea: document.createElement('textarea'),
+      paste: vi.fn(),
+      focus: vi.fn(),
+    } as unknown as Terminal
+    render(<Probe terminal={terminal} imageUploadEnabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }))
+    await waitFor(() => expect(terminal.paste).toHaveBeenCalledWith('npm test'))
+    vi.unstubAllGlobals()
+  })
+
+  it('says how to paste an image alone from the Paste item while images are unavailable', async () => {
+    const failed = vi.spyOn(toast, 'error')
+    const shot = { types: ['image/png'], getType: async (type: string) => new Blob([new Uint8Array(4)], { type }) }
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { read: async () => [shot], readText: async () => '' } })
+    const terminal = {
+      textarea: document.createElement('textarea'),
+      paste: vi.fn(),
+      focus: vi.fn(),
+    } as unknown as Terminal
+    render(<Probe terminal={terminal} imageUploadEnabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }))
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Pasting image failed: take control of this terminal and wait for it to connect, then paste again'))
+    expect(terminal.paste).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 
   it('rejects unsupported and oversized files before upload', () => {

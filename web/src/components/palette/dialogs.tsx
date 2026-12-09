@@ -20,6 +20,7 @@ export function PaletteDialogs() {
   const dialog = useStore((s) => s.paletteDialog)
   const identity = useStore((s) => s.identityKey)
   const draft = useStore((s) => s.launchDraft)
+  const restores = useStore((s) => s.launchDraftRestores)
   const collapsed = useStore((s) => s.sidebarCollapsed)
   const phone = useIsMobile()
   const [sidebar, setSidebar] = useState(() => document.getElementById('sidebar'))
@@ -34,8 +35,8 @@ export function PaletteDialogs() {
   opened.current.open = active
   return (
     <>
-      {/* A different member's launch starts over from their own accounts and saved choices. */}
-      {retained && <LaunchDialog key={`${identity ?? ''}:${opened.current.count}`} open={launchOpen} visible={launchShown} />}
+      {/* A different member's launch starts over from their own accounts and saved choices; a restored draft remounts the form with it. */}
+      {retained && <LaunchDialog key={`${identity ?? ''}:${opened.current.count}:${restores}`} open={launchOpen} visible={launchShown} />}
       {!phone && !launchShown && draft && createPortal(
         <Button
           variant="secondary"

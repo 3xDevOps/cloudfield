@@ -82,8 +82,8 @@ part before the `@` becomes the display name.
   server itself, so a port 2222 open beyond the tailnet cannot be used to take
   super admin first.
 - Everyone after that joins as a pending collaborator. `cfd link` prints
-  `linked to <server> as <name> (collaborator, pending); an admin runs: cloudfield
-  member approve <member-id>`, and every other command fails with `membership
+  `Connected to <server> as <name> (collaborator, pending).` and `Next: an admin
+  runs cloudfield member approve <member-id>`, and every other command fails with `membership
   pending admin approval; ask an admin to run: cloudfield member approve
   <member-id>` until one does. Roles change with `cfd member role`
   ([teams.md](teams.md)).
@@ -244,7 +244,8 @@ cfd link <server-host> --invite <invite-code> --name "Example"
 ```
 
 ```
-linked to <server-host> as Example (collaborator)
+Connected to <server-host> as Example (collaborator).
+Next: cfd status shows the next setup step
 ```
 
 ### What an attacker can and cannot do

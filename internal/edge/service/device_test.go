@@ -119,7 +119,7 @@ func TestDeviceFlowExpired(t *testing.T) {
 	start := startDevice(t, h)
 	h.clock.Advance(deviceCodeTTL)
 	resp, page := b.post(t, "/device", url.Values{"user_code": {start.UserCode}})
-	if resp.StatusCode != http.StatusNotFound || !strings.Contains(page, "no sign-in is waiting") {
+	if resp.StatusCode != http.StatusNotFound || !strings.Contains(page, "No sign-in is waiting") {
 		t.Errorf("enter an expired code: %s\n%s", resp.Status, page)
 	}
 	resp, _ = b.post(t, "/device/confirm", url.Values{"user_code": {start.UserCode}, "decision": {"approve"}})
@@ -393,11 +393,15 @@ func TestJoinPage(t *testing.T) {
 		"/join/" + server + "/inv-7K2M9Q4XBD",
 		"/join/" + server + "/inv-7k2m9q4xb",
 		"/join/" + strings.ToUpper(server) + "/inv-7k2m9q4xbd",
-		"/join/" + server,
 	} {
-		if resp, _ := b.get(t, path); resp.StatusCode != http.StatusNotFound {
-			t.Errorf("GET %s: %s, want 404", path, resp.Status)
+		resp, page := b.get(t, path)
+		if resp.StatusCode != http.StatusNotFound || !strings.Contains(page, "<h1>This invitation link is not valid</h1>") ||
+			!strings.Contains(page, "The server id or invitation id in this link is malformed") || strings.Contains(page, "7K2M9Q4XBD") {
+			t.Errorf("GET %s: %s, want 404 and the page saying the link is not valid without repeating it\n%s", path, resp.Status, page)
 		}
+	}
+	if resp, _ := b.get(t, "/join/"+server); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET /join/%s: %s, want 404", server, resp.Status)
 	}
 	if len(b.setCookies) != 0 {
 		t.Errorf("join page set cookies %q", b.setCookies)

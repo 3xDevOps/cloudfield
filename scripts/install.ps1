@@ -74,6 +74,22 @@ function Write-AetherStatus {
     Write-Host (' ' + $Message)
 }
 
+function Write-AetherNextStep {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string] $Number,
+        [Parameter(Mandatory = $true)][string] $Command,
+        [Parameter(Mandatory = $true)][string] $Note
+    )
+    Write-Host ('  {0,-3}' -f $Number) -NoNewline
+    if ($script:AetherColor) {
+        Write-Host ('{0,-34}' -f $Command) -ForegroundColor DarkYellow -NoNewline
+        Write-Host (' # ' + $Note) -ForegroundColor DarkGray
+    }
+    else {
+        Write-Host ('{0,-34} # {1}' -f $Command, $Note)
+    }
+}
+
 function Format-AetherSize {
     param([Parameter(Mandatory = $true)][int64] $Bytes)
     if ($Bytes -ge 1MB) { return ('{0:0.0} MB' -f ($Bytes / 1MB)) }
@@ -1306,23 +1322,24 @@ function Invoke-AetherInstall {
                 $opened = $null -eq $openFailure
             }
         }
-        Write-Host 'next:'
+        Write-AetherStatus 'Done:' Green ('Cloudfield {0} is installed ({1}).' -f $release.Tag, (Format-AetherSeconds $total))
         if ($opened) {
-            Write-Host '  Cloudfield is starting: link your server in its window, or from a new terminal:'
+            Write-Host 'Cloudfield is open: connect your server there, or from a new terminal:'
         }
         elseif ($role -eq 'client') {
-            Write-Host '  open Cloudfield from the Start menu, or link from a new terminal:'
+            Write-Host 'Open Cloudfield from the Start menu to connect your server, or from a new terminal:'
+        }
+        else {
+            Write-Host 'Connect your server from a new terminal:'
         }
         # A claim link would reach cmd.exe through the .cmd shims, which split
         # it at &, so the step asks for the code.
-        Write-Host ('  {0,-30} # on a tailnet: the server''s tailnet name' -f "$cliName link <server-host>")
-        Write-Host ('  {0,-30} # otherwise, sign in to the edge, Cloudfield''s relay' -f "$cliName login")
-        Write-Host ('  {0,-30} # with the claim code server setup printed' -f "$cliName link --claim <code>")
-        Write-Host ('  {0,-30} # or with an invite link from an admin' -f "$cliName link '<invite link>'")
+        Write-AetherNextStep '1.' "$cliName login" 'sign in with GitHub'
+        Write-AetherNextStep '2.' "$cliName link --claim <code>" 'your server, with the code its setup printed'
+        Write-AetherNextStep '' "$cliName link '<invite link>'" 'or a server you were invited to'
         if ($null -ne $openFailure) {
             Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }
-        Write-AetherStatus 'done:' Green ('Cloudfield {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
     }
     finally {
         if ($null -ne $tempRoot -and (Test-Path -LiteralPath $tempRoot)) {

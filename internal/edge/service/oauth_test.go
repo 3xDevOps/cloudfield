@@ -196,7 +196,9 @@ func TestProviderErrorNeedsTheBrowsersState(t *testing.T) {
 	_, state := h.provider.authorize(t, resp.Header.Get("Location"))
 	spoof.Set("state", state)
 	resp, body = b.get(t, "/signin/github/callback?"+spoof.Encode())
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "access_denied") {
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "<h1>GitHub sign-in failed</h1>") ||
+		!strings.Contains(body, "403 Forbidden: GitHub answered access_denied: call 555-0100") ||
+		!strings.Contains(body, `href="/signin/github?next=%2Fservers">Try again</a>`) {
 		t.Errorf("provider error with state: %s\n%s", resp.Status, body)
 	}
 }

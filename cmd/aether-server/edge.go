@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
@@ -343,15 +344,20 @@ func edgeClaimCode(w io.Writer, dataDir, edgeURL string, admin domain.MemberID) 
 	if err != nil {
 		return err
 	}
-	code, err := issueClaimCode(w, state, edgeURL, id, admin, time.Now())
+	now := time.Now()
+	code, link, expires, err := issueClaimCode(w, state, edgeURL, id, admin, now)
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "on your computer, paste it into the Cloudfield app: Connect, Cloudfield relay; in a terminal:\n  %s\n",
-		strings.Join(claimCommands(edgeURL, code), "\n  "))
+	c := attribution.ColorsFor(w)
+	edge := edgeFlag(edgeURL)
+	_, _ = fmt.Fprintf(w, "On your computer, sign in with GitHub and claim the server:\n  %s\n  %s\nor paste the claim link into the app: %s\n%s\n",
+		c.Cmd("cloudfield login"+edge), c.Cmd("cloudfield link --claim "+code+edge), link, c.Warn(claimDeadline(expires, now)))
 	if m != nil {
-		_, _ = fmt.Fprintf(w, "the claim binds the claiming account to admin %s (%s) and approves the claiming device; it creates no member and changes no role\n",
+		_, _ = fmt.Fprintf(w, "The claim binds the claiming account to admin %s (%s) and approves the claiming device; it creates no member and changes no role.\n",
 			m.DisplayName, m.ID)
+	} else {
+		_, _ = fmt.Fprintln(w, "The first GitHub account to claim it owns it.")
 	}
 	return nil
 }
@@ -414,24 +420,28 @@ func adminsOf(members []*domain.Member) string {
 	return strings.Join(admins, ", ")
 }
 
-func issueClaimCode(w io.Writer, state *edgeagent.State, edgeURL, serverID string, admin domain.MemberID, now time.Time) (string, error) {
+// issueClaimCode returns the code, its claim link and when it expires, and
+// says so on w when it replaces a code that still worked.
+func issueClaimCode(w io.Writer, state *edgeagent.State, edgeURL, serverID string, admin domain.MemberID, now time.Time) (code, link string, expires time.Time, err error) {
 	earlier, hadEarlier, err := state.ClaimCode()
 	if err != nil {
-		return "", err
+		return "", "", time.Time{}, err
 	}
-	code, expires, err := state.IssueClaimCode(serverID, string(admin), now)
+	code, expires, err = state.IssueClaimCode(serverID, string(admin), now)
 	if err != nil {
-		return "", err
+		return "", "", time.Time{}, err
 	}
-	link, err := edgeproto.ClaimLink(edgeURL, code)
-	if err != nil {
-		return "", err
+	if link, err = edgeproto.ClaimLink(edgeURL, code); err != nil {
+		return "", "", time.Time{}, err
 	}
-	_, _ = fmt.Fprintf(w, "claim link: %s (%s, %d attempts)\n", link, validFor(expires, now), edgeproto.ClaimCodeAttempts)
 	if hadEarlier && earlier.Usable(now) {
-		_, _ = fmt.Fprintf(w, "it replaces the code issued earlier, which was %s and no longer works\n", validFor(earlier.ExpiresAt, now))
+		_, _ = fmt.Fprintf(w, "It replaces the code issued earlier, which was %s and no longer works.\n", validFor(earlier.ExpiresAt, now))
 	}
-	return code, nil
+	return code, link, expires, nil
+}
+
+func claimDeadline(expires, now time.Time) string {
+	return fmt.Sprintf("The code is %s, %d attempts.", validFor(expires, now), edgeproto.ClaimCodeAttempts)
 }
 
 func validFor(expires, now time.Time) string {

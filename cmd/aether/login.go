@@ -8,9 +8,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -75,20 +75,20 @@ func runLogin(args []string) error {
 	if *jsonOut {
 		return loginJSON(ctx, os.Stdout, client, login)
 	}
-	fmt.Printf("%s signs you in for the edge %s\n", edgeclient.HostOf(login.SigninOrigin), client.Host())
-	fmt.Printf("open %s and enter the code %s\n", login.VerificationURI, login.UserCode)
+	c := attribution.ColorsFor(os.Stdout)
+	fmt.Printf("Sign in with GitHub: open %s and enter the code %s\n", c.Cmd(login.VerificationURI), c.Cmd(login.UserCode))
 	openBrowser(login.VerificationURI)
-	fmt.Println("waiting for you to confirm the code...")
+	fmt.Println("Waiting for you to confirm the code...")
 	session, err := client.Wait(ctx, login)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("signed in to %s as %s; this device is %q\n", client.Host(), accountName(session.Account.Account), session.Device.Label)
-	dir, err := cli.Dir()
-	if err != nil {
-		return err
+	name := cli.SelfCommand()
+	fmt.Printf("%s as %s on %s. This device is %q.\n", c.Done("Signed in"), accountName(session.Account.Account), client.Host(), session.Device.Label)
+	fmt.Println(c.Dim("It stays signed in until " + name + " logout."))
+	if _, err := cli.Load(); errors.Is(err, cli.ErrNotLinked) {
+		fmt.Printf("Next: %s or %s\n", c.Cmd(name+" link --claim <code>"), c.Cmd(name+" link '<invite link>'"))
 	}
-	fmt.Print(credentialLifetimes(filepath.Join(dir, edgeclient.TokensFile)))
 	return nil
 }
 
@@ -126,16 +126,6 @@ func loginJSON(ctx context.Context, w io.Writer, client *edgeclient.Client, logi
 		return err
 	}
 	return waitErr
-}
-
-// credentialLifetimes says how long what aether login leaves on this
-// machine lasts, and what ends it. tokens is the file the token is in.
-func credentialLifetimes(tokens string) string {
-	return "the device token in " + tokens + " does not expire and is not refreshed. " + cli.SelfCommand() + " logout revokes it at\n" +
-		"the edge and deletes it here; the edge's Devices page and deleting the account revoke it too. Your links stay:\n" +
-		"the edge path refuses with the edge's reason, and a link's --addr still reaches the server with this device's\n" +
-		"key until the account is deleted, which removes the account's devices on every server. SSH keys and tailnet\n" +
-		"identities are not affected.\n"
 }
 
 // accountName is how a person recognizes their own account.

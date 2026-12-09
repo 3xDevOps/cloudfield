@@ -4,6 +4,7 @@ import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
+import { LaunchImageButton, LaunchImageThumbs, type LaunchImages } from '@/components/launch/launch-images'
 import { ModeControl } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { initialMode, modeRefusal, refusals } from '@/components/launch/modes'
@@ -12,7 +13,9 @@ import { FormField } from '@/components/ui/form-field'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
+import { noteTextOnlyPaste } from '@/lib/clipboard'
 import { message } from '@/lib/format'
+import { clipboardFiles } from '@/lib/term-clipboard'
 import type { AgentInfo, LaunchDefaultsResult, LaunchMode } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
@@ -141,6 +144,7 @@ export function RunFields({
   account,
   owner,
   picked,
+  images,
 }: {
   choice: ReturnType<typeof useAgentChoice>
   task: string
@@ -154,12 +158,13 @@ export function RunFields({
   account?: React.ReactNode
   owner?: string
   picked?: PickedLogin
+  images?: LaunchImages
 }) {
   const { agents, lastAgents, harness, mode, noAgents } = choice
   const shown = agents ?? lastAgents
   return (
     <>
-      <TaskField mode={mode} task={task} onTask={onTask} autoFocus={autoFocus} shared={shared} linked={linked} />
+      <TaskField mode={mode} task={task} onTask={onTask} autoFocus={autoFocus} shared={shared} linked={linked} images={images} />
       {shown === null ? (
         <div className="flex flex-col gap-1">
           <Label asChild>
@@ -188,7 +193,7 @@ export function RunFields({
 }
 
 /** `shared` titles a notice over text handed over from elsewhere, which shows whole until edited. */
-export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, brief = false, disabled = false }: {
+export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, brief = false, disabled = false, images }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
@@ -198,13 +203,20 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
   /** One-word help, for a phone. */
   brief?: boolean
   disabled?: boolean
+  images?: LaunchImages
 }) {
   const headless = mode === 'headless'
   const characters = [...task].length
   const lines = task.split('\n').length
+  const offersImages = Boolean(images) && mode === 'acp'
   const help = brief
-    ? (headless ? 'Required in Background mode.' : 'Optional.')
-    : (headless ? 'Required. A Background session starts with this task and takes no input.' : 'Optional. Leave it blank to open the agent with no prompt.')
+    ? (headless ? 'Required in Background mode.' : offersImages ? 'Optional. Images too.' : 'Optional.')
+    : (headless ? 'Required. A Background session starts with this task and takes no input.' : `Optional. Leave it blank to open the agent with no prompt${offersImages ? ', or paste images' : ''}.`)
+  const imageNote = headless
+    ? `A Background session cannot take images: its task is text only and it takes no input after it starts.${images ? ' Enhanced attaches images to the task.' : ''}`
+    : images
+      ? "Enhanced attaches images to the task. In Standard, paste them into the session's message box once it starts."
+      : "The task takes text only. Paste images into the session's message box once it starts."
   return (
     <>
       {shared && (
@@ -215,7 +227,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
       <div className="flex min-w-0 flex-col gap-2">
         {linked}
         <FormField label="Task" help={help}>
-          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} />
+          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
         </FormField>
       </div>
     </>
@@ -240,7 +252,7 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
 }
 
 /** Takes the id and descriptions FormField gives its child, so the label still names the textarea above the mic. */
-function TaskBox({ onTask, ...props }: React.ComponentProps<'textarea'> & { value: string; onTask: (task: string) => void }) {
+function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'textarea'> & { value: string; onTask: (task: string) => void; images?: LaunchImages; imageNote: string }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const textSize = useStore((s) => s.textSize)
   useLayoutEffect(() => {
@@ -271,12 +283,41 @@ function TaskBox({ onTask, ...props }: React.ComponentProps<'textarea'> & { valu
     }
   }, [props.value, textSize])
   return (
-    <div className="relative flex flex-col gap-1">
-      <Textarea className="max-h-48 [field-sizing:content]" rows={3} placeholder="What should the agent do?" onChange={(event) => onTask(event.target.value)} {...props} ref={textarea} />
+    <div
+      className="relative flex flex-col gap-1"
+      onDragOver={images && !props.readOnly ? (event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() } : undefined}
+      onDrop={images && !props.readOnly ? (event) => {
+        const files = clipboardFiles(event.dataTransfer)
+        if (!files.length) return
+        event.preventDefault()
+        images.add(files)
+      } : undefined}
+    >
+      <Textarea
+        className="max-h-48 [field-sizing:content]"
+        rows={3}
+        placeholder="What should the agent do?"
+        onChange={(event) => onTask(event.target.value)}
+        onPaste={images ? (event) => {
+          const files = clipboardFiles(event.clipboardData)
+          if (props.readOnly || !files.length) return
+          if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
+          images.add(files)
+        } : (event) => noteTextOnlyPaste(event, imageNote)}
+        {...props}
+        ref={textarea}
+      />
       <DictationNotice textarea={textarea} />
-      <div className="flex justify-end empty:hidden">
+      <div className="flex items-start justify-end empty:hidden">
+        {images && (
+          <div className={cn('mr-auto flex flex-wrap items-center gap-2', images.images.length > 0 && 'pt-1.5')}>
+            <span className="-ml-1.5 flex coarse:-ml-3.5"><LaunchImageButton images={images} disabled={Boolean(props.readOnly)} /></span>
+            <LaunchImageThumbs images={images} disabled={Boolean(props.readOnly)} />
+          </div>
+        )}
         <DictationButton textarea={textarea} onInsert={onTask} />
       </div>
+      {images?.error && <p role="alert" className="text-ui-xs text-state-failed">{images.error}</p>}
     </div>
   )
 }

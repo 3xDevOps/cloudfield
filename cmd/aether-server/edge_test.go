@@ -53,20 +53,22 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out.String(), "\n")
-	code := strings.TrimSuffix(strings.TrimPrefix(lines[len(lines)-2], "  cloudfield link --claim "), " --edge https://edge.example")
+	code := strings.TrimSuffix(strings.TrimPrefix(lines[2], "  cloudfield link --claim "), " --edge https://edge.example")
 	zone, _ := time.Now().Zone()
-	if len(lines) != 5 || !strings.HasPrefix(code, id+"-") || lines[2] != "  cloudfield login --edge https://edge.example" ||
-		!strings.HasPrefix(lines[0], "claim link: aether://claim?edge=https%3A%2F%2Fedge.example&server="+id+"#"+strings.TrimPrefix(code, id+"-")+" (valid for 30 min, until ") ||
-		!strings.HasSuffix(lines[0], " "+zone+", 5 attempts)") ||
-		lines[1] != "on your computer, paste it into the Cloudfield app: Connect, Cloudfield relay; in a terminal:" {
+	if len(lines) != 7 || !strings.HasPrefix(code, id+"-") ||
+		lines[0] != "On your computer, sign in with GitHub and claim the server:" ||
+		lines[1] != "  cloudfield login --edge https://edge.example" ||
+		lines[3] != "or paste the claim link into the app: aether://claim?edge=https%3A%2F%2Fedge.example&server="+id+"#"+strings.TrimPrefix(code, id+"-") ||
+		!strings.HasPrefix(lines[4], "The code is valid for 30 min, until ") || !strings.HasSuffix(lines[4], " "+zone+", 5 attempts.") ||
+		lines[5] != "The first GitHub account to claim it owns it." {
 		t.Errorf("claim-code output:\n%s", out.String())
 	}
 	out.Reset()
 	if err := edgeClaimCode(&out, dir, "https://edge.example", ""); err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(out.String(), "\n"); !strings.HasPrefix(lines[1], "it replaces the code issued earlier, which was valid for 30 min, until ") ||
-		!strings.HasSuffix(lines[1], " and no longer works") {
+	if lines := strings.Split(out.String(), "\n"); !strings.HasPrefix(lines[0], "It replaces the code issued earlier, which was valid for 30 min, until ") ||
+		!strings.HasSuffix(lines[0], " and no longer works.") {
 		t.Errorf("a code replacing a valid one does not say so:\n%s", out.String())
 	}
 
@@ -200,7 +202,7 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	if c, ok, err := state.ClaimCode(); err != nil || !ok || c.Admin != string(admin.ID) {
 		t.Fatalf("claim code = %+v, %v, %v; want one naming %s", c, ok, err, admin.ID)
 	}
-	if !strings.Contains(out.String(), "claim link: aether://claim?edge=") ||
+	if !strings.Contains(out.String(), "or paste the claim link into the app: aether://claim?edge=") ||
 		!strings.Contains(out.String(), "binds the claiming account to admin Ada ("+string(admin.ID)+")") {
 		t.Fatalf("claim-code --admin does not say what the claim does:\n%s", out.String())
 	}

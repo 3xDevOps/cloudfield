@@ -553,14 +553,14 @@ func main() {
             '[3/3] installing the desktop app (the build output follows)',
             'fixture stdout progress',
             ('      installed {0}' -f $freshDesktop),
-            '  open Cloudfield from the Start menu, or link from a new terminal:',
-            'cfd link <server-host>         # on a tailnet: the server''s tailnet name',
-            'cfd link --claim <code>        # with the claim code server setup printed',
-            ('done: Cloudfield {0} installed in ' -f $version))) {
+            ('Done: Cloudfield {0} is installed (' -f $version),
+            'Open Cloudfield from the Start menu to connect your server, or from a new terminal:',
+            '  1. cfd login                          # sign in with GitHub',
+            '  2. cfd link --claim <code>            # your server, with the code its setup printed')) {
         Assert-AetherTest ($result.Stdout.Contains($expected)) ("fresh install output lacks [{0}]: {1}" -f $expected, $result.Output)
     }
     # Its console is redirected, so nobody is there to see the app.
-    foreach ($unexpected in @('Cloudfield is starting', 'did not open')) {
+    foreach ($unexpected in @('Cloudfield is open', 'did not open', 'tailnet')) {
         Assert-AetherTest (-not $result.Output.Contains($unexpected)) ("redirected install tried to open the app: " + $result.Output)
     }
 

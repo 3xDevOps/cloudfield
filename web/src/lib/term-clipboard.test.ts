@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm'
 import { toast } from 'sonner'
 import {
   clipboardKeys,
+  copyScreen,
   copySelection,
   pasteClipboard,
   registerClipboardImages,
@@ -374,3 +375,45 @@ describe('terminal clipboard keys', () => {
     expect(document.activeElement).toBe(input)
   })
 })
+
+it('Copy screen keeps a line that wraps on screen whole', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const rows = [
+    { text: '$ curl https://example.test/a/', isWrapped: false },
+    { text: 'very/long/path?x=1    ', isWrapped: true },
+    { text: 'ok   ', isWrapped: false },
+    { text: '', isWrapped: false },
+  ]
+  await copyScreen(screenOf(rows))
+  expect(writeText).toHaveBeenCalledWith('$ curl https://example.test/a/very/long/path?x=1\nok')
+  vi.unstubAllGlobals()
+})
+
+it('Copy screen drops the blank cell a wide character leaves before it wraps', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  await copyScreen(screenOf([{ text: 'ab漢字 ', isWrapped: false }, { text: '漢字', isWrapped: true }], 7))
+  expect(writeText).toHaveBeenCalledWith('ab漢字漢字')
+  vi.unstubAllGlobals()
+})
+
+/** A screen of rows as xterm's buffer gives them; a CJK character takes two cells and the cell after it is empty. */
+function screenOf(rows: { text: string; isWrapped: boolean }[], cols = 40): Terminal {
+  const cells = (text: string) => [...text].flatMap((char) => (/[\u4e00-\u9fff]/.test(char) ? [{ char, width: 2 }, { char: '', width: 0 }] : [{ char, width: 1 }]))
+  return {
+    rows: rows.length,
+    cols,
+    buffer: { active: { viewportY: 0, getLine: (y: number) => rows[y] && {
+      isWrapped: rows[y].isWrapped,
+      getCell: (x: number) => {
+        const cell = cells(rows[y].text)[x]
+        return cell && { getChars: () => (cell.char === ' ' && x === cols - 1 ? '' : cell.char), getWidth: () => cell.width }
+      },
+      translateToString: (trim: boolean, start = 0, end?: number) => {
+        const text = cells(rows[y].text).slice(start, end).map((cell) => cell.char).join('')
+        return trim ? text.trimEnd() : text
+      },
+    } } },
+  } as unknown as Terminal
+}

@@ -18,6 +18,7 @@ func TestAssetCopiesMatchTheirSources(t *testing.T) {
 		"templates/fonts/LICENSE-dm-sans.txt":               "../../../web/public/fonts/LICENSE-dm-sans.txt",
 		"templates/fonts/dm-sans-latin-wght-normal.woff2":   "../../../web/node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2",
 		"templates/images/cloudfield-logo-small.svg":        "../../../web/public/cloudfield-logo-small.svg",
+		"templates/images/cloudfield-mark.svg":              "../../../web/public/cloudfield-mark.svg",
 		"templates/images/cloudfield-favicon.svg":           "../../../web/public/cloudfield-favicon.svg",
 		"templates/images/favicon-32.png":                   "../../../web/public/icons/favicon-32.png",
 		"templates/images/apple-touch-icon.png":             "../../../web/public/icons/apple-touch-icon.png",

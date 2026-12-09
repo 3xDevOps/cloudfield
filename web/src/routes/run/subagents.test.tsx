@@ -542,6 +542,8 @@ describe('the subagents bar', () => {
       'Check testsStopped 3.0s',
       'Find usagesDone 3.0s',
     ])
+    // The list opens above the toggle, so the toggle stays under the pointer.
+    expect(header.compareDocumentPosition(bar.getByRole('list')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     await userEvent.click(bar.getByRole('button', { name: /^fix-flaky-tests/ }))
     expect(useStore.getState().route.params.agent).toBe('w1')
     // The inspector is a sheet at this width, which hides the bar behind it from the accessibility tree.

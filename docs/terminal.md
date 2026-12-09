@@ -153,7 +153,9 @@ toolbar reads **You can watch this session but not type in it.**
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
 text size** (on a phone, **Fit to width** in its place), **Copy selection**, **Copy screen**, **Paste** and **Upload
 image…**. Sessions add **Captures…**. **Copy screen** copies the visible rows, which
-is how to copy on a touch screen.
+is how to copy on a touch screen. It, and any copy while reading older output,
+gives one line per terminal line: wrapped rows are joined and trailing padding
+is trimmed.
 
 During agent sign-in, resize the Environment terminal by dragging its visible
 top grip or using its expand/shrink button. It stops at the height available
@@ -163,7 +165,8 @@ to it.
 
 Talk to the agent in the **Chat** view's composer. Press **Enter** or
 **Send**, and **Shift+Enter** for a newline. **Attach files** (**+**) adds up to
-eight files per message.
+eight files per message. Drop files over the conversation or composer to
+attach them.
 
 - A message from the current controller reaches the agent's terminal at once
   (**Sends to the agent's terminal.**), also while the controller's dashboard
@@ -377,7 +380,7 @@ by UNKNOWN port 65535`:
 | `... session <session-id> already has 16 SSH connections open, the most one session takes` | Close one, or ask a teammate to. |
 | `cloudfield: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
 | `start the port forwarding relay: the helper exited 125: dev-exec: expected ...` | The session was created before this server version. Launch a new session. |
-| `cfd: not linked; run cfd link <host:port>, or cfd login and then cfd link --claim <code>` | Link this computer first. |
+| `cfd: not linked; run cfd login, then cfd link --claim <code> or cfd link '<invite link>'` | Link this computer first. |
 | `ssh: Could not resolve hostname <session-id>.aether` | Run `cfd ssh-config`. |
 
 ## Sign in to agents and set up GitHub
@@ -465,6 +468,10 @@ Failures read **Upload failed:** or **Pasting image failed:** with the detail.
 
 **Upload image…** is disabled while the terminal is a read-only mirror,
 connecting, reconnecting or offline, or the session is starting. Take control first.
+While it is disabled, **Tools → Paste** pastes only the clipboard's text (an
+Office copy's text, not its picture), and only once you can type in the
+terminal. An image alone reads **Pasting image failed: take control of this
+terminal and wait for it to connect, then paste again**.
 
 To delete an uploaded file, use the exact generated name and no wildcard:
 

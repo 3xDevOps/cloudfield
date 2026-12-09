@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -216,7 +217,8 @@ func readerOperation(t *testing.T, p readerPath, plant readerPlant, pattern stri
 	if p.prep != nil {
 		p.prep(t, e, checkout)
 	}
-	opens := watchOpens(t, plant.plant(t, e, checkout, pattern, h))
+	watched := plant.plant(t, e, checkout, pattern, h)
+	opens := watchOpens(t, watched)
 	ctx, cancel := context.WithTimeout(t.Context(), readerDeadline)
 	defer cancel()
 	start := time.Now()
@@ -245,7 +247,9 @@ func readerOperation(t *testing.T, p readerPath, plant readerPlant, pattern stri
 	e.repoMaintenanceMu.Unlock()
 	e.fileWriteMu.Unlock()
 	e.snapshotLock(readerRun).Unlock()
-	if got := opens(); len(got) > 0 {
+	// A listing of the watched folder itself reads none of the host's bytes,
+	// and other processes on the machine list temporary folders.
+	if got := slices.DeleteFunc(opens(), func(name string) bool { return name == filepath.Clean(watched) }); len(got) > 0 {
 		t.Fatalf("%s opened %s", p.name, strings.Join(got, ", "))
 	}
 }

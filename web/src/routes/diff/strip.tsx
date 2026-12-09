@@ -1,43 +1,23 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, Ellipsis, History, RefreshCw, WrapText } from '@/components/icons'
+import { ChevronDown, Ellipsis, RefreshCw, WrapText } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuLabel,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuTrigger,
-} from '@/components/ui/menu'
-import { RelativeTime } from '@/components/ui/relative-time'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { useCardPrimary } from '@/components/workflow/git-data'
-import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
 import { tabRoomWhileUp } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { CompareMenu } from '@/routes/diff/compare-menu'
 import { ConflictChips } from '@/routes/diff/conflict-chips'
 import type { PatchFile } from '@/routes/diff/parse'
 import { Counts } from '@/routes/diff/patch-view'
 import { PublishDialog } from '@/routes/diff/publish-dialog'
 import { useReviewing } from '@/routes/diff/review'
 import { ReviewLocallyDialog, useCanReviewLocally } from '@/routes/diff/review-commands'
-import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
-import { initialDiff, readCheckpoints, type Checkpoint, type Comparison } from '@/store/diff'
+import type { Comparison } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
 
 const menuFiles = 100
-
-const noTree =
-  'This server did not record a tree for this snapshot, so changes since then cannot be shown.'
-
-/** Why a checkpoint cannot be compared against, or undefined when it can. A
- * history gap before a recorded tree does not stop a diff since that tree. */
-function unavailable(checkpoint: Checkpoint): string | undefined {
-  return checkpoint.tree ? undefined : (checkpoint.snapshotError ?? noTree)
-}
 
 export function SummaryStrip({
   run,
@@ -164,123 +144,5 @@ export function SummaryStrip({
       </span>
       {local && <ReviewLocallyDialog run={run} open={reviewing} onOpenChange={setReviewing} returnFocus={more} />}
     </div>
-  )
-}
-
-const shortSha = (sha: string) => sha.slice(0, 7)
-
-function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; comparison: Comparison; onSelect: (comparison: Comparison) => void }) {
-  const diff = useStore((s) => s.diffs[run.id] ?? initialDiff)
-  const { checkpoints, history, historyError } = diff
-  // A recorded patch names its base by tree, a live one by commit.
-  const startable = Boolean(diff.forkTree && diff.base && run.base_commit && diff.base !== run.base_commit && diff.base !== diff.forkTree)
-  const key = (checkpoint: Checkpoint) => `since:${checkpoint.tree ?? checkpoint.time}`
-  const selected =
-    comparison.kind === 'since' ? key(comparison.checkpoint) : comparison.kind
-  return (
-    <Menu>
-      <MenuTrigger asChild>
-        <Button variant="ghost" size="sm">
-          <History />
-          {/* Only the full set folds to the icon: a narrower one must say so. */}
-          <span className={comparison.kind === 'all' ? '@max-[640px]:sr-only' : undefined}>
-            {comparison.kind === 'all' && 'All changes'}
-            {comparison.kind === 'start' && 'Since the session started'}
-            {comparison.kind === 'since' && `Since ${clockTime(comparison.checkpoint.time)}`}
-          </span>
-          <ChevronDown />
-        </Button>
-      </MenuTrigger>
-      <MenuContent align="start" className="w-80">
-        <MenuRadioGroup
-          value={selected}
-          onValueChange={(value) => {
-            if (value === 'all' || value === 'start') return onSelect({ kind: value })
-            const checkpoint = checkpoints.find((entry) => key(entry) === value)
-            if (checkpoint) onSelect({ kind: 'since', checkpoint })
-          }}
-        >
-          <MenuRadioItem
-            value="all"
-            description={`Against ${run.base_branch || 'the base branch'}${diff.base ? ` @ ${shortSha(diff.base)}` : ''}`}
-          >
-            All changes
-          </MenuRadioItem>
-          {startable && (
-            <MenuRadioItem
-              value="start"
-              description={`Against ${shortSha(run.base_commit!)}, where the session forked. Includes upstream work merged since.`}
-            >
-              Since the session started
-            </MenuRadioItem>
-          )}
-          <MenuSeparator />
-          <MenuLabel>
-            {history === undefined && !historyError
-              ? 'Loading checkpoints…'
-              : checkpoints.length === 0 && !historyError
-                ? 'No checkpoints recorded yet.'
-                : 'Changes since a checkpoint'}
-          </MenuLabel>
-          {checkpoints.map((checkpoint, i) => {
-            const blocked = unavailable(checkpoint)
-            const older = checkpoints[i + 1]
-            const committed =
-              checkpoint.headSubject && older?.head && checkpoint.head && checkpoint.head !== older.head
-            const after = committed ? `After ${checkpoint.headSubject}` : undefined
-            return (
-              <MenuRadioItem
-                key={key(checkpoint) + i}
-                value={key(checkpoint)}
-                disabled={blocked !== undefined}
-                description={
-                  blocked ??
-                  (i === 0 ? (
-                    after ? `${after} · latest checkpoint` : 'Latest checkpoint'
-                  ) : (
-                    after ?? (
-                      <>
-                        Session had {checkpoint.files} file{checkpoint.files === 1 ? '' : 's'}
-                        {!checkpoint.truncated && (
-                          <>
-                            {' · '}
-                            <Counts additions={checkpoint.additions} deletions={checkpoint.deletions} />
-                          </>
-                        )}
-                      </>
-                    )
-                  ))
-                }
-              >
-                {clockTime(checkpoint.time)} · <RelativeTime at={checkpoint.time} />
-              </MenuRadioItem>
-            )
-          })}
-        </MenuRadioGroup>
-        {historyError && (
-          <>
-            <MenuLabel>Checkpoints could not be loaded: {historyError}</MenuLabel>
-            <MenuItem
-              onSelect={(event) => {
-                event.preventDefault()
-                void readCheckpoints(useStore, api, run, history !== undefined)
-              }}
-            >
-              Retry
-            </MenuItem>
-          </>
-        )}
-        {history?.more && (
-          <MenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              void readCheckpoints(useStore, api, run, true)
-            }}
-          >
-            Show older checkpoints
-          </MenuItem>
-        )}
-      </MenuContent>
-    </Menu>
   )
 }
