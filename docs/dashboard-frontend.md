@@ -9054,7 +9054,8 @@ closed and the request goes on.
 when the gateway serves both: **Account** invites a GitHub login or an email
 with a role (`member.invitation.create`) and then shows the invitation's
 join link once, with **Copy link**; **Invite code** mints a one-time code
-for an SSH-key join (`member.invite`), shown only there. The server records
+for an SSH-key join (`member.invite`), shown only there, which only a server
+from before GitHub-only sign-in serves. The server records
 every new invitation for a GitHub account; an email invitation an earlier
 version stored for another provider shows that provider, such as
 `dana@example.com on google`. **Learn more** says what the link admits:
@@ -10214,10 +10215,8 @@ keyboard. A handed link, or **Link
 another server** while an edge link is the default, chooses the relay
 instead. Tailscale shows one **Server's
 tailnet name** field and **Link**, with a line for people without a tailnet;
-SSH address shows **Server address**, **Invite code** and **Your name**,
-which `link.apply` takes as the invite's display name or the saved link's
-profile name. Both send `link.apply`; only SSH address sends the invite and
-name.
+SSH address shows one **Server address** field. Both send `link.apply`,
+which signs in by the tailnet login alone.
 
 Cloudfield relay signs in to an edge (`src/routes/onboarding/edge-link.tsx`):
 **Sign in with GitHub** runs the edge's device flow through the local

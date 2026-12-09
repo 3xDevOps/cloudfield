@@ -243,7 +243,6 @@ describe('onboarding wizard', () => {
         addr: 'host:2222',
         user: 'aether',
         member: { id: 'member_1', display_name: 'Alice', role: 'admin' },
-        key_generated: '/home/alice/.ssh/id_ed25519',
       })),
     })
     seed()
@@ -254,21 +253,11 @@ describe('onboarding wizard', () => {
     fireEvent.change(screen.getByLabelText('Server address'), {
       target: { value: 'host:2222' },
     })
-    fireEvent.change(screen.getByLabelText('Invite code'), {
-      target: { value: 'invite-123' },
-    })
-    fireEvent.change(screen.getByLabelText('Your name'), {
-      target: { value: 'Alice' },
-    })
     fireEvent.click(screen.getByRole('button', { name: 'Link' }))
 
-    expect(client.localLinkApply).toHaveBeenCalledWith({
-      addr: 'host:2222',
-      invite: 'invite-123',
-      name: 'Alice',
-    })
+    expect(client.localLinkApply).toHaveBeenCalledWith({ addr: 'host:2222' })
     const summary = await screen.findByText(/^Linked to/)
-    expect(summary.textContent).toBe('Linked to host:2222 as Alice (admin). Created SSH key /home/alice/.ssh/id_ed25519.')
+    expect(summary.textContent).toBe('Linked to host:2222 as Alice (admin).')
     expect(useStore.getState().connectionEpoch).toBe(1)
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(currentStep()).toContain('Repository')

@@ -2807,8 +2807,11 @@ authority.
 `link.apply` saves the link and swaps the gateway connection in place, so
 subsequent API and WebSocket requests use the new server without a restart. A
 server that does not sign the connection in by its tailnet login refuses it
-with `this server signs people in with GitHub, not SSH keys or invite codes:
-...`; link it with `edge.join` or `edge.claim` instead.
+with `cli: ssh handshake with <host>:2222: ssh: handshake failed: ssh: unable
+to authenticate, attempted methods [none], no supported methods remain`, then
+`a link by address signs in with your tailnet login alone; to sign in with
+GitHub, run cfd login, then cfd link '<invite link>'`; link it with
+`edge.join` or `edge.claim` instead.
 
 The `edge.*` verbs let the onboarding wizard, and Settings › Remote
 access, reach a server through an [edge](edge.md) without a terminal. Each does what the command beside it

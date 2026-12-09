@@ -60,8 +60,6 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
   const [statusError, setStatusError] = useState<string | null>(null)
   const [linkError, setLinkError] = useState<string | null>(null)
   const [address, setAddress] = useState('')
-  const [invite, setInvite] = useState('')
-  const [name, setName] = useState('')
   const [linking, setLinking] = useState(false)
   const [signedOut, setSignedOut] = useState(false)
   const [success, setSuccess] = useState<LinkApplyResult | null>(null)
@@ -114,8 +112,6 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
       // A pasted dashboard address names the host; its port is the HTTPS one.
       const next = await client.localLinkApply({
         addr: !ssh && /^https?:\/\//.test(pasted) ? new URL(pasted).hostname : pasted,
-        ...(ssh && invite.trim() ? { invite: invite.trim() } : {}),
-        ...(ssh && name.trim() ? { name: name.trim() } : {}),
       })
       setSuccess(next)
       // A pending member can read nothing yet, so hydrating would replace
@@ -152,7 +148,6 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
   const summary = success ? (
     <>
       Linked to <Code>{success.addr}</Code> as {success.member.display_name} ({success.member.role}{pending && ', pending'}).
-      {success.key_generated && <> Created SSH key <Code>{success.key_generated}</Code>.</>}
     </>
   ) : edgeLinked ? (
     <>
@@ -236,19 +231,9 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
               <Input required placeholder="my-server" value={address} disabled={linking} onChange={(e) => setAddress(e.target.value)} />
             </FormField>
           ) : (
-            <>
-              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-                <FormField label="Server address">
-                  <Input required placeholder="server-host:2222" value={address} disabled={linking} onChange={(e) => setAddress(e.target.value)} />
-                </FormField>
-                <FormField label="Invite code" help="From an admin. Leave it empty on a new server: the first to link becomes its admin.">
-                  <Input value={invite} disabled={linking} onChange={(e) => setInvite(e.target.value)} />
-                </FormField>
-              </div>
-              <FormField label="Your name" className="max-w-sm" help="Shown to others when you join with an invite code.">
-                <Input value={name} disabled={linking} onChange={(e) => setName(e.target.value)} />
-              </FormField>
-            </>
+            <FormField label="Server address" className="max-w-sm">
+              <Input required placeholder="server-host:2222" value={address} disabled={linking} onChange={(e) => setAddress(e.target.value)} />
+            </FormField>
           )}
           {linkError && (
             <Callout tone="failed" role="alert" className="whitespace-pre-wrap">

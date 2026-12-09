@@ -2127,7 +2127,6 @@ export interface LinkApplyResult {
   addr: string
   user: string
   member: { id: string; display_name: string; role: string; pending?: boolean }
-  key_generated?: string
 }
 
 /** link.repo: the repo just linked and the git remote written into it. */

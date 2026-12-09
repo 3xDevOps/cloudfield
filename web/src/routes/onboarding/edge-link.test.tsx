@@ -159,7 +159,7 @@ describe('onboarding link through an edge', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'SSH address' }))
     const ssh = screen.getByRole('form', { name: 'Link server' })
     expect(within(ssh).getByLabelText('Server address')).toBeDefined()
-    expect(within(ssh).getByLabelText('Invite code')).toBeDefined()
+    expect(within(ssh).queryByLabelText('Invite code')).toBeNull()
   })
 
   it('shows the code, opens the browser, and waits for the gateway to report the sign-in', async () => {

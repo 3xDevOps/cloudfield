@@ -1262,7 +1262,7 @@ export const api = {
       undefined,
       workspaceID !== undefined,
     ),
-  localLinkApply: (params: { addr: string; invite?: string; name?: string }) =>
+  localLinkApply: (params: { addr: string }) =>
     local<LinkApplyResult>('link.apply', params),
   localLinkRepo: (repo: string, workspaceID?: string) =>
     local<LinkRepoResult>('link.repo', { repo, workspace_id: workspaceID }),
