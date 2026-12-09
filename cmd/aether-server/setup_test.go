@@ -738,7 +738,7 @@ func TestWriteSetupWithoutDockerStartsNextOnDocker(t *testing.T) {
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
 	configPath := filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
-	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), configPath, values, false, false, false); err != nil {
+	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), configPath, values, false, false, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	want := "  1. Start the server here, once Docker runs (https://docs.docker.com/engine/install/):\n" +
@@ -788,7 +788,7 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 	dataDir := filepath.Join(dir, "data")
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
 	var out bytes.Buffer
-	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true); err != nil {
+	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -848,22 +848,57 @@ func optionsOf(t *testing.T, values map[string]string) *flag.FlagSet {
 	return fs
 }
 
-// The way in is a GitHub sign-in, so a server without the edge, as on a
-// tailnet, is told to turn it on, and no step names an SSH address or a
-// tailnet name.
+// Enter at each setup question on a tailnet host writes Tailscale on and
+// the edge off, so the steps install the client and link by this host's
+// MagicDNS name, with the port only when cloudfield link would not assume
+// it, and the dashboard's address when the server serves it.
+func TestPrintNextStepsLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
+	t.Setenv("SUDO_USER", "")
+	for _, tc := range []struct{ addr, web, link, open string }{
+		{":2222", "0", "box.tail1234.ts.net", ""},
+		{":2300", "0", "box.tail1234.ts.net:2300", ""},
+		{"0.0.0.0:2222", "443", "box.tail1234.ts.net", "     or, with nothing installed, open https://box.tail1234.ts.net/ in a browser there\n"},
+		{":2222", "8443", "box.tail1234.ts.net", "     or, with nothing installed, open https://box.tail1234.ts.net:8443/ in a browser there\n"},
+	} {
+		var out bytes.Buffer
+		o := optionsOf(t, map[string]string{"addr": tc.addr, "web-port": tc.web, "edge-url": "", "tailnet-require-key": "false"})
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, true, "box.tail1234.ts.net"); err != nil {
+			t.Fatal(err)
+		}
+		want := "  1. Start the server here:\n       " + serversetup.ActivateCommand + "\n" +
+			"  2. On your computer, install Cloudfield (Windows: docs/install.md):\n       " + clientInstall + "\n" +
+			"  3. Link it from your computer, on the same tailnet:\n       cloudfield link " + tc.link + "\n" +
+			"     or enter " + tc.link + " in the app's Connect step, under Tailscale\n" + tc.open
+		if got := nextSteps(t, out.String()); got != want {
+			t.Errorf("addr %s, web-port %s: next steps:\n%s\nwant:\n%s", tc.addr, tc.web, got, want)
+		}
+	}
+}
+
+// Without the edge, a server a tailnet login cannot link - no tailnet, a
+// key required too, or SSH bound to one address - is told to turn on sign
+// in with GitHub, and no step names an SSH address or a tailnet name.
 func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
-	var out bytes.Buffer
-	o := optionsOf(t, map[string]string{"addr": ":2300", "edge-url": "", "web-port": "443"})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, true); err != nil {
-		t.Fatal(err)
-	}
 	want := "  1. Turn on sign in with GitHub and start the server here:\n" +
 		"       cloudfield-server config set edge-url " + edgeagent.DefaultURL + "\n" +
 		"       " + serversetup.ActivateCommand + "\n" +
 		installStep + strings.ReplaceAll(claimCodeStep(""), "sudo ", "")
-	if got := nextSteps(t, out.String()); got != want || strings.Contains(out.String(), "2300") {
-		t.Errorf("next steps:\n%s\nwant:\n%s", got, want)
+	for _, tc := range []struct {
+		host   string
+		values map[string]string
+	}{
+		{"", map[string]string{"addr": ":2300", "edge-url": "", "web-port": "443"}},
+		{"box.tail1234.ts.net", map[string]string{"addr": ":2300", "edge-url": "", "tailnet-require-key": "true"}},
+		{"box.tail1234.ts.net", map[string]string{"addr": "192.168.1.10:2300", "edge-url": ""}},
+	} {
+		var out bytes.Buffer
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, tc.values), true, true, tc.host); err != nil {
+			t.Fatal(err)
+		}
+		if got := nextSteps(t, out.String()); got != want || strings.Contains(out.String(), "2300") || strings.Contains(out.String(), "box.") {
+			t.Errorf("%v on %q: next steps:\n%s\nwant:\n%s", tc.values, tc.host, got, want)
+		}
 	}
 }
 
@@ -876,7 +911,7 @@ func TestPrintNextStepsPrefixesSudoForASudoUser(t *testing.T) {
 	} {
 		t.Setenv("SUDO_USER", sudoUser)
 		var out bytes.Buffer
-		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2300"}), true, true); err != nil {
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2300"}), true, true, ""); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "\n       cloudfield link --claim <code>\n") {
@@ -886,13 +921,13 @@ func TestPrintNextStepsPrefixesSudoForASudoUser(t *testing.T) {
 }
 
 // `aether-server install --edge-url` issues no claim code, so on a server
-// without an owner the last step prints one and uses it, and the client
-// commands name the server's edge: a claim code names none.
+// without an owner the last step prints one and uses it, on a tailnet too,
+// and the client commands name the server's edge: a claim code names none.
 func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
 	var out bytes.Buffer
 	o := optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": edgeagent.DefaultURL})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, "box.tail1234.ts.net"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), installStep+claimCodeStep("")) {
@@ -900,7 +935,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := printNextSteps(&out, "/srv/it's here/server.conf", o, true, false); err != nil {
+	if err := printNextSteps(&out, "/srv/it's here/server.conf", o, true, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), claimCodeStep(` --config '/srv/it'\''s here/server.conf'`)) {
@@ -909,7 +944,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 
 	out.Reset()
 	o = optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": "https://edge.onaether.dev"})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), installStep+claimCodeStep("")) {
@@ -918,7 +953,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 
 	out.Reset()
 	o = optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": "https://edge.example"})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "\n       cloudfield login --edge https://edge.example\n") ||

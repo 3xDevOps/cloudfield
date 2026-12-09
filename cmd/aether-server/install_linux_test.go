@@ -50,7 +50,7 @@ func TestNextStepsAreBoldOrangeOnATerminal(t *testing.T) {
 		t.Setenv("NO_COLOR", noColor)
 		t.Setenv("TERM", tc.term)
 		master, slave := openPTY(t)
-		if err := printNextSteps(slave, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2222"}), true, true); err != nil {
+		if err := printNextSteps(slave, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2222"}), true, true, ""); err != nil {
 			t.Fatal(err)
 		}
 		_ = slave.Close()

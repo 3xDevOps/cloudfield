@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -134,7 +135,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 		return err
 	}
 	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
-	return printNextSteps(w, configPath, options, docker, false)
+	return printNextSteps(w, configPath, options, docker, false, "")
 }
 
 // installsVMs reports whether the config file install leaves behind, the
@@ -295,7 +296,9 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 // - render and tell). docker is whether the Docker daemon answered; with
 // claim set, a server with the edge on and no owner gets its claim code
 // here, so the code's minutes start when the person can use it.
-func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool) error {
+// tailnetHost is this host's MagicDNS name, or "": a server setup put on
+// the tailnet without the edge is linked by that name.
+func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool, tailnetHost string) error {
 	c := attribution.ColorsFor(w)
 	cmd := func(s string) string { return "\n       " + c.Cmd(s) }
 	server := sudoPrefix() + selfupdate.ServerCommand()
@@ -303,8 +306,26 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	edge := edgeFlag(cmp.Or(edgeURL, edgeagent.DefaultURL))
 	newCode := server + " edge claim-code" + configFlag(configPath)
 
+	tailnet := ""
+	if edgeURL == "" && tailnetHost != "" && options.Lookup("tailnet-require-key").Value.String() == "false" {
+		addr := options.Lookup("addr").Value.String()
+		listen, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return fmt.Errorf("addr %q: %w", addr, err)
+		}
+		// SSH bound to one address does not answer on the MagicDNS name.
+		if ip := net.ParseIP(listen); listen == "" || ip != nil && ip.IsUnspecified() {
+			// aether link gives a bare name the port 2222.
+			tailnet = tailnetHost
+			if port != "2222" {
+				tailnet = net.JoinHostPort(tailnetHost, port)
+			}
+		}
+	}
+	turnOn := edgeURL == "" && tailnet == ""
+
 	start := "Start the server here"
-	if edgeURL == "" {
+	if turnOn {
 		start = "Turn on sign in with GitHub and start the server here"
 	}
 	if docker {
@@ -312,7 +333,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	} else {
 		start += ", once Docker runs (" + dockerInstall + "):"
 	}
-	if edgeURL == "" {
+	if turnOn {
 		start += cmd(server + " config set edge-url " + edgeagent.DefaultURL + configFlag(configPath))
 	}
 	start += cmd(strings.ReplaceAll(serversetup.ActivateCommand, "systemctl", sudoPrefix()+"systemctl"))
@@ -345,11 +366,20 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 				"\n     " + c.Warn(claimDeadline(expires, now)) + " New code: " + c.Cmd(newCode)
 		}
 	}
-	steps := []string{
-		start,
-		"On your computer, install Cloudfield (Windows: docs/install.md) and sign in with GitHub:" + cmd(clientInstall) + cmd("cloudfield login"+edge),
-		last,
+	install := "On your computer, install Cloudfield (Windows: docs/install.md) and sign in with GitHub:" + cmd(clientInstall) + cmd("cloudfield login"+edge)
+	if tailnet != "" {
+		install = "On your computer, install Cloudfield (Windows: docs/install.md):" + cmd(clientInstall)
+		last = "Link it from your computer, on the same tailnet:" + cmd("cloudfield link "+tailnet) +
+			"\n     or enter " + tailnet + " in the app's Connect step, under Tailscale"
+		if web := options.Lookup("web-port").Value.String(); web != "0" {
+			url := "https://" + tailnetHost + "/"
+			if web != "443" {
+				url = "https://" + net.JoinHostPort(tailnetHost, web) + "/"
+			}
+			last += "\n     or, with nothing installed, open " + url + " in a browser there"
+		}
 	}
+	steps := []string{start, install, last}
 	_, _ = fmt.Fprintf(w, "\n%s\nNext:\n", done)
 	for i, step := range steps {
 		_, _ = fmt.Fprintf(w, "  %d. %s\n", i+1, step)

@@ -112,7 +112,10 @@ Next:
 In a terminal the commands are orange, `Done:` is green and the deadline is
 yellow. `NO_COLOR=1` or `TERM=dumb` turns color off.
 
-Without the edge, as on a tailnet, item 1 first turns it on with
+On a tailnet without the edge, item 2 only installs Cloudfield and item 3 is
+`cloudfield link <tailnet name>`, this host's MagicDNS name, plus the
+dashboard's `https://` address when setup turned it on. Without the edge or a
+tailnet, item 1 first turns the edge on with
 `cloudfield-server config set edge-url https://edge.cloudfield.ai`, and item 3
 prints a claim code with `cloudfield-server edge claim-code` before using it.
 
