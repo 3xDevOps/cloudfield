@@ -8,6 +8,7 @@
 import type { Page } from '@playwright/test'
 import { type Aether, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 test.use({
   launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
@@ -62,7 +63,7 @@ async function openComposer(page: Page, aether: Aether, features: string[]) {
 
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto(`${alice.url}&run=${runID}`)
-  await page.getByRole('tab', { name: 'Chat' }).click()
+  await new SessionViews(page).show('Chat')
   const box = page.getByRole('textbox', { name: 'Message the agent' })
   await box.fill('Rewrite the parser then ship it')
   await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(18, 18))

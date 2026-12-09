@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '@/lib/api'
-import type { RunGitStatusResult, RunPRCheck, RunPRFeedbackResult, RunPullRequest as PullRequest } from '@/lib/types'
+import type { RecordedPullRequest, RunGitStatusResult, RunPRCheck, RunPRFeedbackResult, RunPullRequest as PullRequest } from '@/lib/types'
 import { refreshPullRequest } from '@/routes/diff/publish-pr'
 import { githubRepository } from '@/routes/diff/publish-target'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useRunPullRequest } from '@/routes/run/pull-request'
+import { leadPullRequest, useRecordedPullRequestReads, type SessionPullRequest } from '@/routes/run/session-pull-requests'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { bob, run, serverInfo, workspace } from '@/test/fixtures'
@@ -40,10 +41,11 @@ const agent = {
   steerable: true,
   controlUnavailable: false,
 } as AgentTerminal
+const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
 
 /** Without `row` it is the header on a phone while the composer has focus: the view-switch row is gone. */
 function Element({ record, agent: terminal = agent, row = true }: { record: ReturnType<typeof toRecord>; agent?: AgentTerminal; row?: boolean }) {
-  const pullRequest = useRunPullRequest(record, terminal, 'Claude Code')
+  const pullRequest = useRunPullRequest(record, terminal, 'Claude Code', nav)
   return <>{row && pullRequest.status}{pullRequest.panel}</>
 }
 
@@ -110,7 +112,7 @@ it('offers the same pull request as a More item that opens its checks, for a hea
   const record = toRecord(run({ id: 'run_pr_more' }))
   useStore.setState({ runs: { [record.id]: record } })
   function Narrow() {
-    const { more, panel } = useRunPullRequest(record, agent, 'Claude Code')
+    const { more, panel } = useRunPullRequest(record, agent, 'Claude Code', nav)
     return <>{panel}{more.map((item) => <button key={item.id} onClick={() => item.onSelect(null)}>{item.label}: {item.description}</button>)}</>
   }
   render(<Narrow />)
@@ -216,4 +218,83 @@ it('reserves a send while control is on its way, and frees the rows when it neve
     vi.useRealTimers()
   }
   expect(vi.mocked(api.runRoomPost).mock.calls.map(([request]) => request.body.split('\n')[2])).toEqual(['Failing check: test'])
+})
+
+describe('the lead pull request and the rest', () => {
+  const recorded = (number: number, over: Partial<RecordedPullRequest> = {}): RecordedPullRequest => ({
+    repository: 'acme/app', number, url: `https://github.com/acme/app/pull/${number}`, state: 'merged', checked_at: '2026-08-14T10:00:00Z', ...over,
+  })
+  const passed = { tone: 'done' as const, text: 'Checks passed' }
+  const tracked = (number: number, over: Partial<SessionPullRequest> = {}): SessionPullRequest => ({ ...recorded(number, { state: 'open' }), checks: passed, ...over })
+
+  it.each<[string, SessionPullRequest[], number]>([
+    ['the primary repo\'s tracked one over a failing one elsewhere', [tracked(4, { repo: 'wsp_docs', checks: { tone: 'failed', text: '1 failing' } }), recorded(8, { state: 'open' }), tracked(9)], 9],
+    ['the worst checks among other repos', [tracked(4, { repo: 'wsp_docs', checks: { tone: 'working', text: 'Checks running' } }), tracked(5, { repo: 'wsp_site', checks: { tone: 'failed', text: '1 failing' } })], 5],
+    ['the newest open one when none is tracked', [recorded(9), recorded(8, { state: 'open' }), recorded(7, { state: 'open' })], 8],
+    ['the primary repo\'s tracked one once all are finished', [recorded(9), tracked(5, { state: 'merged' })], 5],
+    ['the newest one', [recorded(9), recorded(8, { state: 'closed' })], 9],
+  ])('leads with %s', (_, rows, number) => expect(leadPullRequest(rows)?.number).toBe(number))
+
+  function Header({ record }: { record: ReturnType<typeof toRecord> }) {
+    useRecordedPullRequestReads(record)
+    const { status, more, panel } = useRunPullRequest(record, agent, 'Claude Code', nav)
+    return <>{status}{panel}{more.map((item) => <button key={item.id} onClick={() => item.onSelect(null)}>{`${item.label}: ${item.description ?? ''}`}</button>)}</>
+  }
+
+  function renderHeader(prs: RecordedPullRequest[], over: Parameters<typeof run>[0] = {}) {
+    const record = toRecord(run({ id: `run_lead_${++sequence}`, ...over }))
+    useStore.setState({ runs: { [record.id]: record } })
+    vi.mocked(api.runWithPullRequests).mockResolvedValue({ run: record, pull_requests: prs })
+    render(<Header record={record} />)
+  }
+
+  it('leads with the primary repo\'s pull request as name#n, and counts the rest behind a failed dot for a failing one elsewhere', async () => {
+    const site = { ...workspace, id: 'wsp_docs', name: 'docs-site' }
+    useStore.setState({ workspaces: { [workspace.id]: { ...workspace, origin }, [site.id]: { ...site, origin: 'https://github.com/acme/docs.git' } } })
+    vi.mocked(api.runPRFeedback).mockImplementation(async ({ repo }) => (repo
+      ? feedback({ pull_request: { ...pullRequest, number: 4, repository: 'acme/docs', url: 'https://github.com/acme/docs/pull/4' }, checks: [lint] })
+      : feedback({ pull_request: { ...pullRequest, number: 9, url: 'https://github.com/acme/app/pull/9' }, checks: [docs] })))
+    renderHeader([recorded(3)], {
+      repos: [
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: status.branch, primary: true },
+        { workspace_id: site.id, name: site.name, path: '/repos/docs-site', branch: status.branch, primary: false },
+      ],
+    })
+
+    const group = within(await screen.findByRole('group', { name: 'Pull request' }))
+    const rest = await group.findByRole('button', { name: 'Show all 3 pull requests' })
+    expect(group.getByRole('link', { name: 'Pull request main-repo#9 on GitHub' }).textContent).toBe('main-repo#9')
+    expect(group.getByRole('button', { name: 'Checks passed' })).toBeTruthy()
+    expect(rest.textContent).toBe('+2 PRs')
+    expect(rest.querySelector('[data-tone="failed"]')).not.toBeNull()
+    fireEvent.click(rest)
+    expect(nav.reveal).toHaveBeenCalledWith('details-branches')
+    fireEvent.click(screen.getByRole('button', { name: 'All pull requests (3):' }))
+    expect(nav.reveal).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Pull request main-repo#9: Checks passed' }))
+    expect(await screen.findByRole('dialog', { name: 'Pull request #9' })).toBeTruthy()
+  })
+
+  it('keeps an ended session\'s newest open pull request in the header, with its state in place of checks', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderHeader([recorded(8, { state: 'open', draft: true }), recorded(7)], { status: 'completed' })
+
+    const group = within(await screen.findByRole('group', { name: 'Pull request' }))
+    expect(group.getByRole('link', { name: 'Pull request #8 on GitHub' })).toBeTruthy()
+    expect(group.getByText('Draft')).toBeTruthy()
+    expect(group.getByRole('button', { name: 'Watch PR' })).toBeTruthy()
+    expect(group.queryByRole('button', { name: /Checks/ })).toBeNull()
+    expect(group.getByRole('button', { name: 'Show all 2 pull requests' }).textContent).toBe('+1 PR')
+    fireEvent.click(screen.getByRole('button', { name: 'Pull request #8: Draft' }))
+    expect(open).toHaveBeenCalledWith('https://github.com/acme/app/pull/8', '_blank', 'noopener,noreferrer')
+    open.mockRestore()
+  })
+
+  it('shows a merged lead as its link and Merged alone', async () => {
+    renderHeader([recorded(7)], { status: 'completed' })
+    const group = within(await screen.findByRole('group', { name: 'Pull request' }))
+    expect(group.getByText('Merged')).toBeTruthy()
+    expect(group.queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: /^All pull requests/ })).toBeNull()
+  })
 })

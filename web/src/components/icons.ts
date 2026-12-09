@@ -53,9 +53,11 @@ import {
   ClipboardPaste as LucideClipboardPaste,
   ScanText as LucideScanText,
   ImageUp as LucideImageUp,
+  ImagePlus as LucideImagePlus,
   Camera as LucideCamera,
   ScrollText as LucideScrollText,
   PanelRight as LucidePanelRight,
+  PanelsRightBottom as LucidePanelsRightBottom,
   CircleCheck as LucideCircleCheck,
   CircleX as LucideCircleX,
   ClipboardCheck as LucideClipboardCheck,
@@ -132,6 +134,22 @@ import {
   Gauge as LucideGauge,
   Coins as LucideCoins,
   Upload as LucideUpload,
+  FileCode as LucideFileCode,
+  FileImage as LucideFileImage,
+  FileVideoCamera as LucideFileVideoCamera,
+  FileAudio as LucideFileAudio,
+  FileSpreadsheet as LucideFileSpreadsheet,
+  CaseSensitive as LucideCaseSensitive,
+  Regex as LucideRegex,
+  FileSearch as LucideFileSearch,
+  TextSearch as LucideTextSearch,
+  SquareCode as LucideSquareCode,
+  FileJson as LucideFileJson,
+  FileArchive as LucideFileArchive,
+  FilePlus as LucideFilePlus,
+  FolderPlus as LucideFolderPlus,
+  FolderOpen as LucideFolderOpen,
+  ChevronsDownUp as LucideChevronsDownUp,
   type LucideIcon,
   type LucideProps,
 } from 'lucide-react'
@@ -196,6 +214,22 @@ export const EyeOff = icon(LucideEyeOff)
 export const Gauge = icon(LucideGauge)
 export const Coins = icon(LucideCoins)
 export const Upload = icon(LucideUpload)
+export const FileCode = icon(LucideFileCode)
+export const FileImage = icon(LucideFileImage)
+export const FileVideo = icon(LucideFileVideoCamera)
+export const FileAudio = icon(LucideFileAudio)
+export const FileSpreadsheet = icon(LucideFileSpreadsheet)
+export const CaseSensitive = icon(LucideCaseSensitive)
+export const Regex = icon(LucideRegex)
+export const FileSearch = icon(LucideFileSearch)
+export const TextSearch = icon(LucideTextSearch)
+export const SquareCode = icon(LucideSquareCode)
+export const FileJson = icon(LucideFileJson)
+export const FileArchive = icon(LucideFileArchive)
+export const FilePlus = icon(LucideFilePlus)
+export const FolderPlus = icon(LucideFolderPlus)
+export const FolderOpen = icon(LucideFolderOpen)
+export const ChevronsDownUp = icon(LucideChevronsDownUp)
 export const Keyboard = icon(LucideKeyboard)
 export const ListTodo = icon(LucideListTodo)
 export const LoaderCircle = icon(LucideLoaderCircle)
@@ -233,10 +267,12 @@ export const ClipboardCopy = icon(LucideClipboardCopy)
 export const ClipboardPaste = icon(LucideClipboardPaste)
 export const ScanText = icon(LucideScanText)
 export const ImageUp = icon(LucideImageUp)
+export const ImagePlus = icon(LucideImagePlus)
 export const Camera = icon(LucideCamera)
 export const WrapText = icon(LucideWrapText)
 export const ScrollText = icon(LucideScrollText)
 export const PanelRight = icon(LucidePanelRight)
+export const PanelsRightBottom = icon(LucidePanelsRightBottom)
 export const CircleCheck = icon(LucideCircleCheck)
 export const CircleX = icon(LucideCircleX)
 export const ClipboardCheck = icon(LucideClipboardCheck)

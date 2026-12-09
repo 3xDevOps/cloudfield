@@ -16,12 +16,12 @@ import (
 // InsightsStore records the measurements insights.get reads and aggregates
 // them. See docs/insights.md for what each number means.
 type InsightsStore interface {
-	// RecordRunPullRequest stores a pull request a run opened through
-	// run.pr.create, with the run's workspace. Recording the same
-	// PR again updates its observed state.
+	// RecordRunPullRequest stores a pull request a run opened, through
+	// run.pr.create or by its agent with gh, with the run's workspace.
+	// Recording the same PR again updates its observed state.
 	RecordRunPullRequest(ctx context.Context, pr *RunPullRequest) error
-	// ObserveRunPullRequest updates the state of a recorded pull request.
-	// A PR the run did not open through run.pr.create is not recorded.
+	// ObserveRunPullRequest updates the state of a recorded pull request
+	// and records none.
 	ObserveRunPullRequest(ctx context.Context, pr *RunPullRequest) error
 	// RunPullRequests lists the pull requests recorded for run, newest
 	// first.
@@ -31,7 +31,8 @@ type InsightsStore interface {
 }
 
 // RunPullRequest is one observation of a run's pull request. MergedAt is
-// GitHub's merge time, nil while it is not merged.
+// GitHub's merge time, nil while it is not merged. Recording an empty Title,
+// HeadBranch or BaseBranch, or a nil Draft, keeps the recorded one.
 type RunPullRequest struct {
 	RunID domain.RunID
 	// RepoWorkspace is the extra repository's workspace that owns the pull
@@ -41,8 +42,15 @@ type RunPullRequest struct {
 	Number        int
 	URL           string
 	State         string
+	Title         string
+	HeadBranch    string
+	BaseBranch    string
+	Draft         *bool
 	MergedAt      *time.Time
 	ObservedAt    time.Time
+	// CreatedAt is when it was opened, if known when it is first recorded;
+	// zero takes ObservedAt.
+	CreatedAt time.Time
 }
 
 // Interval is the half-open time range [Start, End).
@@ -216,16 +224,22 @@ func (q InsightsQuery) prScope() string {
 
 func (d *DB) RecordRunPullRequest(ctx context.Context, pr *RunPullRequest) error {
 	at, merged, err := encodePullRequestTimes(pr)
+	created := at
+	if err == nil && !pr.CreatedAt.IsZero() {
+		created, err = encodeTime(pr.CreatedAt)
+	}
 	if err != nil {
 		return fmt.Errorf("store: record session pull request: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx,
-		`INSERT INTO run_pull_requests (run_id, workspace_id, repo_workspace_id, repo, number, url, state, created_at, merged_at, checked_at)
-		 SELECT id, workspace_id, ?, ?, ?, ?, ?, ?, ?, ? FROM visible_runs WHERE id = ?
+		`INSERT INTO run_pull_requests (run_id, workspace_id, repo_workspace_id, repo, number, url, state, title, head_branch, base_branch, draft, created_at, merged_at, checked_at)
+		 SELECT id, workspace_id, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0), ?, ?, ? FROM visible_runs WHERE id = ?
 		 ON CONFLICT (run_id, repo, number) DO UPDATE SET
 		     url = excluded.url, state = CASE WHEN state = 'merged' THEN state ELSE excluded.state END,
+		     title = COALESCE(NULLIF(excluded.title, ''), title), head_branch = COALESCE(NULLIF(excluded.head_branch, ''), head_branch),
+		     base_branch = COALESCE(NULLIF(excluded.base_branch, ''), base_branch), draft = COALESCE(?, draft),
 		     merged_at = COALESCE(excluded.merged_at, merged_at), checked_at = excluded.checked_at`,
-		pr.RepoWorkspace, pr.Repository, pr.Number, pr.URL, pr.State, at, merged, at, pr.RunID)
+		pr.RepoWorkspace, pr.Repository, pr.Number, pr.URL, pr.State, pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft, created, merged, at, pr.RunID, pr.Draft)
 	if err = notFoundOnZeroRows(res, err); err != nil {
 		return fmt.Errorf("store: record session pull request: %w", err)
 	}
@@ -238,9 +252,11 @@ func (d *DB) ObserveRunPullRequest(ctx context.Context, pr *RunPullRequest) erro
 		return fmt.Errorf("store: observe session pull request: %w", err)
 	}
 	if _, err := d.db.ExecContext(ctx,
-		`UPDATE run_pull_requests SET url = ?, state = CASE WHEN state = 'merged' THEN state ELSE ? END, merged_at = COALESCE(?, merged_at), checked_at = ?
+		`UPDATE run_pull_requests SET url = ?, state = CASE WHEN state = 'merged' THEN state ELSE ? END,
+		     title = COALESCE(NULLIF(?, ''), title), head_branch = COALESCE(NULLIF(?, ''), head_branch), base_branch = COALESCE(NULLIF(?, ''), base_branch),
+		     draft = COALESCE(?, draft), merged_at = COALESCE(?, merged_at), checked_at = ?
 		 WHERE run_id = ? AND repo = ? AND number = ?`,
-		pr.URL, pr.State, merged, at, pr.RunID, pr.Repository, pr.Number); err != nil {
+		pr.URL, pr.State, pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft, merged, at, pr.RunID, pr.Repository, pr.Number); err != nil {
 		return fmt.Errorf("store: observe session pull request: %w", err)
 	}
 	return nil
@@ -248,7 +264,7 @@ func (d *DB) ObserveRunPullRequest(ctx context.Context, pr *RunPullRequest) erro
 
 func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullRequest, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT repo_workspace_id, repo, number, url, state, merged_at, checked_at FROM run_pull_requests
+		`SELECT repo_workspace_id, repo, number, url, state, title, head_branch, base_branch, draft, merged_at, checked_at FROM run_pull_requests
 		 WHERE run_id = ? ORDER BY created_at DESC, rowid DESC`, run)
 	if err != nil {
 		return nil, fmt.Errorf("store: session pull requests: %w", err)
@@ -256,12 +272,14 @@ func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullR
 	prs, err := collect(rows, func(row interface{ Scan(...any) error }) (*RunPullRequest, error) {
 		var (
 			pr      = RunPullRequest{RunID: run}
+			draft   bool
 			merged  *int64
 			checked int64
 		)
-		if scanErr := row.Scan(&pr.RepoWorkspace, &pr.Repository, &pr.Number, &pr.URL, &pr.State, &merged, &checked); scanErr != nil {
+		if scanErr := row.Scan(&pr.RepoWorkspace, &pr.Repository, &pr.Number, &pr.URL, &pr.State, &pr.Title, &pr.HeadBranch, &pr.BaseBranch, &draft, &merged, &checked); scanErr != nil {
 			return nil, scanErr
 		}
+		pr.Draft = &draft
 		if merged != nil {
 			at := decodeTime(*merged)
 			pr.MergedAt = &at

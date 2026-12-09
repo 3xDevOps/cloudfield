@@ -24,8 +24,8 @@
 # The script asks whether this machine is the server or a client. The answer
 # picks what is installed and where: a client gets the CLI alone in
 # ~/.local/bin, which the desktop app can replace on update without sudo. It
-# then finishes that role's setup: `aether-server setup` on a server,
-# `aether gui build` on a client, which then opens the app when run from a
+# then finishes that role's setup: `cloudfield-server setup` on a server,
+# `cloudfield gui build` on a client, which then opens the app when run from a
 # terminal on the desktop. Pass --role none to skip both.
 
 set -eu
@@ -102,12 +102,12 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
   --bin-dir   where to put the binaries (default: /usr/local/bin, or
               ~/.local/bin when the role is client)
   --client    install the cloudfield CLI only
-  --server    install the aether-server binary only (Linux)
+  --server    install the server (cloudfield-server) only (Linux)
   --role      what this machine is, skipping the question:
                 server  both binaries into /usr/local/bin, then
-                        `aether-server setup`, which needs a terminal
+                        `cloudfield-server setup`, which needs a terminal
                 client  the CLI alone into ~/.local/bin, then
-                        `aether gui build`
+                        `cloudfield gui build`
                 none    install into /usr/local/bin and stop
 
 Without --role the script asks, and answers the question itself when there is
@@ -161,7 +161,7 @@ if [ -z "$COMPONENTS" ]; then
 	if [ "$os" = "linux" ]; then COMPONENTS="both"; else COMPONENTS="client"; fi
 fi
 if [ "$COMPONENTS" != "client" ] && [ "$os" != "linux" ]; then
-	die "aether-server runs on Linux only; re-run with --client"
+	die "the server runs on Linux only; re-run with --client"
 fi
 
 # --- which role does this machine play? --------------------------------
@@ -300,7 +300,7 @@ if ! $sudo mkdir -p "$BIN_DIR"; then
 		die "cannot create ${BIN_DIR} with sudo. To install only the cloudfield CLI, without sudo, run:
   curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sh -s -- --client --role none --bin-dir \"\$HOME/.local/bin\""
 	fi
-	die "cannot create ${BIN_DIR} with sudo. Installing aether-server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
+	die "cannot create ${BIN_DIR} with sudo. Installing the server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
 fi
 
 # --- download and verify -----------------------------------------------
@@ -872,17 +872,17 @@ replacing=no staged=no
 # into a launchd unit and git's core.sshCommand, so there only a release
 # that knows cfd makes it, when it starts or updates.
 pairs="aether:cloudfield aether-server:cloudfield-server"
-[ "$os" = darwin ] || pairs="${pairs} aether:cfd"
-cfd_taken=no
+[ "$os" = darwin ] || pairs="${pairs} aether:cfd aether-server:cfd-server"
+taken=""
 for pair in $pairs; do
 	target="${pair%%:*}" link="${BIN_DIR}/${pair#*:}"
 	if [ ! -e "${BIN_DIR}/${target}" ]; then
 		continue
 	fi
 	if [ -e "$link" ] || [ -L "$link" ]; then
-		if [ "${pair#*:}" = cfd ] && ! { [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/${target}" ]; }; then
-			cfd_taken=yes
-		fi
+		case "${pair#*:}" in
+		cfd*) [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/${target}" ] || taken="${taken} ${pair#*:}" ;;
+		esac
 		continue
 	fi
 	if ! ln_err="$($sudo ln -sn "$target" "$link" 2>&1)"; then
@@ -904,8 +904,13 @@ command_name() {
 cli_name=aether
 [ "$os" = darwin ] || cli_name="$(command_name aether cfd)"
 [ "$cli_name" = cfd ] || cli_name="$(command_name aether cloudfield)"
-[ "$cfd_taken" = no ] || say "${BIN_DIR}/cfd is not Cloudfield's, so it was left as it is; type ${cli_name}"
-server_name="$(command_name aether-server cloudfield-server)"
+server_name="$(command_name aether-server cfd-server)"
+[ "$server_name" = cfd-server ] || server_name="$(command_name aether-server cloudfield-server)"
+for name in $taken; do
+	typed="$cli_name"
+	[ "$name" = cfd ] || typed="$server_name"
+	say "${BIN_DIR}/${name} is not Cloudfield's, so it was left as it is; type ${typed}"
+done
 
 # --- finish that role's setup ------------------------------------------
 
@@ -914,12 +919,12 @@ setup_wrote=no
 gui_built=no
 gui_failure=""
 
-# Once `aether-server setup` writes the unit it ends on the commands that
+# Once `cloudfield-server setup` writes the unit it ends on the commands that
 # start the service, so this script must print nothing after them that
 # could bury them.
 run_server_setup() {
 	if [ ! -x "${BIN_DIR}/aether-server" ]; then
-		say "aether-server was not installed here, so there is nothing to set up"
+		say "the server was not installed here, so there is nothing to set up"
 		return 1
 	fi
 	setup_sudo=""
@@ -936,7 +941,7 @@ run_server_setup() {
   ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 	fi
 	echo
-	say "running aether-server setup"
+	say "running ${server_name} setup"
 	: >"$tmp/setup-started"
 	run_interactive $setup_sudo "${BIN_DIR}/aether-server" setup || return 1
 	# Declining setup's summary is a clean exit that writes nothing, so the
@@ -1172,7 +1177,7 @@ server)
 	else
 		next_step "sudo ${server_name} setup" "config, systemd unit, and how to start it"
 	fi
-	link_steps "then, on your computer:" "<this-host>" aether
+	link_steps "then, on your computer:" "<this-host>" cloudfield
 	;;
 client)
 	if [ "$app_opened" = yes ]; then
@@ -1200,6 +1205,6 @@ client)
 	elif [ "$COMPONENTS" != "client" ]; then
 		next_step "sudo ${server_name} setup" "on the server box: config, systemd unit, activation line"
 	fi
-	link_steps "then, on a client:" "<server>" aether
+	link_steps "then, on a client:" "<server>" cloudfield
 	;;
 esac

@@ -164,7 +164,7 @@ func TestConnectGitHubRegistersTheSigningKey(t *testing.T) {
 	if conn.Login != "octocat" {
 		t.Errorf("login = %q, want octocat", conn.Login)
 	}
-	if !strings.HasPrefix(conn.SigningKey, "ssh-ed25519 ") || !strings.HasSuffix(conn.SigningKey, " aether "+string(e.member.ID)) {
+	if !strings.HasPrefix(conn.SigningKey, "ssh-ed25519 ") || !strings.HasSuffix(conn.SigningKey, " cloudfield "+string(e.member.ID)) {
 		t.Errorf("signing key = %q, want the member's ed25519 line", conn.SigningKey)
 	}
 	if !strings.HasPrefix(conn.Fingerprint, "SHA256:") {
@@ -179,7 +179,7 @@ func TestConnectGitHubRegistersTheSigningKey(t *testing.T) {
 		{"gh", "--version"},
 		{"gh", "auth", "status", "--hostname", "github.com", "--json", "hosts"},
 		{"gh", "auth", "setup-git", "--hostname", "github.com"},
-		{"gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", "cloudfield " + string(e.member.ID)},
+		{"gh", "ssh-key", "add", ".ssh/cloudfield_signing.pub", "--type", "signing", "--title", "cloudfield " + string(e.member.ID)},
 		{"gh", "ssh-key", "list"},
 	}
 	calls := e.rt.execRuns()
@@ -195,7 +195,7 @@ func TestConnectGitHubRegistersTheSigningKey(t *testing.T) {
 		}
 	}
 
-	pub, err := os.ReadFile(filepath.Join(home, ".ssh", "aether_signing.pub"))
+	pub, err := os.ReadFile(filepath.Join(home, ".ssh", "cloudfield_signing.pub"))
 	if err != nil {
 		t.Fatalf("read public key: %v", err)
 	}
@@ -233,7 +233,7 @@ func homeKeyMaterial(t *testing.T, e *testEnv) string {
 		t.Errorf("home path: %v", err)
 		return ""
 	}
-	pub, err := os.ReadFile(filepath.Join(home, ".ssh", "aether_signing.pub"))
+	pub, err := os.ReadFile(filepath.Join(home, ".ssh", "cloudfield_signing.pub"))
 	if err != nil {
 		t.Errorf("read public key: %v", err)
 		return ""

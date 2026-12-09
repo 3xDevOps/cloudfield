@@ -6,6 +6,7 @@ import { expect, test } from '../fixtures'
 import { runContainer } from '../harness/docker'
 import { dockerReachable } from '../harness/server'
 import { memberID } from '../harness/setup'
+import { SessionViews } from '../pages/session-views'
 import type { RoomMessage, RunGitStatusResult, RunPRCreateResult, RunPRStatusResult, Workspace, WorkspaceImportResult, WorkspaceMirrorResult } from '../../src/lib/types'
 
 const exec = promisify(execFile)
@@ -107,7 +108,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     await openPR.click()
   }
   try {
-    await page.getByRole('tab', { name: 'Changes', exact: true }).click()
+    await new SessionViews(page).show('Changes')
     await page.getByRole('button', { name: 'Publish…', exact: true }).click()
     await page.getByRole('checkbox', { name: `Select ${file}`, exact: true }).check()
     await page.getByRole('button', { name: 'Review selected paths' }).click()

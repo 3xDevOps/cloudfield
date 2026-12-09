@@ -278,8 +278,9 @@ you are there. It is not stored, and no other member sees it.
 
 ## Slack
 
-Off until an admin runs `sudo cloudfield-server slack setup`
-([slack.md](slack.md)) and a member links a Slack account. For each linked
+Off until an admin runs `sudo cfd-server slack setup`
+([slack.md](slack.md); `cloudfield-server` where `cfd-server` is not found)
+and a member links a Slack account. For each linked
 member the server sends Slack the titles of the sessions that need them, the
 need lines (which can quote an agent's reason), the text and options of
 pending requests, session IDs and the dashboard's address, and, in the
@@ -632,7 +633,7 @@ until removed. Deleting the workspace deletes all of its notes. A replaced note 
 search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.
 
-Before a release migrates the schema, `cloudfield-server update` and **Update
+Before a release migrates the schema, `cfd-server update` and **Update
 now** copy the database to `<data-dir>/server-update/cloudfield.db.pre-update` and delete
 that copy once the new release has started. A note deleted while the copy
 exists is still in it, and a rollback restores it.

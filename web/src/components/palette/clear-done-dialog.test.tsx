@@ -49,12 +49,12 @@ describe('archive confirmation dialog', () => {
 
   // The store holds the newest finished sessions; Archive takes the workspace's older ones too.
   it('reads the finished sessions the store has not read before it counts them', async () => {
-    const left = runsLeft({ finished: 1, finishedMine: 1, before: '1.run_b' })
+    const left = runsLeft({ finished: 1, before: '1.run_b' })
     useStore.setState({ runsPaged: true, runsLeft: { [closed[0].workspace_id]: left } })
     // Archive takes subsessions too, which the Finished list's own pages leave out: it reads every finished session.
     archiveMocks.runList.mockResolvedValue({
       runs: [run({ id: 'run_old', status: 'merged', finished_at: '2026-07-01T10:00:00Z', parent_run_id: closed[0].id })],
-      history: [runHistory({ workspace_id: closed[0].workspace_id, finished: 3, finished_mine: 3 })],
+      history: [runHistory({ workspace_id: closed[0].workspace_id, finished: 3 })],
     })
     render(<ClearDoneDialog />)
 

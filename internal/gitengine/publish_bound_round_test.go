@@ -146,7 +146,7 @@ func TestARefusedHeadIsCountedAgainOnlyForANewHeadOrBound(t *testing.T) {
 func TestARefusalCountCutShortSaysAtLeast(t *testing.T) {
 	dir := t.TempDir()
 	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) git \"$@\"; exec sleep 60 ;; esac\nexec git \"$@\"\n"
+	script := "#!/bin/sh\ncase \" $* \" in */checked-objects/check-*) ;; *\" pack-objects \"*) git \"$@\"; exec sleep 60 ;; esac\nexec git \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestAVMImportReservesTheDiskItWrites(t *testing.T) {
 	}
 	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
+	script := "#!/bin/sh\ncase \" $* \" in */checked-objects/check-*) ;; *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func TestEvidenceGCWaitsForAPublishInFlight(t *testing.T) {
 	dir := t.TempDir()
 	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
+	script := "#!/bin/sh\ncase \" $* \" in */checked-objects/check-*) ;; *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -44,7 +44,7 @@ export interface PaletteSlice {
   syncClosedLaunchDrafts: () => void
   clearLaunchDraftError: () => void
   /** A verb that closes a run with close warnings, held until the owner confirms. */
-  closeConfirmation: { check: RunCloseCheck; asked: string; outcome: CloseOutcome; command: Command } | null
+  closeConfirmation: { check: RunCloseCheck; asked: string; outcome: CloseOutcome; command: Command; description?: string } | null
   /** Runs whose close check is in flight, so a second press does not check again. */
   closeChecking: Record<string, true>
   togglePalette: (open?: boolean) => void
@@ -53,7 +53,7 @@ export interface PaletteSlice {
   openForwardDialog: (target: string) => void
   openWatchDialog: (target: WatchTarget) => void
   closePaletteDialog: () => void
-  openCloseConfirmation: (confirmation: { check: RunCloseCheck; asked: string; outcome: CloseOutcome; command: Command }) => void
+  openCloseConfirmation: (confirmation: { check: RunCloseCheck; asked: string; outcome: CloseOutcome; command: Command; description?: string }) => void
   dismissCloseConfirmation: () => void
   setCloseChecking: (runID: string, checking: boolean) => void
 }

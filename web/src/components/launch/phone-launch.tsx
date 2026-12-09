@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { customAgent, launchable } from '@/components/launch/agent-picker'
 import { agentLabel, modeLabel } from '@/components/launch/modes'
+import type { LaunchImages } from '@/components/launch/launch-images'
 import { TaskField, type useAgentChoice } from '@/components/launch/run-fields'
 import { GitBranch } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ export function PhoneLaunchSheet({
   onSubmit,
   task,
   onTask,
+  images,
   shared,
   linked,
   choice,
@@ -47,6 +49,7 @@ export function PhoneLaunchSheet({
   onSubmit: () => void
   task: string
   onTask: (task: string) => void
+  images?: LaunchImages
   shared: string | undefined
   linked: ReactNode
   choice: ReturnType<typeof useAgentChoice>
@@ -81,7 +84,7 @@ export function PhoneLaunchSheet({
           <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace&apos;s base branch.</DialogDescription>
         </div>
         <form id="launch-form" className="-mx-1 flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-1 py-1 [&>*]:shrink-0" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
-          <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} linked={linked} brief disabled={disabled} />
+          <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} linked={linked} brief disabled={disabled} images={images} />
           {workspaces.length === 0 && (
             <Callout tone="neutral" title="No workspace to launch in yet." actions={<Button type="button" size="sm" onClick={onAddWorkspace}>Add a workspace</Button>}>
               A session runs on a workspace&apos;s repository.

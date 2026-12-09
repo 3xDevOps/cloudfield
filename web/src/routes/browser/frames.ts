@@ -1,3 +1,4 @@
+import { MAX_TERMINAL_IMAGE_BYTES } from '@/lib/api'
 import type { DevBrowserFrameMetadata, DevBrowserRect } from '@/lib/types'
 
 export interface BrowserFrame {
@@ -64,19 +65,26 @@ export function frameBox(frame: DevBrowserFrameMetadata, canvas: { width: number
 }
 
 /** The part of a painted frame that shows `bounds` and `margin` pixels around
- * it, as a PNG. Null when none of it is inside the frame. */
-export function cropFrame(painted: HTMLCanvasElement, frame: DevBrowserFrameMetadata, bounds: DevBrowserRect, margin = 12): Promise<Blob | null> {
+ * it, as a PNG at the painted density, or at the page's CSS size when that
+ * PNG is over the image upload limit. Null when none of it is inside the frame. */
+export async function cropFrame(painted: HTMLCanvasElement, frame: DevBrowserFrameMetadata, bounds: DevBrowserRect, margin = 12): Promise<Blob | null> {
   const pixels = framePixels(frame, bounds)
-  const left = Math.max(0, Math.floor(pixels.left - margin))
-  const top = Math.max(0, Math.floor(pixels.top - margin))
-  const width = Math.min(painted.width, Math.ceil(pixels.left + pixels.width + margin)) - left
-  const height = Math.min(painted.height, Math.ceil(pixels.top + pixels.height + margin)) - top
-  if (width <= 0 || height <= 0) return Promise.resolve(null)
-  const crop = document.createElement('canvas')
-  crop.width = width
-  crop.height = height
-  crop.getContext('2d')?.drawImage(painted, left, top, width, height, 0, 0, width, height)
-  return new Promise((resolve) => crop.toBlob(resolve, 'image/png'))
+  const scaleX = painted.width / frame.width
+  const scaleY = painted.height / frame.height
+  const left = Math.max(0, Math.floor((pixels.left - margin) * scaleX))
+  const top = Math.max(0, Math.floor((pixels.top - margin) * scaleY))
+  const width = Math.min(painted.width, Math.ceil((pixels.left + pixels.width + margin) * scaleX)) - left
+  const height = Math.min(painted.height, Math.ceil((pixels.top + pixels.height + margin) * scaleY)) - top
+  if (width <= 0 || height <= 0) return null
+  const cut = (cropWidth: number, cropHeight: number) => new Promise<Blob | null>((resolve) => {
+    const crop = document.createElement('canvas')
+    crop.width = cropWidth
+    crop.height = cropHeight
+    crop.getContext('2d')?.drawImage(painted, left, top, width, height, 0, 0, cropWidth, cropHeight)
+    crop.toBlob(resolve, 'image/png')
+  })
+  const sharp = await cut(width, height)
+  return sharp && sharp.size > MAX_TERMINAL_IMAGE_BYTES ? cut(Math.round(width / scaleX), Math.round(height / scaleY)) : sharp
 }
 
 export function sameFrameTarget(a: DevBrowserFrameMetadata, b: DevBrowserFrameMetadata): boolean {

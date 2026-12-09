@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -901,6 +902,37 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
 				}
+				continue
+			}
+
+			// Checked before evidence capture, whose over-limit fallback
+			// commits: removal makes no commit.
+			rows, keepErr := s.cfg.Store.ListPublishRefusals(held, r.ID)
+			if keepErr != nil {
+				keepErr = fmt.Errorf("scheduler: checkout gc: read whether a final commit failed: %w", keepErr)
+			}
+			for _, row := range rows {
+				if keepErr != nil {
+					break
+				}
+				if row.Outcome != domain.PublishCommitFailed || s.cfg.Git.IsVMCheckout(row.Key) {
+					continue
+				}
+				// A deleted workspace discarded what its repository's commit would hold.
+				if _, wsErr := s.cfg.Store.GetWorkspace(held, row.Workspace); row.Workspace != "" && errors.Is(wsErr, store.ErrNotFound) {
+					continue
+				} else if wsErr != nil {
+					keepErr = fmt.Errorf("scheduler: checkout gc: read the workspace of %s: %w", row.Key, wsErr)
+					break
+				}
+				keepErr = fmt.Errorf("scheduler: checkout gc: the final commit of %s failed, so its changes are not committed: %s", row.Key, row.Failure)
+			}
+			if keepErr != nil {
+				release()
+				if lifecycle != nil {
+					lifecycle.lifecycleMu.Unlock()
+				}
+				s.cleanupFailed(ctx, fresh, gitengine.KeptCheckout(keepErr))
 				continue
 			}
 

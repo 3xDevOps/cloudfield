@@ -200,7 +200,8 @@ guesser the login was right: pick one nobody would guess and share it only
 with the review, like the password. Turning it on for the project edge is the owner's step; this
 repository does not do it.
 
-Set it up, with the demo server's id from `cloudfield-server edge status` or
+Set it up, with the demo server's id from `cfd-server edge status`
+(`cloudfield-server` where `cfd-server` is not found) or
 `aether-edge servers list`:
 
 1. On the edge host, write the file, mode 0600, and note the password it
@@ -211,8 +212,8 @@ Set it up, with the demo server's id from `cloudfield-server edge status` or
    in `/etc/aether-edge/aether-edge.env` (or pass
    `--reviewer-account-file`) and restart the edge. Its log says
    `aether-edge: reviewer account on`.
-3. On the demo server: `sudo cloudfield-server config set edge-reviewer true`,
-   then `sudo systemctl restart aether-server`. It needs
+3. On the demo server: `sudo cfd-server config set edge-reviewer true`,
+   then `sudo systemctl restart cloudfield-server`. It needs
    `edge-access account`; under `approved-devices` the consent page asks
    the reviewer for a pairing code as it asks anyone.
 4. As an admin of the demo server, bind the login to the reviewer's member,

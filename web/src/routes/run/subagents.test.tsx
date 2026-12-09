@@ -542,11 +542,21 @@ describe('the subagents bar', () => {
       'Check testsStopped 3.0s',
       'Find usagesDone 3.0s',
     ])
+    // The list opens above the toggle, so the toggle stays under the pointer.
+    expect(header.compareDocumentPosition(bar.getByRole('list')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     await userEvent.click(bar.getByRole('button', { name: /^fix-flaky-tests/ }))
     expect(useStore.getState().route.params.agent).toBe('w1')
     // The inspector is a sheet at this width, which hides the bar behind it from the accessibility tree.
     expect(bar.getByRole('button', { name: /^fix-flaky-tests/, hidden: true }).getAttribute('aria-current')).toBe('true')
     expect(bar.getByRole('button', { name: /^Watch CI/, hidden: true }).getAttribute('aria-current')).toBeNull()
+  })
+
+  it('leaves the bar out of a finished session once every subagent is done', async () => {
+    open()
+    acpSocket().open({}, [item('turn_start', 1), launch(1, 'a1', 'Find usages', 'completed'), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    expect(await screen.findByRole('region', { name: 'Subagents and workflows' })).toBeDefined()
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, status: 'needs-attention', state: 'finished', reason: 'agent reported success', status_seq: 1 })))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Subagents and workflows' })).toBeNull())
   })
 })
 
