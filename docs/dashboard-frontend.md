@@ -3377,7 +3377,8 @@ toast shows the error and the images wait in the composer as attachments.
 Leaving the session page before the send holds the images until you return
 to it; reloading the page drops them, since the draft does not keep images.
 Where the Task box takes no images, an image pasted into it shows an info
-toast that says where images can go; the Assistant composer and the Message
+toast that says where images can go, naming Enhanced when the gateway
+offers images; the Assistant composer and the Message
 dialog do the same. All three call `noteTextOnlyPaste` (`lib/clipboard.ts`),
 which stays quiet when the paste also carries text, since Office apps add a
 picture of copied text.

@@ -552,7 +552,7 @@ describe('new run', () => {
     expect(info).toHaveBeenLastCalledWith("The task takes text only. Paste images into the session's message box once it starts.")
     fireEvent.click(modeSegment('Background'))
     pasteImage()
-    expect(info).toHaveBeenLastCalledWith('A Background session takes text only and no input once it starts, so it cannot get images.')
+    expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts.')
   })
 
   it('returns focus to what had it before the dialog opened', async () => {
@@ -2257,7 +2257,7 @@ describe('images', () => {
     expect(takeLaunchImages(run().id)).toEqual([])
   })
 
-  it('attaches a pasted image in Enhanced mode and says where it can go in Standard mode', async () => {
+  it('attaches a pasted image in Enhanced mode and points the other modes to Enhanced', async () => {
     const info = vi.spyOn(toast, 'info')
     offerImages()
     await open()
@@ -2267,6 +2267,9 @@ describe('images', () => {
     expect(info).not.toHaveBeenCalled()
     fireEvent.click(modeSegment('Standard'))
     pasteImage()
-    expect(info).toHaveBeenCalledExactlyOnceWith("The task takes text only. Paste images into the session's message box once it starts.")
+    expect(info).toHaveBeenCalledExactlyOnceWith("Enhanced attaches images to the task. In Standard, paste them into the session's message box once it starts.")
+    fireEvent.click(modeSegment('Background'))
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts. Enhanced attaches images to the task.')
   })
 })

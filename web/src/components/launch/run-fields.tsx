@@ -212,6 +212,11 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
   const help = brief
     ? (headless ? 'Required in Background mode.' : offersImages ? 'Optional. Images too.' : 'Optional.')
     : (headless ? 'Required. A Background session starts with this task and takes no input.' : `Optional. Leave it blank to open the agent with no prompt${offersImages ? ', or paste images' : ''}.`)
+  const imageNote = headless
+    ? `A Background session cannot take images: its task is text only and it takes no input after it starts.${images ? ' Enhanced attaches images to the task.' : ''}`
+    : images
+      ? "Enhanced attaches images to the task. In Standard, paste them into the session's message box once it starts."
+      : "The task takes text only. Paste images into the session's message box once it starts."
   return (
     <>
       {shared && (
@@ -222,7 +227,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
       <div className="flex min-w-0 flex-col gap-2">
         {linked}
         <FormField label="Task" help={help}>
-          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={headless ? 'A Background session takes text only and no input once it starts, so it cannot get images.' : "The task takes text only. Paste images into the session's message box once it starts."} />
+          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
         </FormField>
       </div>
     </>
