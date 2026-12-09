@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ImagePlus, X } from '@/components/icons'
+import { Plus, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { isTerminalImageType, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES } from '@/lib/api'
 import { maxAttachments, usePreviewURL } from '@/routes/run/composer-images'
@@ -85,7 +85,7 @@ export function LaunchImageButton({ images, disabled }: { images: LaunchImages; 
         disabled={disabled || images.images.length >= maxAttachments}
         onClick={() => input.current?.click()}
       >
-        <ImagePlus />
+        <Plus />
       </Button>
     </>
   )

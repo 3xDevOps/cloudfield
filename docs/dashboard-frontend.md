@@ -3363,10 +3363,10 @@ The Task textarea grows as text is typed or pasted, up to 12rem; longer tasks
 scroll inside the field. A shared prompt grows without that cap so the whole
 prompt is visible.
 
-The image button under the Task box (`launch-images.tsx`), left of the
-dictation mic, attaches images; pasting or dropping images onto the box does
+The **+** button under the Task box (`launch-images.tsx`), just left of
+the dictation mic, attaches images; pasting or dropping images onto the box does
 the same. It takes up to eight PNG, JPEG, GIF or WebP images of at most 8 MiB
-each, shows them as thumbnails with a remove button in the button's row, and
+each, shows them as thumbnails with a remove button at the start of that row, and
 says why when it refuses a file. The Task help mentions images while
 they are offered: in Enhanced mode only, where the gateway serves
 `terminal.image` and `run.inject`. A Standard terminal gives the dashboard no
@@ -3413,8 +3413,7 @@ reload, or collapsed with task text and resumed) shows **Delete draft** there
 instead, in the failed colour, and the phone sheet shows it beside
 **Launch**. X's tooltip says it keeps the task. All of these keep saved
 launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
-elsewhere submit the open form when **Launch** is enabled. With a mouse or
-trackpad, **Launch** shows that shortcut as a keycap.
+elsewhere submit the open form when **Launch** is enabled.
 
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in

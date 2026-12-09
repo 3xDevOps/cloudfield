@@ -24,7 +24,6 @@ import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/componen
 import { LoaderCircle, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Kbd } from '@/components/ui/kbd'
 import { SlideOut } from '@/components/ui/slide-out'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
@@ -35,7 +34,7 @@ import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
 import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
 import { useDrag, useReturnFocus } from '@/lib/hooks'
-import { isPress, shortcutLabel } from '@/lib/keybindings'
+import { isPress } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
 import { cn, focusRing, randomID, surface } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
@@ -721,7 +720,6 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             : <Button variant="secondary" onClick={() => discard(false)}>Cancel</Button>}
           <Button type="submit" form="launch-form" disabled={launchDisabled}>
             {launchLabel}
-            <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
           </Button>
         </DialogFooter>
         <DialogPrimitive.Close asChild>

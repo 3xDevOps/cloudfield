@@ -1354,7 +1354,7 @@ describe('new run', () => {
     const user = userEvent.setup()
     await open()
     await user.click(modeSegment('Background'))
-    expect(launchButton().querySelector('kbd')?.textContent).toBe('Ctrl+Enter')
+    expect(launchButton().querySelector('kbd')).toBeNull()
     const task = screen.getByLabelText<HTMLTextAreaElement>('Task')
     task.focus()
 
@@ -2379,6 +2379,10 @@ describe('images', () => {
     fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('two.png')], items: [], getData: () => '' } })
     const strip = screen.getByRole('list', { name: 'Attached images' })
     expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(['one.png', 'two.png'])
+    // Thumbnails lead the row; + sits after them, at the end beside the mic.
+    const attach = screen.getByRole('button', { name: 'Attach images' })
+    expect(strip.compareDocumentPosition(attach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(strip.parentElement!.contains(attach)).toBe(false)
 
     await user.click(screen.getByRole('button', { name: 'Remove image 1: one.png' }))
     expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(['two.png'])
