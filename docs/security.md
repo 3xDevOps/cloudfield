@@ -1165,8 +1165,9 @@ The dashboard reaches the server through one of two gateways
 
 `cfd gui` runs on your own machine. It listens on `127.0.0.1` only, with no
 flag to expose it, and every API and WebSocket request must carry a token
-minted for that process, which dies with it. It acts with your SSH key's
-authority on the server and with your own file and git access locally.
+minted for that process, which dies with it. It acts with your link's
+authority on the server, its device key or tailnet login, and with your own
+file and git access locally.
 
 The server's own listener (`web-port`, see
 [networking.md](networking.md#the-dashboard)) serves tailnet devices. It binds
@@ -1365,6 +1366,33 @@ printed with the one the server lists before turning it on; the list and
 turning a host on come in a later release. Whoever is root on a host holds
 its key.
 
+## Sign-in
+
+A person is a GitHub account. They sign in with GitHub through an edge, and
+the account becomes a member only through a claim code printed on the
+server's console, an invitation an admin made, or a link to an existing
+member. On a server with tailnet sign-in on, a tailnet login is the other way
+a person signs in ([networking.md](networking.md#tailscale)).
+
+The server's SSH port takes these and nothing else:
+
+- The device key of an account that signed in through the edge. It reaches
+  the server at its address as well as through the edge, the shorter path on
+  a LAN and the way in while the relay is down, until the device is revoked on
+  the server. The host key must derive the server id on both paths.
+- A host's key, for the machines that run session VMs ([Hosts](#hosts)).
+- With tailnet sign-in on, no key at all: the tailnet login tailscaled
+  reports for the connection.
+
+SSH keys and invite codes sign nobody in. A member's SSH key from before
+GitHub sign-in, an invite code, and the first key to reach a fresh server are
+refused with the way in, so nobody who finds port 2222 open becomes a member
+or an admin. A member who signed in by SSH key keeps their member, sessions
+and role once a super admin, or the machine's administrator with `sudo
+cfd-server member link`, links them a GitHub account; until then they cannot
+sign in, and the server lists them at start and in `sudo cfd-server edge
+status`.
+
 ## Edge remote access
 
 The [edge](edge.md) relays SSH for members with no tailnet or direct route to
@@ -1373,14 +1401,9 @@ is a member.
 
 - A server uses an edge only when its config names one. `cfd-server setup`
   turns on the project's edge on a host without tailscaled, and says so.
-- Until it has a member, a server with an edge takes its first super admin by SSH
-  key only from a loopback address: the server itself or an SSH tunnel.
-  Everyone else claims it with `sudo cfd-server edge claim-code`, so a scan
-  that finds port 2222 open cannot take super admin first. A forwarder on the host
-  that connects outside clients to `127.0.0.1:2222`, such as `socat`, defeats
-  this. Without an edge, a server with tailnet sign-in takes that first key
-  only over the tailnet or from loopback, and one with neither takes it from
-  any address.
+- A fresh server takes its first super admin only through the claim code
+  `sudo cfd-server edge claim-code` prints on the machine, or, with tailnet
+  sign-in on, the first tailnet login.
 - SSH is encrypted end to end. The edge cannot read it or pose as your server.
 - The server pins the edge's signing key. A different key is refused until you
   compare fingerprints and run `sudo cfd-server edge trust`.
@@ -1406,9 +1429,11 @@ is a member.
   revoke the devices it signed in. Whatever your role, also unlink any GitHub
   account it linked to your member and revoke any connector it added
   ([edge.md](edge.md#recovering-a-github-account)).
-- Linking a second GitHub account to a member needs a link the member made
-  from a connection they already have, opened by that account; the account
-  is bound on its first sign-in. Merging two members needs proof from both
+- Linking a GitHub account to a member needs a link the member made from a
+  connection they already have, or one a super admin or the machine's
+  administrator made for that member, opened by the account it names; the
+  account is bound on its first sign-in. A super admin's link to another
+  member is recorded in the audit history. Merging two members needs proof from both
   sign-ins and a person's approval. A merged member keeps the lower role. Do
   not enter a merge code you did not ask for.
 - A link binds the account that opens it to the member who made it, with no
@@ -1512,8 +1537,8 @@ there is no terminal, file, settings or git-writing tool.
   target and outcome, never the parameters
   ([connectors.md](connectors.md#audit-history)). A member reads their own
   entries; an admin reads all.
-- A connector minted over a member SSH key or a tailnet connection has no
-  device: revoking a device does not cut it off. `cfd mcp revoke` does.
+- A connector minted over a tailnet connection has no device: revoking a
+  device does not cut it off. `cfd mcp revoke` does.
 - TLS ends at the edge, because ChatGPT and Claude need a public certificate.
   A compromised edge sees every tool call, result and token it relays, and can
   act as the member until the token expires (an hour), a refresh rotates it, or
@@ -1552,7 +1577,7 @@ there is no terminal, file, settings or git-writing tool.
   is cut off when its GitHub account is unbound from the member
   (`member.identity.remove`, or deleting the account at the edge) or the
   member is removed. It has no device, so it cannot mint a pairing code, a
-  Slack link code, an invite code or a claim code, link an account, change a
+  Slack link code or a claim code, link an account, change a
   host or take a merge step: each would outlive these cut-offs.
 - An edge given `--reviewer-account-file` offers one password sign-in, the
   [reviewer account](edge.md#reviewer-account), for an app directory's

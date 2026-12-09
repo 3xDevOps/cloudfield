@@ -87,9 +87,15 @@ When you write a test:
   data directory and builds the schema.
 - Create a member who connects with `storetest.GitHubMember`: a member, a
   GitHub identity and an approved device whose key signs in on the direct
-  listener, as a member signed in through the relay does. Use an SSH key,
-  an invite code or a tailnet login only in a test of that sign-in or of a
-  member without GitHub.
+  listener, as a member signed in through the relay does.
+  `storetest.GitHubDevice` gives an existing member, such as one an upgrade
+  test seeds with an SSH key, the same identity and device, as `member link`
+  and a sign-in through it do. On a device's connection `watchDevice` ends
+  the connection once the member is gone, each `revalidateInterval`: a test
+  that removes a member and reads one reply on its open connection sets that
+  interval to an hour, and a test of the periodic re-check itself signs the
+  member in by tailnet login, whose connection has no device. An SSH key
+  signs nobody in; tests of that refusal give the member one.
 - Call `testhome.Isolate(t)` (`internal/testhome`) in any test that reads or
   writes the CLI's link config through `cli.Load`, `cli.Save` or a gateway
   handler. It sets `AETHER_CONFIG_DIR` and the platform home and config
@@ -529,7 +535,11 @@ with systemd as its init. The release is laid out as `install.sh` and
 the release's own `install` command leave it, started with `systemctl enable --now`,
 and makes its own data directory and host key; cases that need a member
 link the release's client as the first, super-admin member and add a
-workspace. Each case is a step of the plan's server host move
+workspace. The release signs that member in by its SSH key. A server built
+from the tree signs in no SSH key, so the client's first refusal there makes
+the key the approved device of a GitHub super admin, as a member link and a
+sign-in leave it, through `internal/store/storetest/seedmember`, and the
+client asks again with the same key. Each case is a step of the plan's server host move
 ([docs/plans/2026-12-03-names-under-the-hood.md](plans/2026-12-03-names-under-the-hood.md#the-server-host),
 trial `research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md`)
 and asserts what the release does there today:
@@ -1440,13 +1450,14 @@ The suite has no relay, so `signInAdmin` and `join` in
 `web/e2e/harness/setup.ts` write a member into the server's database as a
 first GitHub sign-in leaves it, with `internal/store/storetest/seedmember`:
 a GitHub identity and the gateway's device key, approved. The gateway then
-links by server id and the server's direct address. `join` also grants the
-admin's workspaces, as an invitation does. Specs about linking by address,
-invite codes or the Connect step still link through those. A page linked
-through an edge keeps no saved state and no unfinished New session form
-across a reload ([privacy.md](privacy.md#what-the-app-stores-on-the-phone)),
-so specs about those call `keepSavedState(page)`, which shows the page its
-link without the edge.
+links by server id and the server's direct address, with an edge address
+nothing listens on. `join` also grants the admin's workspaces, as an
+invitation does. A link by address alone signs in only by tailnet login, which
+the suite's server does not have. A page linked through an edge keeps no
+saved state and no unfinished New session form across a reload
+([privacy.md](privacy.md#what-the-app-stores-on-the-phone)), so specs about
+those call `keepSavedState(page)`, which shows the page its link without the
+edge.
 
 `aether.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a
