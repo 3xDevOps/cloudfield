@@ -15,16 +15,13 @@ describe('anchors', () => {
     expect(anchorOf(branch(4, 'c0ffee'))).toEqual({ kind: 'commit', seq: 4, time: at(4), commit: 'c0ffee' })
   })
 
-  it('leave out the server’s own prompts, other timeline entries, a new branch and an extra repo’s branch', () => {
+  it('leave out other timeline entries, an empty message, a new branch and an extra repo’s branch', () => {
     expect([
-      steer(1, 'Cloudfield has 2 unacknowledged inbox item(s).'),
-      steer(2, 'Report your state with aether_report or aether-internal report (answered) before ending the turn.'),
-      steer(3, 'read your mail', 'agent mail'),
       steer(4, '  '),
       { ...steer(5, 'paused'), payload: { kind: 'pause' } },
       branch(6, 'c0ffee', { previous: '' }),
       branch(7, 'c0ffee', { repo: 'wsp_api' }),
-    ].map(anchorOf)).toEqual(Array(7).fill(undefined))
+    ].map(anchorOf)).toEqual(Array(4).fill(undefined))
   })
 
   it('merge history with live ones newest first, one entry per event, and page older while there is more', async () => {
@@ -85,8 +82,19 @@ describe('anchors', () => {
     expect(await anchorTree(client, run({ id: 'run-1' }), message)).toBe('tree1')
     expect(client.workspaceTimeline).toHaveBeenLastCalledWith(expect.objectContaining({ before_seq: 7 }))
 
-    vi.mocked(client.workspaceTimeline).mockResolvedValueOnce({ events: [], next_seq: 9, more: false })
+    vi.mocked(client.workspaceTimeline).mockResolvedValueOnce({ events: [diff(7, { tree: 'api', repo: 'wsp_api' })] as never, next_seq: 9, more: false })
     expect(await anchorTree(client, run({ id: 'run-1' }), message)).toBe('')
+  })
+
+  it('say why when every snapshot before them failed', async () => {
+    const client = fakeApi()
+    vi.mocked(client.workspaceTimeline)
+      .mockResolvedValueOnce({ events: [diff(6, { history_gap: true, snapshot_error: 'older' }), diff(7, { history_gap: true, snapshot_error: 'Snapshot input exceeded its retained capture limit' })] as never, next_seq: 9, more: true, older_seq: 6 })
+      .mockResolvedValueOnce({ events: [], next_seq: 9, more: false })
+    await expect(anchorTree(client, run({ id: 'run-1' }), message)).rejects.toThrow('Snapshot input exceeded its retained capture limit')
+
+    vi.mocked(client.workspaceTimeline).mockResolvedValueOnce({ events: [diff(7, {})] as never, next_seq: 9, more: false })
+    await expect(anchorTree(client, run({ id: 'run-1' }), message)).rejects.toThrow('the server recorded no tree for the snapshots before it')
   })
 })
 

@@ -2,8 +2,6 @@ import type { Api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
 import type { Event, FileDiffStat, GitBranchPayload, NotCurrent, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
 import type { RootStore } from '@/store'
-import { agentMailVia } from '@/store/collaboration'
-import { reportReminderLeads, wakeText } from '@/store/session-rows'
 import type { SliceCreator } from '@/store/slice'
 
 /**
@@ -17,9 +15,6 @@ export interface DiffSnapshot {
   truncated?: boolean
   /** The worktree's git tree at this snapshot; absent on a server that predates them. */
   tree?: string
-  /** The checkout's HEAD commit at this snapshot and its subject line. */
-  head?: string
-  headSubject?: string
   historyGap?: boolean
   snapshotError?: string
   /** Set when a snapshot failed: this entry has no files, and the one before it is out of date. */
@@ -32,8 +27,6 @@ export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
     files: p.files ?? [],
     truncated: p.truncated,
     tree: p.tree,
-    head: p.head,
-    headSubject: p.head_subject,
     historyGap: p.history_gap,
     snapshotError: p.snapshot_error,
     notCurrent: p.not_current,
@@ -65,7 +58,7 @@ export type Anchor = { seq: number; time: string } & (
   | { kind: 'commit'; commit: string }
 )
 
-/** The anchor an event makes, or undefined: an extra repo's branch, a new branch and the server's own prompts make none. */
+/** The anchor an event makes, or undefined: an extra repo's branch and a new branch make none. */
 export function anchorOf(ev: Pick<Event, 'seq' | 'time' | 'type' | 'actor_id' | 'payload'>): Anchor | undefined {
   if (ev.type === 'git.branch') {
     const p = ev.payload as GitBranchPayload
@@ -74,7 +67,7 @@ export function anchorOf(ev: Pick<Event, 'seq' | 'time' | 'type' | 'actor_id' | 
   if (ev.type !== 'workspace.timeline') return undefined
   const p = (ev.payload ?? {}) as { kind?: string; message?: string; via?: string }
   const text = p.message?.trim()
-  if (p.kind !== 'steer' || !text || p.via === agentMailVia || wakeText(text) || reportReminderLeads.some((lead) => text.startsWith(lead))) return undefined
+  if (p.kind !== 'steer' || !text) return undefined
   return { kind: 'message', seq: ev.seq, time: ev.time, text, actorID: ev.actor_id, via: p.via }
 }
 
@@ -102,7 +95,6 @@ export function comparisonScope(comparison: Comparison): string {
   return comparison.kind === 'since' && comparison.tree ? `since:${comparison.tree}` : ''
 }
 
-/** Newest first, one entry per event. */
 function mergeAnchors(known: Anchor[], incoming: Anchor[]): Anchor[] {
   const seen = new Set<number>()
   return [...known, ...incoming]
@@ -293,10 +285,12 @@ const diffPage = 50
 
 /**
  * The run's own `run.diff` events from the newest history page that holds one
- * `keep` accepts, oldest first, reading back from `before` when given. No
- * page holds one when the result has none.
+ * `keep` accepts, oldest first, reading back from `before` when given, and
+ * the newest of its own in any page read. No page holds one `keep` accepts
+ * when `own` has none.
  */
-async function readDiffs(client: Api, run: Pick<Run, 'id' | 'workspace_id'>, keep: (p: RunDiffPayload) => boolean, before?: number): Promise<Event[]> {
+async function readDiffs(client: Api, run: Pick<Run, 'id' | 'workspace_id'>, keep: (p: RunDiffPayload) => boolean, before?: number): Promise<{ own: Event[]; newest?: Event }> {
+  let newest: Event | undefined
   for (;;) {
     const page = await client.workspaceTimeline({
       workspace_id: run.workspace_id,
@@ -307,7 +301,8 @@ async function readDiffs(client: Api, run: Pick<Run, 'id' | 'workspace_id'>, kee
       ...(before && { before_seq: before }),
     })
     const own = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo)
-    if (own.some((ev) => keep(ev.payload as RunDiffPayload)) || !page.more || !page.older_seq) return own
+    newest ??= own.at(-1)
+    if (own.some((ev) => keep(ev.payload as RunDiffPayload)) || !page.more || !page.older_seq) return { own, newest }
     before = page.older_seq
   }
 }
@@ -326,7 +321,7 @@ export async function readPersistedDiff(store: RootStore, client: Api, run: Pick
   }
   reading.set(run.id, false)
   try {
-    const own = await readDiffs(client, run, () => true)
+    const { own } = await readDiffs(client, run, () => true)
     const ev = own.at(-1)
     store.getState().setDiff(run.id, {
       persisted: ev ? diffSnapshot(ev.time, ev.payload as RunDiffPayload) : null,
@@ -343,11 +338,18 @@ export async function readPersistedDiff(store: RootStore, client: Api, run: Pick
   }
 }
 
-/** The tree of the last snapshot recorded before `anchor`, which a diff since it starts from; '' when the run had none by then. */
+/**
+ * The tree of the last snapshot recorded before `anchor`, which a diff since
+ * it starts from; '' when the run had no snapshot by then. Rejects with the
+ * reason when it had some and none recorded a tree.
+ */
 export async function anchorTree(client: Api, run: Pick<Run, 'id' | 'workspace_id'>, anchor: Anchor): Promise<string> {
   const recorded = (p: RunDiffPayload) => Boolean(p.tree) && current(p)
-  const own = await readDiffs(client, run, recorded, anchor.seq)
-  return (own.map((ev) => ev.payload as RunDiffPayload).filter(recorded).at(-1)?.tree) ?? ''
+  const { own, newest } = await readDiffs(client, run, recorded, anchor.seq)
+  const tree = own.map((ev) => ev.payload as RunDiffPayload).filter(recorded).at(-1)?.tree
+  if (tree || !newest) return tree ?? ''
+  const failed = newest.payload as RunDiffPayload
+  throw new Error(failed.snapshot_error ?? failed.not_current?.error ?? 'the server recorded no tree for the snapshots before it')
 }
 
 /** Runs with a history page in flight. */

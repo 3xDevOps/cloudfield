@@ -159,6 +159,13 @@ done`)
       await expect(page.getByRole('region', { name })).toBeVisible({ timeout: 2000 })
     }).toPass({ timeout: 3 * 60 * 1000 })
   await shows('before.txt')
+  // The diff since the message starts at the last recorded snapshot, which trails the file by seconds.
+  await expect.poll(async () => {
+    const page = await alice.api.rpc<{ events: { payload: { tree?: string; files?: { path: string }[] } }[] }>(
+      'workspace.timeline', { workspace_id: workspaces[0].id, run_id: run.id, types: ['run.diff'], newest: true },
+    )
+    return page.events.some((event) => event.payload.tree && event.payload.files?.some((file) => file.path === 'before.txt'))
+  }, { timeout: 60_000 }).toBe(true)
 
   await alice.api.rpc('run.inject', { run_id: run.id, message: 'now write the second file', idempotency_key: `compare-${run.id}` })
   await shows('after.txt')

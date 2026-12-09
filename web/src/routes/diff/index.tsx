@@ -131,8 +131,8 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const workspaceID = run?.workspace_id
   const live = useStore((s) => s.connection === 'live')
   const historyRead = state.history !== undefined || state.historyError !== undefined
-  // Any live snapshot is newer than the one history holds.
-  const persistedRead = state.snapshots.length > 0 || state.persisted !== undefined || state.persistedError !== undefined
+  // History also dates the last current snapshot, which a live one that is not current cannot.
+  const persistedRead = state.verifiedAt !== undefined || state.persisted !== undefined || state.persistedError !== undefined
   useEffect(() => {
     if (!workspaceID || !live) return
     const read = { id: runID, workspace_id: workspaceID }

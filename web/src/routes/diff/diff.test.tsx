@@ -333,7 +333,7 @@ test('messages and commits load from history when the view opens, newest first, 
   await waitFor(() => expect(useStore.getState().diffs[active.id].anchors).toHaveLength(2))
   expect(api.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: active.id, types: ['workspace.timeline', 'git.branch'], newest: true, limit: 200 })
   openCompare()
-  expect((await screen.findByRole('option', { name: /parse flags/ })).textContent).toContain(`Commit c0ffee1 · ${clockTime(hour(11))}`)
+  expect((await screen.findByRole('option', { name: /parse flags/ })).textContent).toContain(`c0ffee1 · ${clockTime(hour(11))}`)
   expect(screen.getAllByRole('option').slice(1).map((row) => row.textContent)).toEqual([
     expect.stringContaining('parse flags'),
     `fix the parser${alice.display_name} · ${clockTime(hour(10))}`,
@@ -449,8 +449,8 @@ test('Since the run started appears only once the base has moved past the fork p
   renderDiff()
   openCompare()
   const row = screen.getByRole('option', { name: /Since the session started/ })
-  expect(row.textContent).toContain('Against 1111111')
-  expect(row.textContent).toContain('upstream work merged since')
+  expect(row.textContent).toContain('Against 1111111, where the session forked')
+  expect(row.title).toBe('Includes upstream work merged since.')
   fireEvent.click(row)
 
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
@@ -527,6 +527,20 @@ test('dates the file count with the last verified snapshot while the diff is not
   expect(strip.textContent).not.toContain('as of')
 })
 
+test('dates the file count from history when the only live snapshot is not current', async () => {
+  seed(ready)
+  useStore.setState({ connection: 'live' })
+  vi.mocked(api.workspaceTimeline).mockImplementation(async (query) => ({
+    events: (query.types?.includes('run.diff') ? [diffEvent(1, hour(10), { tree: 'tree1' })] : []) as never,
+    next_seq: 2,
+    more: false,
+  }))
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(11), files: [], notCurrent: { since: hour(11), error: 'git diff: exit status 128' } }))
+  renderDiff()
+
+  await waitFor(() => expect(screen.getByRole('group', { name: 'Changes' }).textContent).toContain(`as of ${clockTime(hour(10))}`))
+})
+
 test('reads whether the diff is current when the view opens before any live snapshot', async () => {
   seed(ready)
   vi.mocked(api.workspaceTimeline).mockResolvedValue({
@@ -563,7 +577,7 @@ test('a message sent before the session changed anything compares against everyt
   expect(api.runPatch).not.toHaveBeenCalled()
 })
 
-test('a snapshot lookup that fails shows the server message and keeps the comparison', async () => {
+test('a snapshot lookup that fails, or finds only failed snapshots, says why and keeps the comparison', async () => {
   seed(afterMessage)
   vi.mocked(api.workspaceTimeline).mockRejectedValue(new Error('timeline unavailable'))
   const failed = vi.spyOn(toast, 'error')
@@ -572,6 +586,12 @@ test('a snapshot lookup that fails shows the server message and keeps the compar
   chooseCompare(/fix the parser/)
   await waitFor(() => expect(failed).toHaveBeenCalledWith(`Changes since the ${clockTime(hour(10))} message could not be loaded: timeline unavailable`))
   expect(screen.getByRole('button', { name: 'All changes' })).toBeTruthy()
+
+  vi.mocked(api.workspaceTimeline).mockResolvedValue({ events: [diffEvent(4, hour(9), { history_gap: true, snapshot_error: 'Snapshot input exceeded its retained capture limit' })] as never, next_seq: 9, more: false })
+  chooseCompare(/fix the parser/)
+  await waitFor(() => expect(failed).toHaveBeenLastCalledWith(`Changes since the ${clockTime(hour(10))} message could not be loaded: Snapshot input exceeded its retained capture limit`))
+  expect(screen.getByRole('button', { name: 'All changes' })).toBeTruthy()
+  expect(api.runPatch).not.toHaveBeenCalled()
 })
 
 test('keeps all changes usable across snapshot failures', () => {

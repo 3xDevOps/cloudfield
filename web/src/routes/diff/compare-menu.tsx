@@ -16,7 +16,12 @@ import type { RunRecord } from '@/store/runs'
 
 const shortSha = (sha: string) => sha.slice(0, 7)
 
-const row = 'items-start [&>svg]:mt-1.5'
+function Sha({ of }: { of: string }) {
+  return <span className="font-code">{shortSha(of)}</span>
+}
+
+// styles.md: inside a selected row, secondary text uses text-text.
+const row = 'data-[selected=true]:[&_.text-muted]:text-text'
 const twoLines = 'flex min-w-0 flex-1 flex-col py-1'
 const detail = 'text-ui-sm text-muted tabular-nums'
 const note = `px-2 py-1 ${detail}`
@@ -63,24 +68,30 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
   const rows = anchors
     .map((anchor) => {
       if (anchor.kind === 'message') return { anchor, label: anchor.text, by: sender(anchor) }
-      const subject = log?.commits.find((commit) => commit.sha === anchor.commit)?.subject
-      return { anchor, label: subject ?? `Commit ${shortSha(anchor.commit)}`, by: subject ? `Commit ${shortSha(anchor.commit)}` : '' }
+      return { anchor, label: log?.commits.find((commit) => commit.sha === anchor.commit)?.subject ?? 'Commit', by: anchor.commit }
     })
-    .filter(({ anchor, label, by }) => has(label, by, anchor.kind === 'commit' ? anchor.commit : ''))
+    .filter(({ label, by }) => has(label, by))
   const all = has('All changes')
   const start = startable && has('Since the session started')
 
   return (
     <Popover open={open} onOpenChange={show}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" title={comparison.kind === 'since' && comparison.anchor.kind === 'message' ? comparison.anchor.text.slice(0, 500) : undefined}>
+        <Button
+          variant={comparison.kind === 'all' ? 'ghost' : 'secondary'}
+          size="sm"
+          hint={comparison.kind === 'since' && comparison.anchor.kind === 'message' ? comparison.anchor.text.slice(0, 300) : 'Compare against'}
+        >
           <History />
           {/* Only the full set folds to the icon: a narrower one must say so. */}
-          <span className={comparison.kind === 'all' ? '@max-[640px]:sr-only' : undefined}>
-            {comparison.kind === 'all' && 'All changes'}
-            {comparison.kind === 'start' && 'Since the session started'}
-            {comparison.kind === 'since' && `Since ${comparison.anchor.kind === 'commit' ? shortSha(comparison.anchor.commit) : clockTime(comparison.anchor.time)}`}
-          </span>
+          {comparison.kind === 'all' && <span className="@max-[640px]:sr-only">All changes</span>}
+          {comparison.kind === 'start' && 'Since the session started'}
+          {comparison.kind === 'since' && (
+            <span className="tabular-nums">
+              <span className="@max-[640px]:sr-only">Since</span>{' '}
+              {comparison.anchor.kind === 'commit' ? <Sha of={comparison.anchor.commit} /> : clockTime(comparison.anchor.time)}
+            </span>
+          )}
           <ChevronDown />
         </Button>
       </PopoverTrigger>
@@ -116,18 +127,20 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
                       <span>All changes</span>
                       <span className={detail}>
                         Against {run.base_branch || 'the base branch'}
-                        {diff.base && ` @ ${shortSha(diff.base)}`}
+                        {diff.base && <> @ <Sha of={diff.base} /></>}
                       </span>
                     </span>
                     {selected === 'all' && <Check aria-label="Showing" />}
                   </CommandItem>
                 )}
                 {start && (
-                  <CommandItem value="start" className={row} onSelect={() => choose({ kind: 'start' })}>
+                  <CommandItem value="start" className={row} title="Includes upstream work merged since." onSelect={() => choose({ kind: 'start' })}>
                     <GitBranch aria-hidden />
                     <span className={twoLines}>
                       <span>Since the session started</span>
-                      <span className={detail}>Against {shortSha(run.base_commit!)}, where the session forked. Includes upstream work merged since.</span>
+                      <span className={detail}>
+                        Against <Sha of={run.base_commit!} />, where the session forked
+                      </span>
                     </span>
                     {selected === 'start' && <Check aria-label="Showing" />}
                   </CommandItem>
@@ -146,10 +159,9 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
                   >
                     {anchor.kind === 'commit' ? <GitCommitHorizontal aria-label="Commit" /> : <MessageSquare aria-label="Message" />}
                     <span className={twoLines}>
-                      <span className={anchor.kind === 'commit' ? 'truncate' : 'line-clamp-2 break-words'}>{label}</span>
+                      <span className="truncate">{label}</span>
                       <span className={`truncate ${detail}`}>
-                        {by && `${by} · `}
-                        {clockTime(anchor.time)}
+                        {anchor.kind === 'commit' ? <Sha of={by} /> : by} · {clockTime(anchor.time)}
                       </span>
                     </span>
                     {selected === `anchor:${anchor.seq}` && <Check aria-label="Showing" />}

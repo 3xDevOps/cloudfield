@@ -6123,17 +6123,17 @@ both what it renders and the overlap set the conflict chips read.
   counts that upstream work. Under **Changes since**, newest first, is one row
   per message sent to the session (a `workspace.timeline` event of kind
   `steer`) and one per move of the session's own branch (a `git.branch` event
-  with a `previous` commit; an extra repo's branch makes none). Agent-mail
-  wakes, the server's inbox wake prompt and its report reminders make no row.
-  A message row shows the message on up to two lines, then its sender ("You"
-  or the member's name; "Your Assistant", "Bob's Assistant" or "Bob (ChatGPT
-  connector)" when an Assistant or a connector sent it) and its local time
-  (with the date when not today). A commit row shows the commit's subject from
-  `run.git.log`, read while the menu is open, then "Commit 1a2b3c4" and its
-  time; the short sha is its label when the log does not hold it. Every loaded
-  row is listed and the list scrolls; typing in the search field keeps, still
-  newest first, the rows whose message and sender, or subject and sha, contain
-  the text, and the list keeps the height it had so the field stays put.
+  with a `previous` commit; an extra repo's branch makes none).
+  A message row shows the message on one line, with the whole message as its
+  tooltip, then its sender ("You" or the member's name; "Your Assistant",
+  "Bob's Assistant" or "Bob (ChatGPT connector)" when an Assistant or a
+  connector sent it) and its local time (with the date when not today). A
+  commit row shows the commit's subject from `run.git.log`, read while the
+  menu is open ("Commit" when the log does not hold it), then its short sha
+  and time. Every loaded row is listed and the list scrolls; typing in the
+  search field keeps, still newest first, the rows whose message and sender,
+  or subject and sha, contain the text, and the list keeps the height it had
+  so the field stays put.
   Rows load from `workspace.timeline` (`types: ["workspace.timeline",
   "git.branch"]`, `newest: true`, `limit: 200`, and the page before while one
   holds none) when the view first opens for a session on this page, and live
@@ -6142,13 +6142,17 @@ both what it renders and the overlap set the conflict chips read.
   `before_seq`), skipping an extra repo's, one without a `tree` and one that is
   `not_current`, paging back while the timeline says `more`, and requests
   `?from=<tree>`: everything that changed since the last snapshot recorded
-  before the message or commit, so edits made in the seconds before it that no
-  snapshot had recorded yet count as since it. With no snapshot before it the
-  session had changed nothing, and the view shows the same patch as **All
-  changes**. The diff grows as the session goes on and re-fetches on each new
+  before the message or commit. A snapshot trails a change by 2 to 10 seconds,
+  and by up to 60 while files keep changing, so edits made that close before
+  the message or commit, the last files of the commit itself among them, count
+  as since it. With no snapshot before it the session had changed nothing, and
+  the view shows the same patch as **All changes**; when the snapshots before
+  it all failed, the read fails with their error. The diff grows as the
+  session goes on and re-fetches on each new
   snapshot like the whole diff. The trigger reads "Since 14:02" for a message,
-  with the message as its tooltip, or "Since 1a2b3c4" for a commit, and an
-  empty diff "Nothing changed since the 14:02 message." or "Nothing changed
+  with the message as its tooltip, or "Since 1a2b3c4" for a commit, drops the
+  word in a strip under 640px wide, and is filled while it narrows the diff. An
+  empty diff reads "Nothing changed since the 14:02 message." or "Nothing changed
   since commit 1a2b3c4.". A failed read is a toast, "Changes since commit 1a2b3c4
   could not be loaded: " and the server's error, and the comparison stays as
   it was. While the rows load the list says "Loading messages and commits…";
