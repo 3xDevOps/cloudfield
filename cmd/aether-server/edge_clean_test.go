@@ -67,7 +67,7 @@ func withConfig(t *testing.T, dir, url string) (string, map[string]string) {
 
 func leaveCommand(t *testing.T, dir, url string, out io.Writer) error {
 	path, _ := withConfig(t, dir, url)
-	return edgeLeave(out, dir, url, edgeproto.PolicyAccount, path, leaveWait)
+	return edgeLeave(out, dir, url, path, leaveWait)
 }
 
 func moveCommand(t *testing.T, dir, url string, out io.Writer) error {
@@ -76,7 +76,7 @@ func moveCommand(t *testing.T, dir, url string, out io.Writer) error {
 	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	return edgeMove(out, dir, url, edgeproto.PolicyAccount, "https://edge-new.example.test", path, values)
+	return edgeMove(out, dir, url, "https://edge-new.example.test", path, values)
 }
 
 func trustCommand(_ *testing.T, dir, url string, out io.Writer) error {
@@ -92,7 +92,7 @@ func serveThenStatus(t *testing.T, dir, url string, out io.Writer) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: url, DataDir: dir, HostKey: hostKey, AccessPolicy: edgeproto.PolicyAccount})
+	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: url, DataDir: dir, HostKey: hostKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func serveThenStatus(t *testing.T, dir, url string, out io.Writer) error {
 			t.Fatal("the server recorded no end of its edge connection")
 		}
 	}
-	return edgeStatus(out, dir, url, path, edgeproto.PolicyAccount, time.Now())
+	return edgeStatus(out, dir, url, path, time.Now())
 }
 
 // timingsThenStatus records a regional relay measurement as a running
@@ -138,7 +138,7 @@ func timingsThenStatus(t *testing.T, dir, url string, out io.Writer) error {
 	if err := os.WriteFile(filepath.Join(edgeagent.StateDir(dir), "status.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return edgeStatus(out, dir, url, path, edgeproto.PolicyAccount, now)
+	return edgeStatus(out, dir, url, path, now)
 }
 
 // certificateNamed is a TLS certificate valid only for name.

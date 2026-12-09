@@ -20,7 +20,7 @@ func init() {
 }
 
 func (s *Server) serverEdge(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
-	out := protocol.ServerEdgeResult{ServerID: edgeproto.ServerID(s.hostKey.PublicKey()), AccessPolicy: string(s.cfg.EdgeAccess)}
+	out := protocol.ServerEdgeResult{ServerID: edgeproto.ServerID(s.hostKey.PublicKey()), AccessPolicy: string(edgeproto.PolicyAccount)}
 	edge := s.currentEdgeOwner()
 	if edge == nil {
 		return out, nil
@@ -102,7 +102,7 @@ func (s *Server) serverEdgeClaimCode(ctx context.Context, member domain.MemberID
 	if perr := s.requireSuperAdmin(ctx, member, method); perr != nil {
 		return nil, perr
 	}
-	if perr := s.requireApprovedCaller(ctx, method, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
 		return nil, perr
 	}
 	edge := s.currentEdgeOwner()

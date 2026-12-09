@@ -79,7 +79,7 @@ describe('sign-ins', () => {
         tailnet_login: 'alice@example.github',
         public_key_fingerprint: 'SHA256:alicekey',
         identities: [{ provider: 'github', subject: '42', login: 'alice-gh', created_at: '2026-10-01T00:00:00Z' }],
-        devices: [{ id: 'dev_1', member_id: alice.id, provider: 'github', account: 'alice-gh', label: 'alice-laptop', status: 'pending' as const, fingerprint: 'SHA256:dev', created_at: '2026-10-01T00:00:00Z' }],
+        devices: [{ id: 'dev_1', member_id: alice.id, provider: 'github', account: 'alice-gh', label: 'alice-laptop', status: 'registered' as const, fingerprint: 'SHA256:dev', created_at: '2026-10-01T00:00:00Z' }],
       })),
     })
     render(<SignInsSection client={client} self={alice} />)
@@ -92,7 +92,7 @@ describe('sign-ins', () => {
     ])
     const devices = within(screen.getByRole('list', { name: 'Your devices' }))
     expect(devices.getByText('alice-laptop')).toBeDefined()
-    expect(devices.getByText('Pending')).toBeDefined()
+    expect(devices.getByText('Signed in')).toBeDefined()
     expect(client.memberIdentityList).toHaveBeenCalledWith(alice.id)
   })
 
@@ -114,7 +114,7 @@ describe('sign-ins', () => {
     expect(await dialog.findByText('https://edge.example/join/srv/inv_1#secret')).toBeDefined()
     expect(client.memberIdentityLink).toHaveBeenCalledWith({ login: 'alice-gh' })
     expect(dialog.getByText(/Open this link on a device signed in to GitHub as alice-gh/)).toBeDefined()
-    expect(dialog.getByText(/That device then waits until you approve it/)).toBeDefined()
+    expect(dialog.getByText(/Signing in there binds the account to Alice/)).toBeDefined()
   })
 })
 

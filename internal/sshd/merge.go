@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -78,10 +79,10 @@ func mergeError(err error) *protocol.Error {
 	return rpcError(err)
 }
 
-// mergeCaller checks the caller of a merge step and returns the store:
-// under either policy, no step is taken from a device no person approved.
+// mergeCaller checks the caller of a merge step and returns the store: a
+// connector authorized by signing in at the edge takes no step.
 func (s *Server) mergeCaller(ctx context.Context, method string) (store.MergeStore, *protocol.Error) {
-	if perr := s.requireApprovedCaller(ctx, method, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
 		return nil, perr
 	}
 	return s.mergeStore()
@@ -128,7 +129,7 @@ func (s *Server) memberMergePreview(ctx context.Context, member domain.MemberID,
 	}
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
-	plan, err := ms.PlanMerge(ctx, hash, member, string(s.cfg.EdgeAccess), time.Now())
+	plan, err := ms.PlanMerge(ctx, hash, member, string(edgeproto.PolicyAccount), time.Now())
 	if err != nil {
 		return nil, mergeError(err)
 	}
@@ -187,7 +188,7 @@ func (s *Server) memberMergePropose(ctx context.Context, member domain.MemberID,
 	defer s.registerMu.Unlock()
 	now := time.Now().UTC()
 	pm, err := ms.ProposeMerge(ctx, store.MergeProposal{CodeHash: hash, Proposer: member, Keep: domain.MemberID(p.KeepSettingsOf),
-		Digest: p.PlanDigest, KeepAdmin: p.KeepAdmin, Policy: string(s.cfg.EdgeAccess), Now: now, Expires: now.Add(mergeCodeTTL)})
+		Digest: p.PlanDigest, KeepAdmin: p.KeepAdmin, Policy: string(edgeproto.PolicyAccount), Now: now, Expires: now.Add(mergeCodeTTL)})
 	if err != nil {
 		return nil, mergeError(err)
 	}
@@ -203,7 +204,7 @@ func (s *Server) memberMergePending(ctx context.Context, member domain.MemberID,
 	}
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
-	pending, err := ms.PendingMerges(ctx, member, string(s.cfg.EdgeAccess), time.Now())
+	pending, err := ms.PendingMerges(ctx, member, string(edgeproto.PolicyAccount), time.Now())
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -243,7 +244,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, rpcError(err)
 	}
-	policy := string(s.cfg.EdgeAccess)
+	policy := string(edgeproto.PolicyAccount)
 	// Before the locks: this waits for the spares' sandboxes to go. The
 	// proposal is read again under them.
 	if pending, err := ms.PendingMerges(ctx, member, policy, time.Now()); err == nil {
@@ -304,10 +305,6 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	before, err := ids.ListDevices(ctx, "")
-	if err != nil {
-		return nil, rpcError(err)
-	}
 	var activeRuns []*domain.Run
 	if s.cfg.Control != nil {
 		if activeRuns, err = s.cfg.Store.ListActiveRuns(ctx); err != nil {
@@ -365,7 +362,6 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 			slog.Warn("sshd: fence a lease taken during a merge", "merge", merge.ID, "run", run.ID, "error", err)
 		}
 	}
-	s.publishDroppedDevices(ctx, member, ids, before)
 	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept), slackErr); err != nil {
 		return nil, rpcError(fmt.Errorf("member.merge.accept: the members are merged, but %w", err))
 	}

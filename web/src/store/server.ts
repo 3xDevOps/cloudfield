@@ -184,9 +184,6 @@ export interface ServerSlice {
    * the server id of the link. A failure measured on another server than
    * the one now linked is not this server's. */
   unreachableAt: Partial<EdgePath> | null
-  /** The approval code a device-pending refusal carried, which the server
-   * sends only when nobody can approve the device in the app. */
-  approvalCode: string | null
   /** The edge's own text when the address dialed refused as retired. */
   retiredText: string | null
   /** The last server.update_status answer; null until the update banner
@@ -219,7 +216,7 @@ export interface ServerSlice {
   resetSeq: () => void
   setHydrated: (hydrated: boolean, error?: string | null) => void
   setStreamDead: () => void
-  setUnreachable: (kind: UnreachableKind | null, approvalCode?: string, at?: Partial<EdgePath>, retiredText?: string) => void
+  setUnreachable: (kind: UnreachableKind | null, at?: Partial<EdgePath>, retiredText?: string) => void
   setServerUpdate: (status: ServerUpdateStatus) => void
   /** Records a failed status read, keeping the last good answer. */
   setServerUpdateFailed: (detail: string, unsupported?: boolean) => void
@@ -242,7 +239,6 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
       streamDead: false,
       unreachable: null,
       unreachableAt: null,
-      approvalCode: null,
       retiredText: null,
     })
   return {
@@ -259,7 +255,6 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
     streamDead: false,
     unreachable: null,
     unreachableAt: null,
-    approvalCode: null,
     retiredText: null,
     serverUpdate: null,
     serverUpdateError: null,
@@ -340,11 +335,10 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
     setHydrated: (hydrated, error = null) =>
       set({ hydrated, hydrationError: error, ...(hydrated ? {} : { staleSince: null }) }),
     setStreamDead: () => set({ streamDead: true }),
-    setUnreachable: (unreachable, approvalCode, at, retiredText) =>
+    setUnreachable: (unreachable, at, retiredText) =>
       set({
         unreachable,
         unreachableAt: unreachable ? at ?? null : null,
-        approvalCode: approvalCode ?? null,
         retiredText: (unreachable && retiredText) || null,
       }),
     setServerUpdate: (serverUpdate) =>

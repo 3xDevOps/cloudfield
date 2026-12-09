@@ -213,9 +213,7 @@ Set it up, with the demo server's id from `cfd-server edge status`
    `--reviewer-account-file`) and restart the edge. Its log says
    `aether-edge: reviewer account on`.
 3. On the demo server: `sudo cfd-server config set edge-reviewer true`,
-   then `sudo systemctl restart cloudfield-server`. It needs
-   `edge-access account`; under `approved-devices` the consent page asks
-   the reviewer for a pairing code as it asks anyone.
+   then `sudo systemctl restart cloudfield-server`.
 4. As an admin of the demo server, bind the login to the reviewer's member,
    a collaborator: `cfd member link --reviewer <random-login> <member-id>`.
    An admin member is refused, and a member made admin later is cut off.
@@ -232,12 +230,10 @@ deleted.
 The rest of the setup:
 
 - **Demo server.** A `cloudfield-server` linked to the project edge with
-  `--edge-access account` and `edge-reviewer` on
-  ([edge.md](edge.md), [connectors.md](connectors.md)).
+  `edge-reviewer` on ([edge.md](edge.md), [connectors.md](connectors.md)).
   Install and sign in Claude Code on it so test 1 can launch, and give it
-  GitHub access to the sample repository only. `edge-reviewer` and
-  `--edge-access account` apply to the whole server, so keep the demo server
-  for the review.
+  GitHub access to the sample repository only. `edge-reviewer` applies to the
+  whole server, so keep the demo server for the review.
 - **Reviewer member.** A collaborator, bound as in step 4, and granted the
   sample workspace: `cfd workspace grant aether-demo <member-id>`.
   Enter the login, password and these steps in **Review details**, never in
@@ -352,7 +348,7 @@ plaintext in memory while relaying.
 | Server, tokens | Access token valid 1 hour; refresh token 30 days, rotated on each use; reusing a rotated token revokes the connector | Hashes only |
 | Server log | One line per write call: connector, member, method, target id, result. Lines when a connector is authorized, created or revoked. Read calls are not logged | Server operator's log retention |
 | Server records | Sessions and messages created through a connector record `via ChatGPT` or `via Claude` | With the session |
-| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device approvals and removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
+| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
 
 **Controls.** `cfd mcp` lists a member's connectors and `cfd mcp revoke
 <id>` revokes one; the consent page grants `write` and `control` separately

@@ -249,9 +249,9 @@ func TestDialLinkedReportsDirectFailureWhenEdgeAnswers(t *testing.T) {
 	}
 }
 
-// Under account access the edge admits a device the direct path refuses
-// until it is approved; the approval demand is noise on every command
-// then, and the whole refusal when the edge fails too.
+// An older server's direct path refuses a device the edge admits until it
+// is approved; the approval demand is noise on every command then, and
+// the whole refusal when the edge fails too.
 func TestDialLinkedKeepsDirectRefusalBannerForFailure(t *testing.T) {
 	for name, approval := range map[string]string{
 		"structured": (&edgeproto.Refused{Kind: edgeproto.RefusedDevicePending, Device: "laptop", Account: "github account octo",

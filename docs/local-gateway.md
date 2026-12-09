@@ -2859,10 +2859,10 @@ does, with the same files in the config directory:
   (also spelled `aether://`);
   the edge comes from the link, and a malformed one answers `-32602`. It
   checks the host key against the server id in the link before it sends
-  the secret, inside SSH, then saves the link as `edge.link` does. While the
-  joining device waits for an admin's approval it answers `-32002` with
-  `data.refusal.kind` `device-pending` and records nothing more; the caller
-  calls it again until it succeeds. `edge.claim` takes the claim code; the
+  the secret, inside SSH, then saves the link as `edge.link` does. A server
+  older than this release that still approves each device refuses the
+  joining device with `-32002`, `data.refusal.kind` `device-pending` and the
+  server's text, and nothing is recorded. `edge.claim` takes the claim code; the
   dashboard turns a pasted or handed claim link into one.
 - `edge.logout` revokes the device token at the edge and forgets it, and
   drops a pending `edge.login` for that edge.
@@ -2884,7 +2884,7 @@ does, with the same files in the config directory:
   `-32002`. An edge that cannot be reached or answers `5xx` answers
   `-32004`. `edge.link`, `edge.claim` and `edge.join` answer `-32002` for
   any failure of the SSH connection, with the server's refusal text, such
-  as a wrong claim code or a device waiting for approval; an invitation that
+  as a wrong claim code; an invitation that
   names another account is `data.refusal.kind` `join-wrong`. A refusal on the
   edge path, by the server, the edge, or this machine holding no sign-in,
   also carries `data: {"refusal": {"kind": "device-pending", ...}}` with
@@ -2896,12 +2896,7 @@ does, with the same files in the config directory:
 The member's devices and edge invitations are control-channel methods, so
 the dashboard calls them through `POST /api/v1/<method>` like any other:
 
-- `member.device.list`; a device awaiting approval also carries
-  `display_name` and `role`, whom approving admits it as (no
-  `display_name` for a new member).
-- `member.device.lookup` (`{"device_id":"..."}` or `{"code":"..."}`).
-- `member.device.approve` (`{"device_id":"...","code":"..."}`): approves
-  by id; `code` is optional and, when given, must name that device.
+- `member.device.list`.
 - `member.device.revoke` (`{"device_id":"..."}`).
 - `member.invitation.create` and `member.identity.link`, which answer
   `{"invitation":{...},"link":"https://<edge host>/join/<server id>/<invitation id>#<secret>","server_id":"..."}`:
@@ -2943,26 +2938,25 @@ the dashboard calls them through `POST /api/v1/<method>` like any other:
   `member.merge.list` answers `{"merges":[...]}`, each with `archive_path`:
   the caller's as survivor, every one for an admin. A refused step answers
   `-32002` with the reason, such as `the members changed since the
-  preview; preview again`, and a connection signed in with a device no
-  person approved `-32001`.
+  preview; preview again`, and a connector authorized by signing in at the
+  edge `-32001`.
 - `server.edge`, for any member:
-  `{"edge_url":"https://...","server_id":"...","access_policy":"approved-devices","owner":{"provider":"github","login":"..."},"connected":bool,"claimed":bool}`;
+  `{"edge_url":"https://...","server_id":"...","access_policy":"account","owner":{"provider":"github","login":"..."},"connected":bool,"claimed":bool}`;
   `edge_url` is empty with the edge off, `owner` is `null` without one, and
   `claimed` is whether the edge last reported the server claimed.
-- `server.edge.claimcode`, for an admin on an approved device, member SSH
-  key or tailnet connection: `{"code":"...","expires_at":"..."}`, a claim
+- `server.edge.claimcode`, for an admin on a device, member SSH key or
+  tailnet connection: `{"code":"...","expires_at":"..."}`, a claim
   code bound to the caller's own member, for the dashboard to pass straight
   to `edge.claim`.
 
-A device recorded pending, approved or revoked is published as the
+A device registered, revoked or moved by a merge is published as the
 `member.device` event, `{"device_id":"...","status":"...","member_id":"..."}`,
 and a merge as `member.merged`, `{"merge_id":"...","survivor_id":"...","absorbed_id":"..."}`,
 under the workspace id `server`, which names no workspace, so a server without
 workspaces still reports it. `member_id` is the member the device signs in
-as, or for a device waiting on an invitation the member it links or the
-invitation's creator. Either event reaches only a member who sees every
-member it names (`member.list`), and a device event without `member_id`
-only super admins. The shapes are in
+as. Either event reaches only a member who sees every member it names
+(`member.list`), and a device event without `member_id`, such as one for a
+device deleted with its GitHub account, only super admins. The shapes are in
 `internal/protocol/identity.go` and `internal/protocol/edge.go`, and
 [edge.md](edge.md) describes what each does. A workspace grant, revoke or
 owner change is also published under `server` as `member.access`,

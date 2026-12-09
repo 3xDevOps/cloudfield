@@ -22,7 +22,6 @@ const account = { id: 'acct_aaaaaaaaaaaaaaaaaaaaaaaaaa', provider: 'github', sub
 const serverEdge: ServerEdge = {
   edge_url: edge,
   server_id: 'abcdefghijklmnopqrstuvwxyz',
-  access_policy: 'account',
   owner: null,
   connected: true,
   claimed: true,
@@ -48,7 +47,7 @@ function signedInAs(login: string) {
   return screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === `Signed in as @${login}`)
 }
 
-const box = (name: string) => ({ id: serverEdge.server_id, name, role: 'admin', online: true, access_policy: 'account' as const, kind: 'self-hosted' as const })
+const box = (name: string) => ({ id: serverEdge.server_id, name, role: 'admin', online: true, kind: 'self-hosted' as const })
 
 async function open(retiring?: EdgeStatusNotice, alsoAt: string[] = [], serversError?: Error) {
   const status: EdgeStatus = { edges: [{ edge, account, retiring }, ...alsoAt.map((e) => ({ edge: e, account }))] }

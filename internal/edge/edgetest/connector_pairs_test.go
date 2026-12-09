@@ -34,8 +34,7 @@ func TestConnectorAtEveryRelayOrigin(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	policy := edgeproto.PolicyApprovedDevices
-	s := h.newConnectorServer(policy, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	relayA := h.relayURL
@@ -67,7 +66,7 @@ func TestConnectorAtEveryRelayOrigin(t *testing.T) {
 	}
 
 	atB := connectAt(t, h, client, al, s, baseB)
-	universalB := universalAt(t, h, client, al, s, policy, h.signinB, h.relayB)
+	universalB := universalAt(t, h, client, s, h.signinB, h.relayB)
 	mustCall(t, baseA, before.AccessToken)
 	list := call[protocol.ConnectorListResult](t, h.control(al, s), protocol.MethodConnectorList, struct{}{})
 	if want := []string{relayA + edgeproto.PathUniversalMCP, relayB + edgeproto.PathUniversalMCP}; !slices.Equal(list.UniversalURLs, want) ||
@@ -142,7 +141,7 @@ func TestConnectorAtEveryRelayOrigin(t *testing.T) {
 	}
 	mustCall(t, baseA, rotated.AccessToken)
 
-	s.restart(policy)
+	s.restart()
 	mustCall(t, baseA, rotated.AccessToken)
 	mustCall(t, baseB, atB.AccessToken)
 	mustCall(t, relayB+edgeproto.PathUniversalMCP, universalB.AccessToken)
@@ -222,9 +221,8 @@ func connectAt(t *testing.T, h *harness, client *connectorClient, c *client, s *
 // universalAt authorizes a connector at the universal URL of relay, the
 // relay origin of the edge's pair with sign-in origin signin, signed in
 // there, and lists the workspaces with it.
-func universalAt(t *testing.T, h *harness, client *connectorClient, c *client, s *serverNode, policy edgeproto.AccessPolicy, signin, relay string) *oauth2.Token {
+func universalAt(t *testing.T, h *harness, client *connectorClient, s *serverNode, signin, relay string) *oauth2.Token {
 	t.Helper()
-	code := call[protocol.ConnectorCodeResult](t, h.control(c, s), protocol.MethodConnectorCode, struct{}{})
 	before, relayURL := h.signinURL, h.relayURL
 	h.signinURL, h.relayURL = signin, relay
 	defer func() { h.signinURL, h.relayURL = before, relayURL }()
@@ -237,7 +235,7 @@ func universalAt(t *testing.T, h *harness, client *connectorClient, c *client, s
 		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: client.id},
 		RedirectURL:                    client.redirect,
 		AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-			res, _ := universalConsent(t, b, args.URL, "", s.memberOf(t, alice).DisplayName, code.Code, policy)
+			res, _ := universalConsent(t, b, args.URL, "", s.memberOf(t, alice).DisplayName)
 			if want := relay + edgeproto.PathUniversalMCP; res.Iss != want {
 				return nil, errors.New("iss " + res.Iss + ", want " + want)
 			}
@@ -322,7 +320,7 @@ func TestConnectorAtEdgeProtocol5(t *testing.T) {
 		return e.msg, true
 	})
 	client := newConnectorClient(t)
-	s := h.newConnectorServer(edgeproto.PolicyApprovedDevices, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	baseA := h.relayURL + edgeproto.MCPPath(s.id)

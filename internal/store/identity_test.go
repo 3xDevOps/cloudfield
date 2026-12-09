@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -125,6 +123,63 @@ func TestJoinSecretMigrationDropsOpenInvitations(t *testing.T) {
 		if after[table] != n {
 			t.Errorf("table %s has %d rows after the migration, want %d", table, after[table], n)
 		}
+	}
+}
+
+// TestDeviceApprovalMigration upgrades a database from before devices
+// stopped waiting for approval: a member's pending device is registered,
+// the devices on an invitation are gone, an open invitation whose device
+// was denied is revoked, and every other device keeps its status.
+func TestDeviceApprovalMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 153)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
+			VALUES ('m1', 'Ada', '', '', 0, '#e6194b', 'super_admin', 1);
+		INSERT INTO member_identities (provider, subject, member_id, login, created_at)
+			VALUES ('github', '1', 'm1', 'ada', 1);
+		INSERT INTO identity_invitations (id, provider, login, email, role, member_id, created_by, created_at, expires_at, secret_hash)
+			VALUES ('inv', 'github', 'carol', '', 'viewer', NULL, 'm1', 1, 9e18, 'h'),
+			       ('open', 'github', 'dave', '', 'viewer', NULL, 'm1', 1, 9e18, 'h2');
+		INSERT INTO member_devices (id, member_id, invitation_id, provider, subject, credential, label, status, approval_code, created_at)
+			VALUES ('pending', 'm1', NULL, 'github', '1', 'c1', 'a', 'pending', 'AAAA-AAAA', 1),
+			       ('registered', 'm1', NULL, 'github', '1', 'c2', 'b', 'registered', 'BBBB-BBBB', 1),
+			       ('approved', 'm1', NULL, 'github', '1', 'c3', 'c', 'approved', '', 1),
+			       ('revoked', 'm1', NULL, 'github', '1', 'c4', 'd', 'revoked', '', 1),
+			       ('waiting', NULL, 'inv', 'github', '3', 'c5', 'e', 'pending', 'CCCC-CCCC', 1),
+			       ('denied', NULL, 'inv', 'github', '3', 'c6', 'f', 'revoked', '', 1),
+			       ('left', NULL, 'open', 'github', '4', 'c7', 'g', 'pending', 'DDDD-DDDD', 1);
+	`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close raw: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	for id, want := range map[domain.DeviceID]domain.DeviceStatus{
+		"pending": domain.DeviceRegistered, "registered": domain.DeviceRegistered,
+		"approved": domain.DeviceApproved, "revoked": domain.DeviceRevoked,
+	} {
+		if dev, err := db.GetDevice(ctx, id); err != nil || dev.Status != want {
+			t.Errorf("device %s after migration = %+v, %v; want %s", id, dev, err, want)
+		}
+	}
+	for _, id := range []domain.DeviceID{"waiting", "denied", "left"} {
+		if _, err := db.GetDevice(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("device %s on an invitation after migration: %v; want ErrNotFound", id, err)
+		}
+	}
+	if _, err := db.GetInvitation(ctx, "inv"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("invitation with a denied device after migration: %v; want ErrNotFound", err)
+	}
+	if _, err := db.GetInvitation(ctx, "open"); err != nil {
+		t.Errorf("invitation with only a waiting device after migration: %v", err)
 	}
 }
 
@@ -336,31 +391,15 @@ func TestDeviceStatusIsTheCallers(t *testing.T) {
 	if err := db.RegisterDevice(ctx, registered); err != nil || registered.ApprovalCode == "" {
 		t.Fatalf("registered device = %+v, %v; want an approval code", registered, err)
 	}
-	typed := registered.ApprovalCode[:4] + registered.ApprovalCode[5:]
-	got, err := db.GetDeviceByApprovalCode(ctx, " "+strings.ToLower(typed)+" ")
-	if err != nil || got.ID != registered.ID {
-		t.Fatalf("GetDeviceByApprovalCode(%q) = %+v, %v", typed, got, err)
+	err := db.RevokeDevice(ctx, registered.ID, domain.DeviceApproved)
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("RevokeDevice of a registered device read as approved = %v, want ErrNotFound", err)
 	}
-	if err = db.ApproveDevice(ctx, registered.ID, m.ID); err != nil {
-		t.Fatalf("ApproveDevice of a registered device: %v", err)
-	}
-	if err = db.ApproveDevice(ctx, registered.ID, m.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("second ApproveDevice = %v, want ErrNotFound", err)
-	}
-	if _, err = db.GetDeviceByApprovalCode(ctx, registered.ApprovalCode); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("approval code still resolves after approval: %v", err)
-	}
-	if err = db.RevokeDevice(ctx, registered.ID, domain.DeviceRegistered); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("RevokeDevice of a device approved since it was read as registered = %v, want ErrNotFound", err)
-	}
-	if got, err = db.GetDevice(ctx, registered.ID); err != nil || got.Status != domain.DeviceApproved {
-		t.Fatalf("device after a refused revoke = %+v, %v; want it still approved", got, err)
+	if got, gerr := db.GetDevice(ctx, registered.ID); gerr != nil || got.Status != domain.DeviceRegistered {
+		t.Fatalf("device after a refused revoke = %+v, %v; want it still registered", got, gerr)
 	}
 	if err = db.RevokeDevice(ctx, pending.ID, ""); err != nil {
 		t.Fatalf("RevokeDevice: %v", err)
-	}
-	if err = db.ApproveDevice(ctx, pending.ID, m.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("ApproveDevice of a revoked device = %v, want ErrNotFound", err)
 	}
 	dup := newDevice(t, m, "42", domain.DeviceApproved)
 	dup.Credential = registered.Credential
@@ -396,28 +435,6 @@ func TestDeviceNeedsTheMembersIdentity(t *testing.T) {
 	}
 	if err := db.RegisterDevice(ctx, newDevice(t, other, "43", domain.DeviceRegistered)); err != nil {
 		t.Fatalf("RegisterDevice through the member's own identity: %v", err)
-	}
-}
-
-// Two keys can derive one approval code. Such a code approves neither, so
-// a key ground to match a waiting device's code cannot take its approval.
-func TestSharedApprovalCodeApprovesNothing(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	db := openTestDB(t)
-	m := edgeMemberWithIdentity(t, db, "42")
-	first, second := newDevice(t, m, "42", domain.DevicePending), newDevice(t, m, "42", domain.DevicePending)
-	for _, dev := range []*domain.Device{first, second} {
-		if err := db.RegisterDevice(ctx, dev); err != nil {
-			t.Fatalf("RegisterDevice: %v", err)
-		}
-	}
-	if _, err := db.db.ExecContext(ctx, `UPDATE member_devices SET approval_code = ? WHERE id = ?`,
-		first.ApprovalCode, second.ID); err != nil {
-		t.Fatalf("collide codes: %v", err)
-	}
-	if got, err := db.GetDeviceByApprovalCode(ctx, first.ApprovalCode); !errors.Is(err, ErrConflict) {
-		t.Fatalf("shared code = %+v, %v; want ErrConflict", got, err)
 	}
 }
 
@@ -492,140 +509,6 @@ func TestDeleteMemberRemovesIdentitiesDevicesAndInvitations(t *testing.T) {
 	}
 }
 
-func invitationDevice(t *testing.T, inv *domain.Invitation, subject string) *domain.Device {
-	t.Helper()
-	return &domain.Device{Invitation: inv.ID, Provider: "github", Subject: subject, Login: "octo",
-		Credential: testKey(t, ""), Label: "laptop", Status: domain.DevicePending}
-}
-
-// Devices wait on an invitation without a member. Approving one accepts
-// the invitation for that device's account in one transaction and deletes
-// the others; an expired invitation's devices are neither listed nor
-// approvable, and the next registration deletes them.
-func TestInvitationDevices(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	db := openTestDB(t)
-	admin := mustCreateSuperAdmin(t, db)
-	inv := mustInvite(t, db, admin.ID, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
-	now := time.Now()
-	invitee, forged := invitationDevice(t, inv, "42"), invitationDevice(t, inv, "666")
-	for _, dev := range []*domain.Device{invitee, forged} {
-		if err := db.RegisterInvitationDevice(ctx, dev, now); err != nil {
-			t.Fatalf("RegisterInvitationDevice: %v", err)
-		}
-	}
-	if members, _ := db.ListMembers(ctx); len(members) != 1 {
-		t.Fatalf("members while devices wait = %d, want 1", len(members))
-	}
-	if err := db.ApproveDevice(ctx, invitee.ID, admin.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("ApproveDevice of an invitation device = %v, want ErrNotFound", err)
-	}
-	m, err := db.AcceptInvitationDevice(ctx, invitee.ID, admin.ID, edgeMember("octo"), now)
-	if err != nil || m.Role != domain.RoleAdmin {
-		t.Fatalf("AcceptInvitationDevice = %+v, %v", m, err)
-	}
-	got, err := db.GetDevice(ctx, invitee.ID)
-	if err != nil || got.Member != m.ID || got.Invitation != "" || got.Status != domain.DeviceApproved || got.ApprovedBy != admin.ID {
-		t.Fatalf("device after acceptance = %+v, %v", got, err)
-	}
-	if bound, gerr := db.GetMemberByIdentity(ctx, "github", "42"); gerr != nil || bound.ID != m.ID {
-		t.Fatalf("identity after acceptance = %+v, %v", bound, gerr)
-	}
-	if _, err = db.GetDevice(ctx, forged.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("the other waiting device = %v, want deleted", err)
-	}
-	if _, err = db.AcceptInvitationDevice(ctx, forged.ID, admin.ID, edgeMember("x"), now); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("accepting through a deleted device = %v", err)
-	}
-
-	expiring := mustInvite(t, db, admin.ID, domain.Invitation{Provider: "github", Login: "dana", Role: domain.RoleViewer})
-	stale := invitationDevice(t, expiring, "77")
-	if err = db.RegisterInvitationDevice(ctx, stale, now); err != nil {
-		t.Fatal(err)
-	}
-	past, err := encodeTime(now.Add(-time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.db.ExecContext(ctx, `UPDATE identity_invitations SET expires_at = ? WHERE id = ?`, past, expiring.ID); err != nil {
-		t.Fatal(err)
-	}
-	if devs, _ := db.ListDevices(ctx, ""); len(devs) != 1 || devs[0].ID != invitee.ID {
-		t.Fatalf("devices after the invitation expired = %+v, want only the approved one", devs)
-	}
-	if _, err = db.GetDeviceByApprovalCode(ctx, stale.ApprovalCode); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("approval code of an expired invitation's device = %v, want ErrNotFound", err)
-	}
-	if _, err = db.AcceptInvitationDevice(ctx, stale.ID, admin.ID, edgeMember("dana"), now); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("accepting an expired invitation = %v, want ErrNotFound", err)
-	}
-	other := mustInvite(t, db, admin.ID, domain.Invitation{Provider: "github", Login: "erin", Role: domain.RoleViewer})
-	if err = db.RegisterInvitationDevice(ctx, invitationDevice(t, other, "88"), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.GetDevice(ctx, stale.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("an expired invitation's device after the next registration = %v, want deleted", err)
-	}
-}
-
-// A device that moves to another invitation is a new device there, so an
-// approval of the id its approver saw finds nothing, creates nothing and
-// leaves the new device waiting.
-func TestApprovalAfterTheDeviceMovedIsRefused(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	db := openTestDB(t)
-	admin := mustCreateSuperAdmin(t, db)
-	shown := mustInvite(t, db, admin.ID, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
-	joined := mustInvite(t, db, admin.ID, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
-	now := time.Now()
-	dev := invitationDevice(t, shown, "42")
-	if err := db.RegisterInvitationDevice(ctx, dev, now); err != nil {
-		t.Fatal(err)
-	}
-	moved, err := db.MoveInvitationDevice(ctx, dev.ID, joined.ID, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if moved.ID == dev.ID || moved.Invitation != joined.ID || moved.Credential != dev.Credential ||
-		moved.Subject != dev.Subject || moved.Label != dev.Label || moved.ApprovalCode != dev.ApprovalCode {
-		t.Fatalf("moved device = %+v, want a new id for the same key, account and label on %s", moved, joined.ID)
-	}
-	if _, err = db.AcceptInvitationDevice(ctx, dev.ID, admin.ID, edgeMember("octo"), now); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("approval of the device id before the move = %v, want ErrNotFound", err)
-	}
-	if members, _ := db.ListMembers(ctx); len(members) != 1 {
-		t.Fatalf("members after the refused approval = %d, want 1", len(members))
-	}
-	if _, err = db.GetMemberByIdentity(ctx, "github", "42"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("identity after the refused approval = %v, want none bound", err)
-	}
-	for _, inv := range []*domain.Invitation{shown, joined} {
-		if got, gerr := db.GetInvitation(ctx, inv.ID); gerr != nil || got.ConsumedAt != nil {
-			t.Fatalf("invitation %s after the refused approval = %+v, %v; want open", inv.ID, got, gerr)
-		}
-	}
-	got, err := db.GetDeviceByCredential(ctx, dev.Credential)
-	if err != nil || got.ID != moved.ID || got.Status != domain.DevicePending || got.Invitation != joined.ID || got.Member != "" {
-		t.Fatalf("device after the refused approval = %+v, %v; want %s pending on %s", got, err, moved.ID, joined.ID)
-	}
-	for i := range MaxWaitingDevices {
-		if err = db.RegisterInvitationDevice(ctx, invitationDevice(t, shown, strconv.Itoa(100+i)), now); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err = db.MoveInvitationDevice(ctx, moved.ID, shown.ID, now); !errors.Is(err, ErrLimit) {
-		t.Fatalf("move to an invitation with %d waiting = %v, want ErrLimit", MaxWaitingDevices, err)
-	}
-	if got, err = db.GetDevice(ctx, moved.ID); err != nil || got.Invitation != joined.ID {
-		t.Fatalf("device after the refused move = %+v, %v; want it kept on %s", got, err, joined.ID)
-	}
-	if m, err := db.AcceptInvitationDevice(ctx, moved.ID, admin.ID, edgeMember("octo"), now); err != nil || m.Role != domain.RoleAdmin {
-		t.Fatalf("approval of the device the move created = %+v, %v", m, err)
-	}
-}
-
 // Unlinking an identity revokes its devices and keeps them listed, so
 // their keys stay refused; the member and its other devices stay.
 func TestUnlinkIdentityRevokesItsDevices(t *testing.T) {
@@ -652,46 +535,5 @@ func TestUnlinkIdentityRevokesItsDevices(t *testing.T) {
 	}
 	if _, err := db.GetMember(ctx, m.ID); err != nil {
 		t.Fatalf("member after unlink: %v", err)
-	}
-}
-
-// A device approval is decided with the approver's right in the same write:
-// an admin cannot approve the device of a member promoted to super admin
-// since, while a super admin and the machine's administrator still can.
-func TestApproveDeviceChecksTheApproverInTheWrite(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	db := openTestDB(t)
-	m := edgeMemberWithIdentity(t, db, "42")
-	admin := &domain.Member{DisplayName: "Ada", PublicKey: testKey(t, "ada"), Color: "#e6194b", Role: domain.RoleAdmin}
-	super := &domain.Member{DisplayName: "Sam", PublicKey: testKey(t, "sam"), Color: "#3cb44b", Role: domain.RoleSuperAdmin}
-	for _, a := range []*domain.Member{admin, super} {
-		if err := db.CreateMember(ctx, a); err != nil {
-			t.Fatal(err)
-		}
-	}
-	waiting := func() *domain.Device {
-		t.Helper()
-		dev := newDevice(t, m, "42", domain.DeviceRegistered)
-		if err := db.RegisterDevice(ctx, dev); err != nil {
-			t.Fatal(err)
-		}
-		return dev
-	}
-	first := waiting()
-	if _, err := db.SetMemberRole(ctx, m.ID, domain.RoleSuperAdmin, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.ApproveDevice(ctx, first.ID, admin.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("an admin approving a super admin's device = %v, want ErrConflict", err)
-	}
-	if err := db.ApproveDevice(ctx, first.ID, super.ID); err != nil {
-		t.Fatalf("a super admin's approval: %v", err)
-	}
-	if err := db.ApproveDevice(ctx, waiting().ID, ""); err != nil {
-		t.Fatalf("the machine's administrator's approval: %v", err)
-	}
-	if err := db.ApproveDevice(ctx, "dev-missing", admin.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("approving a missing device = %v, want ErrNotFound", err)
 	}
 }

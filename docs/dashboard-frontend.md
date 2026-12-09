@@ -753,9 +753,8 @@ A different member or server clears the list. While the page shows a saved
 snapshot and the list has not been read, Needs you lists the saved sessions the
 dashboard's own rule puts in Needs you, to open but not answer. A failed read
 shows its own error unless the saved-state banner already shows one. The badge counts the same list's
-requests, plus the devices waiting for approval and the merge proposals to the
-viewer, as the sidebar's Needs you does; their board cards (`DeviceCard`,
-`MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
+requests, plus the merge proposals to the viewer, as the sidebar's Needs you
+does; their board cards (`MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
 the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
 disconnected, blocked, needs input, failed, ended, and a kind this dashboard
@@ -1785,10 +1784,10 @@ Removal also repairs the selection and open route before any refresh awaits.
   `device-pending`, `admit-failed` (the server failed while admitting the
   device; says to retry), and `server-refused` for the server's other
   refusals.
-  The `device-pending` page says an admin approves the device from Needs
-  you, or the member from an approved device, and shows `sudo aether-server
-  device approve <code>` only when the refusal carries `approval_code`. A
-  failure without a refusal on a link through an edge is `edge` when the
+  The `device-pending` page, which only a server older than this release
+  causes, says that server still approves each device and leaves the
+  command to the server's own words under Technical details. A failure
+  without a refusal on a link through an edge is `edge` when the
   error names the edge's host: the edge did not answer, so it refused
   nothing. `src/store/edge-sync.test.ts` pins the class of each kind. The
   capabilities probe records
@@ -2069,13 +2068,12 @@ where a resend is deduped or refused and the eventual result still shows:
 | Close dialog **Merged** / **Abandoned**, over another verb's pending prediction | Closing… | The dialog's **Cancel** closes it at any time; the answer shows as a toast |
 | Workspace settings **Save**, budget **Set** / **Clear budget** | Saving… / Clearing… | The dialog's own **Cancel** closes it at any time; the call sets values, so a repeat is harmless |
 | **Save identity** | Saving… | No: a second save could reach the server before the first and be overwritten by it |
-| Needs you device card **Approve** / **Deny** | Approving… / Denying… | No: a second decision would race the first |
 | Settings **Connect my GitHub account** | Connecting as *account* (*provider*) | No: each press asks the server for a new claim code |
-| Device **Approve** / **Revoke** (confirm dialog) | Approving… / Revoking… | The dialog's **Cancel** turns into **Close**; it and `Esc` close the dialog while the request keeps going. A late success still refreshes the list and toasts but leaves the approval code field alone, since it may hold a code typed since; a late failure shows as a toast |
+| Device **Revoke** (confirm dialog) | Revoking… | The dialog's **Cancel** turns into **Close**; it and `Esc` close the dialog while the request keeps going. A late success still refreshes the list and toasts; a late failure shows as a toast |
 | Schedule **Unschedule** | Unscheduling… | No |
 | Invite code **Generate code** | Generating… | No: each call mints a new code |
-| Roster **Remove** (confirm dialog) | Removing… | Closes the dialog, as for Device **Approve** |
-| Giving up your own admin role (confirm dialog) | Becoming *role*… | Closes the dialog, as for Device **Approve** |
+| Roster **Remove** (confirm dialog) | Removing… | Closes the dialog, as for Device **Revoke** |
+| Giving up your own admin role (confirm dialog) | Becoming *role*… | Closes the dialog, as for Device **Revoke** |
 | Logins **Automatic** / **Use for shares** switch, **Move up** / **Move down** (Agents) | Saving… / Moving… | No: the control stays locked until the server answers and the list is read again |
 | Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Invite** | Inviting…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |
@@ -2785,31 +2783,9 @@ they come from the room, which the session's `state` does not cover, so push and
 Failed and Disconnected rows show their reason in full-contrast text, as a
 Needs you row does.
 
-A device waiting for approval is not a session, so `deviceNeeds` in the same
-file turns it into a card for an admin, and a member's own pending device
-into a card for that member. The store's `devices` come from
-`member.device.list`, which names whom approving admits each waiting
-device as. It is read at hydration, on each `member.device` event (published
-under the workspace id `server`, so the event's unknown workspace does not
-drop it), and whenever the tab returns to the foreground or the browser
-comes back online, which catches a failed read and an approval made with
-`sudo cfd-server device approve`, which publishes no event:
-
-| Device | Who it needs | Reason line | Actions |
-| --- | --- | --- | --- |
-| Pending, waiting on an invitation | an admin | laptop (github mallory) wants to join as collaborator | **Approve** (`member.device.approve {device_id}`), **Deny** (`member.device.revoke`) |
-| Pending, a member's | an admin | laptop (github bob) signed in as Bob | the same |
-| Registered under `account`, on a server now under `approved-devices` (from `server.edge`) | an admin | laptop (github bob) signed in as Bob and is not approved | the same |
-| Pending, the viewer's own | the member, not an admin | New device laptop signed in as you | the same |
-| Pending, waiting on the viewer's account link | the member, not an admin | laptop (github bob-gh) is waiting on your account link | the same |
-
-The card shows the account, the key fingerprint and whom approving admits
-it as, and waits since the device was recorded. No card carries an
-approval code. Merge proposal cards ([Members, devices and
-Profile](#members-devices-and-profile)), then device cards, list before
-sessions in the board's Needs you and above the Map. The sidebar's Needs you
-counts them and shows one row, "laptop waiting for approval" or "2 devices
-waiting for approval", that opens the board.
+Merge proposal cards ([Members, devices and
+Profile](#members-devices-and-profile)) list before sessions in the board's
+Needs you and above the Map, and the sidebar's Needs you counts them.
 
 A condition that applies to someone else leaves the session in Working with
 "Waiting for Alice", labelled Waiting when the session needs its owner. A
@@ -9104,10 +9080,9 @@ join link once, with **Copy link**; **Invite code** mints a one-time code
 for an SSH-key join (`member.invite`), shown only there. The server records
 every new invitation for a GitHub account; an email invitation an earlier
 version stored for another provider shows that provider, such as
-`dana@example.com on google`. **Learn more** says what the link admits
-under each policy: under `account` opening it makes the account a member;
-under `approved-devices` its device waits until an admin approves it from
-Needs you.
+`dana@example.com on google`. **Learn more** says what the link admits:
+opening it makes the account a member, and every device it signs in on
+reaches the server.
 
 **Invite** on the Account tab lists the invitation at once with
 **Creating…** in place of its expiry, then swaps in the server's row. The
@@ -9130,18 +9105,13 @@ dismissed, its action does nothing, and a later answer to that invite is
 not shown. **Generate code** reads
 "Generating…", then "Still waiting for the server…".
 
-**Devices** (`src/routes/devices/`) lists the computers members reach the
-server with through an edge: the member's own, or every member's for an
-admin, with status **Approved**, **Pending**, **Registered** (admitted by
-signing in under `edge-access account`) or **Revoked**, and the key
-fingerprint. Approving by id is the Needs you card's
-([Session state](#session-state)); this tab approves by an approval code typed in
-from that device, which no row shows: **Review** looks the code up with
-`member.device.lookup`, and a dialog shows the device, its account, its
-fingerprint, and the member and role approving admits it as, before
-**Approve** sends `member.device.approve` with the device id and the code.
-**Revoke** shows on the member's own devices, on a device still waiting,
-and, for a super admin, on every device; it shows every server refusal
+**Devices** (`src/routes/devices/`) lists the computers whose GitHub
+account signed in through an edge: the member's own, or every member's for
+an admin, with status **Signed in** (`registered`, or `approved` by a
+person or a claim), **Waiting** (`pending`, from a server that still
+approves each device) or **Revoked**, and the key fingerprint. **Revoke**
+shows on the member's own devices, on a device no person approved, and,
+for a super admin, on every device; it shows every server refusal
 verbatim. The
 list is an `InsetList`; until it arrives, three row skeletons stand in after
 ~200ms ("Loading devices").
@@ -9180,10 +9150,10 @@ dashboard, and updates the viewer's own name when it is theirs.
 `member.identity.list` (readable by the member or an admin), the member's
 tailnet login, SSH key fingerprint, GitHub accounts and devices with their
 status, re-read whenever the devices are (a `member.device` event or a
-wake), since approving a device binds an account. **Link a GitHub account**
+wake), since signing in with a link binds an account. **Link a GitHub account**
 sends `member.identity.link` for the viewer and shows the join link with
 the next step: open it on a device signed in as that account, or `aether
-link '<link>'`, then approve that device. **Merge with another member**
+link '<link>'`; that sign-in binds the account. **Merge with another member**
 opens a dialog with two tabs:
 
 - **Get a merge code** sends `member.merge.start` and shows the code, a
@@ -9911,8 +9881,7 @@ Categories:
   install`, hides **Install** and offers that command with a copy button.
 - **Remote access**, when the server answers `server.edge` (the `edge`
   store slice, read at hydration): the **Edge** URL or `Off`, the copyable
-  **Server id**, the **Access policy** in words with its raw value beside it
-  (`Approved devices only` `approved-devices`), the **Owner**
+  **Server id**, the **Owner**
   (`<login> (github)` or `Unclaimed`) and the **Connection**: `Connected`,
   `Not connected`, or `Connected, but the edge has not recorded this server`
   while the edge reports it unclaimed. For an admin of a server with no
@@ -10135,7 +10104,7 @@ name (muted offline), its role and Online or Offline, and its action:
   server this computer already links opens the board without a link.
 - **Join** on the row of a join link, named by the listed server it
   invites to when the edge lists it, else by its server id, with the role
-  and `Invite link`, and no dot until the server is the account's. It sends the link to `edge.join`, which pins the host
+  and `Invite link`, and no dot until the server is the account's. It sends the link to `edge.join`, which admits the device at once and pins the host
   key the link's server id derives from.
 - **Claim** on a claim link's `Your new server` row (`Claim link · makes
   @<login> its admin`). It sends the code to `edge.claim` through the edge
@@ -10158,8 +10127,9 @@ claim-code`, each command on one line in a block that scrolls sideways
 beside its copy button. A pasted link folds it, since the link's row is
 what to use next.
 
-A link's refusal shows on its row word for word, including a server's
-`device-pending` text; nothing retries by itself. `join-wrong` adds **Sign
+A link's refusal shows on its row word for word, including the
+`device-pending` text of a server older than this release; nothing retries
+by itself. `join-wrong` adds **Sign
 in with another account** and `identity-stale` **Sign in again**, which
 start a new sign-in on the same screen; `not-signed-in` and
 `token-revoked` return to signing in with the refusal above the button. A
@@ -11246,8 +11216,7 @@ disclosure: every group starts expanded and closes when its header is pressed.
 They also cover an unopened finish: the row and a nested subsession keep the text
 colour and say so in their names until `finish_unopened` clears. They also
 cover a session row's age, owner mark, people stack and details box.
-`src/lib/needs-you.test.ts` has one case per Needs you condition, and the
-device cards an admin and a member see.
+`src/lib/needs-you.test.ts` has one case per Needs you condition.
 `src/routes/board/lanes/model.test.ts` covers lane segments from status
 history, section order and folding, axis ticks and link
 bundling; the board test's `lanes view` cases cover the tree keyboard, the

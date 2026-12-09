@@ -17,7 +17,7 @@ import { useStore } from '@/store'
 function Sessions() {
   const mobile = useIsMobile()
   const items = useAttention((s) => s.items)
-  const { devices, merges } = useAccountNeeds()
+  const { merges } = useAccountNeeds()
   const lanes = useStore((s) => s.sessionsLanes)
   useEffect(() => {
     if (!mobile) redirectRoute(useStore, { name: 'board', params: {} })
@@ -29,7 +29,7 @@ function Sessions() {
       {lanes ? <SessionLanes /> : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-2">
           <WaitingLaunches />
-          <SidebarRuns regroup={(groups) => byAttention(groups, items, devices.length + merges.length)} />
+          <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length)} />
         </div>
       )}
     </div>

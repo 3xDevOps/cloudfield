@@ -75,9 +75,6 @@ func (s *Server) slackLink(ctx context.Context, member domain.MemberID, _ json.R
 	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
 		return nil, perr
 	}
-	if perr := s.requireApprovedCaller(ctx, method, false); perr != nil {
-		return nil, perr
-	}
 	svc, perr := s.slack(method)
 	if perr != nil {
 		return nil, perr

@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -65,22 +64,10 @@ func TestMemberVisibilityFollowsWorkspaceAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for label, creator := range map[string]*domain.Member{"invA": w.a, "invB": w.b} {
-		inv := &domain.Invitation{Provider: "github", Login: "login-" + label, Role: domain.RoleCollaborator, CreatedBy: creator.ID,
-			ExpiresAt: time.Now().Add(time.Hour), SecretHash: edgeproto.HashToken(edgeproto.NewJoinSecret())}
-		if err := ids.CreateInvitation(ctx, inv); err != nil {
-			t.Fatal(err)
-		}
-		dev := &domain.Device{Invitation: inv.ID, Provider: "github", Subject: "sub-" + label, Login: inv.Login,
-			Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: label, Status: domain.DevicePending}
-		if err := ids.RegisterInvitationDevice(ctx, dev, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for who, want := range map[string][]string{
-		"S": {"A", "B", "N", "P", "S", "U", "invA", "invB"},
-		"A": {"A", "P", "U", "invA"},
-		"B": {"B", "P", "U", "invB"},
+		"S": {"A", "B", "N", "P", "S", "U"},
+		"A": {"A", "P", "U"},
+		"B": {"B", "P", "U"},
 		"U": {"U"},
 		"N": {"N"},
 	} {

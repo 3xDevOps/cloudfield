@@ -200,7 +200,7 @@ func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res reso
 			"The edge's operator updates it; until then, connect with a code from cloudfield mcp.")
 		return
 	}
-	if signed := q.Get(edgeproto.ParamAssertion); signed != "" && res.universal() && h.ssh.EdgeAccess() == edgeproto.PolicyAccount {
+	if signed := q.Get(edgeproto.ParamAssertion); signed != "" && res.universal() {
 		a, name, aerr := h.assertion(r.Context(), signed, req, h.edgeBrowser(r), bound)
 		if aerr != nil {
 			h.renderError(w, "Cannot connect with your edge sign-in: "+aerr.Error()+". Start the connection again from ChatGPT or Claude.")

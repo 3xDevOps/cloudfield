@@ -128,7 +128,7 @@ function useNames() {
 export function SignInsSection({ client, self, focus }: { client: Api; self: Member; focus?: boolean }) {
   const caps = useCapability()
   const merges = useStore((s) => Object.keys(s.mergedInto).length)
-  // Re-read whenever member.device or a wake re-reads the devices: an approval binds an account.
+  // Re-read whenever member.device or a wake re-reads the devices: signing in with a link binds an account.
   const devices = useStore((s) => s.devices)
   const [identities, setIdentities] = useState<MemberIdentities | null>(null)
   const [error, setError] = useActionError()
@@ -242,7 +242,6 @@ function CopyField({ label, value }: { label: string; value: string }) {
 
 function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onClose: () => void }) {
   const [login, setLogin] = useState('')
-  const cli = useCommandName()
   const [pending, setPending] = useState(false)
   const [error, setError] = useActionError()
   const [created, setCreated] = useState<InvitationResult | null>(null)
@@ -274,9 +273,8 @@ function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onCl
               <Code>aether link &apos;{created.link}&apos;</Code> there.
             </p>
             <p className="text-ui-sm text-muted">
-              That device then waits until you approve it from here: <strong>Approve</strong> on its Needs you card, or{' '}
-              <Code>{cli} device approve &lt;device id&gt;</Code>. Approving binds the account to {self.display_name}. A new link replaces this one;
-              the link expires <RelativeTime at={created.invitation.expires_at} />.
+              Signing in there binds the account to {self.display_name}. A new link replaces this one; the link expires{' '}
+              <RelativeTime at={created.invitation.expires_at} />.
             </p>
             <DialogFooter>
               <Button onClick={onClose}>Done</Button>

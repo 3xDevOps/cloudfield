@@ -25,8 +25,8 @@ server hosts the connector endpoint and signs you in.
   [edge.md](edge.md#turning-it-on).
 - A server new enough to serve connectors. Otherwise the edge answers HTTP 501:
   `server <name> (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo aether-server update`.
-- A linked CLI (`cfd link`) on an approved device, a member SSH key or a
-  tailnet connection. Under `edge-access account`, any registered device works.
+- A linked CLI (`cfd link`) on a device that signed in through the edge, a
+  member SSH key or a tailnet connection.
 - A ChatGPT or Claude plan that allows custom connectors (see below).
 - The project edge's address is `https://edge.cloudfield.ai`. A server
   enrolled at its older address, `https://edge.onaether.dev`, needs v0.8.7 or
@@ -39,12 +39,11 @@ In the app, open **Settings → Connections → ChatGPT and Claude**, or pick
 **Connect ChatGPT or Claude** in the command palette (Ctrl+K or ⌘K). The link
 `?page=settings&id=connectors` opens the same section, and the last onboarding
 step links to it. Pick **ChatGPT** or **Claude** for that app's steps. The
-section shows the URL at once. What the third step asks depends on the server's
-[`edge-access`](edge.md#access-policies) policy:
+section shows the URL at once. What the third step asks depends on your
+sign-ins:
 
-- `account`, with a GitHub account linked to you: no code. The page that opens
-  signs you in at the edge. **Watch for the connection** waits up to 10
-  minutes for it.
+- With a GitHub account linked to you: no code. The page that opens signs you
+  in at the edge. **Watch for the connection** waits up to 10 minutes for it.
 - Otherwise: **Get a code** shows a pairing code with a live countdown.
 
 The section checks every 3 seconds and shows **ChatGPT (chatgpt.com)
@@ -266,14 +265,11 @@ servers with their names, ids, your role and whether each asks for a code,
 each with **Continue** beside it, and the servers that cannot take the
 connection with why. It asks even when you have only one server, so you always
 see which server you connect. That server's consent page opens and states the
-server, its id, the client and, under `account`, the member. Then, depending on
-the server's [`edge-access`](edge.md#access-policies) policy:
-
-- `account`: **Connect ChatGPT (chatgpt.com) to <server> as <member>**,
-  with the [scopes](#scopes) and no code. Signing in at the edge already
-  admits you there.
-- `approved-devices`: the page asks for the code. Paste the code from
-  **Settings → Connections → ChatGPT and Claude** in the app, or `cfd mcp`.
+server, its id, the client and the member: **Connect ChatGPT (chatgpt.com) to
+<server> as <member>**, with the [scopes](#scopes) and no code. Signing in at
+the edge already admits you there. A server older than this release that
+still approves each device asks for the code instead: paste the code from
+**Settings → Connections → ChatGPT and Claude** in the app, or `cfd mcp`.
 
 **Continue** posts the edge's signed statement that your GitHub account chose
 this server to the edge, never in a URL. The server binds it to the first
@@ -288,12 +284,11 @@ SSH key or tailnet login. `sudo cfd-server edge status` prints the
 server's own URL, and the universal URL while the server is connected at
 edge protocol 3 or later.
 
-A connector added without a code stops working when the server switches to
-`approved-devices`, when its GitHub account is unbound from the member
-(`cfd member identities`, or deleting the account at the edge), or when the
-member is removed. It has no device, so a method that needs an approved device
-refuses it, as it refuses a device no person approved, and it cannot mint a
-pairing code or a Slack link code. Connectors added at
+A connector added without a code stops working when its GitHub account is
+unbound from the member (`cfd member identities`, or deleting the account at
+the edge), or when the member is removed. It has no device, so it cannot mint
+a pairing code, a Slack link code, an invite code or a claim code. Connectors
+added at
 `<edge>/mcp/<server id>` keep working there.
 
 ### Move a connector to the universal URL
@@ -322,7 +317,7 @@ universal URL, then run `cfd mcp revoke <old id>`.
 
 The universal URL is `https://<relay host>/mcp` of whichever edge the server
 uses, so an operator's own edge has its own. `<edge>/mcp/<server id>` with a
-pairing code works on every edge from protocol 2 and under either policy.
+pairing code works on every edge from protocol 2.
 
 An edge with more than one relay host serves a connector at each of them once
 the edge and the server both speak edge protocol 6. A connector keeps working
@@ -1137,9 +1132,8 @@ once** and **Always allow** per tool. Cloudfield shows no confirmation card of
 its own for these tools, and the [assistant's
 auto-approval](assistant.md#auto-approval) applies only inside
 [`aether_ask_assistant`](#ask-your-assistant) turns. Your role still decides: a
-viewer's launch is refused, as it is in `cloudfield`. A connector's calls are judged
-by the device its code was minted on: a method that needs an approved device
-refuses a connector minted on a registered one.
+viewer's launch is refused, as it is in `cloudfield`. A connector's calls stop
+when the device its code was minted on is revoked.
 
 Each connector can make 30 write calls at once, enough for many parallel
 launches, then regains one every 2 seconds, up to 30 again. Past that, the
@@ -1191,11 +1185,10 @@ The server also keeps a durable audit history of:
   one with its member, or when the edge account that authorized it or its
   device is unlinked or deleted (`connector.removed`)
 - account shares and revocations, member approvals, removals and role changes,
-  device approvals and revocations, edge sign-in removals, member merge
-  acceptances, and Slack link codes and unlinks, however they were made;
-  a device approved with `cfd-server device approve` or
-  `cfd-server device review` on the server is written to the
-  database directly and is not recorded
+  device revocations, edge sign-in removals, member merge acceptances, and
+  Slack link codes and unlinks, however they were made; a device revoked with
+  `cfd-server device review` on the server is written to the database
+  directly and is not recorded
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
@@ -1272,8 +1265,6 @@ A connector also stops working at its next request when:
 
 - the device it was minted on is revoked (`cfd device revoke <device id>`)
 - its member is removed
-- the server runs under `edge-access approved-devices` and that device is not
-  approved
 - its refresh token goes unused for 30 days (`cfd mcp` then no longer lists
   it)
 - the server moved to another edge, or its edge no longer announces the
@@ -1295,7 +1286,6 @@ older release, such as v0.10.0.
 | --- | --- |
 | `connector.code: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart cloudfield-server` | Turn the edge on |
 | `connector.code: this server is not connected to its edge at <edge-url>; an admin sees why with: sudo cloudfield-server edge status` | Fix the edge connection |
-| `connector.code needs an approved device, a member SSH key or a tailnet connection; this connection signed in with device "<label>", which is registered` | An admin approves your device, or run `cfd mcp` from an approved one |
 | `method not found: connector.code; the server is older than this CLI, and an admin updates it with cloudfield server update` | Update the server |
 | `connector.revoke: no connector <id>; cloudfield mcp lists yours` | The id is wrong or already revoked |
 

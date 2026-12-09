@@ -83,8 +83,6 @@ func (s *Server) UniversalConnectorURL() string {
 	return edge.Origin() + edgeproto.PathUniversalMCP
 }
 
-func (s *Server) EdgeAccess() edgeproto.AccessPolicy { return s.cfg.EdgeAccess }
-
 // EdgeBindsSignIn reports whether the edge speaks
 // edgeproto.VersionConnectorSignIn: it posts a ConnectorAssertion bound to
 // the browser and the redirect URI. An older edge puts it in the URL.
@@ -110,14 +108,10 @@ func (s *Server) VerifyConnectorAssertion(signed, clientID, challenge, redirectU
 }
 
 // ConnectorAccountGrant is the grant of a connector authorized by
-// signing in at the edge as account, and the name of its member. Only
-// edge-access account admits one, as it admits a device by signing in
-// alone, and only for an account bound to a member.
+// signing in at the edge as account, and the name of its member. Signing
+// in admits it as it admits a device, only for an account bound to a
+// member.
 func (s *Server) ConnectorAccountGrant(ctx context.Context, account edgeproto.Account) (ConnectorGrant, string, error) {
-	if s.cfg.EdgeAccess != edgeproto.PolicyAccount {
-		return ConnectorGrant{}, "", fmt.Errorf("%s admits approved devices only (edge-access %s), so a connector needs a code from cloudfield mcp",
-			cmp.Or(s.cfg.Name, "this server"), s.cfg.EdgeAccess)
-	}
 	ids, err := s.identityStore()
 	if err != nil {
 		return ConnectorGrant{}, "", err
@@ -288,8 +282,9 @@ func (s *Server) connectorURLFor(ctx context.Context, member domain.MemberID, un
 }
 
 // refuseEdgeSignIn refuses method to a connector authorized by signing
-// in at the edge: a code or link it minted would outlive the checks that
-// cut the connector off.
+// in at the edge, which holds no device: a code, link or host it made
+// would outlive the checks that cut the connector off, and a sign-in
+// alone raises no privilege.
 func refuseEdgeSignIn(ctx context.Context, method string) *protocol.Error {
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if !id.edgeSignIn {
@@ -305,9 +300,6 @@ func refuseEdgeSignIn(ctx context.Context, method string) *protocol.Error {
 func (s *Server) connectorCode(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodConnectorCode
 	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
-		return nil, perr
-	}
-	if perr := s.requireApprovedCaller(ctx, method, false); perr != nil {
 		return nil, perr
 	}
 	if _, perr := s.connectorStore(); perr != nil {
@@ -374,19 +366,13 @@ func (s *Server) RedeemConnectorCode(code string, now time.Time) (ConnectorGrant
 
 // CheckConnectorGrant re-checks a grant as each connector request does:
 // the member still exists and, when the code was minted on an edge
-// device, that device still admits a connection under the current
-// edge-access policy. A revoked device never does; under approved-devices
-// only an approved one does. A grant of an edge account holds only under
-// edge-access account and while the account is bound to the member.
+// device, that device is not revoked. A grant of an edge account holds
+// only while the account is bound to the member.
 func (s *Server) CheckConnectorGrant(ctx context.Context, g ConnectorGrant) error {
 	if g.Subject == "" {
 		return s.checkConnIdentity(ctx, connIdentity{member: g.Member, device: g.Device})
 	}
 	account := edgeproto.Account{Provider: g.Provider, Subject: g.Subject}
-	if s.cfg.EdgeAccess != edgeproto.PolicyAccount {
-		return GrantRefused{Err: fmt.Errorf("it was authorized by signing in at the edge as %s, which edge-access %s does not admit; connect again with a code from cloudfield mcp",
-			accountName(account), s.cfg.EdgeAccess)}
-	}
 	ids, err := s.identityStore()
 	if err != nil {
 		return err
@@ -458,7 +444,7 @@ func (s *Server) connectorList(ctx context.Context, member domain.MemberID, _ js
 		universal = s.offered(notices, universal)
 	}
 	out := protocol.ConnectorListResult{Connectors: make([]protocol.Connector, 0, len(list)), URL: connectorURL, UniversalURL: universal,
-		SignIn: universal != "" && connectorURL == universal && s.cfg.EdgeAccess == edgeproto.PolicyAccount}
+		SignIn: universal != "" && connectorURL == universal}
 	if edge := s.currentEdgeOwner(); universal != "" && edge != nil {
 		for _, o := range edge.RelayOrigins() {
 			out.UniversalURLs = append(out.UniversalURLs, o+edgeproto.PathUniversalMCP)

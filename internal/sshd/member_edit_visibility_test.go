@@ -125,57 +125,41 @@ func TestRevokingAnotherMembersConnectorReadsAsUnknown(t *testing.T) {
 	}
 }
 
-// An approval code for a device the caller may not act on answers lookup
-// and approval exactly as a code no device waits with. Denying a device
-// still waiting is approval; revoking an approved one is not.
-func TestDeviceCodesTheCallerCannotActOnReadAsUnknown(t *testing.T) {
+// An admin revokes a device signing in registered for a member below
+// admin; a device a person approved is its member's or a super admin's to
+// revoke.
+func TestDeviceRevokeRights(t *testing.T) {
 	t.Parallel()
 	w := newScopeWorld(t)
 	ctx := t.Context()
 	ids := identities(t, w.e)
-	device := func(m domain.MemberID, status domain.DeviceStatus) (*domain.Device, string) {
+	subject := "subject-" + string(w.u.ID)
+	if err := ids.BindIdentity(ctx, &domain.Identity{Member: w.u.ID, Provider: "github", Subject: subject, Login: "u", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	device := func(status domain.DeviceStatus) *domain.Device {
 		t.Helper()
-		subject := "subject-" + string(m)
-		if _, err := ids.GetMemberByIdentity(ctx, "github", subject); err != nil {
-			if err := ids.BindIdentity(ctx, &domain.Identity{Member: m, Provider: "github", Subject: subject, Login: string(m), CreatedAt: time.Now()}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		dev := &domain.Device{Member: m, Provider: "github", Subject: subject, Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()),
+		dev := &domain.Device{Member: w.u.ID, Provider: "github", Subject: subject, Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()),
 			Label: "laptop", Status: status}
 		if status == domain.DeviceApproved {
-			dev.ApprovedBy = m
+			dev.ApprovedBy = w.u.ID
 		}
 		if err := ids.RegisterDevice(ctx, dev); err != nil {
 			t.Fatal(err)
 		}
-		return dev, store.ApprovalCode(dev.Credential)
+		return dev
 	}
-	unknown := store.ApprovalCode(edgeproto.DeviceKeyLine(newSigner(t).PublicKey()))
-	lookup := func(code string) error {
-		return w.call(t, "A", protocol.MethodMemberDeviceLookup, protocol.MemberDeviceLookupParams{Code: code}, nil)
+	revoke := func(who string, dev *domain.Device) error {
+		return w.call(t, who, protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil)
 	}
-	approve := func(code string, dev domain.DeviceID) error {
-		return w.call(t, "A", protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{Code: code, DeviceID: string(dev)}, nil)
+	if err := revoke("A", device(domain.DeviceRegistered)); err != nil {
+		t.Errorf("A revokes U's registered device: %v", err)
 	}
-	for _, owner := range []*domain.Member{w.n, w.b} {
-		dev, code := device(owner.ID, domain.DevicePending)
-		refusedAlike(t, "A looks up "+owner.DisplayName+"'s code", lookup(code), lookup(unknown), code, unknown)
-		refusedAlike(t, "A approves "+owner.DisplayName+"'s code", approve(code, dev.ID), approve(unknown, dev.ID), code, unknown)
-	}
-	waiting, code := device(w.u.ID, domain.DevicePending)
-	if err := lookup(code); err != nil {
-		t.Fatalf("A looks up U's code: %v", err)
-	}
-	if err := w.call(t, "A", protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(waiting.ID)}, nil); err != nil {
-		t.Errorf("A denies U's waiting device: %v", err)
-	}
-	approved, _ := device(w.u.ID, domain.DeviceApproved)
-	err := w.call(t, "A", protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(approved.ID)}, nil)
-	if pe := wireErrOf(t, err); pe.Code != protocol.CodeDenied {
+	approved := device(domain.DeviceApproved)
+	if err := revoke("A", approved); wireErrOf(t, err).Code != protocol.CodeDenied {
 		t.Errorf("A revokes U's approved device = %v, want denied", err)
 	}
-	if err := w.call(t, "S", protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(approved.ID)}, nil); err != nil {
+	if err := revoke("S", approved); err != nil {
 		t.Errorf("S revokes U's approved device: %v", err)
 	}
 }

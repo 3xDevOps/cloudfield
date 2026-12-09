@@ -209,7 +209,7 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	t.Logf("%s runs with edge key %s", prevTag, q.fingerprint)
 	q.h = &harness{t: t, github: q.github, signinURL: q.originFor("localhost"), relayURL: q.originFor("127.0.0.1")}
 	clients := q.h.login(alice, bob)
-	servers := []*serverNode{q.h.newServer(edgeproto.PolicyApprovedDevices), q.h.newServer(edgeproto.PolicyApprovedDevices)}
+	servers := []*serverNode{q.h.newServer(), q.h.newServer()}
 	for i, s := range servers {
 		q.claim(clients[i], s.id, s.claimCode(t, time.Now()))
 	}
@@ -805,7 +805,7 @@ func (q *qualify) previousServer(bin, worktree string, c *client) {
 	if !signsControlMessages(worktree) {
 		_, err = q.h.claim(c, code)
 		wantClaimRefused(q.t, "claim of the previous release's server, which does not sign its control messages", err, edgeproto.RefusalClaimUnsigned)
-		s := q.h.newServer(edgeproto.PolicyApprovedDevices)
+		s := q.h.newServer()
 		// Stopped here: the rollback's data check counts the claimed servers.
 		defer s.stop()
 		id, code = s.id, s.claimCode(q.t, time.Now())

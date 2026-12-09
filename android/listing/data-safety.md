@@ -78,7 +78,7 @@ Cloudfield Edge mode adds one more recipient, the edge the publisher runs
 app signs in there and relays the encrypted SSH stream, which the edge cannot
 read. Declare these in addition, **collected**, **not shared**, **required**
 for Edge mode, **not processed ephemerally**, used for **App functionality**
-and **Account management** (sign-in and device approval):
+and **Account management** (sign-in):
 
 | Category | Type | What it is |
 | --- | --- | --- |

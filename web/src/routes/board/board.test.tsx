@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api, ApiError } from '@/lib/api'
-import type { Event, GatewayCapabilities, Run, TimelinePage } from '@/lib/types'
+import type { Event, GatewayCapabilities, MergeProposal, Run, TimelinePage } from '@/lib/types'
 import { Board } from '@/routes/board'
 import { useReply } from '@/routes/board/card-action'
 import { virtualizeAbove } from '@/routes/board/card-list'
@@ -13,7 +13,6 @@ import { useBoard } from '@/routes/board/selectors'
 import '@/routes/diff/conflict-chips'
 import { useStore } from '@/store'
 import { historyBudget } from '@/store/lanes'
-import { optimisticDeadlineMs } from '@/store/optimistic'
 import { toRecord } from '@/store/runs'
 import { applyEvent } from '@/store/sync'
 import {
@@ -21,7 +20,6 @@ import {
   bob,
   fakeApi,
   otherWorkspace,
-  pendingDevice,
   roomMessage,
   run,
   ownerCounts,
@@ -60,6 +58,9 @@ function atBoardWidth(width: number) {
 
 const everyMethod: GatewayCapabilities = { gateway: 'remote', methods: ['*'], ws: [] }
 
+/** A merge proposal to alice, a card that joins the runs in Needs you. */
+const proposal: MergeProposal = { id: 'prop_1', minted_id: alice.id, proposer_id: bob.id, keep_settings_of: bob.id, plan_digest: 'd', expires_at: '2026-10-14T00:10:00Z' }
+
 function seed(runs: Run[], { active = workspace.id, self = alice } = {}) {
   useStore.setState({
     workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace },
@@ -68,6 +69,7 @@ function seed(runs: Run[], { active = workspace.id, self = alice } = {}) {
     info: { ...serverInfo, member: self },
     members: { [alice.id]: alice, [bob.id]: bob },
     devices: [],
+    mergeProposals: [],
     runs: Object.fromEntries(runs.map((r) => [r.id, toRecord(r)])),
     agentList: null,
     pausedRuns: {},
@@ -318,42 +320,6 @@ describe('board columns', () => {
 })
 
 describe('Needs you actions', () => {
-  it('approves a waiting device by its id, listed ahead of the runs', async () => {
-    seed([stopped])
-    useStore.setState({ devices: [pendingDevice()] })
-    vi.mocked(api.memberDeviceApprove).mockResolvedValueOnce(pendingDevice({ status: 'approved' }))
-    renderBoard()
-
-    expect(screen.getByRole('heading', { name: 'Needs you 2' })).toBeDefined()
-    const [first] = column('Needs you').getAllByRole('article')
-    expect(first!.textContent).toContain('laptop (github mallory) wants to join as collaborator')
-    expect(first!.textContent).toContain('SHA256:examplefingerprint')
-    fireEvent.click(within(first!).getByRole('button', { name: 'Approve' }))
-
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Needs you 1' })).toBeDefined())
-    expect(api.memberDeviceApprove).toHaveBeenCalledWith('dev_1')
-    expect(toast.success).toHaveBeenCalledWith('laptop approved')
-  })
-
-  it('labels a waiting device\'s pressed button, locks both, and says when the server is slow', () => {
-    seed([stopped])
-    useStore.setState({ devices: [pendingDevice()] })
-    vi.mocked(api.memberDeviceRevoke).mockImplementationOnce(() => new Promise<never>(() => {}))
-    renderBoard()
-    const [card] = column('Needs you').getAllByRole('article')
-
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      fireEvent.click(within(card!).getByRole('button', { name: 'Deny' }))
-      expect(within(card!).getByRole('button', { name: 'Denying…' })).toHaveProperty('disabled', true)
-      expect(within(card!).getByRole('button', { name: 'Approve' })).toHaveProperty('disabled', true)
-      act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
-      expect(within(card!).getByRole('button', { name: 'Still waiting for the server…' })).toHaveProperty('disabled', true)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
   it('says to open the terminal for a request a Standard run answers there', () => {
     seed([run({ ...working, pending_inputs: [{ id: 'p', session_id: 's', kind: 'permission' }] })])
     renderBoard()
@@ -430,9 +396,9 @@ describe('Needs you actions', () => {
     await userEvent.type(within(await screen.findByRole('dialog')).getByRole('textbox'), 'half a thought')
     const draft = async () => within(await screen.findByRole('dialog', { name: 'Reply to waiting on you' })).getByRole('textbox')
 
-    act(() => useStore.setState({ devices: [pendingDevice()] }))
+    act(() => useStore.setState({ mergeProposals: [proposal] }))
     expect(await draft()).toHaveProperty('value', 'half a thought')
-    act(() => useStore.setState({ devices: [] }))
+    act(() => useStore.setState({ mergeProposals: [] }))
     expect(await draft()).toHaveProperty('value', 'half a thought')
   })
 
@@ -449,7 +415,7 @@ describe('Needs you actions', () => {
     await userEvent.type(first.getByRole('textbox'), 'hello')
     fireEvent.click(first.getByRole('button', { name: 'Send' }))
 
-    act(() => useStore.setState({ devices: [pendingDevice()] }))
+    act(() => useStore.setState({ mergeProposals: [proposal] }))
     const composer = within(await screen.findByRole('dialog', { name: 'Reply to waiting on you' }))
     expect(composer.getByRole('button', { name: 'Sending…' })).toHaveProperty('disabled', true)
     await act(async () => fail(new Error('session is not running')))
@@ -717,7 +683,7 @@ describe('layouts', () => {
 
   it('announces how many items need the viewer', () => {
     seed([stopped, working])
-    useStore.setState({ devices: [pendingDevice()] })
+    useStore.setState({ mergeProposals: [proposal] })
     renderBoard()
     expect(screen.getByRole('status').textContent).toBe('2 need you')
   })
@@ -879,16 +845,6 @@ describe('map view', () => {
     expect(screen.getByRole('heading', { name: 'Sessions 2' })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Show older/ })).toBeNull()
     expect(read).not.toHaveBeenCalled()
-  })
-
-  it('shows a waiting device above the map', async () => {
-    seed([working])
-    useStore.setState({ devices: [pendingDevice()] })
-    renderBoard()
-    await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
-    const waiting = screen.getByRole('region', { name: 'Devices waiting for approval' })
-    expect(within(waiting).getByText('laptop (github mallory) wants to join as collaborator')).toBeDefined()
-    expect(within(waiting).getByRole('button', { name: 'Approve' })).toBeDefined()
   })
 
   it("says the owner filter hid every session only once the chosen person has none left to read", async () => {

@@ -8,7 +8,8 @@ import (
 )
 
 // A join secret travels only in the fragment of the invitation's link and
-// inside SSH, so the edge never sees it.
+// inside SSH, so no request to the edge carries it; the edge's join page,
+// which the link opens, can read it.
 const joinSecretLength = 16
 
 const maxInvitationIDLength = 64

@@ -1,6 +1,5 @@
 import { StateLine } from '@/components/ui/status-dot'
 import { edgeHost } from '@/lib/format'
-import { isApprovalCode, shellQuote } from '@/lib/shell'
 import type { ConnectionState } from '@/lib/stream'
 import type { EdgePath, LinkStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -62,14 +61,13 @@ function unreachableSentence(
   cli: string,
   kind: UnreachableKind,
   link: Pick<LinkStatus, 'addr' | 'edge_url' | 'server_id'> | null,
-  approvalCode: string | null,
   at: Partial<EdgePath> | null = null,
   retiredText: string | null = null,
 ): string {
   const edge = at?.edge || (link?.edge_url ? edgeHost(link.edge_url) : null)
   const id = at?.server_id || link?.server_id || link?.addr
   const server = id ? `server ${id}` : 'the server'
-  const sentence = kindSentence(cli, kind, edge, server, link, approvalCode, retiredText)
+  const sentence = kindSentence(cli, kind, edge, server, link, retiredText)
   if (!at?.online?.length) return sentence
   const online = at.online.map((s) => (s.name ? `${s.name} (${s.id})` : s.id)).join(', ')
   return `${sentence}; ${edge ?? 'the edge'} sees ${online} online, and this dashboard is linked to ${server}`
@@ -81,7 +79,6 @@ function kindSentence(
   edge: string | null,
   server: string,
   link: Pick<LinkStatus, 'edge_url'> | null,
-  approvalCode: string | null,
   retiredText: string | null,
 ): string {
   switch (kind) {
@@ -112,9 +109,7 @@ function kindSentence(
     case 'device-revoked':
       return `${server} revoked this device`
     case 'device-pending':
-      return isApprovalCode(approvalCode)
-        ? `${server} has not approved this device - run sudo aether-server device approve ${shellQuote(approvalCode)} on that host`
-        : `${server} has not approved this device - an admin approves it from Needs you, or you do from an approved device`
+      return `${server} runs an older release and has not approved this device - its admin updates it, or approves it on that host`
     case 'admit-failed':
       return `${server} failed while admitting this device - connect again`
     case 'server-refused':
@@ -134,14 +129,13 @@ export function useConnectionProblem(): string | null {
   const connection = useStore((s) => s.connection)
   const unreachable = useStore((s) => s.unreachable)
   const at = useStore((s) => s.unreachableAt)
-  const approvalCode = useStore((s) => s.approvalCode)
   const retiredText = useStore((s) => s.retiredText)
   const link = useStore((s) => s.linkStatus)
   const cli = useCommandName()
   if (link?.server_configured === false) return null
   if (unreachable) {
     const layer = at?.layer ? pathLayer[at.layer] : layerOf(unreachable, link)
-    return `${layer} failed · ${unreachableSentence(cli, unreachable, link, approvalCode, at, retiredText)}`
+    return `${layer} failed · ${unreachableSentence(cli, unreachable, link, at, retiredText)}`
   }
   if (connection === 'live' || connection === 'connecting') return null
   return connectionLabel[connection]

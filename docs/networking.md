@@ -157,12 +157,11 @@ claim code or link after `--claim`, or a join link goes through the edge. A
 claim link or code given without `--claim`, or any other value with `://`,
 fails with the form to use instead of being dialed as an address.
 
-The server's owner sets who is let in with `edge-access`: `account` (a GitHub
-sign-in is enough) or `approved-devices` (the default; each new device waits for
-a person to approve it). SSH is end to end, so the edge cannot read it, but it
+An invited GitHub account reaches the server from every device it signs in on,
+with no device approval. SSH is end to end, so the edge cannot read it, but it
 sees who connects to which server and when. The [edge guide](edge.md) covers
-the policies, what an attacker needs under each, and claiming. Invitations and
-device approval are in [teams.md](teams.md#through-an-edge).
+what an attacker needs and claiming. Invitations and devices are in
+[teams.md](teams.md#through-an-edge).
 
 An edge can also list [regional relays](edge.md#regional-relays), hosts
 that carry connections on a shorter path. The server then sends HTTPS

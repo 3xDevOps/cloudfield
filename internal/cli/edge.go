@@ -224,9 +224,7 @@ func (e *claimNotConfirmed) Unwrap() error { return e.err }
 
 // DialJoin sends the join secret only in the SSH user name, after the host
 // key proved the server id in the link, so neither the edge nor a server
-// with another id receives it. A server that admits approved devices only
-// refuses the joining device with edgeproto.RefusedDevicePending until an
-// admin approves it.
+// with another id receives it.
 func DialJoin(ctx context.Context, cfg Config, link string) (*Conn, error) {
 	edgeURL, serverID, invitation, secret, err := edgeproto.ParseJoinLink(link)
 	if err != nil {

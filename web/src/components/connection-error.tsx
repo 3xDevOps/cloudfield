@@ -9,7 +9,6 @@ import {
 import { api, type Api } from '@/lib/api'
 import { edgeHost, message } from '@/lib/format'
 import { savedServers, switchServer } from '@/lib/saved-servers'
-import { isApprovalCode, shellQuote } from '@/lib/shell'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
 import type { UnreachableKind } from '@/store/server'
@@ -21,8 +20,6 @@ type ConnectionErrorProps = {
   edge?: string
   /** The server id of that link. */
   serverID?: string
-  /** Set only when nobody can approve this device in the app. */
-  approvalCode?: string | null
   /** The edge address dialed refused as retired; the error carries its text. */
   retired?: boolean
   onRetry: () => void
@@ -55,7 +52,7 @@ function Cmd({ children }: { children: string }) {
  * never be described as one they can, which is why `gateway` is the desktop
  * origin only.
  */
-function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: ConnectionErrorProps, cli: string): ErrorCopy {
+function copyFor({ kind, dead, edge, serverID, retired }: ConnectionErrorProps, cli: string): ErrorCopy {
   if (dead) {
     return {
       icon: KeyRound,
@@ -208,15 +205,8 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       icon: Hourglass,
       eyebrow: 'Waiting for approval',
       title: 'This computer is waiting for approval',
-      description: isApprovalCode(approvalCode) ? (
-        <>
-          This server admits approved devices only, and has not approved this computer&apos;s device key. Nobody
-          can approve it from the dashboard, so on the server run{' '}
-          <Cmd>{`sudo aether-server device approve ${shellQuote(approvalCode)}`}</Cmd>, then retry.
-        </>
-      ) : (
-        "This server admits approved devices only, and has not approved this computer's device key: it is new, or it was registered while signing in was enough. An admin approves it from the dashboard's Needs you, or you do from a device of yours that is already approved. Then retry."
-      ),
+      description:
+        "Your server runs an older release that still approves each device, and it has not approved this computer's device key. Its admin updates the server, or approves this computer on it with the command under Technical details, in the server's words. Then retry.",
       action: 'Retry connection',
     }
   }
@@ -306,7 +296,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
  * rather than sitting inside it: an empty sidebar and an empty board around
  * a toast tell the user nothing about what broke or what to do next.
  */
-export function ConnectionError({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry, client = api }: ConnectionErrorProps) {
+export function ConnectionError({ kind, dead, error, edge, serverID, retired, onRetry, client = api }: ConnectionErrorProps) {
   const cli = useCommandName()
   const caps = useCapability()
   const link = useStore((s) => s.linkStatus)
@@ -330,7 +320,7 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
       setSwitching(null)
     }
   }
-  const content = copyFor({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry }, cli)
+  const content = copyFor({ kind, dead, error, edge, serverID, retired, onRetry }, cli)
   const Icon = content.icon
 
   return (

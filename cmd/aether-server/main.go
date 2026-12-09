@@ -28,7 +28,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
@@ -158,7 +157,7 @@ var subcommandHelp = map[string]string{
 show or change the options file serve reads; set and edit need root
 
 example:
-  sudo cloudfield-server config set edge-access approved-devices
+  sudo cloudfield-server config set edge-reviewer true
 `,
 	"status": `usage: cloudfield-server status [--config <file>]
 
@@ -173,13 +172,12 @@ the database, so it prints those while the server cannot answer
 example:
   sudo cloudfield-server status
 `,
-	"device": `usage: cloudfield-server device approve <code> [--config <file>]
-       cloudfield-server device review [--config <file>]
+	"device": `usage: cloudfield-server device review [--config <file>]
 
-approve a member's edge device by the code it shows, or review and revoke devices
+list the devices members signed in with through the edge, and revoke them
 
 example:
-  sudo cloudfield-server device approve <code>
+  sudo cloudfield-server device review
 `,
 	"dictation": `usage: cloudfield-server dictation install [--gpu] [--config <file>]
        cloudfield-server dictation status [--config <file>]
@@ -214,8 +212,7 @@ role sets a member's role in the store; the last super admin is never
 demoted, and a member who owns workspaces stays an admin
 
 link prints a join link that binds the GitHub account <login> to the member
-when it signs in through it; that device is then approved like any other
-(docs/teams.md#link-or-merge-sign-ins)
+when it signs in through it (docs/teams.md#link-or-merge-sign-ins)
 
 example:
   sudo cloudfield-server member role <member-id> super_admin
@@ -325,7 +322,7 @@ commands:
   config   show | path | set <key> <value> | edit
   update   [--version <tag>]: replace the server and CLI binaries and restart the service
   edge     status | claim-code | trust | leave
-  device   approve <code> | review: approve or revoke members' edge devices
+  device   review: list members' edge devices and revoke them
   member   role <member-id> <role> | link <member-id> --github <login>: set a member's role or link a GitHub account
   host     join-code | join <address> | serve | status | list | remove: add a machine that runs session VMs (docs/machines.md)
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)
@@ -353,7 +350,6 @@ type serveOptions struct {
 	tailnetAutoJoin      *bool
 	tailnetRequireKey    *bool
 	edgeURL              *edgeURLValue
-	edgeAccess           *accessPolicyValue
 	edgeReviewer         *bool
 	conflictCoordination *bool
 	agentUpdate          *bool
@@ -401,13 +397,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeURL = new(edgeURLValue)
 	fs.Var(o.edgeURL, "edge-url",
 		"edge that relays SSH for members without a direct or tailnet route (empty = off; cloudfield-server setup offers "+edgeagent.DefaultURL+")")
-	o.edgeAccess = new(accessPolicyValue(edgeproto.PolicyApprovedDevices))
-	fs.Var(o.edgeAccess, "edge-access",
-		"who may reach this server through the edge: account (signing in with GitHub is enough) or approved-devices "+
-			"(each new device waits until a person approves it); changed only on this host")
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
-			"with cloudfield member link --reviewer; needs edge-access account; changed only on this host")
+			"with cloudfield member link --reviewer; changed only on this host")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
@@ -540,7 +532,6 @@ func serve(args []string) error {
 		TailnetRequireKey: *o.tailnetRequireKey,
 
 		EdgeURL:      string(*o.edgeURL),
-		EdgeAccess:   edgeproto.AccessPolicy(*o.edgeAccess),
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 

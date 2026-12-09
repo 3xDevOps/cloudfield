@@ -98,12 +98,11 @@ func gatewaySignIn(t *testing.T, h *harness, g *localgw.Gateway, user ghUser, la
 
 // The desktop onboarding wizard signs in, claims and links a server
 // through the local gateway alone, then reaches it over that link. It
-// then joins another server by an invitation's link, calling edge.join
-// again while the device waits, as the dashboard does, until that
-// server's admin approves the device by its id.
+// then joins another server by an invitation's link, which admits the
+// device at once.
 func TestGatewaySignsInClaimsAndLinks(t *testing.T) {
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyApprovedDevices)
+	s := h.newServer()
 	testhome.Isolate(t)
 	g, err := localgw.New(localgw.Config{Backend: localgw.NewSSHBackend(cli.Config{})})
 	if err != nil {
@@ -139,40 +138,22 @@ func TestGatewaySignsInClaimsAndLinks(t *testing.T) {
 		t.Fatalf("member.device.list through the gateway = %+v", devices.Devices)
 	}
 
-	other := h.newServer(edgeproto.PolicyApprovedDevices)
+	other := h.newServer()
 	bo := h.login(bob)[0]
 	h.claimServer(bo, other)
 	bctl := h.control(bo, other)
 	join := `{"link":"` + invite(t, bctl, protocol.MemberInvitationCreateParams{Login: alice.Login, Role: "collaborator"}).Link + `"}`
-	eventually(t, "the join to wait for approval", func() error {
+	// The edge refuses the link until the server's directory names the
+	// invitation.
+	eventually(t, "the join through the gateway", func() error {
 		rec := gatewayPost(t, g, "/local/v1/edge.join", join)
-		var body webgate.ErrorBody
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if body.Error == nil || body.Error.Code != protocol.CodeInvalidState {
+		if rec.Code != http.StatusOK {
 			return fmt.Errorf("edge.join = %d: %s", rec.Code, rec.Body)
 		}
-		var data struct {
-			Refusal edgeproto.Refused `json:"refusal"`
-		}
-		if err := json.Unmarshal(body.Error.Data, &data); err != nil || data.Refusal.Kind != edgeproto.RefusedDevicePending {
-			return fmt.Errorf("edge.join refused with %s", body.Error.Data)
-		}
-		return nil
+		return json.Unmarshal(rec.Body.Bytes(), &linked)
 	})
-	var waiting protocol.MemberDeviceListResult
-	if err := bctl.Call(protocol.MethodMemberDeviceList, struct{}{}, &waiting); err != nil {
-		t.Fatal(err)
-	}
-	var deviceID string
-	for _, d := range waiting.Devices {
-		if d.Label == "alice-desktop" && d.Status == "pending" {
-			deviceID = d.ID
-		}
-	}
-	call[protocol.MemberDeviceResult](t, bctl, protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: deviceID})
-	gatewayCall(t, g, "/local/v1/edge.join", join, &linked)
 	if linked.ServerID != other.id || linked.Edge != h.relayURL || linked.Member.Role != "collaborator" {
-		t.Fatalf("edge.join after approval = %+v", linked)
+		t.Fatalf("edge.join = %+v", linked)
 	}
 }
 
@@ -267,7 +248,7 @@ func reachable(t *testing.T, g *localgw.Gateway, what string) {
 // link made in a terminal names, while the gateway runs.
 func TestGatewayNamesTheFailedLayerAndRecovers(t *testing.T) {
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	testhome.Isolate(t)
 	g, err := localgw.New(localgw.Config{Backend: localgw.NewSSHBackend(cli.Config{})})
 	if err != nil {
@@ -305,7 +286,7 @@ func TestGatewayNamesTheFailedLayerAndRecovers(t *testing.T) {
 	// The server is reinstalled under a new id: the edge sees the new one
 	// online, and the gateway's link still names the old one.
 	s.stop()
-	other := h.newServer(edgeproto.PolicyAccount)
+	other := h.newServer()
 	h.claimServer(h.login(alice)[0], other)
 	f = failsAt(t, g, cli.LayerRegistration, s.id, edgeHost, edgeproto.RefusedNotConnected)
 	if len(f.EdgePath.Online) != 1 || f.EdgePath.Online[0].ID != other.id {
@@ -331,7 +312,7 @@ func TestGatewayNamesTheFailedLayerAndRecovers(t *testing.T) {
 		t.Fatalf("link.status names %s after the relink, want %s", status.ServerID, other.id)
 	}
 
-	unclaimed := h.newServer(edgeproto.PolicyAccount)
+	unclaimed := h.newServer()
 	saved.ServerID = unclaimed.id
 	if err := cli.Save(saved); err != nil {
 		t.Fatal(err)

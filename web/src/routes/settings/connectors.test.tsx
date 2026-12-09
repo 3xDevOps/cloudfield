@@ -101,7 +101,7 @@ it('counts a connector added before the code as already there, and says when the
 it('shows the server error and the edge fix when no code can be minted', async () => {
   const msg = 'connector.code: this server has no edge (edge-url is empty)'
   show({
-    serverEdge: vi.fn(async (): Promise<ServerEdge> => ({ edge_url: '', server_id: 'srv', access_policy: 'account', owner: null, connected: false, claimed: false })),
+    serverEdge: vi.fn(async (): Promise<ServerEdge> => ({ edge_url: '', server_id: 'srv', owner: null, connected: false, claimed: false })),
     connectorCode: vi.fn().mockRejectedValue(new ApiError(500, msg)),
   })
   expect(await screen.findByText(/This server has no edge/)).toBeTruthy()

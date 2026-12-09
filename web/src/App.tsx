@@ -33,7 +33,6 @@ export function App() {
   const hydrationError = useStore((s) => s.hydrationError)
   const streamDead = useStore((s) => s.streamDead)
   const unreachable = useStore((s) => s.unreachable)
-  const approvalCode = useStore((s) => s.approvalCode)
   const retiredText = useStore((s) => s.retiredText)
   const edge = useStore((s) => s.linkStatus?.edge_url)
   const serverID = useStore((s) => s.unreachableAt?.server_id ?? s.linkStatus?.server_id)
@@ -170,7 +169,6 @@ export function App() {
               error={hydrationError}
               edge={edge}
               serverID={serverID}
-              approvalCode={approvalCode}
               retired={!!retiredText}
               onRetry={retry}
             />

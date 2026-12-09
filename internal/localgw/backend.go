@@ -573,7 +573,6 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberInvite:           true,
 	protocol.MethodMemberRemove:           true,
 	protocol.MethodHostRemove:             true,
-	protocol.MethodMemberDeviceApprove:    true,
 	protocol.MethodMemberDeviceRevoke:     true,
 	protocol.MethodMemberInvitationCreate: true,
 	protocol.MethodMemberInvitationRevoke: true,

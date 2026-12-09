@@ -156,7 +156,7 @@ func (s *Server) memberInvite(ctx context.Context, member domain.MemberID, param
 	if err := s.requireAdmin(ctx, member, protocol.MethodMemberInvite); err != nil {
 		return nil, err
 	}
-	if err := s.requireApprovedCaller(ctx, protocol.MethodMemberInvite, true); err != nil {
+	if err := refuseEdgeSignIn(ctx, protocol.MethodMemberInvite); err != nil {
 		return nil, err
 	}
 	if s.cfg.InvitesDir == "" {
@@ -177,7 +177,8 @@ func (s *Server) memberInvite(ctx context.Context, member domain.MemberID, param
 		return nil, perr
 	}
 	ttl := time.Duration(p.TTLSeconds) * time.Second
-	code, expires, err := mintInvite(s.cfg.InvitesDir, ttl, member, workspaces)
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	code, expires, err := mintInvite(s.cfg.InvitesDir, ttl, member, id.device, workspaces)
 	if err != nil {
 		return nil, rpcError(err)
 	}

@@ -143,10 +143,9 @@ func helpCmd(args []string) error {
 // agentsQuotes are the places docs/agents.md quotes a command as another
 // program prints it, or as one run on another device: the server's status
 // (internal/sshd/launch_defaults.go, internal/scheduler/agent_login.go),
-// the device approval and a teammate's link.
+// and a teammate's link.
 var agentsQuotes = []string{
 	"keeps naming `cloudfield agent login`",
-	"prints the\n`cloudfield device approve` command",
 	"The teammate runs `cloudfield login`, then\n`cloudfield link '<invite link>'`",
 	"the teammate runs `cloudfield link <host>:2222`",
 }

@@ -33,8 +33,8 @@ const pending: EdgeLogin = {
 
 const signedIn: EdgeStatus = { edges: [{ edge, account }] }
 
-const buildBox: EdgeServer = { id: serverID, name: 'build-box', online: true, role: 'admin', access_policy: 'account', kind: 'self-hosted' }
-const oldBox: EdgeServer = { id: 'zyxwvutsrqponmlkjihgfedcba', name: 'old-box', online: false, role: 'viewer', access_policy: 'account', kind: 'self-hosted' }
+const buildBox: EdgeServer = { id: serverID, name: 'build-box', online: true, role: 'admin', kind: 'self-hosted' }
+const oldBox: EdgeServer = { id: 'zyxwvutsrqponmlkjihgfedcba', name: 'old-box', online: false, role: 'viewer', kind: 'self-hosted' }
 
 const linkResult = { server_id: serverID, edge, user: 'aether', member: { id: 'mem_octo', display_name: 'Octo', role: 'admin' } }
 
@@ -452,7 +452,8 @@ describe('a link handed over by the OS', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     handOver('join', joinLink)
     seed()
-    const text = 'device "laptop", signed in as github account octocat, is waiting for approval. Approve it as an admin:\n  aether device approve ABCD-EFGH'
+    const text = 'device "laptop", signed in as github account octocat, is waiting for approval: this server is older and still approves each device. ' +
+      'Its admin updates it, or approves the device on the server with:\n  sudo aether-server device approve ABCD-EFGH'
     const client = fakeApi({
       localEdgeStatus: vi.fn(async () => signedIn),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),

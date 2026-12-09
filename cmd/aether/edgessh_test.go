@@ -256,7 +256,7 @@ func TestLoginNeverPrintsTheToken(t *testing.T) {
 	}
 	for _, want := range []string{
 		testServerID, "prod", "yes", "self-hosted",
-		"approved-devices: a new device waits for approval", "account: signing in is enough",
+		"approved-devices\n", "account\n",
 		named("cloudfield link <id>"), named("cloudfield link --from-edge <id>"),
 	} {
 		if !strings.Contains(listed, want) {
