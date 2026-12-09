@@ -527,8 +527,8 @@ servers. That is the edge's list, not a connection to a server; the `link`
 lines of step 2 are. Then delete `config.json.before-move`.
 
 The desktop app uses the same token file and links as the CLI on that
-computer, so the steps above move it too. The app's sign-in step for the
-Cloudfield relay shows the notice under the signed-in edge, as text:
+computer, so the steps above move it too. The app's sign-in screen shows
+the notice above the server list, as text:
 `edge-old.example.com says it is retiring on <date> and that its new address
 is https://edge-new.example.com.`, then `You are already signed in at
 https://edge-new.example.com.` when this computer is, else `Confirm that

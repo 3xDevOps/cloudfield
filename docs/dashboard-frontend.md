@@ -1414,8 +1414,11 @@ left of it, then moves its lockup onto the sign-in screen's logo, the
 element marked `data-splash-target`, centre on centre and width on width,
 while the field stops and it and its background fade. Pointer input passes
 through from the start. While it is up it sets `data-splash` on `<html>`,
-which keeps the sign-in screen's logo and words hidden; two thirds into the
-520ms glide it sets `data-splash="rise"` and the words rise in. When the
+which keeps the sign-in screen's logo and words hidden. Each frame of the
+520ms glide it compares where the lockup is drawn with the sign-in screen's
+words (`.signin-rise`), and once the lockup's bottom edge is above them it
+sets `data-splash="rise"` and the words rise in, so a late frame never prints
+the lockup over the headline. When the
 glide's `transitionend` arrives (or at 620ms, for a glide with no distance)
 it removes `data-splash`, so the screen's own logo shows where the lockup
 landed, fades the lockup out over 160ms, since a lockup rastered mid-glide
@@ -10086,10 +10089,9 @@ for a join or claim link the shell hands over. On the desktop a bare
 draggable row along its top holds the window controls; once a server is
 linked the row also holds **Back**, which forgets a handed link and returns
 to the board, or to the error page behind it. Every state shares one
-column, at most 28rem wide. Signed out it starts 28vh from the top, so the
-group sits a little above the middle and the logo keeps its place across
-the button, code and error states; the server list starts 20vh from the top
-(12vh on a phone). The column opens on the Cloudfield lockup, `cloudfield-logo-small.svg` at 200px wide: an image in
+column, at most 28rem wide, which starts 20vh from the top (12vh on a
+phone) in every state, so the logo keeps its place from the button through
+the server list. The column opens on the Cloudfield lockup, `cloudfield-logo-small.svg` at 200px wide: an image in
 the dark theme, a mask in `text` in the light one. The box carries
 `data-splash-target`, which the [launch splash](#launch-splash) lands on.
 
@@ -10107,9 +10109,9 @@ which calls `edge.login.cancel` so the gateway stops polling and the code
 signs nothing in.
 A sign-in already pending when the screen opens resumes. Errors, from
 `edge.login`, a failed sign-in or a sign-in another window replaced, show
-word for word in a failure callout titled `Sign-in did not finish.` above
-the button, which then reads **Sign in again**; a saved sign-in the edge
-revoked is titled `Signed out.`. While no server is linked, the screen asks
+word for word, muted, in a failure callout titled `Sign-in did not
+finish.` above the button, which then reads **Sign in again**; a saved
+sign-in the edge revoked is titled `Signed out.`. While no server is linked, the screen asks
 `link.status` again whenever the window gets focus, so a link made from a
 terminal moves it on to the wizard.
 
@@ -10121,13 +10123,14 @@ asks `Signing out disconnects <server> on this computer until you sign in
 again.`, with **Sign out** and **Cancel**. `src/routes/onboarding/servers.tsx` lists
 the servers `edge.servers` reports in one `InsetList`, each row with the
 shell's connection dot (filled in `state-done` online, hollow offline), its
-name, its role and Online or Offline, and its action:
+name (muted offline), its role and Online or Offline, and its action:
 
 - **Open** on a server the edge lists. The edge supplies that server id,
   and an edge that lists a false id could send a first link to another
-  server, so the row first unfolds `Check this server ID with an admin
-  before you open <name> on this computer.` with the id, a copy button and
-  the command that prints it, and links (`edge.link`, which pins the host key the id
+  server, so the row first unfolds `Make sure this is really <name>: ask
+  the person who runs it to compare this ID with the one their server
+  shows.` with the id and a copy button, then `Their server shows it with:`
+  over `sudo cloudfield-server edge status` in a copyable block, and links (`edge.link`, which pins the host key the id
   derives from) only on **Trust and open**; **Cancel** folds it. The
   server this computer already links opens the board without a link.
 - **Join** on the row of a join link, named by the listed server it
@@ -10141,14 +10144,19 @@ name, its role and Online or Offline, and its action:
 
 The edge's list does not say which servers the account is only invited
 to, so a listed invitation shows **Open** until its join link is opened or
-pasted. **Have a claim or invite link?** takes either link, or a bare claim
-code, and **Use link** turns it into that row; anything else answers `That
-is not a claim or invite link.` A claim link naming another edge than the
+pasted. **Have a link to a server?** (placeholder `Paste an invite or claim
+link` in the UI font; a pasted link shows in the code font) takes either
+link, or a bare claim code, and **Use link** turns it into that row;
+anything else answers `That is not a claim or invite link.` A claim link naming another edge than the
 one signed in to moves the sign-in there, as a handed one does. With no
-servers and no link an `EmptyState` replaces the list, **No servers yet**,
-`Ask an admin to invite @<login>, or set up a server.`, and the
-**Set up your own server** disclosure, which shows the install command
-(`--role server`) and that setup prints the claim link, starts open.
+servers and no link a bordered box the list's width replaces it, with one
+muted line, `No servers yet. Ask the person who runs your server to invite
+@<login>, or set up your own below.`, and the **Set up your own server**
+disclosure starts open. It shows the install command (`--role server`),
+that setup prints the claim link, and `sudo cloudfield-server edge
+claim-code`, each command on one line in a block that scrolls sideways
+beside its copy button. A pasted link folds it, since the link's row is
+what to use next.
 
 A link's refusal shows on its row word for word, including a server's
 `device-pending` text; nothing retries by itself. `join-wrong` adds **Sign

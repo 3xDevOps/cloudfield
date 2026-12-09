@@ -170,7 +170,7 @@ linked:
 1. Click **Sign in with GitHub**. Your browser opens the sign-in page; enter
    the code the app shows there.
 2. The app lists **Your servers**: the servers your GitHub account reaches.
-   Paste the claim link into **Have a claim or invite link?** and click
+   Paste the claim link into **Have a link to a server?** and click
    **Use link**. A **Your new server** row appears; click **Claim**.
 
 Opening the claim link on your computer opens the same screen with the link
@@ -178,10 +178,12 @@ filled in, so after signing in you only click **Claim**. An invite link from
 an admin works the same way and makes a row with **Join**. A server already
 in the list opens with **Open**; the first time on a computer, the row shows
 the server's ID and opens it only on **Trust and open**, so check that ID
-with an admin (`sudo cfd-server edge status` prints it). With no servers the
-screen says **No servers yet**, names the account an admin should invite,
-and shows the install command under **Set up your own server**. Signed in
-with the wrong GitHub account, click **Sign out** beside its name.
+with the person who runs the server (`sudo cfd-server edge status` prints
+it). With no servers the screen says `No servers yet.`, names the account
+to invite, and shows the install command under **Set up your own server**.
+Signed in with the wrong GitHub account, click **Sign out** beside its name.
+When this computer is already linked through that account, it asks first:
+signing out disconnects that server until you sign in again.
 
 Or in a terminal:
 

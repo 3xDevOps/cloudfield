@@ -32,8 +32,13 @@ export type Phase =
 type SignedInEdge = { edge: string; account: EdgeAccount }
 
 // Pre-wrapped: a server's refusal lists the commands that fix it, one per line.
+// Under a title the text is the detail, so it is muted.
 export function ErrorLine({ title, children }: { title?: string; children: string }) {
-  return <Callout tone="failed" role="alert" title={title} className="self-stretch text-left whitespace-pre-wrap">{children}</Callout>
+  return (
+    <Callout tone="failed" role="alert" title={title} className="self-stretch text-left whitespace-pre-wrap">
+      {title ? <span className="text-muted">{children}</span> : children}
+    </Callout>
+  )
 }
 
 export type SignIn = {
@@ -345,7 +350,7 @@ export function EdgeSignIn({
   // the server it reaches through that edge.
   const cuts = current?.edge === shown.edge ? listed.find((s) => s.id === current.server)?.name ?? current.server : null
   return (
-    <div key="servers" data-signed-in className="signin-rise flex w-full flex-col items-center gap-2 text-center">
+    <div key="servers" className="signin-rise flex w-full flex-col items-center gap-2 text-center">
       <h1 className="text-title text-text">Your servers</h1>
       <p className="flex flex-wrap items-center justify-center gap-x-2 text-ui text-muted">
         <Avatar name={login} size="header" />

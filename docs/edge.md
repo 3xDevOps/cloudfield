@@ -344,7 +344,7 @@ and without `--admin` while it has members.
 1. Start the server: `sudo systemctl daemon-reload && sudo systemctl enable
    --now aether-server`.
 2. On your computer, open the claim link (the desktop app's sign-in screen
-   also takes it pasted into **Have a claim or invite link?**), or run `cfd link --claim '<claim link>'` (`aether`
+   also takes it pasted into **Have a link to a server?**), or run `cfd link --claim '<claim link>'` (`aether`
    on Windows, where `cloudfield.cmd` splits a link at its `&`). The claim
    link names its edge, so `--edge` is not needed; `cfd link --claim <code>`
    takes the bare code and claims through `--edge`, else the one edge you are

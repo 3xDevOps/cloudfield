@@ -767,9 +767,9 @@ div.xterm .xterm-viewport {
     }
   }
 
-  /* The first screen's headline, sentence and action rise in one after another,
-     from the last third of the splash's glide; the logo it lands on stays
-     hidden until the glide ends. */
+  /* The first screen's headline, sentence and action rise in one after another
+     once the splash's lockup has glided above them; the logo it lands on
+     stays hidden until the glide ends. */
   .signin-rise > * {
     animation: signin-rise 260ms var(--ease-enter) both;
   }

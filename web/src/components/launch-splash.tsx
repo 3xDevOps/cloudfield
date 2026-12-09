@@ -137,13 +137,21 @@ export function LaunchSplash() {
       if (e.target === lockup) setLeaving('landed')
     }
     lockup.addEventListener('transitionend', settle)
-    const rise = window.setTimeout(() => {
+    // The words rise once the shrinking lockup has passed above them, read
+    // from where it is drawn: a timer would let a late frame print the
+    // lockup over the headline.
+    let frame = requestAnimationFrame(function watch() {
+      const words = document.querySelector('.signin-rise')
+      if (words && lockup.getBoundingClientRect().bottom > words.getBoundingClientRect().top) {
+        frame = requestAnimationFrame(watch)
+        return
+      }
       document.documentElement.dataset.splash = 'rise'
-    }, (LAND_MS * 2) / 3)
+    })
     const end = window.setTimeout(() => setLeaving('landed'), LAND_MS + 100)
     return () => {
       lockup.removeEventListener('transitionend', settle)
-      window.clearTimeout(rise)
+      cancelAnimationFrame(frame)
       window.clearTimeout(end)
     }
   }, [leaving])

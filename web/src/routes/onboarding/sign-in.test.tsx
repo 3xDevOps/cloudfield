@@ -62,7 +62,7 @@ async function row(name: string) {
 }
 
 async function paste(link: string) {
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Have a claim or invite link?' }), { target: { value: link } })
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Have a link to a server?' }), { target: { value: link } })
   fireEvent.click(screen.getByRole('button', { name: 'Use link' }))
 }
 
@@ -193,13 +193,14 @@ describe('the first screen, signed out', () => {
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
 
-  it('shows why a sign-in failed, word for word', async () => {
+  it('shows why a sign-in failed, word for word, as muted detail under the title', async () => {
     seed()
-    const text = 'sign in: code WDJB-MJHT expired before it was confirmed; run cloudfield login again'
+    const text = 'sign in: code WDJB-MJHT expired before it was confirmed'
     const client = fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: { ...pending, state: 'failed' as const, error: text } })) })
     render(<SignInScreen client={client} />)
 
     expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish.${text}`)
+    expect(screen.getByText(text).className).toBe('text-muted')
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
 
@@ -230,11 +231,16 @@ describe('the servers an account reaches', () => {
     render(<SignInScreen client={client} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
-    const check =within(screen.getByRole('region', { name: 'Check build-box' }))
+    const check = within(screen.getByRole('region', { name: 'Check build-box' }))
+    expect(
+      check.getByText('Make sure this is really build-box: ask the person who runs it to compare this ID with the one their server shows.'),
+    ).toBeDefined()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
-    expect(check.getByText('sudo cloudfield-server edge status')).toBeDefined()
+    expect(check.getByRole('button', { name: 'Copy sudo cloudfield-server edge status' })).toBeDefined()
     expect((await row('old-box')).textContent).toContain('Viewer · Offline')
+    expect(within(await row('old-box')).getByText('old-box').className).toContain('text-muted')
+    expect(within(await row('build-box')).getByText('build-box').className).toContain('text-text')
     expect(client.localEdgeLink).not.toHaveBeenCalled()
 
     fireEvent.click(check.getByRole('button', { name: 'Trust and open' }))
@@ -286,14 +292,21 @@ describe('the servers an account reaches', () => {
       />,
     )
 
-    expect(await screen.findByRole('heading', { name: 'No servers yet' })).toBeDefined()
-    expect(screen.getByText('Ask an admin to invite @octocat, or set up a server.')).toBeDefined()
+    expect(await screen.findByText('No servers yet. Ask the person who runs your server to invite @octocat, or set up your own below.')).toBeDefined()
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your servers'])
     expect(screen.queryByRole('list', { name: 'Your servers' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('true')
-    expect(
-      screen.getByText('curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'),
-    ).toBeDefined()
+    const install = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'
+    // Each command stays on one line and scrolls sideways beside its copy button.
+    for (const command of [install, 'sudo cloudfield-server edge claim-code']) {
+      expect(screen.getByText(command).className).toContain('whitespace-pre')
+      expect(screen.getByText(command).className).not.toContain('pre-wrap')
+      expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeDefined()
+    }
     expect(screen.getByText(/Setup ends by printing a claim link/)).toBeDefined()
+    const field = screen.getByRole('textbox', { name: 'Have a link to a server?' })
+    expect(field.getAttribute('placeholder')).toBe('Paste an invite or claim link')
+    expect(field.className).toContain('placeholder:font-sans')
   })
 
   it('claims with a pasted claim link, and says it is one', async () => {
@@ -308,7 +321,9 @@ describe('the servers an account reaches', () => {
     await paste(claimLink)
 
     expect((await row('Your new server')).textContent).toContain('Claim link · makes @octocat its admin')
-    expect(screen.queryByRole('heading', { name: 'No servers yet' })).toBeNull()
+    expect(screen.queryByText(/No servers yet/)).toBeNull()
+    // The claim row is what to use next, so the setup steps fold away.
+    expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'Claim' }))
     await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
     expect(client.localEdgeClaim).toHaveBeenCalledWith(claimCode, edge)
@@ -544,7 +559,7 @@ describe('a link handed over by the OS', () => {
     render(<SignInScreen client={client} />)
     useStore.setState({ route: { name: 'board', params: {} } })
     const unbind = bindRouteToUrl(useStore)
-    expect(await screen.findByRole('heading', { name: 'No servers yet' })).toBeDefined()
+    expect(await screen.findByText(/No servers yet/)).toBeDefined()
 
     handOver('claim', claimLink)
     window.dispatchEvent(new HashChangeEvent('hashchange'))

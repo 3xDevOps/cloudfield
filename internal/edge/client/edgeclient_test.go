@@ -201,7 +201,7 @@ func TestDeviceFlowFinalStates(t *testing.T) {
 		state, want string
 	}{
 		{edgeproto.DeviceDenied, "was refused at"},
-		{edgeproto.DeviceExpired, "expired before it was confirmed"},
+		{edgeproto.DeviceExpired, "sign in: code ABCD-EFGH expired before it was confirmed"},
 		{"server exploded", "server exploded"},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
@@ -220,7 +220,8 @@ func TestDeviceFlowFinalStates(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = c.Wait(context.Background(), l)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
+			// The dashboard shows this error too, so it names no command.
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "login again") {
 				t.Fatalf("Wait error = %v, want %q", err, tc.want)
 			}
 			if _, statErr := os.Stat(filepath.Join(c.dir, TokensFile)); !errors.Is(statErr, os.ErrNotExist) {

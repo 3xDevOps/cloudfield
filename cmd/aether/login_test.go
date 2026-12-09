@@ -99,3 +99,37 @@ func TestLoginJSONPrintsTheCodeFirstAndTheAccountLast(t *testing.T) {
 		t.Errorf("last line = %s, want signed_in as octo on dev-1", raw[1])
 	}
 }
+
+func TestLoginSaysToRunItAgainWhenTheCodeExpires(t *testing.T) {
+	testhome.Isolate(t)
+	edgeKey, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := func(w http.ResponseWriter, status int, v any) {
+		w.Header().Set(edgeproto.HeaderVersion, "1")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	var edge *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+edgeproto.PathEdgeInfo, func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusOK, edgeproto.EdgeInfo{SigninOrigin: edge.URL, Key: edgeKey, Fingerprint: edgeproto.EdgeKeyFingerprint(edgeKey),
+			Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
+	})
+	mux.HandleFunc("POST "+edgeproto.PathDeviceStart, func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusOK, edgeproto.DeviceStartResponse{DeviceCode: "device-code", UserCode: "ABCD-EFGH",
+			VerificationURI: edge.URL + "/device", ExpiresIn: 600, Interval: 1})
+	})
+	mux.HandleFunc("POST "+edgeproto.PathDeviceToken, func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusBadRequest, edgeproto.ErrorBody{Error: edgeproto.DeviceExpired})
+	})
+	edge = httptest.NewServer(mux)
+	t.Cleanup(edge.Close)
+
+	err = runLogin([]string{"--json", "--edge", edge.URL})
+	if want := "sign in: code ABCD-EFGH expired before it was confirmed; run " + cli.SelfCommand() + " login again"; err == nil || err.Error() != want {
+		t.Fatalf("login error = %v, want %q", err, want)
+	}
+}
