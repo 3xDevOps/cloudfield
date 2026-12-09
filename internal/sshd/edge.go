@@ -811,30 +811,49 @@ func DirectoryRoom(ctx context.Context, ids store.IdentityStore, ml MemberLister
 	return nil
 }
 
-// MembersWithoutSignIn are the approved members who can no longer sign in:
-// no GitHub identity, and no tailnet login, or tailnet is false because
-// tailnet sign-in is off. A member that signed in with an SSH key alone is
-// one of them until a link gives it a GitHub account.
-func MembersWithoutSignIn(ctx context.Context, ids store.IdentityStore, ml MemberLister, tailnet bool) ([]*domain.Member, error) {
+// SignInGaps are the members who have no GitHub account, each of whom a
+// link gives one.
+type SignInGaps struct {
+	// Locked are approved members who can no longer sign in: no tailnet
+	// login, or tailnet sign-in is off. A member that signed in with an
+	// SSH key alone is one of them.
+	Locked []*domain.Member
+	// TailnetOnly are approved members who sign in by a tailnet login
+	// alone, which a later release stops accepting.
+	TailnetOnly []*domain.Member
+	// Pending are members a tailnet login left pending, kept because they
+	// own something: nobody admitted them, and a link does.
+	Pending []*domain.Member
+}
+
+// MemberSignInGaps sorts the members without a GitHub account. tailnet is
+// whether the server signs members in by tailnet login.
+func MemberSignInGaps(ctx context.Context, ids store.IdentityStore, ml MemberLister, tailnet bool) (SignInGaps, error) {
 	members, err := ml.ListMembers(ctx)
 	if err != nil {
-		return nil, err
+		return SignInGaps{}, err
 	}
 	bound, err := ids.ListIdentities(ctx)
 	if err != nil {
-		return nil, err
+		return SignInGaps{}, err
 	}
 	signsIn := make(map[domain.MemberID]bool, len(bound))
 	for _, id := range bound {
 		signsIn[id.Member] = true
 	}
-	var out []*domain.Member
+	var gaps SignInGaps
 	for _, m := range members {
-		if !m.Pending && !signsIn[m.ID] && (!tailnet || m.TailnetLogin == "") {
-			out = append(out, m)
+		switch {
+		case signsIn[m.ID]:
+		case m.Pending:
+			gaps.Pending = append(gaps.Pending, m)
+		case tailnet && m.TailnetLogin != "":
+			gaps.TailnetOnly = append(gaps.TailnetOnly, m)
+		default:
+			gaps.Locked = append(gaps.Locked, m)
 		}
 	}
-	return out, nil
+	return gaps, nil
 }
 
 // EdgeDirectoryChanged signals after any change that can alter

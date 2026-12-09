@@ -104,8 +104,9 @@ func TestForwardRunTitleIgnoresNonRunSession(t *testing.T) {
 	}
 }
 
-// A server that no person can sign in to logs the fix, and each member a
-// key alone signed in logs the command that gives it a GitHub account.
+// A server that no person can sign in to, or nobody new can join, logs
+// the fix, and each member without a GitHub account the command that
+// gives it one.
 func TestWarnSignInsNamesTheFixes(t *testing.T) {
 	var logs strings.Builder
 	old := slog.Default()
@@ -131,9 +132,34 @@ func TestWarnSignInsNamesTheFixes(t *testing.T) {
 			t.Errorf("logs lack %q:\n%s", want, logs.String())
 		}
 	}
+
+	// With tailnet sign-in on, Kay signs in by a tailnet login alone and is
+	// told to get a GitHub account before a later release; a member a
+	// tailnet login left pending, kept because it owns something, is listed
+	// apart; and the edge off is spelled out.
+	pat := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Role: domain.RoleViewer, Pending: true}
+	if err = db.CreateMember(context.Background(), pat); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	warnSignIns(context.Background(), db, false, true)
+	link := func(m *domain.Member) string {
+		return "fix=\"sudo cloudfield-server member link " + string(m.ID) + " --github <login>\""
+	}
+	for _, want := range []string{
+		"server: edge-url is empty, so only members with a tailnet login sign in, and nobody new can join",
+		"server: this member signs in by a tailnet login alone, which a later release stops accepting",
+		"member=" + string(kay.ID) + " name=Kay login=kay@example.com " + link(kay) + " or_themselves=\"cloudfield member link --github <login>\"",
+		"server: this member was never admitted, and was kept because it owns",
+		"member=" + string(pat.ID) + " name=Pat login=pat@example.com " + link(pat),
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
 	logs.Reset()
 	warnSignIns(context.Background(), db, true, true)
-	if logs.Len() != 0 {
-		t.Errorf("a server with the edge and a tailnet member logged:\n%s", logs.String())
+	if strings.Contains(logs.String(), "edge-url is empty") || strings.Contains(logs.String(), "can no longer sign in") {
+		t.Errorf("a server with the edge and tailnet sign-in logged:\n%s", logs.String())
 	}
 }

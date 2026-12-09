@@ -539,15 +539,6 @@ type MemberListResult struct {
 	MergedInto map[string]string `json:"merged_into,omitempty"`
 }
 
-// MemberApproveParams: member.approve is admin only.
-type MemberApproveParams struct {
-	MemberID string `json:"member_id"`
-}
-
-type MemberApproveResult struct {
-	Member Member `json:"member"`
-}
-
 // AccountListResult: Accounts are those the caller may launch with;
 // SharedWith are members allowed to launch with the caller's account.
 type AccountListResult struct {

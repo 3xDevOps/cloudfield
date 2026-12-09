@@ -515,21 +515,27 @@ func TestMemberTailnetIdentity(t *testing.T) {
 		t.Fatalf("member with neither a key nor a tailnet login: %v", createErr)
 	}
 
-	if approveErr := db.ApproveMember(ctx, m.ID, ""); approveErr != nil {
-		t.Fatalf("ApproveMember: %v", approveErr)
+	// A tailnet login is set only over the one the member has, and never
+	// to another member's.
+	for name, tc := range map[string]struct{ from, login string }{
+		"held by another member": {"", "carol@example.com"},
+		"over a login it lacks":  {"gita@other.example", "gita@example.com"},
+	} {
+		if serr := db.SetMemberTailnetLogin(ctx, github.ID, tc.from, tc.login); !errors.Is(serr, ErrConflict) {
+			t.Errorf("SetMemberTailnetLogin %s: %v, want ErrConflict", name, serr)
+		}
 	}
-	got, err = db.GetMember(ctx, m.ID)
-	if err != nil {
-		t.Fatalf("GetMember after approve: %v", err)
+	if serr := db.SetMemberTailnetLogin(ctx, github.ID, "", "gita@example.com"); serr != nil {
+		t.Fatalf("SetMemberTailnetLogin: %v", serr)
 	}
-	if got.Pending {
-		t.Error("member still pending after ApproveMember")
+	if got, err = db.GetMemberByTailnetLogin(ctx, "gita@example.com"); err != nil || got.ID != github.ID || got.DisplayName != github.DisplayName {
+		t.Fatalf("member by the login set = %+v, %v; want Gita unchanged but the login", got, err)
 	}
-	if got.TailnetLogin != m.TailnetLogin || got.DisplayName != m.DisplayName {
-		t.Errorf("ApproveMember touched other fields: %+v", got)
+	if serr := db.SetMemberTailnetLogin(ctx, github.ID, "gita@example.com", ""); serr != nil {
+		t.Fatalf("SetMemberTailnetLogin to none: %v", serr)
 	}
-	if err := db.ApproveMember(ctx, "m_missing", ""); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("ApproveMember unknown id: %v, want ErrNotFound", err)
+	if _, gerr := db.GetMemberByTailnetLogin(ctx, "gita@example.com"); !errors.Is(gerr, ErrNotFound) {
+		t.Fatalf("login removed still signs in: %v, want ErrNotFound", gerr)
 	}
 }
 

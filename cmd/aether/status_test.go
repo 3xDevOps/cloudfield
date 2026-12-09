@@ -32,7 +32,7 @@ func TestStatusNotLinkedShowsWhatThisComputerHoldsAndTheFirstStep(t *testing.T) 
 	}
 }
 
-// The approval runs on an admin's machine, which may have no cfd.
+// The link runs on a super admin's machine, which may have no cfd.
 func TestStatusHandsThePendingApprovalToAnAdmin(t *testing.T) {
 	if cli.SelfCommand() == "cloudfield" {
 		t.Fatal("this binary is named cloudfield, so a command handed to an admin cannot be told from one the caller runs")
@@ -41,7 +41,7 @@ func TestStatusHandsThePendingApprovalToAnAdmin(t *testing.T) {
 		protocol.MethodServerInfo: {result: protocol.ServerInfoResult{Member: protocol.Member{ID: "mem-p", Pending: true}}},
 	})
 	r, err := gatherStatus()
-	if err != nil || r.Next != "an admin runs: cloudfield member approve mem-p" {
+	if err != nil || r.Next != "a super admin links your GitHub account: cloudfield member link --github <login> --member mem-p" {
 		t.Fatalf("status of a pending member = next %q, %v; want the admin's command naming cloudfield", r.Next, err)
 	}
 }

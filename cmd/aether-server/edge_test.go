@@ -698,9 +698,10 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 	}
 }
 
-// edge status lists the members who can no longer sign in, each with the
-// console command that links it a GitHub account; a member with a tailnet
-// login only while tailnet sign-in is off.
+// edge status lists the members without a GitHub account, each with the
+// console command that links it one: those who can no longer sign in, and
+// apart from them, while tailnet sign-in is on, those who sign in by a
+// tailnet login alone.
 func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dir := t.TempDir()
@@ -745,12 +746,15 @@ func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
 	line := func(m *domain.Member) string {
 		return "  " + m.DisplayName + " (" + string(m.ID) + "): cloudfield-server member link " + string(m.ID) + " --github <login>\n"
 	}
-	for tailnet, want := range map[bool]string{true: line(kay), false: line(kay) + line(tia)} {
+	locked := "\ncannot sign in, with no GitHub account linked; link each one, which keeps their sessions:\n"
+	tailnetOnly := "\nsign in by a tailnet login alone, which a later release stops accepting; link each a GitHub account, " +
+		"or they run cloudfield member link --github <login> themselves:\n"
+	for tailnet, want := range map[bool]string{true: locked + line(kay) + tailnetOnly + line(tia), false: locked + line(kay) + line(tia)} {
 		out.Reset()
 		if err := printWithoutSignIn(&out, dir, tailnet); err != nil {
 			t.Fatal(err)
 		}
-		if out.String() != "\ncannot sign in, with no GitHub account linked; link each one, which keeps their sessions:\n"+want {
+		if out.String() != want {
 			t.Errorf("tailnet sign-in %v:\n%s\nwant the lines\n%s", tailnet, out.String(), want)
 		}
 	}

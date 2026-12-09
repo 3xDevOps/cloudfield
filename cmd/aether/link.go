@@ -209,8 +209,8 @@ func runLink(args []string) error {
 	colors := attribution.ColorsFor(os.Stdout)
 	who := colors.Member(member.Color, member.DisplayName)
 	if member.Pending {
-		fmt.Printf("%s to %s as %s (%s, pending).\nNext: an admin runs %s\n",
-			colors.Done("Connected"), linkTarget(cfg), who, member.Role, colors.Cmd("cloudfield member approve "+member.ID))
+		fmt.Printf("%s to %s as %s (%s, pending).\nNext: a super admin links your GitHub account: %s\n",
+			colors.Done("Connected"), linkTarget(cfg), who, member.Role, colors.Cmd("cloudfield member link --github <login> --member "+member.ID))
 	} else {
 		fmt.Printf("%s to %s as %s (%s).\n", colors.Done("Connected"), linkTarget(cfg), who, member.Role)
 	}

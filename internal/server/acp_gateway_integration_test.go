@@ -70,6 +70,7 @@ func startEnhancedServer(ctx context.Context, t *testing.T) *enhancedServer {
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
+	addTailnetMember(ctx, t, srv, "Ada", "ada@example.com", domain.RoleSuperAdmin)
 	runCtx, stopServer := context.WithCancel(ctx)
 	go func() { _ = srv.Run(runCtx) }()
 	addr := waitSSHAddr(t, srv)

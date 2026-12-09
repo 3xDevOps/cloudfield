@@ -148,38 +148,6 @@ func (s *Server) memberList(ctx context.Context, member domain.MemberID, _ json.
 	return out, nil
 }
 
-func (s *Server) memberApprove(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	p, perr := decodeParams[protocol.MemberApproveParams](params)
-	if perr != nil {
-		return nil, perr
-	}
-	if p.MemberID == "" {
-		return nil, invalidParams("member_id is required")
-	}
-	if perr := s.requireAdmin(ctx, member, protocol.MethodMemberApprove); perr != nil {
-		return nil, perr
-	}
-	id := domain.MemberID(p.MemberID)
-	if perr := s.actingOn(ctx, member, id, protocol.MethodMemberApprove); perr != nil {
-		return nil, perr
-	}
-	before, err := s.cfg.Store.GetMember(ctx, id)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	if approveErr := s.cfg.Store.ApproveMember(ctx, id, member); approveErr != nil {
-		return nil, rpcError(approveErr)
-	}
-	if before.Pending {
-		noteChange(ctx)
-	}
-	approved, err := s.cfg.Store.GetMember(ctx, id)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return protocol.MemberApproveResult{Member: protocol.MemberFromDomain(approved)}, nil
-}
-
 func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeLaunchParams[protocol.RunLaunchParams](params)
 	if perr != nil {

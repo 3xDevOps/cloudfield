@@ -17,9 +17,8 @@ import (
 func init() {
 	register(command{
 		name:  "member",
-		short: "list, approve, color, set the git identity of, set your assistant's auto-approval and approval rules, change the role of, link, list or unlink the edge accounts of, merge, transfer server ownership to, or remove members",
+		short: "list, color, set the git identity of, set your assistant's auto-approval and approval rules, change the role of, link, list or unlink the sign-ins of, merge, transfer server ownership to, or remove members",
 		usage: "cloudfield member list\n" +
-			"cloudfield member approve <member-id>\n" +
 			"cloudfield member remove <member-id>\n" +
 			"cloudfield member color <#rrggbb> [<member-id>]\n" +
 			"cloudfield member git [--name <name>] [--email <email>] [<member-id>]\n" +
@@ -38,7 +37,6 @@ func init() {
 			"cloudfield member merges\n" +
 			"cloudfield member transfer <member-id>",
 		example: "cloudfield member list\n" +
-			"cloudfield member approve mem-rbekp4h6fx\n" +
 			"cloudfield member role mem-rbekp4h6fx collaborator\n" +
 			"cloudfield member git --name \"Alice Doe\" --email alice@example.com\n" +
 			"cloudfield member assistant --auto-approve on\n" +
@@ -50,16 +48,11 @@ func init() {
 
 func runMember(args []string) error {
 	if len(args) < 1 {
-		return errors.New(named("usage: cloudfield member <list|approve|color|git|assistant|role|link|identities|unlink|merge|merges|transfer|remove>"))
+		return errors.New(named("usage: cloudfield member <list|color|git|assistant|role|link|identities|unlink|merge|merges|transfer|remove>"))
 	}
 	switch args[0] {
 	case "list":
 		return memberList()
-	case "approve":
-		if len(args) < 2 {
-			return errors.New(named("usage: cloudfield member approve <member-id>"))
-		}
-		return memberApprove(args[1])
 	case "remove":
 		if len(args) < 2 {
 			return errors.New(named("usage: cloudfield member remove <member-id>"))
@@ -114,17 +107,6 @@ func memberList() error {
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.ID, name, m.Role, pending)
 		}
 		return tw.Flush()
-	})
-}
-
-func memberApprove(id string) error {
-	return withControl(func(c *protocol.Client) error {
-		var res protocol.MemberApproveResult
-		if err := c.Call(protocol.MethodMemberApprove, protocol.MemberApproveParams{MemberID: id}, &res); err != nil {
-			return err
-		}
-		fmt.Printf("approved %s %s\n", res.Member.ID, res.Member.DisplayName)
-		return nil
 	})
 }
 
@@ -194,8 +176,8 @@ func memberLink(args []string) error {
 	})
 }
 
-// memberIdentities lists a member's edge accounts and every device of the
-// member with the account it signed in as.
+// memberIdentities lists a member's tailnet login and edge accounts, and
+// every device of the member with the account it signed in as.
 func memberIdentities(id string) error {
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.MemberIdentityListResult
@@ -204,6 +186,9 @@ func memberIdentities(id string) error {
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		_, _ = fmt.Fprintln(tw, "IDENTITY\tLOGIN\tEMAIL\tLINKED")
+		if res.TailnetLogin != "" {
+			_, _ = fmt.Fprintf(tw, "%s:%s\t%s\t\t\n", protocol.ProviderTailnet, res.TailnetLogin, res.TailnetLogin)
+		}
 		for _, i := range res.Identities {
 			_, _ = fmt.Fprintf(tw, "%s:%s\t%s\t%s\t%s\n", i.Provider, i.Subject, i.Login, i.Email, i.CreatedAt)
 		}
@@ -217,8 +202,8 @@ func memberIdentities(id string) error {
 
 // memberUnlink removes one edge account from a member: its devices are
 // revoked and their connections closed, and the connectors its sign-in
-// authorized are deleted. The member, its role, its other accounts and
-// its tailnet identity stay.
+// authorized are deleted. The member, its role and its other sign-ins
+// stay. tailnet:<login> removes the member's tailnet login instead.
 func memberUnlink(args []string) error {
 	const usage = "usage: cloudfield member unlink <member-id> <provider>:<subject>\n" +
 		"the identity as cloudfield member identities prints it; the member or an admin"

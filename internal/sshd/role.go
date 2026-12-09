@@ -29,7 +29,7 @@ func init() {
 // the target's next login.
 //
 // Approval and role are orthogonal: a pending member's role may be set,
-// and they remain pending until an admin approves them.
+// and they remain pending until a GitHub account linked to them signs in.
 func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	if err := s.requireSuperAdmin(ctx, member, protocol.MethodMemberRole); err != nil {
 		return nil, err

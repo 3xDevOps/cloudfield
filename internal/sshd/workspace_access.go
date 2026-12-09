@@ -118,7 +118,7 @@ func (s *Server) workspaceAccessGrant(ctx context.Context, member domain.MemberI
 		}
 		if m.Pending {
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"%s: member %s is pending; approve them first: cloudfield member approve %s", method, m.ID, m.ID)}
+				"%s: member %s was never admitted; a super admin admits them by linking their GitHub account: cloudfield member link --github <login> --member %s", method, m.ID, m.ID)}
 		}
 		if m.ID != w.OwnerID && m.Role != domain.RoleSuperAdmin && !slices.Contains(grant, m.ID) {
 			grant = append(grant, m.ID)
@@ -288,7 +288,7 @@ func (s *Server) workspaceOwnerSet(ctx context.Context, member domain.MemberID, 
 			method, owner.ID, owner.Role, owner.ID)}
 	case owner.Pending:
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: member %s is pending; approve them first: cloudfield member approve %s", method, owner.ID, owner.ID)}
+			"%s: member %s was never admitted; a super admin admits them by linking their GitHub account: cloudfield member link --github <login> --member %s", method, owner.ID, owner.ID)}
 	case owner.ID == w.OwnerID:
 		return s.workspaceAccess(ctx, ws)
 	}

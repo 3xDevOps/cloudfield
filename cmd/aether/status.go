@@ -181,7 +181,7 @@ func gatherStatus() (statusReport, error) {
 		return r, perr
 	}
 	if info.Member.Pending {
-		r.Next = "an admin runs: cloudfield member approve " + info.Member.ID
+		r.Next = "a super admin links your GitHub account: cloudfield member link --github <login> --member " + info.Member.ID
 		return r, nil
 	}
 	var workspaces protocol.WorkspaceListResult

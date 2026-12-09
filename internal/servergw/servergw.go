@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/webgate"
@@ -63,14 +66,41 @@ func New(cfg Config) (*Gateway, error) {
 	return g, nil
 }
 
-func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.core.ServeHTTP(w, r) }
+// ServeHTTP answers a page a browser opens with a plain page naming the
+// way in when its tailnet login is no member's, instead of a dashboard
+// that cannot load.
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") &&
+		!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/ws/") {
+		var notMember *sshd.NotMemberError
+		if _, err := g.member(r); errors.As(err, &notMember) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, notMember.Error()+".\n\nOnce your computer signed in with GitHub connects to this server over the tailnet, "+
+				"this dashboard knows you by your tailnet login.\n")
+			return
+		}
+	}
+	g.core.ServeHTTP(w, r)
+}
+
+func (g *Gateway) member(r *http.Request) (*domain.Member, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
+	defer cancel()
+	return g.ssh.TailnetMember(ctx, r.RemoteAddr)
+}
 
 // authorize resolves every request afresh so revocation follows the tailnet
 // immediately, with no session to outlive it.
 func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.Refusal) {
-	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
-	defer cancel()
-	m, err := g.ssh.TailnetMember(ctx, r.RemoteAddr)
+	m, err := g.member(r)
+	var notMember *sshd.NotMemberError
+	if errors.As(err, &notMember) {
+		return nil, &webgate.Refusal{
+			Status: http.StatusForbidden,
+			Error:  &protocol.Error{Code: protocol.CodeDenied, Message: notMember.Error()},
+		}
+	}
 	if errors.Is(err, sshd.ErrTaggedNode) {
 		return nil, &webgate.Refusal{
 			Status: http.StatusForbidden,

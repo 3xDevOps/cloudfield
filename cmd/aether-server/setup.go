@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -42,7 +43,7 @@ func setup(args []string) error {
 		return err
 	}
 	docker := checkDocker(os.Stdout)
-	values, sysbox, node, err := askSetup(*configPath, docker)
+	values, sysbox, err := askSetup(*configPath, docker)
 	if err != nil {
 		return err
 	}
@@ -50,15 +51,14 @@ func setup(args []string) error {
 		_, _ = fmt.Fprintln(os.Stdout, "nothing written")
 		return nil
 	}
-	return writeSetup(os.Stdout, *unitPath, *configPath, values, *force, sysbox, docker, node)
+	return writeSetup(os.Stdout, *unitPath, *configPath, values, *force, sysbox, docker)
 }
 
 // askSetup asks whether to go on without Docker when docker is false, then
-// setup's questions, and whether to install Sysbox. It also returns this
-// host on the tailnet, or zero without one.
+// setup's questions, and whether to install Sysbox.
 // A signal at a prompt ends setup with nothing written; the handler ends
 // with the questions so that installSysbox can take Ctrl-C for itself.
-func askSetup(configPath string, docker bool) (map[string]string, bool, reachability.Node, error) {
+func askSetup(configPath string, docker bool) (map[string]string, bool, error) {
 	// Notify overrides inherited ignored signals while a prompt is blocked.
 	signals := make(chan os.Signal, 1)
 	done := make(chan struct{})
@@ -83,15 +83,14 @@ func askSetup(configPath string, docker bool) (map[string]string, bool, reachabi
 	p := newPrompter(os.Stdout, os.Stdin)
 	if !docker {
 		if err := askWithoutDocker(p); err != nil {
-			return nil, false, reachability.Node{}, err
+			return nil, false, err
 		}
 	}
-	tailscaled := localTailscaled()
-	values, err := askServerOptions(p, configPath, tailscaled)
+	values, err := askServerOptions(p, configPath, localTailscaled())
 	if values == nil || err != nil {
-		return nil, false, reachability.Node{}, err
+		return nil, false, err
 	}
-	return values, askSysbox(p, docker), tailnetNode(tailscaled), nil
+	return values, askSysbox(p, docker), nil
 }
 
 func localTailscaled() *reachability.Tailscale {
@@ -99,19 +98,6 @@ func localTailscaled() *reachability.Tailscale {
 		return nil
 	}
 	return reachability.NewTailscale("")
-}
-
-func tailnetNode(tailscaled *reachability.Tailscale) reachability.Node {
-	if tailscaled == nil {
-		return reachability.Node{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	node, err := tailscaled.Self(ctx)
-	if err != nil {
-		return reachability.Node{}
-	}
-	return node
 }
 
 func askWithoutDocker(p *prompter) error {
@@ -128,7 +114,7 @@ func askWithoutDocker(p *prompter) error {
 // writeSetup issues the claim code after the slow Sysbox install, so the
 // code's 30 minutes start when the person can use it. Without Docker the
 // server cannot start, so it issues none and Next: says how to get one.
-func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool, node reachability.Node) error {
+func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool) error {
 	_, _, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
@@ -147,7 +133,7 @@ func writeSetup(w io.Writer, unitPath, configPath string, values map[string]stri
 	if err != nil {
 		return err
 	}
-	return printNextSteps(w, configPath, options, docker, docker, node)
+	return printNextSteps(w, configPath, options, docker, docker)
 }
 
 func askSysbox(p *prompter, docker bool) bool {
@@ -194,50 +180,12 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	values["addr"] = p.ask("addr", "SSH listen address for Cloudfield, not the system sshd", def("addr"))
 	values["data-dir"] = p.ask("data-dir", "Data directory", def("data-dir"))
 
-	// Each config a yes writes has the edge off, a web-port or auto-join on,
-	// and a no writes none of them.
-	_, webPort := current["web-port"]
-	autoJoin, _ := strconv.ParseBool(current["tailnet-auto-join"])
-	wasTailnet := len(current) > 0 && (current["edge-url"] == "" || webPort || autoJoin)
-	tailnet, host := false, ""
 	if tailscaled != nil {
-		tailnet, host = askTailnet(p, tailscaled, len(current) == 0 || wasTailnet)
+		askTailnet(p, tailscaled, current, def, values)
+	} else if v, ok := current["tailnet-sign-in"]; ok {
+		values["tailnet-sign-in"] = v
 	}
-	switch {
-	case tailnet:
-		autoJoin, _ := strconv.ParseBool(def("tailnet-auto-join"))
-		values["tailnet-sign-in"] = "true"
-		values["tailnet-auto-join"] = strconv.FormatBool(p.confirm(
-			"\nLet anyone on the tailnet join without an admin approving them", autoJoin))
-
-		// Only a first run probes for the default: on a live server the
-		// dashboard itself holds the port.
-		if host == "" {
-			host = "<this host's MagicDNS name>"
-		}
-		_, _ = fmt.Fprintf(w, "\nThe server can serve the dashboard at https://%s/ to phones and\nbrowsers on the tailnet, which needs MagicDNS and HTTPS certificates on.\n", host)
-		webDefault := def("web-port")
-		if _, ok := current["web-port"]; !ok {
-			webDefault = strconv.Itoa(dashboardPort)
-			if err := dashboardBlocked(tailscaled, dashboardPort); err != nil {
-				webDefault = "0"
-				_, _ = fmt.Fprintf(w, "Defaulting to 0: %v, then run: sudo %s config set web-port %d\n", err, selfupdate.ServerCommand(), dashboardPort)
-			}
-		}
-		values["web-port"] = p.ask("web-port", "Dashboard HTTPS port (0 = off)", webDefault)
-	case tailscaled != nil:
-		values["tailnet-auto-join"] = "false"
-		// With tailnet sign-in on, a tailnet login still registers, and the
-		// first one on a fresh server becomes its admin.
-		values["tailnet-sign-in"] = "false"
-	default:
-		values["tailnet-auto-join"] = "false"
-		if v, ok := current["tailnet-sign-in"]; ok {
-			values["tailnet-sign-in"] = v
-		}
-	}
-
-	askEdge(p, current, tailscaled != nil, tailnet, values)
+	turnOnEdge(w, current, values)
 
 	if p.err != nil {
 		return nil, p.err
@@ -249,23 +197,42 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	return values, nil
 }
 
-// askTailnet asks whether people reach this server over the tailnet
-// tailscaled is on. Enter says yes when tailscaled names the tailnet and
-// def is set, and no otherwise. It also returns this host's MagicDNS name,
-// or "" when tailscaled cannot say.
-func askTailnet(p *prompter, tailscaled *reachability.Tailscale, def bool) (bool, string) {
+// askTailnet asks what the tailnet tailscaled is on still decides once
+// everyone signs in with GitHub: whether members on it may use the direct
+// route and the server-hosted dashboard (tailnet-sign-in), and on a yes,
+// the dashboard's port. def is the config's answer, else the default.
+func askTailnet(p *prompter, tailscaled *reachability.Tailscale, current map[string]string, def func(string) string, values map[string]string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	node, err := tailscaled.Self(ctx)
-	if err != nil {
+	host := "<this host's MagicDNS name>"
+	if node, err := tailscaled.Self(ctx); err != nil {
 		_, _ = fmt.Fprintf(p.w, "\ntailscaled is installed, but setup cannot read which tailnet it is on: %v\n", err)
-		return p.confirm("Use Tailscale to reach this server", false), ""
+	} else {
+		_, _ = fmt.Fprintf(p.w, "\nThis host is on the tailnet %s.\n", node.Tailnet)
+		host = node.DNSName
 	}
-	_, _ = fmt.Fprintf(p.w, "\nThis host is on the tailnet %s.\n", node.Tailnet)
-	_, _ = fmt.Fprintln(p.w, "With Tailscale, people on it link by this host's name and sign in with their")
-	_, _ = fmt.Fprintln(p.w, "tailnet login, with no relay. Answer no to use Cloudfield's relay and GitHub sign-in")
-	_, _ = fmt.Fprintln(p.w, "instead, such as when your computer is not on this tailnet.")
-	return p.confirm("Use Tailscale to reach this server", def), node.DNSName
+	_, _ = fmt.Fprintln(p.w, "People sign in with GitHub. A member whose computer is also on this tailnet can")
+	_, _ = fmt.Fprintln(p.w, "connect to this server directly instead of through the relay, and open its")
+	_, _ = fmt.Fprintln(p.w, "dashboard on a phone on the tailnet, with push notifications. A tailnet login")
+	_, _ = fmt.Fprintln(p.w, "alone lets nobody in.")
+	on, _ := strconv.ParseBool(def("tailnet-sign-in"))
+	on = p.confirm("Let members on the tailnet connect directly", on)
+	values["tailnet-sign-in"] = strconv.FormatBool(on)
+	if !on {
+		return
+	}
+	_, _ = fmt.Fprintf(p.w, "\nThe server can serve the dashboard at https://%s/ to phones and\nbrowsers on the tailnet, which needs MagicDNS and HTTPS certificates on.\n", host)
+	// Only a first run probes for the default: on a live server the
+	// dashboard itself holds the port.
+	webDefault := def("web-port")
+	if _, ok := current["web-port"]; !ok {
+		webDefault = strconv.Itoa(dashboardPort)
+		if err := dashboardBlocked(tailscaled, dashboardPort); err != nil {
+			webDefault = "0"
+			_, _ = fmt.Fprintf(p.w, "Defaulting to 0: %v, then run: sudo %s config set web-port %d\n", err, selfupdate.ServerCommand(), dashboardPort)
+		}
+	}
+	values["web-port"] = p.ask("web-port", "Dashboard HTTPS port (0 = off)", webDefault)
 }
 
 // dashboardPort is the port that makes the dashboard https://<MagicDNS name>/.
@@ -308,39 +275,24 @@ func dashboardBlocked(tailscaled *reachability.Tailscale, port int) error {
 	return nil
 }
 
-// askEdge sets edge-url, the one place the edge is turned on. Without a
-// tailnet - no tailscaled, or a no to askTailnet - the edge is the only
-// way a person signs in, so it is on, even over an empty edge-url, and
-// setup says what that discloses; on a tailnet it is offered, off unless
-// the config already has it on, and the disclosure follows a yes. An
-// edge-url the operator already set is kept or offered as the answer.
-func askEdge(p *prompter, current map[string]string, tailscaled, tailnet bool, values map[string]string) {
-	configured := current["edge-url"]
-	edgeURL := configured
-	if edgeURL == "" {
-		edgeURL = edgeagent.DefaultURL
-	}
+// turnOnEdge sets edge-url, since people sign in with GitHub through the
+// edge, and says what that discloses. An edge-url the config already names
+// is kept. A server whose config has the edge off signs in only the
+// members with a tailnet login, so setup says what turning it on changes.
+func turnOnEdge(w io.Writer, current map[string]string, values map[string]string) {
+	edgeURL := cmp.Or(current["edge-url"], edgeagent.DefaultURL)
 	operator := ""
 	if edgeclient.Hosted(edgeURL) {
 		operator = ", run by the Cloudfield project"
 	}
-	if tailnet {
-		values["edge-url"] = ""
-		_, _ = fmt.Fprintf(p.w, "\nDevices off the tailnet can reach this server through the edge, Cloudfield's relay\nat %s%s.\n", edgeURL, operator)
-		if !p.confirm("Turn on the edge too", configured != "") {
-			return
-		}
-		values["edge-url"] = edgeURL
-		printEdgeDisclosure(p.w)
-		return
+	if len(current) > 0 && current["edge-url"] == "" {
+		_, _ = fmt.Fprintf(w, "\nThis server has the edge off, so only members with a tailnet login sign in, and nobody\n"+
+			"new can join. Setup turns on the edge, Cloudfield's relay at %s%s,\n"+
+			"so people sign in and join with GitHub. Tailnet logins that sign in today keep working.\n", edgeURL, operator)
+	} else {
+		_, _ = fmt.Fprintf(w, "\nPeople sign in with GitHub through the edge, Cloudfield's relay at\n%s%s. Setup turns it on.\n", edgeURL, operator)
 	}
-	switch {
-	case tailscaled:
-		_, _ = fmt.Fprintf(p.w, "\nSetup turns on the edge, Cloudfield's relay at %s%s.\n", edgeURL, operator)
-	default:
-		_, _ = fmt.Fprintf(p.w, "\nTailscale is not installed, so setup turns on the edge, Cloudfield's relay at\n%s%s. To use Tailscale\ninstead, install it (https://tailscale.com/download) and run setup again.\n", edgeURL, operator)
-	}
-	printEdgeDisclosure(p.w)
+	printEdgeDisclosure(w)
 	values["edge-url"] = edgeURL
 }
 
@@ -350,7 +302,7 @@ func printEdgeDisclosure(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "this server's host name, host key and IP address, who signs in, device names,")
 	_, _ = fmt.Fprintln(w, "client IP addresses, and when and how much traffic flows.")
 	_, _ = fmt.Fprintln(w, "It signs people in, so whoever controls the edge can sign in as any member.")
-	_, _ = fmt.Fprintln(w, "Turn it off with: "+selfupdate.ServerCommand()+` config set edge-url ""`)
+	_, _ = fmt.Fprintln(w, "Turn it off with: "+selfupdate.ServerCommand()+` config set edge-url ""`+"; then nobody new can join.")
 }
 
 func newPrompter(w io.Writer, in io.Reader) *prompter {

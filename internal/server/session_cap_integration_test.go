@@ -40,6 +40,7 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
+	addTailnetMember(ctx, t, srv, "Ada", "ada@example.com", domain.RoleSuperAdmin)
 	runDone := make(chan error, 1)
 	runCtx, stopServer := context.WithCancel(ctx)
 	defer stopServer()

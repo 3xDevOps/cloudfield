@@ -47,7 +47,11 @@ func TestWorkspaceAccessMigrationKeepsTodaysAccess(t *testing.T) {
 
 	roles := map[domain.MemberID]domain.Role{
 		"creator": domain.RoleSuperAdmin, "admin2": domain.RoleAdmin,
-		"user": domain.RoleCollaborator, "watcher": domain.RoleViewer, "waiting": domain.RoleCollaborator,
+		"user": domain.RoleCollaborator, "watcher": domain.RoleViewer,
+	}
+	// Pending and owning nothing, the waiting member is gone by v155.
+	if _, gerr := db.GetMember(ctx, "waiting"); !errors.Is(gerr, ErrNotFound) {
+		t.Fatalf("GetMember waiting = %v, want ErrNotFound", gerr)
 	}
 	for id, want := range roles {
 		m, gerr := db.GetMember(ctx, id)
@@ -58,7 +62,7 @@ func TestWorkspaceAccessMigrationKeepsTodaysAccess(t *testing.T) {
 			t.Fatalf("%s role = %s, want %s", id, m.Role, want)
 		}
 		wantGrants := 2
-		if id == "creator" || id == "waiting" {
+		if id == "creator" {
 			wantGrants = 0
 		}
 		if len(m.Access.Granted) != wantGrants {
@@ -612,33 +616,6 @@ func TestMergeKeepsSuperAdmin(t *testing.T) {
 	}
 }
 
-// An approval that may admit only members below admin is decided in the
-// same write, so a promotion landing first is refused, not admitted.
-func TestApproveMemberBelowAdminIsGuardedInTheWrite(t *testing.T) {
-	t.Parallel()
-	db := openTestDB(t)
-	ctx := context.Background()
-	pending := &domain.Member{DisplayName: "Pat", PublicKey: testKey(t, "pat"), Color: "#e6194b", Role: domain.RoleCollaborator, Pending: true}
-	admin := &domain.Member{DisplayName: "Ada", PublicKey: testKey(t, "ada"), Color: "#3cb44b", Role: domain.RoleAdmin}
-	for _, m := range []*domain.Member{pending, admin} {
-		if err := db.CreateMember(ctx, m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := db.SetMemberRole(ctx, pending.ID, domain.RoleSuperAdmin, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.ApproveMember(ctx, pending.ID, admin.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("approving a promoted member below admin only = %v, want ErrConflict", err)
-	}
-	if m, err := db.GetMember(ctx, pending.ID); err != nil || !m.Pending {
-		t.Fatalf("member after the refused approval = %+v, %v; want still pending", m, err)
-	}
-	if err := db.ApproveMember(ctx, pending.ID, ""); err != nil {
-		t.Fatalf("a super admin's approval: %v", err)
-	}
-}
-
 // A role change made by a member who is no longer a super admin is refused
 // in its own transaction, so a console demotion landing first wins.
 func TestSetMemberRoleChecksTheCallerInTheTransaction(t *testing.T) {
@@ -709,7 +686,6 @@ func TestPrivilegedWritesCheckTheCallerInTheWrite(t *testing.T) {
 		"DeleteMember":         db.DeleteMember(ctx, dee.ID, sam.ID),
 		"DeleteMemberWithPreferences": db.DeleteMemberWithPreferences(ctx, dee.ID, sam.ID,
 			func([]string) error { return nil }),
-		"ApproveMember": db.ApproveMember(ctx, pat.ID, bo.ID),
 	}
 	_, refused["SetWorkspaceOwner"] = db.SetWorkspaceOwner(ctx, w.ID, sam.ID, sam.ID)
 	_, refused["UpdateServerRunLimits"] = db.UpdateServerRunLimits(ctx, sam.ID, nil, nil, &fewer)
@@ -726,9 +702,6 @@ func TestPrivilegedWritesCheckTheCallerInTheWrite(t *testing.T) {
 	if err != nil || len(grants) != 1 || grants[0].MemberID != dee.ID {
 		t.Fatalf("grants after the refused changes = %+v, %v; want only %s's", grants, err, dee.ID)
 	}
-	if m, err := db.GetMember(ctx, pat.ID); err != nil || !m.Pending {
-		t.Fatalf("member after the refused approval = %+v, %v; want still pending", m, err)
-	}
 	if limits, err := db.ServerRunLimits(ctx); err != nil || limits.Pids != pids {
 		t.Fatalf("limits after the refused update = %+v, %v; want pids %d", limits, err, pids)
 	}
@@ -741,9 +714,6 @@ func TestPrivilegedWritesCheckTheCallerInTheWrite(t *testing.T) {
 	}
 	if err := db.RevokeWorkspaceGrant(ctx, w.ID, bo.ID, ada.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("revoke by a former owner = %v, want ErrConflict", err)
-	}
-	if err := db.ApproveMember(ctx, pat.ID, ada.ID); err != nil {
-		t.Fatalf("an admin's approval of a collaborator: %v", err)
 	}
 	if err := db.DeleteMember(ctx, dee.ID, sue.ID); err != nil {
 		t.Fatalf("a super admin's removal: %v", err)

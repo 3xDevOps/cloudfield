@@ -38,7 +38,6 @@ const (
 	MethodWorkspaceList         = "workspace.list"
 	MethodWorkspaceGet          = "workspace.get"
 	MethodMemberList            = "member.list"
-	MethodMemberApprove         = "member.approve"
 	MethodMemberRemove          = "member.remove"
 	MethodMemberColor           = "member.color"
 	MethodMemberRename          = "member.rename"

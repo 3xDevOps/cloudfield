@@ -759,12 +759,14 @@ type Member struct {
 	// PublicKey is the member's SSH public key in authorized_keys format;
 	// empty for tailnet-only members.
 	PublicKey string
-	// TailnetLogin is the login tailscaled's WhoIs reports; empty for
-	// key-only members.
+	// TailnetLogin is the login tailscaled's WhoIs reports, bound by a
+	// release that let tailnet logins join or by the member's signed-in
+	// device connecting over the tailnet; empty for most members.
 	TailnetLogin string
-	// Pending marks a tailnet-auto-registered member awaiting admin
-	// approval: they authenticate but every operation except server.info
-	// is denied until approved.
+	// Pending marks a member a tailnet login registered in a release that
+	// let one join, whom nobody admitted: they authenticate but every
+	// operation except server.info is denied until a GitHub account linked
+	// to them signs in.
 	Pending bool
 	// Color is a hex color (e.g. "#e6194b") assigned at join time from a
 	// colorblind-safe palette; overridable.

@@ -106,9 +106,6 @@ func memberLink(ctx context.Context, w io.Writer, db *store.DB, id domain.Member
 	if err != nil {
 		return err
 	}
-	if m.Pending {
-		return fmt.Errorf("member %s (%s) is pending; approve them first: cloudfield member approve %s", m.DisplayName, m.ID, m.ID)
-	}
 	inv := &domain.Invitation{Provider: edgeproto.ProviderGitHub, Login: strings.TrimSpace(login), Member: id, CreatedBy: id,
 		ExpiresAt: time.Now().UTC().Add(edgeproto.InvitationTTL)}
 	entry := edgeproto.DirectoryEntry{Kind: edgeproto.EntryInvitation, Provider: inv.Provider, Login: inv.Login,

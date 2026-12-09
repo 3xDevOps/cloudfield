@@ -301,9 +301,11 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time)
 	return nil
 }
 
-// printWithoutSignIn lists the members who can no longer sign in, as the
-// server logs them at start, each with the command that links it a GitHub
-// account. tailnet is whether the server signs members in by tailnet login.
+// printWithoutSignIn lists the members without a GitHub account, as the
+// server logs them at start, each with the command that links it one:
+// those who cannot sign in, those who sign in by a tailnet login alone, and
+// those a tailnet login left pending. tailnet is whether the server signs
+// members in by tailnet login.
 func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
 	path := server.StorePath(dataDir)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -314,13 +316,26 @@ func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
 		return err
 	}
 	defer db.Close() //nolint:errcheck // read only
-	locked, err := sshd.MembersWithoutSignIn(context.Background(), db, db, tailnet)
-	if err != nil || len(locked) == 0 {
+	gaps, err := sshd.MemberSignInGaps(context.Background(), db, db, tailnet)
+	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintln(w, "\ncannot sign in, with no GitHub account linked; link each one, which keeps their sessions:")
-	for _, m := range locked {
-		_, _ = fmt.Fprintf(w, "  %s (%s): %s%s member link %s --github <login>\n", m.DisplayName, m.ID, sudoPrefix(), selfupdate.ServerCommand(), m.ID)
+	for _, list := range []struct {
+		title   string
+		members []*domain.Member
+	}{
+		{"cannot sign in, with no GitHub account linked; link each one, which keeps their sessions:", gaps.Locked},
+		{"sign in by a tailnet login alone, which a later release stops accepting; link each a GitHub account, " +
+			"or they run cloudfield member link --github <login> themselves:", gaps.TailnetOnly},
+		{"never admitted, kept because they own something: a GitHub account linked to each admits it, or remove it with cloudfield member remove <member-id>:", gaps.Pending},
+	} {
+		if len(list.members) == 0 {
+			continue
+		}
+		_, _ = fmt.Fprintln(w, "\n"+list.title)
+		for _, m := range list.members {
+			_, _ = fmt.Fprintf(w, "  %s (%s): %s%s member link %s --github <login>\n", m.DisplayName, m.ID, sudoPrefix(), selfupdate.ServerCommand(), m.ID)
+		}
 	}
 	return nil
 }

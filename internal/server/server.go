@@ -127,9 +127,6 @@ type Config struct {
 	StandardImage string
 	// BrowserImage is the pinned, sandboxed headless companion image.
 	BrowserImage string
-	// TailnetAutoJoin registers unknown tailnet identities as approved
-	// members instead of pending ones.
-	TailnetAutoJoin bool
 	// NoTailnetSignIn refuses sign-in by tailnet login; serve sets it from
 	// tailnet-sign-in, on by default.
 	NoTailnetSignIn bool
@@ -617,7 +614,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Signing:         s.signing,
 		Secrets:         secrets,
 		WhoIs:           whois,
-		TailnetAutoJoin: cfg.TailnetAutoJoin,
 		NoTailnetSignIn: cfg.NoTailnetSignIn,
 		TailnetHostname: node.DNSName,
 		MergedDir:       filepath.Join(cfg.DataDir, "merged"),
@@ -737,23 +733,40 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	return s, nil
 }
 
-// warnSignIns logs what keeps people out: no way to sign in at all, and
-// each member who can no longer sign in. The server keeps running, so the
+// warnSignIns logs what keeps people out: no way to sign in at all, no
+// way to join, each member who can no longer sign in, and each who needs a
+// GitHub account before a later release. The server keeps running, so the
 // console commands each line names are the way back.
 func warnSignIns(ctx context.Context, db *store.DB, edge, tailnet bool) {
 	command := selfupdate.ServerCommand()
-	if !edge && !tailnet {
+	turnOn := "sudo " + command + " config set edge-url " + edgeagent.DefaultURL + " && sudo systemctl restart " + serverunit.RestartName()
+	switch {
+	case !edge && !tailnet:
 		slog.Error("server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or tailscaled was not running at start; "+
-			"only devices that signed in before reach this server, at its address",
-			"fix", "sudo "+command+" config set edge-url "+edgeagent.DefaultURL+" && sudo systemctl restart "+serverunit.RestartName())
+			"only devices that signed in before reach this server, at its address", "fix", turnOn)
+	case !edge:
+		slog.Warn("server: edge-url is empty, so only members with a tailnet login sign in, and nobody new can join: "+
+			"people join with a GitHub invitation, which goes through the edge", "fix", turnOn)
 	}
-	locked, err := sshd.MembersWithoutSignIn(ctx, db, db, tailnet)
+	gaps, err := sshd.MemberSignInGaps(ctx, db, db, tailnet)
 	if err != nil {
-		slog.Warn("server: list the members who can no longer sign in", "error", err)
+		slog.Warn("server: list the members without a GitHub account", "error", err)
 	}
-	for _, m := range locked {
+	link := func(m *domain.Member) string {
+		return "sudo " + command + " member link " + string(m.ID) + " --github <login>"
+	}
+	for _, m := range gaps.Locked {
 		slog.Warn("server: this member can no longer sign in: no GitHub account is linked to it",
-			"member", m.ID, "name", m.DisplayName, "fix", "sudo "+command+" member link "+string(m.ID)+" --github <login>")
+			"member", m.ID, "name", m.DisplayName, "fix", link(m))
+	}
+	for _, m := range gaps.TailnetOnly {
+		slog.Warn("server: this member signs in by a tailnet login alone, which a later release stops accepting; give them a GitHub account",
+			"member", m.ID, "name", m.DisplayName, "login", m.TailnetLogin, "fix", link(m), "or_themselves", "cloudfield member link --github <login>")
+	}
+	for _, m := range gaps.Pending {
+		slog.Warn("server: this member was never admitted, and was kept because it owns sessions, schedules, workspaces or grants; "+
+			"a GitHub account linked to it admits it, or remove it", "member", m.ID, "name", m.DisplayName, "login", m.TailnetLogin,
+			"fix", link(m), "or", "cloudfield member remove "+string(m.ID))
 	}
 }
 

@@ -69,8 +69,8 @@ func (s *stubWhoIs) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
 }
 
 // TestIntegrationMultiMember is the multi-member scenario: three simulated
-// clients on one wired server. Ada bootstraps as admin over a stubbed
-// tailnet identity, Bo joins pending and is approved, and Cam, a GitHub
+// clients on one wired server. An unknown tailnet login is refused, Ada
+// and Bo sign in by the tailnet logins bound to them, and Cam, a GitHub
 // member, connects with their device key while WhoIs is down, after an
 // invite code is refused - which also proves the auth fallback (devices
 // connect, tailnet-only members are refused with the banner). The workspace
@@ -112,21 +112,36 @@ func TestIntegrationMultiMember(t *testing.T) {
 	defer func() { _ = sub.Close() }()
 	var seen []events.Event
 
-	// Ada: the first tailnet identity to contact a fresh server bootstraps
-	// as the super admin, with no key exchange at all.
+	// A tailnet login no member holds admits nobody, not even on a server
+	// this fresh: the banner names the way in.
+	var notMember strings.Builder
+	if c, derr := dialNoAuth(addr, "ada", &notMember); derr == nil {
+		_ = c.Close()
+		t.Fatal("an unknown tailnet login signed in")
+	}
+	if !strings.Contains(notMember.String(), "the tailnet login ada@example.com is not a member of this server") {
+		t.Fatalf("unknown tailnet login refusal = %q, want the way in", notMember.String())
+	}
+
+	// Ada and Bo set up on the tailnet before GitHub sign-in: their tailnet
+	// logins keep signing them in, with no key exchange at all.
+	for _, m := range []*domain.Member{
+		{DisplayName: "Ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleSuperAdmin},
+		{DisplayName: "Bo", TailnetLogin: "bo@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator},
+	} {
+		if err := srv.db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
 	adaClient, err := dialNoAuth(addr, "ada", nil)
 	if err != nil {
 		t.Fatalf("ada tailnet dial: %v", err)
 	}
 	t.Cleanup(func() { _ = adaClient.Close() })
 	adaCtrl := openControl(t, adaClient)
-	ada := memberInfo(t, adaCtrl)
-	if ada.Role != string(domain.RoleSuperAdmin) || ada.Pending {
-		t.Fatalf("bootstrap member = %+v, want approved super admin", ada)
+	if ada := memberInfo(t, adaCtrl); ada.Role != string(domain.RoleSuperAdmin) {
+		t.Fatalf("ada = %+v, want the super admin", ada)
 	}
-
-	// Bo: the second tailnet identity lands pending and is denied
-	// everything but server.info until an admin approves.
 	whois.set(sshd.WhoIsIdentity{Login: "bo@example.com", NodeID: "node-bo"}, nil)
 	boClient, err := dialNoAuth(addr, "bo", nil)
 	if err != nil {
@@ -135,18 +150,6 @@ func TestIntegrationMultiMember(t *testing.T) {
 	t.Cleanup(func() { _ = boClient.Close() })
 	boCtrl := openControl(t, boClient)
 	bo := memberInfo(t, boCtrl)
-	if !bo.Pending {
-		t.Fatal("second tailnet identity did not land pending")
-	}
-	var pe *protocol.Error
-	if err := boCtrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: "ws_nope", Task: "collab", Harness: "fake",
-	}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
-		t.Fatalf("pending run.launch = %v, want CodeDenied", err)
-	}
-	if err := adaCtrl.Call(protocol.MethodMemberApprove, protocol.MemberApproveParams{MemberID: bo.ID}, nil); err != nil {
-		t.Fatalf("member.approve: %v", err)
-	}
 
 	// Cam: a GitHub member on a device, driven while WhoIs is unavailable
 	// so the same dials prove the degradation contract - devices connect,

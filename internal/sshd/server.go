@@ -85,9 +85,6 @@ type Config struct {
 	// client sends first; on any failure auth falls back to the publickey
 	// path, a signed-in device's key.
 	WhoIs WhoIsResolver
-	// TailnetAutoJoin registers unknown tailnet identities as approved
-	// members instead of pending ones.
-	TailnetAutoJoin bool
 	// NoTailnetSignIn refuses sign-in by tailnet login while WhoIs still
 	// checks hosts.
 	NoTailnetSignIn bool
@@ -388,17 +385,25 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 // offers and prints the banner of as it is. The banner comes before the
 // client gate, so a client older than the cloudfield command is told aether.
 func signInRefusal(cm ssh.ConnMetadata) error {
-	cli := "cloudfield"
+	return &ssh.BannerError{
+		Err:     errors.New("sshd: the key is no member's signed-in device"),
+		Message: "this server signs people in with GitHub, not SSH keys or invite codes: " + joinSteps(clientCommand(cm)) + "\n",
+	}
+}
+
+// clientCommand is the command the client behind cm runs as.
+func clientCommand(cm ssh.ConnMetadata) string {
 	if cm != nil {
 		if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
-			cli = "aether"
+			return "aether"
 		}
 	}
-	return &ssh.BannerError{
-		Err: errors.New("sshd: the key is no member's signed-in device"),
-		Message: fmt.Sprintf("this server signs people in with GitHub, not SSH keys or invite codes: run `%[1]s login`, "+
-			"then `%[1]s link '<invite link>'` with the link an admin sends you\n", cli),
-	}
+	return "cloudfield"
+}
+
+// joinSteps is how a person joins with GitHub, in cli's commands.
+func joinSteps(cli string) string {
+	return fmt.Sprintf("run `%[1]s login`, then `%[1]s link '<invite link>'` with the link an admin sends you", cli)
 }
 
 // fingerprintOf renders an authorized_keys line as a SHA256 fingerprint
@@ -668,12 +673,17 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 }
 
 // directIdentity resolves a direct or tailnet connection: a signed-in
-// device's key or a tailnet login.
-func (s *Server) directIdentity(_ context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
+// device's key, whose member gets the tailnet login of the node it came
+// from when it has none, or a tailnet login.
+func (s *Server) directIdentity(ctx context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
 	ext := sconn.Permissions.Extensions
 	member := domain.MemberID(ext[memberIDExtension])
 	if member == "" {
 		return connIdentity{}, errors.New("sshd: connection authenticated without a member")
 	}
-	return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}, nil
+	id := connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}
+	if id.device != "" {
+		s.bindTailnetLogin(ctx, member, sconn.RemoteAddr().String())
+	}
+	return id, nil
 }

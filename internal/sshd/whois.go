@@ -11,10 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -31,6 +31,9 @@ type WhoIsIdentity struct {
 	// Tagged marks a tagged node (CI machines, shared boxes): no person
 	// stands behind it, so it never maps to a member through WhoIs.
 	Tagged bool
+	// Shared marks a node another tailnet shared into this one, whose
+	// login is not one of this tailnet's people.
+	Shared bool
 }
 
 // WhoIsResolver resolves a connection's remote address to a tailnet
@@ -91,6 +94,7 @@ func (l *LocalWhoIs) WhoIs(ctx context.Context, remoteAddr string) (WhoIsIdentit
 		Node struct {
 			StableID string
 			Tags     []string
+			Sharer   int64
 		}
 		UserProfile struct {
 			LoginName string
@@ -99,7 +103,7 @@ func (l *LocalWhoIs) WhoIs(ctx context.Context, remoteAddr string) (WhoIsIdentit
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&wr); err != nil {
 		return WhoIsIdentity{}, fmt.Errorf("sshd: whois %s: decode: %w", remoteAddr, err)
 	}
-	id := WhoIsIdentity{NodeID: wr.Node.StableID}
+	id := WhoIsIdentity{NodeID: wr.Node.StableID, Shared: wr.Node.Sharer != 0}
 	if len(wr.Node.Tags) > 0 || wr.UserProfile.LoginName == "tagged-devices" {
 		id.Tagged = true
 	} else {
@@ -120,11 +124,10 @@ func memberColorsOf(members []*domain.Member) []string {
 
 // authenticateTailnet is the "none" auth callback used when a WhoIs
 // resolver is configured: resolve the remote address to a tailnet login
-// and map it to a member, auto-registering unknown logins. WhoIs runs at
-// most once per connection ("none" is the first auth attempt every
-// client sends). Every failure falls back to the publickey path, a
-// signed-in device's key; tagged nodes and resolver failures carry a
-// banner explaining why a key is required.
+// and map it to the member it is bound to. WhoIs runs at most once per
+// connection ("none" is the first auth attempt every client sends). Every
+// failure falls back to the publickey path, a signed-in device's key; the
+// banner says why, and a client shows it only when no key signs in either.
 func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, error) {
 	if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
 		return nil, errors.New("sshd: a host signs in with its key, never by tailnet identity")
@@ -146,6 +149,10 @@ func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, err
 		}
 	}
 	m, err := s.tailnetMember(ctx, id)
+	var notMember *NotMemberError
+	if errors.As(err, &notMember) {
+		return nil, &ssh.BannerError{Err: err, Message: notMember.Message(clientCommand(cm)) + "\n"}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +165,18 @@ func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, err
 // ErrTaggedNode is a tailnet connection from a tagged node: no person
 // stands behind it, so it never maps to a member through WhoIs.
 var ErrTaggedNode = errors.New("sshd: tagged tailnet node")
+
+// NotMemberError is a tailnet login no member holds. A tailnet login
+// alone admits nobody: people join by a GitHub invitation.
+type NotMemberError struct{ Login string }
+
+func (e *NotMemberError) Error() string { return e.Message("cloudfield") }
+
+// Message names the way in with cli, the command the person runs.
+func (e *NotMemberError) Message(cli string) string {
+	return "the tailnet login " + e.Login + " is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub, " +
+		joinSteps(cli)
+}
 
 // tailnetIdentity resolves remoteAddr through WhoIs and refuses tagged
 // nodes. A resolver failure comes back wrapped, so callers can tell it
@@ -180,12 +199,12 @@ func (s *Server) tailnetIdentity(ctx context.Context, remoteAddr string) (WhoIsI
 	return id, nil
 }
 
-// tailnetMember maps a resolved tailnet login to its member, registering
-// an unknown login.
+// tailnetMember maps a resolved tailnet login to the member it is bound
+// to, a *NotMemberError when none is.
 func (s *Server) tailnetMember(ctx context.Context, id WhoIsIdentity) (*domain.Member, error) {
 	m, err := s.cfg.Store.GetMemberByTailnetLogin(ctx, id.Login)
 	if errors.Is(err, store.ErrNotFound) {
-		m, err = s.registerTailnetMember(ctx, id)
+		return nil, &NotMemberError{Login: id.Login}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("sshd: resolve tailnet login %s: %w", id.Login, err)
@@ -195,10 +214,10 @@ func (s *Server) tailnetMember(ctx context.Context, id WhoIsIdentity) (*domain.M
 
 // TailnetMember identifies the tailnet node behind remoteAddr ("ip:port")
 // as a member, exactly as the SSH "none" auth does: WhoIs on the address,
-// tagged nodes refused with ErrTaggedNode, unknown logins registered (the
-// first as admin, later ones pending unless TailnetAutoJoin). It is the
-// identity of every request on the server-hosted dashboard, which cannot
-// present a key; WebIdentity says whether this server allows that.
+// tagged nodes refused with ErrTaggedNode, a login no member holds with a
+// *NotMemberError. It is the identity of every request on the
+// server-hosted dashboard, which cannot present a key; WebIdentity says
+// whether this server allows that.
 func (s *Server) TailnetMember(ctx context.Context, remoteAddr string) (*domain.Member, error) {
 	id, err := s.tailnetIdentity(ctx, remoteAddr)
 	if err != nil {
@@ -220,46 +239,45 @@ func (s *Server) WebIdentity() error {
 	return nil
 }
 
-// registerTailnetMember auto-registers an unknown tailnet login. The
-// first identity to contact a fresh server bootstraps as the super admin;
-// later identities join pending unless TailnetAutoJoin is set.
-func (s *Server) registerTailnetMember(ctx context.Context, id WhoIsIdentity) (*domain.Member, error) {
-	s.registerMu.Lock()
-	defer s.registerMu.Unlock()
-	members, err := s.cfg.Store.ListMembers(ctx)
-	if err != nil {
-		return nil, err
+// MethodTailnetLoginBound is the audit name of bindTailnetLogin, which no
+// call makes.
+const MethodTailnetLoginBound = "member.tailnet.bound"
+
+// bindTailnetLogin records on member, whose signed-in device has just
+// connected from remoteAddr, the tailnet login of that node, so the
+// server-hosted dashboard, which knows a browser only by its tailnet
+// login, knows them too. Only a person's own node binds, while tailnet
+// sign-in is on: never a tagged or shared-in node or a host's address, a
+// login another member holds, or over the member's own login. A failure
+// leaves the connection as it is.
+func (s *Server) bindTailnetLogin(ctx context.Context, member domain.MemberID, remoteAddr string) {
+	if s.cfg.WhoIs == nil || s.cfg.NoTailnetSignIn {
+		return
 	}
-	m := &domain.Member{
-		DisplayName:  displayNameFromLogin(id.Login),
-		TailnetLogin: id.Login,
-		Color:        attribution.NextColor(memberColorsOf(members)),
-		Role:         domain.RoleCollaborator,
-		Pending:      !s.cfg.TailnetAutoJoin,
+	ctx, cancel := context.WithTimeout(ctx, authTimeout)
+	defer cancel()
+	m, err := s.cfg.Store.GetMember(ctx, member)
+	if err != nil || m.TailnetLogin != "" || m.Pending {
+		return
 	}
-	if len(members) == 0 {
-		m.Role = domain.RoleSuperAdmin
-		m.Pending = false
+	id, err := s.tailnetIdentity(ctx, remoteAddr)
+	if err != nil || id.Shared {
+		return
 	}
-	if err := s.cfg.Store.CreateMember(ctx, m); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			// Lost a concurrent registration race for the same login.
-			return s.cfg.Store.GetMemberByTailnetLogin(ctx, id.Login)
+	if err = s.cfg.Store.SetMemberTailnetLogin(ctx, member, "", id.Login); err != nil {
+		if !errors.Is(err, store.ErrConflict) {
+			slog.Warn("sshd: record a signed-in member's tailnet login", "member", member, "login", id.Login, "error", err)
 		}
-		return nil, err
+		return
 	}
-	if m.Role == domain.RoleSuperAdmin {
-		slog.Info("sshd: bootstrap: first member registered as super admin",
-			"member", m.ID, "login", id.Login, "node", id.NodeID, "method", "tailnet")
-	} else {
-		slog.Info("sshd: tailnet member auto-registered",
-			"member", m.ID, "login", id.Login, "node", id.NodeID, "pending", m.Pending)
-	}
-	return m, nil
+	s.recordAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: ViaCLI, Method: MethodTailnetLoginBound,
+		Target: clipID(id.Login), Security: true})
+	slog.Info("sshd: tailnet login bound to the signed-in member connecting from it",
+		"member", member, "login", id.Login, "node", id.NodeID)
 }
 
 // displayNameFromLogin derives a human-friendly default display name from
-// a tailnet login ("alice@example.com" -> "alice").
+// an email-shaped login ("alice@example.com" -> "alice").
 func displayNameFromLogin(login string) string {
 	if at := strings.IndexByte(login, '@'); at > 0 {
 		return login[:at]

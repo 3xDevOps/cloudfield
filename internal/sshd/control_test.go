@@ -449,7 +449,7 @@ func TestControlFramingErrors(t *testing.T) {
 
 // The 96 MiB line cap exists for an approved member's config.import. A
 // member who is merely pending must not be able to make the server buffer
-// lines that size before the per-method pending gate ever runs; approval
+// lines that size before the per-method pending gate ever runs; admission
 // must lift the cap on the connection the pending member already holds.
 func TestPendingMemberOversizedLineRefused(t *testing.T) {
 	t.Parallel()
@@ -471,10 +471,11 @@ func TestPendingMemberOversizedLineRefused(t *testing.T) {
 		t.Fatal("pending member's oversized line was answered instead of refused")
 	}
 
-	// The same member, once approved, keeps the large-line budget the
+	// The same member, once admitted, keeps the large-line budget the
 	// profile push needs.
-	if err := e.store.ApproveMember(context.Background(), pending.ID, ""); err != nil {
-		t.Fatalf("approve member: %v", err)
+	pending.Pending = false
+	if err := e.store.UpdateMember(context.Background(), pending); err != nil {
+		t.Fatalf("admit member: %v", err)
 	}
 	approved := controlAs(t, e, pat)
 	var push protocol.ProfilePushResult
@@ -492,7 +493,7 @@ func TestPendingMemberOversizedLineRefused(t *testing.T) {
 }
 
 // The pending gate must be re-checked per read, not once at channel open,
-// so an approval reaches a connection that is already parked on a read.
+// so an admission reaches a connection that is already parked on a read.
 func TestPendingConnectionUnblockedByApproval(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -501,8 +502,9 @@ func TestPendingConnectionUnblockedByApproval(t *testing.T) {
 	if err := c.Call(protocol.MethodWorkspaceList, struct{}{}, nil); err == nil {
 		t.Fatal("pending workspace.list succeeded")
 	}
-	if err := e.store.ApproveMember(context.Background(), pending.ID, ""); err != nil {
-		t.Fatalf("approve member: %v", err)
+	pending.Pending = false
+	if err := e.store.UpdateMember(context.Background(), pending); err != nil {
+		t.Fatalf("admit member: %v", err)
 	}
 	var wl protocol.WorkspaceListResult
 	if err := c.Call(protocol.MethodWorkspaceList, struct{}{}, &wl); err != nil {

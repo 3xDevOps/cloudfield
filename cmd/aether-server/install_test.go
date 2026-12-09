@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/reachability"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 )
 
@@ -32,7 +32,7 @@ func TestWriteInstallWarnsAndContinuesWithoutDocker(t *testing.T) {
 			dir := t.TempDir()
 			unitPath, configPath := filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf")
 			var out bytes.Buffer
-			if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true, reachability.Node{}); err != nil {
+			if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true); err != nil {
 				t.Fatal(err)
 			}
 			for _, path := range []string{unitPath, configPath} {
@@ -58,7 +58,7 @@ func TestWriteInstallShowsTheServerAndWhatTheHostLacks(t *testing.T) {
 	dataDir := filepath.Join(dir, "data")
 	values := map[string]string{"data-dir": dataDir, "edge-url": "https://edge.example"}
 	var out bytes.Buffer
-	if err := writeInstall(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, false, reachability.Node{}); err != nil {
+	if err := writeInstall(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, false); err != nil {
 		t.Fatal(err)
 	}
 	id, err := serverID(dataDir)
@@ -89,7 +89,7 @@ func TestInstallRefusesToDropANamedOption(t *testing.T) {
 	if err := serversetup.WriteConfig(configPath, map[string]string{"addr": ":2222", "edge-url": "https://edge.example", "web-port": "443"}); err != nil {
 		t.Fatal(err)
 	}
-	same := map[string]string{"addr": ":2222", "web-port": "443", "tailnet-auto-join": "false"}
+	same := map[string]string{"addr": ":2222", "web-port": "443", "tailnet-sign-in": "true"}
 	if err := refuseKeptChanges(configPath, same); err != nil {
 		t.Errorf("rerun naming the kept values: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestInstallForVMsWithoutKVMWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	unitPath, configPath := filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
-	err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "vm"}, false, true, reachability.Node{})
+	err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "vm"}, false, true)
 	if err == nil || runtime.GOARCH == "amd64" && !strings.Contains(err.Error(), kvmDevice+": no such file or directory") {
 		t.Fatalf("install without KVM = %v\n%s", err, out.String())
 	}
@@ -169,7 +169,7 @@ func TestInstallLinksTheUnitsSecondName(t *testing.T) {
 			}
 			for range 2 {
 				var out bytes.Buffer
-				if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false, reachability.Node{}); err != nil {
+				if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false); err != nil {
 					t.Fatal(err)
 				}
 				want := "  1. Turn on sign in with GitHub and start the server here:\n       cloudfield-server config set edge-url https://edge.cloudfield.ai --config " + configPath +
@@ -188,46 +188,53 @@ func TestInstallLinksTheUnitsSecondName(t *testing.T) {
 	}
 }
 
-// Install with no flags on a tailnet host leaves the edge off, so it ends,
-// as setup does, on linking by this host's MagicDNS name, not on turning
-// the edge on and a claim code.
-func TestInstallLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
-	t.Setenv("SUDO_USER", "")
-	fakeDocker(t, nil)
-	dir := t.TempDir()
-	var out bytes.Buffer
-	if err := writeInstall(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"),
-		map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false, tailnetBox); err != nil {
-		t.Fatal(err)
-	}
-	want := "  1. Start the server here:\n       " + serversetup.ActivateCommand + "\n" +
-		"  2. On your computer, install Cloudfield (Windows: docs/install.md):\n       " + clientInstall + "\n" +
-		"  3. Link it from your computer, on the same tailnet:\n       cloudfield link box.tail1234.ts.net\n" +
-		"     or enter box.tail1234.ts.net in the app's Connect step, under Tailscale\n"
-	if got := nextSteps(t, out.String()); got != want {
-		t.Errorf("next steps:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-// Install refuses a config nobody could sign in through, naming the fix:
-// the relay's flag for a file it writes, config set for one it keeps.
-func TestInstallRequiresAWayToSignIn(t *testing.T) {
+// Install never writes a server people cannot join with GitHub: a config
+// it writes gets the edge, with what that discloses, unless --edge-url
+// names one, and an --edge-url "" is refused. A config it keeps is left as
+// it is while tailnet logins still sign in, and refused with the fix when
+// nobody could.
+func TestInstallRequiresGitHubSignIn(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
+	tailnetOnly := map[string]string{"edge-url": "", "tailnet-sign-in": "true"}
 	for name, tc := range map[string]struct {
-		values           map[string]string
-		tailscaled, kept bool
-		want             string
+		values, kept map[string]string
+		tailscaled   bool
+		edge, want   string
+		disclose     bool
 	}{
-		"the edge":            {map[string]string{"edge-url": "https://edge.example"}, false, false, ""},
-		"tailnet sign-in":     {nil, true, false, ""},
-		"neither":             {nil, false, false, "; nothing was written. To sign people in with GitHub through Cloudfield's relay, add --edge-url https://edge.cloudfield.ai"},
-		"tailnet sign-in off": {map[string]string{"tailnet-sign-in": "false"}, true, false, "add --edge-url https://edge.cloudfield.ai"},
-		"a kept file":         {nil, false, true, "run sudo cloudfield-server config set edge-url https://edge.cloudfield.ai"},
+		"no flags":                  {values: map[string]string{}, edge: edgeagent.DefaultURL, disclose: true},
+		"tailnet host, no flags":    {values: map[string]string{}, tailscaled: true, edge: edgeagent.DefaultURL, disclose: true},
+		"another edge":              {values: map[string]string{"edge-url": "https://edge.example"}, edge: "https://edge.example"},
+		"no edge":                   {values: map[string]string{"edge-url": ""}, tailscaled: true, want: "install never writes a server nobody can join"},
+		"a kept tailnet-only file":  {values: map[string]string{}, kept: tailnetOnly, tailscaled: true},
+		"a kept file, no tailscale": {values: map[string]string{}, kept: tailnetOnly, want: "run sudo cloudfield-server config set edge-url https://edge.cloudfield.ai"},
 	} {
-		err := requireSignIn(optionsOf(t, tc.values), tc.tailscaled, tc.kept, serversetup.ConfigFile())
-		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-			t.Errorf("%s: %v, want %q", name, err, tc.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "server.conf")
+			if tc.kept != nil {
+				if err := serversetup.WriteConfig(configPath, tc.kept); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			err := requireSignIn(&out, tc.values, configPath, false, tc.tailscaled)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("%v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, set := tc.values["edge-url"]; got != tc.edge || set != (tc.edge != "") {
+				t.Errorf("edge-url = %q (set %v), want %q", got, set, tc.edge)
+			}
+			disclosed := strings.Contains(out.String(), "whoever controls the edge can sign in as any member")
+			if disclosed != tc.disclose {
+				t.Errorf("disclosure printed %v:\n%s", disclosed, out.String())
+			}
+		})
 	}
 }
 
@@ -244,5 +251,21 @@ func TestARetiredKeyRequirementKeepsTailnetSignInOff(t *testing.T) {
 	}
 	if got := options.Lookup("tailnet-sign-in").Value.String(); got != "false" {
 		t.Fatalf("tailnet-sign-in = %s, want false", got)
+	}
+}
+
+// A config from before a tailnet login stopped admitting anyone new still
+// loads: tailnet-auto-join is a retired option, ignored.
+func TestARetiredAutoJoinStillLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := os.WriteFile(path, []byte("tailnet-auto-join = true\naddr = :2300\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options, err := configuredOptions(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options.Lookup("addr").Value.String(); got != ":2300" {
+		t.Fatalf("addr = %s, want the config's :2300", got)
 	}
 }

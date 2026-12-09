@@ -162,6 +162,10 @@ type MemberIdentityListResult struct {
 	Devices      []Device   `json:"devices"`
 }
 
+// ProviderTailnet names a member's tailnet login to member.identity.remove,
+// with the login as the subject.
+const ProviderTailnet = "tailnet"
+
 // MemberIdentityRemoveParams are the params of member.identity.remove.
 type MemberIdentityRemoveParams struct {
 	MemberID string `json:"member_id"`

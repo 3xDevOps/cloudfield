@@ -372,7 +372,7 @@ func planInTx(ctx context.Context, tx *sql.Tx, hash string, minted, proposer dom
 	a, b := plan.Minted.Member, plan.Proposer.Member
 	for _, m := range []domain.Member{a, b} {
 		if m.Pending {
-			return nil, refuseMerge("member %s is pending; approve first: cloudfield member approve %s", m.ID, m.ID)
+			return nil, refuseMerge("member %s was never admitted; a super admin admits it by linking its GitHub account: cloudfield member link --github <login> --member %s", m.ID, m.ID)
 		}
 	}
 	if a.TailnetLogin != "" && b.TailnetLogin != "" {
