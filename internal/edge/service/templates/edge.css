@@ -306,6 +306,19 @@ button:hover, .button:hover { background: var(--hover-chrome); box-shadow: var(-
 }
 .wide.github::before { width: 16px; height: 16px; }
 
+/* GitHub forbids recolouring its mark, so it takes the text colour around it. */
+.github::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: var(--space-2);
+  vertical-align: -3px;
+  background: currentColor;
+  mask: url('/github-mark.svg') center / contain no-repeat;
+}
+
 @media (pointer: fine) {
   button:active, .button:active {
     scale: var(--scale-press);

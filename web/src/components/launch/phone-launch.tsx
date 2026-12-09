@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEventHandler, ReactNode } from 'react'
 import { customAgent, launchable } from '@/components/launch/agent-picker'
 import { agentLabel, modeLabel } from '@/components/launch/modes'
+import type { LaunchImages } from '@/components/launch/launch-images'
 import { TaskField, type useAgentChoice } from '@/components/launch/run-fields'
 import { GitBranch } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -18,8 +19,10 @@ export function PhoneLaunchSheet({
   open,
   onClose,
   onSubmit,
+  onKeyDown,
   task,
   onTask,
+  images,
   shared,
   linked,
   choice,
@@ -42,8 +45,10 @@ export function PhoneLaunchSheet({
   open: boolean
   onClose: () => void
   onSubmit: () => void
+  onKeyDown: KeyboardEventHandler<HTMLDivElement>
   task: string
   onTask: (task: string) => void
+  images?: LaunchImages
   shared: string | undefined
   linked: ReactNode
   choice: ReturnType<typeof useAgentChoice>
@@ -72,13 +77,13 @@ export function PhoneLaunchSheet({
   const offered = (agents ?? []).filter(launchable)
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent {...returnFocus} variant="bottom" className="grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden">
+      <DialogContent {...returnFocus} onKeyDown={onKeyDown} variant="bottom" className="grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden">
         <div className="flex flex-col gap-0.5 pr-10">
           <DialogTitle>New session</DialogTitle>
           <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace&apos;s base branch.</DialogDescription>
         </div>
         <form id="launch-form" className="-mx-1 flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-1 py-1 [&>*]:shrink-0" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
-          <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} linked={linked} brief disabled={disabled} />
+          <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} linked={linked} brief disabled={disabled} images={images} />
           {workspaces.length === 0 && (
             <Callout tone="neutral" title="No workspace to launch in yet." actions={<Button type="button" size="sm" onClick={onAddWorkspace}>Add a workspace</Button>}>
               A session runs on a workspace&apos;s repository.

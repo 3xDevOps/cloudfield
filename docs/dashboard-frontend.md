@@ -236,10 +236,13 @@ dashboard's own `--canvas` as the SPA paints over it.
 
 The icons in `web/public/icons/` are the Cloudfield logo set's PNG renders,
 copied unchanged from `public/cloudfield/png/` in the website repository
-`3xDevOps/aether-web`: `icon-*.png` and `apple-touch-icon.png` are the square,
-full-bleed icon, `icon-maskable-*.png` keep the mark inside the 80% safe zone,
-and `favicon-16.png`, `favicon-32.png` and `favicon-48.png` are the small
-drawings the layout links as `rel="icon"`. The header mark, the splash
+`3xDevOps/aether-web`: `icon-192.png` and `icon-512.png` are the mark on a
+rounded tile with transparent corners, because a desktop draws an installed
+app's icon as it is; `apple-touch-icon.png` is the square, full-bleed icon,
+because iOS rounds it; `icon-maskable-*.png` keep the mark inside the 80% safe
+zone; and `favicon-16.png`, `favicon-32.png` and `favicon-48.png` are the
+small drawings on the same rounded tile, which the layout links as
+`rel="icon"`. The header mark, the splash
 logo and the session overview's mask are the set's SVG files from
 `public/cloudfield/`, in `web/public/`. The desktop app's icons are the same
 set's files, and the Android app's come from `scripts/android-icons.py`
@@ -294,8 +297,8 @@ leaves the rest alone.
 from `timeAgo` and subscribes to `useClock()` in `src/lib/clock.ts`: one
 30-second interval for the whole app, running only while something
 subscribes. Only the `<time>` re-renders on a tick, so "2 minutes ago" on a
-board card, a session list row, a feed entry, the members and
-devices views or the Changes Compare menu keeps moving without re-rendering
+board card, a session list row, a feed entry or the members and
+devices views keeps moving without re-rendering
 the row. `compact` renders `compactAge` instead: the same steps as `timeAgo`
 in a few characters ("now" under a minute, then "15m", "3h", "2d", "1w",
 "2mo", "1y"). A sidebar session row reads the clock itself as well, because its
@@ -539,7 +542,10 @@ the All workspaces list, the session header and its tab show the same time
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
-members' working rows recede: their title is in the muted colour.
+members' working rows recede: their title, workspace prefix and time are in
+`text-recede`. Every other row's title is weight 500 in `text-unread`, 3:1
+darker than a receding title in light and 2:1 brighter in dark. A selected
+or dragged row keeps its usual colors.
 
 **Who is on a session** is every member with a terminal or an Enhanced session
 attached to it, the viewer included: the `watching` lists of
@@ -601,7 +607,7 @@ session), and `u` opens the next session that needs you, oldest first.
 
 A Finished or Failed row does not recede while no member has opened its session
 since it finished (`finish_unopened`, see [Session state](#session-state)): its title
-keeps the text colour and its accessible name says "Not opened yet" before
+stays `text-unread` at weight 500 and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
 An interrupted session, or a failed one with no report from its agent, is
@@ -853,7 +859,8 @@ for theirs, the words for an answer in words, "through <name>" with the
 server's `answered_through`, a connector or the Assistant's grant); an
 answer after the default, with the default it took; "Went ahead on its
 default: <label>"; who dismissed it; "Not answered here: the session got a
-prompt or reported again" for a superseded one; any other state as the
+prompt or reported again" for a superseded one; "The session withdrew it"
+for a withdrawn one; any other state as the
 server names it. "Its pick: <label>" follows, muted, when the session
 picked otherwise. An answer has the done tone, a default the held tone,
 and a question closed without an answer the closed tone. There are no
@@ -1978,6 +1985,13 @@ update.
 
 ### Actions
 
+The session’s **More → Switch subscription** dialog reads
+`run.subscription.list` when it opens. It shows the current login and waits
+for `run.subscription.switch` to finish before closing. The session owner
+sees it in the desktop and phone session headers when `server.info` lists
+`subscription-switch` and the gateway serves both `run.subscription.*`
+methods.
+
 Every action the dashboard sends falls in one of two categories:
 
 - **The client can predict the result**, such as adding a note: the change
@@ -2859,7 +2873,8 @@ or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
 changes, when a `run.pr` event arrives for it, when one of its direct
 subsessions ends or its cleanup state changes, and when the tab returns to the foreground.
-It is one row: "Finished · *fact*" behind a disclosure arrow, then its
+It is one row: "Finished · *fact*" behind an up arrow whose details open
+above the row, then its
 buttons, which wrap to a second line on a narrow screen, lined up with
 "Finished". The fact is what
 the check says of the session's own work: "merged into *branch*" (in
@@ -3353,15 +3368,35 @@ The Task textarea grows as text is typed or pasted, up to 12rem; longer tasks
 scroll inside the field. A shared prompt grows without that cap so the whole
 prompt is visible.
 
+The image button under the Task box (`launch-images.tsx`), left of the
+dictation mic, attaches images; pasting or dropping images onto the box does
+the same. It takes up to eight PNG, JPEG, GIF or WebP images of at most 8 MiB
+each, shows them as thumbnails with a remove button in the button's row, and
+says why when it refuses a file. The Task help mentions images while
+they are offered: in Enhanced mode only, where the gateway serves
+`terminal.image` and `run.inject`. A Standard terminal gives the dashboard no
+sign that the agent takes input yet, and a Background session takes none.
+`run.launch` carries no images: the dashboard holds them in memory and the
+session page (`routes/run/launch-images.ts`, in any view) uploads them and
+sends them as a message without text once the task's turn (turn 1 or later)
+is in the session log, steering that turn when it still runs. A message sent
+while the agent starts would reach it ahead of the task. If the send fails, a
+toast shows the error and the images wait in the composer as attachments.
+Leaving the session page before the send holds the images until you return
+to it; reloading the page drops them, since the draft does not keep images.
+
 On desktop, clicking outside the form with a blank or whitespace-only **Task**
 saves the agent, mode and model from an edited or recovered form as launch
-defaults and discards the draft. With task text, active dictation or a launch
-in progress, the outside click slides the form away and leaves a resume
-arrow. The outside click still reaches the view behind the form. **Escape**
+defaults and discards the draft. With task text, attached images, active
+dictation or a launch in progress, the outside click slides the form away and
+leaves a resume arrow.
+The outside click still reaches the view behind the form. **Escape**
 also leaves the arrow, unless a picker handles Escape first. The arrow sits
 at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
 and **New session** restore the draft. **X** and **Cancel** discard the draft
-and keep saved launch defaults.
+and keep saved launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
+elsewhere submit the open form when **Launch** is enabled. With a mouse or
+trackpad, **Launch** shows that shortcut as a keycap.
 
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in
@@ -4154,8 +4189,7 @@ The actions, in order:
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
    alone in control ([Multiplayer controls](#multiplayer-controls)),
-   **Captures…** and
-   **Raw events…**, then **Close
+   **Captures…**, **Raw events…** and **Copy session ID**, then **Close
    session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
    and **Free sandbox…** confirm first. Where the server offers
    `run.children.allow`, the owner of a live session also gets
@@ -4608,7 +4642,7 @@ on hover, focus, or touch and need the note's author, the session's owner, or
 an admin; there is no undo. A screen reader hears "Note completed." or "Note
 deleted." once the server accepts. When the Chat pane is below 1248px wide
 (Details or a narrow tile can do that), the rail becomes a strip above
-the composer, "N notes ▾", that expands to the same cards within its own
+the composer, "N notes ▴", that opens the same cards above it within its own
 bounded, scrolling list so expanding it cannot push the composer out of view,
 and Details keeps listing open notes as it always did. At 1248px and over,
 while Chat is the active view, Details drops that list - the rail already shows
@@ -4963,7 +4997,13 @@ for inside a field, so the textarea answers it itself through `isPress`; the
 binding stays registered so the shortcuts reference lists it. A key still composing in an input method
 never sends. The shared upload state in
 `composer-images.tsx` accepts file selection, native file paste and drops,
-enforces the eight-file limit, and uploads PNG, JPEG, GIF and WebP through
+and attaches again the images of a message copied from the transcript: each
+thumbnail has an empty alt, so the copy carries no "Attached image" text, and
+a `data-message-image` attribute naming its run, message and index, which the
+paste downloads through `api.roomImage`. Images without that attribute, such
+as ones copied from other sites, are ignored, and a failed download shows
+"Could not paste the copied image:" with the error. It enforces the
+eight-file limit and uploads PNG, JPEG, GIF and WebP through
 `terminal.image` and every other file through `terminal.file`, one at a time
 and stopping at the first failure. A file over its limit (8 MiB for an image,
 64 MiB for anything else) is refused before it joins the draft, naming the
@@ -4996,17 +5036,17 @@ the same rows; closing it with files attached returns focus to the field unless 
 coarse pointer skips the popover: **+** opens the chooser directly and the
 chips carry the progress.
 
-Dragging files over the Chat pane attaches them; the pane covers with a dashed
-veil reading "Drop to attach n files". The pane is the conversation and
-composer area, below the session header and beside neither the sidebar nor
-Details. The composer also keeps its own drop target. Both share the composer's
-current capacity and disabled state and ignore text and link drags; their veils
-take no pointer events, so the field keeps its caret. A refused drop reads "At
-most n files fit", "Uploading…", "At most 8 files" or "Files cannot be attached
-now" (the cursor then shows no drop). `useFileDrop` in
-`web/src/lib/file-drag.ts` counts the files in the drag (not the link or markup it carries) and the enter and leave
-events so a child never ends the drag early, and stops them so a drag over the
-popover's zone does not also drive the box around it. A drag over a dialog or
+Dragging files over the Chat pane shows a translucent dashed veil with a solid
+card in its centre reading "Drop to attach n files". The conversation and
+composer use the same drop target, with the composer's current capacity and
+disabled state. The docked composer shows an opaque veil over its frame with
+the upload icon beside the label on one line. Text and link drags are ignored.
+The veil takes no pointer events, so the field keeps its caret. A refused drop
+reads "At most n files fit", "Uploading…", "At most 8 files" or "Files cannot
+be attached now" (the cursor then shows no drop). `useFileDrop` in
+`web/src/lib/file-drag.ts` counts file items and tracks enter and leave events
+so movement across children keeps the veil visible. It stops events from the
+popover's zone before they reach the Chat pane. A drag over a dialog or
 popover opened from the chat, such as the image viewer, is not a drop on the
 pane. Folders are not walked:
 a dropped folder fails as a file with the browser's own read error. The Session
@@ -6086,9 +6126,10 @@ both what it renders and the overlap set the conflict chips read.
   says "Diff not current since 14:02: " and the server's error, then the
   session's own report as in the changes bar; the next snapshot that
   succeeds removes it. Meanwhile the toolbar's file count ends in "as of
-  13:58", the server's time on the newest `run.diff` that was current.
-  The view learns of one from before the
-  page loaded from the checkpoint read below. One fetch per
+  13:58", the server's time on the newest `run.diff` that was current
+  (`verifiedAt`): a live one, else the newest in the page `readPersistedDiff`
+  reads, which the view calls itself when it opens before any live snapshot,
+  as the changes bar does. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never
   frozen or reshuffled mid-read: the strip's button becomes **New changes ·
@@ -6107,36 +6148,59 @@ both what it renders and the overlap set the conflict chips read.
   split into lines. A refetch hands the previous files back in, and a file
   whose text is unchanged is the same object, so its memoised rows and placed
   review comments are not redone.
-- **Compare is a menu.** The Compare menu chooses what the patch is measured
-  against, and its trigger names the choice; in a strip under 640px wide, as
-  in a Changes panel, only **All changes** folds to the icon. **All changes** (the default)
+- **Compare is a searchable menu.** The Compare menu (`compare-menu.tsx`)
+  chooses what the patch is measured against, and its trigger names the
+  choice; in a strip under 640px wide, as in a Changes panel, only **All
+  changes** folds to the icon. Like the Files location picker it is a
+  `Command` list in a `Popover`, with a search field on top that takes focus
+  on open, except under a coarse pointer, where the keyboard would cover the
+  list. **All changes** (the default)
   is the cumulative diff against the session's effective base, described as
   "Against main @ 1a2b3c4" with the base branch and the short sha the patch
   response names. **Since the session started** appears only when that base
   differs from the fork point on the session record (`base_commit`), meaning the
   session merged upstream work: it requests `?from=<fork_tree>`, so it also
-  counts that upstream work. Under **Changes since a checkpoint** every
-  recorded `run.diff` snapshot is a row, newest first, labelled with its local
-  time (with the date when not today) and its age. Its description is the session
-  at that checkpoint, not the size of what choosing it shows: "After" and the
-  commit subject when `head` moved since the next older checkpoint, otherwise
-  "Session had N files · +a −d", the session's totals then (the count alone for a
-  `truncated` snapshot). The newest row says "Latest checkpoint" in place of
-  the totals, after the subject when it has one, since choosing it shows only
-  edits not yet snapshotted. Choosing a row requests `?from=<tree>`:
-  everything that changed since that checkpoint up to now, which grows as the
-  session goes on and re-fetches on each new snapshot like the whole diff. The
-  newest 50 checkpoints load from `workspace.timeline`
-  (`types: ["run.diff"]`, `newest: true`) when the view first opens for a session
-  on this page, live
-  snapshots join them, one row per tree, and **Show older checkpoints** pages
-  back with `before_seq` while the timeline says `more`. A checkpoint keeps
-  only its time, tree, head, subject and counts, never its file list. A
-  snapshot with no tree - from a server that predates them, or one whose
-  capture failed with `snapshot_error` - is a disabled row whose description
-  says why; a `history_gap` before a recorded tree does not disable it. A
-  `not_current` event is not a checkpoint and has no row. A
-  failed history read shows the server's error with **Retry**. A link
+  counts that upstream work. Under **Changes since**, newest first, is one row
+  per message sent to the session (a `workspace.timeline` event of kind
+  `steer`) and one per move of the session's own branch (a `git.branch` event
+  with a `previous` commit; an extra repo's branch makes none).
+  A message row shows the message on one line, with its first 500 characters
+  as its tooltip, then its sender ("You" or the member's name; "Your Assistant",
+  "Bob's Assistant" or "Bob (ChatGPT connector)" when an Assistant or a
+  connector sent it) and its local time (with the date when not today). A
+  commit row shows the commit's subject from `run.git.log`, read while the
+  menu is open ("Commit" when the log does not hold it), then its short sha
+  and time. Every loaded row is listed and the list scrolls; typing in the
+  search field keeps, still newest first, the rows whose message and sender,
+  or subject and sha, contain the text, and the list keeps the height it had
+  so the field stays put.
+  Rows load from `workspace.timeline` (`types: ["workspace.timeline",
+  "git.branch"]`, `newest: true`, `limit: 200`, and the page before while one
+  holds none) when the view first opens for a session on this page, and live
+  events join them. Choosing a row reads the newest `run.diff` before that
+  event's `seq` (`types: ["run.diff"]`, `newest: true`, `limit: 50`,
+  `before_seq`), skipping an extra repo's, one without a `tree` and one that is
+  `not_current`, paging back while the timeline says `more`, and requests
+  `?from=<tree>`: everything that changed since the last snapshot recorded
+  before the message or commit. A snapshot trails a change by 2 to 10 seconds,
+  and by up to 60 while files keep changing, so edits made that close before
+  the message or commit, the last files of the commit itself among them, count
+  as since it. With no snapshot before it the session had changed nothing, and
+  the view shows the same patch as **All changes**; when the snapshots before
+  it all failed, the read fails with their error. The diff grows as the
+  session goes on and re-fetches on each new
+  snapshot like the whole diff. The trigger reads "Since 14:02" for a message,
+  with the start of the message as its tooltip, or "Since 1a2b3c4" for a commit, drops the
+  word in a strip under 640px wide, and is filled while it narrows the diff. An
+  empty diff reads "Nothing changed since the 14:02 message." or "Nothing changed
+  since commit 1a2b3c4.". A failed read is a toast, "Changes since commit 1a2b3c4
+  could not be loaded: " and the server's error, and the comparison stays as
+  it was. While the rows load the list says "Loading messages and commits…";
+  with none it says "Messages sent to this session and commits it makes are
+  listed here."; a failed read shows "Messages and commits could not be
+  loaded: " and the server's error with **Retry**. While the timeline says
+  `more`, **Load older messages and commits** reads the page before
+  (`before_seq`). A link
   with `file` or `diff: 'current'` selects **All changes**.
 - **Big files start closed.** Each file (`patch-view.tsx`, `FilePatch`) has a
   sticky header with a chevron, its path, a status word and `+a −d`. A file
@@ -6240,7 +6304,8 @@ both what it renders and the overlap set the conflict chips read.
   end with the page, a deleted session or another identity. A comment stores the
   lines it was written on - kind, text, old and new numbers - and which
   comparison that was: `''` for All changes, `start` for Since the session
-  started, `since:<tree>` for a checkpoint. `locate` finds those lines in the
+  started, `since:<tree>` for a message or commit, naming the snapshot the
+  diff starts at (`''` when there was none before it). `locate` finds those lines in the
   diff on screen: at the same numbers first, otherwise where the same block
   appears exactly once. A comment therefore follows code that moved, and is
   never pinned to one of two identical blocks by guess. A comment whose lines
@@ -6363,8 +6428,8 @@ gateway lists the `run.repos` method.
   (`repo-changes.tsx`) shows that repo's files against its base, with its own
   review comments (kept under `<session id>#<workspace id>` in `review.ts`),
   **Publish**, pull request and **Merge** (squash); every call carries `repo`.
-  It has no Compare menu: Compare ranges over the session's diff snapshots, which
-  exist for the primary repo only. The primary tab's count comes from the session's snapshot, and from a `run.patch`
+  It has no Compare menu: a comparison starts at one of the session's diff
+  snapshots, which exist for the primary repo only. The primary tab's count comes from the session's snapshot, and from a `run.patch`
   read until the first snapshot arrives. **All repos** lists each repo's changed files under its name, branch
   and pull request; a file opens in its repo. Paths in a repo are relative to
   that repo.
@@ -10809,15 +10874,18 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `⌘Shift+C` / `Ctrl+Shift+C` | browser | Annotate the page for the agent |
 | `Enter` | composer | Send the message, or steer the running turn |
 | `⌘Shift+Enter` / `Ctrl+Shift+Enter` | composer | Queue the message for after this turn |
+| `⌘Enter` / `Ctrl+Enter` | launch | Launch when the New session form is ready |
 | `1` to `4` | request | Pick that option of the focused Session request; Escape does not deny it |
 
 A component answers its bindings with `useKeybindings(scope, handlers)`, which
 pushes the scope onto the stack in `src/lib/key-scope.ts` while it is mounted.
-The scopes are `global`, `run`, `browser`, `card`, `request` and `composer`;
-`card` is the board's `r`/`o` on the focused card, `request` the option
-digits on a focused Session request, `composer` the send keys while the
-Chat composer has focus and `browser` the keys of a session's Browser
-while it is on screen. `Esc` is the session's, to leave it, and the table gives a
+The scopes are `global`, `run`, `browser`, `card`, `request`, `composer` and
+`launch`; `card` is the board's `r`/`o` on the focused card, `request` the
+option digits on a focused Session request, `composer` the send keys while
+the Chat composer has focus and `browser` the keys of a session's Browser
+while it is on screen. `launch` is the New session form's Cmd/Ctrl+Enter,
+which the form answers itself in its keydown handler with `isPress`, so no
+component pushes it. `Esc` is the session's, to leave it, and the table gives a
 key to one binding; while a page is being annotated the Browser answers
 `Esc` itself first and stops annotating instead. When a key matches in two live scopes, the
 innermost wins. A binding without a handler does

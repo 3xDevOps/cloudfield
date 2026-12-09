@@ -13,6 +13,7 @@ import { automaticFallback, ChildRunsSwitch, type ChildRunsChoice, fallbackParam
 import { PermissionControl, permissionFeature } from '@/components/launch/permission-control'
 import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
+import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
 import { LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
@@ -23,6 +24,7 @@ import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/componen
 import { LoaderCircle, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Kbd } from '@/components/ui/kbd'
 import { SlideOut } from '@/components/ui/slide-out'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
@@ -33,6 +35,7 @@ import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
 import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
 import { useDrag, useReturnFocus } from '@/lib/hooks'
+import { isPress, shortcutLabel } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
 import { cn, focusRing, randomID, surface } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
@@ -132,6 +135,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [link, setLink] = useState(restored ? restored.linear ?? null : offered)
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
   const [task, setTask] = useState(restored?.task ?? prefill)
+  const pictures = useLaunchImages()
+  const imagesOffered = cap.hasMethod('terminal.image') && cap.hasMethod('run.inject')
   const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
   // The follow-up whose question a successful launch settles, and the last follow-up offer the person used or kept the draft over.
   const [followUp, setFollowUp] = useState(() => (restored ? restored.followUp ?? null : offeredFollowUp))
@@ -385,6 +390,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     rememberChoice(harness, mode, chosenModel)
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
+    if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
     if (useStore.getState().launchDraft?.id === draftID) discard()
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
     const lowered = asked && given ? loweredText(asked, given) : ''
@@ -579,6 +585,14 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
   const launchDisabled = launching || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null)
 
+  const submitIfReady = () => { if (open && !launchDisabled) void submit() }
+  const launchKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || !isPress(event.nativeEvent, 'launch-submit')) return
+    if (!(event.target instanceof Element) || event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== event.currentTarget) return
+    event.preventDefault()
+    if (!event.repeat) submitIfReady()
+  }
+
   if (!visible) return null
 
   if (phone) {
@@ -586,9 +600,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       <PhoneLaunchSheet
         open={open}
         onClose={discard}
-        onSubmit={() => { if (!dictating) void submit() }}
+        onSubmit={submitIfReady}
+        onKeyDown={launchKeyDown}
         task={task}
         onTask={setTask}
+        images={imagesOffered ? pictures : undefined}
         shared={shared}
         linked={linked}
         choice={choice}
@@ -627,6 +643,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       <DialogPrimitive.Content
         {...returnFocus}
         forceMount
+        onKeyDown={launchKeyDown}
         onCloseAutoFocus={(event) => {
           if (outsideClick.current) { event.preventDefault(); outsideClick.current = false }
           else returnFocus.onCloseAutoFocus(event)
@@ -635,7 +652,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           event.preventDefault()
           if (!open) return
           outsideClick.current = true
-          if (launching || dictating || task.trim()) {
+          if (launching || dictating || task.trim() || pictures.images.length) {
             collapse()
             return
           }
@@ -655,11 +672,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         <form
           id="launch-form"
           className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1 [&>*]:shrink-0"
-          onSubmit={(event) => { event.preventDefault(); if (!dictating) void submit() }}
+          onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
-          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} />
+          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} images={imagesOffered ? pictures : undefined} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
           {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
@@ -671,7 +688,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             <WorkspaceLine workspace={workspace} />
           </div>
           <Button variant="secondary" onClick={discard}>Cancel</Button>
-          <Button type="submit" form="launch-form" disabled={launchDisabled}>{launchLabel}</Button>
+          <Button type="submit" form="launch-form" disabled={launchDisabled}>
+            {launchLabel}
+            <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
+          </Button>
         </DialogFooter>
         <DialogPrimitive.Close asChild>
           <Button variant="ghost" size="icon-sm" label="Close" className="absolute top-2 right-2 z-20">

@@ -30,6 +30,7 @@ const (
 	MethodCoordInbox      = "coord.inbox"
 	MethodCoordAsk        = "coord.ask"
 	MethodCoordReply      = "coord.reply"
+	MethodCoordWithdraw   = "coord.withdraw"
 	MethodCoordReport     = "coord.report"
 	MethodRunReport       = "run.report"
 )
@@ -307,6 +308,19 @@ type CoordAskParams struct {
 type CoordAskResult struct {
 	QuestionID      string `json:"question_id"`
 	RecipientStatus string `json:"recipient_status,omitempty"`
+}
+
+// CoordWithdrawParams are the params of coord.withdraw: one of the
+// session's own open questions to its owner.
+type CoordWithdrawParams struct {
+	QuestionID string `json:"question_id" jsonschema:"the question_id aether_ask to owner or aether_report returned"`
+}
+
+// CoordWithdrawResult is the result of coord.withdraw. State is always
+// withdrawn: a question something else closed first is refused.
+type CoordWithdrawResult struct {
+	QuestionID string `json:"question_id"`
+	State      string `json:"state"`
 }
 
 // CoordReplyParams are the params of coord.reply. The question ID identifies

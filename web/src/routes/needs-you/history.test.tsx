@@ -104,6 +104,7 @@ describe('History', () => {
         entry('q-4', 'defaulted'),
         entry('q-5', 'dismissed', { answered_by: bob.id }),
         entry('q-6', 'superseded'),
+        entry('q-9', 'withdrawn'),
         entry('q-7', 'vanished', { closed_at: thisYear }),
         entry('q-8', 'defaulted', { closed_at: lastYear }),
       ],
@@ -120,6 +121,7 @@ describe('History', () => {
     expect((await row('q-4')).queryByText(/Its pick/)).toBeNull()
     expect((await row('q-5')).getByText('You dismissed it')).toBeDefined()
     expect((await row('q-6')).getByText('Not answered here: the session got a prompt or reported again')).toBeDefined()
+    expect((await row('q-9')).getByText('The session withdrew it')).toBeDefined()
     expect((await row('q-7')).getByText('vanished')).toBeDefined()
     expect(panel().getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
       'Today',

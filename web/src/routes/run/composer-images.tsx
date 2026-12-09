@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type * as React from 'react'
+import { messageImageAttribute } from '@/components/messages/message-images'
 import { api, isTerminalImageType, MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES } from '@/lib/api'
 import { message } from '@/lib/format'
 import { clipboardFiles } from '@/lib/term-clipboard'
@@ -74,6 +75,29 @@ export function usePreviewURL(image: ComposerImage): string | undefined {
   return url
 }
 
+/**
+ * A sent message copied from the transcript carries its images only as
+ * markup. Their blob: URLs die when the message scrolls away, so each
+ * thumbnail also names its stored image, which is fetched again here.
+ */
+function copiedMessageImages(data: DataTransfer): [string, string, number][] {
+  const html = data.getData('text/html')
+  if (!html.includes(messageImageAttribute)) return []
+  return Array.from(new DOMParser().parseFromString(html, 'text/html').querySelectorAll(`img[${messageImageAttribute}]`), (image) => {
+    try {
+      const ref: unknown = JSON.parse(image.getAttribute(messageImageAttribute)!)
+      return Array.isArray(ref) && typeof ref[0] === 'string' && typeof ref[1] === 'string' && Number.isInteger(ref[2]) ? [ref as [string, string, number]] : []
+    } catch {
+      return []
+    }
+  }).flat()
+}
+
+async function copiedImage([runID, messageID, index]: [string, string, number]): Promise<File> {
+  const blob = await api.roomImage(runID, messageID, index)
+  return new File([blob], '', { type: blob.type })
+}
+
 export interface ComposerImageState {
   attachments: string[]
   previews: ComposerImage[]
@@ -95,6 +119,42 @@ function pathsOf(images: ComposerImage[]): string[] {
   return images.flatMap((image) => image.path ? [image.path] : [])
 }
 
+async function startUploads(runID: string, notice?: string) {
+  const draft = composerDraft(runID)
+  if (draft.busy || draft.uploading) return
+  const request = beginDraftRequest(runID, 'uploading', { uploadError: notice })
+  try {
+    for (;;) {
+      const image = request.current() ? composerDraft(runID).images.find((item) => !item.path) : undefined
+      if (!image) break
+      const { path } = await (isImage(image) ? api.uploadTerminalImage : api.uploadTerminalFile)(image.file, runID)
+      if (request.current()) {
+        saveComposerDraft(runID, { images: composerDraft(runID).images.map((item) => item.id === image.id ? { ...item, path } : item) })
+      }
+    }
+    request.settle()
+  } catch (cause) {
+    request.settle({ uploadError: `${uploadFailed}${message(cause)}` })
+  }
+}
+
+export async function uploadDraftFiles(runID: string, files: File[]) {
+  const draft = composerDraft(runID)
+  if (!files.length || draft.busy || draft.uploading) return
+  const refused = files.filter(oversize)
+  const accepted = files.filter((file) => !oversize(file))
+  if (accepted.length === 0) {
+    saveComposerDraft(runID, { uploadError: oversizeNotice(refused) })
+    return
+  }
+  if (draft.images.length + accepted.length > maxAttachments) {
+    saveComposerDraft(runID, { uploadError: `Attach at most ${maxAttachments} files.` })
+    return
+  }
+  saveComposerDraft(runID, { images: [...draft.images, ...accepted.map((file) => ({ id: nextID++, file }))] })
+  await startUploads(runID, oversizeNotice(refused))
+}
+
 export function useComposerImages(runID: string, enabled: boolean): ComposerImageState {
   const { images: previews, uploading, uploadError } = useComposerDraft(runID)
 
@@ -108,53 +168,28 @@ export function useComposerImages(runID: string, enabled: boolean): ComposerImag
     if (draft.busy || draft.uploading) return
     saveComposerDraft(runID, { images: [], uploadError: undefined })
   }
-  const start = async (notice?: string) => {
-    const draft = composerDraft(runID)
-    if (!enabled || draft.busy || draft.uploading) return
-    const request = beginDraftRequest(runID, 'uploading', { uploadError: notice })
-    try {
-      for (;;) {
-        const image = request.current() ? composerDraft(runID).images.find((item) => !item.path) : undefined
-        if (!image) break
-        const { path } = await (isImage(image) ? api.uploadTerminalImage : api.uploadTerminalFile)(image.file, runID)
-        if (request.current()) {
-          saveComposerDraft(runID, { images: composerDraft(runID).images.map((item) => item.id === image.id ? { ...item, path } : item) })
-        }
-      }
-      request.settle()
-    } catch (cause) {
-      request.settle({ uploadError: `${uploadFailed}${message(cause)}` })
-    }
-  }
   const upload = async (files: File[]) => {
-    const draft = composerDraft(runID)
-    if (!files.length || !enabled || draft.busy || draft.uploading) return
-    const refused = files.filter(oversize)
-    const accepted = files.filter((file) => !oversize(file))
-    if (accepted.length === 0) {
-      saveComposerDraft(runID, { uploadError: oversizeNotice(refused) })
-      return
-    }
-    if (draft.images.length + accepted.length > maxAttachments) {
-      saveComposerDraft(runID, { uploadError: `Attach at most ${maxAttachments} files.` })
-      return
-    }
-    saveComposerDraft(runID, { images: [...draft.images, ...accepted.map((file) => ({ id: nextID++, file }))] })
-    await start(oversizeNotice(refused))
+    if (enabled) await uploadDraftFiles(runID, files)
   }
-
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (!enabled) return
     const files = clipboardFiles(event.clipboardData)
-    if (!files.length) return
-    if (!event.clipboardData.getData('text/plain')) event.preventDefault()
-    void upload(files)
+    const sources = files.length ? [] : copiedMessageImages(event.clipboardData)
+    if (!files.length && !sources.length) return
+    if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
+    if (files.length) {
+      void upload(files)
+      return
+    }
+    void Promise.all(sources.map(copiedImage)).then(upload, (cause: unknown) => {
+      saveComposerDraft(runID, { uploadError: `Could not paste the copied image: ${message(cause)}` })
+    })
   }
 
   return {
     attachments: pathsOf(previews),
     previews, uploading: Boolean(uploading), ready: !uploading && previews.every((image) => Boolean(image.path)),
-    uploadError, upload, retry: () => start(), remove, clear, onPaste,
+    uploadError, upload, retry: async () => { if (enabled) await startUploads(runID) }, remove, clear, onPaste,
     clearError: () => saveComposerDraft(runID, { uploadError: undefined }),
     isUploading: () => Boolean(composerDraft(runID).uploading),
     isReady: () => !composerDraft(runID).uploading && composerDraft(runID).images.every((image) => Boolean(image.path)),

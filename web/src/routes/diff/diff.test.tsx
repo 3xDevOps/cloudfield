@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { ConflictChips } from '@/routes/diff/conflict-chips'
 import { parsePatch } from '@/routes/diff/parse'
@@ -7,7 +8,7 @@ import { patchReview, review } from '@/routes/diff/review'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
 import { clockTime } from '@/lib/format'
-import { initialDiff, type Checkpoint, type DiffSnapshot, type RunDiffState } from '@/store/diff'
+import { initialDiff, type Anchor, type DiffSnapshot, type RunDiffState } from '@/store/diff'
 import { toRecord } from '@/store/runs'
 import type { RunPatch } from '@/lib/types'
 import { alice, bob, roomMessage, run, serverInfo, vera, workspace } from '@/test/fixtures'
@@ -85,10 +86,6 @@ function seed(diff?: Partial<RunDiffState>) {
 }
 
 const ready = { status: 'ready', base: 'abcdef1234567890', patch, revision: 0, fetched: 0 } as const
-
-function checkpoint(time: string, tree: string | undefined, over: Partial<Checkpoint> = {}): Checkpoint {
-  return { time, tree, files: 1, additions: 1, deletions: 1, ...over }
-}
 
 /** The tab holds the run's control lease unless a test says otherwise. */
 function agent(over: Partial<AgentTerminal> = {}): AgentTerminal {
@@ -267,15 +264,28 @@ test('recorded changes remain readable without checkout-only publishing', () => 
 
 const hour = (h: number) => `2026-08-14T${String(h).padStart(2, '0')}:00:00Z`
 
-/** The Compare menu's row for a checkpoint taken at `time`. */
-const at = (time: string) => new RegExp(`^${clockTime(time).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+/** A message alice sent the session, which the Compare menu offers to diff from. */
+const sent: Anchor = { kind: 'message', seq: 5, time: hour(10), text: 'fix the parser', actorID: alice.id }
+const afterMessage = { ...ready, anchors: [sent], history: { more: false } }
+const sinceMessage = `Since ${clockTime(hour(10))}`
 
-function chooseCompare(name: RegExp | string) {
-  openMenu(/All changes|Since/)
-  fireEvent.click(screen.getByRole('menuitemradio', { name }))
+const diffEvent = (seq: number, time: string, payload: object) => ({ seq, time, type: 'run.diff', payload: { files: [], ...payload } })
+
+/** History holds one snapshot before `sent`, which a diff since it starts from. */
+function recorded() {
+  vi.mocked(api.workspaceTimeline).mockResolvedValue({ events: [diffEvent(4, hour(9), { tree: 'tree1' })] as never, next_seq: 9, more: false })
 }
 
-test('a diff snapshot refetches the patch and joins the Compare menu', async () => {
+function openCompare() {
+  fireEvent.click(screen.getByRole('button', { name: /All changes|Since/ }))
+}
+
+function chooseCompare(name: RegExp | string) {
+  openCompare()
+  fireEvent.click(screen.getByRole('option', { name }))
+}
+
+test('a diff snapshot refetches the patch and adds no row to the Compare menu', async () => {
   seed(ready)
   renderDiff()
   expect(api.runPatch).not.toHaveBeenCalled()
@@ -291,48 +301,73 @@ test('a diff snapshot refetches the patch and joins the Compare menu', async () 
 
   await waitFor(() => expect(api.runPatch).toHaveBeenCalledTimes(1))
   expect(api.runPatch).toHaveBeenCalledWith(active.id)
-  openMenu('All changes')
-  expect(screen.getByRole('menuitemradio', { name: /^All changes/ }).textContent).toContain('Against main @ abcdef1')
-  expect(screen.getByRole('menuitemradio', { name: /ago|now/ }).textContent).toContain('Latest checkpoint')
-  expect(screen.queryByRole('menuitemradio', { name: /Since the session started/ })).toBeNull()
+  openCompare()
+  const rows = screen.getAllByRole('option')
+  expect(rows).toHaveLength(1)
+  expect(rows[0].textContent).toContain('All changes')
+  expect(rows[0].textContent).toContain('Against main @ abcdef1')
 })
 
-test('checkpoints load from history when the view opens, newest first, and older ones on request', async () => {
+test('messages and commits load from history when the view opens, newest first, and older ones on request', async () => {
   seed(ready)
   useStore.setState({ connection: 'live' })
-  const event = (seq: number, time: string, head: string, subject: string, tree: string) => ({
-    seq,
-    time,
-    type: 'run.diff',
-    payload: { files: [{ path: 'notes.md', additions: 2, deletions: 1 }], tree, head, head_subject: subject },
+  const steer = (seq: number, time: string, message: string) => ({ seq, time, type: 'workspace.timeline', actor_id: alice.id, payload: { kind: 'steer', message } })
+  vi.mocked(api.workspaceTimeline).mockImplementation(async (query) => {
+    if (query.types?.includes('run.diff')) return { events: [], next_seq: 9, more: false }
+    if (query.before_seq) return { events: [steer(1, hour(9), 'start with the lexer')] as never, next_seq: 9, more: false }
+    return {
+      events: [
+        steer(2, hour(10), 'fix the parser'),
+        { seq: 3, time: hour(11), type: 'git.branch', actor_id: '', payload: { branch: 'b', commit: 'c0ffee1234567890', previous: 'abcdef1234567890', forced: false } },
+      ] as never,
+      next_seq: 9,
+      more: true,
+      older_seq: 2,
+    }
   })
-  vi.mocked(api.workspaceTimeline).mockImplementation(async (query) =>
-    query.before_seq
-      ? { events: [event(1, hour(9), 'headA', 'first', 'tree0')] as never, next_seq: 9, more: false }
-      : {
-          events: [event(2, hour(10), 'headA', 'first', 'tree1'), event(3, hour(11), 'headB', 'fix the parser', 'tree2')] as never,
-          next_seq: 9,
-          more: true,
-          older_seq: 2,
-        },
-  )
+  const log = await api.runGitLog({ run_id: active.id })
+  const commit = { sha: 'c0ffee1234567890', short: 'c0ffee1', subject: 'parse flags', author: alice.display_name, authored_at: hour(11), parents: [log.base] }
+  vi.mocked(api.runGitLog).mockResolvedValueOnce({ ...log, head: commit.sha, ahead: 1, commits: [commit] })
   renderDiff()
 
-  await waitFor(() => expect(useStore.getState().diffs[active.id].checkpoints).toHaveLength(2))
-  expect(api.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: active.id, types: ['run.diff'], newest: true, limit: 50 })
-  openMenu('All changes')
-  const rows = screen.getAllByRole('menuitemradio').slice(1)
-  expect(rows.map((row) => row.textContent)).toEqual([
-    expect.stringContaining('After fix the parser · latest checkpoint'),
-    expect.stringMatching(/Session had 1 file · \+2\s*−1/),
+  await waitFor(() => expect(useStore.getState().diffs[active.id].anchors).toHaveLength(2))
+  expect(api.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: active.id, types: ['workspace.timeline', 'git.branch'], newest: true, limit: 200 })
+  openCompare()
+  expect((await screen.findByRole('option', { name: /parse flags/ })).textContent).toContain(`c0ffee1 · ${clockTime(hour(11))}`)
+  expect(screen.getAllByRole('option').slice(1).map((row) => row.textContent)).toEqual([
+    expect.stringContaining('parse flags'),
+    `fix the parser${alice.display_name} · ${clockTime(hour(10))}`,
+    'Load older messages and commits',
   ])
-  expect(rows[0].textContent).toContain(clockTime(hour(11)))
 
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Show older checkpoints' }))
-  await waitFor(() => expect(screen.getAllByRole('menuitemradio')).toHaveLength(4))
-  expect(api.workspaceTimeline).toHaveBeenLastCalledWith({ workspace_id: workspace.id, run_id: active.id, types: ['run.diff'], newest: true, limit: 50, before_seq: 2 })
-  expect(screen.queryByRole('menuitem', { name: 'Show older checkpoints' })).toBeNull()
-  expect(useStore.getState().diffs[active.id].checkpoints[0]).not.toHaveProperty('files', expect.any(Array))
+  fireEvent.click(screen.getByRole('option', { name: 'Load older messages and commits' }))
+  await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4))
+  expect(api.workspaceTimeline).toHaveBeenLastCalledWith(expect.objectContaining({ types: ['workspace.timeline', 'git.branch'], before_seq: 2 }))
+  expect(screen.queryByRole('option', { name: 'Load older messages and commits' })).toBeNull()
+})
+
+test('search keeps the rows that hold the words, newest first, and the row showing has the tick', () => {
+  const said = ['tidy the parser', 'add a lexer test', 'the parser drops a token']
+  const anchors = said.map((text, i): Anchor => ({ kind: 'message', seq: 9 - i, time: hour(9 - i), text, actorID: alice.id, ...(i === 1 && { via: 'the Assistant' }) }))
+  seed({ ...ready, anchors, history: { more: false } })
+  useStore.setState({ info: { ...serverInfo, member: alice } })
+  renderDiff()
+
+  openCompare()
+  const texts = () => screen.getAllByRole('option').map((row) => row.textContent)
+  expect(texts()).toEqual([
+    expect.stringContaining('All changes'),
+    `tidy the parserYou · ${clockTime(hour(9))}`,
+    `add a lexer testYour Assistant · ${clockTime(hour(8))}`,
+    `the parser drops a tokenYou · ${clockTime(hour(7))}`,
+  ])
+  expect(within(screen.getByRole('option', { name: /^All changes/ })).getByLabelText('Showing')).toBeTruthy()
+
+  fireEvent.change(screen.getByPlaceholderText('Search messages and commits…'), { target: { value: 'PARSER' } })
+  expect(texts()).toEqual([`tidy the parserYou · ${clockTime(hour(9))}`, `the parser drops a tokenYou · ${clockTime(hour(7))}`])
+  fireEvent.change(screen.getByPlaceholderText('Search messages and commits…'), { target: { value: 'prs' } })
+  expect(screen.queryAllByRole('option')).toEqual([])
+  expect(screen.getByText('Nothing matches.')).toBeTruthy()
 })
 
 test('a failed history read shows the server message and Retry reads again', async () => {
@@ -342,25 +377,24 @@ test('a failed history read shows the server message and Retry reads again', asy
   renderDiff()
 
   await waitFor(() => expect(useStore.getState().diffs[active.id].historyError).toBe('timeline unavailable'))
-  openMenu('All changes')
-  expect(screen.getByText('Checkpoints could not be loaded: timeline unavailable')).toBeTruthy()
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Retry' }))
-  await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledTimes(2))
+  openCompare()
+  expect(screen.getByText('Messages and commits could not be loaded: timeline unavailable')).toBeTruthy()
+  fireEvent.click(screen.getByRole('option', { name: 'Retry' }))
   await waitFor(() => expect(useStore.getState().diffs[active.id].history).toEqual({ more: false, before: undefined }))
+  expect(screen.getByText('Messages sent to this session and commits it makes are listed here.')).toBeTruthy()
 })
 
-const afterCheckpoint = { ...ready, checkpoints: [checkpoint(hour(10), 'tree1')], history: { more: false } }
-
-test('choosing a checkpoint shows what changed since it, refetches on new snapshots, and never shows another comparison meanwhile', async () => {
-  seed(afterCheckpoint)
+test('choosing a message shows what changed since it, refetches on new snapshots, and never shows another comparison meanwhile', async () => {
+  seed(afterMessage)
+  recorded()
   let land: (p: RunPatch) => void = () => {}
   vi.mocked(api.runPatch).mockReturnValueOnce(new Promise<RunPatch>((resolve) => (land = resolve)))
   renderDiff()
 
-  chooseCompare(at(hour(10)))
+  chooseCompare(/fix the parser/)
   expect(await screen.findByText('Loading the diff…')).toBeTruthy()
   expect(screen.queryByRole('region', { name: 'cmd/main.go' })).toBeNull()
-  expect(screen.getByRole('button', { name: `Since ${clockTime(hour(10))}` })).toBeTruthy()
+  expect(screen.getByRole('button', { name: sinceMessage })).toBeTruthy()
 
   await act(async () => land({ run_id: active.id, base: 'tree1', patch: newFile, truncated: false }))
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
@@ -380,10 +414,11 @@ test('choosing a checkpoint shows what changed since it, refetches on new snapsh
 })
 
 test('a link to the current diff goes back to All changes', async () => {
-  seed(afterCheckpoint)
+  seed(afterMessage)
+  recorded()
   vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'tree1', patch: newFile, truncated: false })
   renderDiff()
-  chooseCompare(at(hour(10)))
+  chooseCompare(/fix the parser/)
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
 
   vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'abcdef12', patch, truncated: false })
@@ -396,26 +431,26 @@ test('Since the run started appears only once the base has moved past the fork p
   seed({ ...ready, forkTree: 'forktree' })
   useStore.setState({ runs: { [active.id]: toRecord({ ...active, base_commit: 'abcdef1234567890' }) } })
   const view = renderDiff()
-  openMenu('All changes')
-  expect(screen.queryByRole('menuitemradio', { name: /Since the session started/ })).toBeNull()
+  openCompare()
+  expect(screen.queryByRole('option', { name: /Since the session started/ })).toBeNull()
   view.unmount()
 
   // A recorded patch names its base by tree; the fork tree means no upstream merge.
   seed({ ...ready, base: 'forktree', forkTree: 'forktree', recorded: true })
   useStore.setState({ runs: { [active.id]: toRecord({ ...active, base_commit: 'abcdef1234567890' }) } })
   const recorded = renderDiff()
-  openMenu('All changes')
-  expect(screen.queryByRole('menuitemradio', { name: /Since the session started/ })).toBeNull()
+  openCompare()
+  expect(screen.queryByRole('option', { name: /Since the session started/ })).toBeNull()
   recorded.unmount()
 
   seed({ ...ready, forkTree: 'forktree' })
   useStore.setState({ runs: { [active.id]: toRecord({ ...active, base_commit: '1111111222222233' }) } })
   vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'forktree', patch: newFile, truncated: false })
   renderDiff()
-  openMenu('All changes')
-  const row = screen.getByRole('menuitemradio', { name: /Since the session started/ })
-  expect(row.textContent).toContain('Against 1111111')
-  expect(row.textContent).toContain('upstream work merged since')
+  openCompare()
+  const row = screen.getByRole('option', { name: /Since the session started/ })
+  expect(row.textContent).toContain('Against 1111111, where the session forked')
+  expect(row.title).toBe('Includes upstream work merged since.')
   fireEvent.click(row)
 
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
@@ -424,11 +459,12 @@ test('Since the run started appears only once the base has moved past the fork p
 })
 
 test('a comparison that fails shows the server message, keeps the other patch off screen, and Refresh retries it', async () => {
-  seed(afterCheckpoint)
+  seed(afterMessage)
+  recorded()
   vi.mocked(api.runPatch).mockRejectedValue(new Error("run.patch: that snapshot's tree is no longer on disk"))
   renderDiff()
 
-  chooseCompare(at(hour(10)))
+  chooseCompare(/fix the parser/)
   expect((await screen.findByRole('alert')).textContent).toContain("run.patch: that snapshot's tree is no longer on disk")
   expect(screen.queryByRole('region', { name: 'cmd/main.go' })).toBeNull()
   expect(api.runPatch).toHaveBeenCalledTimes(1)
@@ -442,11 +478,12 @@ test('a comparison that fails shows the server message, keeps the other patch of
   expect(await screen.findByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
 })
 
-test('a failed refresh of a checkpoint comparison keeps its patch with the server error', async () => {
-  seed(afterCheckpoint)
+test('a failed refresh of a comparison since a message keeps its patch with the server error', async () => {
+  seed(afterMessage)
+  recorded()
   vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'tree1', patch: newFile, truncated: false })
   renderDiff()
-  chooseCompare(at(hour(10)))
+  chooseCompare(/fix the parser/)
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
 
   vi.mocked(api.runPatch).mockRejectedValue(new Error('patch store unavailable'))
@@ -490,6 +527,20 @@ test('dates the file count with the last verified snapshot while the diff is not
   expect(strip.textContent).not.toContain('as of')
 })
 
+test('dates the file count from history when the only live snapshot is not current', async () => {
+  seed(ready)
+  useStore.setState({ connection: 'live' })
+  vi.mocked(api.workspaceTimeline).mockImplementation(async (query) => ({
+    events: (query.types?.includes('run.diff') ? [diffEvent(1, hour(10), { tree: 'tree1' })] : []) as never,
+    next_seq: 2,
+    more: false,
+  }))
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(11), files: [], notCurrent: { since: hour(11), error: 'git diff: exit status 128' } }))
+  renderDiff()
+
+  await waitFor(() => expect(screen.getByRole('group', { name: 'Changes' }).textContent).toContain(`as of ${clockTime(hour(10))}`))
+})
+
 test('reads whether the diff is current when the view opens before any live snapshot', async () => {
   seed(ready)
   vi.mocked(api.workspaceTimeline).mockResolvedValue({
@@ -501,11 +552,12 @@ test('reads whether the diff is current when the view opens before any live snap
   expect((await screen.findByText(/^Diff not current since /)).closest('[role=status]')?.textContent).toContain('git diff: exit status 128')
 })
 
-test('a large checkpoint patch waits for Refresh like a large cumulative one', async () => {
-  seed(afterCheckpoint)
+test('a large patch since a message waits for Refresh like a large cumulative one', async () => {
+  seed(afterMessage)
+  recorded()
   vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'tree1', patch: single('min.js', 1_100_000), truncated: false })
   renderDiff()
-  chooseCompare(at(hour(10)))
+  chooseCompare(/fix the parser/)
   expect(await screen.findByRole('region', { name: 'min.js' })).toBeTruthy()
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(11), files: [], tree: 'tree2' }))
@@ -514,23 +566,31 @@ test('a large checkpoint patch waits for Refresh like a large cumulative one', a
   expect(api.runPatch).toHaveBeenLastCalledWith(active.id, { from: 'tree1' })
 })
 
-test('checkpoints without a tree cannot be compared against; a gap before a tree does not block it', () => {
-  seed({
-    ...ready,
-    history: { more: false },
-    checkpoints: [
-      checkpoint(hour(13), undefined),
-      checkpoint(hour(12), 'tree3', { historyGap: true }),
-      checkpoint(hour(11), undefined, { historyGap: true, snapshotError: 'Snapshot input exceeded its retained capture limit' }),
-    ],
-  })
+test('a message sent before the session changed anything compares against everything', async () => {
+  seed(afterMessage)
   renderDiff()
 
-  openMenu('All changes')
-  const rows = screen.getAllByRole('menuitemradio').slice(1)
-  expect(rows.map((row) => row.getAttribute('aria-disabled'))).toEqual(['true', null, 'true'])
-  expect(rows[0].textContent).toContain('did not record a tree')
-  expect(rows[2].textContent).toContain('Snapshot input exceeded its retained capture limit')
+  chooseCompare(/fix the parser/)
+  expect(await screen.findByRole('button', { name: sinceMessage })).toBeTruthy()
+  expect(api.workspaceTimeline).toHaveBeenCalledWith(expect.objectContaining({ types: ['run.diff'], before_seq: sent.seq }))
+  expect(screen.getByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
+  expect(api.runPatch).not.toHaveBeenCalled()
+})
+
+test('a snapshot lookup that fails, or finds only failed snapshots, says why and keeps the comparison', async () => {
+  seed(afterMessage)
+  vi.mocked(api.workspaceTimeline).mockRejectedValue(new Error('timeline unavailable'))
+  const failed = vi.spyOn(toast, 'error')
+  renderDiff()
+
+  chooseCompare(/fix the parser/)
+  await waitFor(() => expect(failed).toHaveBeenCalledWith(`Changes since the ${clockTime(hour(10))} message could not be loaded: timeline unavailable`))
+  expect(screen.getByRole('button', { name: 'All changes' })).toBeTruthy()
+
+  vi.mocked(api.workspaceTimeline).mockResolvedValue({ events: [diffEvent(4, hour(9), { history_gap: true, snapshot_error: 'Snapshot input exceeded its retained capture limit' })] as never, next_seq: 9, more: false })
+  chooseCompare(/fix the parser/)
+  await waitFor(() => expect(failed).toHaveBeenLastCalledWith(`Changes since the ${clockTime(hour(10))} message could not be loaded: Snapshot input exceeded its retained capture limit`))
+  expect(screen.getByRole('button', { name: 'All changes' })).toBeTruthy()
   expect(api.runPatch).not.toHaveBeenCalled()
 })
 
@@ -544,12 +604,13 @@ test('keeps all changes usable across snapshot failures', () => {
 })
 
 test('comments belong to the comparison they were written on', async () => {
-  seed(afterCheckpoint)
+  seed(afterMessage)
+  recorded()
   vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'tree1', patch, truncated: false })
   renderDiff()
   comment('cmd/main.go', '+new line', 'use the helper')
 
-  chooseCompare(at(hour(10)))
+  chooseCompare(/fix the parser/)
   await waitFor(() => expect(api.runPatch).toHaveBeenCalledTimes(1))
   comment('notes.md', '+hello', 'and this one')
   expect(review(active.id).comments.map((c) => [c.body, c.scope])).toEqual([

@@ -422,7 +422,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - Above the composer, a bar lists every subagent and workflow the agent
   launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
   with the first one and starts folded. Click it for one row each, running
-  ones first, and click a row to open that subagent or workflow beside the
+  ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
   chat.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent
@@ -495,11 +495,15 @@ nobody holds control or you hold it in a tab, and while another member holds
 it they fail with that member's name.
 
 **Attach files** adds files to the composer, at most eight: images up to 8 MiB,
-other files up to 64 MiB. Images go to the agent as image content and other files
-as a path in the container. If the agent does not advertise image support, remove
-the image before sending.
+other files up to 64 MiB. Drop files over the conversation or composer to
+attach them. Images go to the agent as image content and other files as a path
+in the container. If the agent does not advertise image support, remove the
+image before sending.
 An image sent while the agent starts shows **Not sent** if the agent turns out
-not to take images.
+not to take images. Images attached in **New session** go to the agent as the
+first message after the task, sent from the session page once the agent has
+taken it. Leaving that page first holds them until you return, and a reload
+drops them ([the forms](dashboard-frontend.md#the-forms)).
 
 From the CLI, `cfd message` queues a message sent during a turn, and
 `cfd message --steer <session-id> "<text>"` is **Steer**. `--steer`
