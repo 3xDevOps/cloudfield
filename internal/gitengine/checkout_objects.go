@@ -127,9 +127,10 @@ const (
 // (linkCheckoutObjects), and only then does what it no longer holds leave
 // (pruneReader), so a git reading the reader meanwhile finds every object;
 // when the disk refuses a copy, that leaves too and the update fails. Work
-// done before the deadline stays for the next call. A copy takes free disk
-// (reserveCopy). A pack not yet checked is checked apart from the call
-// (awaitPackCheck), which fails while that runs. A store that borrows a
+// done before the deadline stays for the next call: loose objects checked
+// by then are checked in after it, within another snapshotTimeout. A copy
+// takes free disk (reserveCopy). A pack not yet checked is checked apart
+// from the call (awaitPackCheck), which fails while that runs. A store that borrows a
 // workspace repository's objects already holds the history on its own, so
 // its objects folder is returned instead. The caller holds run's
 // alternates lock.
@@ -156,6 +157,10 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 		linkErr := linkCheckoutObjects(ctx, objects, dst, &copies)
 		if linkErr == nil || errors.Is(linkErr, errPacksUnchecked) {
 			linkErr = errors.Join(e.checkAside(ctx, run, dst, &copies), linkErr)
+		} else if errors.Is(linkErr, context.DeadlineExceeded) {
+			keepCtx, keepCancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotTimeout)
+			linkErr = errors.Join(linkErr, e.checkAside(keepCtx, run, dst, &copies))
+			keepCancel()
 		}
 		return linkErr
 	}
