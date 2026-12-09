@@ -303,7 +303,7 @@ func TestBlockedAccount(t *testing.T) {
 		return b.get(t, "/signin/github/callback?"+url.Values{"code": {code}, "state": {state}}.Encode())
 	}
 	if resp, page := signIn(); resp.StatusCode != http.StatusForbidden ||
-		!strings.Contains(page, "account is blocked by this edge&#39;s operator") {
+		!strings.Contains(page, "Account is blocked by this edge&#39;s operator") {
 		t.Fatalf("sign-in of a blocked account: %s\n%s", resp.Status, page)
 	}
 
@@ -392,7 +392,7 @@ func TestRemoveServerTransferredMeanwhile(t *testing.T) {
 		}
 	}
 	resp, body := b.post(t, "/servers/remove", url.Values{"server": {mine}})
-	if want := "only the owner of " + mine + " can remove it"; resp.StatusCode != http.StatusForbidden || !strings.Contains(body, want) {
+	if want := "Only the owner of " + mine + " can remove it"; resp.StatusCode != http.StatusForbidden || !strings.Contains(body, want) {
 		t.Errorf("removal after a transfer: %s, want 403 and %q in:\n%s", resp.Status, want, body)
 	}
 	srv, err := h.svc.store.Server(ctx, mine)

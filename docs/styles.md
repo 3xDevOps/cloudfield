@@ -223,6 +223,12 @@ view's timeline rows, step rail (`steps.tsx`) and blocks. Reach
 for one before writing markup, and pass its `variant`, `size` or `tone` rather
 than restyling it.
 
+The edge's own pages are server-rendered HTML with one stylesheet,
+`internal/edge/service/templates/edge.css`. It repeats the dark tokens and the
+measurements of `Button`, `Input`, `Label`, `InsetList`, `Callout`, `Badge`,
+`EmptyState` and `Avatar` as plain CSS classes, so a change to one of those
+belongs there too.
+
 `Button` variants:
 
 | Variant | Look | Use |

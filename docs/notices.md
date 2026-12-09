@@ -158,6 +158,10 @@ file unchanged, under the
 [MIT license](https://cdn.jsdelivr.net/npm/@primer/octicons@19.42.0/LICENSE);
 the mark is GitHub's trademark, and the dashboard draws the same path.
 
+Its device sign-in pages draw the `check`, `x` and `triangle-alert` icons of
+`lucide-react` 0.548.0, the icon set the dashboard uses, under the
+[ISC license](https://cdn.jsdelivr.net/npm/lucide-react@0.548.0/LICENSE).
+
 ## In the standard environment image
 
 Git is installed from Ubuntu 24.04's distribution packages, not a separate

@@ -222,7 +222,7 @@ Custom MCP servers are added on the web only, at chatgpt.com
    [Older edge address](#older-edge-address) first), and choose **OAuth**.
 4. Select **Create as a plugin**, then install it.
 5. On the [universal URL](#the-universal-url), the edge's page opens: sign in
-   with GitHub and select **Continue with <server>**. A page from your server
+   with GitHub and select **Continue** beside your server. A page from your server
    opens: **Connect ChatGPT (chatgpt.com) to <server>**. Paste the code if it
    asks for one, choose its [scopes](#scopes) and select **Allow**.
 
@@ -245,8 +245,8 @@ On claude.ai
    selects **Add**, **Custom**, then **Web**, and pastes the same URL. Each member
    then selects **Connect** under **Customize → Connectors**.
 3. Select **Connect**. On the [universal URL](#the-universal-url), the
-   edge's page opens: sign in with GitHub and select **Continue with
-   <server>**. A page from your server opens: **Connect Claude (claude.ai) to
+   edge's page opens: sign in with GitHub and select **Continue** beside
+   your server. A page from your server opens: **Connect Claude (claude.ai) to
    <server>**. Paste the code if it asks for one, choose its [scopes](#scopes)
    and select **Allow**.
 
@@ -263,7 +263,7 @@ instead of adding a custom MCP server; connecting then works as described here.
 When you connect, the edge's sign-in page opens: sign in with GitHub if you
 have not. **Choose a server** names the app you are connecting and lists your
 servers with their names, ids, your role and whether each asks for a code,
-each with **Continue with <server>**, and the servers that cannot take the
+each with **Continue** beside it, and the servers that cannot take the
 connection with why. It asks even when you have only one server, so you always
 see which server you connect. That server's consent page opens and states the
 server, its id, the client and, under `account`, the member. Then, depending on
