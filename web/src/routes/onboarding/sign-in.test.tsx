@@ -552,6 +552,39 @@ describe('a link handed over by the OS', () => {
     await vi.waitFor(() => expect(client.localEdgeLogout).toHaveBeenCalledWith(edge))
   })
 
+  it('asks before a sign-out that disconnects other saved servers this computer reaches through that edge', async () => {
+    const lab = { name: 'lab', addr: serverID, edge_url: edge }
+    seed({ server_configured: true, linked: true, addr: 'box:2222', user: 'aether', repo: '', default: { name: '', addr: 'box:2222' }, links: [lab] })
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    const view = render(<SignInScreen client={client} />)
+    await row('build-box')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(
+      within(await screen.findByRole('alertdialog')).getByText(
+        'Signing out disconnects the servers this computer reaches through edge.example.test until you sign in again.',
+      ),
+    ).toBeDefined()
+    expect(client.localEdgeLogout).not.toHaveBeenCalled()
+    view.unmount()
+
+    // On a server through the same edge, it is named with the rest.
+    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID, default: { name: '', addr: serverID, edge_url: edge }, links: [{ ...lab, addr: 'zyxwvutsrqponmlkjihgfedcba' }] })
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
+    render(<SignInScreen client={client} />)
+    await row('build-box')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(
+      within(await screen.findByRole('alertdialog')).getByText(
+        'Signing out disconnects build-box and the other servers this computer reaches through edge.example.test until you sign in again.',
+      ),
+    ).toBeDefined()
+  })
+
   it('replaces a handed link with one handed over later', async () => {
     seed()
     const client = fakeApi({

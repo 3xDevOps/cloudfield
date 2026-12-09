@@ -10086,10 +10086,15 @@ terminal moves it on to the wizard.
 
 Signed in, the headline becomes **Your servers** over `Signed in as
 @<login>` with the account's avatar and a quiet **Sign out**, which calls
-`edge.logout` for that edge. That revokes this computer at the edge, so
-when this computer is linked to a server through it, **Sign out** first
-asks `Signing out disconnects <server> on this computer until you sign in
-again.`, with **Sign out** and **Cancel**. `src/routes/onboarding/servers.tsx` lists
+`edge.logout` for that edge. That revokes this computer at the edge, which
+cuts every saved link through it (each `link.status` link carries its
+`edge_url`), so **Sign out** first asks, with **Sign out** and **Cancel**:
+`Signing out disconnects <server> on this computer until you sign in
+again.` when the server this computer is on goes through it, `Signing out
+disconnects the servers this computer reaches through <relay host> until
+you sign in again.` when other saved servers do, and `Signing out
+disconnects <server> and the other servers this computer reaches through
+<relay host> until you sign in again.` when both do. `src/routes/onboarding/servers.tsx` lists
 the servers `edge.servers` reports in one `InsetList`, each row with the
 shell's connection dot (filled in `state-done` online, hollow offline), its
 name (muted offline), its role and Online or Offline, and its action:

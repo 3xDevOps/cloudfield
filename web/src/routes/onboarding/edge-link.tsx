@@ -15,10 +15,12 @@ import type { Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { copyText } from '@/lib/clipboard'
 import { edgeHost, message, providerName } from '@/lib/format'
+import { savedServers } from '@/lib/saved-servers'
 import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeServer, EdgeStatus, EdgeStatusNotice } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
 import { cn } from '@/lib/utils'
 import { ServerPicker } from '@/routes/onboarding/servers'
+import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
 
 const pollMs = 2000
@@ -309,6 +311,7 @@ export function EdgeSignIn({
   const edge = linkEdge(link)
   const signIn = useEdgeSignIn(client, edge)
   const { phase, setPhase } = signIn
+  const saved = savedServers(useStore((s) => s.linkStatus))
   const [confirming, setConfirming] = useState(false)
   const [listed, setListed] = useState<EdgeServer[]>([])
   const notices = useEdgeNotices(client, phase.name === 'signed-in')
@@ -346,9 +349,14 @@ export function EdgeSignIn({
     await client.localEdgeLogout(shown.edge)
     setPhase(signedInPhase(await client.localEdgeStatus(), edge) ?? { name: 'signed-out' })
   }
-  // Signing out revokes this computer at the edge, which cuts the link to
-  // the server it reaches through that edge.
-  const cuts = current?.edge === shown.edge ? listed.find((s) => s.id === current.server)?.name ?? current.server : null
+  // Signing out revokes this computer at the edge, which cuts every saved
+  // link through that edge.
+  const host = edgeHost(shown.edge)
+  const active = current?.edge === shown.edge ? listed.find((s) => s.id === current.server)?.name ?? current.server : null
+  const others = saved.some((s) => !s.active && s.edge === shown.edge)
+  const cut = active && others
+    ? `${active} and the other servers this computer reaches through ${host}`
+    : active ? `${active} on this computer` : others ? `the servers this computer reaches through ${host}` : null
   return (
     <div key="servers" className="signin-rise flex w-full flex-col items-center gap-2 text-center">
       <h1 className="text-title text-text">Your servers</h1>
@@ -358,14 +366,14 @@ export function EdgeSignIn({
           Signed in as <span className="font-medium text-text">{who}</span>
         </span>
         <span aria-hidden>·</span>
-        <Button variant="quiet" onClick={() => (cuts ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
+        <Button variant="quiet" onClick={() => (cut ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
           Sign out
         </Button>
       </p>
-      {confirming && cuts && (
+      {confirming && cut && (
         <Confirm
           title={`Sign out ${who}?`}
-          description={`Signing out disconnects ${cuts} on this computer until you sign in again.`}
+          description={`Signing out disconnects ${cut} until you sign in again.`}
           action="Sign out"
           pending="Signing out…"
           onConfirm={signOut}
