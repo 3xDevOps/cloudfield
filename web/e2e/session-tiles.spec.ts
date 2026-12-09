@@ -16,7 +16,7 @@ const tester = 'Test the checkout rewrite'
 /** Alice's workspace with three working Standard sessions, on a window that fits four tiles. */
 async function setUp(page: Page, aether: Aether) {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const started = new Date(Date.now() - 20 * 60_000).toISOString()
@@ -228,7 +228,7 @@ test('a view torn off opens beside its session, and the seam between them drags'
 test('a focus click on a terminal tile neither reattaches nor resizes its terminal', async ({ page, aether }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   aether.installAgent(await memberID(alice), 'claude', 'while :; do sleep 1; done')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   for (const task of [lead, reviewer]) {

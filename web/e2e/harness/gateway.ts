@@ -1,10 +1,10 @@
 // A real `aether gui` per member: the loopback HTTP gateway that serves the
 // dashboard and proxies every call over that member's own SSH connection.
 //
-// Each gateway gets its own HOME and AETHER_CONFIG_DIR so the SSH key it
-// generates, the known_hosts entry it writes, the link config it saves and
-// the agent profile it scans all belong to one member and never touch the
-// developer's own.
+// Each gateway gets its own HOME and AETHER_CONFIG_DIR so its device key,
+// the SSH key and known_hosts entry a link by address writes, the link
+// config it saves and the agent profile it scans all belong to one member
+// and never touch the developer's own.
 
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
@@ -25,6 +25,8 @@ export interface Gateway {
   token: string
   /** This member's home directory: SSH key, known_hosts, agent profiles. */
   home: string
+  /** AETHER_CONFIG_DIR: the link config and the device key. */
+  configDir: string
   output: () => string
   stop: () => Promise<void>
 }
@@ -94,6 +96,7 @@ export async function startGateway(dir: string, name: string): Promise<Gateway> 
     addr: handshake.addr,
     token: new URL(handshake.url).searchParams.get('token') ?? '',
     home,
+    configDir,
     output: child.output,
     stop: child.stop,
   }

@@ -79,7 +79,7 @@ async function plant(page: Page, workspace: string, member: string) {
 test('Always allow in this session answers the card, shows on the session, and turns off', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const { calls, answer } = await plant(page, workspaces[0].id, member)

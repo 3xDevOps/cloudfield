@@ -34,7 +34,7 @@ test('two members share notes, moderated messages, and explicit control transfer
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member(requestedAliceName)
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const invite = await aether.invite(alice)
   const { member: aliceMember } = await alice.api.rpc<{
     member: { display_name: string }

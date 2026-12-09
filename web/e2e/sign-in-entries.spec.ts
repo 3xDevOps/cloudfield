@@ -18,7 +18,7 @@ test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
 test('Add a login… in the launch dialog adds one and comes back with it picked', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const launch = page.getByRole('dialog', { name: 'New session' })

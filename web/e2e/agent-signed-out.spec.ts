@@ -23,7 +23,7 @@ function credential(accessToken: string): string {
 
 test('a signed-out login warns everywhere, refuses a launch with the way back in, and clears once signed in again', async ({ browser, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const id = await memberID(alice)
   aether.installClaudeACPMock(id)
   const login = path.join(aether.server.memberHome(id), '.claude', '.credentials.json')

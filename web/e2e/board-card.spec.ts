@@ -25,7 +25,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test('an idle agent stays in Working until it asks, then takes a reply from its Needs you card', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', idleAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   // The card under test is the needs-input row a workspace with questions off shows.

@@ -4,10 +4,11 @@
 
 import { openConnectorsDialogsAfterLoad } from './connectors-load'
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 test('Settings shows why this server cannot connect ChatGPT or Claude', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   await page.goto(alice.url)
   await expect(page.getByRole('navigation', { name: 'Cloudfield' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+k')
@@ -30,7 +31,7 @@ test('Settings shows why this server cannot connect ChatGPT or Claude', async ({
 // server's own URL. The edge is stubbed; the rest is the real server.
 test('Settings shows the universal URL without a code and offers to move an older connector', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const universal = 'https://edge.example/mcp'
   const own = 'https://edge.example/mcp/srv'
   const minted: string[] = []
@@ -64,7 +65,7 @@ test('Settings shows the universal URL without a code and offers to move an olde
 
 test('Settings moves a Claude Code connector with the terminal steps', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const universal = 'https://edge.example/mcp'
   await page.route('**/api/v1/connector.list', (route) => route.fulfill({
     contentType: 'application/json',

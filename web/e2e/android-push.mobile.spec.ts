@@ -5,10 +5,11 @@
 // browser gets no switch at all.
 
 import { expect, test } from './mobile'
+import { signInAdmin } from './harness/setup'
 
 test('the Android app names a missing distributor, then turns notifications on', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   await page.addInitScript(() => {
     let installed = false
     const bridge = Object.assign(new EventTarget(), {

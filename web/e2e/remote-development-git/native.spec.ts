@@ -25,7 +25,7 @@ test('selected paths preserve unrelated staging, report index failure, and retai
   test.setTimeout(180_000)
   const admin = await aether.member('Native Git administrator')
   const repo = await aether.seedRepo('native-git')
-  await seedWorkspace(admin, aether.server.addr, repo)
+  await seedWorkspace(admin, aether.server, repo)
   aether.installAgent(await memberID(admin), 'claude', 'sleep 600')
   const { workspaces } = await admin.api.rpc<{ workspaces: Workspace[] }>('workspace.list')
   const workspace = workspaces[0]

@@ -88,9 +88,9 @@ function githubProviderServer(): string {
   return githubServerBinary
 }
 /**
- * Starts the server in `dir` and waits for its SSH listener. The first
- * identity to authenticate becomes the admin, so nothing is seeded here:
- * the wizard's own Link step bootstraps the account.
+ * Starts the server in `dir` and waits for its SSH listener. It has no
+ * members: a scenario signs them in (`harness/setup.ts`) or links through
+ * the wizard's Connect step.
  */
 export async function startServer(dir: string, options: ServerOptions = {}): Promise<Server> {
   const dataDir = path.join(dir, 'data')

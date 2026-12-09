@@ -1,8 +1,9 @@
 import { expect, test } from './mobile'
+import { signInAdmin } from './harness/setup'
 
 test('a phone moves between the settings list and one category, and search opens a setting', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const url = new URL(alice.url)
   url.searchParams.set('page', 'settings')
   await page.goto(url.toString())

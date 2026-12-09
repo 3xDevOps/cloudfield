@@ -14,7 +14,7 @@ test('+ New launches on the last session\'s repository with the saved agent', as
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   await page.setViewportSize({ width: 360, height: 760 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspace: docs } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name: 'docs', base_branch: 'main', environment: {} })
   await alice.api.local('link.repo', { repo: await aether.seedRepo('docs'), workspace_id: docs.id })
   await alice.api.local('repo.push', { workspace_id: docs.id })
@@ -62,7 +62,7 @@ test('+ New launches on the last session\'s repository with the saved agent', as
 test('a shared prompt fills + New without launching and leaves the address', async ({ page, aether }) => {
   await page.setViewportSize({ width: 360, height: 760 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'))
   aether.installAgent(await memberID(alice), 'claude')
   const url = new URL(alice.url)
   url.searchParams.set('new', '1')

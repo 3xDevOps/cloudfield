@@ -4,7 +4,7 @@
 
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
-import { seedWorkspace } from './harness/setup'
+import { join, seedWorkspace } from './harness/setup'
 
 async function shot(page: Page, name: string) {
   const dir = process.env.PREFERENCE_SHOTS
@@ -13,10 +13,9 @@ async function shot(page: Page, name: string) {
 
 test('a member adds, edits and forgets a preference that a teammate never sees', async ({ page, browser, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
-  const invite = await aether.invite(alice)
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
 

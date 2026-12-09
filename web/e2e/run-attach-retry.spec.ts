@@ -57,7 +57,7 @@ test('a run whose session is missing never reads as offline while it waits', asy
 
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   // An agent that outlives the test, because the wait under test only applies
   // while the run can still gain a session: the seed repository's own script
   // exits at once and would take the run to needs-attention with it.

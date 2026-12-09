@@ -16,7 +16,7 @@ for (const width of [360, 430]) {
     await page.setViewportSize({ width, height: 800 })
     const alice = await aether.member('alice')
     const repo = await aether.seedRepo('project')
-    await seedWorkspace(alice, aether.server.addr, repo)
+    await seedWorkspace(alice, aether.server, repo)
     await page.goto(alice.url)
 
     const tabs = page.getByRole('navigation', { name: 'Main navigation' })
@@ -61,7 +61,7 @@ test('Needs you denies a permission and replies to a question from their cards',
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const id = await memberID(alice)
   await aether.installACPMock(alice, id)
   aether.installAgent(id, 'claude', idleAgent)

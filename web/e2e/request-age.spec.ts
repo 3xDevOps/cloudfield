@@ -16,7 +16,7 @@ test('a request asked late in a turn shows its own age and sorts by it', async (
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   await aether.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const launch = async (task: string, prompt: string) => {
@@ -61,7 +61,7 @@ test('a request asked late in a turn shows its own age and sorts by it', async (
 test('a card shows its own request age, not its subsession\'s', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`
@@ -98,7 +98,7 @@ test('a card shows its own request age, not its subsession\'s', async ({ page, a
 test('a working parent card is dated by the subsession request it shows', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`

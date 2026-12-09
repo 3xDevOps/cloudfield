@@ -58,7 +58,7 @@ test.skip(!dockerReachable(), 'requires a real Docker daemon and session contain
 test('agent-created TUI shares authority, geometry, protocol responses, limits and process lifetime', async ({ page, browser, aether }, testInfo) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('development-terminal')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const member = await memberID(alice)
   aether.installAgent(member, 'dev-tui', tui)
   aether.installAgent(member, 'claude', launch)

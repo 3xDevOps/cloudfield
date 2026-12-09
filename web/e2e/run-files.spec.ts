@@ -24,7 +24,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test('a path in the terminal opens that file in the run at its line, and an edit saves', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', agent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {

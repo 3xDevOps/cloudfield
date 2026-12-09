@@ -9,7 +9,7 @@
 import type { Browser, Locator, Page } from '@playwright/test'
 
 import { expect, test } from './fixtures'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 
 const shots = process.env.AETHER_E2E_SHOTS
 const desktop = { viewport: { width: 1440, height: 900 } }
@@ -40,10 +40,9 @@ async function contextPage(browser: Browser, options: typeof desktop | typeof ph
 test('saved launch choices follow a member to every device, and each member keeps their own', async ({ page, browser, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server.addr, repo)
-  const invite = await aether.invite(alice)
+  await seedWorkspace(alice, aether.server, repo)
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   const aliceID = await memberID(alice)
   const bobID = await memberID(bob)
   aether.installAgent(aliceID, 'claude')

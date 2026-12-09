@@ -125,7 +125,7 @@ test('take and release change input authority without replacing the output socke
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(
     await memberID(alice),
     'claude',
@@ -296,7 +296,7 @@ async function launchHistoryRun(
 async function prepareHistory(aether: Aether) {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', historyAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   return { alice, workspaceID: workspaces[0].id }

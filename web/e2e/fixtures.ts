@@ -30,6 +30,8 @@ export interface Member {
   url: string
   /** This member's machine: SSH key, known_hosts, agent configuration. */
   home: string
+  /** AETHER_CONFIG_DIR of this member's gateway: link config and device key. */
+  configDir: string
   /** The same gateway the browser talks to, for setup a test is not about. */
   api: GatewayClient
 }
@@ -213,6 +215,7 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
         name,
         url: gateway.url,
         home: gateway.home,
+        configDir: gateway.configDir,
         api: new GatewayClient(gateway.addr, gateway.token),
       }
     }

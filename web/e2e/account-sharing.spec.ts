@@ -18,7 +18,7 @@ import type { Locator } from '@playwright/test'
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'the environment terminal and the session need a reachable Docker daemon')
 
@@ -36,10 +36,9 @@ test('a member shares their agent account and a teammate launches on it', async 
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
-  const invite = await aether.invite(alice)
+  await seedWorkspace(alice, aether.server, repo)
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
 
   const displayName = async (member: typeof alice) =>
     (await member.api.rpc<{ member: { display_name: string } }>('server.info')).member

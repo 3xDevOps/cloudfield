@@ -22,7 +22,7 @@ async function expectActiveVisible(input: Locator, list: Locator, option: Locato
 test('palette announces initial selection, scrolls keyboard results, restores browse order and navigates', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const workspaceIDs: string[] = []
   for (let index = 0; index < 24; index++) {
     const { workspace } = await alice.api.rpc<WorkspaceResult>('workspace.add', {

@@ -51,7 +51,7 @@ async function plant(page: Page, workspace: string, member: string) {
 
 test('a session\'s details show what held its VM back, re-read every 10 s, and the real error', async ({ page, aether }, testInfo) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const held = await plant(page, workspaces[0].id, await memberID(alice))
   await page.goto(`${alice.url}&run=run-held&view=session`)

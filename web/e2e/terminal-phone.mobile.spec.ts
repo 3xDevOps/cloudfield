@@ -85,7 +85,7 @@ test.beforeEach(async ({ page }) => {
 test('a phone can reach and type into a desktop-sized agent without resizing it', async ({ page, aether }, testInfo) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', `stty -echo
 IFS= read -r start
 printf '\\033[2J\\033[HPHONE-WELCOME\\033[42;1HPHONE-PROMPT> '
@@ -257,7 +257,7 @@ test('a phone touch continues into history and across an older page without movi
 }, testInfo) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', `stty -echo
 IFS= read -r start
 i=0

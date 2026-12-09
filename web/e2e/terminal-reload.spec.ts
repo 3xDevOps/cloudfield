@@ -12,7 +12,7 @@ test.use({ viewport: { width: 1600, height: 1000 }, hasTouch: false })
 
 test('a reload keeps the session terminal under this tab and sends it one size', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   aether.installAgent(await memberID(alice), 'claude', 'while :; do echo agent-ready; sleep 2; done')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'reload control' })
@@ -51,7 +51,7 @@ test('a reload keeps the session terminal under this tab and sends it one size',
 test('a reload sends the environment terminal one size', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   const sizes: string[] = []
   page.on('websocket', (ws) => {
@@ -103,7 +103,7 @@ test('a reload sends the environment terminal one size', async ({ page, aether }
 test('a resize made while the attach waits for its ack reaches the PTY', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Environment', exact: true }).click()

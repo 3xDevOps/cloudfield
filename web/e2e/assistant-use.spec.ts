@@ -6,6 +6,7 @@
 
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 // On the board, the sidebar's or top bar's button, or the phone's tab.
 const assistantButton = (page: Page) => page.getByRole('button', { name: 'Assistant', exact: true })
@@ -38,7 +39,7 @@ async function openSetting(page: Page, base: string) {
 
 test('turning the assistant off hides it everywhere but its setting, and on brings it back', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const starts: string[] = []
   page.on('request', (request) => {
     if (/\/assistant\.(start|prompt)$/.test(request.url())) starts.push(request.url())
@@ -91,7 +92,7 @@ test('turning the assistant off hides it everywhere but its setting, and on brin
 // internal/assistant/off_test.go proves the server keeps the conversation.
 test('switching the assistant off and on brings back the same conversation', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const resets: string[] = []
   page.on('request', (request) => {
     if (request.url().endsWith('/assistant.reset')) resets.push(request.url())

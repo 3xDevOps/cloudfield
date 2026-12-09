@@ -8,7 +8,7 @@
 import type { Page, Route } from '@playwright/test'
 import type { Member } from './fixtures'
 import { expect, test } from './fixtures'
-import { memberID, seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace, signInAdmin } from './harness/setup'
 
 const json = (route: Route, body: unknown) =>
   route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -72,7 +72,7 @@ async function shoot(page: Page, name: string) {
 
 test('a member picks the assistant’s model and it saves for the assistant’s agent', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   await plant(page, alice, {})
   await expect(picker(page)).toHaveText('Agent default')
   await picker(page).click()
@@ -134,7 +134,7 @@ for (const state of states) {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: 'dark' })
       const alice = await aether.member('alice')
-      await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+      await signInAdmin(alice, aether.server)
       await plant(page, alice, state.plant)
       await state.act?.(page)
       await shoot(page, state.name)
@@ -149,7 +149,7 @@ for (const width of [1440, 360]) {
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ colorScheme: 'dark' })
     const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
     aether.installClaudeACPMock(await memberID(alice))
     await page.route('**/api/v1/agent.models', (route) => json(route, models))
     await page.goto(alice.url)

@@ -59,7 +59,7 @@ function evidence(kind: Kind): Record<string, unknown> {
 export async function launchWaits(aether: Aether): Promise<{ alice: Member; ids: Record<Kind, string> }> {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', waitingAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const ids = {} as Record<Kind, string>

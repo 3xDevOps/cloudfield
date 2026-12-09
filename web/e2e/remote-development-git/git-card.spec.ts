@@ -25,7 +25,7 @@ test('the git card draws the run branch against a base that moved, names the con
   test.setTimeout(180_000)
   const admin = await aether.member('Git card administrator')
   const repo = await aether.seedRepo('git-card')
-  await seedWorkspace(admin, aether.server.addr, repo)
+  await seedWorkspace(admin, aether.server, repo)
   aether.installAgent(await memberID(admin), 'claude', 'sleep 600')
   const { workspaces } = await admin.api.rpc<{ workspaces: Workspace[] }>('workspace.list')
   const { run } = await admin.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'git card' })

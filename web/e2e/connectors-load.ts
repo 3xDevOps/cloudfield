@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 
 import { expect, type Aether } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 /**
  * Opens Settings → Connections with server.info held, so the live identity is
@@ -10,7 +11,7 @@ import { expect, type Aether } from './fixtures'
  */
 export async function openConnectorsDialogsAfterLoad(page: Page, aether: Aether, { saved = false } = {}) {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const universal = 'https://edge.example/mcp'
   await page.route('**/api/v1/connector.list', (route) => route.fulfill({
     contentType: 'application/json',

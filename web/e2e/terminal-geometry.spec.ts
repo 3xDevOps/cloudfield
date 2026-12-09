@@ -31,7 +31,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test('new runs keep desktop viewers on the shared grid through resize and reattach', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', painter)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
@@ -153,7 +153,7 @@ test('fresh runs bootstrap a bounded current screen after a large redraw archive
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   const firstOutput = 'HISTORY-FIRST-OUTPUT'
   const currentPrompt = 'CURRENT-SNAPSHOT-PROMPT> '

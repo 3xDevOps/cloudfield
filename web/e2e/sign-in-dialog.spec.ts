@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test'
 
 import { expect, test, type Aether, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID } from './harness/setup'
+import { join, memberID } from './harness/setup'
 import { chooseKind, claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd, storedText } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
@@ -163,7 +163,7 @@ async function signOut(aether: Aether, member: Member, id: string) {
 test('the share choice made on one add is where the next add starts', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   await alice.api.rpc('account.share', { member_id: await memberID(bob) })
   await openAgents(page, alice)
   await addLogin(page, 'first', 'sub-first', false)

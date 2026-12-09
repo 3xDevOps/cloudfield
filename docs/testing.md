@@ -1427,14 +1427,22 @@ not covered.
 Each test gets its own stack:
 
 - One `aether-server` on its own loopback port, with a temporary data
-  directory, the `busybox:1.36` image and `AETHER_FAKE_AGENT`. The first
-  identity to connect becomes the admin. `AETHER_NO_UPDATE_CHECK=1` keeps
+  directory, the `busybox:1.36` image and `AETHER_FAKE_AGENT`.
+  `AETHER_NO_UPDATE_CHECK=1` keeps
   it from reading this project's published releases and channel pointers,
   so `server.update_status` reports no release and a channel not chosen
   yet; a spec that needs other update state answers that method itself.
 - One `cfd gui` per member, each with its own `HOME` and
   `AETHER_CONFIG_DIR`, so nothing touches your own keys or links.
 - Real git repositories on disk.
+
+The suite has no relay, so `signInAdmin` and `join` in
+`web/e2e/harness/setup.ts` write a member into the server's database as a
+first GitHub sign-in leaves it, with `internal/store/storetest/seedmember`:
+a GitHub identity and the gateway's device key, approved. The gateway then
+links by server id and the server's direct address. `join` also grants the
+admin's workspaces, as an invitation does. Specs about linking by address,
+invite codes or the Connect step still link through those.
 
 `aether.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a

@@ -37,7 +37,7 @@ export async function launchBrowserFixture(aether: Aether): Promise<BrowserFixtu
   await writeFile(path.join(repo, 'agent.sh'), 'echo agent-ready\nwhile :; do sleep 3600; done\n')
   await exec('git', ['-C', repo, 'add', 'app.mjs', 'theme.mjs', 'agent.sh'])
   await exec('git', ['-C', repo, '-c', 'user.name=E2E', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'real loopback login fixture'])
-  await seedWorkspace(member, aether.server.addr, repo)
+  await seedWorkspace(member, aether.server, repo)
   const { workspaces } = await member.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await member.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', task: 'Shared browser verification' })
   const container = runContainer(run.id)

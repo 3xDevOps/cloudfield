@@ -10,7 +10,7 @@ import path from 'node:path'
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID } from './harness/setup'
+import { memberID, signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 test.skip(!dockerReachable(), 'agent.install and the environment terminal need a reachable Docker daemon')
@@ -115,7 +115,7 @@ test('a failed install shows the command error and its output', async ({ page, a
 
 test('removing an agent deletes its links and agent.list reports it not installed', async ({ aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const id = await memberID(alice)
   aether.installClaudeACPMock(id)
   const bin = path.join(aether.server.memberHome(id), '.local', 'bin')

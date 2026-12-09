@@ -5,7 +5,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { runCoordCLI } from './harness/coord'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
@@ -14,7 +14,7 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   await aether.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
@@ -134,7 +134,7 @@ test('an Enhanced run holding background work stays working, asks while it waits
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
@@ -194,7 +194,7 @@ test('an Enhanced run keeps subagents out of the conversation and opens each in 
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   await aether.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
@@ -303,10 +303,10 @@ test('Enhanced multiplayer keeps moderated messages, deliberate release and time
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('Alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   await aether.installACPMock(alice, await memberID(alice))
   const bob = await aether.member('Bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'Bob' })
+  await join(alice, bob, aether.server, 'Bob')
   const { member: aliceMember } = await alice.api.rpc<{ member: { display_name: string } }>('server.info')
   const { member: bobMember } = await bob.api.rpc<{ member: { display_name: string } }>('server.info')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')

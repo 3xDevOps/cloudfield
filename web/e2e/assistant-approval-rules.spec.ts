@@ -9,6 +9,7 @@
 
 import type { Page, WebSocketRoute } from '@playwright/test'
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 const at = () => new Date().toISOString()
 const later = () => new Date(Date.now() + 600_000).toISOString()
@@ -67,7 +68,7 @@ async function script(page: Page, chosen: () => Promise<boolean>) {
 
 test('Always approve saves a rule, a matching launch passes, another kind asks, and revoking brings the card back', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const settings = () => alice.api.rpc<{ auto_approve: boolean; approval_chosen?: boolean }>('assistant.settings')
   expect((await settings()).approval_chosen).toBe(false)
   const { confirmed, revoked, cards, used } = await script(page, async () => (await settings()).approval_chosen ?? false)
@@ -132,7 +133,7 @@ test('Always approve saves a rule, a matching launch passes, another kind asks, 
 
 test('a launch card titles the launch up to its quoted task, whatever the workspace name and the task hold', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const name = 'Payments: "Phase 2"'
   const { workspace } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name, base_branch: 'main', environment: {} })
   const { cards } = await script(page, async () => true)

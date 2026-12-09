@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { expect, test } from '../fixtures'
 import { runContainer } from '../harness/docker'
 import { dockerReachable } from '../harness/server'
-import { memberID } from '../harness/setup'
+import { memberID, signInAdmin } from '../harness/setup'
 import { SessionViews } from '../pages/session-views'
 import type { RoomMessage, RunGitStatusResult, RunPRCreateResult, RunPRStatusResult, Workspace, WorkspaceImportResult, WorkspaceMirrorResult } from '../../src/lib/types'
 
@@ -37,7 +37,7 @@ test.skip(!enabled || !token || !baseRepository || !headRepository, 'Real GitHub
 test('publishes the reviewed fork head, discovers the exact PR, and sends only selected real feedback', async ({ page, aether }) => {
   test.setTimeout(600_000)
   const admin = await aether.member('GitHub publisher')
-  await admin.api.local('link.apply', { addr: aether.server.addr, name: admin.name })
+  await signInAdmin(admin, aether.server)
   const imported = await admin.api.rpc<WorkspaceImportResult>('workspace.import', {
     name: 'github-remote-only', environment: {}, source_url: `https://github.com/${baseRepository}.git`,
     base_branch: baseBranch, origin: `https://github.com/${headRepository}.git`, auth: 'public',

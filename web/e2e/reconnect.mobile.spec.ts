@@ -12,7 +12,7 @@ test('a returning phone paints the saved state, shows the real error and reconne
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   let offline = false
   const sockets: WebSocketRoute[] = []

@@ -11,7 +11,7 @@ const command = 'sudo git -C /var/lib/aether/repos/ws-example.git config receive
 
 test('an ended session shows the branch Cloudfield did not publish under its header', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const owner = await memberID(alice)
   const at = new Date(Date.now() - 20 * 60_000).toISOString()

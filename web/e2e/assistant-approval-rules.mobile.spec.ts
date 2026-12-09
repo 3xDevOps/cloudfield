@@ -5,6 +5,7 @@
 // the button that saves a rule covering it.
 
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 test.use({ viewport: { width: 390, height: 844 } })
 
@@ -12,7 +13,7 @@ const wording = 'Always approve launches of Claude Code (Enhanced, model "claude
 
 test('a launch card shows its whole title and every row it covers before Always approve, inside the screen', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const card = {
     id: 'conf-1',
     method: 'run.launch',

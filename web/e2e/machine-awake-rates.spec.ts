@@ -38,7 +38,7 @@ const cells = (page: Page, label: string) =>
 
 test('an admin sees freezes and saves per awake VM hour, totals before the awake time is known, and no VM rows on a container server', async ({ page, aether }, testInfo) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   await plant(page, { day: 1_440, fortnight: 360_000 })
   await page.goto(`${alice.url}&page=settings&id=machines`)
   await reveal(page, 'Launches refused')

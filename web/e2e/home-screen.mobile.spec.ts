@@ -24,7 +24,7 @@ test('a phone is served everything it needs to install the dashboard', async ({
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   await page.goto(alice.url)
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
@@ -112,7 +112,7 @@ test('the top bar keeps its controls out from under a phone status bar', async (
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   await page.goto(alice.url)
   const bar = page.getByRole('banner')

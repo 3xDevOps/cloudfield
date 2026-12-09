@@ -1,8 +1,9 @@
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 test('Settings lists each agent and a search for sign in leads to it', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const url = new URL(alice.url)
   url.searchParams.set('page', 'settings')
   await page.goto(url.toString())

@@ -14,16 +14,16 @@ import path from 'node:path'
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 
 test('a member picks an account shared with them to launch on, and the server refuses any other', async ({ browser, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   const carol = await aether.member('carol')
-  await carol.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'carol' })
+  await join(alice, carol, aether.server, 'carol')
   const [aliceID, bobID, carolID] = await Promise.all([memberID(alice), memberID(bob), memberID(carol)])
   for (const id of [aliceID, bobID, carolID]) aether.installAgent(id, 'claude')
   const login = path.join(aether.server.memberHome(aliceID), '.claude', '.credentials.json')

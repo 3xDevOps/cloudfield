@@ -16,7 +16,7 @@ const peerID = 'run-mail-worker'
 /** A session with `count` messages to and from one peer; the returned call delivers one more, live. */
 async function setUp(page: Page, aether: Aether, count: number) {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const member = await memberID(alice)

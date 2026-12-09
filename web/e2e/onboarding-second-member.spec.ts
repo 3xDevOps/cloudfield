@@ -65,7 +65,7 @@ test('a collaborator seeds an empty local-only workspace without mirror manageme
 test('a collaborator links a mirrored workspace without pushing or managing its source', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspaceID = workspaces[0].id
   // Configure real server ownership without fetching a public service.
