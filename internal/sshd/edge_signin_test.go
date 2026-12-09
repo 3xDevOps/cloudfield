@@ -56,8 +56,8 @@ func TestJoinBySigningIn(t *testing.T) {
 	if !ok || m.Role != domain.RoleCollaborator || first.ID != string(m.ID) || first.Role != string(domain.RoleCollaborator) {
 		t.Fatalf("octo joined as %+v, bound to %+v", first, m)
 	}
-	if got, err := e.db.GetMember(context.Background(), m.ID); err != nil || !got.Access.Granted[e.ws.ID] {
-		t.Fatalf("octo's access = %+v, %v; want the invited workspace granted", got, err)
+	if got, gerr := e.db.GetMember(context.Background(), m.ID); gerr != nil || !got.Access.Granted[e.ws.ID] {
+		t.Fatalf("octo's access = %+v, %v; want the invited workspace granted", got, gerr)
 	}
 	if open, _ := identities(t, e).ListInvitations(context.Background()); len(open) != 0 {
 		t.Fatalf("invitation %s still open after the join: %+v", inv.ID, open)
