@@ -96,10 +96,12 @@ the tailnet login eve@example.com is not a member of this server, and a tailnet 
 and on the server-hosted dashboard with a plain page that says the same.
 
 Only members who joined by tailnet login, in a release before GitHub sign-in,
-have one; nothing gives a member a tailnet login now. They keep signing in
-with it, over SSH and on the dashboard, while `tailnet-sign-in` is on: the
-grace path for teams that set up on a tailnet with the edge off. One who also
-has a GitHub account keeps both. The server logs each who has the login
+have one; nothing gives a member a new one now. A [member
+merge](teams.md#link-or-merge-sign-ins) moves the absorbed member's login to
+the survivor when the survivor has none. They keep signing in with it, over
+SSH and on the dashboard, while `tailnet-sign-in` is on: the grace path for
+teams that set up on a tailnet with the edge off. One who also has a GitHub
+account keeps both. The server logs each who has the login
 alone at start, `cfd-server edge status` lists them under `sign in by a
 tailnet login alone`, and a later release will require a GitHub account. A
 super admin links one with `sudo cfd-server member link <member-id> --github

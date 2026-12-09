@@ -1398,12 +1398,13 @@ sign in, and the server lists them at start and in `sudo cfd-server edge
 status`.
 
 Only a member who joined by tailnet login, in a release that allowed it, has
-one; nothing binds a tailnet login to a member now, so a signed-in device
-connecting over the tailnet signs in by its key alone and leaves nothing on
-record. Such a member keeps signing in with the login, listed at start and in
-`edge status` until a GitHub account is linked; a later release will require
-one. The login goes, and the connections it signed in close, the
-server-hosted dashboard's open terminals and streams included, when the
+one; nothing binds a new tailnet login to a member now (a member merge only
+moves the absorbed member's login to a survivor without one), so a signed-in
+device connecting over the tailnet signs in by its key alone and leaves
+nothing on record. Such a member keeps signing in with the login, listed at
+start and in `edge status` until a GitHub account is linked; a later release
+will require one. The login goes, and the connections it signed in close,
+the server-hosted dashboard's open terminals and streams included, when the
 member or a super admin runs `cfd member unlink <member-id> tailnet:<login>`.
 A super admin may remove a member's only sign-in this way; the member may
 not.
