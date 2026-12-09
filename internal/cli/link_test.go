@@ -332,7 +332,7 @@ func TestLinkByANewAddressIsRefused(t *testing.T) {
 	_ = listener.Close()
 	_, err = Link(context.Background(), LinkOptions{Addr: addr}, Config{Addr: "other:2222", Links: []NamedLink{{Name: "edge", ServerID: "srv", Addr: addr}}})
 	if err == nil || !strings.Contains(err.Error(), "admits nobody new: sign in with GitHub, run ") ||
-		!strings.Contains(err.Error(), " link '<invite link>'; a member links a server by its id: ") || strings.Contains(err.Error(), "dial") {
+		!strings.Contains(err.Error(), " servers; to reach a server at this address, link it by its id: ") || strings.Contains(err.Error(), "dial") {
 		t.Fatalf("Link to a new address = %v, want the way in and no dial", err)
 	}
 	for name, prev := range map[string]Config{

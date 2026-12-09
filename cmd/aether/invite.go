@@ -14,7 +14,7 @@ import (
 func init() {
 	register(command{
 		name:  "invite",
-		short: "invite a GitHub account through the edge",
+		short: "invite a GitHub account, which joins by signing in",
 		usage: "cloudfield invite --github <login> [--role <super_admin|admin|collaborator|viewer>] [--workspace <workspace>]...\n" +
 			"cloudfield invite --email <address> [--role <super_admin|admin|collaborator|viewer>] [--workspace <workspace>]...\n" +
 			"cloudfield invite list\n" +

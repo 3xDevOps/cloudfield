@@ -13,7 +13,7 @@ import (
 func init() {
 	register(command{
 		name:    "servers",
-		short:   "list the servers your edge account can link",
+		short:   "list the servers your GitHub account can open or join",
 		usage:   "cloudfield servers [--edge <url>]",
 		example: "cloudfield servers",
 		flags:   true,
@@ -48,8 +48,8 @@ func runServers(args []string) error {
 	}
 	if len(servers) == 0 {
 		c := attribution.ColorsFor(os.Stdout)
-		fmt.Printf("no servers yet on %s; claim yours with %s, or join one with %s\n",
-			client.Host(), c.Cmd(named("cloudfield link --claim <code>")), c.Cmd(named("cloudfield link '<invite link>'")))
+		fmt.Printf("no servers yet on %s; claim one you set up with %s, or ask a server's admin to invite your GitHub account\n",
+			client.Host(), c.Cmd(named("cloudfield link --claim <code>")))
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)

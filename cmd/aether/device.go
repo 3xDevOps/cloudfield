@@ -12,7 +12,7 @@ import (
 func init() {
 	register(command{
 		name:  "device",
-		short: "list or revoke the devices members signed in with through an edge",
+		short: "list or revoke the computers members are signed in on",
 		usage: "cloudfield device list\n" +
 			"cloudfield device revoke <device-id>",
 		example: "cloudfield device list",

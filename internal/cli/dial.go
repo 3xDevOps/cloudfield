@@ -108,7 +108,7 @@ func (a *AddressSignIn) Explain(err error) error {
 	// x/crypto/ssh gives a refused sign-in no type, only this text.
 	if strings.Contains(err.Error(), "unable to authenticate") {
 		name := SelfCommand()
-		err = fmt.Errorf("%w\na link by address signs in with your tailnet login alone; to sign in with GitHub, run %s login, then %s link '<invite link>'", err, name, name)
+		err = fmt.Errorf("%w\na link by address signs in with your tailnet login alone; to sign in with GitHub instead, run %s login, then %s servers", err, name, name)
 	}
 	return err
 }

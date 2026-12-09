@@ -77,13 +77,13 @@ func requireSignIn(w io.Writer, values map[string]string, configPath string, for
 		return nil
 	case !kept:
 		return fmt.Errorf("install never writes a server nobody can join: --edge-url is empty, and people sign in with GitHub through the edge; nothing was written. "+
-			"Leave --edge-url out for Cloudfield's relay at %s, or name your own edge; to turn it off later, run %s config set edge-url \"\"",
+			"Leave --edge-url out for Cloudfield's edge at %s, or name your own; to turn it off later, run %s config set edge-url \"\"",
 			edgeagent.DefaultURL, selfupdate.ServerCommand())
 	case tailscaled && options.Lookup("tailnet-sign-in").Value.String() == "true":
 		return nil
 	}
 	return fmt.Errorf("nobody could sign in to this server: edge-url is empty, and Tailscale is not running here or tailnet-sign-in is false; nothing was written. "+
-		"To sign people in with GitHub through Cloudfield's relay, run %s%s config set edge-url %s%s",
+		"To sign people in with GitHub through Cloudfield's edge, run %s%s config set edge-url %s%s",
 		sudoPrefix(), selfupdate.ServerCommand(), edgeagent.DefaultURL, configFlag(configPath))
 }
 

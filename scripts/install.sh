@@ -1179,7 +1179,7 @@ client)
 	fi
 	step 1. "${cli_name} login" "sign in with GitHub"
 	step 2. "${cli_name} link --claim <code>" "your server, with the code its setup printed"
-	step "" "${cli_name} link '<invite link>'" "or a server you were invited to"
+	step "" "${cli_name} servers" "or join a server you were invited to"
 	if [ "$gui_built" != yes ]; then
 		step 3. "${cli_name} gui build" "the desktop app, or \`${cli_name} gui\` for a browser tab"
 	fi
@@ -1197,7 +1197,7 @@ client)
 	fi
 	step "$n." "cloudfield login" "on your computer: sign in with GitHub"
 	step "$((n + 1))." "cloudfield link --claim <code>" "your server, with the code its setup printed"
-	step "" "cloudfield link '<invite link>'" "or a server you were invited to"
+	step "" "cloudfield servers" "or join a server you were invited to"
 	;;
 esac
 echo "Guide: ${quickstart}"
