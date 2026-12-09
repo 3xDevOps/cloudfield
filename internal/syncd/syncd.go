@@ -343,7 +343,7 @@ func (d *Daemon) connect(ctx context.Context) (*ssh.Client, io.ReadWriteCloser, 
 // and offers no key, signing in by tailnet login alone.
 func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 	if d.cfg.ServerID != "" {
-		return cli.DialLinked(ctx, cli.Config{Addr: d.cfg.Server, EdgeURL: d.cfg.EdgeURL, ServerID: d.cfg.ServerID}, d.cfg.User)
+		return cli.DialLinked(ctx, cli.Config{Addr: d.cfg.Server, EdgeURL: d.cfg.EdgeURL, ServerID: d.cfg.ServerID})
 	}
 	hostKeys, err := knownhosts.New(d.cfg.KnownHostsPath)
 	if err != nil {

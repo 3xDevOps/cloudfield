@@ -1173,8 +1173,10 @@ The server's own listener (`web-port`, see
 [networking.md](networking.md#the-dashboard)) serves tailnet devices. It binds
 the host's tailnet addresses only, over HTTPS with tailscaled's certificate,
 and has no cleartext port. It issues no token: each request is identified by
-its tailnet address, a tagged node is refused with `403`, and requests from
-another site's page are refused.
+its tailnet address and served as the member who has its tailnet login, which
+only members who joined by tailnet login before GitHub sign-in have. A login
+no member has, which it never registers, and a tagged node are refused with
+`403`, and requests from another site's page are refused.
 
 > [!WARNING]
 > Any process on the server host that connects to the host's own tailnet
@@ -1371,8 +1373,9 @@ its key.
 A person is a GitHub account. They sign in with GitHub through an edge, and
 the account becomes a member only through a claim code printed on the
 server's console, an invitation an admin made, or a link to an existing
-member. On a server with tailnet sign-in on, a tailnet login is the other way
-a person signs in ([networking.md](networking.md#tailscale)).
+member. A tailnet login admits nobody new: on a server with tailnet sign-in
+on it signs in only a member who joined by it before GitHub sign-in
+([networking.md](networking.md#who-is-let-in)).
 
 The server's SSH port takes these and nothing else:
 
@@ -1382,7 +1385,8 @@ The server's SSH port takes these and nothing else:
   the server. The host key must derive the server id on both paths.
 - A host's key, for the machines that run session VMs ([Hosts](#hosts)).
 - With tailnet sign-in on, no key at all: the tailnet login tailscaled
-  reports for the connection.
+  reports for the connection, when a member has it. A login no member has is
+  refused with the way in, and registers nothing.
 
 SSH keys and invite codes sign nobody in. A member's SSH key from before
 GitHub sign-in, an invite code, and the first key to reach a fresh server are
@@ -1393,17 +1397,28 @@ cfd-server member link`, links them a GitHub account; until then they cannot
 sign in, and the server lists them at start and in `sudo cfd-server edge
 status`.
 
+Only a member who joined by tailnet login, in a release that allowed it, has
+one; nothing binds a new tailnet login to a member now (a member merge only
+moves the absorbed member's login to a survivor without one), so a signed-in
+device connecting over the tailnet signs in by its key alone and leaves
+nothing on record. Such a member keeps signing in with the login, listed at
+start and in `edge status` until a GitHub account is linked; a later release
+will require one. The login goes, and the connections it signed in close,
+the server-hosted dashboard's open terminals and streams included, when the
+member or a super admin runs `cfd member unlink <member-id> tailnet:<login>`.
+A super admin may remove a member's only sign-in this way; the member may
+not.
+
 ## Edge remote access
 
-The [edge](edge.md) relays SSH for members with no tailnet or direct route to
-the server. It vouches for who signed in with GitHub; the server decides who
-is a member.
+The [edge](edge.md) signs people in with GitHub, and relays SSH for members
+with no tailnet or direct route to the server. It vouches for who signed in;
+the server decides who is a member.
 
 - A server uses an edge only when its config names one. `cfd-server setup`
-  turns on the project's edge on a host without tailscaled, and says so.
+  and `cfd-server install` turn on the project's edge, and say so.
 - A fresh server takes its first super admin only through the claim code
-  `sudo cfd-server edge claim-code` prints on the machine, or, with tailnet
-  sign-in on, the first tailnet login.
+  `sudo cfd-server edge claim-code` prints on the machine.
 - SSH is encrypted end to end. The edge cannot read it or pose as your server.
 - The server pins the edge's signing key. A different key is refused until you
   compare fingerprints and run `sudo cfd-server edge trust`.

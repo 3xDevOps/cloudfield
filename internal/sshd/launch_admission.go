@@ -31,7 +31,7 @@ func AuthorizeLaunch(ctx context.Context, st store.Store, actorID domain.MemberI
 		return LaunchAdmission{}, err
 	}
 	if actor.Pending {
-		return LaunchAdmission{}, fmt.Errorf("%w: membership pending admin approval", permissions.ErrDenied)
+		return LaunchAdmission{}, fmt.Errorf("%w: membership pending, never admitted", permissions.ErrDenied)
 	}
 	if err = permissions.Check(permissions.Launch, permissions.ActorOf(actor), permissions.Target{}); err != nil {
 		return LaunchAdmission{}, err
@@ -48,7 +48,7 @@ func AuthorizeLaunch(ctx context.Context, st store.Store, actorID domain.MemberI
 		return LaunchAdmission{}, err
 	}
 	if account.Pending {
-		return LaunchAdmission{}, fmt.Errorf("%w: account owner is pending admin approval", permissions.ErrDenied)
+		return LaunchAdmission{}, fmt.Errorf("%w: the account owner's membership is pending, never admitted", permissions.ErrDenied)
 	}
 	return LaunchAdmission{Account: account}, nil
 }

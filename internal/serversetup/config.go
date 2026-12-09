@@ -117,6 +117,9 @@ var retiredOptions = map[string]bool{
 	// Removed with SSH key sign-in; Load reads true as tailnet-sign-in
 	// false.
 	"tailnet-require-key": true,
+	// Removed when a tailnet login stopped admitting anyone new: people
+	// join with a GitHub invitation.
+	"tailnet-auto-join": true,
 }
 
 // Apply sets values on set, skipping every flag the operator already passed

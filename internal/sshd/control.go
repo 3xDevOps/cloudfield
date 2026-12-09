@@ -308,7 +308,8 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + method}
 	}
 	// Re-validate the caller per request. Pending members may call only
-	// server.info; everything else is denied until an admin approves them.
+	// server.info; everything else is denied until a super admin links
+	// their GitHub account.
 	m, err := s.memberFor(ctx, member)
 	if err != nil {
 		return nil, rpcError(err)
@@ -316,7 +317,7 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	if m.Pending && method != protocol.MethodServerInfo {
 		return nil, &protocol.Error{
 			Code:    protocol.CodeDenied,
-			Message: "membership pending admin approval; ask an admin to run: cloudfield member approve " + string(member),
+			Message: "this member is pending, and nobody admitted it; ask a super admin to link your GitHub account to it: cloudfield member link --github <login> --member " + string(member),
 		}
 	}
 	if perr := connectorScopeRefusal(ctx, method); perr != nil {
@@ -362,7 +363,6 @@ func init() {
 	registerMethod(protocol.MethodServerInfo, (*Server).serverInfo)
 	registerMethod(protocol.MethodWorkspaceList, (*Server).workspaceList)
 	registerMethod(protocol.MethodWorkspaceGet, (*Server).workspaceGet)
-	registerMethod(protocol.MethodMemberApprove, (*Server).memberApprove)
 	registerMethod(protocol.MethodMemberList, (*Server).memberList)
 	registerMethod(protocol.MethodRunList, (*Server).runList)
 	registerMethod(protocol.MethodRunGet, (*Server).runGet)

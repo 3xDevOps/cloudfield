@@ -888,7 +888,7 @@ describe('hydrate', () => {
     expect(c.hasMethod('run.list')).toBe(true)
     expect(c.hasMethod('template.launch')).toBe(true)
     // ...but the admin methods a legacy gateway would 403 do not.
-    expect(c.hasMethod('member.approve')).toBe(false)
+    expect(c.hasMethod('member.remove')).toBe(false)
     expect(c.hasMethod('workspace.add')).toBe(false)
     expect(c.hasMethod('template.save')).toBe(false)
     expect(c.hasMethod('agent.list')).toBe(false)

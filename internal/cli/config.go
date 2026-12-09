@@ -32,6 +32,10 @@ type Config struct {
 	// dialed before the edge, and the device key authenticates.
 	EdgeURL  string `json:"edge_url,omitempty"`
 	ServerID string `json:"server_id,omitempty"`
+	// TailnetAddr is the direct route the server announced at link time,
+	// on its tailnet, which a link with a server id and no Addr tries
+	// before the edge.
+	TailnetAddr string `json:"tailnet_addr,omitempty"`
 	// Links are the named server profiles saved by `aether link --name`.
 	// The top-level fields stay the default link, so config files written
 	// before this field existed parse and re-save unchanged.
@@ -73,8 +77,9 @@ type NamedLink struct {
 	// server id pins one server, so borrowing the default link's would
 	// refuse this profile's server, and an edge profile does not borrow
 	// the default link's address either.
-	EdgeURL  string `json:"edge_url,omitempty"`
-	ServerID string `json:"server_id,omitempty"`
+	EdgeURL     string `json:"edge_url,omitempty"`
+	ServerID    string `json:"server_id,omitempty"`
+	TailnetAddr string `json:"tailnet_addr,omitempty"`
 }
 
 // Named returns c with the named link's non-empty fields overlaid on the
@@ -99,7 +104,7 @@ func (c Config) Named(name string) (Config, bool) {
 		if l.KnownHosts != "" {
 			out.KnownHosts = l.KnownHosts
 		}
-		out.EdgeURL, out.ServerID = l.EdgeURL, l.ServerID
+		out.EdgeURL, out.ServerID, out.TailnetAddr = l.EdgeURL, l.ServerID, l.TailnetAddr
 		if l.ServerID != "" {
 			out.Addr = l.Addr
 		}

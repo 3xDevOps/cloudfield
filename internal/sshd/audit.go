@@ -59,7 +59,6 @@ var auditedMethods = map[string]bool{
 	protocol.MethodAccountShare:         true,
 	protocol.MethodAccountRevoke:        true,
 	protocol.MethodMemberRole:           true,
-	protocol.MethodMemberApprove:        true,
 	protocol.MethodMemberRemove:         true,
 	protocol.MethodMemberDeviceRevoke:   true,
 	protocol.MethodMemberIdentityLink:   true,
@@ -196,7 +195,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	switch method {
 	case protocol.MethodConnectorRevoke:
 		target = ids.ConnectorID
-	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole, protocol.MethodMemberApprove,
+	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole,
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityLink, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke,
 		protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID

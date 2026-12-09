@@ -161,14 +161,14 @@ describe('agent account sharing on Members', () => {
   it('takes a refused share back and shows the error', async () => {
     const client = api({
       accountList: vi.fn(async () => ({ accounts: [alice], shared_with: [] })),
-      accountShare: vi.fn().mockRejectedValue(new ApiError(200, 'account.share: cannot share an account with a member pending admin approval', -32002)),
+      accountShare: vi.fn().mockRejectedValue(new ApiError(200, 'account.share: cannot share an account with a pending member, never admitted', -32002)),
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
     const sharing = within(await screen.findByRole('region', { name: 'People' }))
 
     fireEvent.click(await sharing.findByRole('switch', { name: 'Bob can use my agent logins' }))
-    expect((await sharing.findByRole('alert')).textContent).toBe('cannot share an account with a member pending admin approval')
+    expect((await sharing.findByRole('alert')).textContent).toBe('cannot share an account with a pending member, never admitted')
     expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins', checked: false })).toBeDefined()
     expect(sharing.getByRole('switch', { name: 'Bob can use my agent logins' }).hasAttribute('disabled')).toBe(false)
   })
@@ -177,7 +177,7 @@ describe('agent account sharing on Members', () => {
     const client = api({
       accountList: vi.fn(async () => ({ accounts: [alice], shared_with: [] })),
       accountShare: vi.fn()
-        .mockRejectedValueOnce(new ApiError(200, 'account.share: Bob is pending admin approval', -32002))
+        .mockRejectedValueOnce(new ApiError(200, 'account.share: cannot share an account with a pending member, never admitted', -32002))
         .mockReturnValueOnce(new Promise(() => {})),
     })
     seed({ members: { [alice.id]: alice, [bob.id]: bob, [vera.id]: vera } })
@@ -186,10 +186,10 @@ describe('agent account sharing on Members', () => {
     const [shareBob, shareVera] = await sharing.findAllByRole('switch', { name: /can use my agent logins$/ })
 
     fireEvent.click(shareBob)
-    expect((await sharing.findByRole('alert')).textContent).toBe('Bob is pending admin approval')
+    expect((await sharing.findByRole('alert')).textContent).toBe('cannot share an account with a pending member, never admitted')
     fireEvent.click(shareVera)
     await waitFor(() => expect(client.accountShare).toHaveBeenCalledTimes(2))
-    expect(sharing.getByRole('alert').textContent).toBe('Bob is pending admin approval')
+    expect(sharing.getByRole('alert').textContent).toBe('cannot share an account with a pending member, never admitted')
   })
 
   describe('after a first share', () => {

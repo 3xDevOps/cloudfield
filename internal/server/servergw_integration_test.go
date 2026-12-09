@@ -79,7 +79,40 @@ func TestIntegrationServerGateway(t *testing.T) {
 	web := httptest.NewServer(gw)
 	defer web.Close()
 
-	// First contact over HTTP registers the admin, exactly as over SSH.
+	// A tailnet login no member holds is let in by nothing, exactly as over
+	// SSH: a browser opening the dashboard gets a plain page naming the way
+	// in, and every call the refusal.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, web.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") ||
+		!strings.Contains(string(page), "the tailnet login ada@example.com is not a member of this server") ||
+		!strings.Contains(string(page), "run `cloudfield login`, then `cloudfield link '<invite link>'`") ||
+		!strings.Contains(string(page), "This dashboard is for members who joined by Tailscale login, before this server signed people in with GitHub. "+
+			"Everyone else signs in with GitHub, then uses the Cloudfield app or runs: cloudfield link ") {
+		t.Fatalf("dashboard page for an unknown login = %d %q: %s", resp.StatusCode, resp.Header.Get("Content-Type"), page)
+	}
+	var notMember webgate.ErrorBody
+	if status := getJSON(t, web.URL+"/api/v1/capabilities", &notMember); status != http.StatusForbidden ||
+		notMember.Error == nil || notMember.Error.Code != protocol.CodeDenied ||
+		!strings.Contains(notMember.Error.Message, "a tailnet login alone admits nobody") {
+		t.Fatalf("unknown login: status %d body %+v", status, notMember.Error)
+	}
+	if members, err := srv.Store().ListMembers(ctx); err != nil || len(members) != 0 {
+		t.Fatalf("members after an unknown login = %d, %v; want none", len(members), err)
+	}
+
+	// Ada set up on the tailnet before GitHub sign-in: her tailnet login
+	// identifies her browser.
+	addTailnetMember(ctx, t, srv, "Ada", "ada@example.com", domain.RoleSuperAdmin)
 	var caps protocol.GatewayCapabilities
 	if status := getJSON(t, web.URL+"/api/v1/capabilities", &caps); status != http.StatusOK {
 		t.Fatalf("capabilities status = %d", status)
@@ -92,7 +125,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 		t.Fatalf("server.info status = %d", status)
 	}
 	if info.Member.Role != string(domain.RoleSuperAdmin) || info.Member.Pending || !info.TailnetIdentityAuth {
-		t.Fatalf("server.info = %+v, want the first tailnet contact as an approved super admin", info)
+		t.Fatalf("server.info = %+v, want Ada, the super admin", info)
 	}
 
 	// Seed the workspace over the SSH git transport; the "none" auth
@@ -253,7 +286,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 	tlsClient := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
 	}}
-	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/capabilities", port))
+	resp, err = tlsClient.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/capabilities", port))
 	if err != nil {
 		t.Fatalf("https capabilities: %v", err)
 	}
@@ -325,6 +358,7 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 		}
 	})
 	srv.tailnet.Certs = reachability.NewTailscale(tailscaled)
+	addTailnetMember(ctx, t, srv, "Ada", "ada@example.com", domain.RoleSuperAdmin)
 	runDone := make(chan error, 1)
 	runCtx, stopServer := context.WithCancel(ctx)
 	defer stopServer()
@@ -411,16 +445,12 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
 	dataDir := filepath.Join(t.TempDir(), "data")
-	srv, err := New(ctx, Config{
-		DataDir:         dataDir,
-		Addr:            "127.0.0.1:0",
-		Runtime:         rt,
-		WhoIs:           whois,
-		TailnetAutoJoin: true,
-	})
+	srv, err := New(ctx, Config{DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: rt, WhoIs: whois})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
+	addTailnetMember(ctx, t, srv, "Ada", "ada@example.com", domain.RoleSuperAdmin)
+	addTailnetMember(ctx, t, srv, "Bob", "bob@example.com", domain.RoleCollaborator)
 	runDone := make(chan error, 1)
 	runCtx, stopServer := context.WithCancel(ctx)
 	defer stopServer()
@@ -628,6 +658,15 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 		t.Fatal("server did not shut down")
 	}
 	verifyNoLeaks(t)
+}
+
+// addTailnetMember adds a member set up on the tailnet before GitHub
+// sign-in, whose tailnet login signs them in.
+func addTailnetMember(ctx context.Context, t *testing.T, srv *Server, name, login string, role domain.Role) {
+	t.Helper()
+	if err := srv.Store().CreateMember(ctx, &domain.Member{DisplayName: name, TailnetLogin: login, Color: "#3cb44b", Role: role}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func getJSON(t *testing.T, url string, v any) int {

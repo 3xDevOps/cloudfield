@@ -12,43 +12,15 @@ You need a running server and a first member, who is its super admin. See
 
 ## Join the server
 
-A person joins as a GitHub account, or on a tailnet server by their tailnet
-login. Pick the one that matches how your team reaches the server.
-
-| Method | Use it when | Who approves |
-| --- | --- | --- |
-| Edge | People sign in with GitHub through an [edge](edge.md) (a relay that lets people reach the server without sharing a network) | The invitation: the invited account joins by signing in, then reaches the server from every device it signs in on |
-| Tailnet | Everyone is on your Tailscale network | An admin or super admin, once per person |
-
-### Over a tailnet
-
-The server must have tailnet sign-in on. `cfd-server setup` turns it on when
-you answer yes to its tailnet question ([install.md](install.md#first-boot)).
-Where `cfd-server` is not found on the server, type `cloudfield-server`, the
-same command.
-The teammate joins your tailnet and runs:
-
-```sh
-cfd link my-server
-```
-
-Tailscale proves who they are, and the server adds them as a pending
-collaborator with no workspaces. `cfd link` prints `Connected to <server> as <name> (collaborator,
-pending).` and `Next: an admin runs cloudfield member approve <member-id>`. Until an admin
-does, their commands fail with `membership pending admin approval; ask an admin
-to run: cloudfield member approve <member-id>`.
-
-```sh
-cfd member list              # the PENDING column marks who waits
-cfd member approve mem-rbekp4h6fx
-```
-
-In the dashboard they wait under **Members → Waiting for approval**, with
-**Approve**, and **Decline** for a super admin, which removes the member.
-
-Start the server with `--tailnet-auto-join` to skip approval when your tailnet
-already is your team. [networking.md](networking.md) covers tailnet identity and
-revocation.
+A person joins one way: as a GitHub account, by an invitation through an
+[edge](edge.md) (a relay that lets people reach the server without sharing a
+network). The invited account joins by signing in, then reaches the server
+from every device it signs in on. Being on the server's tailnet admits nobody;
+for a member it is a shorter route to the server
+([networking.md](networking.md#tailscale)). The phone dashboard over Tailscale
+serves only members who joined by tailnet login before GitHub sign-in;
+everyone else reaches the server from the Cloudfield app, the CLI, and the
+Android app in **Cloudfield Edge** mode.
 
 ### Through an edge
 
@@ -165,11 +137,15 @@ member it names, with no confirmation: open only a link you made yourself, and
 never send your own link to someone else as an invitation.
 
 A member who signed in only with an SSH key before GitHub sign-in can no
-longer sign in at all. The server lists each one when it starts, `sudo
-cfd-server edge status` lists them too, and a super admin sees them on
-**Members** under **can't sign in**. Link them a GitHub account to keep
-their member, its sessions and workspaces. A super admin does it from any
-sign-in, and **Attach GitHub account** there gives the command:
+longer sign in at all. A member who joined by a tailnet login, which a release
+before this one allowed, still signs in with it while `tailnet-sign-in` is on,
+and a later release will require a GitHub account. The server lists both
+when it starts, and `sudo cfd-server edge status` lists them too, under
+`cannot sign in` and `sign in by a tailnet login alone`. A super admin sees
+the first on **Members** under **can't sign in**. Link each a GitHub account
+to keep their member, its sessions and workspaces; a tailnet member can run
+`cfd member link --github <login>` themselves. A super admin does it from any
+sign-in, and **Attach GitHub account** on **Members** gives the command:
 
 ```sh
 cfd member link --github dana --member <member-id>
@@ -190,15 +166,19 @@ Both print the same kind of join link, valid for 7 days, and replace the
 member's open link; send it to the member. From a sign-in, only a super admin
 links another member, and the audit history records who made the link and the
 member it names, not the GitHub login. The console command needs root on the
-machine, not a role, and leaves no audit entry. A link from the
-console reaches the edge when the running server next reads the database,
-within about a minute; until then the edge refuses it with `not a member of
-this server`. Open it while signed in as `dana`: that sign-in binds the account
-to the member. Nothing is bound before it: the server keeps an account by its
-GitHub user id, which the login does not give, and a login can be renamed and
-taken by someone else. Both need the edge on, and the console command refuses
-while the edge has not recorded the server; claim it first with `sudo
-cfd-server edge claim-code --admin <member-id>`.
+machine, not a role, and leaves no audit entry. A link from the console
+reaches the edge when the running server next reads the database, within about
+a minute; until then the edge refuses it with `not a member of this server`.
+Open it while signed in as `dana`: that sign-in binds the account to the
+member, and admits a member still pending from a release that let a tailnet
+login join. **Members** lists such a member under **Waiting for a GitHub
+account**, where a super admin finds **Attach GitHub account** and
+**Decline**, which removes the member. Nothing is bound before the link is
+opened: the server keeps an account by its GitHub user id, which the login
+does not give, and a login can be renamed and taken by someone else. Both need
+the edge on, and the console command refuses while the edge has not recorded
+the server; claim it first with `sudo cfd-server edge claim-code --admin
+<member-id>`.
 
 Someone who already became two members can merge them. Run `cfd member merge
 start` on one sign-in, which prints a code valid for 10 minutes. On the other,
@@ -225,8 +205,9 @@ Nothing undoes a merge.
 
 ### Remove access
 
-A GitHub account is the whole of an edge member's access, so take access away
-on the server, which checks it on every connection:
+A member's access is their GitHub accounts, the devices signed in with them,
+and, for one who joined by tailnet login before GitHub sign-in, that login,
+so take access away on the server, which checks it on every connection:
 
 - `cfd member remove <id>` deletes a member, their environment, their added
   Claude Code logins, their private signing key and the open invitations
@@ -236,6 +217,10 @@ on the server, which checks it on every connection:
   revokes the devices that signed in with it and deletes the connectors its
   sign-in authorized and the open invitations that name it and add a new
   member. The member stays.
+- `cfd member unlink <member-id> tailnet:<login>` removes the member's tailnet
+  login and closes the connections it signed in, the server-hosted dashboard's
+  open streams included. A member cannot remove their own only sign-in; a
+  super admin can ([networking.md](networking.md#who-is-let-in)).
 - `cfd device revoke <id>`, or `sudo cfd-server device review` on the machine,
   refuses one device key everywhere. The account can sign in again on another
   device.
@@ -254,25 +239,19 @@ another admin or super admin the server's owner at its edge.
 
 ### Single sign-on
 
-Cloudfield has no identity provider settings of its own: sign your tailnet in
-through yours, such as Okta, Google Workspace, Microsoft Entra ID or GitHub
-([Tailscale's providers](https://tailscale.com/docs/integrations/identity)), and
-have people join [over the tailnet](#over-a-tailnet). Each such member is a
-login from your provider, and the `tailnet-auto-join` setting
-([install.md](install.md#server-options)) admits them without approval. A user
-you [share](https://tailscale.com/docs/features/sharing) the server's machine
-with signs in through their own provider.
+People sign in with GitHub, and Cloudfield has no identity provider settings
+of its own, so an identity provider protects the server only as far as it
+protects the GitHub accounts you invite. With GitHub Enterprise Managed
+Users, your provider, such as Okta or Microsoft Entra ID, creates those
+accounts and suspends them; an ordinary GitHub account answers to GitHub
+alone. Cloudfield never asks your provider: it admits the accounts
+invited, and the members bound to them.
 
-Removing someone in your provider stops new sign-ins, not devices already
-signed in. Those reach the tailnet until the user is suspended in Tailscale or
-their keys expire. Suspend them in the Tailscale admin console, or let [user and
-group provisioning](https://tailscale.com/docs/features/user-group-provisioning)
-do it when you deactivate them in Okta, delete them in Microsoft Entra ID, or
-suspend them in Google Workspace.
-
-That closes the tailnet path only. Their devices (which also work on the
-direct SSH port), GitHub sign-ins at the edge and ChatGPT or Claude connectors
-stay open. Remove the member to close them all:
+Where your provider controls the accounts, suspending someone there stops
+their new GitHub sign-ins, not what is already signed in. Their devices
+(which also work on the direct SSH port and over the tailnet), a tailnet login
+their member joined by before GitHub sign-in, and ChatGPT or Claude
+connectors stay open. Remove the member to close them all:
 
 ```sh
 cfd member list                 # their member id
@@ -304,8 +283,9 @@ workspace with no setup. Every such act is recorded in the workspace timeline
 with who did it.
 
 Only a super admin changes a role or removes a member, with the role select
-and the trash button on the member's row in **Members**. An admin may approve or
-deny a pending member only when it admits a member below admin, may revoke a
+and the trash button on the member's row in **Members**, and only a super
+admin admits a member a tailnet login left pending, by linking it a GitHub
+account. An admin may revoke a
 device of a member below admin, and may list the sign-ins of a member below
 admin. Renaming, recoloring or setting the git identity of another member,
 revoking their device that a person approved, unlinking their sign-in or revoking
@@ -410,7 +390,7 @@ your `ROLE` there.
 Each member links their own clone, which adds an `aether` git remote.
 `cfd workspace import <path>` links a clone whose `origin` matches the
 workspace's publish destination; otherwise run
-`cfd link my-server --repo ~/code/myproject --workspace myproject`. The
+`cfd link <server id> --repo ~/code/myproject --workspace myproject`. The
 client keeps one linked clone per workspace: linking another clone of it
 replaces the first, and `cfd status` lists them.
 
@@ -765,7 +745,7 @@ cannot read every workspace's access, it reads **Workspaces**.
 Members see each other through workspaces. A super admin sees every member.
 Anyone else sees themselves, the super admins, and every member who owns, was
 granted or has a session in a workspace they reach, or whose account or home
-such a session uses; an admin also sees members waiting for approval. A member you do not see is absent from `cfd member
+such a session uses; an admin also sees pending members. A member you do not see is absent from `cfd member
 list`, device lists and attention. Naming them in `cfd workspace grant`,
 `cfd account share`, `cfd member identities` or `cfd member unlink`
 fails as for an id that never existed. An admin therefore grants only members

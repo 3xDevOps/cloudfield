@@ -10,6 +10,7 @@ import type { Api } from '@/lib/api'
 import { useReturnFocus } from '@/lib/hooks'
 import type { Member, MemberIdentities } from '@/lib/types'
 import { AtInput, githubLoginOf } from '@/routes/members/invitations'
+import { roleLabel } from '@/routes/members/roster'
 import { LinkDialog } from '@/routes/members/sign-ins'
 import { useStore } from '@/store'
 
@@ -54,7 +55,7 @@ export function NoGitHubNotice({ client, members, signIns }: { client: Api; memb
 }
 
 /** The dashboard links only your own member; a super admin links another's with the CLI's --member. */
-function AttachDialog({ member, onClose }: { member: Member; onClose: () => void }) {
+export function AttachDialog({ member, onClose }: { member: Member; onClose: () => void }) {
   const [who, setWho] = useState('')
   const login = githubLoginOf(who)
   const returnFocus = useReturnFocus()
@@ -64,14 +65,15 @@ function AttachDialog({ member, onClose }: { member: Member; onClose: () => void
         <DialogHeader>
           <DialogTitle>Attach a GitHub account to {member.display_name}</DialogTitle>
           <DialogDescription>
-            Enter {member.display_name}&apos;s GitHub username, then run this from a linked terminal. It prints a link for {member.display_name} to
-            open while signed in to GitHub.
+            Enter {member.display_name}&apos;s GitHub username, then run this in a terminal where cloudfield is linked to this server. It prints a
+            link for {member.display_name} to open while signed in to GitHub. When {member.display_name} opens it, they{' '}
+            {member.pending ? `join as ${roleLabel[member.role]}` : 'can sign in again'}.
           </DialogDescription>
         </DialogHeader>
         <FormField label="Their GitHub username" error={who.trim() && !login ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : undefined}>
           <AtInput value={who} onChange={setWho} />
         </FormField>
-        {login && <CopyableCommand command={`cloudfield member link --github ${login} --member ${member.id}`} wrap />}
+        {login && <CopyableCommand command={`cloudfield member link --github ${login} --member ${member.id}`} />}
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>Done</Button>
         </DialogFooter>

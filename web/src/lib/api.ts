@@ -967,10 +967,6 @@ export const api = {
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
   sysboxInstall: () =>
     call<SysboxStatus>('server.sysbox.install'),
-  memberApprove: (memberID: string) =>
-    call<{ member: Member }>('member.approve', { member_id: memberID }).then(
-      (r) => r.member,
-    ),
   memberRemove: (memberID: string) =>
     call<unknown>('member.remove', { member_id: memberID }),
   memberColor: (color: string) =>

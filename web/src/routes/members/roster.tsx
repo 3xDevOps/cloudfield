@@ -1,6 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronDown, Trash2 } from '@/components/icons'
+import { ChevronDown, GitHub, Trash2 } from '@/components/icons'
 import { Confirm } from '@/components/confirm'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -22,7 +22,7 @@ import { cn, focusRingInset } from '@/lib/utils'
 import { AccountSharingNote, useAccountSharing } from '@/routes/members/account-sharing'
 import { SignedInDevices, signedIn } from '@/routes/members/devices'
 import { MemberAccessDialog } from '@/routes/members/member-access'
-import { attachButtonID, cannotSignIn, NoGitHubNotice } from '@/routes/members/no-github'
+import { AttachDialog, attachButtonID, cannotSignIn, NoGitHubNotice } from '@/routes/members/no-github'
 import { administered } from '@/routes/members/workspace-picker'
 import { useFailure } from '@/components/failure'
 import { sameIdentity, useStore } from '@/store'
@@ -113,7 +113,7 @@ const stillHeld = (refusal: string) => /\bin use\b|\bwhile they own workspaces\b
 
 function removal(member: Member, held: boolean) {
   const name = member.display_name
-  if (member.pending) return { title: `Decline ${name}?`, description: `${name} is removed. If they connect over your tailnet again, they wait here again.`, action: 'Decline', pending: 'Declining…' }
+  if (member.pending) return { title: `Decline ${name}?`, description: `${name} is removed, with their tailnet login. To let them in later, invite their GitHub account.`, action: 'Decline', pending: 'Declining…' }
   if (held) return { title: `${name} can't be removed yet`, description: blockers }
   return { title: `Remove ${name}?`, description: `${name} loses access at once. ${blockers}`, action: 'Remove', pending: 'Removing…' }
 }
@@ -129,7 +129,6 @@ export function Roster({ client }: { client: Api }) {
   const self = useStore((s) => s.info?.member)
   const tailnetSignIn = useStore((s) => !!s.info?.tailnet_identity_auth)
   const caps = useCapability()
-  const isAdmin = useIsAdmin()
   const superAdmin = useIsSuperAdmin()
   const scoped = useWorkspaceAccessServer()
   const selfRole = useSelfRole()
@@ -138,6 +137,7 @@ export function Roster({ client }: { client: Api }) {
   const [refused, setRefused] = useState<{ id: string; error: string } | null>(null)
   const [demoting, setDemoting] = useState<Member['role'] | null>(null)
   const [accessing, setAccessing] = useState<Member | null>(null)
+  const [attaching, setAttaching] = useState<Member | null>(null)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const { failures, run } = useFailure()
   const sharing = useAccountSharing(client)
@@ -217,7 +217,6 @@ export function Roster({ client }: { client: Api }) {
   const lastSeen = new Map(presence.map((entry) => [entry.member_id, entry.last_seen]))
   const canRole = superAdmin && caps.hasMethod('member.role')
   const canRemove = superAdmin && caps.hasMethod('member.remove')
-  const canApprove = isAdmin && caps.hasMethod('member.approve')
   const canAccess = scoped && caps.hasMethod('workspace.access.grant') && caps.hasMethod('workspace.access.revoke') && administered(workspaces, selfRole).length > 0
   const held = removing !== null && refused?.id === removing.id && stillHeld(refused.error)
   const workspaceCount = (member: Member) => {
@@ -237,7 +236,7 @@ export function Roster({ client }: { client: Api }) {
       ))}
       {pending.length > 0 && (
         <section aria-label="Pending members" className="flex min-w-0 flex-col gap-2">
-          <SectionLabel as="h2" className="flex items-center gap-1.5">Waiting for approval <CountBadge>{pending.length}</CountBadge></SectionLabel>
+          <SectionLabel as="h2" className="flex items-center gap-1.5">Waiting for a GitHub account <CountBadge>{pending.length}</CountBadge></SectionLabel>
           <InsetList>
             {pending.map((member) => {
               const login = signIns[member.id]?.tailnet_login
@@ -246,18 +245,23 @@ export function Roster({ client }: { client: Api }) {
                   <Avatar name={member.display_name} color={member.color} size="header" className="size-7" />
                   <span className="flex min-w-0 flex-[1_1_14rem] flex-col max-sm:basis-0">
                     <span className="flex min-w-0 items-center gap-1.5">
-                      {canApprove && <StatusDot tone="needs-you" label="Needs you" />}
+                      {superAdmin && <StatusDot tone="needs-you" label="Needs you" />}
                       <span className="truncate text-ui font-medium text-text">{member.display_name}</span>
                     </span>
                     <span className="text-ui-sm break-words text-muted">
-                      {login && `${login} · `}from your tailnet · joins as {roleLabel[member.role]}
+                      {login && `Tailscale login ${login} · `}not a member yet · joins as {roleLabel[member.role]}
                     </span>
                   </span>
                   <span className="ml-auto flex shrink-0 items-center justify-end gap-2 max-sm:w-full">
                     {canRemove && <Button variant="ghost" onClick={() => askRemove(member)}>Decline</Button>}
-                    {canApprove
-                      ? <Button variant="secondary" onClick={() => update(member, { pending: false }, () => client.memberApprove(member.id), `${member.display_name} approved`)}>Approve</Button>
-                      : <span className="text-ui-sm text-muted">Waiting for an admin</span>}
+                    {superAdmin
+                      ? (
+                        <Button variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
+                          <GitHub aria-hidden />
+                          Attach GitHub account
+                        </Button>
+                      )
+                      : <span className="text-ui-sm text-muted">Waiting for a super admin</span>}
                   </span>
                 </InsetListItem>
               )
@@ -374,6 +378,7 @@ export function Roster({ client }: { client: Api }) {
           })}
         </ul>
       </section>
+      {attaching && <AttachDialog member={attaching} onClose={() => setAttaching(null)} />}
       {accessing && (
         <MemberAccessDialog client={client} member={accessing} access={access} onChanged={reloadAccess} onClose={() => setAccessing(null)} />
       )}

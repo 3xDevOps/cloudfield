@@ -218,7 +218,7 @@ func (s *Service) allowed(ctx context.Context, member domain.MemberID, workspace
 		return err
 	}
 	if m.Pending {
-		return fmt.Errorf("member %s is awaiting admin approval", member)
+		return fmt.Errorf("member %s is pending, never admitted", member)
 	}
 	if err := permissions.Check(permissions.Launch, permissions.ActorOf(m), permissions.Target{Workspace: workspace}); err != nil {
 		return fmt.Errorf("member %s may no longer launch sessions: %w", member, err)

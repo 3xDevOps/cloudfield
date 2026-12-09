@@ -97,7 +97,7 @@ func describeAttachEnd(err error) error {
 	case protocol.AttachExitSteerRevoked:
 		return errors.New(named("detached: you can no longer control this session (its owner, protection, the workspace policy, or your role changed); cloudfield attach --read-only still shows it"))
 	case protocol.AttachExitMembershipRevoked:
-		return errors.New("detached: your membership was removed or is pending approval again")
+		return errors.New("detached: your membership was removed")
 	}
 	return err
 }

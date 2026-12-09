@@ -85,9 +85,6 @@ type Config struct {
 	// client sends first; on any failure auth falls back to the publickey
 	// path, a signed-in device's key.
 	WhoIs WhoIsResolver
-	// TailnetAutoJoin registers unknown tailnet identities as approved
-	// members instead of pending ones.
-	TailnetAutoJoin bool
 	// NoTailnetSignIn refuses sign-in by tailnet login while WhoIs still
 	// checks hosts.
 	NoTailnetSignIn bool
@@ -95,6 +92,10 @@ type Config struct {
 	// startup by the reachability package; empty when the server is not
 	// on a tailnet. Reported verbatim by server.info.
 	TailnetHostname string
+	// TailnetAddr is this listener at the MagicDNS name, host:port, while
+	// it listens on the tailnet; empty otherwise. server.info announces it
+	// as the direct route a signed-in client tries before the edge.
+	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
 
@@ -388,17 +389,25 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 // offers and prints the banner of as it is. The banner comes before the
 // client gate, so a client older than the cloudfield command is told aether.
 func signInRefusal(cm ssh.ConnMetadata) error {
-	cli := "cloudfield"
+	return &ssh.BannerError{
+		Err:     errors.New("sshd: the key is no member's signed-in device"),
+		Message: "this server signs people in with GitHub, not SSH keys or invite codes: " + joinSteps(clientCommand(cm)) + "\n",
+	}
+}
+
+// clientCommand is the command the client behind cm runs as.
+func clientCommand(cm ssh.ConnMetadata) string {
 	if cm != nil {
 		if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
-			cli = "aether"
+			return "aether"
 		}
 	}
-	return &ssh.BannerError{
-		Err: errors.New("sshd: the key is no member's signed-in device"),
-		Message: fmt.Sprintf("this server signs people in with GitHub, not SSH keys or invite codes: run `%[1]s login`, "+
-			"then `%[1]s link '<invite link>'` with the link an admin sends you\n", cli),
-	}
+	return "cloudfield"
+}
+
+// joinSteps is how a person joins with GitHub, in cli's commands.
+func joinSteps(cli string) string {
+	return fmt.Sprintf("run `%[1]s login`, then `%[1]s link '<invite link>'` with the link an admin sends you", cli)
 }
 
 // fingerprintOf renders an authorized_keys line as a SHA256 fingerprint

@@ -162,6 +162,16 @@ type MemberIdentityListResult struct {
 	Devices      []Device   `json:"devices"`
 }
 
+// ProviderTailnet names a member's tailnet login to member.identity.remove,
+// with the login as the subject.
+const ProviderTailnet = "tailnet"
+
+// DeviceUser is the SSH user name a signed-in device dials a server's
+// address with. The server signs it in by the device key alone, never by
+// the tailnet login of the node it comes from, which may be bound to
+// another member.
+const DeviceUser = "device"
+
 // MemberIdentityRemoveParams are the params of member.identity.remove.
 type MemberIdentityRemoveParams struct {
 	MemberID string `json:"member_id"`

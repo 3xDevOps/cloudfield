@@ -70,7 +70,7 @@ session whose outcome is an item keeps the item if the switch goes off.
 
 Whether a report has an outcome is decided when it is finalized, by team
 memory's rule: none for an isolated session, or for one whose owner is
-then pending approval, removed or a viewer. A later role change adds or
+then pending, removed or a viewer. A later role change adds or
 removes none. A summary holding a secret gitleaks finds is stored as
 `(withheld: gitleaks rule <rule> at <line:col>)`. A session's later
 report adds a version, and search shows the latest.

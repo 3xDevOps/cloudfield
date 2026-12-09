@@ -27,8 +27,10 @@ flowchart LR
 
 The edge splices the two outbound connections. SSH runs end to end between
 client and server, so the edge cannot read it. The edge says who signed in; the
-server alone decides what that person may do. Tailnet identities, a device's
-link to the server's own address, and `cfd gui` keep working beside the edge.
+server alone decides what that person may do. A device's link to the
+server's own address or tailnet name, the tailnet logins of members from a
+release that let tailnet logins join, and `cfd gui` keep working beside the
+edge; nobody joins any other way.
 
 An edge can list [regional relays](#regional-relays): hosts that carry a
 connection in place of the edge when its server chose one. The edge still
@@ -52,15 +54,14 @@ and servers at its first pair, `https://auth.onaether.dev` and
 
 ### Turning it on
 
-The edge is off until you turn it on. `cfd-server setup` turns on
-`https://edge.cloudfield.ai` when the host has no Tailscale or you turn tailnet
-sign-in off, and prints what the edge can see. With tailnet sign-in on, it asks
-`Turn on the edge too`, defaulting to no. Otherwise use
-`cfd-server install --edge-url <url>`, or the config key:
+The edge is how people sign in and join, so `cfd-server setup` and
+`cfd-server install` turn on `https://edge.cloudfield.ai` without asking and
+print what the edge can see; `cfd-server install --edge-url <url>` names
+another edge. Otherwise use the config key:
 
 ```sh
 sudo cfd-server config set edge-url https://edge.cloudfield.ai
-sudo cfd-server config set edge-url ""     # off
+sudo cfd-server config set edge-url ""     # off: nobody new joins; tailnet logins and signed-in devices reach it at its address
 sudo systemctl restart cloudfield-server      # apply the change
 ```
 
@@ -440,7 +441,7 @@ the edge did not answer within 15s, so it may still list this server; its owner 
 ```
 
 On a server that already has members (its first super admin joined over the
-tailnet, or by SSH key before GitHub sign-in), a super admin claims it under **Settings → Remote access → Connect
+tailnet, or by SSH key, in a release that allowed it), a super admin claims it under **Settings → Remote access → Connect
 my GitHub account**, or from a linked terminal:
 
 ```sh
@@ -518,13 +519,20 @@ run `sudo systemctl status aether-server` and `sudo journalctl -u aether-server 
 50 --no-pager`. A connected server can still be unreachable for a client: only a
 connection opened through the edge tests the whole path.
 
-Below the table it lists the members who can no longer sign in: approved,
-with no GitHub account, and with no tailnet login while tailnet sign-in is on,
-such as one who signed in by SSH key before GitHub sign-in:
+Below the table it lists the members without a GitHub account, each with the
+command that links them one. Those who can no longer sign in come first:
+approved, with no tailnet login or with tailnet sign-in off, such as one who
+signed in by SSH key before GitHub sign-in. Then, while tailnet sign-in is on,
+those who sign in by a tailnet login alone, which a later release stops
+accepting. Last, members a tailnet login left pending that the upgrade kept
+because they own something; the link admits them:
 
 ```
 cannot sign in, with no GitHub account linked; link each one, which keeps their sessions:
   Kay (mem-rbekp4h6fx): sudo cloudfield-server member link mem-rbekp4h6fx --github <login>
+
+sign in by a tailnet login alone, which a later release stops accepting; link each a GitHub account, or they run cloudfield member link --github <login> themselves:
+  Tia (mem-3cb44b7t2k): sudo cloudfield-server member link mem-3cb44b7t2k --github <login>
 ```
 
 `edge status` exits 0 when `connection` reads `connected since <time>`, and 3
@@ -910,8 +918,9 @@ member of every server on it.
 Each server announces its policy to the edge in its `hello`: `account`. A
 server older than this release may announce `approved-devices` and hold each
 new device until a person approves it on that server; the edge only reports
-the policy. Tailnet logins do not depend on the edge, and `edge-url ""`
-leaves them working; `sudo cfd-server device review` lists them.
+the policy. The tailnet logins of members do not depend on the edge, and
+`edge-url ""` leaves them working, though nobody new can join;
+`sudo cfd-server device review` lists them.
 
 Upgrading a server that approved each device admits every device a member's
 account left waiting, including one an admin left waiting on purpose: revoke
@@ -1102,7 +1111,7 @@ until an admin removes it, and invitations to the login or email stay until
 revoked. Signing in again creates a new account that no server knows: link
 it with `cfd member link`, or an admin invites it, which creates a new member.
 Before deleting the only way a super admin reaches a server, make sure another super admin
-exists or that they also have a tailnet identity there.
+exists or that they still have a tailnet login there from before GitHub sign-in.
 Otherwise only the machine's administrator can restore them
 ([Console recovery](#console-recovery)).
 
@@ -1110,9 +1119,9 @@ Otherwise only the machine's administrator can restore them
 
 The edge serves no dashboard. A dashboard that reaches a server through an edge
 is `cfd gui` on a computer, or the [Android app](install.md#android-app) in
-Edge mode ([local-gateway.md](local-gateway.md)). A phone without that mode
-reaches a dashboard over a tailnet
-([networking.md](networking.md#the-dashboard)).
+Edge mode ([local-gateway.md](local-gateway.md)). The dashboard a server hosts
+on its tailnet serves only members who joined by Tailscale login before GitHub
+sign-in ([networking.md](networking.md#the-dashboard)).
 
 ### MCP connectors
 

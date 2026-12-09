@@ -180,6 +180,49 @@ func TestDeviceApprovalMigration(t *testing.T) {
 	}
 }
 
+// TestPendingTailnetMemberMigration upgrades a database from before a
+// tailnet login stopped admitting anyone: a member one left pending is
+// deleted unless it owns a session, a workspace or a grant, and approved
+// members stay.
+func TestPendingTailnetMemberMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 155)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
+			VALUES ('ada', 'Ada', '', 'ada@example.com', 0, '#e6194b', 'super_admin', 1),
+			       ('pat', 'Pat', '', 'pat@example.com', 1, '#3cb44b', 'collaborator', 1),
+			       ('ran', 'Ran', '', 'ran@example.com', 1, '#3cb44b', 'collaborator', 1),
+			       ('ola', 'Ola', '', 'ola@example.com', 1, '#3cb44b', 'admin', 1),
+			       ('gus', 'Gus', '', 'gus@example.com', 1, '#3cb44b', 'collaborator', 1);
+		INSERT INTO workspaces (id, name, environment, base_branch, steer_others, origin, created_at, owner_member_id)
+			VALUES ('w1', 'app', '{}', 'main', '', '', 1, 'ola');
+		INSERT INTO workspace_grants (workspace_id, member_id, granted_by, created_at) VALUES ('w1', 'gus', 'ada', 1);
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status,
+		                  reason, branch, worktree, protected, created_at)
+			VALUES ('r1', 'w1', 'ada', 'ran', 'legacy', 'claude', 'tui', 'running', '', 'b1', '', 0, 1);
+	`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close raw: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	if _, err := db.GetMember(ctx, "pat"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("pending member who owns nothing after migration: %v; want ErrNotFound", err)
+	}
+	for _, id := range []domain.MemberID{"ada", "ran", "ola", "gus"} {
+		if _, err := db.GetMember(ctx, id); err != nil {
+			t.Errorf("member %s after migration: %v; want kept", id, err)
+		}
+	}
+}
+
 // rowCounts counts the rows of every table in db except the migration
 // bookkeeping.
 func rowCounts(t *testing.T, db *sql.DB) map[string]int {
@@ -347,6 +390,21 @@ func TestAcceptLinkInvitationBindsExistingMember(t *testing.T) {
 	}
 	if members, _ := db.ListMembers(ctx); len(members) != 1 {
 		t.Fatalf("link created a member: %d members", len(members))
+	}
+
+	// A member a tailnet login left pending is admitted by the account
+	// linked to it.
+	pat := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator, Pending: true}
+	if err = db.CreateMember(ctx, pat); err != nil {
+		t.Fatal(err)
+	}
+	inv = mustInvite(t, db, admin.ID, domain.Invitation{Provider: "github", Login: "pat", Member: pat.ID})
+	if m, err = db.AcceptInvitation(ctx, inv.ID, &domain.Identity{Provider: "github", Subject: "8", Login: "pat"}, edgeMember("ignored"), time.Now()); err != nil ||
+		m.ID != pat.ID || m.Pending {
+		t.Fatalf("link accept for a pending member = %+v, %v; want it admitted", m, err)
+	}
+	if m, err = db.GetMember(ctx, pat.ID); err != nil || m.Pending {
+		t.Fatalf("pending member after its link = %+v, %v; want admitted", m, err)
 	}
 }
 

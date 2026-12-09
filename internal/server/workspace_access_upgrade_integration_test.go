@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -231,8 +232,9 @@ func sameReach(a, b reach) bool {
 // every approved member reached every workspace, and after it each still
 // reaches exactly that. The earliest approved admin, not the earlier
 // pending one nor a merged one, is super admin and owns every workspace;
-// the other admins stay admins. A member pending at the upgrade, and one
-// invited after it, reach nothing until granted. Each member that signed
+// the other admins stay admins. A member pending at the upgrade never had
+// access and owns nothing, so it is deleted; one invited after it reaches
+// nothing until granted. Each member that signed
 // in with an SSH key is linked a GitHub account first, which keeps it.
 func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -240,7 +242,7 @@ func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 	dataDir := filepath.Join(shortTempDir(t), "data")
 	key := func() ssh.Signer { _, k := writeClientKey(t); return k }
 	members := []*preAccessMember{
-		{id: "m-pat", role: "admin", pending: true, key: key()},
+		{id: "m-pat", role: "admin", pending: true},
 		{id: "m-max", role: "admin", merged: "m-bea"},
 		{id: "m-ada", role: "admin", key: key()},
 		{id: "m-bea", role: "admin", key: key()},
@@ -248,7 +250,7 @@ func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 		{id: "m-cal", role: "collaborator", key: key()},
 		{id: "m-dee", role: "viewer", key: key()},
 		{id: "m-dot", role: "viewer", key: key()},
-		{id: "m-eve", role: "collaborator", pending: true, key: key()},
+		{id: "m-eve", role: "collaborator", pending: true},
 	}
 	workspaces := []string{"ws-one", "ws-two", "ws-three"}
 	seedPreAccess(t, dataDir, members, workspaces)
@@ -273,9 +275,8 @@ func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 	}
 
 	wantRole := map[string]domain.Role{
-		"m-pat": domain.RoleAdmin, "m-max": domain.RoleAdmin, "m-ada": domain.RoleSuperAdmin, "m-bea": domain.RoleAdmin,
+		"m-max": domain.RoleAdmin, "m-ada": domain.RoleSuperAdmin, "m-bea": domain.RoleAdmin,
 		"m-cy": domain.RoleCollaborator, "m-cal": domain.RoleCollaborator, "m-dee": domain.RoleViewer, "m-dot": domain.RoleViewer,
-		"m-eve": domain.RoleCollaborator,
 	}
 	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(StorePath(dataDir)))
 	if err != nil {
@@ -287,11 +288,19 @@ func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 			role, merged string
 			pending      bool
 		)
-		if err := raw.QueryRowContext(ctx, `SELECT role, pending, merged_into FROM members WHERE id = ?`, m.id).Scan(&role, &pending, &merged); err != nil {
+		err := raw.QueryRowContext(ctx, `SELECT role, pending, merged_into FROM members WHERE id = ?`, m.id).Scan(&role, &pending, &merged)
+		if m.pending {
+			// A tailnet login left it pending; it owns nothing, so it is gone.
+			if !errors.Is(err, sql.ErrNoRows) {
+				t.Errorf("%s, pending at the upgrade, = role %q, %v; want it deleted", m.id, role, err)
+			}
+			continue
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
-		if role != string(wantRole[m.id]) || pending != m.pending || merged != m.merged {
-			t.Errorf("%s after the upgrade = role %q pending %v merged %q, want %q %v %q", m.id, role, pending, merged, wantRole[m.id], m.pending, m.merged)
+		if role != string(wantRole[m.id]) || pending || merged != m.merged {
+			t.Errorf("%s after the upgrade = role %q pending %v merged %q, want %q %q", m.id, role, pending, merged, wantRole[m.id], m.merged)
 		}
 	}
 	for _, ws := range workspaces {
@@ -345,15 +354,6 @@ func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 		t.Error("the admin who is not super admin changed a role")
 	}
 
-	if m := memberInfo(t, ctrl["m-eve"]); !m.Pending {
-		t.Fatalf("m-eve is %+v after the upgrade, want still pending", m)
-	}
-	if err := ada.Call(protocol.MethodMemberApprove, protocol.MemberApproveParams{MemberID: "m-eve"}, nil); err != nil {
-		t.Fatalf("ada approves m-eve: %v", err)
-	}
-	if got := reachOf(t, ctrl["m-eve"], workspaces); !sameReach(got, reach{Workspaces: map[string]string{}}) {
-		t.Errorf("m-eve, pending at the upgrade, reaches %+v after approval, want nothing", got)
-	}
 	for _, ws := range workspaces {
 		list, err := st.ListWorkspaceGrants(ctx, domain.WorkspaceID(ws))
 		if err != nil {
@@ -457,7 +457,7 @@ func TestIntegrationWorkspaceAccessUpgradeWithoutAdmin(t *testing.T) {
 	dataDir := filepath.Join(shortTempDir(t), "data")
 	key := func() ssh.Signer { _, k := writeClientKey(t); return k }
 	members := []*preAccessMember{
-		{id: "m-pat", role: "admin", pending: true, key: key()},
+		{id: "m-pat", role: "admin", pending: true},
 		{id: "m-cy", role: "collaborator", key: key()},
 		{id: "m-dee", role: "viewer", key: key()},
 	}
@@ -467,7 +467,7 @@ func TestIntegrationWorkspaceAccessUpgradeWithoutAdmin(t *testing.T) {
 	linkPreAccess(ctx, t, srv, members)
 	st := srv.Store()
 	ctrl := map[string]*protocol.Client{}
-	for _, m := range members {
+	for _, m := range members[1:] {
 		ctrl[m.id] = openControl(t, dialSSH(t, addr, m.key))
 	}
 	list, err := st.ListMembers(ctx)
@@ -504,9 +504,6 @@ func TestIntegrationWorkspaceAccessUpgradeWithoutAdmin(t *testing.T) {
 			t.Errorf("restored super admin workspace.settings %s: %v", ws, err)
 		}
 	}
-	if err := cy.Call(protocol.MethodMemberApprove, protocol.MemberApproveParams{MemberID: "m-pat"}, nil); err != nil {
-		t.Errorf("restored super admin approves m-pat: %v", err)
-	}
 }
 
 // TestIntegrationWorkspaceAccessLastSuperAdmin is threat case 15 on every
@@ -520,14 +517,17 @@ func TestIntegrationWorkspaceAccessLastSuperAdmin(t *testing.T) {
 	_, adaKey := writeClientKey(t)
 	members := []*preAccessMember{
 		{id: "m-ada", role: "admin", key: adaKey},
-		{id: "m-pat", role: "admin", pending: true},
 		{id: "m-cy", role: "collaborator"},
 	}
 	seedPreAccess(t, dataDir, members, []string{"ws-one"})
 	srv, addr := startUpgraded(ctx, t, dataDir)
 	linkPreAccess(ctx, t, srv, members)
+	pat := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Color: "#3cb44b", Role: domain.RoleAdmin, Pending: true}
+	if err := srv.Store().CreateMember(ctx, pat); err != nil {
+		t.Fatal(err)
+	}
 	ada := openControl(t, dialSSH(t, addr, adaKey))
-	if err := ada.Call(protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: "m-pat", Role: string(domain.RoleSuperAdmin)}, nil); err != nil {
+	if err := ada.Call(protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: string(pat.ID), Role: string(domain.RoleSuperAdmin)}, nil); err != nil {
 		t.Fatalf("make pending m-pat super admin: %v", err)
 	}
 	for _, c := range []struct {

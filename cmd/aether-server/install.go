@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -23,7 +21,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -50,32 +47,44 @@ func install(args []string) error {
 			return err
 		}
 	}
-	options, kept, err := installedOptions(*configPath, values, *force)
+	if err := requireSignIn(os.Stdout, values, *configPath, *force, localTailscaled() != nil); err != nil {
+		return err
+	}
+	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox)
+}
+
+// requireSignIn makes the config install leaves sign people in with
+// GitHub. One it writes gets the edge, which they sign in through, in
+// values unless --edge-url names one, and w says what that discloses; an
+// --edge-url "" is refused. One it keeps with the edge off still signs in
+// the members with a tailnet login, where tailscaled runs and
+// tailnet-sign-in is true, and the next steps turn the edge on; with
+// neither, it is refused.
+func requireSignIn(w io.Writer, values map[string]string, configPath string, force, tailscaled bool) error {
+	options, kept, err := installedOptions(configPath, values, force)
 	if err != nil {
 		return err
 	}
-	tailscaled := localTailscaled()
-	if err := requireSignIn(options, tailscaled != nil, kept, *configPath); err != nil {
-		return err
-	}
-	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox, tailnetNode(tailscaled))
-}
-
-// requireSignIn refuses a config nobody could sign in through: no edge,
-// and no tailnet sign-in on a host with tailscaled, as setup never writes.
-// Install writes only the options it is given, so it refuses rather than
-// turn on the relay, which sees this host's name and address, by itself.
-// kept is whether install keeps the existing config file.
-func requireSignIn(options *flag.FlagSet, tailscaled, kept bool, configPath string) error {
-	if options.Lookup("edge-url").Value.String() != "" || tailscaled && options.Lookup("tailnet-sign-in").Value.String() == "true" {
+	if _, named := values["edge-url"]; !kept && !named {
+		values["edge-url"] = edgeagent.DefaultURL
+		_, _ = fmt.Fprintf(w, "People sign in with GitHub through the edge, Cloudfield's relay at %s, so install turns it on.\n", edgeagent.DefaultURL)
+		printEdgeDisclosure(w)
+		_, _ = fmt.Fprintln(w)
 		return nil
 	}
-	fix := "add --edge-url " + edgeagent.DefaultURL
-	if kept {
-		fix = "run " + sudoPrefix() + selfupdate.ServerCommand() + " config set edge-url " + edgeagent.DefaultURL + configFlag(configPath)
+	switch {
+	case options.Lookup("edge-url").Value.String() != "":
+		return nil
+	case !kept:
+		return fmt.Errorf("install never writes a server nobody can join: --edge-url is empty, and people sign in with GitHub through the edge; nothing was written. "+
+			"Leave --edge-url out for Cloudfield's relay at %s, or name your own edge; to turn it off later, run %s config set edge-url \"\"",
+			edgeagent.DefaultURL, selfupdate.ServerCommand())
+	case tailscaled && options.Lookup("tailnet-sign-in").Value.String() == "true":
+		return nil
 	}
 	return fmt.Errorf("nobody could sign in to this server: edge-url is empty, and Tailscale is not running here or tailnet-sign-in is false; nothing was written. "+
-		"To sign people in with GitHub through Cloudfield's relay, %s; or start Tailscale and run install again", fix)
+		"To sign people in with GitHub through Cloudfield's relay, run %s%s config set edge-url %s%s",
+		sudoPrefix(), selfupdate.ServerCommand(), edgeagent.DefaultURL, configFlag(configPath))
 }
 
 // Install keeps an existing config file, so an option a rerun names and
@@ -123,7 +132,7 @@ func configFlag(configPath string) string {
 // When sessions are to run in VMs it prepares the host for them first, so a
 // host without KVM gets nothing written, and leaves Sysbox out: sessions
 // and environment terminals then run their own Docker daemon in their VM.
-func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool, node reachability.Node) error {
+func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool) error {
 	vm, kernel, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
@@ -159,7 +168,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 		return err
 	}
 	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
-	return printNextSteps(w, configPath, options, docker, false, node)
+	return printNextSteps(w, configPath, options, docker, false)
 }
 
 // installsVMs reports whether the config file install leaves behind runs
@@ -315,39 +324,29 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 // them. It never runs systemctl itself: installing must not restart a live
 // server as a side effect (this is the `aether daemon install` convention
 // - render and tell). docker is whether the Docker daemon answered; with
-// claim set, a server with the edge on and no owner gets its claim code
-// here, so the code's minutes start when the person can use it.
-// node is this host on the tailnet, or zero without one: a server on the
-// tailnet without the edge is linked by its MagicDNS name.
-func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool, node reachability.Node) error {
+// claim set, a server with the edge on, no owner and no member gets its
+// claim code here, so the code's minutes start when the person can use
+// it; one with members, which refuses a plain claim, is told to claim it
+// for an admin; one whose older database cannot list its members gets no
+// code, and is told to claim it for an admin once the restart has migrated
+// the database. A kept config with the edge off turns it on first: the claim
+// goes through it.
+func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool) error {
 	c := attribution.ColorsFor(w)
 	cmd := func(s string) string { return "\n       " + c.Cmd(s) }
 	server := sudoPrefix() + selfupdate.ServerCommand()
 	edgeURL := options.Lookup("edge-url").Value.String()
 	edge := edgeFlag(cmp.Or(edgeURL, edgeagent.DefaultURL))
 	newCode := server + " edge claim-code" + configFlag(configPath)
-
-	tailnet := ""
-	if edgeURL == "" && node.DNSName != "" && options.Lookup("tailnet-sign-in").Value.String() == "true" {
-		addr := options.Lookup("addr").Value.String()
-		listen, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return fmt.Errorf("addr %q: %w", addr, err)
-		}
-		// The MagicDNS name resolves only to the node's own tailnet addresses.
-		if ip, err := netip.ParseAddr(listen); listen == "" || err == nil && (ip.IsUnspecified() || slices.Contains(node.Addrs, ip)) {
-			// aether link gives a bare name the port 2222.
-			tailnet = node.DNSName
-			if port != "2222" {
-				tailnet = net.JoinHostPort(node.DNSName, port)
-			}
-		}
-	}
-	turnOn := edgeURL == "" && tailnet == ""
+	turnOn := edgeURL == ""
 
 	start := "Start the server here"
+	activate := serversetup.ActivateCommand
 	if turnOn {
-		start = "Turn on sign in with GitHub and start the server here"
+		start = "Turn on sign in with GitHub and restart the server here"
+		// Only a kept config has the edge off, and its server usually runs,
+		// which enable --now would leave on the old config and binary.
+		activate = "systemctl daemon-reload && systemctl enable " + serversetup.ServiceName + " && " + serversetup.RestartCommand()
 	}
 	if docker {
 		start += ":"
@@ -357,13 +356,28 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	if turnOn {
 		start += cmd(server + " config set edge-url " + edgeagent.DefaultURL + configFlag(configPath))
 	}
-	start += cmd(strings.ReplaceAll(serversetup.ActivateCommand, "systemctl", sudoPrefix()+"systemctl"))
+	start += cmd(strings.ReplaceAll(activate, "systemctl", sudoPrefix()+"systemctl"))
 
 	done := c.Done("Done:") + " the server is set up."
+	dataDir := options.Lookup("data-dir").Value.String()
+	members, err := serverMembers(dataDir)
+	unknown := errors.Is(err, errOlderDatabase)
+	if unknown {
+		_, _ = fmt.Fprintln(w, err)
+	} else if err != nil {
+		return err
+	}
 	last := "Print a claim code here, then use it on your computer.\n" +
 		"     The first GitHub account to claim the server owns it:" + cmd(newCode) + cmd("cloudfield link --claim <code>"+edge)
+	claimFor := "\n     That admin signs in with GitHub and runs the " + c.Cmd("cloudfield link --claim <code>"+edge) + " it prints."
+	switch {
+	case unknown:
+		last = "Once the server has restarted, claim it for one of its admins; " + c.Cmd("cloudfield member list") + " gives their ids:" +
+			cmd(newCode+" --admin <member-id>") + claimFor
+	case len(members) > 0:
+		last = "The server has members, so claim it for one of its admins, " + adminsOf(members) + ":" + cmd(newCode+" --admin <member-id>") + claimFor
+	}
 	if edgeURL != "" {
-		dataDir := options.Lookup("data-dir").Value.String()
 		id, err := serverID(dataDir)
 		if err != nil {
 			return err
@@ -376,7 +390,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 			return err
 		case owner != nil:
 			last = "Link it on your computer, signed in as " + describeAccount(*owner) + ":" + cmd("cloudfield link "+id+edge)
-		case claim:
+		case claim && len(members) == 0 && !unknown:
 			now := time.Now()
 			code, link, expires, err := issueClaimCode(w, state, edgeURL, id, "", now)
 			if err != nil {
@@ -388,17 +402,6 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 		}
 	}
 	install := "On your computer, install Cloudfield (Windows: docs/install.md) and sign in with GitHub:" + cmd(clientInstall) + cmd("cloudfield login"+edge)
-	if tailnet != "" {
-		install = "On your computer, install Cloudfield (Windows: docs/install.md):" + cmd(clientInstall)
-		last = "Link it from your computer, on the same tailnet:" + cmd("cloudfield link "+tailnet)
-		if web := options.Lookup("web-port").Value.String(); web != "0" {
-			url := "https://" + node.DNSName + "/"
-			if web != "443" {
-				url = "https://" + net.JoinHostPort(node.DNSName, web) + "/"
-			}
-			last += "\n     or, with nothing installed, open " + url + " in a browser there"
-		}
-	}
 	steps := []string{start, install, last}
 	_, _ = fmt.Fprintf(w, "\n%s\nNext:\n", done)
 	for i, step := range steps {

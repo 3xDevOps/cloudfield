@@ -111,7 +111,7 @@ func TestHostMethodsAuthorization(t *testing.T) {
 		superOnly   = "requires the super_admin role"
 		noAssistant = "the assistant cannot change a host"
 		noConnector = "cannot call this method; no connector can"
-		isPending   = "membership pending admin approval"
+		isPending   = "this member is pending, and nobody admitted it"
 	)
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
 		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})

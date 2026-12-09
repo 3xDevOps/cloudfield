@@ -305,7 +305,7 @@ func TestResolveLaunchAccountWithoutAShareRevealsNoOwner(t *testing.T) {
 	if _, err := db.ShareAccount(ctx, pending, launcher); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveLaunchAccount(ctx, db, launcher, string(pending)); err == nil || !strings.Contains(err.Error(), "pending admin approval") {
+	if _, err := ResolveLaunchAccount(ctx, db, launcher, string(pending)); err == nil || !strings.Contains(err.Error(), "pending, never admitted") {
 		t.Errorf("ResolveLaunchAccount(shared pending) = %v, want the pending refusal", err)
 	}
 }

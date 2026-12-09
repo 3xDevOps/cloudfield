@@ -51,7 +51,7 @@ func Dial(cfg Config) (*Conn, error) {
 // mid-handshake.
 func DialContext(ctx context.Context, cfg Config) (*Conn, error) {
 	if cfg.ServerID != "" {
-		client, err := DialLinked(ctx, cfg, cfg.user())
+		client, err := DialLinked(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}

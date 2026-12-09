@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,7 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,18 +20,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/sysbox"
 )
 
 // answers builds the stdin an operator would type: one line per prompt, in
 // the order askServerOptions asks them, ending with the write confirmation.
-// Without Tailscale there are no tailnet questions and the edge is on, so
-// the last answer before the confirmation chooses its access policy.
+// Without Tailscale there are no tailnet questions.
 func answers(lines ...string) *strings.Reader {
 	return strings.NewReader(strings.Join(lines, "\n") + "\n")
 }
@@ -49,16 +52,17 @@ func TestAskServerOptionsEmptyAnswersTakeDefaults(t *testing.T) {
 
 func TestAskServerOptionsUsesTypedAnswers(t *testing.T) {
 	var out bytes.Buffer
-	in := answers(":2300", "/srv/aether", "yes", "true", "", "", "yes")
+	dataDir, _ := tailnetMemberDir(t)
+	in := answers(":2300", dataDir, "no", "yes")
 	values, err := askServerOptions(newPrompter(&out, in), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"addr":              ":2300",
-		"data-dir":          "/srv/aether",
-		"tailnet-auto-join": "true",
-		"tailnet-sign-in":   "true",
+		"addr":            ":2300",
+		"data-dir":        dataDir,
+		"tailnet-sign-in": "false",
+		"edge-url":        edgeagent.DefaultURL,
 	}
 	for k, v := range want {
 		if values[k] != v {
@@ -84,13 +88,14 @@ func TestAskServerOptionsSeedsDefaultsFromExistingConfig(t *testing.T) {
 
 func TestAskServerOptionsRejectsBadValueAndReasks(t *testing.T) {
 	var out bytes.Buffer
-	in := answers("", "", "yes", "not-a-bool", "true", "", "", "yes")
+	dataDir, _ := tailnetMemberDir(t)
+	in := answers("", dataDir, "not-a-bool", "false", "yes")
 	values, err := askServerOptions(newPrompter(&out, in), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["tailnet-auto-join"] != "true" {
-		t.Errorf("tailnet-auto-join = %q, want the retyped true", values["tailnet-auto-join"])
+	if values["tailnet-sign-in"] != "false" {
+		t.Errorf("tailnet-sign-in = %q, want the retyped false", values["tailnet-sign-in"])
 	}
 	if !strings.Contains(out.String(), "answer yes or no; try again") {
 		t.Errorf("a rejected answer must be re-asked:\n%s", out.String())
@@ -144,38 +149,124 @@ func fakeTailscaled(t *testing.T, certs bool, addrs ...string) *reachability.Tai
 // it only with EACCES otherwise, so the dashboard can start there either way.
 const startable = "127.0.0.1"
 
-// Without Tailscale nothing asks about the tailnet, and auto-join is
-// written off for a Tailscale installed later. A key requirement already in
-// the config stays.
+// tailnetMemberDir is the data dir of a server with a member who signs in
+// by the tailnet login tia@example.com, from before GitHub sign-in.
+func tailnetMemberDir(t *testing.T) (string, *domain.Member) {
+	t.Helper()
+	dataDir := t.TempDir()
+	db, err := store.Open(server.StorePath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tia := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Role: domain.RoleSuperAdmin}
+	if err = db.CreateMember(context.Background(), tia); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dataDir, tia
+}
+
+// olderDatabaseDir is the data dir of a server whose database is at schema
+// version 62, as releases before 2026-10-14 left it: its members table has
+// every column ListMembers reads but merged_into, which v63 added.
+func olderDatabaseDir(t *testing.T) string {
+	t.Helper()
+	dataDir := t.TempDir()
+	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(server.StorePath(dataDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close() //nolint:errcheck // test database
+	if _, err = raw.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		WITH RECURSIVE v(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM v WHERE n < 62)
+			INSERT INTO schema_migrations SELECT n, 0 FROM v;
+		CREATE TABLE members (id TEXT PRIMARY KEY, display_name TEXT, public_key TEXT, tailnet_login TEXT, pending INTEGER,
+			color TEXT, role TEXT, created_at INTEGER, image TEXT, git_name TEXT, git_email TEXT);
+		INSERT INTO members VALUES ('m1', 'Tia', '', 'tia@example.com', 0, '#e6194b', 'super_admin', 1, '', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	return dataDir
+}
+
+// A database too old for the member list query, until the server migrates
+// it on its next start, does not stop setup or install: they say so in one
+// line, keep tailnet-sign-in as configured, asking where tailscaled runs,
+// and issue no claim code, which a server with members would refuse, but
+// say to claim it for an admin after the restart.
+func TestSetupGoesOnWhenAnOlderDatabaseCannotListMembers(t *testing.T) {
+	t.Setenv("SUDO_USER", "")
+	dataDir := olderDatabaseDir(t)
+	const said = "the member list could not be read from this older database (schema version 62, this release's is "
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"tailnet-sign-in": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		tailscaled *reachability.Tailscale
+		input      []string
+	}{
+		"without Tailscale": {nil, []string{"", dataDir, "yes"}},
+		"on a tailnet":      {fakeTailscaled(t, true, startable), []string{"", dataDir, "", "", "yes"}},
+	} {
+		var out bytes.Buffer
+		values, err := askServerOptions(newPrompter(&out, answers(tc.input...)), path, tc.tailscaled)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		asked := strings.Contains(out.String(), "Keep signing in members by their Tailscale login")
+		// printNextSteps, which setup runs last, says it.
+		if values["tailnet-sign-in"] != "true" || asked != (tc.tailscaled != nil) || strings.Contains(out.String(), said) {
+			t.Errorf("%s: tailnet-sign-in = %q, asked %v:\n%s", name, values["tailnet-sign-in"], asked, out.String())
+		}
+	}
+	var out bytes.Buffer
+	if err := printNextSteps(&out, path, optionsOf(t, map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}), true, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out.String(), said) != 1 || !strings.Contains(out.String(), "no such column: merged_into") ||
+		!strings.Contains(out.String(), "Once the server has restarted, claim it for one of its admins; cloudfield member list gives their ids:\n"+
+			"       cloudfield-server edge claim-code"+configFlag(path)+" --admin <member-id>\n") ||
+		strings.Contains(out.String(), "The first GitHub account") {
+		t.Errorf("next steps:\n%s", out.String())
+	}
+	if _, issued, err := edgeagent.OpenState(dataDir).ClaimCode(); err != nil || issued {
+		t.Errorf("a claim code was issued (%v, %v)", issued, err)
+	}
+}
+
+// Without Tailscale nothing asks about the tailnet. A server whose members
+// sign in by a tailnet login keeps the config's tailnet-sign-in, and any
+// other gets it off.
 func TestAskServerOptionsAsksNoTailnetQuestionsWithoutTailscale(t *testing.T) {
 	for name, tc := range map[string]struct {
-		config, want map[string]string
+		tailnetMembers bool
+		config         map[string]string
+		want           string
 	}{
-		"first run": {nil, map[string]string{"tailnet-auto-join": "false"}},
-		"re-run": {map[string]string{"tailnet-auto-join": "true", "tailnet-sign-in": "false"},
-			map[string]string{"tailnet-auto-join": "false", "tailnet-sign-in": "false"}},
+		"fresh server":                {false, map[string]string{"tailnet-sign-in": "true"}, "false"},
+		"server with a tailnet login": {true, map[string]string{"tailnet-sign-in": "true"}, "true"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			if tc.tailnetMembers {
+				dataDir, _ = tailnetMemberDir(t)
+			}
 			path := filepath.Join(t.TempDir(), "server.conf")
-			if tc.config != nil {
-				if err := serversetup.WriteConfig(path, tc.config); err != nil {
-					t.Fatal(err)
-				}
+			if err := serversetup.WriteConfig(path, tc.config); err != nil {
+				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), path, nil)
+			values, err := askServerOptions(newPrompter(&out, answers("", dataDir, "yes")), path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, key := range []string{"tailnet-auto-join", "tailnet-sign-in"} {
-				if values[key] != tc.want[key] {
-					t.Errorf("%s = %q, want %q", key, values[key], tc.want[key])
-				}
+			if values["tailnet-sign-in"] != tc.want {
+				t.Errorf("tailnet-sign-in = %q, want %q", values["tailnet-sign-in"], tc.want)
 			}
-			for _, asked := range []string{"Will people reach", "Auto-approve", "require pubkey"} {
-				if strings.Contains(out.String(), asked) {
-					t.Errorf("asked %q without Tailscale:\n%s", asked, out.String())
-				}
+			if strings.Contains(out.String(), "Tailscale login") {
+				t.Errorf("asked about the tailnet without Tailscale:\n%s", out.String())
 			}
 		})
 	}
@@ -184,7 +275,7 @@ func TestAskServerOptionsAsksNoTailnetQuestionsWithoutTailscale(t *testing.T) {
 // Input that ends at a prompt writes nothing, even where every question
 // left has a default: Ctrl-D is not consent.
 func TestAskServerOptionsStopsWhenInputEnds(t *testing.T) {
-	for name, input := range map[string]string{"at the first prompt": "", "mid-way": "\n\n", "after an answer with no newline": "\n\nyes"} {
+	for name, input := range map[string]string{"at the first prompt": "", "mid-way": "\n\n", "after an answer with no newline": "\n" + t.TempDir()} {
 		var out bytes.Buffer
 		values, err := askServerOptions(newPrompter(&out, strings.NewReader(input)), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
 		if !errors.Is(err, errInputEnded) || values != nil {
@@ -193,17 +284,45 @@ func TestAskServerOptionsStopsWhenInputEnds(t *testing.T) {
 	}
 }
 
-// A first run on a host whose tailscaled names its tailnet takes Tailscale
-// on Enter. A no, or a tailnet setup cannot read, turns tailnet sign-in off
-// and the edge on, exactly as without Tailscale.
-func TestAskServerOptionsPrefersTailscale(t *testing.T) {
-	edgeOn := map[string]string{
-		"addr":              ":2222",
-		"data-dir":          "/var/lib/aether",
-		"tailnet-auto-join": "false",
-		"tailnet-sign-in":   "false",
-		"edge-url":          edgeagent.DefaultURL,
+// A server where no member signs in by a tailnet login has none to keep: on
+// a tailnet too, setup asks nothing about it, writes tailnet-sign-in off and
+// leaves the dashboard, which knows people only by that login, off.
+func TestAskServerOptionsTurnsTailnetSignInOffWithoutTailnetLogins(t *testing.T) {
+	for name, config := range map[string]map[string]string{
+		"fresh server": nil,
+		"re-run":       {"tailnet-sign-in": "true", "web-port": "443"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "server.conf")
+			if config != nil {
+				if err := serversetup.WriteConfig(path, config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dataDir := t.TempDir()
+			var out bytes.Buffer
+			values, err := askServerOptions(newPrompter(&out, answers("", dataDir, "yes")), path, fakeTailscaled(t, true, startable))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL}
+			if !maps.Equal(values, want) {
+				t.Errorf("values = %v, want %v", values, want)
+			}
+			for _, asked := range []string{"Tailscale login", "Dashboard HTTPS port"} {
+				if strings.Contains(out.String(), asked) {
+					t.Errorf("asked %q:\n%s", asked, out.String())
+				}
+			}
+		})
 	}
+}
+
+// On a host where tailscaled runs, a server whose members sign in by a
+// tailnet login asks only whether they keep doing so, yes on Enter, and on
+// a yes the dashboard's port. Whatever the answer, and when it cannot read
+// the tailnet, the edge is on: people sign in with GitHub through it.
+func TestAskServerOptionsOnATailnet(t *testing.T) {
 	named := func(t *testing.T) *reachability.Tailscale { return fakeTailscaled(t, true, startable) }
 	for name, tc := range map[string]struct {
 		tailscaled func(*testing.T) *reachability.Tailscale
@@ -211,107 +330,68 @@ func TestAskServerOptionsPrefersTailscale(t *testing.T) {
 		values     map[string]string
 		say        []string
 	}{
-		"named tailnet, Enter": {named, []string{"", "", "", "", "", "", "yes"},
-			map[string]string{"addr": ":2222", "data-dir": "/var/lib/aether", "tailnet-auto-join": "false",
-				"tailnet-sign-in": "true", "web-port": "443", "edge-url": ""},
-			[]string{"\nThis host is on the tailnet alice@example.com.\nWith Tailscale, people on it link by this host's name",
-				"Use Tailscale to reach this server (yes/no) [yes]: "},
+		"named tailnet, Enter": {named, []string{"", "", "", "", "yes"},
+			map[string]string{"tailnet-sign-in": "true", "web-port": "443"},
+			[]string{"\nThis host is on the tailnet alice@example.com.\nMembers signed in with GitHub whose computer is on this tailnet connect to this\n" +
+				"server directly, by their device key, whatever you answer here.\nSome members joined by Tailscale login, before people signed in with GitHub.\n" +
+				"Yes: they keep signing in by it. No: Tailscale logins sign nobody in.\n",
+				"Keep signing in members by their Tailscale login (yes/no) [yes]: ", "https://box.tail1234.ts.net/ to the phones and\nbrowsers of those members"},
 		},
-		"named tailnet, no": {named, []string{"", "", "no", "yes"}, edgeOn,
-			[]string{"Answer no to use Cloudfield's relay",
-				"\nSetup turns on the edge, Cloudfield's relay at https://edge.cloudfield.ai, run by the Cloudfield project.\n",
-				"client IP addresses", `cloudfield-server config set edge-url ""`},
+		"named tailnet, no": {named, []string{"", "", "no", "yes"},
+			map[string]string{"tailnet-sign-in": "false"}, nil,
 		},
 		"unreadable tailnet": {
 			func(t *testing.T) *reachability.Tailscale {
 				return reachability.NewTailscale(filepath.Join(t.TempDir(), "absent.sock"))
 			},
-			[]string{"", "", "", "yes"}, edgeOn,
+			[]string{"", "", "", "", "yes"}, map[string]string{"tailnet-sign-in": "true", "web-port": "0"},
 			[]string{"\ntailscaled is installed, but setup cannot read which tailnet it is on: status: ",
-				"connect: no such file or directory\n",
-				"Use Tailscale to reach this server (yes/no) [no]: "},
+				"connect: no such file or directory\n", "https://<this host's MagicDNS name>/"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			dataDir, _ := tailnetMemberDir(t)
+			tc.input[1] = dataDir
 			var out bytes.Buffer
 			values, err := askServerOptions(newPrompter(&out, answers(tc.input...)), filepath.Join(t.TempDir(), "absent.conf"), tc.tailscaled(t))
 			if err != nil {
 				t.Fatal(err)
 			}
+			tc.values["addr"], tc.values["data-dir"], tc.values["edge-url"] = ":2222", dataDir, edgeagent.DefaultURL
 			if !maps.Equal(values, tc.values) {
 				t.Errorf("values = %v, want %v", values, tc.values)
 			}
-			for _, say := range tc.say {
+			for _, say := range append(tc.say, "Setup turns it on.", "client IP addresses", `cloudfield-server config set edge-url ""`) {
 				if !strings.Contains(out.String(), say) {
 					t.Errorf("setup does not say %q:\n%s", say, out.String())
 				}
 			}
-			if tc.values["edge-url"] == "" {
-				return
-			}
-			for _, asked := range []string{"Let anyone on the tailnet", "Dashboard HTTPS port", "Turn on the edge too"} {
+			for _, asked := range []string{"join without an admin", "Turn on the edge too", "Use Tailscale to reach"} {
 				if strings.Contains(out.String(), asked) {
-					t.Errorf("asked %q after a no:\n%s", asked, out.String())
+					t.Errorf("asked %q:\n%s", asked, out.String())
 				}
+			}
+			if _, ok := values["web-port"]; !ok && strings.Contains(out.String(), "Dashboard HTTPS port") {
+				t.Errorf("asked for the dashboard's port after a no:\n%s", out.String())
 			}
 		})
 	}
 }
 
-// A yes asks the tailnet questions, with auto-join off and the edge off
-// unless typed.
-func TestAskServerOptionsAsksTheTailnetQuestionsOnYes(t *testing.T) {
-	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes", "", "", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
-		"addr":              ":2222",
-		"data-dir":          "/var/lib/aether",
-		"tailnet-auto-join": "false",
-		"tailnet-sign-in":   "true",
-		"web-port":          "443",
-		"edge-url":          "",
-	}
-	if !maps.Equal(values, want) {
-		t.Errorf("values = %v, want %v", values, want)
-	}
-	for _, say := range []string{"Let anyone on the tailnet join without an admin approving them (yes/no) [no]: ",
-		"https://box.tail1234.ts.net/", "Turn on the edge too (yes/no) [no]: "} {
-		if !strings.Contains(out.String(), say) {
-			t.Errorf("setup does not say %q:\n%s", say, out.String())
-		}
-	}
-}
-
-// A first run defaults the tailnet question to yes, and a re-run only for
-// a config that shows tailnet use: the edge off, a web-port, or auto-join on,
-// with tailnet sign-in not saved off.
+// The tailnet question defaults to the config's tailnet-sign-in, and to
+// yes, keeping it on, where it has none.
 func TestAskServerOptionsDefaultsTheTailnetQuestionToTheConfig(t *testing.T) {
-	edgeOn := map[string]string{"edge-url": edgeagent.DefaultURL}
-	with := func(kv ...string) map[string]string {
-		config := maps.Clone(edgeOn)
-		for i := 0; i < len(kv); i += 2 {
-			config[kv[i]] = kv[i+1]
-		}
-		return config
-	}
 	for name, tc := range map[string]struct {
 		config map[string]string
 		want   string
 	}{
-		"first run":                        {nil, "yes"},
-		"what a no writes":                 {with("tailnet-auto-join", "false", "tailnet-sign-in", "false"), "no"},
-		"written without tailscaled":       {with("tailnet-auto-join", "false"), "no"},
-		"written by install with the edge": {with("addr", ":2222"), "no"},
-		"key required as 1, the edge on":   {with("tailnet-require-key", "1"), "no"},
-		"key required, the edge off":       {map[string]string{"tailnet-require-key": "true", "edge-url": ""}, "no"},
-		"sign-in off, the edge off":        {map[string]string{"tailnet-sign-in": "false", "edge-url": ""}, "no"},
-		"a web-port":                       {with("tailnet-sign-in", "true", "web-port", "0"), "yes"},
-		"auto-join on":                     {with("tailnet-auto-join", "1"), "yes"},
-		"the edge off":                     {map[string]string{"tailnet-sign-in": "true", "edge-url": ""}, "yes"},
-		"written by install, no edge-url":  {map[string]string{"addr": ":2222", "data-dir": "/var/lib/aether"}, "yes"},
+		"no config":                         {nil, "yes"},
+		"tailnet sign-in off":               {map[string]string{"tailnet-sign-in": "false"}, "no"},
+		"retired key requirement, as 1":     {map[string]string{"tailnet-require-key": "1"}, "no"},
+		"key required, the edge off":        {map[string]string{"tailnet-require-key": "true", "edge-url": ""}, "no"},
+		"tailnet sign-in on":                {map[string]string{"tailnet-sign-in": "true", "edge-url": ""}, "yes"},
+		"written by install, no edge-url":   {map[string]string{"addr": ":2222", "data-dir": "/var/lib/aether"}, "yes"},
+		"retired auto-join from an upgrade": {map[string]string{"tailnet-auto-join": "true", "edge-url": edgeagent.DefaultURL}, "yes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "server.conf")
@@ -320,9 +400,10 @@ func TestAskServerOptionsDefaultsTheTailnetQuestionToTheConfig(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			dataDir, _ := tailnetMemberDir(t)
 			var out bytes.Buffer
-			_, _ = askServerOptions(newPrompter(&out, answers("", "", "")), path, fakeTailscaled(t, true, startable))
-			if want := "Use Tailscale to reach this server (yes/no) [" + tc.want + "]: "; !strings.Contains(out.String(), want) {
+			_, _ = askServerOptions(newPrompter(&out, answers("", dataDir, "")), path, fakeTailscaled(t, true, startable))
+			if want := "Keep signing in members by their Tailscale login (yes/no) [" + tc.want + "]: "; !strings.Contains(out.String(), want) {
 				t.Errorf("setup does not ask %q:\n%s", want, out.String())
 			}
 		})
@@ -333,11 +414,11 @@ func TestAskServerOptionsDefaultsTheTailnetQuestionToTheConfig(t *testing.T) {
 // whichever way the tailnet question was answered.
 func TestAskServerOptionsRerunKeepsTheTailnetAnswer(t *testing.T) {
 	for name, tc := range map[string]struct{ first, rerun []string }{
-		"no":            {[]string{"", "", "no", "yes"}, []string{"", "", "", "yes"}},
-		"yes":           {[]string{"", "", "yes", "true", "", "", "yes"}, []string{"", "", "", "", "", "", "yes"}},
-		"yes, the edge": {[]string{"", "", "yes", "", "", "yes", "yes"}, []string{"", "", "", "", "", "", "yes"}},
+		"no":  {[]string{"", "", "no", "yes"}, []string{"", "", "", "yes"}},
+		"yes": {[]string{"", "", "yes", "", "yes"}, []string{"", "", "", "", "yes"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			tc.first[1], _ = tailnetMemberDir(t)
 			path := filepath.Join(t.TempDir(), "server.conf")
 			first, err := askServerOptions(newPrompter(io.Discard, answers(tc.first...)), path, fakeTailscaled(t, true, startable))
 			if err != nil {
@@ -358,23 +439,17 @@ func TestAskServerOptionsRerunKeepsTheTailnetAnswer(t *testing.T) {
 }
 
 // Changing the answer on a re-run gets what the new answer promises: a no
-// turns the edge on even where a yes left it off, and a yes after a no
-// turns tailnet sign-in and the dashboard on.
+// drops the dashboard, and a yes after a no turns it on.
 func TestAskServerOptionsRerunChangesTheTailnetAnswer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		first, rerun []string
 		want         map[string]string
 	}{
-		"yes, then no": {[]string{"", "", "yes", "", "", "", "yes"}, []string{"", "", "no", "yes"}, map[string]string{
-			"tailnet-auto-join": "false", "tailnet-sign-in": "false",
-			"edge-url": edgeagent.DefaultURL,
-		}},
-		"no, then yes": {[]string{"", "", "no", "yes"}, []string{"", "", "yes", "", "", "", "yes"}, map[string]string{
-			"tailnet-auto-join": "false", "tailnet-sign-in": "true", "web-port": "443",
-			"edge-url": edgeagent.DefaultURL,
-		}},
+		"yes, then no": {[]string{"", "", "yes", "", "yes"}, []string{"", "", "no", "yes"}, map[string]string{"tailnet-sign-in": "false"}},
+		"no, then yes": {[]string{"", "", "no", "yes"}, []string{"", "", "yes", "", "yes"}, map[string]string{"tailnet-sign-in": "true", "web-port": "443"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			tc.first[1], _ = tailnetMemberDir(t)
 			path := filepath.Join(t.TempDir(), "server.conf")
 			first, err := askServerOptions(newPrompter(io.Discard, answers(tc.first...)), path, fakeTailscaled(t, true, startable))
 			if err != nil {
@@ -387,7 +462,7 @@ func TestAskServerOptionsRerunChangesTheTailnetAnswer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tc.want["addr"], tc.want["data-dir"] = ":2222", "/var/lib/aether"
+			tc.want["addr"], tc.want["data-dir"], tc.want["edge-url"] = ":2222", tc.first[1], edgeagent.DefaultURL
 			if !maps.Equal(rerun, tc.want) {
 				t.Errorf("re-run wrote %v, want %v", rerun, tc.want)
 			}
@@ -395,12 +470,46 @@ func TestAskServerOptionsRerunChangesTheTailnetAnswer(t *testing.T) {
 	}
 }
 
-// A config with the retired tailnet-require-key = true, which every no
-// wrote, reads as tailnet sign-in off: Enter through a re-run answers no
-// again and writes tailnet-sign-in in its place.
+// A re-run on a server set up with Tailscale alone, the edge off, does not
+// turn the edge on silently: it says what changes, that the tailnet logins
+// signing in today keep working, and writes only on a yes.
+func TestAskServerOptionsRerunOnATailnetOnlyServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	dataDir, _ := tailnetMemberDir(t)
+	saved := map[string]string{"data-dir": dataDir, "edge-url": "", "tailnet-sign-in": "true", "tailnet-auto-join": "false", "web-port": "443"}
+	if err := serversetup.WriteConfig(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	values, err := askServerOptions(newPrompter(&out, answers("", "", "", "", "yes")), path, fakeTailscaled(t, true, startable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "true", "web-port": "443", "edge-url": edgeagent.DefaultURL}
+	if !maps.Equal(values, want) {
+		t.Errorf("values = %v, want %v", values, want)
+	}
+	for _, say := range []string{"This server has the edge off, so nobody new can join.",
+		"with --force it writes edge-url here, and without it keeps this file and ends on the\ncommand that sets it. " +
+			"Tailnet logins and devices that sign in today keep working.",
+		"edge-url = " + edgeagent.DefaultURL + "\n", "Write it (yes/no) [yes]: "} {
+		if !strings.Contains(out.String(), say) {
+			t.Errorf("setup does not say %q:\n%s", say, out.String())
+		}
+	}
+	values, err = askServerOptions(newPrompter(io.Discard, answers("", "", "", "", "no")), path, fakeTailscaled(t, true, startable))
+	if err != nil || values != nil {
+		t.Errorf("declined re-run = %v, %v; want nothing written", values, err)
+	}
+}
+
+// A config with the retired tailnet-require-key = true reads as tailnet
+// sign-in off: Enter through a re-run answers no and writes tailnet-sign-in
+// in its place.
 func TestAskServerOptionsRewritesTheRetiredKeyRequirement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
-	saved := map[string]string{"tailnet-auto-join": "false", "tailnet-require-key": "true", "edge-url": edgeagent.DefaultURL}
+	dataDir, _ := tailnetMemberDir(t)
+	saved := map[string]string{"data-dir": dataDir, "tailnet-auto-join": "false", "tailnet-require-key": "true", "edge-url": edgeagent.DefaultURL}
 	if err := serversetup.WriteConfig(path, saved); err != nil {
 		t.Fatal(err)
 	}
@@ -408,8 +517,7 @@ func TestAskServerOptionsRewritesTheRetiredKeyRequirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"addr": ":2222", "data-dir": "/var/lib/aether", "tailnet-auto-join": "false", "tailnet-sign-in": "false",
-		"edge-url": edgeagent.DefaultURL}
+	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL}
 	if !maps.Equal(values, want) {
 		t.Errorf("values = %v, want %v", values, want)
 	}
@@ -423,7 +531,7 @@ func TestSetupRerunKeepsTailnetSignInOffWhereAKeyWasRequired(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.conf")
-	dataDir := filepath.Join(dir, "data")
+	dataDir, _ := tailnetMemberDir(t)
 	if err := serversetup.WriteConfig(path, map[string]string{"data-dir": dataDir, "tailnet-require-key": "true", "edge-url": ""}); err != nil {
 		t.Fatal(err)
 	}
@@ -431,15 +539,14 @@ func TestSetupRerunKeepsTailnetSignInOffWhereAKeyWasRequired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = writeSetup(io.Discard, filepath.Join(dir, "aether-server.service"), path, values, true, false, false, reachability.Node{}); err != nil {
+	if err = writeSetup(io.Discard, filepath.Join(dir, "aether-server.service"), path, values, true, false, false); err != nil {
 		t.Fatal(err)
 	}
 	written, err := serversetup.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-auto-join": "false", "tailnet-sign-in": "false",
-		"edge-url": edgeagent.DefaultURL}
+	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL}
 	if !maps.Equal(written, want) {
 		t.Errorf("setup wrote %v, want %v", written, want)
 	}
@@ -451,8 +558,9 @@ func TestAskServerOptionsOffersTheDashboardOnATailnet(t *testing.T) {
 	} else if err == nil {
 		_ = ln.Close()
 	}
+	dataDir, _ := tailnetMemberDir(t)
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes", "", "", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
+	values, err := askServerOptions(newPrompter(&out, answers("", dataDir, "yes", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +572,7 @@ func TestAskServerOptionsOffersTheDashboardOnATailnet(t *testing.T) {
 	}
 
 	out.Reset()
-	values, err = askServerOptions(newPrompter(&out, answers("", "", "yes", "", "8443", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
+	values, err = askServerOptions(newPrompter(&out, answers("", dataDir, "yes", "8443", "yes")), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,8 +606,9 @@ func TestAskServerOptionsDefaultsTheDashboardOffWhereItCannotStart(t *testing.T)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			dataDir, _ := tailnetMemberDir(t)
 			var out bytes.Buffer
-			values, err := askServerOptions(newPrompter(&out, answers("", "", "yes", "", "", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), tc.tailscaled(t))
+			values, err := askServerOptions(newPrompter(&out, answers("", dataDir, "yes", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), tc.tailscaled(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -510,7 +619,7 @@ func TestAskServerOptionsDefaultsTheDashboardOffWhereItCannotStart(t *testing.T)
 				t.Errorf("the dashboard question is not asked with 0 as the default:\n%s", out.String())
 			}
 
-			values, err = askServerOptions(newPrompter(io.Discard, answers("", "", "yes", "", "443", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), tc.tailscaled(t))
+			values, err = askServerOptions(newPrompter(io.Discard, answers("", dataDir, "yes", "443", "yes")), filepath.Join(t.TempDir(), "absent.conf"), tc.tailscaled(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -523,11 +632,12 @@ func TestAskServerOptionsDefaultsTheDashboardOffWhereItCannotStart(t *testing.T)
 
 func TestAskServerOptionsKeepsAConfiguredDashboardPort(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
-	if err := serversetup.WriteConfig(path, map[string]string{"web-port": "443"}); err != nil {
+	dataDir, _ := tailnetMemberDir(t)
+	if err := serversetup.WriteConfig(path, map[string]string{"data-dir": dataDir, "web-port": "443"}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "", "", "", "", "yes")), path, fakeTailscaled(t, false, startable))
+	values, err := askServerOptions(newPrompter(&out, answers("", "", "", "", "yes")), path, fakeTailscaled(t, false, startable))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,16 +667,21 @@ func TestDashboardBlockedByAPortInUse(t *testing.T) {
 
 func TestAskServerOptionsSkipsTheDashboardWithoutTailnetIdentity(t *testing.T) {
 	for name, tc := range map[string]struct {
-		tailnet bool
-		input   []string
+		tailnet, tailnetMembers bool
+		input                   []string
 	}{
-		"no tailscaled":     {false, []string{"", "", "yes"}},
-		"no to the tailnet": {true, []string{"", "", "no", "yes"}},
+		"no tailscaled":     {false, true, []string{"", "", "yes"}},
+		"no to the tailnet": {true, true, []string{"", "", "no", "yes"}},
+		"no tailnet logins": {true, false, []string{"", "", "yes"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var tailscaled *reachability.Tailscale
 			if tc.tailnet {
 				tailscaled = fakeTailscaled(t, true, startable)
+			}
+			tc.input[1] = t.TempDir()
+			if tc.tailnetMembers {
+				tc.input[1], _ = tailnetMemberDir(t)
 			}
 			var out bytes.Buffer
 			values, err := askServerOptions(newPrompter(&out, answers(tc.input...)), filepath.Join(t.TempDir(), "absent.conf"), tailscaled)
@@ -592,7 +707,7 @@ func TestAskServerOptionsTurnsTheEdgeOnWithoutTailscale(t *testing.T) {
 	if want := "https://edge.cloudfield.ai"; values["edge-url"] != want {
 		t.Errorf("edge-url = %q, want %s without Tailscale", values["edge-url"], want)
 	}
-	for _, want := range []string{"Tailscale is not installed", "run by the Cloudfield project", "host name, host key and IP address",
+	for _, want := range []string{"Setup turns it on.", "run by the Cloudfield project", "host name, host key and IP address",
 		"client IP addresses", "whoever controls the edge can sign in as any member", `cloudfield-server config set edge-url ""`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("setup does not say %q:\n%s", want, out.String())
@@ -620,8 +735,8 @@ func TestAskServerOptionsKeepsTheFormerHostedAddress(t *testing.T) {
 	}
 }
 
-// Without Tailscale the edge is the only way anyone signs in, so a re-run
-// turns it on over an edge-url left empty.
+// The edge is how anyone joins, so a re-run without Tailscale turns it on
+// over an edge-url left empty.
 func TestAskServerOptionsTurnsAnEmptyEdgeOnWithoutTailscale(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
 	if err := serversetup.WriteConfig(path, map[string]string{"edge-url": ""}); err != nil {
@@ -632,22 +747,8 @@ func TestAskServerOptionsTurnsAnEmptyEdgeOnWithoutTailscale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["edge-url"] != edgeagent.DefaultURL || !strings.Contains(out.String(), "Tailscale is not installed, so setup turns on the edge") {
+	if values["edge-url"] != edgeagent.DefaultURL || !strings.Contains(out.String(), "This server has the edge off") {
 		t.Errorf("edge-url = %q, want %s and why:\n%s", values["edge-url"], edgeagent.DefaultURL, out.String())
-	}
-}
-
-func TestAskServerOptionsOffersTheEdgeOnATailnet(t *testing.T) {
-	for answer, want := range map[string]string{"": "", "yes": edgeagent.DefaultURL} {
-		input := []string{"", "", "yes", "", "", answer}
-		var out bytes.Buffer
-		values, err := askServerOptions(newPrompter(&out, answers(append(input, "yes")...)), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if values["edge-url"] != want {
-			t.Errorf("answer %q: edge-url = %q, want %q", answer, values["edge-url"], want)
-		}
 	}
 }
 
@@ -719,7 +820,7 @@ func TestWriteSetupWithoutDockerStartsNextOnDocker(t *testing.T) {
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}
 	configPath := filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
-	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), configPath, values, false, false, false, reachability.Node{}); err != nil {
+	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), configPath, values, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	want := "  1. Start the server here, once Docker runs (https://docs.docker.com/engine/install/):\n" +
@@ -769,7 +870,7 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 	dataDir := filepath.Join(dir, "data")
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}
 	var out bytes.Buffer
-	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true, reachability.Node{}); err != nil {
+	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -829,63 +930,62 @@ func optionsOf(t *testing.T, values map[string]string) *flag.FlagSet {
 	return fs
 }
 
-// tailnetBox is this host as tailscaled reports it.
-var tailnetBox = reachability.Node{DNSName: "box.tail1234.ts.net",
-	Addrs: []netip.Addr{netip.MustParseAddr("100.101.102.103"), netip.MustParseAddr("fd7a:115c:a1e0::1")}}
-
-// Enter at each setup question on a tailnet host writes Tailscale on and
-// the edge off, so the steps install the client and link by this host's
-// MagicDNS name, with the port only when cloudfield link would not assume
-// it, and the dashboard's address when the server serves it. SSH bound to
-// one of this host's tailnet addresses answers on that name too.
-func TestPrintNextStepsLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
+// A config with the edge off, which only a kept file or config set leaves,
+// is told to turn on sign in with GitHub first and restart the server,
+// which usually runs, on a tailnet too, and no step names an SSH address
+// or a tailnet name: the claim code is the only way to the first admin.
+func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
-	for _, tc := range []struct{ addr, web, link, open string }{
-		{":2222", "0", "box.tail1234.ts.net", ""},
-		{":2300", "0", "box.tail1234.ts.net:2300", ""},
-		{"0.0.0.0:2222", "443", "box.tail1234.ts.net", "     or, with nothing installed, open https://box.tail1234.ts.net/ in a browser there\n"},
-		{":2222", "8443", "box.tail1234.ts.net", "     or, with nothing installed, open https://box.tail1234.ts.net:8443/ in a browser there\n"},
-		{"100.101.102.103:2222", "0", "box.tail1234.ts.net", ""},
-		{"[fd7a:115c:a1e0::1]:2300", "0", "box.tail1234.ts.net:2300", ""},
+	want := "  1. Turn on sign in with GitHub and restart the server here:\n" +
+		"       cloudfield-server config set edge-url " + edgeagent.DefaultURL + "\n" +
+		"       systemctl daemon-reload && systemctl enable aether-server && systemctl restart aether-server\n" +
+		installStep + strings.ReplaceAll(claimCodeStep(""), "sudo ", "")
+	for _, values := range []map[string]string{
+		{"addr": ":2300", "edge-url": "", "web-port": "443"},
+		{"addr": ":2300", "edge-url": "", "tailnet-sign-in": "true"},
+		{"addr": ":2300", "edge-url": "", "tailnet-sign-in": "false"},
 	} {
 		var out bytes.Buffer
-		o := optionsOf(t, map[string]string{"addr": tc.addr, "web-port": tc.web, "edge-url": "", "tailnet-sign-in": "true"})
-		if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, true, tailnetBox); err != nil {
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, values), true, true); err != nil {
 			t.Fatal(err)
 		}
-		want := "  1. Start the server here:\n       " + serversetup.ActivateCommand + "\n" +
-			"  2. On your computer, install Cloudfield (Windows: docs/install.md):\n       " + clientInstall + "\n" +
-			"  3. Link it from your computer, on the same tailnet:\n       cloudfield link " + tc.link + "\n" + tc.open
-		if got := nextSteps(t, out.String()); got != want {
-			t.Errorf("addr %s, web-port %s: next steps:\n%s\nwant:\n%s", tc.addr, tc.web, got, want)
+		if got := nextSteps(t, out.String()); got != want || strings.Contains(out.String(), "2300") || strings.Contains(out.String(), "ts.net") {
+			t.Errorf("%v: next steps:\n%s\nwant:\n%s", values, got, want)
 		}
 	}
 }
 
-// Without the edge, a server a tailnet login cannot link - no tailnet,
-// tailnet sign-in off, or SSH bound to an address off the tailnet - is told to
-// turn on sign in with GitHub, and no step names an SSH address or a
-// tailnet name.
-func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
+// A server whose members signed in by tailnet login refuses a plain claim,
+// so setup rerun there issues no claim code: with the edge on or still to
+// turn on, the last step claims the server for one of its admins. A
+// pending admin is not one: a claim would bind it an account without
+// admitting it.
+func TestPrintNextStepsClaimsAServerWithMembersForAnAdmin(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
-	want := "  1. Turn on sign in with GitHub and start the server here:\n" +
-		"       cloudfield-server config set edge-url " + edgeagent.DefaultURL + "\n" +
-		"       " + serversetup.ActivateCommand + "\n" +
-		installStep + strings.ReplaceAll(claimCodeStep(""), "sudo ", "")
-	for _, tc := range []struct {
-		node   reachability.Node
-		values map[string]string
-	}{
-		{reachability.Node{}, map[string]string{"addr": ":2300", "edge-url": "", "web-port": "443"}},
-		{tailnetBox, map[string]string{"addr": ":2300", "edge-url": "", "tailnet-sign-in": "false"}},
-		{tailnetBox, map[string]string{"addr": "192.168.1.10:2300", "edge-url": ""}},
-	} {
+	dataDir, tia := tailnetMemberDir(t)
+	db, err := store.Open(server.StorePath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.CreateMember(context.Background(), &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Role: domain.RoleAdmin, Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := "  3. The server has members, so claim it for one of its admins, " + string(tia.ID) + " (Tia):\n" +
+		"       cloudfield-server edge claim-code --admin <member-id>\n" +
+		"     That admin signs in with GitHub and runs the cloudfield link --claim <code> it prints.\n"
+	for _, edgeURL := range []string{edgeagent.DefaultURL, ""} {
 		var out bytes.Buffer
-		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, tc.values), true, true, tc.node); err != nil {
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"data-dir": dataDir, "edge-url": edgeURL}), true, true); err != nil {
 			t.Fatal(err)
 		}
-		if got := nextSteps(t, out.String()); got != want || strings.Contains(out.String(), "2300") || strings.Contains(out.String(), "box.") {
-			t.Errorf("%v on %q: next steps:\n%s\nwant:\n%s", tc.values, tc.node.DNSName, got, want)
+		if !strings.HasSuffix(out.String(), want) {
+			t.Errorf("edge-url %q: next steps:\n%s\nwant them to end on:\n%s", edgeURL, out.String(), want)
+		}
+		if _, issued, err := edgeagent.OpenState(dataDir).ClaimCode(); err != nil || issued {
+			t.Fatalf("edge-url %q: a claim code was issued (%v, %v)", edgeURL, issued, err)
 		}
 	}
 }
@@ -894,12 +994,12 @@ func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 // gets the bare one.
 func TestPrintNextStepsPrefixesSudoForASudoUser(t *testing.T) {
 	for sudoUser, want := range map[string]string{
-		"ubuntu": "sudo systemctl daemon-reload && sudo systemctl enable --now aether-server",
-		"":       "\n       " + serversetup.ActivateCommand + "\n",
+		"ubuntu": "sudo systemctl daemon-reload && sudo systemctl enable aether-server && sudo systemctl restart aether-server",
+		"":       "\n       systemctl daemon-reload && systemctl enable aether-server && systemctl restart aether-server\n",
 	} {
 		t.Setenv("SUDO_USER", sudoUser)
 		var out bytes.Buffer
-		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2300"}), true, true, reachability.Node{}); err != nil {
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2300"}), true, true); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "\n       cloudfield link --claim <code>\n") {
@@ -915,7 +1015,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
 	var out bytes.Buffer
 	o := optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": edgeagent.DefaultURL})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, tailnetBox); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), installStep+claimCodeStep("")) {
@@ -923,7 +1023,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := printNextSteps(&out, "/srv/it's here/server.conf", o, true, false, reachability.Node{}); err != nil {
+	if err := printNextSteps(&out, "/srv/it's here/server.conf", o, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), claimCodeStep(` --config '/srv/it'\''s here/server.conf'`)) {
@@ -932,7 +1032,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 
 	out.Reset()
 	o = optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": "https://edge.onaether.dev"})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, reachability.Node{}); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), installStep+claimCodeStep("")) {
@@ -941,7 +1041,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 
 	out.Reset()
 	o = optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": "https://edge.example"})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, reachability.Node{}); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "\n       cloudfield login --edge https://edge.example\n") ||

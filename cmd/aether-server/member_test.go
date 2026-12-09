@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +95,9 @@ func TestMemberLinkCommand(t *testing.T) {
 	if _, err = link("mem-nobody", "octocat"); err == nil || !strings.Contains(err.Error(), "no member mem-nobody") {
 		t.Fatalf("unknown member = %v", err)
 	}
-	if _, err = link(pat.ID, "pat"); err == nil || !strings.Contains(err.Error(), "is pending") {
+	// A member a tailnet login left pending gets a link: its account
+	// signing in through it admits it.
+	if _, err = link(pat.ID, "pat"); err != nil {
 		t.Fatalf("pending member = %v", err)
 	}
 	if _, err = link(sam.ID, "  "); err == nil || !strings.Contains(err.Error(), "--github") {
@@ -108,8 +111,9 @@ func TestMemberLinkCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	invs, err := db.ListInvitations(ctx)
+	invs = slices.DeleteFunc(invs, func(inv *domain.Invitation) bool { return inv.Member == pat.ID })
 	if err != nil || len(invs) != 1 {
-		t.Fatalf("invitations = %+v, %v; want only the second link", invs, err)
+		t.Fatalf("invitations = %+v, %v; want only the second link to Sam", invs, err)
 	}
 	inv := invs[0]
 	if inv.Member != sam.ID || inv.CreatedBy != sam.ID || inv.Login != "octocat" || inv.Provider != edgeproto.ProviderGitHub || inv.Role != "" {

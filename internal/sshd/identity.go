@@ -361,6 +361,9 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 	if perr := s.editing(ctx, member, target, method); perr != nil {
 		return nil, perr
 	}
+	if p.Provider == protocol.ProviderTailnet {
+		return s.removeTailnetLogin(ctx, ids, member, target, p.Subject)
+	}
 	devs, err := ids.ListDevices(ctx, target)
 	if err != nil {
 		return nil, rpcError(err)
@@ -404,6 +407,29 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 	slog.Info("sshd: edge identity removed", "actor", member, "member", target,
 		"provider", p.Provider, "subject", p.Subject, "revoked_devices", len(revoked))
 	return out, nil
+}
+
+// removeTailnetLogin unbinds target's tailnet login and closes the
+// connections it signed in. A member's own call refuses while that login
+// is their only sign-in, which would lock them out; a super admin's does
+// not.
+func (s *Server) removeTailnetLogin(ctx context.Context, ids store.IdentityStore, actor, target domain.MemberID, login string) (any, *protocol.Error) {
+	const method = protocol.MethodMemberIdentityRemove
+	all, err := ids.ListIdentities(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if actor == target && !slices.ContainsFunc(all, func(id *domain.Identity) bool { return id.Member == target }) {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"%s: the tailnet login %s is member %s's only sign-in; link a GitHub account first: cloudfield member link --github <login>", method, login, target)}
+	}
+	if err = s.cfg.Store.ClearMemberTailnetLogin(ctx, target, login); err != nil {
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	s.closeConnsAfterReply(ctx, signedInByLogin(target))
+	slog.Info("sshd: tailnet login removed", "actor", actor, "member", target, "login", login)
+	return protocol.MemberIdentityRemoveResult{Revoked: []protocol.Device{}}, nil
 }
 
 // createInvitation stores inv while its creator may invite with its role
@@ -450,7 +476,8 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 }
 
 // checkLink refuses a link unless its creator is approved and links its
-// own member, or is a super admin linking another approved member.
+// own member, or is a super admin linking another member: one a tailnet
+// login left pending is admitted when its account signs in through it.
 func (s *Server) checkLink(ctx context.Context, inv *domain.Invitation, method string) *protocol.Error {
 	creator, err := s.memberFor(ctx, inv.CreatedBy)
 	if err != nil || creator.Pending {
@@ -462,12 +489,8 @@ func (s *Server) checkLink(ctx context.Context, inv *domain.Invitation, method s
 	if creator.Role != domain.RoleSuperAdmin {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only a super admin links an account to another member"}
 	}
-	target, err := s.cfg.Store.GetMember(ctx, inv.Member)
-	if err != nil {
+	if _, err := s.cfg.Store.GetMember(ctx, inv.Member); err != nil {
 		return rpcError(err)
-	}
-	if target.Pending {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: member %s (%s) is pending; approve them first", method, target.DisplayName, target.ID)}
 	}
 	return nil
 }

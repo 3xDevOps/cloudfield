@@ -254,8 +254,8 @@ type Workspace struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// Member is the wire form of a member. Pending appears only while the
-// member awaits admin approval.
+// Member is the wire form of a member. Pending appears only on a member a
+// tailnet login left pending, whom nobody admitted.
 type Member struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
@@ -439,6 +439,10 @@ type ServerInfoResult struct {
 	Member          Member `json:"member"`
 	// MagicDNS name discovered once at startup; empty off a tailnet.
 	TailnetHostname string `json:"tailnet_hostname,omitempty"`
+	// TailnetAddr is the SSH listener at the MagicDNS name, host:port,
+	// while it listens on the tailnet: the direct route a link records and
+	// tries before the edge.
+	TailnetAddr string `json:"tailnet_addr,omitempty"`
 	// Whether the server resolves tailnet identities (WhoIs) for keyless auth.
 	TailnetIdentityAuth bool `json:"tailnet_identity_auth,omitempty"`
 	// TailnetDashboardError is why the dashboard web-port asks for is not
@@ -537,15 +541,6 @@ type MemberListResult struct {
 	// MergedInto maps the id of each member a merge absorbed, which
 	// history still names, to the member it is now.
 	MergedInto map[string]string `json:"merged_into,omitempty"`
-}
-
-// MemberApproveParams: member.approve is admin only.
-type MemberApproveParams struct {
-	MemberID string `json:"member_id"`
-}
-
-type MemberApproveResult struct {
-	Member Member `json:"member"`
 }
 
 // AccountListResult: Accounts are those the caller may launch with;

@@ -266,11 +266,11 @@ func TestInstallRecordsOnlyNamedOptions(t *testing.T) {
 	_ = fs.Bool("force", false, "overwrite")
 	_ = fs.Bool("sysbox", true, "install Sysbox")
 	serveFlags(fs)
-	if err := fs.Parse([]string{"-sysbox=false", "-config", "/tmp/x.conf", "-addr", ":2300", "-tailnet-auto-join", "-browser-image", "registry.example/browser:v1"}); err != nil {
+	if err := fs.Parse([]string{"-sysbox=false", "-config", "/tmp/x.conf", "-addr", ":2300", "-tailnet-sign-in=false", "-browser-image", "registry.example/browser:v1"}); err != nil {
 		t.Fatal(err)
 	}
 	values := installValues(fs)
-	want := map[string]string{"addr": ":2300", "tailnet-auto-join": "true", "browser-image": "registry.example/browser:v1"}
+	want := map[string]string{"addr": ":2300", "tailnet-sign-in": "false", "browser-image": "registry.example/browser:v1"}
 	if len(values) != len(want) {
 		t.Fatalf("values = %v, want only the named serve options %v", values, want)
 	}

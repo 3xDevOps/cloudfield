@@ -31,7 +31,6 @@ Rules:
 2. Before you change anything, ask me every question you need in one message:
    - the server as user@host, and whether that user is root or has
      passwordless sudo
-   - edge or Tailscale
    - which coding agent, and whether it signs in with a subscription or an
      API key
    - which repository: a path on this computer or a GitHub URL
@@ -103,33 +102,24 @@ human allowed Docker inside sessions.
 ssh <user>@<host> 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none'
 ```
 
-With the edge:
-
 ```sh
-ssh <user>@<host> 'sudo cloudfield-server install --edge-url https://edge.cloudfield.ai'
+ssh <user>@<host> 'sudo cloudfield-server install'
 ssh <user>@<host> 'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server'
 ssh <user>@<host> "timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'"
 ssh <user>@<host> 'sudo cloudfield-server edge claim-code'
 ```
 
-`edge status` exits 0 when connected and 3 otherwise, while connecting or
-when it cannot connect. If the wait times out, run
-`sudo cloudfield-server edge status` once more and show the human its
-`connection` line. `claim-code` prints the claim code, valid for 30 minutes.
-
-With Tailscale on the server and this computer, leave the edge off:
-
-```sh
-ssh <user>@<host> 'sudo cloudfield-server install'
-ssh <user>@<host> 'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server'
-```
+`install` turns on the edge, the relay people sign in with GitHub through, and
+prints what the edge can see: show that to the human. `edge status` exits 0
+when connected and 3 otherwise, while connecting or when it cannot connect. If
+the wait times out, run `sudo cloudfield-server edge status` once more and show
+the human its `connection` line. `claim-code` prints the claim code, valid for
+30 minutes.
 
 If `install` prints a `warning:` line or `Docker does not answer`, show it to
 the human before you go on.
 
 ### 3. Sign in and claim the server
-
-With the edge:
 
 ```sh
 cloudfield login --json
@@ -147,9 +137,9 @@ It prints `Connected to server <server id> through edge.cloudfield.ai as <name>
 (super_admin).` If the code expired, `sudo cloudfield-server edge claim-code` on the
 server prints a new one.
 
-With Tailscale sign-in, the first tailnet login to link becomes admin:
-`cloudfield link <host>:2222`. Run it right after the server starts
-([networking.md](networking.md#who-is-let-in)). An SSH key makes no admin.
+Only the claim code makes the first admin; an SSH key or a tailnet login makes
+none. With Tailscale on the server and this computer, the link connects
+directly over the tailnet by itself ([networking.md](networking.md#tailscale)).
 
 ### 4. Add the repository
 
@@ -290,8 +280,6 @@ cloudfield servers
 cloudfield link <server id>
 ```
 
-With Tailscale: `cloudfield link <host>:2222`.
-
 ## Add a teammate
 
 Ask the human for the teammate's GitHub login and role, then:
@@ -305,8 +293,6 @@ It prints the server id and an invite link. The teammate runs
 `cloudfield link '<invite link>'` (`aether link` on Windows). Their other
 devices reach the server once they sign in with the same GitHub account.
 
-With Tailscale, the teammate runs `cloudfield link <host>:2222`, which prints
-their member ID; **Human:** run `cloudfield member approve <member-id>` with it.
 Roles are in [teams.md](teams.md).
 
 ## Add a coding agent

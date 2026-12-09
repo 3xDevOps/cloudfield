@@ -3524,6 +3524,21 @@ CREATE TABLE removed_accounts (
 	PRIMARY KEY (provider, subject)
 );
 `,
+	// v156: a tailnet login admits nobody new (sshd/whois.go). A member one
+	// left pending never had access and is deleted, unless it owns
+	// sessions, schedules, workspaces or grants, or rows that reference
+	// members without ON DELETE CASCADE; the server lists those at start.
+	`
+DELETE FROM members WHERE pending = 1 AND merged_into = ''
+	AND NOT EXISTS (SELECT 1 FROM runs WHERE members.id IN (member_id, account_member_id, home_member_id, requested_account_member_id))
+	AND NOT EXISTS (SELECT 1 FROM run_account_segments WHERE account_member_id = members.id)
+	AND NOT EXISTS (SELECT 1 FROM run_costs WHERE member_id = members.id)
+	AND NOT EXISTS (SELECT 1 FROM schedules WHERE member_id = members.id)
+	AND NOT EXISTS (SELECT 1 FROM profile_snapshots WHERE member_id = members.id)
+	AND NOT EXISTS (SELECT 1 FROM workspaces WHERE owner_member_id = members.id)
+	AND NOT EXISTS (SELECT 1 FROM workspace_grants WHERE member_id = members.id)
+	AND NOT EXISTS (SELECT 1 FROM account_shares WHERE members.id IN (owner_member_id, grantee_member_id));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

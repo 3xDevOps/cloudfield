@@ -86,7 +86,7 @@ func edgeSSH(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !ok {
 		return fail(fmt.Errorf(named("no link has server id %s; link it with: cloudfield link %s"), serverID, serverID))
 	}
-	code, err := cli.RunRemote(context.Background(), link, parsed.User, parsed.Command, stdin, stdout, stderr)
+	code, err := cli.RunRemote(context.Background(), link, parsed.Command, stdin, stdout, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, named("cloudfield edge-ssh:"), err)
 	}

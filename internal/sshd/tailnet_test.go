@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,7 +18,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // fakeWhoIs is a switchable WhoIsResolver: tests point it at the identity
@@ -100,123 +100,178 @@ func captureLogs(t *testing.T) *lockedBuffer {
 	return buf
 }
 
-// Acceptance 1: a fresh connection from a tailnet client with no SSH key
-// bootstraps the admin.
-func TestTailnetBootstrapAdmin(t *testing.T) {
-	// Not parallel: captureLogs swaps the process-wide slog default.
-	logs := captureLogs(t)
-	whois := &fakeWhoIs{id: WhoIsIdentity{Login: "alice@example.com", NodeID: "node-1"}}
-	e := newFreshTestEnv(t, func(c *Config) { c.WhoIs = whois })
-
-	client, err := e.dialAs("alice", nil)
-	if err != nil {
-		t.Fatalf("tailnet dial without key: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-
-	m := serverInfoMember(t, controlClientOn(t, client))
-	if m.Role != string(domain.RoleSuperAdmin) {
-		t.Errorf("bootstrap role = %q, want super_admin", m.Role)
-	}
-	if m.Pending {
-		t.Error("bootstrap member must not be pending")
-	}
-	stored, err := e.store.GetMemberByTailnetLogin(context.Background(), "alice@example.com")
-	if err != nil {
-		t.Fatalf("member by tailnet login: %v", err)
-	}
-	if stored.PublicKey != "" {
-		t.Errorf("tailnet bootstrap member has a key: %q", stored.PublicKey)
-	}
-	if got := logs.String(); !strings.Contains(got, "bootstrap") ||
-		!strings.Contains(got, "alice@example.com") || !strings.Contains(got, "node-1") {
-		t.Errorf("bootstrap audit log missing identity: %q", got)
+// A tailnet login no member holds admits nobody, not even the first on a
+// fresh server: the banner names the way in, and nothing is registered.
+func TestTailnetUnknownLoginRefused(t *testing.T) {
+	t.Parallel()
+	for name, env := range map[string]func(*testing.T, func(*Config)) *testEnv{"fresh server": newFreshTestEnv, "server with members": newTestEnv} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := env(t, func(c *Config) { c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: "eve@example.com", NodeID: "node-9"}} })
+			ctx := context.Background()
+			before, err := e.store.ListMembers(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var banner strings.Builder
+			if c, derr := e.dialAs("eve", &banner); derr == nil {
+				_ = c.Close()
+				t.Fatal("an unknown tailnet login signed in")
+			}
+			for _, want := range []string{"the tailnet login eve@example.com is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub",
+				"login`, then `", "link '<invite link>'` with the link an admin sends you"} {
+				if !strings.Contains(banner.String(), want) {
+					t.Errorf("banner = %q, want %q", banner.String(), want)
+				}
+			}
+			after, err := e.store.ListMembers(ctx)
+			if err != nil || len(after) != len(before) {
+				t.Fatalf("members after the refusal = %d, %v; want %d", len(after), err, len(before))
+			}
+		})
 	}
 }
 
-// Acceptance 2: a second tailnet identity lands pending, is denied
-// everything but server.info, and member.approve unblocks it.
-func TestTailnetSecondIdentityPendingThenApproved(t *testing.T) {
+// A member's tailnet login keeps signing them in, with no key, from any OS
+// user on the node.
+func TestTailnetBoundLoginSignsIn(t *testing.T) {
 	t.Parallel()
 	whois := &fakeWhoIs{id: WhoIsIdentity{Login: "alice@example.com", NodeID: "node-1"}}
 	e := newFreshTestEnv(t, func(c *Config) { c.WhoIs = whois })
+	alice := &domain.Member{DisplayName: "Alice", TailnetLogin: "alice@example.com", Color: "#3cb44b", Role: domain.RoleSuperAdmin}
+	if err := e.store.CreateMember(context.Background(), alice); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []string{"root", "deploy"} {
+		client, err := e.dialAs(user, nil)
+		if err != nil {
+			t.Fatalf("dial as %s: %v", user, err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		if got := serverInfoMember(t, controlClientOn(t, client)).ID; got != string(alice.ID) {
+			t.Errorf("OS user %s signed in as %q, want %q", user, got, alice.ID)
+		}
+	}
+}
 
-	adminClient, err := e.dialAs("alice", nil)
+// A signed-in device dials as protocol.DeviceUser, so its key decides who
+// it is from any tailnet node: one whose login is the member's own GitHub
+// account, or another member's tailnet login. Nothing records the node's
+// login on the member, so it signs nobody in without the key.
+func TestTailnetDeviceSignsInByItsKeyAlone(t *testing.T) {
+	t.Parallel()
+	for name, heldBy := range map[string]string{"the member's own GitHub account": "", "another member's login": "Old Ada"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, func(c *Config) { c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: "ada@github", NodeID: "node-1"}} })
+			ctx := context.Background()
+			if heldBy != "" {
+				if err := e.store.CreateMember(ctx, &domain.Member{DisplayName: heldBy, TailnetLogin: "ada@github", Color: "#3cb44b", Role: domain.RoleViewer}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			client, err := e.dialAs(protocol.DeviceUser, nil, ssh.PublicKeys(e.signer))
+			if err != nil {
+				t.Fatalf("device over the tailnet: %v", err)
+			}
+			if got := serverInfoMember(t, controlClientOn(t, client)).ID; got != string(e.member.ID) {
+				t.Errorf("signed in as %q, want %q", got, e.member.ID)
+			}
+			_ = client.Close()
+			if m, err := e.store.GetMember(ctx, e.member.ID); err != nil || m.TailnetLogin != "" {
+				t.Fatalf("member after its device's tailnet connection = %+v, %v; want no tailnet login", m, err)
+			}
+			if heldBy == "" {
+				if c, err := e.dialAs("aether", nil); err == nil {
+					_ = c.Close()
+					t.Fatal("the node's login signed in without a key")
+				}
+			}
+		})
+	}
+}
+
+// A member, or a super admin, removes a tailnet login with the sign-in
+// removal call, which closes the connections it signed in, the
+// server-hosted dashboard's open streams too. A member cannot remove their
+// own only sign-in; a super admin can, to lock them out.
+func TestTailnetLoginRemoval(t *testing.T) {
+	t.Parallel()
+	whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
+	e := newTestEnv(t, func(c *Config) { c.WhoIs = whois })
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	ada, err := e.store.GetMember(ctx, e.member.ID)
 	if err != nil {
-		t.Fatalf("bootstrap dial: %v", err)
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = adminClient.Close() })
-	admin := controlClientOn(t, adminClient)
-	adminID := serverInfoMember(t, admin).ID
-
-	whois.set(WhoIsIdentity{Login: "bob@example.com", NodeID: "node-2"}, nil)
-	bobClient, err := e.dialAs("bob", nil)
+	ada.TailnetLogin = "ada@example.com"
+	if err = e.db.UpdateMember(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
+	byLogin, err := e.dialAs("aether", nil)
 	if err != nil {
-		t.Fatalf("second identity dial: %v", err)
+		t.Fatalf("tailnet login: %v", err)
 	}
-	t.Cleanup(func() { _ = bobClient.Close() })
-	bob := controlClientOn(t, bobClient)
+	t.Cleanup(func() { _ = byLogin.Close() })
+	tailnetCall := controlClientOn(t, byLogin)
+	whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
+	dashboard, err := e.srv.Local(e.member.ID).Events(ctx, protocol.SubscribeRequest{WorkspaceID: string(e.ws.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dashboard.Close() })
 
-	bobInfo := serverInfoMember(t, bob)
-	if !bobInfo.Pending {
-		t.Fatal("second identity must land pending")
+	tia := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Color: "#3cb44b", Role: domain.RoleViewer}
+	if err = e.store.CreateMember(ctx, tia); err != nil {
+		t.Fatal(err)
 	}
-	if bobInfo.ID == adminID {
-		t.Fatal("second identity mapped to the bootstrap member")
+	whois.set(WhoIsIdentity{Login: "tia@example.com", NodeID: "node-2"}, nil)
+	asTia, err := e.dialAs("aether", nil)
+	if err != nil {
+		t.Fatalf("Tia's tailnet login: %v", err)
 	}
-
+	t.Cleanup(func() { _ = asTia.Close() })
+	tiaCall := controlClientOn(t, asTia)
+	whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
 	var pe *protocol.Error
-	if listErr := bob.Call(protocol.MethodMemberList, struct{}{}, nil); !errors.As(listErr, &pe) || pe.Code != protocol.CodeDenied {
-		t.Fatalf("pending member.list = %v, want CodeDenied", listErr)
+	remove := func(c *protocol.Client, m domain.MemberID, login string) error {
+		return c.Call(protocol.MethodMemberIdentityRemove,
+			protocol.MemberIdentityRemoveParams{MemberID: string(m), Provider: protocol.ProviderTailnet, Subject: login}, nil)
 	}
-	if !strings.Contains(pe.Message, "pending") {
-		t.Errorf("denial message %q does not explain the pending state", pe.Message)
+	if err = remove(tiaCall, tia.ID, "tia@example.com"); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "only sign-in") {
+		t.Fatalf("Tia removing her only sign-in = %v, want CodeInvalidState", err)
 	}
-
-	// Approval is admin-only: bob cannot approve himself.
-	err = bob.Call(protocol.MethodMemberApprove, protocol.MemberApproveParams{MemberID: bobInfo.ID}, nil)
-	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
-		t.Fatalf("pending self-approve = %v, want CodeDenied", err)
+	if err = remove(controlClient(t, e), tia.ID, "tia@example.com"); err != nil {
+		t.Fatalf("a super admin removing Tia's only sign-in: %v", err)
 	}
-
-	var res protocol.MemberApproveResult
-	if approveErr := admin.Call(protocol.MethodMemberApprove, protocol.MemberApproveParams{MemberID: bobInfo.ID}, &res); approveErr != nil {
-		t.Fatalf("member.approve: %v", approveErr)
+	if err = tiaCall.Call(protocol.MethodServerInfo, struct{}{}, nil); err == nil {
+		t.Fatal("Tia's connection still answers after a super admin removed her login")
 	}
-	if res.Member.Pending {
-		t.Error("approved member still pending in result")
+	if err = remove(controlClient(t, e), e.member.ID, "ada@example.com"); err != nil {
+		t.Fatalf("remove own tailnet login: %v", err)
 	}
-
-	// The already-established pending connection is unblocked: list and
-	// steer now work per role.
-	var ml protocol.MemberListResult
-	if listErr := bob.Call(protocol.MethodMemberList, struct{}{}, &ml); listErr != nil {
-		t.Fatalf("approved member.list: %v", listErr)
+	if m, err := e.store.GetMember(ctx, e.member.ID); err != nil || m.TailnetLogin != "" {
+		t.Fatalf("member after removal = %+v, %v; want no tailnet login", m, err)
 	}
-	if len(ml.Members) != 2 {
-		t.Errorf("member.list len = %d, want 2", len(ml.Members))
+	if err := tailnetCall.Call(protocol.MethodServerInfo, struct{}{}, nil); err == nil {
+		t.Fatal("the removed login's connection still answers")
 	}
-	// Steering resolves the target run for the permission check, so give
-	// bob a real run to inject into.
-	ws := &domain.Workspace{Name: "proj", BaseBranch: "main", Environment: domain.WorkspaceEnvironment{}}
-	if cerr := e.store.CreateWorkspace(context.Background(), ws); cerr != nil {
-		t.Fatalf("create workspace: %v", cerr)
+	ended := make(chan struct{})
+	go func() {
+		_, _ = io.ReadAll(dashboard)
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dashboard's event stream stayed open after its login was removed")
 	}
-	run := &domain.Run{
-		WorkspaceID: ws.ID, MemberID: domain.MemberID(bobInfo.ID), Task: "t",
-		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-	}
-	if cerr := e.store.CreateRun(context.Background(), run); cerr != nil {
-		t.Fatalf("create run: %v", cerr)
-	}
-	if injectErr := bob.Call(protocol.MethodRunInject, protocol.RunInjectParams{RunID: string(run.ID), Message: "go", IdempotencyKey: "tailnet-go"}, nil); injectErr != nil {
-		t.Fatalf("approved run.inject: %v", injectErr)
-	}
-
-	// Approval is admin-only even for approved non-admins.
-	err = bob.Call(protocol.MethodMemberApprove, protocol.MemberApproveParams{MemberID: bobInfo.ID}, nil)
-	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
-		t.Fatalf("non-admin member.approve = %v, want CodeDenied", err)
+	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
+	if c, err := e.dialAs("aether", nil); err == nil {
+		_ = c.Close()
+		t.Fatal("the removed login still signs in")
 	}
 }
 
@@ -288,55 +343,36 @@ func TestTailnetTaggedNodeRequiresKey(t *testing.T) {
 	}
 }
 
-// Acceptance 5a: two OS users on one untagged node resolve to the same
-// member, and the audit line records node ID and tailnet login.
-func TestTailnetSameNodeTwoOSUsers(t *testing.T) {
-	// Not parallel: captureLogs swaps the process-wide slog default.
-	logs := captureLogs(t)
-	whois := &fakeWhoIs{id: WhoIsIdentity{Login: "alice@example.com", NodeID: "node-1"}}
-	e := newFreshTestEnv(t, func(c *Config) { c.WhoIs = whois })
-
-	var ids [2]string
-	for i, user := range []string{"root", "deploy"} {
-		client, err := e.dialAs(user, nil)
-		if err != nil {
-			t.Fatalf("dial as %s: %v", user, err)
-		}
-		t.Cleanup(func() { _ = client.Close() })
-		ids[i] = serverInfoMember(t, controlClientOn(t, client)).ID
-	}
-	if ids[0] != ids[1] {
-		t.Errorf("two OS users mapped to different members: %q vs %q", ids[0], ids[1])
-	}
-	if got := logs.String(); !strings.Contains(got, "node-1") || !strings.Contains(got, "alice@example.com") {
-		t.Errorf("audit log missing node ID or login: %q", got)
-	}
-}
-
-// With tailnet sign-in off, as tailnet-require-key = true now reads, a
-// tailnet login signs nobody in and registers nothing; a signed-in device
-// still connects.
+// With tailnet sign-in off, as tailnet-require-key = true now reads, no
+// tailnet login signs anyone in, not even a member's own. A signed-in
+// device still connects directly, at the tailnet address server.info still
+// announces.
 func TestTailnetSignInOff(t *testing.T) {
 	t.Parallel()
-	whois := &fakeWhoIs{id: WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}}
 	e := newTestEnv(t, func(c *Config) {
-		c.WhoIs = whois
+		c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: "tia@example.com", NodeID: "node-1"}}
 		c.NoTailnetSignIn = true
+		c.TailnetAddr = "box.tail1234.ts.net:2222"
 	})
-	if c, err := e.dialAs("ada", nil); err == nil {
+	tia := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Color: "#3cb44b", Role: domain.RoleViewer}
+	if err := e.store.CreateMember(context.Background(), tia); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := e.dialAs("tia", nil); err == nil {
 		_ = c.Close()
-		t.Fatal("a tailnet login signed in with tailnet sign-in off")
+		t.Fatal("a member's tailnet login signed in with tailnet sign-in off")
 	}
-	if m, err := e.store.GetMemberByTailnetLogin(context.Background(), "ada@example.com"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("tailnet login with sign-in off registered %+v, %v", m, err)
-	}
-	client, err := e.dialAs("ada", nil, ssh.PublicKeys(e.signer))
+	client, err := e.dialAs(protocol.DeviceUser, nil, ssh.PublicKeys(e.signer))
 	if err != nil {
 		t.Fatalf("signed-in device with tailnet sign-in off: %v", err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	if got := serverInfoMember(t, controlClientOn(t, client)).ID; got != string(e.member.ID) {
-		t.Errorf("device identity = %q, want %q", got, e.member.ID)
+	var info protocol.ServerInfoResult
+	if err = controlClientOn(t, client).Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Member.ID != string(e.member.ID) || info.TailnetAddr != "box.tail1234.ts.net:2222" || info.TailnetIdentityAuth {
+		t.Errorf("server.info with tailnet sign-in off = %+v; want the device's member, the tailnet address and no tailnet sign-in", info)
 	}
 }
 
@@ -359,7 +395,7 @@ func TestFreshServerTakesNoFirstAdminByKey(t *testing.T) {
 }
 
 // LocalWhoIs speaks the LocalAPI whois endpoint over a unix socket and
-// maps person, tagged-node, and failure responses.
+// maps person, tagged-node and failure responses.
 func TestLocalWhoIs(t *testing.T) {
 	t.Parallel()
 	sock := filepath.Join(t.TempDir(), "ts.sock")

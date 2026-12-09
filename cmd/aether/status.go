@@ -181,7 +181,7 @@ func gatherStatus() (statusReport, error) {
 		return r, perr
 	}
 	if info.Member.Pending {
-		r.Next = "an admin runs: cloudfield member approve " + info.Member.ID
+		r.Next = "a super admin links your GitHub account: cloudfield member link --github <login> --member " + info.Member.ID
 		return r, nil
 	}
 	var workspaces protocol.WorkspaceListResult
@@ -331,7 +331,7 @@ func printStatus(w io.Writer, r statusReport) {
 		line("server", "%s", r.Server.ServerVersion)
 		m := r.Server.Member
 		if m.Pending {
-			line("member", "%s (%s), %s, pending approval", m.DisplayName, m.ID, m.Role)
+			line("member", "%s (%s), %s, pending, never admitted", m.DisplayName, m.ID, m.Role)
 		} else {
 			line("member", "%s (%s), %s", m.DisplayName, m.ID, m.Role)
 		}

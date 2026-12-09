@@ -1844,7 +1844,7 @@ Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
 refused before dispatch is not audited: the version gate (`-32005`), a
-member still pending approval, or the gateway's busy 503 below.
+member still pending, never admitted, or the gateway's busy 503 below.
 
 `member.signins.export` builds the caller's [sign-ins file](privacy.md#sign-ins),
 encrypted with `passphrase`, of at least 15 characters (`-32602` with
@@ -2774,7 +2774,7 @@ authority.
 
 | Verb | Request | Response |
 | --- | --- | --- |
-| `link.apply` | `{"addr":"host[:port]","name":"..."}` (`name` optional) | `{"addr":"host:2222","user":"aether","member":{"id":"...","display_name":"...","role":"..."}}`; a link by a tailnet address, which signs in by tailnet login and offers no key |
+| `link.apply` | `{"addr":"host[:port]","name":"..."}` (`name` optional) | `{"addr":"host:2222","user":"aether","member":{"id":"...","display_name":"...","role":"..."}}`; a link by address, which signs in by tailnet login and offers no key. It only links again a server this computer links at that address already: a new address is refused with `cli: a link by address signs in by a tailnet login, which admits nobody new: sign in with GitHub, ...` |
 | `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"...","edge_url":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link, and a profile's `edge_url` only on a profile linked through an edge; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `addr` is its server id when it is an edge link with no address; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
 | `edge.login` | `{"edge":"https://...","label":"..."}` (both optional) | `{"state":"pending","edge":"https://edge.cloudfield.ai","signin_origin":"https://auth.cloudfield.ai","user_code":"...","verification_uri":"https://auth.cloudfield.ai/device"}` |
 | `edge.status` | `{}` | `{"edges":[{"edge":"https://...","signin_origin":"https://...","account":{"id":"acct_...","provider":"github","subject":"...","login":"...","email":"...","name":"..."},"device":{"id":"...","label":"...","key":"ssh-ed25519 ..."},"error":"..."}],"login":{"state":"pending"\|"signed_in"\|"failed","edge":"...","signin_origin":"...","user_code":"...","verification_uri":"...","account":{...},"error":"..."}}` (`login` only once `edge.login` ran in this process; an entry's `error` replaces its `signin_origin`, `account` and `device` when its stored sign-in cannot be read) |
@@ -2806,13 +2806,13 @@ authority.
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
 
 `link.apply` saves the link and swaps the gateway connection in place, so
-subsequent API and WebSocket requests use the new server without a restart. A
-server that does not sign the connection in by its tailnet login refuses it
-with `cli: ssh handshake with <host>:2222: ssh: handshake failed: ssh: unable
-to authenticate, attempted methods [none], no supported methods remain`, then
-`a link by address signs in with your tailnet login alone; to sign in with
-GitHub, run cfd login, then cfd link '<invite link>'`; link it with
-`edge.join` or `edge.claim` instead.
+subsequent API and WebSocket requests use the new server without a restart. An
+address this computer already links, whose server no longer signs the
+connection in by its tailnet login, refuses it with `cli: ssh handshake with
+<host>:2222: ssh: handshake failed: ssh: unable to authenticate, attempted
+methods [none], no supported methods remain`, then `a link by address signs in
+with your tailnet login alone; to sign in with GitHub, run cfd login, then cfd
+link '<invite link>'`; link it with `edge.join` or `edge.claim` instead.
 
 The `edge.*` verbs let the sign-in screen, and Settings › Remote
 access, reach a server through an [edge](edge.md) without a terminal. Each does what the command beside it

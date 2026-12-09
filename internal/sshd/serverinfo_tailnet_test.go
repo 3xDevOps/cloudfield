@@ -9,14 +9,16 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// server.info reports the tailnet hostname discovered at startup and
-// whether WhoIs identity auth is active; both stay off the wire when the
-// server is not on a tailnet.
+// server.info reports the tailnet hostname discovered at startup, the
+// direct route a signed-in client tries before the edge, and whether WhoIs
+// identity auth is active; all stay off the wire when the server is not on
+// a tailnet.
 func TestServerInfoTailnetFields(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) {
 		c.WhoIs = &fakeWhoIs{err: errors.New("not on a tailnet")}
 		c.TailnetHostname = "box.tail1234.ts.net"
+		c.TailnetAddr = "box.tail1234.ts.net:2222"
 	})
 	c := controlClient(t, e)
 
@@ -30,12 +32,15 @@ func TestServerInfoTailnetFields(t *testing.T) {
 	if !info.TailnetIdentityAuth {
 		t.Error("tailnet_identity_auth = false, want true when WhoIs is configured")
 	}
+	if info.TailnetAddr != "box.tail1234.ts.net:2222" {
+		t.Errorf("tailnet_addr = %q, want box.tail1234.ts.net:2222", info.TailnetAddr)
+	}
 
 	raw, err := json.Marshal(info)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"tailnet_hostname", "tailnet_identity_auth"} {
+	for _, key := range []string{"tailnet_hostname", "tailnet_addr", "tailnet_identity_auth"} {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("server.info JSON missing %q: %s", key, raw)
 		}

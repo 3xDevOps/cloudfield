@@ -347,7 +347,6 @@ type serveOptions struct {
 	standardImage        *string
 	browserImage         *string
 	agentDefinitions     *string
-	tailnetAutoJoin      *bool
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
@@ -392,11 +391,12 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"versioned browser companion image or digest (CLOUDFIELD_BROWSER_IMAGE; never untagged or latest)")
 	o.agentDefinitions = fs.String("agent-definitions", envname.Getenv("AETHER_AGENT_DEFINITIONS"),
 		`JSON object of administrator-owned agent definitions (CLOUDFIELD_AGENT_DEFINITIONS)`)
-	o.tailnetAutoJoin = fs.Bool("tailnet-auto-join", false, "register unknown tailnet identities as approved members instead of pending")
-	o.tailnetSignIn = fs.Bool("tailnet-sign-in", true, "sign members in by their tailnet login when tailscaled runs on this host (false = GitHub sign-in through the edge only)")
+	o.tailnetSignIn = fs.Bool("tailnet-sign-in", true,
+		"when tailscaled runs on this host, a member who already has a tailnet login signs in by it, over SSH and on the web-port dashboard "+
+			"(false = tailnet logins sign nobody in; signed-in devices connect over the tailnet either way)")
 	o.edgeURL = new(edgeURLValue)
 	fs.Var(o.edgeURL, "edge-url",
-		"edge that relays SSH for members without a direct or tailnet route (empty = off; cloudfield-server setup offers "+edgeagent.DefaultURL+")")
+		"edge that signs people in with GitHub and relays SSH for them (empty = off: nobody new can join; cloudfield-server setup and install set "+edgeagent.DefaultURL+")")
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
@@ -528,7 +528,6 @@ func serve(args []string) error {
 		StandardImage:   *o.standardImage,
 		BrowserImage:    *o.browserImage,
 		Harnesses:       harnesses,
-		TailnetAutoJoin: *o.tailnetAutoJoin,
 		NoTailnetSignIn: !*o.tailnetSignIn,
 
 		EdgeURL:      string(*o.edgeURL),

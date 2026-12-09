@@ -92,7 +92,7 @@ func ResolveLaunchAccount(ctx context.Context, st store.Store, actor domain.Memb
 		return "", err
 	}
 	if owner.Pending {
-		return "", fmt.Errorf("%w: account owner is pending admin approval", permissions.ErrDenied)
+		return "", fmt.Errorf("%w: the account owner's membership is pending, never admitted", permissions.ErrDenied)
 	}
 	return account, nil
 }

@@ -515,21 +515,18 @@ func TestMemberTailnetIdentity(t *testing.T) {
 		t.Fatalf("member with neither a key nor a tailnet login: %v", createErr)
 	}
 
-	if approveErr := db.ApproveMember(ctx, m.ID, ""); approveErr != nil {
-		t.Fatalf("ApproveMember: %v", approveErr)
+	// A tailnet login is removed only while the member has it.
+	if cerr := db.ClearMemberTailnetLogin(ctx, m2.ID, "bob@example.com"); !errors.Is(cerr, ErrConflict) {
+		t.Errorf("ClearMemberTailnetLogin of a login the member lacks: %v, want ErrConflict", cerr)
 	}
-	got, err = db.GetMember(ctx, m.ID)
-	if err != nil {
-		t.Fatalf("GetMember after approve: %v", err)
+	if cerr := db.ClearMemberTailnetLogin(ctx, m2.ID, "carol@example.com"); cerr != nil {
+		t.Fatalf("ClearMemberTailnetLogin: %v", cerr)
 	}
-	if got.Pending {
-		t.Error("member still pending after ApproveMember")
+	if got, err = db.GetMember(ctx, m2.ID); err != nil || got.TailnetLogin != "" || got.DisplayName != m2.DisplayName {
+		t.Fatalf("member after its login was removed = %+v, %v; want Carol without a tailnet login", got, err)
 	}
-	if got.TailnetLogin != m.TailnetLogin || got.DisplayName != m.DisplayName {
-		t.Errorf("ApproveMember touched other fields: %+v", got)
-	}
-	if err := db.ApproveMember(ctx, "m_missing", ""); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("ApproveMember unknown id: %v, want ErrNotFound", err)
+	if _, gerr := db.GetMemberByTailnetLogin(ctx, "carol@example.com"); !errors.Is(gerr, ErrNotFound) {
+		t.Fatalf("login removed still signs in: %v, want ErrNotFound", gerr)
 	}
 }
 

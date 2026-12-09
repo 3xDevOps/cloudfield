@@ -191,6 +191,10 @@ func (l *Local) open(ctx context.Context, header, ack any, serve func(context.Co
 		_ = client.Close()
 		return nil, errors.New("sshd: server closed")
 	}
+	// Only the server-hosted dashboard opens streams, for a member its
+	// tailnet login identified, so removing that login or the member ends
+	// them as it ends that login's SSH connections.
+	l.s.bindConn(server, connIdentity{member: l.member})
 	if l.assistant {
 		ctx = context.WithValue(ctx, assistantCallKey{}, true)
 	}

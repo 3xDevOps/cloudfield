@@ -785,7 +785,7 @@ func (s *Scheduler) mayLaunch(ctx context.Context, id domain.MemberID, workspace
 		return err
 	}
 	if member.Pending {
-		return fmt.Errorf("%w: %s's membership is pending admin approval", permissions.ErrDenied, member.DisplayName)
+		return fmt.Errorf("%w: %s's membership is pending, never admitted", permissions.ErrDenied, member.DisplayName)
 	}
 	actor := permissions.ActorOf(member)
 	for _, ws := range workspaces {

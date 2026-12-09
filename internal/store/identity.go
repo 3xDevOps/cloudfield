@@ -473,8 +473,9 @@ func (d *DB) AcceptInvitation(ctx context.Context, id domain.InvitationID, ident
 }
 
 // acceptInTx accepts the invitation id for identity, which no member
-// holds, within tx: it binds identity to the linked member or to m,
-// created with the invitation's role, and consumes the invitation.
+// holds, within tx: it binds identity to the linked member, admitting one
+// a tailnet login left pending, or to m, created with the invitation's
+// role, and consumes the invitation.
 func acceptInTx(ctx context.Context, tx *sql.Tx, id domain.InvitationID, identity *domain.Identity, m *domain.Member,
 	now time.Time) (*domain.Member, error) {
 	inv, err := getInvitation(ctx, tx, id)
@@ -486,7 +487,7 @@ func acceptInTx(ctx context.Context, tx *sql.Tx, id domain.InvitationID, identit
 	}
 	if inv.Member != "" {
 		if m, err = scanMember(tx.QueryRowContext(ctx,
-			`SELECT `+memberCols+` FROM members WHERE id = ?`, inv.Member)); err != nil {
+			`UPDATE members SET pending = 0 WHERE id = ? RETURNING `+memberCols, inv.Member)); err != nil {
 			return nil, fmt.Errorf("store: accept invitation: linked member: %w", err)
 		}
 	} else {

@@ -754,7 +754,6 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     terminalSocket: vi.fn(
       (tab: string) => `ws://localhost/ws/terminal?tab=${encodeURIComponent(tab)}`,
     ),
-    memberApprove: vi.fn(async () => bob),
     memberRemove: vi.fn(async () => ({})),
     memberColor: vi.fn(async () => alice),
     memberRename: vi.fn(async (display_name: string) => ({ ...alice, display_name })),

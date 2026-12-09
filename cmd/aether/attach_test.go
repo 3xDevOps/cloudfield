@@ -295,7 +295,7 @@ func TestCopyRawStreamsEndsWithTheServersResultAfterItClosesTheChannel(t *testin
 		{name: "write after close", input: "ls\r", write: io.EOF},
 		{
 			name: "write after an attach is revoked", input: "ls\r", write: io.EOF, end: revoked,
-			want: "detached: your membership was removed or is pending approval again",
+			want: "detached: your membership was removed",
 		},
 		{name: "close write after close", closeWrite: io.EOF},
 	} {

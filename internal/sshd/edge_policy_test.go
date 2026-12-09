@@ -140,14 +140,16 @@ func TestSuperAdminLinksAnotherMember(t *testing.T) {
 			t.Fatalf("%s linking Kay = %v, want CodeDenied", name, err)
 		}
 	}
+	// A member a tailnet login left pending is admitted by the account
+	// linked to it.
 	pending := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Color: "#3cb44b", Role: domain.RoleViewer, Pending: true}
 	if err := e.store.CreateMember(context.Background(), pending); err != nil {
 		t.Fatal(err)
 	}
-	var pe *protocol.Error
-	if err := controlClient(t, e).Call(protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "pat", MemberID: string(pending.ID)}, nil); !errors.As(err, &pe) ||
-		pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "is pending") {
-		t.Fatalf("linking a pending member = %v, want CodeInvalidState", err)
+	e.invite(t, controlClient(t, e), protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "pat", MemberID: string(pending.ID)})
+	pat := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7008", Login: "pat", IdentityAt: time.Now()}
+	if m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, pat, newSigner(t), "laptop"))); m.ID != string(pending.ID) || m.Pending {
+		t.Fatalf("Pat's account signs in as %+v, want %s admitted", m, pending.ID)
 	}
 
 	res := e.invite(t, controlClient(t, e), protocol.MethodMemberIdentityLink, link)
@@ -170,29 +172,39 @@ func TestSuperAdminLinksAnotherMember(t *testing.T) {
 	}
 }
 
-// The members who can no longer sign in are those approved with no GitHub
-// account, and with no tailnet login unless tailnet sign-in is on.
-func TestMembersWithoutSignIn(t *testing.T) {
+// Members without a GitHub account are sorted: those approved who can no
+// longer sign in, those who sign in by a tailnet login alone while tailnet
+// sign-in is on, and those a tailnet login left pending.
+func TestMemberSignInGaps(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
 	_, keyOnly := addKeyMember(t, e, "Kay", domain.RoleCollaborator, false)
-	_, _ = addKeyMember(t, e, "Pat", domain.RoleViewer, true)
+	_, pending := addKeyMember(t, e, "Pat", domain.RoleViewer, true)
 	tailnet := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Color: "#3cb44b", Role: domain.RoleViewer}
 	if err := e.store.CreateMember(ctx, tailnet); err != nil {
 		t.Fatal(err)
 	}
-	for on, want := range map[bool][]domain.MemberID{true: {keyOnly.ID}, false: {keyOnly.ID, tailnet.ID}} {
-		got, err := MembersWithoutSignIn(ctx, e.db, e.db, on)
+	ids := func(ms []*domain.Member) []domain.MemberID {
+		var out []domain.MemberID
+		for _, m := range ms {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	for on, want := range map[bool][3][]domain.MemberID{
+		true:  {{keyOnly.ID}, {tailnet.ID}, {pending.ID}},
+		false: {{keyOnly.ID, tailnet.ID}, nil, {pending.ID}},
+	} {
+		gaps, err := MemberSignInGaps(ctx, e.db, e.db, on)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var ids []domain.MemberID
-		for _, m := range got {
-			ids = append(ids, m.ID)
-		}
-		if !slices.Equal(ids, want) {
-			t.Errorf("tailnet sign-in %v: members without sign-in = %v, want %v", on, ids, want)
+		got := [3][]domain.MemberID{ids(gaps.Locked), ids(gaps.TailnetOnly), ids(gaps.Pending)}
+		for i, name := range []string{"locked", "tailnet only", "pending"} {
+			if !slices.Equal(got[i], want[i]) {
+				t.Errorf("tailnet sign-in %v: %s = %v, want %v", on, name, got[i], want[i])
+			}
 		}
 	}
 }

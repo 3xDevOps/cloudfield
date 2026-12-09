@@ -417,7 +417,7 @@ func (s *Service) checkLaunch(ctx context.Context, member domain.MemberID, works
 		return fmt.Errorf("cost: resolve member %s: %w", member, err)
 	}
 	if m.Pending {
-		return fmt.Errorf("%w: membership pending admin approval", permissions.ErrDenied)
+		return fmt.Errorf("%w: membership pending, never admitted", permissions.ErrDenied)
 	}
 	return permissions.Check(permissions.Launch, permissions.ActorOf(m), permissions.Target{Workspace: workspace})
 }

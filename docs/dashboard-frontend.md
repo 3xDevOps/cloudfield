@@ -451,7 +451,7 @@ top to bottom:
    its shortcut when the row has room. The **owner filter**
    (`owner-filter.tsx`, a select named **Session owner**) lists
    **Everyone**, you as "<name> (you)", then the other members by name, each
-   with their avatar; members awaiting admin approval are not listed. Until
+   with their avatar; pending members, whom nobody admitted, are not listed. Until
    the chosen member's record has loaded, the button shows the people icon
    and no name. Choosing a person shows only their sessions under Working and
    Finished, here, on [Home](#home-page) and on the phone's Sessions tab,
@@ -3269,7 +3269,7 @@ full task text. Opening a workspace also makes it the active scope.
 
 A query of two characters or more that a member's display name contains,
 in any case, adds a group per such member above **Sessions**: three at
-most, you first, members awaiting approval left out. The group is headed by
+most, you first, pending members left out. The group is headed by
 the name ("<name> (you)" for you) and starts with **Show only <name>'s
 sessions** (**Show only your sessions**), marked with their avatar, which sets the
 [owner filter](#sidebar) and opens Home, followed by up to 8 of that
@@ -8999,22 +8999,26 @@ first one.
 `src/routes/members/` is one page, **Members**. Its top row is the muted
 member count ("5 members") and, for an admin on a server that serves
 `member.invitation.create`, the primary **Invite member**. Below come
-**Waiting for approval** with its count, the members a tailnet sign-in
-added; a super admin's notice of members who can't sign in; the people
-list under **Members** with its count; and **Invitations** with its count.
-The approval and invitation sections show only when they have rows. A team
+**Waiting for a GitHub account** with its count, the members a tailnet
+login left pending in a release that let one join; a super admin's notice
+of members who can't sign in; the people list under **Members** with its
+count; and **Invitations** with its count. The pending and invitation
+sections show only when they have rows. A team
 of one (no other member, none pending, no open invitation) sees its own
 row, then the empty state **Invite your team**, "Teammates sign in with
 GitHub. Invite them by their GitHub username.", with the same button. A
 server that still offers invite codes or device approval gets neither
 drawn.
 
-Each **Waiting for approval** row says the member's tailnet login, "from
-your tailnet" and the role they join as ("joins as Collaborator"), with
-**Approve** (admins) and **Decline** (super admins); for a viewer who may
-approve, a needs-you dot leads the name. **Decline** asks first, then removes the
-member with `member.remove`; the same tailnet login that connects again
-waits there again.
+Each **Waiting for a GitHub account** row reads "Tailscale login
+gus@example.test · not a member yet · joins as Collaborator": the member's
+tailnet login, then the role they join as. A super admin sees a needs-you dot
+before the name, **Decline** and **Attach GitHub account**, the same dialog
+as the can't-sign-in notice below. Here it ends "When <name> opens it, they
+join as <role>.": opening the link its command prints admits the member.
+Anyone else reads "Waiting for a super admin". **Decline** asks first, then
+removes the member with `member.remove`; their tailnet login then signs
+nobody in.
 
 The people list shows each member on a row: avatar, name, then one line
 with their GitHub login (`@login`), the role as text when the viewer
@@ -9073,8 +9077,11 @@ in**, above the people list for the members whose sign-ins hold neither a
 GitHub account nor a tailnet login. Each has **Attach GitHub account**: for
 the viewer's own member it opens **Link a GitHub account** (below); for
 another member, a field for their GitHub username and the command
-`cloudfield member link --github <login> --member <member-id>` to run from
-a linked terminal ([teams.md](teams.md#link-or-merge-sign-ins)).
+`cloudfield member link --github <login> --member <member-id>` to run in a
+terminal where cloudfield is linked to this server
+([teams.md](teams.md#link-or-merge-sign-ins)), on one line that scrolls
+sideways when it is longer than the dialog. The dialog ends "When <name>
+opens it, they can sign in again.".
 
 **Invitations** lists the open invitations: `@login` or the email, the role
 (or **Links to <member>** for a link made in Profile), the workspaces it

@@ -311,25 +311,21 @@ func TestTailnetMemberMapsAddressesLikeSSHAuth(t *testing.T) {
 	e := newFreshTestEnv(t, func(c *Config) { c.WhoIs = whois })
 	ctx := context.Background()
 
-	first, err := e.srv.TailnetMember(ctx, "100.64.0.1:40000")
-	if err != nil {
+	var notMember *NotMemberError
+	if m, err := e.srv.TailnetMember(ctx, "100.64.0.1:40000"); !errors.As(err, &notMember) || notMember.Login != "alice@example.com" {
+		t.Fatalf("first contact = %+v, %v; want a *NotMemberError for alice@example.com", m, err)
+	}
+	if members, err := e.store.ListMembers(ctx); err != nil || len(members) != 0 {
+		t.Fatalf("members after first contact = %d, %v; want none", len(members), err)
+	}
+	alice := &domain.Member{DisplayName: "Alice", TailnetLogin: "alice@example.com", Color: "#3cb44b", Role: domain.RoleSuperAdmin}
+	if err := e.store.CreateMember(ctx, alice); err != nil {
 		t.Fatal(err)
 	}
-	if first.Role != domain.RoleSuperAdmin || first.Pending || first.TailnetLogin != "alice@example.com" {
-		t.Fatalf("first contact = %+v, want an approved admin", first)
-	}
-	again, err := e.srv.TailnetMember(ctx, "100.64.0.1:40001")
-	if err != nil || again.ID != first.ID {
-		t.Fatalf("second lookup = %+v (%v), want the same member", again, err)
-	}
-
-	whois.set(WhoIsIdentity{Login: "bob@example.com", NodeID: "node-2"}, nil)
-	second, err := e.srv.TailnetMember(ctx, "100.64.0.2:40000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if second.Role != domain.RoleCollaborator || !second.Pending {
-		t.Fatalf("later contact = %+v, want a pending collaborator", second)
+	for _, addr := range []string{"100.64.0.1:40000", "100.64.0.1:40001"} {
+		if m, err := e.srv.TailnetMember(ctx, addr); err != nil || m.ID != alice.ID {
+			t.Fatalf("lookup at %s = %+v, %v; want %s", addr, m, err, alice.ID)
+		}
 	}
 
 	whois.set(WhoIsIdentity{NodeID: "node-ci", Tagged: true}, nil)
@@ -338,7 +334,7 @@ func TestTailnetMemberMapsAddressesLikeSSHAuth(t *testing.T) {
 	}
 
 	whois.set(WhoIsIdentity{}, errors.New("tailscaled is down"))
-	_, err = e.srv.TailnetMember(ctx, "100.64.0.4:40000")
+	_, err := e.srv.TailnetMember(ctx, "100.64.0.4:40000")
 	if err == nil || errors.Is(err, ErrTaggedNode) || !strings.Contains(err.Error(), "tailscaled is down") {
 		t.Fatalf("resolver failure = %v, want the wrapped whois error", err)
 	}

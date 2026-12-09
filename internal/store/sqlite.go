@@ -733,31 +733,16 @@ func (d *DB) GetMemberByTailnetLogin(ctx context.Context, login string) (*domain
 	return m, nil
 }
 
-func (d *DB) ApproveMember(ctx context.Context, id, by domain.MemberID) error {
-	res, err := d.db.ExecContext(ctx,
-		`UPDATE members SET pending = 0 WHERE id = ?1 AND (?2 = '' OR EXISTS (SELECT 1 FROM members c
-		 WHERE c.id = ?2 AND c.pending = 0 AND c.merged_into = ''
-		 AND (c.role = 'super_admin' OR (c.role = 'admin' AND members.role NOT IN ('admin', 'super_admin')))))`, id, by)
+func (d *DB) ClearMemberTailnetLogin(ctx context.Context, id domain.MemberID, login string) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE members SET tailnet_login = '' WHERE id = ? AND tailnet_login = ? AND merged_into = ''`, id, login))
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: member %s has no tailnet login %q", ErrConflict, id, login)
+	}
 	if err != nil {
-		return fmt.Errorf("store: approve member: %w", err)
+		return fmt.Errorf("store: clear member tailnet login: %w", err)
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("store: approve member: %w", err)
-	} else if n > 0 {
-		return nil
-	}
-	if _, err := d.GetMember(ctx, id); err != nil {
-		return err
-	}
-	var role domain.Role
-	if err := d.db.QueryRowContext(ctx,
-		`SELECT COALESCE((SELECT role FROM members WHERE id = ? AND pending = 0 AND merged_into = ''), '')`, by).Scan(&role); err != nil {
-		return fmt.Errorf("store: approve member: read the role of %s: %w", by, err)
-	}
-	if !role.Admin() {
-		return fmt.Errorf("%w: member %s is no longer an admin", ErrConflict, by)
-	}
-	return fmt.Errorf("%w: member %s is an admin or super admin now; only a super admin approves them", ErrConflict, id)
+	return nil
 }
 
 // UpdateMemberGitIdentity sets only the member's git author name and
