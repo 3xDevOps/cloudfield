@@ -87,23 +87,32 @@ func askSetup(configPath string, docker bool) (map[string]string, bool, reachabi
 			return nil, false, reachability.Node{}, err
 		}
 	}
-	var tailscaled *reachability.Tailscale
-	if _, err := os.Stat(reachability.DefaultTailscaledSocket); err == nil {
-		tailscaled = reachability.NewTailscale("")
-	}
+	tailscaled := localTailscaled()
 	values, err := askServerOptions(p, configPath, tailscaled)
 	if values == nil || err != nil {
 		return nil, false, reachability.Node{}, err
 	}
-	var node reachability.Node
-	if tailscaled != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if self, err := tailscaled.Self(ctx); err == nil {
-			node = self
-		}
+	return values, askSysbox(p, docker), tailnetNode(tailscaled), nil
+}
+
+func localTailscaled() *reachability.Tailscale {
+	if _, err := os.Stat(reachability.DefaultTailscaledSocket); err != nil {
+		return nil
 	}
-	return values, askSysbox(p, docker), node, nil
+	return reachability.NewTailscale("")
+}
+
+func tailnetNode(tailscaled *reachability.Tailscale) reachability.Node {
+	if tailscaled == nil {
+		return reachability.Node{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	node, err := tailscaled.Self(ctx)
+	if err != nil {
+		return reachability.Node{}
+	}
+	return node
 }
 
 func askWithoutDocker(p *prompter) error {

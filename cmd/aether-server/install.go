@@ -53,7 +53,7 @@ func install(args []string) error {
 			return err
 		}
 	}
-	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox)
+	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox, tailnetNode(localTailscaled()))
 }
 
 // Install keeps an existing config file, so an option a rerun names and
@@ -101,7 +101,7 @@ func configFlag(configPath string) string {
 // When sessions are to run in VMs it prepares the host for them first, so a
 // host without KVM gets nothing written, and leaves Sysbox out: sessions
 // and environment terminals then run their own Docker daemon in their VM.
-func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool) error {
+func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool, node reachability.Node) error {
 	vm, kernel, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
@@ -137,7 +137,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 		return err
 	}
 	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
-	return printNextSteps(w, configPath, options, docker, false, reachability.Node{})
+	return printNextSteps(w, configPath, options, docker, false, node)
 }
 
 // installsVMs reports whether the config file install leaves behind, the
@@ -298,8 +298,8 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 // - render and tell). docker is whether the Docker daemon answered; with
 // claim set, a server with the edge on and no owner gets its claim code
 // here, so the code's minutes start when the person can use it.
-// node is this host on the tailnet, or zero without one: a server setup put
-// on the tailnet without the edge is linked by its MagicDNS name.
+// node is this host on the tailnet, or zero without one: a server on the
+// tailnet without the edge is linked by its MagicDNS name.
 func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool, node reachability.Node) error {
 	c := attribution.ColorsFor(w)
 	cmd := func(s string) string { return "\n       " + c.Cmd(s) }

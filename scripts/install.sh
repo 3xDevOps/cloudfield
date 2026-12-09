@@ -65,7 +65,7 @@ say() {
 	printf 'cloudfield install: %s\n' "$*"
 }
 
-# Color only a terminal, never with NO_COLOR (https://no-color.org) or TERM=dumb.
+# https://no-color.org
 c_cmd="" c_done="" c_dim="" c_off=""
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
 	c_cmd="$(printf '\033[1m\033[38;2;245;130;49m')"
@@ -952,7 +952,7 @@ run_server_setup() {
 	echo
 	say "running ${server_name} setup"
 	: >"$tmp/setup-started"
-	run_interactive $setup_sudo "${BIN_DIR}/aether-server" setup || return 1
+	run_interactive $setup_sudo ${NO_COLOR:+env NO_COLOR=1} "${BIN_DIR}/aether-server" setup || return 1
 	# Declining setup's summary is a clean exit that writes nothing, so the
 	# exit status alone cannot say whether setup printed its next steps. The
 	# systemd unit can: setup rewrites it whenever it writes anything, so it

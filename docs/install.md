@@ -879,9 +879,11 @@ no claim code. With Tailscale on the host, the first tailnet login becomes the
 super admin unless you pass `--tailnet-require-key`.
 It prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-the same `Done:` line and steps as setup, the last one printing a claim code
-with `sudo cfd-server edge claim-code`; `sudo cfd-server edge status` shows
-the edge, policy and pinned edge key.
+the same `Done:` line and steps as setup. On a tailnet host without the edge
+or a key requirement, the last step is `cfd link <MagicDNS name>`; otherwise,
+until the server has an owner, it prints a claim code with
+`sudo cfd-server edge claim-code`. `sudo cfd-server edge status` shows the
+edge, policy and pinned edge key.
 
 A rerun that names an option the kept config file sets differently exits 1,
 writes nothing, and prints `cfd-server config set <key> <value>` for each

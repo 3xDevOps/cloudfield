@@ -110,7 +110,9 @@ Next:
 ```
 
 In a terminal the commands are orange, `Done:` is green and the deadline is
-yellow. `NO_COLOR=1` or `TERM=dumb` turns color off.
+yellow. `NO_COLOR=1` or `TERM=dumb` turns color off. sudo drops `NO_COLOR`,
+so run the server command as `sudo NO_COLOR=1 cloudfield-server setup` or
+with `TERM=dumb`.
 
 On a tailnet without the edge or a key requirement, item 2 only installs
 Cloudfield and item 3 is `cloudfield link <tailnet name>`, this host's

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 )
 
@@ -31,7 +32,7 @@ func TestWriteInstallWarnsAndContinuesWithoutDocker(t *testing.T) {
 			dir := t.TempDir()
 			unitPath, configPath := filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf")
 			var out bytes.Buffer
-			if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true); err != nil {
+			if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true, reachability.Node{}); err != nil {
 				t.Fatal(err)
 			}
 			for _, path := range []string{unitPath, configPath} {
@@ -57,7 +58,7 @@ func TestWriteInstallShowsTheServerAndWhatTheHostLacks(t *testing.T) {
 	dataDir := filepath.Join(dir, "data")
 	values := map[string]string{"data-dir": dataDir, "edge-url": "https://edge.example", "edge-access": "approved-devices"}
 	var out bytes.Buffer
-	if err := writeInstall(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, false); err != nil {
+	if err := writeInstall(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, false, reachability.Node{}); err != nil {
 		t.Fatal(err)
 	}
 	id, err := serverID(dataDir)
@@ -111,7 +112,7 @@ func TestInstallForVMsWithoutKVMWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	unitPath, configPath := filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
-	err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "vm"}, false, true)
+	err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "vm"}, false, true, reachability.Node{})
 	if err == nil || runtime.GOARCH == "amd64" && !strings.Contains(err.Error(), kvmDevice+": no such file or directory") {
 		t.Fatalf("install without KVM = %v\n%s", err, out.String())
 	}
@@ -168,7 +169,7 @@ func TestInstallLinksTheUnitsSecondName(t *testing.T) {
 			}
 			for range 2 {
 				var out bytes.Buffer
-				if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false); err != nil {
+				if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false, reachability.Node{}); err != nil {
 					t.Fatal(err)
 				}
 				want := "  1. Turn on sign in with GitHub and start the server here:\n       cloudfield-server config set edge-url https://edge.cloudfield.ai --config " + configPath +
@@ -184,5 +185,26 @@ func TestInstallLinksTheUnitsSecondName(t *testing.T) {
 				t.Errorf("%s now holds %q, want the file that was there", alias, after)
 			}
 		})
+	}
+}
+
+// Install with no flags on a tailnet host leaves the edge off, so it ends,
+// as setup does, on linking by this host's MagicDNS name, not on turning
+// the edge on and a claim code.
+func TestInstallLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
+	t.Setenv("SUDO_USER", "")
+	fakeDocker(t, nil)
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := writeInstall(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"),
+		map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false, tailnetBox); err != nil {
+		t.Fatal(err)
+	}
+	want := "  1. Start the server here:\n       " + serversetup.ActivateCommand + "\n" +
+		"  2. On your computer, install Cloudfield (Windows: docs/install.md):\n       " + clientInstall + "\n" +
+		"  3. Link it from your computer, on the same tailnet:\n       cloudfield link box.tail1234.ts.net\n" +
+		"     or enter box.tail1234.ts.net in the app's Connect step, under Tailscale\n"
+	if got := nextSteps(t, out.String()); got != want {
+		t.Errorf("next steps:\n%s\nwant:\n%s", got, want)
 	}
 }

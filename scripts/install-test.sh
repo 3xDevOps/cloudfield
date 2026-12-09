@@ -505,6 +505,11 @@ grep -q "^sudo .*aether-server setup$" "$log" || fail "setup did not go through 
 	fail "more than the guide follows setup's next steps"
 plain
 
+# sudo drops NO_COLOR from the environment, so setup gets it as an argument.
+reset "--role server, NO_COLOR set"
+NO_COLOR=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
+grep -q "^sudo env NO_COLOR=1 .*aether-server setup$" "$log" || fail "setup through sudo did not get NO_COLOR"
+
 # --- a failing setup still lands on the docs, with the rerun command -----
 
 reset "--role server, setup fails"
