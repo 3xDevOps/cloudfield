@@ -61,9 +61,8 @@ type need struct {
 }
 
 // loopingDefaults is how many of a run's questions may take their default
-// or be withdrawn in an hour before its next ones go to the digest, so a
-// session that keeps asking while nobody answers, or asks and withdraws,
-// cannot keep waking a phone.
+// in an hour before its next ones go to the digest, so a session that
+// keeps asking while nobody answers cannot keep waking a phone.
 const loopingDefaults = 2
 
 var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.QuestionUrgencySoon: 1, protocol.QuestionUrgencyFYI: 2}
@@ -74,8 +73,8 @@ var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.
 // nobody when no member may answer it. With no other need, or a finished
 // run's notice, the run's most urgent open question, the oldest of those,
 // is its recipient's need. An fyi question goes to the digest, and so does
-// any question of a run whose questions took their default or were
-// withdrawn loopingDefaults times in the last hour.
+// any question of a run whose questions took their default
+// loopingDefaults times in the last hour.
 func (s *Service) asked(ctx context.Context, run *domain.Run, n *need) (*need, error) {
 	inputStatus := n != nil && strings.HasPrefix(n.key, "status:") && strings.HasPrefix(run.Reason, needsInputPrefix)
 	if n != nil && !inputStatus && !strings.HasPrefix(n.key, "finished:") {
@@ -93,7 +92,7 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, n *need) (*need, e
 	var first *store.Question
 	for _, q := range asked {
 		switch {
-		case q.State == protocol.QuestionDefaulted || q.State == protocol.QuestionWithdrawn:
+		case q.State == protocol.QuestionDefaulted:
 			defaulted++
 		case q.Source == store.QuestionFromNeedsInput:
 			input = true
