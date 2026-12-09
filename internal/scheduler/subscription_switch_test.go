@@ -68,6 +68,9 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 	if err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "the conversation resumed on the new login", func() bool {
+		return len(rt.all()) == 2 && e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID)
+	})
 	if sent := sentPrompts(t, rt.all()[1]); len(sent) != 0 {
 		t.Fatalf("the agent waiting on its owner was prompted %q after the switch", sent)
 	}
