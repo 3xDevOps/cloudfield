@@ -281,12 +281,12 @@ The other primitives with motion or a fixed size:
   A pill may carry a muted count. Memory's filters and kinds use it. The
   composer's effort row is the exception: a choice there is a request to the
   agent, so its keys only move and Space, Enter or a click chooses.
-- `WorkGroup` is a disclosure row. In a list it opens downward behind a
-  right-pointing arrow that turns down. The rows stacked above the session
+- `WorkGroup` is a disclosure row behind a right-pointing arrow. In a list
+  it opens downward and the arrow turns down. The rows stacked above the session
   composer (changes, subagents, finish, sleep and the folded callouts) pass
-  `opensUp`: the arrow points up, the panel opens above the row and the
-  arrow turns down, so the row stays under the pointer and repeated clicks
-  open and close it in place. The notes strip's own button does the same.
+  `opensUp`: the panel opens above the row and the arrow turns up toward
+  it, so the row stays under the pointer and repeated clicks open and
+  close it in place. The notes strip's own button does the same.
   The sleep row at the top of the Terminal view opens downward.
 - `FadeStrip` scrolls a row sideways with no scrollbar and masks whichever
   edge hides content over 22px, so the fade matches any surface.

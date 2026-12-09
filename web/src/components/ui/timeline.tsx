@@ -5,7 +5,6 @@ import {
   Bot,
   Brain,
   ChevronRight,
-  ChevronUp,
   FileText,
   Globe,
   ListTodo,
@@ -204,9 +203,7 @@ export function WorkGroup({
         className,
       )}
     >
-      {opensUp
-        ? <ChevronUp className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-180')} />
-        : <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />}
+      <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && (opensUp ? '-rotate-90' : 'rotate-90'))} />
       <span className={cn('min-w-0 flex-1', wrap ? 'break-words' : 'truncate')}>{summary}</span>
       {trailing !== undefined && <span className="shrink-0 tabular-nums">{trailing}</span>}
     </button>

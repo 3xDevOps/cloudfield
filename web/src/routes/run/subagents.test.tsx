@@ -534,6 +534,8 @@ describe('the subagents bar', () => {
     const header = bar.getByRole('button', { name: '3 subagents and 1 workflow · 2 running, 1 stopped' })
     expect(header.getAttribute('aria-expanded')).toBe('false')
     expect(bar.queryAllByRole('listitem')).toHaveLength(0)
+    // Folded, the arrow points right; open, it turns up toward the list above.
+    expect(header.querySelector('svg')?.getAttribute('class')).not.toContain('rotate')
 
     await userEvent.click(header)
     expect(bar.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
@@ -544,6 +546,7 @@ describe('the subagents bar', () => {
     ])
     // The list opens above the toggle, so the toggle stays under the pointer.
     expect(header.compareDocumentPosition(bar.getByRole('list')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(header.querySelector('svg')?.getAttribute('class')).toContain('-rotate-90')
     await userEvent.click(bar.getByRole('button', { name: /^fix-flaky-tests/ }))
     expect(useStore.getState().route.params.agent).toBe('w1')
     // The inspector is a sheet at this width, which hides the bar behind it from the accessibility tree.
