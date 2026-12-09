@@ -273,6 +273,8 @@ const transferTimeout = 15 * time.Minute
 
 func callBound(method string) time.Duration {
 	switch method {
+	case protocol.MethodRunSubscriptionSwitch:
+		return protocol.RunSubscriptionSwitchTimeout + callTimeout
 	case protocol.MethodAgentInstall:
 		return protocol.AgentInstallTimeout + callTimeout
 	case protocol.MethodEnvSave:
@@ -516,17 +518,18 @@ var keptReads = map[string]bool{
 // as not found where the first succeeded. Prefixes in Call cover dev.*,
 // run.git.* and run.pr.*.
 var noReplay = map[string]bool{
-	protocol.MethodRunLaunch:       true,
-	protocol.MethodRunDelete:       true,
-	protocol.MethodRunPause:        true,
-	protocol.MethodRunResume:       true,
-	protocol.MethodRunRelaunch:     true,
-	protocol.MethodRunHandoff:      true,
-	protocol.MethodRunModeSwitch:   true,
-	protocol.MethodRunInputAnswer:  true,
-	protocol.MethodRunInputRespond: true,
-	protocol.MethodQuestionAnswer:  true,
-	protocol.MethodQuestionDismiss: true,
+	protocol.MethodRunLaunch:             true,
+	protocol.MethodRunDelete:             true,
+	protocol.MethodRunPause:              true,
+	protocol.MethodRunResume:             true,
+	protocol.MethodRunRelaunch:           true,
+	protocol.MethodRunHandoff:            true,
+	protocol.MethodRunSubscriptionSwitch: true,
+	protocol.MethodRunModeSwitch:         true,
+	protocol.MethodRunInputAnswer:        true,
+	protocol.MethodRunInputRespond:       true,
+	protocol.MethodQuestionAnswer:        true,
+	protocol.MethodQuestionDismiss:       true,
 	// A replay would undo a choice made for a session under it since.
 	protocol.MethodRunAutoAllowSet:      true,
 	protocol.MethodPermissionPromptsSet: true,

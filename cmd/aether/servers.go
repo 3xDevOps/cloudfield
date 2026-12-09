@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"text/tabwriter"
+
+	"github.com/3xDevOps/cloudfield/internal/attribution"
 )
 
 func init() {
@@ -37,7 +39,9 @@ func runServers(args []string) error {
 		return err
 	}
 	if len(servers) == 0 {
-		fmt.Printf(named("no servers yet on %s; claim one with: cloudfield link --claim <code>\n"), client.Host())
+		c := attribution.ColorsFor(os.Stdout)
+		fmt.Printf("no servers yet on %s; claim yours with %s, or join one with %s\n",
+			client.Host(), c.Cmd(named("cloudfield link --claim <code>")), c.Cmd(named("cloudfield link '<invite link>'")))
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -52,7 +56,8 @@ func runServers(args []string) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	fmt.Println(named("link by the id the server's admin gave you, or that aether-server edge status printed: cloudfield link <id>"))
-	fmt.Println(named("link from this list, which the edge supplies: cloudfield link --from-edge <id>"))
+	c := attribution.ColorsFor(os.Stdout)
+	fmt.Printf("Link one with the id its admin gave you: %s\n", c.Cmd(named("cloudfield link <id>")))
+	fmt.Printf("or with an id from this list, checked first: %s\n", c.Cmd(named("cloudfield link --from-edge <id>")))
 	return nil
 }

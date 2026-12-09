@@ -5,7 +5,7 @@
 
 
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { keepSavedState, memberID, seedWorkspace } from './harness/setup'
 import { expect, test } from './mobile'
 
 const idleAgent = 'sleep 600'
@@ -83,4 +83,34 @@ test('a shared prompt fills + New without launching and leaves the address', asy
   await page.reload()
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
   await expect(sheet).toBeHidden()
+})
+
+test('closing the phone sheet keeps the form as a draft to restore', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 360, height: 760 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'))
+  aether.installAgent(await memberID(alice), 'claude')
+  await keepSavedState(page)
+  await page.goto(alice.url)
+
+  const open = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' })
+  const sheet = page.getByRole('dialog', { name: 'New session' })
+  await open.tap()
+  await sheet.getByLabel('Task').fill('Check the mobile release')
+  await sheet.getByRole('button', { name: 'Close', exact: true }).tap()
+  await expect(sheet).toBeHidden()
+  const closed = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('aether.launch-drafts.closed.v1:')).map((key) => JSON.parse(localStorage.getItem(key)!) as { task: string }[]))
+  await expect.poll(closed).toMatchObject([[{ task: 'Check the mobile release' }]])
+
+  await page.reload()
+  await open.tap()
+  await expect(sheet.getByLabel('Task')).toHaveValue('')
+  const offer = sheet.getByRole('region', { name: 'Closed drafts' })
+  await expect(offer.getByText('Check the mobile release')).toBeVisible()
+  await offer.getByRole('button', { name: 'Restore' }).tap()
+  await expect(sheet.getByLabel('Task')).toHaveValue('Check the mobile release')
+  await expect(offer).toHaveCount(0)
+  await expect(sheet.getByRole('button', { name: 'Delete draft' })).toBeVisible()
+  await expect.poll(closed).toEqual([])
 })

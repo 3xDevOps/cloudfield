@@ -4,6 +4,7 @@
 import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
+import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Radio, RadioGroup } from '@/components/ui/radio'
@@ -212,6 +213,7 @@ function SignInProgress({ signIn: { phase, error, starting, signIn } }: { signIn
       {error && <ErrorLine>{error}</ErrorLine>}
       {phase.name === 'signed-out' && (
         <Button size="sm" disabled={starting} onClick={() => void signIn()}>
+          <GitHub aria-hidden />
           {starting ? 'Signing in…' : 'Sign in with GitHub'}
         </Button>
       )}
@@ -460,6 +462,7 @@ function JoinPanel({
         <>
           <SignInProgress signIn={signIn} />
           <Button size="sm" disabled={signIn.starting} onClick={() => void signIn.signIn()}>
+            <GitHub aria-hidden />
             {signIn.starting ? 'Signing in…' : resign}
           </Button>
         </>

@@ -385,3 +385,70 @@ func TestQuestionsOffKeepsTodaysBehaviour(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// A session withdraws its own open question once its owner answered in
+// chat, through its socket: Needs you no longer lists it, its deadline
+// takes no default and mails nothing, and a person's answer after it is
+// refused. Another session cannot withdraw it, and a second withdraw is
+// refused naming the state.
+func TestWithdrawClosesOwnOpenQuestion(t *testing.T) {
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }))
+	h.questionsOn(true)
+	ctx := context.Background()
+	h.start()
+	run := h.run(0)
+	if _, err := h.svc.Provision(ctx, run, nil); err != nil {
+		t.Fatal(err)
+	}
+	client := h.dial(t, run)
+	var asked protocol.CoordAskResult
+	if err := client.Call(protocol.MethodCoordAsk, askOwnerParams("ask-1", "Build the tier switch?"), &asked); err != nil {
+		t.Fatalf("ask --owner: %v", err)
+	}
+
+	if _, err := h.svc.Withdraw(ctx, h.run(1), protocol.CoordWithdrawParams{QuestionID: asked.QuestionID}); err == nil || err.Code != protocol.CodeNotFound {
+		t.Fatalf("another session's withdraw = %v, want not found", err)
+	}
+	var withdrawn protocol.CoordWithdrawResult
+	if err := client.Call(protocol.MethodCoordWithdraw, protocol.CoordWithdrawParams{QuestionID: asked.QuestionID}, &withdrawn); err != nil ||
+		withdrawn.State != protocol.QuestionWithdrawn || withdrawn.QuestionID != asked.QuestionID {
+		t.Fatalf("withdraw = %+v, %v; want withdrawn", withdrawn, err)
+	}
+	open, err := h.db.OpenQuestionsOwnedBy(ctx, h.workspace, h.runs[0].MemberID)
+	if err != nil || len(open) != 0 {
+		t.Fatalf("open questions after withdraw = %+v, %v; want none", open, err)
+	}
+	if _, err := h.svc.Withdraw(ctx, run, protocol.CoordWithdrawParams{QuestionID: asked.QuestionID}); err == nil ||
+		err.Code != protocol.CodeConflict || !strings.HasSuffix(err.Message, "is already withdrawn") {
+		t.Fatalf("second withdraw = %v, want a conflict naming withdrawn", err)
+	}
+	if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: asked.QuestionID, OptionID: "merge", By: h.runs[0].MemberID, ByName: "Ada"}); !errors.Is(err, store.ErrQuestionClosed) {
+		t.Fatalf("answer after withdraw = %v, want closed", err)
+	}
+
+	h.advance(protocol.CoordMinQuestionDeadline*time.Minute + time.Second)
+	var inbox protocol.CoordInboxResult
+	if err := client.Call(protocol.MethodCoordInbox, protocol.CoordInboxParams{WaitSeconds: 1}, &inbox); err != nil || len(inbox.Messages) != 0 {
+		t.Fatalf("inbox after the deadline = %+v, %v; want no default mail", inbox, err)
+	}
+	if q, err := h.db.QuestionByID(ctx, asked.QuestionID); err != nil || q.State != protocol.QuestionWithdrawn || q.ClosedAt == nil {
+		t.Fatalf("question = %+v, %v; want withdrawn with closed_at", q, err)
+	}
+}
+
+// A needs-input report's question is not withdrawn: the report still shows
+// on Needs you, and the session's next report closes both.
+func TestWithdrawRefusesANeedsInputQuestion(t *testing.T) {
+	h := newHarness(t, 1, withQuestions(nil))
+	h.questionsOn(true)
+	ctx := context.Background()
+	run := h.run(0)
+	asked := report(t, h, run, protocol.CoordOutcomeNeedsInput, "Which region do I deploy to?", "n1")
+	if _, err := h.svc.Withdraw(ctx, run, protocol.CoordWithdrawParams{QuestionID: asked.QuestionIDs[0]}); err == nil ||
+		err.Code != protocol.CodeInvalidParams || !strings.Contains(err.Message, "your next report closes it") {
+		t.Fatalf("withdraw of a needs-input question = %v, want refused", err)
+	}
+	if q, err := h.db.QuestionByID(ctx, asked.QuestionIDs[0]); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("needs-input question after the refusal = %+v, %v; want open", q, err)
+	}
+}

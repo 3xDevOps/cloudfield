@@ -65,6 +65,11 @@ type need struct {
 // keeps asking while nobody answers cannot keep waking a phone.
 const loopingDefaults = 2
 
+// loopingWithdrawals is how many of a run's questions its session may
+// withdraw in an hour before its next ones go to the digest, so a session
+// that asks and withdraws cannot keep waking a phone either.
+const loopingWithdrawals = 3
+
 var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.QuestionUrgencySoon: 1, protocol.QuestionUrgencyFYI: 2}
 
 // asked is what run's questions make of its need n, while run's workspace
@@ -74,7 +79,8 @@ var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.
 // run's notice, the run's most urgent open question, the oldest of those,
 // is its recipient's need. An fyi question goes to the digest, and so does
 // any question of a run whose questions took their default
-// loopingDefaults times in the last hour.
+// loopingDefaults times, or were withdrawn loopingWithdrawals times, in
+// the last hour.
 func (s *Service) asked(ctx context.Context, run *domain.Run, n *need) (*need, error) {
 	inputStatus := n != nil && strings.HasPrefix(n.key, "status:") && strings.HasPrefix(run.Reason, needsInputPrefix)
 	if n != nil && !inputStatus && !strings.HasPrefix(n.key, "finished:") {
@@ -113,8 +119,12 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, n *need) (*need, e
 	if first == nil || recipient == "" {
 		return n, nil
 	}
+	withdrawn, err := s.store.WithdrawnQuestions(ctx, run.ID, s.now().Add(-time.Hour))
+	if err != nil {
+		return nil, err
+	}
 	return &need{key: "question:" + first.ID, body: clip("Asks you: "+first.Text, maxBodyRunes), urgency: urgencyHigh, since: first.CreatedAt,
-		member: recipient, url: QuestionLink(first.ID), digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults}, nil
+		member: recipient, url: QuestionLink(first.ID), digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals}, nil
 }
 
 // questionRecipient is the member run's questions go to as question.answer

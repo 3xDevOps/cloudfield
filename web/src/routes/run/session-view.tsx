@@ -8,7 +8,7 @@ import { Callout } from '@/components/ui/callout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { api } from '@/lib/api'
-import { useFileDrop, useRefuseStrayFileDrops } from '@/lib/file-drag'
+import { useRefuseStrayFileDrops } from '@/lib/file-drag'
 import { useDelayed } from '@/lib/hooks'
 import { memberName } from '@/lib/member-name'
 import { backgroundReason, liveStateOf, runLabel, stateTone } from '@/lib/status'
@@ -21,7 +21,7 @@ import { AgentsBar } from '@/routes/run/agents-bar'
 import { ChangesBar } from '@/routes/run/changes-bar'
 import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
-import { DropOverlay } from '@/routes/run/composer-dropzone'
+import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
@@ -436,18 +436,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       className="max-md:max-h-[70dvh]"
     />
   )
-  const [dropStatus, setDropStatus] = useState<{ limit: number; blocked?: string }>({ limit: 0, blocked: 'Files cannot be attached now' })
-  const droppedUpload = useRef<(files: File[]) => Promise<void>>(async () => {})
-  const reportDropStatus = useCallback((status: { limit: number; blocked?: string; upload?: (files: File[]) => Promise<void> }) => {
-    if (status.upload) droppedUpload.current = status.upload
-    setDropStatus((current) => current.limit === status.limit && current.blocked === status.blocked
-      ? current
-      : { limit: status.limit, blocked: status.blocked })
-  }, [])
-  const drop = useFileDrop({
-    limit: dropStatus.limit,
-    onFiles: (files) => void droppedUpload.current(files),
-  })
+  const drop = useComposerDrop()
 
   // The log's first row is the view's top unless a notice sits above it.
   const logTop = !session?.truncatedBefore && !log?.error && !roomError && !olderError
@@ -548,15 +537,15 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       <div className={cn(sessionColumn, 'flex flex-col gap-2 pb-2 empty:hidden')}>
         {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
         {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
-        <SleepCallout run={run} />
+        <SleepCallout run={run} opensUp />
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       {!changesBeside && <ChangesBar run={run} go={nav.go} />}
       <AgentsBar runID={run.id} />
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
-      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={reportDropStatus} />
+      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
-      {drop.count !== null && <DropOverlay count={drop.count} refused={drop.refused} blocked={dropStatus.blocked} limit={dropStatus.limit} />}
+      {drop.overlay}
     </div>
   )
 }

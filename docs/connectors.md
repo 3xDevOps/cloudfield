@@ -35,8 +35,8 @@ server hosts the connector endpoint and signs you in.
 
 ## Get the URL
 
-In the app, open **Settings → ChatGPT and Claude**, or pick **Connect ChatGPT
-or Claude** in the command palette (Ctrl+K or ⌘K). The link
+In the app, open **Settings → Connections → ChatGPT and Claude**, or pick
+**Connect ChatGPT or Claude** in the command palette (Ctrl+K or ⌘K). The link
 `?page=settings&id=connectors` opens the same section, and the last onboarding
 step links to it. Pick **ChatGPT** or **Claude** for that app's steps. The
 section shows the URL at once. What the third step asks depends on your
@@ -221,7 +221,7 @@ Custom MCP servers are added on the web only, at chatgpt.com
    [Older edge address](#older-edge-address) first), and choose **OAuth**.
 4. Select **Create as a plugin**, then install it.
 5. On the [universal URL](#the-universal-url), the edge's page opens: sign in
-   with GitHub and select **Continue with <server>**. A page from your server
+   with GitHub and select **Continue** beside your server. A page from your server
    opens: **Connect ChatGPT (chatgpt.com) to <server>**. Paste the code if it
    asks for one, choose its [scopes](#scopes) and select **Allow**.
 
@@ -244,8 +244,8 @@ On claude.ai
    selects **Add**, **Custom**, then **Web**, and pastes the same URL. Each member
    then selects **Connect** under **Customize → Connectors**.
 3. Select **Connect**. On the [universal URL](#the-universal-url), the
-   edge's page opens: sign in with GitHub and select **Continue with
-   <server>**. A page from your server opens: **Connect Claude (claude.ai) to
+   edge's page opens: sign in with GitHub and select **Continue** beside
+   your server. A page from your server opens: **Connect Claude (claude.ai) to
    <server>**. Paste the code if it asks for one, choose its [scopes](#scopes)
    and select **Allow**.
 
@@ -262,14 +262,14 @@ instead of adding a custom MCP server; connecting then works as described here.
 When you connect, the edge's sign-in page opens: sign in with GitHub if you
 have not. **Choose a server** names the app you are connecting and lists your
 servers with their names, ids, your role and whether each asks for a code,
-each with **Continue with <server>**, and the servers that cannot take the
+each with **Continue** beside it, and the servers that cannot take the
 connection with why. It asks even when you have only one server, so you always
 see which server you connect. That server's consent page opens and states the
 server, its id, the client and the member: **Connect ChatGPT (chatgpt.com) to
 <server> as <member>**, with the [scopes](#scopes) and no code. Signing in at
 the edge already admits you there. A server older than this release that
 still approves each device asks for the code instead: paste the code from
-**Settings → ChatGPT and Claude** in the app, or `cfd mcp`.
+**Settings → Connections → ChatGPT and Claude** in the app, or `cfd mcp`.
 
 **Continue** posts the edge's signed statement that your GitHub account chose
 this server to the edge, never in a URL. The server binds it to the first
@@ -381,7 +381,7 @@ completing any other live session ends it. Every other method, such as
 connector:
 
 ```
-run.kill needs the control scope, which ChatGPT connector con-7k2m9q4xbd was not granted; select Reconnect next to it in Settings → ChatGPT and Claude and check Stop and approve on the consent page
+run.kill needs the control scope, which ChatGPT connector con-7k2m9q4xbd was not granted; select Reconnect next to it in Settings → Connections → ChatGPT and Claude and check Stop and approve on the consent page
 member.role: ChatGPT connector con-7k2m9q4xbd cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI
 ```
 
@@ -1248,7 +1248,7 @@ keep their id, so only super admins see them.
 
 ## Revoke a connector
 
-Select **Revoke** next to it in **Settings → ChatGPT and Claude**, or run:
+Select **Revoke** next to it in **Settings → Connections → ChatGPT and Claude**, or run:
 
 ```sh
 cfd mcp revoke con-7k2m9q4xbd
@@ -1302,7 +1302,7 @@ On the page that opens when you connect:
 
 | Message | Cause |
 | --- | --- |
-| `That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here.` | The code is not live. A server restart also forgets codes |
+| `That code is wrong, expired or already used. Get a new one from Settings → Connections → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here.` | The code is not live. A server restart also forgets codes |
 | `10 wrong codes came from your address in the last minute. Wait a minute, then paste the code again.` | 10 wrong codes in a minute from your address (your IPv6 /64). Other addresses are not affected |
 | `300 wrong codes came to this server from all addresses in the last minute. Wait a minute, then paste the code again.` | Someone is guessing codes from many addresses. Pairing resumes a minute after the guessing stops |
 | `Cloudfield connectors work with ChatGPT and Claude; <host> is not one of them.` | Only `chatgpt.com` and `claude.ai` can connect |

@@ -689,7 +689,10 @@ func TestDemotingMergeRevokesInviteCodes(t *testing.T) {
 func TestMergeFencesOnlyTheMembersLeasesAndDropsTheirLinks(t *testing.T) {
 	t.Parallel()
 	ctrl := control.New(control.Config{})
-	e, whois := mergeEnv(t, func(c *Config) { c.Control = ctrl })
+	e, whois := mergeEnv(t, func(c *Config) {
+		c.Control = ctrl
+		c.revalidateInterval = time.Hour
+	})
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	ctx := context.Background()
 	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)

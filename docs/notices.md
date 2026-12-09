@@ -114,8 +114,9 @@ from:
 Simple Icons is CC0, but its
 [disclaimer](https://github.com/simple-icons/simple-icons/blob/16.38.0/DISCLAIMER.md)
 says that does not make every icon in it CC0. OpenAI, OpenCode and GitHub
-forbid changing their marks' colours, so Codex, OpenCode and Copilot glyphs
-only ever take the text colour; OpenCode's mark also keeps its 4:5
+forbid changing their marks' colours, so Codex, OpenCode and Copilot glyphs,
+and the GitHub mark on the GitHub sign-in and connect buttons, only ever take
+the text colour; OpenCode's mark also keeps its 4:5
 proportions. GitHub retired the Copilot head in early 2026 and shows Copilot
 with its Invertocat
 ([GitHub brand: Copilot](https://brand.github.com/brand-identity/copilot)).
@@ -149,6 +150,17 @@ the SIL Open Font License 1.1, with their licence texts in
   dashboard bundles from
   [`@fontsource-variable/open-sans`](https://github.com/fontsource/font-files/tree/main/fonts/variable/open-sans)
   ([`LICENSE-open-sans.txt`](../internal/edge/service/templates/fonts/LICENSE-open-sans.txt)).
+
+Its GitHub sign-in buttons show GitHub's Invertocat from
+`internal/edge/service/templates/images/github-mark.svg`, the
+[Primer Octicons 19.42.0 `mark-github-24`](https://cdn.jsdelivr.net/npm/@primer/octicons@19.42.0/build/svg/mark-github-24.svg)
+file unchanged, under the
+[MIT license](https://cdn.jsdelivr.net/npm/@primer/octicons@19.42.0/LICENSE);
+the mark is GitHub's trademark, and the dashboard draws the same path.
+
+Its device sign-in pages draw the `check`, `x` and `triangle-alert` icons of
+`lucide-react` 0.548.0, the icon set the dashboard uses, under the
+[ISC license](https://cdn.jsdelivr.net/npm/lucide-react@0.548.0/LICENSE).
 
 ## In the standard environment image
 

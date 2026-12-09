@@ -268,13 +268,13 @@ func TestReviewerLockout(t *testing.T) {
 			login, password = "someone-else", reviewerPassword
 		}
 		if resp, page := reviewerSignIn(t, b, authURL, login, password); resp.StatusCode != http.StatusForbidden ||
-			!strings.Contains(page, "wrong reviewer login or password") {
+			!strings.Contains(page, "Wrong reviewer login or password") {
 			t.Fatalf("attempt %d with %s: %s, want 403\n%s", i+1, login, resp.Status, page)
 		}
 	}
 	h.advance(time.Minute)
 	resp, page := reviewerSignIn(t, b, authURL, reviewerLogin, reviewerPassword)
-	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(page, "the reviewer sign-in is locked after 10 wrong passwords in a row") {
+	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(page, "The reviewer sign-in is locked after 10 wrong passwords in a row") {
 		t.Fatalf("the right password while locked: %s, want 429\n%s", resp.Status, page)
 	}
 	h.advance(15 * time.Minute)

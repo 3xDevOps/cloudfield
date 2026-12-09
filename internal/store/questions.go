@@ -113,6 +113,7 @@ type QuestionStore interface {
 	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error)
+	WithdrawQuestion(ctx context.Context, id string, run domain.RunID, at time.Time) (*Question, error)
 	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
 	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*Question, error)
 	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*Question, error)
@@ -506,6 +507,55 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 	return q, nil
 }
 
+// ErrQuestionNeedsInput refuses to withdraw a needs-input question: the
+// run's report still shows it, and only the run's next report or prompt
+// closes both.
+var ErrQuestionNeedsInput = errors.New("store: a needs-input question closes with the session's next report")
+
+// WithdrawQuestion closes run's own open question as withdrawn. It fails
+// ErrNotFound when run did not ask it, ErrQuestionNeedsInput for a
+// needs-input question, ErrQuestionsOff while the workspace has the
+// questions setting off and ErrQuestionClosed once the question left
+// open, returning it as it stands.
+func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, at time.Time) (*Question, error) {
+	ts, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: withdraw question %s: %w", id, err)
+	}
+	var q *Question
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = 'withdrawn', closed_at = ?
+			WHERE id = ? AND run_id = ? AND source <> 'needs-input' AND `+questionsOn+` AND state = 'open'`, ts, id, run)
+		if txErr != nil {
+			return txErr
+		}
+		n, txErr := res.RowsAffected()
+		if txErr != nil {
+			return txErr
+		}
+		if q, txErr = scanQuestion(tx.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ? AND run_id = ?`, id, run)); txErr != nil {
+			return mapNoRows(txErr)
+		}
+		if n > 0 {
+			return nil
+		}
+		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
+		switch {
+		case txErr != nil:
+			return txErr
+		case !on:
+			return ErrQuestionsOff
+		case q.State != "open":
+			return ErrQuestionClosed
+		}
+		return ErrQuestionNeedsInput
+	})
+	if err != nil {
+		return q, fmt.Errorf("store: withdraw question %s: %w", id, err)
+	}
+	return q, nil
+}
+
 // DueQuestions lists up to limit open questions of live runs, in
 // workspaces with questions on, whose deadline is at or before now,
 // earliest first.
@@ -577,6 +627,20 @@ func (d *DB) DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceI
 		return nil, fmt.Errorf("store: defaulted questions of %s: %w", member, err)
 	}
 	return out, nil
+}
+
+// WithdrawnQuestions counts the questions of run its session withdrew
+// since since.
+func (d *DB) WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error) {
+	ts, err := encodeTime(since)
+	if err != nil {
+		return 0, fmt.Errorf("store: withdrawn questions of session %s: %w", run, err)
+	}
+	var n int
+	if err = d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM questions WHERE run_id = ? AND state = 'withdrawn' AND closed_at >= ?`, run, ts).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: withdrawn questions of session %s: %w", run, err)
+	}
+	return n, nil
 }
 
 // RunQuestions lists the open questions of runs, and those that took

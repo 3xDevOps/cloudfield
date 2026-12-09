@@ -1,7 +1,7 @@
 // Package attribution is the single home for member attribution colors:
 // the canonical palette, least-used color assignment, hex validation,
-// and the terminal render helpers every surface shares. It is pure data
-// and string formatting - no policy, no I/O.
+// and the terminal render helpers every surface shares, including the
+// rule for when a stream may be colored at all.
 package attribution
 
 import (

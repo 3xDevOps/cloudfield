@@ -452,6 +452,16 @@ describe('run frame', () => {
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' }))
   })
 
+  it('copies the session ID from More', async () => {
+    xterm.enabled = false
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    open({ mode: 'acp' })
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Copy session ID' }))
+    expect(writeText).toHaveBeenCalledWith('run_1')
+  })
+
   it('focuses the note field once, not on every later Details open', async () => {
     xterm.enabled = false
     open({ mode: 'acp' })
@@ -907,6 +917,56 @@ describe('switching the mode from More', () => {
     await waitFor(() => expect(useStore.getState().agentList).not.toBeNull())
     expect((await openMore()).queryByRole('menuitem', { name: /Switch to/ })).toBeNull()
   })
+})
+
+it('switches subscriptions from a Standard terminal using its control lease', async () => {
+  useStore.setState({ info: { ...serverInfo, features: ['subscription-switch'] } })
+  const choice = { account_member_id: alice.id, login: 'lgn-work', label: 'Alice (work)' }
+  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([choice])
+  vi.mocked(api.runSubscriptionSwitch).mockResolvedValueOnce(run({ account_login: choice.login, account_login_name: 'work' }))
+  open({ mode: 'tui' }, 'terminal')
+  await waitFor(() => expect(StubSocket.last()).toBeDefined())
+  attached(true)
+
+  const more = screen.getByRole('button', { name: 'More' })
+  more.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Switch subscription…' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Switch subscription' }))
+  const select = await dialog.findByRole('combobox', { name: 'New subscription' })
+  await waitFor(() => expect(select.hasAttribute('disabled')).toBe(false))
+  select.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(await screen.findByRole('option', { name: choice.label }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Switch subscription' }))
+
+  await waitFor(() => expect(api.runSubscriptionSwitch).toHaveBeenCalledWith('run_1', choice, {
+    control_session_id: expect.any(String),
+    control_generation: 3,
+  }))
+  await waitFor(() => expect(document.activeElement).toBe(more))
+})
+
+it('lists a login the session cannot switch to, disabled, with the reason', async () => {
+  useStore.setState({ info: { ...serverInfo, features: ['subscription-switch'] } })
+  const refused = { account_member_id: alice.id, login: 'lgn-console', label: 'Alice (console)', refusal: 'the login is billed per use' }
+  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([refused])
+  open({ mode: 'tui' }, 'terminal')
+  await waitFor(() => expect(StubSocket.last()).toBeDefined())
+  attached(true)
+
+  const more = screen.getByRole('button', { name: 'More' })
+  more.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Switch subscription…' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Switch subscription' }))
+  await dialog.findByText(/^No other subscription is available for this session\./)
+  const select = dialog.getByRole('combobox', { name: 'New subscription' })
+  select.focus()
+  await userEvent.keyboard('{Enter}')
+  const option = await screen.findByRole('option', { name: /Alice \(console\)/ })
+  expect(option.getAttribute('aria-disabled')).toBe('true')
+  expect(within(option).getByText(refused.refusal)).toBeTruthy()
 })
 
 describe('the header primary action', () => {

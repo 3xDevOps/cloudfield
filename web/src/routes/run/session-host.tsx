@@ -6,6 +6,7 @@ import { errorSentence } from '@/lib/format'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useAgentTerminal } from '@/routes/run/agent-terminal'
+import { useSendLaunchImages } from '@/routes/run/launch-images'
 import { askedInline, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useRunRoom } from '@/routes/run/room'
 import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
@@ -17,8 +18,8 @@ import type { RunRecord } from '@/store/runs'
 
 /**
  * What a session holds once, however many frames show it: the agent terminal's
- * attach, the room, the shells and the takeover prompt. `views` are the views
- * its frames show now.
+ * attach, the room, the shells, the takeover prompt and the images picked at
+ * launch. `views` are the views its frames show now.
  */
 export function RunSession({ run, views, children }: { run: RunRecord; views: RunView[]; children: React.ReactNode }) {
   // A listed session carries only the start of a long task; an open one shows all of it.
@@ -26,6 +27,7 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
     if (run.task_bytes !== undefined) api.runGet(run.id).then(useStore.getState().upsertRun, (err: unknown) => toast.error(errorSentence(err)))
   }, [run.id, run.task_bytes])
   useRecordedPullRequestReads(run)
+  useSendLaunchImages(run)
   // Latched: a session that has shown its default view keeps asking for write control from any other view.
   const surfaceShown = useRef(false)
   surfaceShown.current ||= views.includes(defaultView(run))

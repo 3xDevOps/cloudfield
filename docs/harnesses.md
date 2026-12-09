@@ -754,9 +754,11 @@ can change without notice.
 
 ### Usage-limit signals
 
-A session moves to another account mid-session only when its agent reports that the
-account's subscription usage limit stopped it
+Cloudfield moves a session to another account mid-session on its own only when its
+agent reports that the account's subscription usage limit stopped it
 ([usage fallback](teams.md#usage-fallback); [shared accounts](teams.md#agent-accounts)).
+The table covers these automatic moves. The owner of a Claude Code or Codex session can
+also move it with [Switch subscription](teams.md#switch-subscriptions-mid-session).
 An account counts as exhausted when a window the session draws on is at 95% used or
 more: the five-hour and seven-day windows for Claude Code, the primary and
 secondary windows for Codex. A quota row that is not `ok` means unknown usage,

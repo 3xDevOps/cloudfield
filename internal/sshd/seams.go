@@ -216,6 +216,8 @@ type RunController interface {
 	// mode: Aether could not wake it when mail arrives.
 	WakeRefusal(agent string, mode domain.LaunchMode) error
 	SwitchMode(ctx context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error
+	SubscriptionChoices(ctx context.Context, run domain.RunID, owner domain.MemberID) ([]scheduler.Subscription, error)
+	SwitchSubscription(ctx context.Context, run domain.RunID, owner domain.MemberID, target domain.Account, admit func(func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
 	// CloseRunAnyway is CloseRun for a person shown bootError.

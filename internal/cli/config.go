@@ -274,7 +274,7 @@ type notLinkedError struct{}
 
 func (notLinkedError) Error() string {
 	name := SelfCommand()
-	return "not linked; run " + name + " link <host:port>, or " + name + " login and then " + name + " link --claim <code>"
+	return "not linked; run " + name + " login, then " + name + " link --claim <code> or " + name + " link '<invite link>'"
 }
 
 // Load reads the linked-server config. Missing files surface as a
