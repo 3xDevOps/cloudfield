@@ -202,7 +202,7 @@ func (s *Service) allowed(ctx context.Context, w *store.Watch) error {
 		return err
 	}
 	if m.Pending {
-		return fmt.Errorf("%w: the member awaits approval", errRevoked)
+		return fmt.Errorf("%w: the membership is pending, never admitted", errRevoked)
 	}
 	if w.WorkspaceID == "" {
 		return nil

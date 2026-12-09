@@ -69,7 +69,7 @@ func (e relayRefused) Unwrap() error { return e.err }
 // for a watch in workspace ws. A refusal is a relayRefused.
 func (s *Service) mayRelay(ctx context.Context, member *domain.Member, ws domain.WorkspaceID, run *domain.Run) error {
 	if member.Pending {
-		return relayRefused{errors.New("the member awaits approval")}
+		return relayRefused{errors.New("the membership is pending, never admitted")}
 	}
 	if run.WorkspaceID != ws {
 		return relayRefused{fmt.Errorf("session %s is not in the watched target's workspace", run.ID)}
