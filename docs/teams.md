@@ -178,8 +178,9 @@ so take access away on the server, which checks it on every connection:
   revokes the devices that signed in with it and deletes the connectors its
   sign-in authorized. The member stays.
 - `cfd member unlink <member-id> tailnet:<login>` removes the member's tailnet
-  login and closes the connections it signed in. A member cannot remove their
-  own only sign-in; a super admin can ([networking.md](networking.md#who-is-let-in)).
+  login and closes the connections it signed in, the server-hosted dashboard's
+  open streams included. A member cannot remove their own only sign-in; a
+  super admin can ([networking.md](networking.md#who-is-let-in)).
 - `cfd device revoke <id>`, or `sudo cfd-server device review` on the machine,
   refuses one device key everywhere. The account can sign in again on another
   device.

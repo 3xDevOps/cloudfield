@@ -107,9 +107,10 @@ through the link keeps their member and sessions.
 
 A member, or a super admin, removes a member's tailnet login with
 `cfd member unlink <member-id> tailnet:<login>` (`cfd member identities
-<member-id>` lists it). The connections it signed in close. A member cannot
-remove their own only sign-in this way; a super admin can, which locks the
-member out until a GitHub account is linked.
+<member-id>` lists it). The connections it signed in close, the
+server-hosted dashboard's open terminals and streams included. A member
+cannot remove their own only sign-in this way; a super admin can, which locks
+the member out until a GitHub account is linked.
 
 Removing someone from the tailnet, or denying them the server in your
 Tailscale ACLs, takes this route away. Their GitHub sign-in stays until

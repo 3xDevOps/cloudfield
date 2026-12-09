@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -191,8 +192,9 @@ func TestTailnetDeviceSignsInByItsKeyAlone(t *testing.T) {
 }
 
 // A member, or a super admin, removes a tailnet login with the sign-in
-// removal call, which closes the connections it signed in. A member cannot
-// remove their own only sign-in; a super admin can, to lock them out.
+// removal call, which closes the connections it signed in, the
+// server-hosted dashboard's open streams too. A member cannot remove their
+// own only sign-in; a super admin can, to lock them out.
 func TestTailnetLoginRemoval(t *testing.T) {
 	t.Parallel()
 	whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
@@ -215,6 +217,11 @@ func TestTailnetLoginRemoval(t *testing.T) {
 	t.Cleanup(func() { _ = byLogin.Close() })
 	tailnetCall := controlClientOn(t, byLogin)
 	whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
+	dashboard, err := e.srv.Local(e.member.ID).Events(ctx, protocol.SubscribeRequest{WorkspaceID: string(e.ws.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dashboard.Close() })
 
 	tia := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Color: "#3cb44b", Role: domain.RoleViewer}
 	if err = e.store.CreateMember(ctx, tia); err != nil {
@@ -250,6 +257,16 @@ func TestTailnetLoginRemoval(t *testing.T) {
 	}
 	if err := tailnetCall.Call(protocol.MethodServerInfo, struct{}{}, nil); err == nil {
 		t.Fatal("the removed login's connection still answers")
+	}
+	ended := make(chan struct{})
+	go func() {
+		_, _ = io.ReadAll(dashboard)
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dashboard's event stream stayed open after its login was removed")
 	}
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
 	if c, err := e.dialAs("aether", nil); err == nil {
