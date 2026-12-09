@@ -41,6 +41,16 @@ func (e *env) authorizeURL() string {
 	return e.base + "/authorize?" + q.Encode()
 }
 
+// unlinkGitHub unbinds Ada's GitHub account, whose subject storetest made
+// her member ID, and with it revokes her device; she stays signed in over
+// the tailnet.
+func (e *env) unlinkGitHub(t *testing.T) {
+	t.Helper()
+	if _, err := e.db.UnlinkIdentity(t.Context(), e.ws.OwnerID, edgeproto.ProviderGitHub, string(e.ws.OwnerID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConsentPageAtRetiringAddress(t *testing.T) {
 	e := newEnv(t)
 	e.edge.version.Store(int64(edgeproto.VersionRelayOrigin))
@@ -196,10 +206,7 @@ func TestConsentPageKeepsOnlyNoNotice(t *testing.T) {
 func TestConnectorListAtRetiringAddress(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	member, err := e.db.GetMemberByIdentity(ctx, "github", "1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	member := e.ws.OwnerID
 	ownPath := strings.TrimPrefix(e.base, e.origin)
 	now := time.Now()
 	add := func(member domain.MemberID, resource string) string {
@@ -215,7 +222,7 @@ func TestConnectorListAtRetiringAddress(t *testing.T) {
 	resources := []string{e.base, e.origin + edgeproto.PathUniversalMCP, newRelay + ownPath, oldRelay + ownPath, oldRelay + edgeproto.PathUniversalMCP, oldPort}
 	ids := map[string]string{}
 	for _, r := range resources {
-		ids[add(member.ID, r)] = r
+		ids[add(member, r)] = r
 	}
 	other := &domain.Member{DisplayName: "Bea", TailnetLogin: "bea@example.test", Color: "#3cb44b", Role: domain.RoleCollaborator}
 	if err := e.db.CreateMember(ctx, other); err != nil {
@@ -345,9 +352,7 @@ func TestConnectorListAtRetiringAddress(t *testing.T) {
 	e.edge.unclaimed.Store(false)
 	e.edge.set(both, stored(false, retiring))
 	e.edge.setErr(nil)
-	if _, err := e.db.UnlinkIdentity(ctx, member.ID, "github", "1"); err != nil {
-		t.Fatal(err)
-	}
+	e.unlinkGitHub(t)
 	var list protocol.ConnectorListResult
 	if err := e.admin.Call(protocol.MethodConnectorList, struct{}{}, &list); err != nil {
 		t.Fatal(err)
@@ -530,16 +535,13 @@ func TestToolResultNoticeAtRetiringAddress(t *testing.T) {
 func TestToolResultNoticeAtUniversalURLNeedsGitHub(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	member, err := e.db.GetMemberByIdentity(ctx, "github", "1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	member := e.ws.OwnerID
 	universal := e.origin + edgeproto.PathUniversalMCP
 	now := time.Now()
 	// at is a session of a connector of member added at the universal URL.
 	at := func(token string) *mcp.ClientSession {
 		t.Helper()
-		c := &store.Connector{Member: member.ID, ClientID: e.clientID, ClientName: "Test client", RedirectHost: e.clientHost,
+		c := &store.Connector{Member: member, ClientID: e.clientID, ClientName: "Test client", RedirectHost: e.clientHost,
 			Resource: universal, Scopes: []string{"read"}, CreatedAt: now}
 		if err := e.db.CreateConnector(ctx, c, store.ConnectorTokens{Access: tokenHash(token), AccessExpiresAt: now.Add(time.Hour),
 			Refresh: tokenHash(token + "r"), RefreshExpiresAt: now.Add(time.Hour)}); err != nil {
@@ -568,9 +570,7 @@ func TestToolResultNoticeAtUniversalURLNeedsGitHub(t *testing.T) {
 	if n := blocks(linked); n != 2 {
 		t.Fatalf("with GitHub linked the result has %d content blocks, want 2", n)
 	}
-	if _, err := e.db.UnlinkIdentity(ctx, member.ID, "github", "1"); err != nil {
-		t.Fatal(err)
-	}
+	e.unlinkGitHub(t)
 	if n := blocks(unlinked); n != 1 {
 		t.Fatalf("without GitHub the result has %d content blocks, want 1: the edge does not offer the universal URL", n)
 	}
@@ -608,10 +608,7 @@ func TestToolResultWithoutANoteReadsNoticesOncePerMinute(t *testing.T) {
 func TestNoNoteMarkIsPerConnector(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	ada, err := e.db.GetMemberByIdentity(ctx, "github", "1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ada := e.ws.OwnerID
 	bea := &domain.Member{DisplayName: "Bea", TailnetLogin: "bea@example.test", Color: "#3cb44b", Role: domain.RoleCollaborator}
 	if err := e.db.CreateMember(ctx, bea); err != nil {
 		t.Fatal(err)
@@ -647,10 +644,8 @@ func TestNoNoteMarkIsPerConnector(t *testing.T) {
 		}
 		return len(res.Content)
 	}
-	unlinked, linked := at(ada.ID, "universal-ada"), at(bea.ID, "universal-bea")
-	if _, err := e.db.UnlinkIdentity(ctx, ada.ID, "github", "1"); err != nil {
-		t.Fatal(err)
-	}
+	unlinked, linked := at(ada, "universal-ada"), at(bea.ID, "universal-bea")
+	e.unlinkGitHub(t)
 	e.edge.version.Store(int64(edgeproto.VersionRelayOrigin))
 	e.edge.set([]string{e.origin, newRelay}, stored(false, edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: e.origin, Replacement: newRelay}))
 	if n := blocks(unlinked); n != 1 {
@@ -664,15 +659,12 @@ func TestNoNoteMarkIsPerConnector(t *testing.T) {
 func TestNoNoteMarkIsNotPerMember(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	ada, err := e.db.GetMemberByIdentity(ctx, "github", "1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ada := e.ws.OwnerID
 	now := time.Now()
 	// at is a session of a connector of Ada's added at resource.
 	at := func(resource, token string) *mcp.ClientSession {
 		t.Helper()
-		c := &store.Connector{Member: ada.ID, ClientID: e.clientID, ClientName: "Test client", RedirectHost: e.clientHost,
+		c := &store.Connector{Member: ada, ClientID: e.clientID, ClientName: "Test client", RedirectHost: e.clientHost,
 			Resource: resource, Scopes: []string{"read"}, CreatedAt: now}
 		if err := e.db.CreateConnector(ctx, c, store.ConnectorTokens{Access: tokenHash(token), AccessExpiresAt: now.Add(time.Hour),
 			Refresh: tokenHash(token + "r"), RefreshExpiresAt: now.Add(time.Hour)}); err != nil {
@@ -696,9 +688,7 @@ func TestNoNoteMarkIsNotPerMember(t *testing.T) {
 		return len(res.Content)
 	}
 	universal, own := at(e.origin+edgeproto.PathUniversalMCP, "ada-universal"), at(e.base, "ada-own")
-	if _, err := e.db.UnlinkIdentity(ctx, ada.ID, "github", "1"); err != nil {
-		t.Fatal(err)
-	}
+	e.unlinkGitHub(t)
 	e.edge.version.Store(int64(edgeproto.VersionRelayOrigin))
 	e.edge.set([]string{e.origin, newRelay}, stored(false, edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: e.origin, Replacement: newRelay}))
 	if n := blocks(universal); n != 1 {

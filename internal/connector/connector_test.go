@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -590,8 +591,8 @@ type env struct {
 	// clientID is the client_id metadata document the test serves, on
 	// clientHost, which lists redirect.
 	clientID, clientHost, redirect string
-	// device calls as the member over their approved edge device key,
-	// admin over their member SSH key.
+	// device calls as the member over their GitHub-signed-in device key,
+	// admin over the tailnet, with no device.
 	device, admin *protocol.Client
 	// skew moves the handler's clock, frozen at the env's start, forward.
 	skew *atomic.Int64
@@ -612,17 +613,13 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { _ = bus.Close() })
 
-	adminKey, deviceKey := newSigner(t), newSigner(t)
-	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(adminKey.PublicKey())), Color: "#e6194b", Role: domain.RoleAdmin}
-	if err = db.CreateMember(ctx, member); err != nil {
+	deviceKey := newSigner(t)
+	member := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Color: "#e6194b", Role: domain.RoleAdmin}
+	if err = storetest.GitHubMember(ctx, db, member, deviceKey.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.BindIdentity(ctx, &domain.Identity{Member: member.ID, Provider: "github", Subject: "1", Login: "ada"}); err != nil {
-		t.Fatal(err)
-	}
-	dev := &domain.Device{Member: member.ID, Provider: "github", Subject: "1", Login: "ada", Label: "laptop",
-		Credential: edgeproto.DeviceKeyLine(deviceKey.PublicKey()), Status: domain.DeviceApproved, ApprovedBy: member.ID}
-	if err = db.RegisterDevice(ctx, dev); err != nil {
+	dev, err := db.GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(deviceKey.PublicKey()))
+	if err != nil {
 		t.Fatal(err)
 	}
 	ws := &domain.Workspace{Name: "proj", BaseBranch: "main", OwnerID: member.ID}
@@ -631,8 +628,9 @@ func newEnv(t *testing.T) *env {
 	}
 
 	runs := &fakeRuns{}
+	whois := &tailnet{}
 	srv, err := sshd.New(sshd.Config{Addr: "127.0.0.1:0", HostKeyPath: filepath.Join(dir, "ssh", "host_ed25519_key"),
-		Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: runs, Name: "devbox"})
+		Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: runs, Name: "devbox", WhoIs: whois})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,9 +675,23 @@ func newEnv(t *testing.T) *env {
 	h.(*handler).now = func() time.Time { return start.Add(time.Duration(skew.Load())) }
 	serve(t, ln, h, false)
 
+	device := dialControl(t, srv.Addr().String(), ssh.PublicKeys(deviceKey))
+	whois.login.Store(member.TailnetLogin)
 	return &env{db: db, runs: runs, ws: ws, edge: edge, origin: origin, base: srv.ConnectorURL(), deviceID: dev.ID,
 		clientID: clientID, clientHost: clientHost, redirect: redirect,
-		device: dialControl(t, srv.Addr().String(), deviceKey), admin: dialControl(t, srv.Addr().String(), adminKey), skew: skew}
+		device: device, admin: dialControl(t, srv.Addr().String()), skew: skew}
+}
+
+// tailnet is the server's WhoIs: no connection comes from the tailnet
+// until login is set, and every later one comes from login.
+type tailnet struct{ login atomic.Value }
+
+func (w *tailnet) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
+	login, _ := w.login.Load().(string)
+	if login == "" {
+		return sshd.WhoIsIdentity{}, errors.New("not a tailnet address")
+	}
+	return sshd.WhoIsIdentity{Login: login, NodeID: "node-" + login}, nil
 }
 
 func listen(t *testing.T) net.Listener {
@@ -922,10 +934,11 @@ func newSigner(t *testing.T) ssh.Signer {
 	return signer
 }
 
-// dialControl opens the control channel as signer, as the CLI does.
-func dialControl(t *testing.T, addr string, signer ssh.Signer) *protocol.Client {
+// dialControl opens the control channel as the CLI does: over the tailnet,
+// else with auth.
+func dialControl(t *testing.T, addr string, auth ...ssh.AuthMethod) *protocol.Client {
 	t.Helper()
-	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Auth: auth,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
