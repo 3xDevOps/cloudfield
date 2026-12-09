@@ -3357,8 +3357,8 @@ The image button under the Task box (`launch-images.tsx`), left of the
 dictation mic, attaches images; pasting or dropping images onto the box does
 the same. It takes up to eight PNG, JPEG, GIF or WebP images of at most 8 MiB
 each, shows them as thumbnails with a remove button in the button's row, and
-names the reason for each file it refuses. The Task help mentions images
-while they are offered: in Enhanced mode only, where the gateway serves
+says why when it refuses a file. The Task help mentions images while
+they are offered: in Enhanced mode only, where the gateway serves
 `terminal.image` and `run.inject`. A Standard terminal gives the dashboard no
 sign that the agent takes input yet, and a Background session takes none.
 `run.launch` carries no images: the dashboard holds them in memory and the
