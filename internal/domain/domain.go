@@ -760,8 +760,7 @@ type Member struct {
 	// empty for tailnet-only members.
 	PublicKey string
 	// TailnetLogin is the login tailscaled's WhoIs reports, bound by a
-	// release that let tailnet logins join or by the member's signed-in
-	// device connecting over the tailnet; empty for most members.
+	// release that let tailnet logins join; empty for most members.
 	TailnetLogin string
 	// Pending marks a member a tailnet login registered in a release that
 	// let one join, whom nobody admitted: they authenticate but every

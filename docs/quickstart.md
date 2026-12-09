@@ -86,8 +86,8 @@ Setup asks these questions. Enter accepts the default shown in brackets:
 | `Continue without Docker` | Asked only when Docker does not answer. Enter stops with nothing written. Install or start Docker, then run setup again. |
 | `SSH listen address for Cloudfield, not the system sshd` | Enter keeps `:2222`. |
 | `Data directory` | Enter keeps `/var/lib/aether`. |
-| `Let members on the tailnet connect directly` | Asked only when Tailscale runs on this host. A **tailnet** is a private network made with Tailscale. Enter (yes) lets members signed in with GitHub who are on it connect to the server directly, and one whose tailnet login is their GitHub account open its dashboard on a phone ([networking.md](networking.md#tailscale)); no turns that off. |
-| `Dashboard HTTPS port` | Asked after a yes. Enter serves the dashboard on port 443 to phones on the tailnet. |
+| `Keep signing in members by their Tailscale login` | A **tailnet** is a private network made with Tailscale. Not asked on a new server: only where Tailscale runs and some member joined by tailnet login before GitHub sign-in. Enter (yes) lets them keep signing in by it; no stops it ([networking.md](networking.md#tailscale)). |
+| `Dashboard HTTPS port` | Asked after a yes. Enter serves the dashboard on port 443 to the phones of those members. |
 | `Write it` | Enter writes `/etc/aether/server.conf` and the systemd unit. |
 | `Let agents use Docker inside their sessions?` | Enter installs Sysbox, the container runtime that lets agents run Docker inside their sessions (Ubuntu and Debian only). |
 
@@ -453,8 +453,9 @@ From the CLI, on your computer:
 
 For VS Code, Cursor or Zed, run `cfd ssh-config` once, then **Open in
 editor…** in the session's **More** menu ([terminal.md](terminal.md)). On a phone,
-use the [Android app](install.md#android-app) or the tailnet dashboard
-([networking.md](networking.md#the-dashboard)).
+use the [Android app](install.md#android-app) in **Cloudfield Edge** mode; the
+tailnet dashboard ([networking.md](networking.md#the-dashboard)) serves only
+members who joined by Tailscale login before GitHub sign-in.
 
 ## 8. Review and publish the result
 

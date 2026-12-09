@@ -101,10 +101,9 @@ type Store interface {
 	// ErrNotFound, naming the member it was merged into.
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	GetMemberByTailnetLogin(ctx context.Context, login string) (*domain.Member, error)
-	// SetMemberTailnetLogin sets only the member's tailnet login to login
-	// while it is from: ErrConflict when it is not, or another member
-	// holds login.
-	SetMemberTailnetLogin(ctx context.Context, id domain.MemberID, from, login string) error
+	// ClearMemberTailnetLogin removes only the member's tailnet login while
+	// it is login: ErrConflict when it is not.
+	ClearMemberTailnetLogin(ctx context.Context, id domain.MemberID, login string) error
 	// UpdateMemberImage sets only the member's saved environment image.
 	UpdateMemberImage(ctx context.Context, id domain.MemberID, image string) error
 	// UpdateMemberGitIdentity sets only the member's git author name and

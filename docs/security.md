@@ -1173,9 +1173,10 @@ The server's own listener (`web-port`, see
 [networking.md](networking.md#the-dashboard)) serves tailnet devices. It binds
 the host's tailnet addresses only, over HTTPS with tailscaled's certificate,
 and has no cleartext port. It issues no token: each request is identified by
-its tailnet address and served as the member its tailnet login is bound to; a
-login bound to no member, which it never registers, and a tagged node are
-refused with `403`, and requests from another site's page are refused.
+its tailnet address and served as the member who has its tailnet login, which
+only members who joined by tailnet login before GitHub sign-in have. A login
+no member has, which it never registers, and a tagged node are refused with
+`403`, and requests from another site's page are refused.
 
 > [!WARNING]
 > Any process on the server host that connects to the host's own tailnet
@@ -1372,9 +1373,9 @@ its key.
 A person is a GitHub account. They sign in with GitHub through an edge, and
 the account becomes a member only through a claim code printed on the
 server's console, an invitation an admin made, or a link to an existing
-member. A tailnet login admits nobody: on a server with tailnet sign-in on it
-signs in only the member it is bound to ([networking.md](networking.md#who-is-let-in)),
-a route for people who already signed in with GitHub.
+member. A tailnet login admits nobody new: on a server with tailnet sign-in
+on it signs in only a member who joined by it before GitHub sign-in
+([networking.md](networking.md#who-is-let-in)).
 
 The server's SSH port takes these and nothing else:
 
@@ -1384,8 +1385,8 @@ The server's SSH port takes these and nothing else:
   the server. The host key must derive the server id on both paths.
 - A host's key, for the machines that run session VMs ([Hosts](#hosts)).
 - With tailnet sign-in on, no key at all: the tailnet login tailscaled
-  reports for the connection, when it is bound to a member. A login no member
-  holds is refused with the way in, and registers nothing.
+  reports for the connection, when a member has it. A login no member has is
+  refused with the way in, and registers nothing.
 
 SSH keys and invite codes sign nobody in. A member's SSH key from before
 GitHub sign-in, an invite code, and the first key to reach a fresh server are
@@ -1396,32 +1397,14 @@ cfd-server member link`, links them a GitHub account; until then they cannot
 sign in, and the server lists them at start and in `sudo cfd-server edge
 status`.
 
-A tailnet login is bound to a member in two ways. A member who joined by
-tailnet login in a release that allowed it keeps signing in with it, listed
-at start and in `edge status` until a GitHub account is linked; a later
-release will require one. And a member's signed-in device that connects over
-the tailnet binds the login of the node it came from, while tailnet sign-in
-is on, to a member with none, only when that login is one of the member's
-GitHub accounts (`<login>@github`, or the account's verified email) and no
-other member holds it, and never for a tagged node, a host's address or a
-node shared in from another tailnet. A teammate's login on a computer you
-signed in on is never bound to you. Each binding is audited as
-`member.tailnet.bound`.
-
-A bound login goes, and the connections it signed in close, when the member
-or a super admin runs `cfd member unlink <member-id> tailnet:<login>`, when
-any device of the member is revoked, and when the GitHub account it names is
-unlinked. A super admin may remove a member's only sign-in this way; the
-member may not. The member's next device that connects over the tailnet from
-that login binds it again, and every computer signed in to it then signs in
-again with no key, so remove a lost computer from the tailnet too.
-
-> [!WARNING]
-> A bound tailnet login signs in every device of that login, and every OS
-> user on each, as its member, over SSH and on the server-hosted dashboard.
-> A shared machine that runs as your login, or an untagged subnet router of
-> yours, lets everyone behind it in as you. Tag such machines, or turn
-> `tailnet-sign-in` off.
+Only a member who joined by tailnet login, in a release that allowed it, has
+one; nothing binds a tailnet login to a member now, so a signed-in device
+connecting over the tailnet signs in by its key alone and leaves nothing on
+record. Such a member keeps signing in with the login, listed at start and in
+`edge status` until a GitHub account is linked; a later release will require
+one. The login goes, and the connections it signed in close, when the member
+or a super admin runs `cfd member unlink <member-id> tailnet:<login>`. A super
+admin may remove a member's only sign-in this way; the member may not.
 
 ## Edge remote access
 

@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,9 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // fakeWhoIs is a switchable WhoIsResolver: tests point it at the identity
@@ -156,103 +153,38 @@ func TestTailnetBoundLoginSignsIn(t *testing.T) {
 	}
 }
 
-// A signed-in device connecting over the tailnet from a node whose login is
-// one of its member's GitHub accounts, as Tailscale names a GitHub user or
-// as the account's verified email, binds that login to the member,
-// audited, and the login then signs the member in on its own, as the
-// server-hosted dashboard needs.
-func TestTailnetLoginBindsToASignedInDevice(t *testing.T) {
+// A signed-in device dials as protocol.DeviceUser, so its key decides who
+// it is from any tailnet node: one whose login is the member's own GitHub
+// account, or another member's tailnet login. Nothing records the node's
+// login on the member, so it signs nobody in without the key.
+func TestTailnetDeviceSignsInByItsKeyAlone(t *testing.T) {
 	t.Parallel()
-	for _, login := range []string{"Ada@github", "ada@example.com"} {
-		t.Run(login, func(t *testing.T) {
+	for name, heldBy := range map[string]string{"the member's own GitHub account": "", "another member's login": "Old Ada"} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, func(c *Config) { c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: login, NodeID: "node-1"}} })
+			e := newTestEnv(t, func(c *Config) { c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: "ada@github", NodeID: "node-1"}} })
 			ctx := context.Background()
-			if err := e.db.BindIdentity(ctx, &domain.Identity{Member: e.member.ID, Provider: "github", Subject: "4242",
-				Login: "ada-work", Email: "ada@example.com"}); err != nil {
-				t.Fatal(err)
+			if heldBy != "" {
+				if err := e.store.CreateMember(ctx, &domain.Member{DisplayName: heldBy, TailnetLogin: "ada@github", Color: "#3cb44b", Role: domain.RoleViewer}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			client, err := e.dialAs(protocol.DeviceUser, nil, ssh.PublicKeys(e.signer))
 			if err != nil {
 				t.Fatalf("device over the tailnet: %v", err)
 			}
 			if got := serverInfoMember(t, controlClientOn(t, client)).ID; got != string(e.member.ID) {
-				t.Fatalf("device signed in as %q, want %q", got, e.member.ID)
-			}
-			_ = client.Close()
-			if m, gerr := e.store.GetMember(ctx, e.member.ID); gerr != nil || m.TailnetLogin != login {
-				t.Fatalf("member after its device's tailnet connection = %+v, %v; want the login bound", m, gerr)
-			}
-			entries, err := e.db.ListAudit(ctx, store.AuditQuery{Limit: 50})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.ContainsFunc(entries, func(a *store.AuditEntry) bool {
-				return a.Method == MethodTailnetLoginBound && a.Member == e.member.ID && a.Target == login && a.Security
-			}) {
-				t.Fatalf("audit = %+v, want the binding", entries)
-			}
-			keyless, err := e.dialAs("aether", nil)
-			if err != nil {
-				t.Fatalf("the bound login without a key: %v", err)
-			}
-			t.Cleanup(func() { _ = keyless.Close() })
-			if got := serverInfoMember(t, controlClientOn(t, keyless)).ID; got != string(e.member.ID) {
-				t.Errorf("the bound login signed in as %q, want %q", got, e.member.ID)
-			}
-		})
-	}
-}
-
-// Nothing binds a tailnet login that is none of the member's GitHub
-// accounts (a teammate's computer the member signed in on), that is no
-// person's own, that another member holds, or over the member's own login,
-// nor while tailnet sign-in is off. The device signs in as its own member
-// throughout: its user name keeps a login bound to another member from
-// signing it in before its key is tried.
-func TestTailnetLoginBindGuards(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		id       WhoIsIdentity
-		off      bool
-		heldBy   string
-		has      string
-		wantMine string
-	}{
-		"another person's login":        {id: WhoIsIdentity{Login: "bob@example.com", NodeID: "node-5"}},
-		"tagged node":                   {id: WhoIsIdentity{NodeID: "node-ci", Tagged: true}},
-		"node shared in":                {id: WhoIsIdentity{Login: "ada@github", NodeID: "node-2", Shared: true}},
-		"tailnet sign-in off":           {id: WhoIsIdentity{Login: "ada@github", NodeID: "node-1"}, off: true},
-		"login bound to another member": {id: WhoIsIdentity{Login: "ada@github", NodeID: "node-3"}, heldBy: "ada@github"},
-		"member already has a login":    {id: WhoIsIdentity{Login: "ada@github", NodeID: "node-4"}, has: "ada@example.com", wantMine: "ada@example.com"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newTestEnv(t, func(c *Config) {
-				c.WhoIs = &fakeWhoIs{id: tc.id}
-				c.NoTailnetSignIn = tc.off
-			})
-			ctx := context.Background()
-			if tc.heldBy != "" {
-				if err := e.store.CreateMember(ctx, &domain.Member{DisplayName: "Old Ada", TailnetLogin: tc.heldBy, Color: "#3cb44b", Role: domain.RoleViewer}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tc.has != "" {
-				if err := e.store.SetMemberTailnetLogin(ctx, e.member.ID, "", tc.has); err != nil {
-					t.Fatal(err)
-				}
-			}
-			client, err := e.dialAs(protocol.DeviceUser, nil, ssh.PublicKeys(e.signer))
-			if err != nil {
-				t.Fatalf("device sign-in: %v", err)
-			}
-			if got := serverInfoMember(t, controlClientOn(t, client)).ID; got != string(e.member.ID) {
 				t.Errorf("signed in as %q, want %q", got, e.member.ID)
 			}
 			_ = client.Close()
-			if m, err := e.store.GetMember(ctx, e.member.ID); err != nil || m.TailnetLogin != tc.wantMine {
-				t.Fatalf("member's tailnet login = %+v, %v; want %q", m, err, tc.wantMine)
+			if m, err := e.store.GetMember(ctx, e.member.ID); err != nil || m.TailnetLogin != "" {
+				t.Fatalf("member after its device's tailnet connection = %+v, %v; want no tailnet login", m, err)
+			}
+			if heldBy == "" {
+				if c, err := e.dialAs("aether", nil); err == nil {
+					_ = c.Close()
+					t.Fatal("the node's login signed in without a key")
+				}
 			}
 		})
 	}
@@ -267,7 +199,12 @@ func TestTailnetLoginRemoval(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.WhoIs = whois })
 	asSuperAdmin(t, e)
 	ctx := context.Background()
-	if err := e.store.SetMemberTailnetLogin(ctx, e.member.ID, "", "ada@example.com"); err != nil {
+	ada, err := e.store.GetMember(ctx, e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada.TailnetLogin = "ada@example.com"
+	if err = e.db.UpdateMember(ctx, ada); err != nil {
 		t.Fatal(err)
 	}
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
@@ -318,91 +255,6 @@ func TestTailnetLoginRemoval(t *testing.T) {
 	if c, err := e.dialAs("aether", nil); err == nil {
 		_ = c.Close()
 		t.Fatal("the removed login still signs in")
-	}
-}
-
-// A login a device bound goes with the device's revocation and with the
-// GitHub account's unlinking, and the connections it signed in close: the
-// computer, still a node of that login, no longer signs in.
-func TestTailnetLoginUnboundWithItsDeviceOrAccount(t *testing.T) {
-	t.Parallel()
-	for _, how := range []string{"device revoked", "account unlinked"} {
-		t.Run(how, func(t *testing.T) {
-			t.Parallel()
-			whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
-			e := newTestEnv(t, func(c *Config) { c.WhoIs = whois })
-			asSuperAdmin(t, e)
-			ctx := context.Background()
-			bea, beaMember := addMember(t, e, "Bea", domain.RoleCollaborator, false)
-			admin := controlClient(t, e)
-			whois.set(WhoIsIdentity{Login: "bea@github", NodeID: "node-7"}, nil)
-			laptop, err := e.dialAs(protocol.DeviceUser, nil, ssh.PublicKeys(bea))
-			if err != nil {
-				t.Fatalf("Bea's device over the tailnet: %v", err)
-			}
-			serverInfoMember(t, controlClientOn(t, laptop))
-			_ = laptop.Close()
-			byLogin, err := e.dialAs("aether", nil)
-			if err != nil {
-				t.Fatalf("Bea's bound login: %v", err)
-			}
-			t.Cleanup(func() { _ = byLogin.Close() })
-			loginCall := controlClientOn(t, byLogin)
-			if got := serverInfoMember(t, loginCall).ID; got != string(beaMember.ID) {
-				t.Fatalf("the bound login signed in as %q, want Bea", got)
-			}
-
-			devs, err := e.db.ListDevices(ctx, beaMember.ID)
-			if err != nil || len(devs) != 1 {
-				t.Fatalf("Bea's devices = %v, %v", devs, err)
-			}
-			if how == "device revoked" {
-				err = admin.Call(protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(devs[0].ID)}, nil)
-			} else {
-				err = admin.Call(protocol.MethodMemberIdentityRemove, protocol.MemberIdentityRemoveParams{
-					MemberID: string(beaMember.ID), Provider: devs[0].Provider, Subject: devs[0].Subject}, nil)
-			}
-			if err != nil {
-				t.Fatalf("%s: %v", how, err)
-			}
-			if m, gerr := e.store.GetMember(ctx, beaMember.ID); gerr != nil || m.TailnetLogin != "" {
-				t.Fatalf("Bea after %s = %+v, %v; want her tailnet login unbound", how, m, gerr)
-			}
-			if err = loginCall.Call(protocol.MethodServerInfo, struct{}{}, nil); err == nil {
-				t.Fatal("the connection the login signed in still answers")
-			}
-			for user, auth := range map[string][]ssh.AuthMethod{"aether": nil, protocol.DeviceUser: {ssh.PublicKeys(bea)}} {
-				if c, derr := e.dialAs(user, nil, auth...); derr == nil {
-					_ = c.Close()
-					t.Errorf("the computer still signs in as user %s", user)
-				}
-			}
-		})
-	}
-}
-
-// A login from a release that let tailnet logins join, which no GitHub
-// account of the member names, stays when one of their devices is revoked.
-func TestTailnetLoginFromBeforeStaysWithARevokedDevice(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.WhoIs = &fakeWhoIs{err: errors.New("not on the tailnet")} })
-	ctx := context.Background()
-	if err := e.store.SetMemberTailnetLogin(ctx, e.member.ID, "", "ada@example.com"); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.db.RegisterDevice(ctx, &domain.Device{Member: e.member.ID, Provider: "github", Subject: string(e.member.ID), Login: "ada",
-		Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Status: domain.DeviceApproved, ApprovedBy: e.member.ID}); err != nil {
-		t.Fatal(err)
-	}
-	devs, err := e.db.ListDevices(ctx, e.member.ID)
-	if err != nil || len(devs) != 2 {
-		t.Fatalf("devices = %v, %v", devs, err)
-	}
-	if err = controlClient(t, e).Call(protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(devs[1].ID)}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if m, err := e.store.GetMember(ctx, e.member.ID); err != nil || m.TailnetLogin != "ada@example.com" {
-		t.Fatalf("member after a device revoke = %+v, %v; want the login from before kept", m, err)
 	}
 }
 
@@ -474,30 +326,36 @@ func TestTailnetTaggedNodeRequiresKey(t *testing.T) {
 	}
 }
 
-// With tailnet sign-in off, as tailnet-require-key = true now reads, a
-// tailnet login signs nobody in and registers nothing; a signed-in device
-// still connects.
+// With tailnet sign-in off, as tailnet-require-key = true now reads, no
+// tailnet login signs anyone in, not even a member's own. A signed-in
+// device still connects directly, at the tailnet address server.info still
+// announces.
 func TestTailnetSignInOff(t *testing.T) {
 	t.Parallel()
-	whois := &fakeWhoIs{id: WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}}
 	e := newTestEnv(t, func(c *Config) {
-		c.WhoIs = whois
+		c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: "tia@example.com", NodeID: "node-1"}}
 		c.NoTailnetSignIn = true
+		c.TailnetAddr = "box.tail1234.ts.net:2222"
 	})
-	if c, err := e.dialAs("ada", nil); err == nil {
+	tia := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Color: "#3cb44b", Role: domain.RoleViewer}
+	if err := e.store.CreateMember(context.Background(), tia); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := e.dialAs("tia", nil); err == nil {
 		_ = c.Close()
-		t.Fatal("a tailnet login signed in with tailnet sign-in off")
+		t.Fatal("a member's tailnet login signed in with tailnet sign-in off")
 	}
-	if m, err := e.store.GetMemberByTailnetLogin(context.Background(), "ada@example.com"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("tailnet login with sign-in off registered %+v, %v", m, err)
-	}
-	client, err := e.dialAs("ada", nil, ssh.PublicKeys(e.signer))
+	client, err := e.dialAs(protocol.DeviceUser, nil, ssh.PublicKeys(e.signer))
 	if err != nil {
 		t.Fatalf("signed-in device with tailnet sign-in off: %v", err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	if got := serverInfoMember(t, controlClientOn(t, client)).ID; got != string(e.member.ID) {
-		t.Errorf("device identity = %q, want %q", got, e.member.ID)
+	var info protocol.ServerInfoResult
+	if err = controlClientOn(t, client).Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Member.ID != string(e.member.ID) || info.TailnetAddr != "box.tail1234.ts.net:2222" || info.TailnetIdentityAuth {
+		t.Errorf("server.info with tailnet sign-in off = %+v; want the device's member, the tailnet address and no tailnet sign-in", info)
 	}
 }
 
@@ -520,7 +378,7 @@ func TestFreshServerTakesNoFirstAdminByKey(t *testing.T) {
 }
 
 // LocalWhoIs speaks the LocalAPI whois endpoint over a unix socket and
-// maps person, tagged-node, shared-in-node and failure responses.
+// maps person, tagged-node and failure responses.
 func TestLocalWhoIs(t *testing.T) {
 	t.Parallel()
 	sock := filepath.Join(t.TempDir(), "ts.sock")
@@ -531,7 +389,6 @@ func TestLocalWhoIs(t *testing.T) {
 	responses := map[string]string{
 		"100.1.1.1:22": `{"Node":{"StableID":"n1","Tags":null},"UserProfile":{"LoginName":"alice@example.com"}}`,
 		"100.2.2.2:22": `{"Node":{"StableID":"n2","Tags":["tag:ci"]},"UserProfile":{"LoginName":"tagged-devices"}}`,
-		"100.3.3.3:22": `{"Node":{"StableID":"n3","Sharer":42},"UserProfile":{"LoginName":"guest@other.example"}}`,
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/localapi/v0/whois" {
@@ -560,16 +417,8 @@ func TestLocalWhoIs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("whois person: %v", err)
 	}
-	if id.Login != "alice@example.com" || id.NodeID != "n1" || id.Tagged || id.Shared {
+	if id.Login != "alice@example.com" || id.NodeID != "n1" || id.Tagged {
 		t.Errorf("person identity = %+v", id)
-	}
-
-	id, err = w.WhoIs(ctx, "100.3.3.3:22")
-	if err != nil {
-		t.Fatalf("whois shared-in node: %v", err)
-	}
-	if !id.Shared || id.Login != "guest@other.example" {
-		t.Errorf("shared-in identity = %+v", id)
 	}
 
 	id, err = w.WhoIs(ctx, "100.2.2.2:22")

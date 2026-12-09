@@ -733,14 +733,14 @@ func (d *DB) GetMemberByTailnetLogin(ctx context.Context, login string) (*domain
 	return m, nil
 }
 
-func (d *DB) SetMemberTailnetLogin(ctx context.Context, id domain.MemberID, from, login string) error {
+func (d *DB) ClearMemberTailnetLogin(ctx context.Context, id domain.MemberID, login string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE members SET tailnet_login = ? WHERE id = ? AND tailnet_login = ? AND merged_into = ''`, login, id, from))
+		`UPDATE members SET tailnet_login = '' WHERE id = ? AND tailnet_login = ? AND merged_into = ''`, id, login))
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: member %s has no tailnet login %q", ErrConflict, id, from)
+		return fmt.Errorf("%w: member %s has no tailnet login %q", ErrConflict, id, login)
 	}
 	if err != nil {
-		return fmt.Errorf("store: set member tailnet login: %w", mapConstraint(err, ErrNotFound))
+		return fmt.Errorf("store: clear member tailnet login: %w", err)
 	}
 	return nil
 }

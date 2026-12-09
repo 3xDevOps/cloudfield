@@ -16,8 +16,10 @@ A person joins one way: as a GitHub account, by an invitation through an
 [edge](edge.md) (a relay that lets people reach the server without sharing a
 network). The invited account then reaches the server from every device it
 signs in on. Being on the server's tailnet admits nobody; for a member it is a
-shorter route to the server and the phone dashboard
-([networking.md](networking.md#tailscale)).
+shorter route to the server ([networking.md](networking.md#tailscale)). The
+phone dashboard over Tailscale serves only members who joined by tailnet login
+before GitHub sign-in; everyone else reaches the server from the Cloudfield
+app, the CLI, and the Android app in **Cloudfield Edge** mode.
 
 ### Through an edge
 
@@ -166,25 +168,21 @@ Nothing undoes a merge.
 ### Remove access
 
 A member's access is their GitHub accounts, the devices signed in with them,
-and a tailnet login bound to them, so take access away on the server, which
-checks it on every connection:
+and, for one who joined by tailnet login before GitHub sign-in, that login,
+so take access away on the server, which checks it on every connection:
 
 - `cfd member remove <id>` deletes a member, their environment, their added
   Claude Code logins and their private signing key, and closes their
   connections.
 - `cfd member unlink <member-id> github:<user id>` unbinds one GitHub account,
-  revokes the devices that signed in with it, deletes the connectors its
-  sign-in authorized and unbinds a tailnet login that is that account's. The
-  member stays.
+  revokes the devices that signed in with it and deletes the connectors its
+  sign-in authorized. The member stays.
 - `cfd member unlink <member-id> tailnet:<login>` removes the member's tailnet
   login and closes the connections it signed in. A member cannot remove their
   own only sign-in; a super admin can ([networking.md](networking.md#who-is-let-in)).
-- `cfd device revoke <id>` refuses one device key everywhere, and unbinds the
-  member's tailnet login when it is one of their GitHub accounts. That login
-  binds again when another of their devices connects over the tailnet, so
-  remove a lost computer from your tailnet too. `sudo cfd-server device
-  review` on the machine refuses keys the same way, and lists tailnet logins
-  without unbinding them. The account can sign in again on another device.
+- `cfd device revoke <id>`, or `sudo cfd-server device review` on the machine,
+  refuses one device key everywhere. The account can sign in again on another
+  device.
 - `cfd invite revoke <id>` kills a link nobody used yet.
 - Signing out at the edge (`cfd logout`, or the edge's Devices page) closes
   the device's relayed connections. Its key still reaches the server's direct
@@ -210,8 +208,8 @@ invited, and the members bound to them.
 Where your provider controls the accounts, suspending someone there stops
 their new GitHub sign-ins, not what is already signed in. Their devices
 (which also work on the direct SSH port and over the tailnet), a tailnet login
-bound to their member, and ChatGPT or Claude connectors stay open. Remove
-the member to close them all:
+their member joined by before GitHub sign-in, and ChatGPT or Claude
+connectors stay open. Remove the member to close them all:
 
 ```sh
 cfd member list                 # their member id

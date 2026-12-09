@@ -515,26 +515,17 @@ func TestMemberTailnetIdentity(t *testing.T) {
 		t.Fatalf("member with neither a key nor a tailnet login: %v", createErr)
 	}
 
-	// A tailnet login is set only over the one the member has, and never
-	// to another member's.
-	for name, tc := range map[string]struct{ from, login string }{
-		"held by another member": {"", "carol@example.com"},
-		"over a login it lacks":  {"gita@other.example", "gita@example.com"},
-	} {
-		if serr := db.SetMemberTailnetLogin(ctx, github.ID, tc.from, tc.login); !errors.Is(serr, ErrConflict) {
-			t.Errorf("SetMemberTailnetLogin %s: %v, want ErrConflict", name, serr)
-		}
+	// A tailnet login is removed only while the member has it.
+	if cerr := db.ClearMemberTailnetLogin(ctx, m2.ID, "bob@example.com"); !errors.Is(cerr, ErrConflict) {
+		t.Errorf("ClearMemberTailnetLogin of a login the member lacks: %v, want ErrConflict", cerr)
 	}
-	if serr := db.SetMemberTailnetLogin(ctx, github.ID, "", "gita@example.com"); serr != nil {
-		t.Fatalf("SetMemberTailnetLogin: %v", serr)
+	if cerr := db.ClearMemberTailnetLogin(ctx, m2.ID, "carol@example.com"); cerr != nil {
+		t.Fatalf("ClearMemberTailnetLogin: %v", cerr)
 	}
-	if got, err = db.GetMemberByTailnetLogin(ctx, "gita@example.com"); err != nil || got.ID != github.ID || got.DisplayName != github.DisplayName {
-		t.Fatalf("member by the login set = %+v, %v; want Gita unchanged but the login", got, err)
+	if got, err = db.GetMember(ctx, m2.ID); err != nil || got.TailnetLogin != "" || got.DisplayName != m2.DisplayName {
+		t.Fatalf("member after its login was removed = %+v, %v; want Carol without a tailnet login", got, err)
 	}
-	if serr := db.SetMemberTailnetLogin(ctx, github.ID, "gita@example.com", ""); serr != nil {
-		t.Fatalf("SetMemberTailnetLogin to none: %v", serr)
-	}
-	if _, gerr := db.GetMemberByTailnetLogin(ctx, "gita@example.com"); !errors.Is(gerr, ErrNotFound) {
+	if _, gerr := db.GetMemberByTailnetLogin(ctx, "carol@example.com"); !errors.Is(gerr, ErrNotFound) {
 		t.Fatalf("login removed still signs in: %v, want ErrNotFound", gerr)
 	}
 }

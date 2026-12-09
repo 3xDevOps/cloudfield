@@ -392,8 +392,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.agentDefinitions = fs.String("agent-definitions", envname.Getenv("AETHER_AGENT_DEFINITIONS"),
 		`JSON object of administrator-owned agent definitions (CLOUDFIELD_AGENT_DEFINITIONS)`)
 	o.tailnetSignIn = fs.Bool("tailnet-sign-in", true,
-		"when tailscaled runs on this host, let members on the tailnet use the direct route and the web-port dashboard: a member's tailnet login signs them in, "+
-			"and a signed-in device connecting over the tailnet binds its node's login to its member (false = signed-in devices only)")
+		"when tailscaled runs on this host, a member who already has a tailnet login signs in by it, over SSH and on the web-port dashboard "+
+			"(false = tailnet logins sign nobody in; signed-in devices connect over the tailnet either way)")
 	o.edgeURL = new(edgeURLValue)
 	fs.Var(o.edgeURL, "edge-url",
 		"edge that signs people in with GitHub and relays SSH for them (empty = off: nobody new can join; cloudfield-server setup and install set "+edgeagent.DefaultURL+")")

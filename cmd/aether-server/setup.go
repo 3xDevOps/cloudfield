@@ -12,11 +12,13 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
@@ -153,9 +155,10 @@ func askSysbox(p *prompter, docker bool) bool {
 // askServerOptions walks the operator through the handful of options a
 // server install actually chooses, seeding each default from the existing
 // config file so re-running setup is not destructive. tailscaled is the
-// LocalAPI client when tailscaled is on this host, which is what makes the
-// tailnet questions worth asking, and nil otherwise. It returns a nil map
-// when the operator declines the summary.
+// LocalAPI client when tailscaled is on this host, and nil otherwise. Only
+// a server with members who sign in by a tailnet login is asked about
+// tailnet sign-in, where tailscaled runs; every other one gets it off. It
+// returns a nil map when the operator declines the summary.
 func askServerOptions(p *prompter, configPath string, tailscaled *reachability.Tailscale) (map[string]string, error) {
 	w := p.w
 	current, err := serversetup.Load(configPath)
@@ -180,10 +183,19 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	values["addr"] = p.ask("addr", "SSH listen address for Cloudfield, not the system sshd", def("addr"))
 	values["data-dir"] = p.ask("data-dir", "Data directory", def("data-dir"))
 
-	if tailscaled != nil {
+	members, err := serverMembers(values["data-dir"])
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case !slices.ContainsFunc(members, func(m *domain.Member) bool { return m.TailnetLogin != "" }):
+		values["tailnet-sign-in"] = "false"
+	case tailscaled != nil:
 		askTailnet(p, tailscaled, current, def, values)
-	} else if v, ok := current["tailnet-sign-in"]; ok {
-		values["tailnet-sign-in"] = v
+	default:
+		if v, ok := current["tailnet-sign-in"]; ok {
+			values["tailnet-sign-in"] = v
+		}
 	}
 	turnOnEdge(w, current, values)
 
@@ -197,10 +209,10 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	return values, nil
 }
 
-// askTailnet asks what the tailnet tailscaled is on still decides once
-// everyone signs in with GitHub: whether members on it may use the direct
-// route and the server-hosted dashboard (tailnet-sign-in), and on a yes,
-// the dashboard's port. def is the config's answer, else the default.
+// askTailnet asks whether the members who sign in by a tailnet login keep
+// doing so (tailnet-sign-in), and on a yes, the port of the server-hosted
+// dashboard, which knows them by it. def is the config's answer, else the
+// default.
 func askTailnet(p *prompter, tailscaled *reachability.Tailscale, current map[string]string, def func(string) string, values map[string]string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -211,18 +223,17 @@ func askTailnet(p *prompter, tailscaled *reachability.Tailscale, current map[str
 		_, _ = fmt.Fprintf(p.w, "\nThis host is on the tailnet %s.\n", node.Tailnet)
 		host = node.DNSName
 	}
-	_, _ = fmt.Fprintln(p.w, "People sign in with GitHub. A member whose computer is also on this tailnet can")
-	_, _ = fmt.Fprintln(p.w, "connect to this server directly instead of through the relay. Once it connects")
-	_, _ = fmt.Fprintln(p.w, "from a tailnet login that is their GitHub account (<login>@github) or its verified")
-	_, _ = fmt.Fprintln(p.w, "email, that login signs them in from every device it owns, and opens the dashboard")
-	_, _ = fmt.Fprintln(p.w, "on their phone, with push notifications. A tailnet login alone lets nobody in.")
+	_, _ = fmt.Fprintln(p.w, "Members signed in with GitHub whose computer is on this tailnet connect to this")
+	_, _ = fmt.Fprintln(p.w, "server directly, by their device key, whatever you answer here.")
+	_, _ = fmt.Fprintln(p.w, "Some members joined by Tailscale login, before people signed in with GitHub.")
+	_, _ = fmt.Fprintln(p.w, "Yes: they keep signing in by it. No: Tailscale logins sign nobody in.")
 	on, _ := strconv.ParseBool(def("tailnet-sign-in"))
-	on = p.confirm("Let members on the tailnet connect directly", on)
+	on = p.confirm("Keep signing in members by their Tailscale login", on)
 	values["tailnet-sign-in"] = strconv.FormatBool(on)
 	if !on {
 		return
 	}
-	_, _ = fmt.Fprintf(p.w, "\nThe server can serve the dashboard at https://%s/ to phones and\nbrowsers on the tailnet, which needs MagicDNS and HTTPS certificates on.\n", host)
+	_, _ = fmt.Fprintf(p.w, "\nThe server can serve the dashboard at https://%s/ to the phones and\nbrowsers of those members, which needs MagicDNS and HTTPS certificates on.\n", host)
 	// Only a first run probes for the default: on a live server the
 	// dashboard itself holds the port.
 	webDefault := def("web-port")

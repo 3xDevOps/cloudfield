@@ -93,9 +93,8 @@ type Config struct {
 	// on a tailnet. Reported verbatim by server.info.
 	TailnetHostname string
 	// TailnetAddr is this listener at the MagicDNS name, host:port, while
-	// it listens on the tailnet and tailnet sign-in is on; empty otherwise.
-	// server.info announces it as the direct route a signed-in client
-	// tries before the edge.
+	// it listens on the tailnet; empty otherwise. server.info announces it
+	// as the direct route a signed-in client tries before the edge.
 	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
@@ -678,17 +677,12 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 }
 
 // directIdentity resolves a direct or tailnet connection: a signed-in
-// device's key, whose member gets the tailnet login of the node it came
-// from when it has none, or a tailnet login.
-func (s *Server) directIdentity(ctx context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
+// device's key or a tailnet login.
+func (s *Server) directIdentity(_ context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
 	ext := sconn.Permissions.Extensions
 	member := domain.MemberID(ext[memberIDExtension])
 	if member == "" {
 		return connIdentity{}, errors.New("sshd: connection authenticated without a member")
 	}
-	id := connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}
-	if id.device != "" {
-		s.bindTailnetLogin(ctx, member, sconn.RemoteAddr().String())
-	}
-	return id, nil
+	return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}, nil
 }

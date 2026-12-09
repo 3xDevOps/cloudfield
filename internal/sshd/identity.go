@@ -180,15 +180,6 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 	}
 	noteChange(ctx)
 	s.closeConnsAfterReply(ctx, func(id connIdentity) bool { return id.device == dev.ID })
-	// The device's computer is a node of the login it bound: unbound, it
-	// signs in by that login no more until another device binds it again.
-	accounts, err := s.accountsOf(ctx, dev.Member)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	if err = s.unbindAccountLogin(ctx, dev.Member, accounts); err != nil {
-		return nil, rpcError(err)
-	}
 	if dev, err = ids.GetDevice(ctx, dev.ID); err != nil {
 		return nil, rpcError(err)
 	}
@@ -347,9 +338,8 @@ func (s *Server) memberIdentityList(ctx context.Context, member domain.MemberID,
 // when an account was linked while someone else held it. The devices that
 // signed in with it are revoked, not deleted, so their keys stay refused
 // if the account is linked again, and their connections close. The
-// connectors its sign-in authorized are deleted, and a tailnet login the
-// account bound is unbound. The member, its role and its other
-// credentials stay.
+// connectors its sign-in authorized are deleted. The member, its role and
+// its other credentials stay.
 func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodMemberIdentityRemove
 	ids, perr := s.rpcIdentityStore()
@@ -383,11 +373,6 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 			signedIn = append(signedIn, d.ID)
 		}
 	}
-	accounts, err := s.accountsOf(ctx, target)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	unlinked := slices.DeleteFunc(accounts, func(a *domain.Identity) bool { return a.Provider != p.Provider || a.Subject != p.Subject })
 	slackErr := s.endSlackLink(ctx, target, signedIn,
 		fmt.Sprintf("the %s account it was linked through was removed from your member", p.Provider), s.callerText(ctx))
 	revoked, err := ids.UnlinkIdentity(ctx, target, p.Provider, p.Subject)
@@ -396,9 +381,6 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 	}
 	noteChange(ctx)
 	s.closeConnsAfterReply(ctx, func(id connIdentity) bool { return slices.Contains(revoked, id.device) })
-	if err = s.unbindAccountLogin(ctx, target, unlinked); err != nil {
-		return nil, rpcError(err)
-	}
 	s.notifyDirectory()
 	out := protocol.MemberIdentityRemoveResult{Revoked: []protocol.Device{}}
 	if slackErr != nil {
@@ -431,7 +413,7 @@ func (s *Server) removeTailnetLogin(ctx context.Context, ids store.IdentityStore
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"%s: the tailnet login %s is member %s's only sign-in; link a GitHub account first: cloudfield member link --github <login>", method, login, target)}
 	}
-	if err = s.cfg.Store.SetMemberTailnetLogin(ctx, target, login, ""); err != nil {
+	if err = s.cfg.Store.ClearMemberTailnetLogin(ctx, target, login); err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)

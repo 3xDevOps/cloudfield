@@ -10,9 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -33,9 +31,6 @@ type WhoIsIdentity struct {
 	// Tagged marks a tagged node (CI machines, shared boxes): no person
 	// stands behind it, so it never maps to a member through WhoIs.
 	Tagged bool
-	// Shared marks a node another tailnet shared into this one, whose
-	// login is not one of this tailnet's people.
-	Shared bool
 }
 
 // WhoIsResolver resolves a connection's remote address to a tailnet
@@ -96,7 +91,6 @@ func (l *LocalWhoIs) WhoIs(ctx context.Context, remoteAddr string) (WhoIsIdentit
 		Node struct {
 			StableID string
 			Tags     []string
-			Sharer   int64
 		}
 		UserProfile struct {
 			LoginName string
@@ -105,7 +99,7 @@ func (l *LocalWhoIs) WhoIs(ctx context.Context, remoteAddr string) (WhoIsIdentit
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&wr); err != nil {
 		return WhoIsIdentity{}, fmt.Errorf("sshd: whois %s: decode: %w", remoteAddr, err)
 	}
-	id := WhoIsIdentity{NodeID: wr.Node.StableID, Shared: wr.Node.Sharer != 0}
+	id := WhoIsIdentity{NodeID: wr.Node.StableID}
 	if len(wr.Node.Tags) > 0 || wr.UserProfile.LoginName == "tagged-devices" {
 		id.Tagged = true
 	} else {
@@ -245,92 +239,10 @@ func (s *Server) WebIdentity() error {
 	return nil
 }
 
-// MethodTailnetLoginBound is the audit name of bindTailnetLogin, which no
-// call makes.
-const MethodTailnetLoginBound = "member.tailnet.bound"
-
-// bindTailnetLogin records on member, whose signed-in device has just
-// connected from remoteAddr, the tailnet login of that node when it is
-// one of the member's GitHub accounts (accountLogin), so the server-hosted
-// dashboard, which knows a browser only by its tailnet login, knows them
-// too. Only while tailnet sign-in is on, and never for a tagged or
-// shared-in node or a host's address, a login another member holds, or
-// over the member's own login. A failure leaves the connection as it is.
-func (s *Server) bindTailnetLogin(ctx context.Context, member domain.MemberID, remoteAddr string) {
-	if s.cfg.WhoIs == nil || s.cfg.NoTailnetSignIn {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, authTimeout)
-	defer cancel()
-	m, err := s.cfg.Store.GetMember(ctx, member)
-	if err != nil || m.TailnetLogin != "" || m.Pending {
-		return
-	}
-	id, err := s.tailnetIdentity(ctx, remoteAddr)
-	if err != nil || id.Shared {
-		return
-	}
-	accounts, err := s.accountsOf(ctx, member)
-	if err != nil || !slices.ContainsFunc(accounts, func(a *domain.Identity) bool { return accountLogin(a, id.Login) }) {
-		return
-	}
-	if err = s.cfg.Store.SetMemberTailnetLogin(ctx, member, "", id.Login); err != nil {
-		if !errors.Is(err, store.ErrConflict) {
-			slog.Warn("sshd: record a signed-in member's tailnet login", "member", member, "login", id.Login, "error", err)
-		}
-		return
-	}
-	s.recordAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: ViaCLI, Method: MethodTailnetLoginBound,
-		Target: clipID(id.Login), Security: true})
-	slog.Info("sshd: tailnet login bound to the signed-in member connecting from it",
-		"member", member, "login", id.Login, "node", id.NodeID)
-}
-
-// accountLogin reports whether login, a tailnet login, is account's own:
-// its GitHub login as Tailscale names a GitHub user, <login>@github, or its
-// verified email.
-func accountLogin(account *domain.Identity, login string) bool {
-	return account.Login != "" && strings.EqualFold(login, account.Login+"@github") ||
-		account.Email != "" && strings.EqualFold(login, account.Email)
-}
-
-// accountsOf returns the GitHub accounts bound to member.
-func (s *Server) accountsOf(ctx context.Context, member domain.MemberID) ([]*domain.Identity, error) {
-	ids, err := s.identityStore()
-	if err != nil {
-		return nil, err
-	}
-	all, err := ids.ListIdentities(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(all, func(a *domain.Identity) bool { return a.Member != member }), nil
-}
-
 // signedInByLogin matches the connections member's tailnet login signed
 // in, the ones with neither a device key nor a connector grant.
 func signedInByLogin(member domain.MemberID) func(connIdentity) bool {
 	return func(id connIdentity) bool { return id.member == member && id.device == "" && id.connector == "" }
-}
-
-// unbindAccountLogin unbinds member's tailnet login when it is the login
-// of one of accounts, which is how a device's connection bound it, and
-// closes the connections it signed in. A login no account names, from a
-// release that let tailnet logins join, stays.
-func (s *Server) unbindAccountLogin(ctx context.Context, member domain.MemberID, accounts []*domain.Identity) error {
-	m, err := s.cfg.Store.GetMember(ctx, member)
-	if err != nil {
-		return err
-	}
-	if m.TailnetLogin == "" || !slices.ContainsFunc(accounts, func(a *domain.Identity) bool { return accountLogin(a, m.TailnetLogin) }) {
-		return nil
-	}
-	if err = s.cfg.Store.SetMemberTailnetLogin(ctx, member, m.TailnetLogin, ""); err != nil {
-		return err
-	}
-	s.closeConnsAfterReply(ctx, signedInByLogin(member))
-	slog.Info("sshd: tailnet login unbound with the account it was bound by", "member", member, "login", m.TailnetLogin)
-	return nil
 }
 
 // displayNameFromLogin derives a human-friendly default display name from

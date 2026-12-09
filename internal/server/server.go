@@ -618,6 +618,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		WhoIs:           whois,
 		NoTailnetSignIn: cfg.NoTailnetSignIn,
 		TailnetHostname: node.DNSName,
+		TailnetAddr:     tailnetAddr(cfg.Addr, node),
 		MergedDir:       filepath.Join(cfg.DataDir, "merged"),
 		Profiles:        prof,
 		Config:          sshd.NewConfigBackend(homes, s.db),
@@ -625,9 +626,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		DeleteWorkspace: workspaces.Delete,
 
 		StagingGitUnconfined: !cfg.GitView,
-	}
-	if whois != nil && !cfg.NoTailnetSignIn {
-		sshCfg.TailnetAddr = tailnetAddr(cfg.Addr, node)
 	}
 	s.assistant = assistant.New(assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),

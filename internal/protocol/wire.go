@@ -440,8 +440,8 @@ type ServerInfoResult struct {
 	// MagicDNS name discovered once at startup; empty off a tailnet.
 	TailnetHostname string `json:"tailnet_hostname,omitempty"`
 	// TailnetAddr is the SSH listener at the MagicDNS name, host:port,
-	// while it listens on the tailnet and tailnet sign-in is on: the direct
-	// route a link records and tries before the edge.
+	// while it listens on the tailnet: the direct route a link records and
+	// tries before the edge.
 	TailnetAddr string `json:"tailnet_addr,omitempty"`
 	// Whether the server resolves tailnet identities (WhoIs) for keyless auth.
 	TailnetIdentityAuth bool `json:"tailnet_identity_auth,omitempty"`

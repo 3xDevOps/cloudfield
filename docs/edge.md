@@ -1076,7 +1076,7 @@ until an admin removes it, and invitations to the login or email stay until
 revoked. Signing in again creates a new account that no server knows: link
 it with `cfd member link`, or an admin invites it, which creates a new member.
 Before deleting the only way a super admin reaches a server, make sure another super admin
-exists or that they also have a tailnet identity there.
+exists or that they still have a tailnet login there from before GitHub sign-in.
 Otherwise only the machine's administrator can restore them
 ([Console recovery](#console-recovery)).
 
@@ -1084,9 +1084,9 @@ Otherwise only the machine's administrator can restore them
 
 The edge serves no dashboard. A dashboard that reaches a server through an edge
 is `cfd gui` on a computer, or the [Android app](install.md#android-app) in
-Edge mode ([local-gateway.md](local-gateway.md)). A phone without that mode
-reaches a dashboard over a tailnet
-([networking.md](networking.md#the-dashboard)).
+Edge mode ([local-gateway.md](local-gateway.md)). The dashboard a server hosts
+on its tailnet serves only members who joined by Tailscale login before GitHub
+sign-in ([networking.md](networking.md#the-dashboard)).
 
 ### MCP connectors
 
