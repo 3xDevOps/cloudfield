@@ -6124,8 +6124,8 @@ both what it renders and the overlap set the conflict chips read.
   per message sent to the session (a `workspace.timeline` event of kind
   `steer`) and one per move of the session's own branch (a `git.branch` event
   with a `previous` commit; an extra repo's branch makes none).
-  A message row shows the message on one line, with the whole message as its
-  tooltip, then its sender ("You" or the member's name; "Your Assistant",
+  A message row shows the message on one line, with its first 500 characters
+  as its tooltip, then its sender ("You" or the member's name; "Your Assistant",
   "Bob's Assistant" or "Bob (ChatGPT connector)" when an Assistant or a
   connector sent it) and its local time (with the date when not today). A
   commit row shows the commit's subject from `run.git.log`, read while the
@@ -6150,7 +6150,7 @@ both what it renders and the overlap set the conflict chips read.
   it all failed, the read fails with their error. The diff grows as the
   session goes on and re-fetches on each new
   snapshot like the whole diff. The trigger reads "Since 14:02" for a message,
-  with the message as its tooltip, or "Since 1a2b3c4" for a commit, drops the
+  with the start of the message as its tooltip, or "Since 1a2b3c4" for a commit, drops the
   word in a strip under 640px wide, and is filled while it narrows the diff. An
   empty diff reads "Nothing changed since the 14:02 message." or "Nothing changed
   since commit 1a2b3c4.". A failed read is a toast, "Changes since commit 1a2b3c4

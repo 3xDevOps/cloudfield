@@ -14,10 +14,8 @@ import { assistantVia, sentVia } from '@/store/collaboration'
 import { anchorName, anchorTree, initialDiff, readAnchors, type Anchor, type Comparison } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
 
-const shortSha = (sha: string) => sha.slice(0, 7)
-
 function Sha({ of }: { of: string }) {
-  return <span className="font-code">{shortSha(of)}</span>
+  return <span className="font-code">{of.slice(0, 7)}</span>
 }
 
 // styles.md: inside a selected row, secondary text uses text-text.
