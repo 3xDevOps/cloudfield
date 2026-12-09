@@ -124,9 +124,12 @@ line. The base coordination method set is:
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency` and `in_person`, `idempotency_key` | `question_id`; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
+| `coord.withdraw` | `question_id` | `question_id`, `state` |
 | `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
-The six advertised coordination methods are unchanged. Native hooks use
+The six advertised coordination methods are unchanged; `coord.withdraw`
+closes a question to the owner and needs the workspace's questions setting
+on, as `coord.ask.owner` does ([below](#ask-the-owner-and-keep-working)). Native hooks use
 `coord.hook.status`, an internal endpoint with a separate request budget, not
 an additional agent capability or MCP tool. Absent or null parameters retain
 the ordinary read-only result and authorization of `coord.status`. A params
@@ -801,7 +804,7 @@ sessions read `Never ask in prose; ask --owner and keep working.` in place of
 the needs-input line, and the card adds:
 
 ```
-Need your owner's decision? Ask with a default and keep working: aether_ask to owner, or `cloudfield-internal ask --owner`. The default is the option cheapest to undo; skipping a gate, such as merging without a review or pictures, is never one. Set in_person for releases, tags, credentials, repository settings or security disclosure; an Assistant's reply is not consent for those. Never ask in prose and stop; use needs-input only when nothing can proceed.
+Need your owner's decision? Ask with a default and keep working: aether_ask to owner, or `cloudfield-internal ask --owner`. The default is the option cheapest to undo; skipping a gate, such as merging without a review or pictures, is never one. Set in_person for releases, tags, credentials, repository settings or security disclosure; an Assistant's reply is not consent for those. Never ask in prose and stop; use needs-input only when nothing can proceed. If they answer it another way, such as in chat, withdraw it: aether_withdraw, or `cloudfield-internal ask --withdraw <question-id>`.
 ```
 
 Any other
@@ -1484,7 +1487,7 @@ answered. At the deadline the mail says
 still answer after that while the session is live; the mail then says
 `<member> answered your question q-… ("…") after your default was taken:
 <text>`, or for an option `Your question q-… ("…") was answered after your
-default was taken: <member> chose option <id>: "<label>"`. Exactly one of answer, deadline, dismissal or supersession changes
+default was taken: <member> chose option <id>: "<label>"`. Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
 an open question, and only that change writes mail. The server takes due
 defaults when it starts and every minute after, so a restart misses none. A
 question whose session ended is never defaulted; the default is taken only
@@ -1493,6 +1496,29 @@ written. An answer to an ended session's question goes, as its reports do, to
 its parent while that is live and the session is still its attached
 subsession (a handoff detaches it), else nowhere yet; the recipient is picked
 in the transaction that records the answer.
+
+A question the owner answered another way, such as in the session's chat,
+stays open on **Needs you** until the session withdraws it:
+
+```sh
+/usr/local/bin/aether-internal ask --withdraw q-…
+```
+
+`ask --withdraw` (`coord.withdraw`, `aether_withdraw`) closes one of the
+session's own open questions, from `ask --owner` or a report's
+`questions`, as `withdrawn`: **Needs you** drops it, its default is never
+taken, and **Past questions** shows `The session withdrew it`. A
+needs-input report's own question is refused with `CodeInvalidParams`
+(`question q-… is your needs-input report's; your next report closes it`),
+since the report still shows on **Needs you**. A question another session
+asked is refused with `CodeNotFound`; one already answered, defaulted or
+otherwise closed with `CodeConflict`:
+`coord.withdraw: question q-… is already answered; read your inbox for what
+closed it`. A person's answer that loses to the withdrawal is refused with
+`question q-… is already withdrawn …: the session withdrew it`.
+`report --help` names `ask --withdraw` wherever `coord.status` lists
+`coord.report.questions`, so a session that mail does not wake, which
+files questions only with a report, learns it there.
 
 A text answer arrives as written, line breaks and spaces kept, after the
 attribution. The mail holds 4 KiB, so an answer that would not fit with its
