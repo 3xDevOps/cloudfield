@@ -267,6 +267,9 @@ func (d *DB) DeleteMemberWithPreferences(ctx context.Context, member, by domain.
 	if err = removeConnectors(ctx, tx, `member_id = ?`, member); err != nil {
 		return err
 	}
+	if err = recordMemberRemoved(ctx, tx, member); err != nil {
+		return err
+	}
 	if err = notFoundOnZeroRows(tx.ExecContext(ctx, `DELETE FROM members WHERE id = ?`, member)); err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			err = fmt.Errorf("store: delete member: %w", mapConstraint(err, ErrInUse))

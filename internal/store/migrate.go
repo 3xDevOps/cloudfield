@@ -3512,6 +3512,18 @@ DELETE FROM identity_invitations WHERE consumed_at IS NULL AND id IN
 	(SELECT invitation_id FROM member_devices WHERE invitation_id IS NOT NULL AND status = 'revoked');
 DELETE FROM member_devices WHERE invitation_id IS NOT NULL;
 `,
+	// v155: the sign-in accounts the server let go (store/identity.go):
+	// by removing their member, unlinking them, or the edge deleting them.
+	// Binding the account again forgets it.
+	`
+CREATE TABLE removed_accounts (
+	provider   TEXT NOT NULL,
+	subject    TEXT NOT NULL,
+	removed_at INTEGER NOT NULL,
+	reason     TEXT NOT NULL CHECK (reason IN ('member-removed', 'unlinked', 'account-deleted')),
+	PRIMARY KEY (provider, subject)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
