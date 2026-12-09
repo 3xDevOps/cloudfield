@@ -604,7 +604,7 @@ session), and `u` opens the next session that needs you, oldest first.
 
 A Finished or Failed row does not recede while no member has opened its session
 since it finished (`finish_unopened`, see [Session state](#session-state)): its title
-keeps the text colour and its accessible name says "Not opened yet" before
+stays `text-unread` at weight 500 and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
 An interrupted session, or a failed one with no report from its agent, is

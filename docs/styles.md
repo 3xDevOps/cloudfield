@@ -475,15 +475,16 @@ buttons still has one. The test also fails
 when a listed file already complies, so the lists only shrink.
 
 The same file checks contrast in both themes: `text` and `text-muted` on
-every surface and on `selection`, `text-recede` on chrome and
-`hover-chrome`, accent text on canvas and chrome,
+every surface and on `selection`, `text-recede` and `text-unread` on chrome
+and `hover-chrome`, accent text on canvas and chrome,
 `on-accent` on the primary fill and on the accent mark, `on-failed` and `on-done` on their fills, and the
 states and diff colours on canvas at 4.5:1; each state and the accent text
 on its own soft fill over canvas and chrome, and the sticky note's text and
 name on the note, at 4.5:1; control borders on canvas, raised and both
 hover fills, `icon-faint` and the chart series on canvas, and the agent
 colours on every surface and on `selection`, at 3:1. It fails when `text`
-is under 1.5:1 from `text-muted` or 2:1 from `text-recede`, when an agent colour equals a state,
+is under 1.5:1 from `text-muted`, when `text-unread` is under 2:1 from
+`text-recede`, when an agent colour equals a state,
 accent or primary colour, or when a chart series the code names (1 to 5 and 8)
 equals the primary fill. It also checks that every `text-*`
 and `bg-*` class in `components/ui/` names a token defined in `index.css`.
@@ -648,10 +649,10 @@ child a wire from the trunk to the row's left edge, level with the child's
 dot. The trunk ends at the last child's wire. Connectors stay in the indent,
 outside every row's hover, selection and focus box. A row that recedes shows
 its title, workspace prefix and time in `text-recede`, never with opacity,
-except while it is selected, since `text-recede` fails 4.5:1 on
+except while it is selected or dragged, since `text-recede` fails 4.5:1 on
 `selection`; a row that does not recede
 sets its title at weight 500. A finished row no member has
-opened yet keeps `text-text` at weight 500 (see
+opened yet is `text-unread` at weight 500 (see
 [dashboard-frontend.md](dashboard-frontend.md#sidebar)). A row's details box
 is a 288px floating surface docked flush to the row's right edge, its
 top-left corner square where it meets the row. Group headers
