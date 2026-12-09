@@ -439,7 +439,7 @@ func TestRetainedArtifactStalledSSHTransportReleasesSource(t *testing.T) {
 	for _, cause := range []string{"membership during data", "expiry during data", "write deadline", "membership during status"} {
 		t.Run(cause, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
+			e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 			key, viewer := addMember(t, e, "stalled evidence viewer", domain.RoleViewer, false)
 			packet := handlerPacket("stalled-capture", e.ws.ID, e.run.ID, e.member.ID)
 			packet.Captures = []protocol.DevArtifact{{ID: "capture", RunID: string(e.run.ID), ContentType: "image/png", Bytes: 64 << 10}}
@@ -505,7 +505,7 @@ func TestRetainedArtifactStalledSSHTransportReleasesSource(t *testing.T) {
 func TestRetainedArtifactResponsiveSSHDownloadAndRevocation(t *testing.T) {
 	for _, cause := range []string{"authorized download", "membership", "expiry"} {
 		t.Run(cause, func(t *testing.T) {
-			e := newTestEnv(t, nil)
+			e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 			key, viewer := addMember(t, e, "responsive evidence viewer", domain.RoleViewer, false)
 			packet := handlerPacket("responsive-capture", e.ws.ID, e.run.ID, e.member.ID)
 			packet.Captures = []protocol.DevArtifact{{ID: "capture", RunID: string(e.run.ID), ContentType: "image/png", Bytes: 3}}

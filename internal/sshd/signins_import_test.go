@@ -82,6 +82,7 @@ func newImportEnv(t *testing.T) *importEnv {
 		c.Homes, c.Logins, c.LoginSignIns = homes, logins, seam
 		c.Services.Linear = &api.Service{Keys: keys}
 		c.Services.Push = notices
+		c.revalidateInterval = time.Hour
 	})
 	key, alice := addMember(t, e, "Alice", domain.RoleCollaborator, false)
 	home, err := homes.Path(alice.ID)

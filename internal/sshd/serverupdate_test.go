@@ -469,7 +469,10 @@ func TestServerUpdatePendingMemberIsDeniedBothMethods(t *testing.T) {
 // Removing a member revokes the connection they already hold.
 func TestServerUpdateRemovedMemberIsDenied(t *testing.T) {
 	t.Parallel()
-	e := updateEnv(t, &stubUpdates{})
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.ServerUpdate = &stubUpdates{}
+		c.revalidateInterval = time.Hour
+	})
 	signer, member := addMember(t, e, "Gone", domain.RoleAdmin, false)
 	c := controlAs(t, e, signer)
 	if err := e.store.DeleteMember(context.Background(), member.ID, ""); err != nil {
