@@ -14,7 +14,7 @@
 <header class="top">
 <p class="brand"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="162" height="32"> <span>Edge</span></p>
 {{if .Account}}{{$t := .Title}}<div class="who">
-<span>Signed in with GitHub as {{template "account" .Account}}</span>
+<span class="github">Signed in with GitHub as {{template "account" .Account}}</span>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="small">Sign out</button></form>
 </div>
 <nav aria-label="Edge">
