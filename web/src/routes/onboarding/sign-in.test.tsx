@@ -68,6 +68,7 @@ async function paste(link: string) {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   forgetHandedLink()
   window.history.replaceState(null, '', '/')
@@ -79,7 +80,7 @@ describe('the first screen, signed out', () => {
     const { container } = render(<SignInScreen client={fakeApi()} />)
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
-    expect(screen.getByText('Every computer you sign in on reaches the same servers.')).toBeDefined()
+    expect(screen.getByText('Use your GitHub account to find your servers.')).toBeDefined()
     const buttons = screen.getAllByRole('button')
     expect(buttons.map((b) => b.textContent)).toEqual(['Sign in with GitHub'])
     expect(buttons[0].querySelector('svg')).not.toBeNull()
@@ -87,10 +88,12 @@ describe('the first screen, signed out', () => {
     expect(container.textContent).not.toMatch(/relay|edge|tailnet|SSH/i)
   })
 
-  it('shows the code large with a way to the sign-in page, then the servers once the gateway reports the sign-in', async () => {
+  it('shows the code large with one button that copies it and opens the sign-in page, then the servers once the gateway reports the sign-in', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     // The desktop shell refuses a blank window and opens the address itself.
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     seed()
     const client = fakeApi({
       localEdgeStatus: vi
@@ -107,9 +110,12 @@ describe('the first screen, signed out', () => {
 
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     expect(open).toHaveBeenLastCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
+    expect(screen.getByText('Enter this code in your browser.')).toBeDefined()
     expect(screen.getByRole('status').textContent).toBe('Waiting for you to confirm the code')
-    fireEvent.click(screen.getByRole('button', { name: 'Open the sign-in page' }))
-    expect(open).toHaveBeenLastCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
+    open.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code and open sign-in page' }))
+    expect(writeText).toHaveBeenCalledWith('WDJB-MJHT')
+    expect(open).toHaveBeenCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Sign in to Cloudfield')
 
     await vi.advanceTimersByTimeAsync(2000)
@@ -138,8 +144,18 @@ describe('the first screen, signed out', () => {
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Sign-in was replaced by another window. Try again.')
-    expect((screen.getByRole('button', { name: 'Sign in with GitHub' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((await screen.findByRole('alert')).textContent).toBe('Sign-in did not finish.Sign-in was replaced by another window. Try again.')
+    expect((screen.getByRole('button', { name: 'Sign in again' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('cancels a sign-in waiting on its code', async () => {
+    seed()
+    render(<SignInScreen client={fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: pending })) })} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByText('WDJB-MJHT')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
   })
 
   it('resumes a sign-in still pending', async () => {
@@ -160,8 +176,8 @@ describe('the first screen, signed out', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
 
-    expect((await screen.findByRole('alert')).textContent).toBe(text)
-    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish.${text}`)
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
 
   it('shows why a sign-in failed, word for word', async () => {
@@ -170,8 +186,22 @@ describe('the first screen, signed out', () => {
     const client = fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: { ...pending, state: 'failed' as const, error: text } })) })
     render(<SignInScreen client={client} />)
 
-    expect((await screen.findByRole('alert')).textContent).toBe(text)
-    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish.${text}`)
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
+  })
+
+  it('moves on when a terminal links this computer while the screen is open', async () => {
+    seed()
+    const status: LinkStatus = { server_configured: true, linked: true, addr: 'box.tail1234.ts.net:2222', user: 'alice', repo: '' }
+    const client = fakeApi({ localLinkStatus: vi.fn(async () => status) })
+    render(<SignInScreen client={client} />)
+    await screen.findByRole('button', { name: 'Sign in with GitHub' })
+
+    fireEvent.focus(window)
+
+    await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
+    expect(useStore.getState().linkStatus).toEqual(status)
+    expect(useStore.getState().route).toMatchObject({ name: 'onboarding' })
   })
 })
 
@@ -189,6 +219,7 @@ describe('the servers an account reaches', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
     const check =within(screen.getByRole('region', { name: 'Check build-box' }))
     expect(check.getByText(serverID)).toBeDefined()
+    expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
     expect(check.getByText('sudo cloudfield-server edge status')).toBeDefined()
     expect((await row('old-box')).textContent).toContain('Viewer · Offline')
     expect(client.localEdgeLink).not.toHaveBeenCalled()
@@ -242,10 +273,12 @@ describe('the servers an account reaches', () => {
       />,
     )
 
-    expect((await screen.findByText(/^No servers yet/)).textContent).toBe('No servers yet. Ask an admin to invite @octocat.')
-    fireEvent.click(screen.getByRole('button', { name: 'Set up your own server' }))
+    expect(await screen.findByRole('heading', { name: 'No servers yet' })).toBeDefined()
+    expect(screen.getByText('Ask an admin to invite @octocat, or set up a server.')).toBeDefined()
+    expect(screen.queryByRole('list', { name: 'Your servers' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('true')
     expect(
-      await screen.findByText('curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'),
+      screen.getByText('curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'),
     ).toBeDefined()
     expect(screen.getByText(/Setup ends by printing a claim link/)).toBeDefined()
   })
@@ -262,7 +295,7 @@ describe('the servers an account reaches', () => {
     await paste(claimLink)
 
     expect((await row('Your new server')).textContent).toContain('Claim link · makes @octocat its admin')
-    expect(screen.queryByText(/^No servers yet/)).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'No servers yet' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Claim' }))
     await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
     expect(client.localEdgeClaim).toHaveBeenCalledWith(claimCode, edge)
@@ -280,7 +313,7 @@ describe('the servers an account reaches', () => {
     await paste(joinLink)
 
     expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByText('build-box')).toHaveLength(1)
-    expect((await row('build-box')).textContent).toContain('Invite link · Admin')
+    expect((await row('build-box')).textContent).toContain('Admin · Invite link')
     fireEvent.click(screen.getByRole('button', { name: 'Join build-box' }))
     await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
     expect(client.localEdgeJoin).toHaveBeenCalledWith(joinLink)
@@ -444,7 +477,27 @@ describe('a link handed over by the OS', () => {
     fireEvent.click(await screen.findByRole('button', { name: `Join ${serverID}` }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
-    expect(screen.getByRole('alert').textContent).toBe(text)
+    expect(screen.getByRole('alert').textContent).toBe(`Signed out.${text}`)
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
+  })
+
+  it('signs out to switch accounts', async () => {
+    seed()
+    let out = false
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => (out ? { edges: [] } : signedIn)),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+      localEdgeLogout: vi.fn(async (signedOut: string) => {
+        out = true
+        return { edge: signedOut }
+      }),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
+    expect(client.localEdgeLogout).toHaveBeenCalledWith(edge)
     expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
   })
 
@@ -457,7 +510,7 @@ describe('a link handed over by the OS', () => {
     render(<SignInScreen client={client} />)
     useStore.setState({ route: { name: 'board', params: {} } })
     const unbind = bindRouteToUrl(useStore)
-    expect(await screen.findByText(/^No servers yet/)).toBeDefined()
+    expect(await screen.findByRole('heading', { name: 'No servers yet' })).toBeDefined()
 
     handOver('claim', claimLink)
     window.dispatchEvent(new HashChangeEvent('hashchange'))

@@ -26,6 +26,14 @@ function Logo() {
   )
 }
 
+function opened() {
+  forgetHandedLink()
+  const store = useStore.getState()
+  store.setOnboardingStep('Repository')
+  store.navigate('onboarding')
+  store.reconnect()
+}
+
 /**
  * The first screen: sign in with GitHub, then open a server the account
  * reaches. It fills the window, with no app chrome around it. "Link another
@@ -45,13 +53,20 @@ export function SignInScreen({ client = api }: { client?: Api }) {
     useStore.getState().navigate('board')
   }
 
-  const opened = () => {
-    forgetHandedLink()
-    const store = useStore.getState()
-    store.setOnboardingStep('Repository')
-    store.navigate('onboarding')
-    store.reconnect()
-  }
+  // A link made from a terminal while this screen is open reaches no stream,
+  // so coming back to the window asks the gateway again.
+  const readsLink = !linked && caps.hasLocal('link.status')
+  useEffect(() => {
+    if (!readsLink) return
+    const check = () =>
+      client.localLinkStatus().then((status) => {
+        if (!status.server_configured) return
+        useStore.getState().setLinkStatus(status)
+        opened()
+      }, () => {})
+    window.addEventListener('focus', check)
+    return () => window.removeEventListener('focus', check)
+  }, [client, readsLink])
 
   const claim = link?.kind === 'claim' ? parseClaim(link.link) : null
   let body
@@ -101,7 +116,7 @@ export function SignInScreen({ client = api }: { client?: Api }) {
         </div>
       )}
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-md flex-col items-center px-6 pt-[12vh] sm:pt-[20vh] pb-16">
+        <div className="mx-auto flex w-full max-w-md flex-col items-center px-6 pt-[28vh] pb-16 has-data-signed-in:pt-[12vh] sm:has-data-signed-in:pt-[20vh]">
           <Logo />
           <div className="mt-10 flex w-full flex-col items-center">{body}</div>
         </div>

@@ -331,8 +331,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 		if port != "2222" {
 			host = net.JoinHostPort(host, port)
 		}
-		line := "on your computer, on the same tailnet: in the Cloudfield app's Connect step choose\n" +
-			"     Tailscale and enter " + host + "; in a terminal:\n       " + show("cloudfield link "+host)
+		line := "on your computer, on the same tailnet, in a terminal:\n       " + show("cloudfield link "+host)
 		if web := options.Lookup("web-port").Value.String(); web != "0" {
 			url := "https://" + tailnetHost + "/"
 			if web != "443" {
@@ -344,8 +343,8 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 	}
 	switch {
 	case claimCode != "":
-		computer = append(computer, relayFrom+": in the Cloudfield app's Connect step choose Cloudfield relay, sign in\n"+
-			"     with GitHub and paste the claim link above; in a terminal:\n       "+claim(claimCode))
+		computer = append(computer, relayFrom+": in the Cloudfield app, sign in with GitHub and paste\n"+
+			"     the claim link above; in a terminal:\n       "+claim(claimCode))
 	case edgeURL != "" && owner == nil:
 		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+selfupdate.ServerCommand()+" edge claim-code"+configFlag(configPath)))
 		computer = append(computer, relayFrom+", sign in and claim the server with that code:\n       "+claim("<code>"))

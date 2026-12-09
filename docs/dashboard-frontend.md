@@ -1384,6 +1384,12 @@ read, the splash is skipped; a failed write never prevents startup. The
 session is marked in an effect rather than during rendering so React
 StrictMode does not suppress its own first launch.
 
+The opening runs on the clock, so it waits, its field asleep and the name
+undrawn, until the app's startup work is done: the first idle callback
+(`requestIdleCallback`), or 1000ms however busy the app stays. A field
+frame that comes more than 100ms late resumes where the last one left off
+instead of jumping ahead.
+
 It stays for at least 600ms, then fades when hydration succeeds or fails.
 A hung connection starts the fade at 2500ms even without a result. The fade
 lasts 260ms, releases pointer input as it begins and unmounts the splash at
@@ -1392,15 +1398,19 @@ A hydrate that lands before 600ms fades the splash while the opening is still
 playing; the rest of the name appears at once and dissolves with it.
 
 When the [sign-in screen](#sign-in-screen) is what it uncovers, the splash
-lands instead of fading: it waits until the opening has played (1440ms,
-`OPENING_MS`), or the 2500ms cap, then moves its lockup onto the sign-in
-screen's logo, the element marked `data-splash-target`, centre on centre
-and width on width, while the field and its background fade. Pointer input
-passes through from the start; the splash unmounts when the 520ms glide
-ends. While it is up it sets `data-splash` on `<html>`, which keeps the
-sign-in screen's logo and words hidden; removing it lets the logo stand
-where the lockup landed and the words rise in. A browser tab never sets it,
-so there the words rise in at once.
+lands instead of fading: it waits until the opening has played (1440ms
+after it started, `OPENING_MS`), or the 2500ms cap, which skips what is
+left of it, then moves its lockup onto the sign-in screen's logo, the
+element marked `data-splash-target`, centre on centre and width on width,
+while the field stops and it and its background fade. Pointer input passes
+through from the start. While it is up it sets `data-splash` on `<html>`,
+which keeps the sign-in screen's logo and words hidden; two thirds into the
+520ms glide it sets `data-splash="rise"` and the words rise in. When the
+glide's `transitionend` arrives (or at 620ms, for a glide with no distance)
+it removes `data-splash`, so the screen's own logo shows where the lockup
+landed, fades the lockup out over 160ms, since a lockup rastered mid-glide
+draws its strokes a little heavier, and unmounts. A browser tab never sets
+it, so there the words rise in at once.
 
 ### URL state
 
@@ -9985,40 +9995,49 @@ profile menu, Settings › This computer and the connection error page), and
 for a join or claim link the shell hands over. On the desktop a bare
 draggable row along its top holds the window controls; once a server is
 linked the row also holds **Back**, which forgets a handed link and returns
-to the board, or to the error page behind it. The column is at most 28rem
-wide, starting 20vh from the top (12vh on a phone), under the
-Cloudfield lockup, `cloudfield-logo-small.svg` at 200px wide: an image in
+to the board, or to the error page behind it. Every state shares one
+column, at most 28rem wide. Signed out it starts 28vh from the top, so the
+group sits a little above the middle and the logo keeps its place across
+the button, code and error states; the server list starts 20vh from the top
+(12vh on a phone). The column opens on the Cloudfield lockup, `cloudfield-logo-small.svg` at 200px wide: an image in
 the dark theme, a mask in `text` in the light one. The box carries
 `data-splash-target`, which the [launch splash](#launch-splash) lands on.
 
-Signed out it shows **Sign in to Cloudfield**, one line, **Every computer
-you sign in on reaches the same servers.**, and one primary button,
-**Sign in with GitHub** with the GitHub mark. A handed link replaces the
-line: a join link says to sign in with the GitHub account the invitation
-names, a claim link that claiming makes you its admin. The button runs the
-gateway's GitHub sign-in (`src/routes/onboarding/edge-link.tsx`), which
-keeps the device token: it opens the sign-in page, then the same screen
-shows the code in `text-stat` with a copy button, **Open the sign-in page**
-and `Waiting for you to confirm the code` while it polls `edge.status`
-every 2s. A sign-in already pending when the screen opens resumes. Errors,
-from `edge.login`, a failed sign-in or a sign-in another window replaced,
-show word for word above the button.
+Signed out it shows **Sign in to Cloudfield**, one line, **Use your GitHub
+account to find your servers.**, and one primary button, **Sign in with
+GitHub** with the GitHub mark. A handed link replaces the line: a join link
+says to sign in with the GitHub account the invitation names, a claim link
+that claiming makes you its admin. The button runs the gateway's GitHub
+sign-in (`src/routes/onboarding/edge-link.tsx`), which keeps the device
+token: it opens the sign-in page, then the line says `Enter this code in
+your browser.` over the code in `text-stat`, one primary button, **Copy
+code and open sign-in page**, `Waiting for you to confirm the code` while
+it polls `edge.status` every 2s, and a quiet **Cancel** back to the button.
+A sign-in already pending when the screen opens resumes. Errors, from
+`edge.login`, a failed sign-in or a sign-in another window replaced, show
+word for word in a failure callout titled `Sign-in did not finish.` above
+the button, which then reads **Sign in again**; a saved sign-in the edge
+revoked is titled `Signed out.`. While no server is linked, the screen asks
+`link.status` again whenever the window gets focus, so a link made from a
+terminal moves it on to the wizard.
 
 Signed in, the headline becomes **Your servers** over `Signed in as
-@<login>` with the account's avatar, and `src/routes/onboarding/servers.tsx`
-lists the servers `edge.servers` reports in one `InsetList`, each row with
-its state dot, its name, its role and Online or Offline, and its action:
+@<login>` with the account's avatar and a quiet **Sign out**, which calls
+`edge.logout` for that edge, and `src/routes/onboarding/servers.tsx` lists
+the servers `edge.servers` reports in one `InsetList`, each row with the
+shell's connection dot (filled in `state-done` online, hollow offline), its
+name, its role and Online or Offline, and its action:
 
 - **Open** on a server the edge lists. The edge supplies that server id,
   and an edge that lists a false id could send a first link to another
   server, so the row first unfolds `Check this server ID with an admin
-  before you open <name> on this computer.` with the id and the command
-  that prints it, and links (`edge.link`, which pins the host key the id
+  before you open <name> on this computer.` with the id, a copy button and
+  the command that prints it, and links (`edge.link`, which pins the host key the id
   derives from) only on **Trust and open**; **Cancel** folds it. The
   server this computer already links opens the board without a link.
 - **Join** on the row of a join link, named by the listed server it
-  invites to when the edge lists it, else by its server id, with `Invite
-  link` and the role. It sends the link to `edge.join`, which pins the host
+  invites to when the edge lists it, else by its server id, with the role
+  and `Invite link`, and no dot until the server is the account's. It sends the link to `edge.join`, which pins the host
   key the link's server id derives from.
 - **Claim** on a claim link's `Your new server` row (`Claim link · makes
   @<login> its admin`). It sends the code to `edge.claim` through the edge
@@ -10031,9 +10050,10 @@ pasted. **Have a claim or invite link?** takes either link, or a bare claim
 code, and **Use link** turns it into that row; anything else answers `That
 is not a claim or invite link.` A claim link naming another edge than the
 one signed in to moves the sign-in there, as a handed one does. With no
-servers and no link the list says `No servers yet. Ask an admin to invite
-@<login>.`, and the **Set up your own server** disclosure shows the install
-command (`--role server`) and that setup prints the claim link.
+servers and no link an `EmptyState` replaces the list, **No servers yet**,
+`Ask an admin to invite @<login>, or set up a server.`, and the
+**Set up your own server** disclosure, which shows the install command
+(`--role server`) and that setup prints the claim link, starts open.
 
 A link's refusal shows on its row word for word, including a server's
 `device-pending` text; nothing retries by itself. `join-wrong` adds **Sign

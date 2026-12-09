@@ -102,8 +102,8 @@ next:
        sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
   2. on your computer, install Cloudfield if it is not there yet (Windows: docs/install.md):
        curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
-  3. on your computer: in the Cloudfield app's Connect step choose Cloudfield relay, sign in
-     with GitHub and paste the claim link above; in a terminal:
+  3. on your computer: in the Cloudfield app, sign in with GitHub and paste
+     the claim link above; in a terminal:
        cloudfield login
        cloudfield link --claim <server id>-<secret>
   4. optional, to run agents from ChatGPT or Claude, on that computer:
@@ -116,8 +116,7 @@ alternative for a computer off the tailnet; do one or the other, because the
 first link makes its account the super admin:
 
 ```
-  3. on your computer, on the same tailnet: in the Cloudfield app's Connect step choose
-     Tailscale and enter my-server.tail1234.ts.net; in a terminal:
+  3. on your computer, on the same tailnet, in a terminal:
        cloudfield link my-server.tail1234.ts.net
      or, with nothing installed, open https://my-server.tail1234.ts.net/ in a browser there
 ```
@@ -179,8 +178,9 @@ an admin works the same way and makes a row with **Join**. A server already
 in the list opens with **Open**; the first time on a computer, the row shows
 the server's ID and opens it only on **Trust and open**, so check that ID
 with an admin (`sudo cfd-server edge status` prints it). With no servers the
-list says **No servers yet** and names the account an admin should invite;
-**Set up your own server** shows the install command.
+screen says **No servers yet**, names the account an admin should invite,
+and shows the install command under **Set up your own server**. Signed in
+with the wrong GitHub account, click **Sign out** beside its name.
 
 Or in a terminal:
 

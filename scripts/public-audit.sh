@@ -133,10 +133,10 @@ stays_line 'packaging/systemd/aether\.slice' 'Documentation=https://github\.com/
 # that moved the hints to cloudfield (#1531 to #1588, "What stays").
 # The argument is or can be an aether:// link:
 stays '(internal/edge/proto/refused\.go|docs/(edge|teams)\.md)' 'or run: aether link <link>' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays 'web/src/routes/(members/sign-ins|onboarding/connect-step|onboarding/edge-link)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'web/src/routes/(members/sign-ins|onboarding/sign-in)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/(agents|teams)\.md' 'aether link`? on Windows' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/edge\.md' 'run `aether link <link>`' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays 'docs/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see edge-link.tsx
+stays 'docs/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see sign-in.tsx
 stays 'docs/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a Windows user: the dashboard's link command, see sign-ins.tsx
 # Shown only on Windows:
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
