@@ -154,27 +154,30 @@ func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 	}
 }
 
-// The server list says where the account is invited and has not joined:
-// not where it is a member or the owner. A server it has neither stays
-// unlisted, and only an invited row carries the field.
+// The server list says where the account is invited and joins by signing
+// in: not where it is a member or the owner, nor where its invitation is
+// one an older server sent or that links it to an existing member, which
+// needs its link. A server it has neither stays unlisted, and only an
+// invited row carries the field.
 func TestServersMarkInvitations(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	b := signedInBrowser(t, h)
 	tok := approvedDevice(t, h, b)
 	me := sessionAccount(t, h, b)
-	owned, member, invited, neither := testServerID(t), testServerID(t), testServerID(t), testServerID(t)
+	owned, member, invited, linked, neither := testServerID(t), testServerID(t), testServerID(t), testServerID(t), testServerID(t)
 	h.claim(t, owned, "owned", me)
-	for _, id := range []string{member, invited, neither} {
+	for _, id := range []string{member, invited, linked, neither} {
 		h.claim(t, id, id, edgeproto.Account{Provider: "github", Subject: "99"})
 	}
 	expires := h.clock.Now().Add(edgeproto.InvitationTTL)
 	for id, entries := range map[string][]edgeproto.DirectoryEntry{
 		member: {
 			{Kind: edgeproto.EntryMember, Provider: me.Provider, Subject: me.Subject, Role: "collaborator"},
-			{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "admin", ExpiresAt: expires},
+			{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "admin", ExpiresAt: expires, JoinBySignIn: true},
 		},
-		invited: {{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "viewer", ExpiresAt: expires}},
+		invited: {{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "viewer", ExpiresAt: expires, JoinBySignIn: true}},
+		linked:  {{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "admin", ExpiresAt: expires}},
 		neither: {{Kind: edgeproto.EntryInvitation, Provider: "github", Login: "someone-else", Role: "viewer", ExpiresAt: expires}},
 	} {
 		if err := h.svc.ReplaceDirectory(ctx, id, edgeproto.Directory{Entries: entries}); err != nil {
@@ -191,11 +194,11 @@ func TestServersMarkInvitations(t *testing.T) {
 	for _, s := range raw.Servers {
 		got[s["id"].(string)] = s["invited"]
 	}
-	if want := map[string]any{owned: nil, member: nil, invited: true}; fmt.Sprint(got) != fmt.Sprint(want) {
+	if want := map[string]any{owned: nil, member: nil, invited: true, linked: nil}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("invited by server = %v, want %v", got, want)
 	}
-	if _, page := b.get(t, "/servers"); strings.Count(page, `badge invited`) != 1 || !strings.Contains(page, "To join, open the Cloudfield app") {
-		t.Fatalf("Servers page marks %d servers Invited, want 1:\n%s", strings.Count(page, `badge invited`), page)
+	if _, page := b.get(t, "/servers"); strings.Count(page, `badge invited`) != 2 || strings.Count(page, "To join, open the Cloudfield app") != 1 {
+		t.Fatalf("Servers page marks %d servers Invited, want 2, one of them joined by signing in:\n%s", strings.Count(page, `badge invited`), page)
 	}
 }
 

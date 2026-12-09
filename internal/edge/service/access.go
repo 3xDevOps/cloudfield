@@ -294,8 +294,9 @@ func (s *Service) revokeDevice(ctx context.Context, accountID int64, deviceID st
 }
 
 // servers lists the servers account a can reach, with its role on each.
-// Invited is set where a neither owns the server nor has a membership
-// entry, so only an invitation lists it.
+// Member is set where a's directory entry is a membership, not an
+// invitation. Invited is set where only invitations list the server and
+// one of them a joins by signing in.
 func (s *Service) servers(ctx context.Context, a edgeproto.Account) ([]serverRow, error) {
 	all, err := s.store.AccountAccess(ctx, a)
 	if err != nil {
@@ -311,12 +312,16 @@ func (s *Service) servers(ctx context.Context, a edgeproto.Account) ([]serverRow
 		member := slices.ContainsFunc(acc.Entries, func(e edgeproto.DirectoryEntry) bool {
 			return e.Kind == edgeproto.EntryMember && e.Matches(a, now)
 		})
+		joins := slices.ContainsFunc(acc.Entries, func(e edgeproto.DirectoryEntry) bool {
+			return e.JoinBySignIn && e.Matches(a, now)
+		})
 		out = append(out, serverRow{
 			ServerInfo: edgeproto.ServerInfo{
 				ID: acc.ServerID, Name: acc.Name, Role: role, Online: s.link.Online(acc.ServerID),
-				AccessPolicy: acc.AccessPolicy, Kind: acc.Kind, Invited: !member && !acc.Owner,
+				AccessPolicy: acc.AccessPolicy, Kind: acc.Kind, Invited: joins && !member && !acc.Owner,
 			},
-			Owner: acc.Owner,
+			Owner:  acc.Owner,
+			Member: member,
 		})
 	}
 	return out, nil
@@ -324,5 +329,6 @@ func (s *Service) servers(ctx context.Context, a edgeproto.Account) ([]serverRow
 
 type serverRow struct {
 	edgeproto.ServerInfo
-	Owner bool
+	Owner  bool
+	Member bool
 }

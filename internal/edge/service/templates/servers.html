@@ -3,7 +3,7 @@
 <ul class="rows">
 {{range .Data}}<li>
 <div class="row-text">
-<p class="name">{{.Name}} {{if .Online}}<span class="badge online">Online</span>{{else}}<span class="badge paused">Not connected</span>{{end}}{{if .Invited}} <span class="badge invited">Invited</span>{{end}}</p>
+<p class="name">{{.Name}} {{if .Online}}<span class="badge online">Online</span>{{else}}<span class="badge paused">Not connected</span>{{end}}{{if not (or .Owner .Member)}} <span class="badge invited">Invited</span>{{end}}</p>
 <p class="meta"><span>{{.Role}}</span> · <span>runs on {{if eq .Kind "hosted"}}Cloudfield's hardware{{else}}its owner's hardware{{end}}</span> · <span>access: {{if eq .AccessPolicy "account"}}signing in is enough{{else}}approved devices only{{end}}</span></p>
 <p class="meta"><code>{{.ID}}</code></p>
 {{if .Invited}}<p class="meta">To join, open the Cloudfield app, sign in with GitHub and select Join. The invitation link works too.</p>{{end}}

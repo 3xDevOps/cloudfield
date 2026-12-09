@@ -292,7 +292,7 @@ func (s *Service) mcpChoose(w http.ResponseWriter, r *http.Request, v visitor) e
 	var ready, other []choice
 	for _, row := range rows {
 		c := choice{ServerInfo: row.ServerInfo}
-		if row.Invited {
+		if !row.Member && !row.Owner {
 			c.Reason = "you are invited but have not joined; join it in the Cloudfield app first"
 		} else if err = s.offer(&c, v.Account.Account, q, now, edgeproto.VersionConnectorSignIn); err != nil {
 			return err

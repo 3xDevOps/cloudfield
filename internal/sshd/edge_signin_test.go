@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -217,6 +218,29 @@ func TestJoinBySigningInRefusals(t *testing.T) {
 				t.Fatalf("devices after the refusal = %d; want %d", len(after), len(devices))
 			}
 		})
+	}
+}
+
+// The directory the server pushes marks the invitations an account joins
+// by signing in, those that add a member, and not a link to an existing
+// member, so the edge offers Join only where it works.
+func TestDirectoryMarksInvitationsJoinedBySigningIn(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "dana", Role: domain.RoleViewer})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
+	entries, err := e.srv.EdgeDirectory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, en := range entries {
+		if en.Kind == edgeproto.EntryInvitation {
+			got[en.Login] = en.JoinBySignIn
+		}
+	}
+	if want := map[string]bool{"dana": true, "octo": false}; !maps.Equal(got, want) {
+		t.Fatalf("invitations joined by signing in = %v, want %v", got, want)
 	}
 }
 

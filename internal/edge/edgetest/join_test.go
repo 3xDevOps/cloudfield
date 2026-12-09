@@ -43,7 +43,7 @@ func invitedOn(t *testing.T, c *client, serverID string) bool {
 // invitee as invited, the invitee links it by its id with no link, and is
 // a member with the invited role on that device and every other one its
 // account signs in on. An invitation that binds an account to an existing
-// member still takes its link.
+// member still takes its link, and the edge does not mark it invited.
 func TestJoinBySigningIn(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -84,6 +84,9 @@ func TestJoinBySigningIn(t *testing.T) {
 	linkRes := call[protocol.MemberInvitationResult](t, h.control(bo, a), protocol.MethodMemberIdentityLink,
 		protocol.MemberIdentityLinkParams{Login: ca.user.Login})
 	waitRole(t, ca, a.id, "collaborator")
+	if invitedOn(t, ca, a.id) {
+		t.Fatal("carol's server list marks an account link invited, which signing in does not join")
+	}
 	_, err = h.linkByID(ca, a)
 	var refused *edgeproto.Refused
 	if !errors.As(err, &refused) || refused.Kind != edgeproto.RefusedInvitationNeedsLink {

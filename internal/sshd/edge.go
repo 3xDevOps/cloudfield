@@ -868,7 +868,8 @@ func edgeDirectory(ctx context.Context, ids store.IdentityStore, ml MemberLister
 		}
 		if ok && now.Before(inv.ExpiresAt) {
 			entries = append(entries, edgeproto.DirectoryEntry{Kind: edgeproto.EntryInvitation,
-				Provider: inv.Provider, Login: inv.Login, Email: inv.Email, Role: role, ExpiresAt: inv.ExpiresAt.UTC()})
+				Provider: inv.Provider, Login: inv.Login, Email: inv.Email, Role: role, ExpiresAt: inv.ExpiresAt.UTC(),
+				JoinBySignIn: inv.Member == ""})
 		}
 	}
 	if len(entries) > edgeproto.MaxDirectoryEntries {

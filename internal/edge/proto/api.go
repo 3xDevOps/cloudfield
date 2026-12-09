@@ -276,8 +276,9 @@ func ParseServerKind(s string) (ServerKind, error) {
 // the policy the server announced in its hello and Kind is the edge's
 // record; read them with ParseAccessPolicy and ParseServerKind. Both are
 // the edge's statement, for display: the server enforces its own policy.
-// Invited is set when only an open invitation lists the server: the
-// account has not joined it yet. An edge before it sends none.
+// Invited is set when the account has not joined the server and an open
+// invitation it joins by signing in lists it (DirectoryEntry.JoinBySignIn).
+// An edge before it sends none, and an older server's invitations get none.
 type ServerInfo struct {
 	ID           string       `json:"id"`
 	Name         string       `json:"name"`

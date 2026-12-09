@@ -326,3 +326,36 @@ func storedSubjects(t *testing.T, s *Store, serverID string) []string {
 	}
 	return out
 }
+
+// A directory that differs only in which invitations join by signing in,
+// as when a server updates to a release that marks them, is stored, and
+// read back with the mark.
+func TestDirectoryStoresJoinBySignIn(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	invited := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "4242", Login: "invited", IdentityAt: testNow}
+	entries := []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: "invited",
+		Role: "viewer", ExpiresAt: testNow.Add(time.Hour)}}
+	marked := func() bool {
+		t.Helper()
+		acc, err := s.ServerAccess(ctx, serverA, invited)
+		if err != nil || len(acc.Entries) != 1 {
+			t.Fatalf("access = %+v, %v; want one entry", acc, err)
+		}
+		return acc.Entries[0].JoinBySignIn
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, entries); err != nil {
+		t.Fatal(err)
+	}
+	if marked() {
+		t.Fatal("an unmarked invitation reads back joined by signing in")
+	}
+	entries[0].JoinBySignIn = true
+	if err := s.ReplaceDirectory(ctx, serverA, entries); err != nil {
+		t.Fatal(err)
+	}
+	if !marked() {
+		t.Fatal("the push that marks the invitation was not stored")
+	}
+}

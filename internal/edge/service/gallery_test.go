@@ -58,7 +58,7 @@ func galleryStates(t *testing.T) []galleryState {
 	hosted := srv(3, "team-build-server-in-the-frankfurt-region-number-two", "member", true, edgeproto.PolicyApprovedDevices, edgeproto.ServerHosted)
 	invited := srv(7, "build-box", "collaborator", true, edgeproto.PolicyAccount, edgeproto.ServerSelfHosted)
 	invited.Invited = true
-	rows := []serverRow{{ServerInfo: moss, Owner: true}, {ServerInfo: fern}, {ServerInfo: hosted}, {ServerInfo: invited}}
+	rows := []serverRow{{ServerInfo: moss, Owner: true}, {ServerInfo: fern, Member: true}, {ServerInfo: hosted, Member: true}, {ServerInfo: invited}}
 
 	devices := []edgestore.Device{
 		{ID: "dev-1", Key: edgeproto.DeviceKeyLine(fixtureKey(t, 4)), Label: "laptop", CreatedAt: at.Add(-72 * time.Hour), LastUsedAt: at},

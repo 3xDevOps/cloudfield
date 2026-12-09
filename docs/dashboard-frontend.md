@@ -9122,7 +9122,9 @@ grants, "@login can now sign in to Cloudfield with GitHub and join. You can
 also send them this link.", the link in a read-only field with **Copy link**,
 when the invitation expires, that it stays under **Invitations** until they
 join, and **Invite another**, which keeps the role and workspaces. Revoking
-an invitation confirms that the person "can no longer join this server". On a phone the form's
+an invitation that adds a member confirms that the person "can no longer join
+this server"; revoking a link to an existing member, that they "can no longer
+sign in as <member> with this link". On a phone the form's
 **Cancel** and **Create invite** stay pinned to the bottom of the sheet.
 When `server.edge` shows no edge URL,
 or an edge that has not recorded the server (no owner and not claimed), the
@@ -10208,7 +10210,8 @@ disconnects <server> and the other servers this computer reaches through
 the servers `edge.servers` reports in one `InsetList`, each row with the
 shell's connection dot (filled in `state-done` online, hollow offline), its
 name (muted offline), its role and Online or Offline (Invited on a server
-the account is invited to), and its action:
+the edge marks `invited`, one the account joins by signing in), and its
+action:
 
 - **Open** on a server the edge lists. The edge supplies that server id,
   and an edge that lists a false id could send a first link to another
@@ -10232,12 +10235,15 @@ the account is invited to), and its action:
   the link names; the gateway pins the host key the code's server id
   derives from.
 
-An edge older than the `invited` field lists such a server with **Open**,
-which joins the same way on a server of this release. **Have a link to a
-server?** (placeholder `Paste an invite or claim link` in the UI font; a
-pasted link shows in the code font) takes either link, or a bare claim code,
-and **Use link** turns it into that row; anything else answers `That is not
-a claim or invite link.` A claim link naming another edge than the
+A server the account is invited to that the edge does not mark shows
+**Open**. For an invitation that links the account to an existing member, or
+one from a server older than the mark, the server's refusal asks for the
+invitation's link; on an edge older than the mark, **Open** joins a server of
+this release as **Join** does. **Have a link to a server?** (placeholder
+`Paste an invite or claim link` in the UI font; a pasted link shows in the
+code font) takes either link, or a bare claim code, and **Use link** turns it
+into that row; anything else answers `That is not a claim or invite link.` A
+claim link naming another edge than the
 one signed in to moves the sign-in there, as a handed one does. With no
 servers and no link a bordered box the list's width replaces it, with one
 muted line, `No servers yet. Ask the person who runs your server to invite

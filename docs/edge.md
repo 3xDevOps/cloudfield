@@ -734,11 +734,14 @@ machine already uses, else `https://edge.cloudfield.ai`
 `cfd servers` shows the access policy each server announced to the edge:
 `account` for every server of this release, `approved-devices` for an older
 one that still has a person approve each device. The edge's server list
-(`GET /v1/servers`) sets `"invited": true` on a server that only an open
-invitation lists, which the account has not joined. `cfd servers` shows it as
-`yes` under `INVITED` and prints the command that joins it. An edge older than
-this release sends no such field; a server you are invited to then looks like
-any other until you join it.
+(`GET /v1/servers`) sets `"invited": true` on a server the account has not
+joined where an open invitation that adds a new member names it: the account
+joins that one by signing in. A server marks those invitations in the
+directory it pushes (`join_by_sign_in`). `cfd servers` shows the mark as `yes`
+under `INVITED` and prints the command that joins the server. An invitation
+that links an account to an existing member, one from a server older than this
+release, and every server on an edge older than this release get no mark: the
+server is listed like any other, and joining it needs the invitation's link.
 
 `cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm
@@ -764,8 +767,8 @@ safest first:
 | `cfd link <server id>` | The admin, from Settings → Remote access or `sudo cfd-server edge status` | The admin and the channel. The edge cannot substitute another server |
 | `cfd link --from-edge <server id>` | `cfd servers`, which the edge supplies | The edge. One that lists a false id can send your first link to another server |
 
-On a server your account is invited to, `cfd link <server id>` and `--from-edge`
-join it ([teams.md](teams.md#through-an-edge)).
+On a server `cfd servers` marks invited, `cfd link <server id>` and
+`--from-edge` join it ([teams.md](teams.md#through-an-edge)).
 
 `--from-edge` shows the server's name, id, host key and policy, then asks `link
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
@@ -865,10 +868,10 @@ id>#<secret>`. Opening it shows a page that opens the desktop app (**Open in
 Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**, or
 run `aether link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
-no claim secret passes through the edge. The page also says the invited
-account can open the app, sign in with GitHub and select **Join** instead.
-Until you join, the edge's Servers page marks that server **Invited** and says
-the same. A link whose server id or invitation id is
+no claim secret passes through the edge. Until you join, the edge's Servers
+page marks that server **Invited**, and, for an invitation the account joins by
+signing in, says to open the app, sign in with GitHub and select **Join**. A
+link whose server id or invitation id is
 malformed gets a 404 page that says so.
 
 ### Access policy
