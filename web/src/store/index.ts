@@ -106,7 +106,7 @@ export type RootState = ServerSlice &
   EndedItemsSlice &
   UiSlice
 
-/** Only view preferences survive a reload; server data is re-hydrated. */
+/** Only view preferences and the current dashboard location survive a reload; server data is re-hydrated. */
 const persistedUi = (s: RootState) => ({
   theme: s.theme,
   textSize: s.textSize,
@@ -131,6 +131,7 @@ const persistedUi = (s: RootState) => ({
   filesScope: s.filesScope,
   savedFileTabs: s.savedFileTabs,
   ownerFilter: s.ownerFilter,
+  route: s.route,
   boardViews: s.boardViews,
   boardMapAllWorkspaces: s.boardMapAllWorkspaces,
   boardMapViewports: s.boardMapViewports,
@@ -269,9 +270,14 @@ export function createRootStore() {
         // `fontSize`, so a corrupted `terminalFontSize` is guarded here.
         merge: (persisted, current) => {
           const stored = (persisted ?? {}) as PersistedState
+          const query = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search)
+          const addressHasRoute = query?.has('run') === true || query?.has('page') === true
           return {
             ...current,
             ...stored,
+            // A deep link or a phone's bare address wins; a desktop relaunch
+            // starts at the gateway root and resumes the saved location.
+            route: current.route.name === 'board' && !addressHasRoute && stored.route ? stored.route : current.route,
             theme: stored.theme === 'light' || stored.theme === 'system' ? stored.theme : current.theme,
             boardViews: normalizeBoardViews(stored.boardViews),
             boardMapAllWorkspaces: stored.boardMapAllWorkspaces === true,

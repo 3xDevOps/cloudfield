@@ -14,6 +14,27 @@ describe('aether.ui persistence', () => {
     expect(setItem).toHaveBeenCalledTimes(2)
     expect(stored().state.ownerFilter).toBe('mem_bob')
   })
+  it('keeps the owner filter and open session across a new store', () => {
+    const store = createRootStore()
+    store.getState().setOwnerFilter('mem_bob')
+    store.getState().navigate('run', { runId: 'run_1', view: 'session' })
+
+    const reloaded = createRootStore()
+
+    expect(reloaded.getState()).toMatchObject({
+      ownerFilter: 'mem_bob',
+      route: { name: 'run', params: { runId: 'run_1', view: 'session' } },
+    })
+  })
+  it('uses an explicit URL route over the saved location', () => {
+    const store = createRootStore()
+    store.getState().navigate('run', { runId: 'run_saved' })
+    window.history.replaceState(null, '', '/?run=run_link')
+
+    const reloaded = createRootStore()
+
+    expect(reloaded.getState().route).toEqual({ name: 'run', params: { runId: 'run_link' } })
+  })
 
   it('retries a preference write the browser refused', () => {
     const store = createRootStore()
