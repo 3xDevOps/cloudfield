@@ -4161,8 +4161,7 @@ The actions, in order:
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
    alone in control ([Multiplayer controls](#multiplayer-controls)),
-   **Captures…** and
-   **Raw events…**, then **Close
+   **Captures…**, **Raw events…** and **Copy session ID**, then **Close
    session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
    and **Free sandbox…** confirm first. Where the server offers
    `run.children.allow`, the owner of a live session also gets
