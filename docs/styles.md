@@ -287,7 +287,8 @@ The other primitives with motion or a fixed size:
   `opensUp`: the arrow points up, the panel opens above the row and the
   arrow turns down, so the row stays under the pointer and repeated clicks
   open and close it in place. The notes strip's own button does the same.
-  The sleep row at the top of the Terminal view opens downward.
+  The sleep row at the top of the Terminal view, and the **Wake failed**
+  row it turns into (a `CalloutRow` with `opensUp={false}`), open downward.
 - `FadeStrip` scrolls a row sideways with no scrollbar and masks whichever
   edge hides content over 22px, so the fade matches any surface.
 - `CountBadge` is an 18px chip of tabular figures; a count changes at once.
