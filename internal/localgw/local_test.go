@@ -171,7 +171,7 @@ func TestLocalLinkApplySurfacesDialError(t *testing.T) {
 	}
 	addr := listener.Addr().String()
 	_ = listener.Close()
-	g := newVerbGateway(t, &verbStubBackend{}, cli.Config{})
+	g := newVerbGateway(t, &verbStubBackend{}, cli.Config{Addr: addr})
 	defer func() { _ = g.Close() }()
 	rec := do(g, http.MethodPost, "/local/v1/link.apply", `{"addr":"`+addr+`"}`, true)
 	if rec.Code != http.StatusConflict {
@@ -180,6 +180,18 @@ func TestLocalLinkApplySurfacesDialError(t *testing.T) {
 	perr := decodeError(t, rec.Body.Bytes())
 	if perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "cli: dial "+addr) {
 		t.Fatalf("error = %+v", perr)
+	}
+}
+
+// link.apply links again only an address this computer links already: a
+// new one, which would sign in by a tailnet login alone, gets the way in.
+func TestLocalLinkApplyRefusesANewAddress(t *testing.T) {
+	g := newVerbGateway(t, &verbStubBackend{}, cli.Config{})
+	defer func() { _ = g.Close() }()
+	rec := do(g, http.MethodPost, "/local/v1/link.apply", `{"addr":"box.tail1234.ts.net"}`, true)
+	perr := decodeError(t, rec.Body.Bytes())
+	if rec.Code != http.StatusConflict || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "sign in with GitHub") {
+		t.Fatalf("link.apply of a new address = %d %+v, want the way in", rec.Code, perr)
 	}
 }
 

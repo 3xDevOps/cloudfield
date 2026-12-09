@@ -31,8 +31,7 @@ func init() {
 		usage: "cloudfield link <join-link> [flags]\n" +
 			"cloudfield link --claim <link|code> [flags]\n" +
 			"cloudfield link <server-id> [--addr <host[:port]>] [flags]\n" +
-			"cloudfield link --from-edge <server-id> [--yes] [flags]\n" +
-			"cloudfield link <tailnet-host[:port]> [flags]",
+			"cloudfield link --from-edge <server-id> [--yes] [flags]",
 		example: "cloudfield link '<invite link>'\n" +
 			"cloudfield link --claim <claim-link> --repo ~/src/app\n" +
 			"cloudfield link --from-edge <server-id>",
@@ -83,7 +82,7 @@ func linkUsage() string {
 	link := verbatimCommand()
 	return named("usage: " + link + " link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
 		"       " + link + " link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
-		"       cloudfield link <server id | tailnet address> [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
+		"       cloudfield link <server id> [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
 		"       cloudfield link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]")
 }
 

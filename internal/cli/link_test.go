@@ -297,8 +297,35 @@ func TestLinkEndsWhenServerInfoIsNeverAnswered(t *testing.T) {
 		}
 	}()
 
-	_, err = Link(ctx, LinkOptions{Addr: listener.Addr().String()}, Config{})
+	addr := listener.Addr().String()
+	_, err = Link(ctx, LinkOptions{Addr: addr}, Config{Addr: addr})
 	if err == nil || !strings.Contains(err.Error(), "server.info: context canceled") {
 		t.Fatalf("Link = %v, want server.info ended by the context", err)
+	}
+}
+
+// A link by address alone signs in by a tailnet login, which admits nobody
+// new: one this computer does not have yet is refused with the way in,
+// before any dial, and one it has, default or named, links again.
+func TestLinkByANewAddressIsRefused(t *testing.T) {
+	testhome.Isolate(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close()
+	_, err = Link(context.Background(), LinkOptions{Addr: addr}, Config{Addr: "other:2222", Links: []NamedLink{{Name: "edge", ServerID: "srv", Addr: addr}}})
+	if err == nil || !strings.Contains(err.Error(), "admits nobody new: sign in with GitHub, run ") ||
+		!strings.Contains(err.Error(), " link '<invite link>'; a member links a server by its id: ") || strings.Contains(err.Error(), "dial") {
+		t.Fatalf("Link to a new address = %v, want the way in and no dial", err)
+	}
+	for name, prev := range map[string]Config{
+		"default": {Addr: addr},
+		"named":   {Addr: "other:2222", Links: []NamedLink{{Name: "box", Addr: addr}}},
+	} {
+		if _, lerr := Link(context.Background(), LinkOptions{Addr: addr}, prev); lerr == nil || !strings.Contains(lerr.Error(), "cli: dial "+addr) {
+			t.Errorf("%s: Link to an address already linked = %v, want it dialed", name, lerr)
+		}
 	}
 }

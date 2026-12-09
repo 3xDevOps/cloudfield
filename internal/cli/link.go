@@ -194,8 +194,10 @@ func namedLink(name string, cfg Config) NamedLink {
 // live connection. The caller owns the connection and must close it or adopt it.
 // With a server id the link goes through DialLinked, and Addr, when set,
 // is the direct address tried before the edge. A claim goes through
-// DialClaim, a join through DialJoin. ctx ends the dial and the
-// server.info call that follows it.
+// DialClaim, a join through DialJoin. An address alone, which signs in by
+// a tailnet login, only links again a server prev links at it: a tailnet
+// login admits nobody new. ctx ends the dial and the server.info call that
+// follows it.
 func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error) {
 	cfg := Config{Addr: normalizeAddr(opts.Addr), User: "aether", EdgeURL: opts.EdgeURL, ServerID: opts.ServerID}
 	var (
@@ -231,6 +233,10 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 		if err == nil {
 			cfg.EdgeURL, cfg.ServerID = conn.cfg.EdgeURL, conn.cfg.ServerID
 		}
+	case cfg.ServerID == "" && !prev.linksAddr(cfg.Addr):
+		name := SelfCommand()
+		return LinkResult{}, fmt.Errorf("cli: a link by address signs in by a tailnet login, which admits nobody new: sign in with GitHub, "+
+			"run %[1]s login, then %[1]s link '<invite link>'; a member links a server by its id: %[1]s link <server id> --addr %[2]s", name, cfg.Addr)
 	default:
 		conn, err = DialContext(ctx, cfg)
 	}
@@ -289,6 +295,13 @@ func serverInfo(ctx context.Context, conn *Conn) (protocol.ServerInfoResult, err
 		return info, fmt.Errorf("cli: %s: %w", protocol.MethodServerInfo, ctx.Err())
 	}
 	return info, err
+}
+
+// linksAddr reports whether c, or one of its named links, links addr by
+// address alone.
+func (c Config) linksAddr(addr string) bool {
+	return c.ServerID == "" && c.Addr == addr ||
+		slices.ContainsFunc(c.Links, func(l NamedLink) bool { return l.ServerID == "" && l.Addr == addr })
 }
 
 // accepts reports whether known_hosts already holds key for the address
