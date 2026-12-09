@@ -109,21 +109,26 @@ func TestJoinBySigningInTakesTheNewestInvitation(t *testing.T) {
 	}
 }
 
-// An account that stops being a member's, removed with its member or
-// unlinked from it, does not join again by signing in through an
-// invitation left open from before: here the older of two octo matched.
+// An account that stops being a member's, removed with its member,
+// unlinked from it or deleted at the edge, does not join again by signing
+// in through an invitation left open from before: here the older of two
+// octo matched. A link of octo to another member stays open, since it
+// takes its secret.
 func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
-		method string
-		params func(m domain.MemberID) any
+		remove func(t *testing.T, e *testEnv, m domain.MemberID) error
 	}{
-		{name: "member removed", method: protocol.MethodMemberRemove, params: func(m domain.MemberID) any {
-			return protocol.MemberRemoveParams{MemberID: string(m)}
+		{name: "member removed", remove: func(t *testing.T, e *testEnv, m domain.MemberID) error {
+			return controlClient(t, e).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(m)}, nil)
 		}},
-		{name: "account unlinked", method: protocol.MethodMemberIdentityRemove, params: func(m domain.MemberID) any {
-			return protocol.MemberIdentityRemoveParams{MemberID: string(m), Provider: octo.Provider, Subject: octo.Subject}
+		{name: "account unlinked", remove: func(t *testing.T, e *testEnv, m domain.MemberID) error {
+			return controlClient(t, e).Call(protocol.MethodMemberIdentityRemove,
+				protocol.MemberIdentityRemoveParams{MemberID: string(m), Provider: octo.Provider, Subject: octo.Subject}, nil)
+		}},
+		{name: "account deleted at the edge", remove: func(_ *testing.T, e *testEnv, _ domain.MemberID) error {
+			return e.srv.EdgeAccountDeleted(context.Background(), octo.Provider, octo.Subject)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,6 +139,7 @@ func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer,
 				CreatedAt: time.Now().Add(-time.Hour)})
 			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+			link := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
 			if _, banner, err := e.signInAs(t, octo); err != nil {
 				t.Fatalf("invited octo: %v (banner %q)", err, banner)
 			}
@@ -141,15 +147,15 @@ func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 			if !ok {
 				t.Fatal("octo did not join")
 			}
-			if err := controlClient(t, e).Call(tc.method, tc.params(m.ID), nil); err != nil {
-				t.Fatalf("%s: %v", tc.method, err)
+			if err := tc.remove(t, e, m.ID); err != nil {
+				t.Fatal(err)
 			}
-			if open, _ := identities(t, e).ListInvitations(ctx); len(open) != 0 {
-				t.Fatalf("invitations left open for octo: %+v", open)
+			if open, _ := identities(t, e).ListInvitations(ctx); len(open) != 1 || open[0].ID != link.ID {
+				t.Fatalf("open invitations = %+v, want only the account link %s", open, link.ID)
 			}
 			_, banner, err := e.signInAs(t, octo)
-			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedNotMember {
-				t.Fatalf("octo signing in again = %v, banner %q; want %s", err, banner, edgeproto.RefusedNotMember)
+			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
+				t.Fatalf("octo signing in again = %v, banner %q; want %s", err, banner, edgeproto.RefusedInvitationNeedsLink)
 			}
 		})
 	}
