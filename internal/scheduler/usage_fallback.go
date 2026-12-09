@@ -974,11 +974,6 @@ func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *UsageF
 			return 0, authErr
 		}
 	}
-	if m.actor != "" {
-		if checkErr := s.checkSubscription(ctx, current, to); checkErr != nil {
-			return 0, checkErr
-		}
-	}
 	s.mu.Lock()
 	killed := entry.killRequested
 	perUse := entry.accountSwap != nil && entry.accountSwap.perUse

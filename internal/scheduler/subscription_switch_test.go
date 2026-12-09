@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -87,5 +88,44 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 	segments, err := e.db.ListRunAccountSegments(ctx, run.ID)
 	if err != nil || len(segments) != 2 || segments[1].Reason != store.RunAccountManualReason {
 		t.Fatalf("account segments = %+v, %v", segments, err)
+	}
+}
+
+func TestSwitchSubscriptionLandsWhenTheLoginTurnsAutomaticOffMidMove(t *testing.T) {
+	t.Parallel()
+	e, rt, notes, usage, second := newLoginMoveEnv(t, enhancedClaude)
+	mu := &ctxlock.Mutex{}
+	e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: mu, Note: notes.post})
+	ctx := t.Context()
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the original conversation", func() bool {
+		row, getErr := e.db.GetRun(ctx, run.ID)
+		return getErr == nil && row.HarnessSessionID != ""
+	})
+	if _, err = e.db.ShareAccount(ctx, e.member.ID, e.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.TransferRun(ctx, run.ID, e.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	ran := e.moveGap(run.ID, mu, func() {
+		if gapErr := e.db.SetAgentLoginAutomatic(ctx, e.member.ID, "claude", second.Login, false); gapErr != nil {
+			panic(gapErr)
+		}
+	})
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); err != nil {
+		t.Fatalf("switch to a teammate's login that turned Automatic off after the old sandbox went: %v", err)
+	}
+	if !ran.Load() {
+		t.Fatal("the gap never ran")
+	}
+	waitFor(t, "the conversation resumed on the teammate's login", func() bool {
+		return len(rt.all()) == 2 && e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID)
+	})
+	if row, getErr := e.db.GetRun(ctx, run.ID); getErr != nil || row.Account() != second {
+		t.Fatalf("session = %+v, %v; want it on %s", row, getErr, second)
 	}
 }
