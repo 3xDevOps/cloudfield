@@ -131,7 +131,6 @@ export function MessageRow({
   )
 }
 
-/** For a control in a MessageRow that shows only while the message is hovered or focused, and always on touch. */
 export const onMessageHover = 'opacity-0 transition-opacity duration-100 group-focus-within/message:opacity-100 group-hover/message:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
 
 const onHover = 'opacity-0 transition-opacity duration-100 group-focus-within/assistant:opacity-100 group-hover/assistant:opacity-100 coarse:opacity-100 motion-reduce:transition-none'

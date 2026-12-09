@@ -374,7 +374,6 @@ describe('terminal view', () => {
   it('returns the holder decision to interrupted visible scrollback', async () => {
     vi.spyOn(presentation, 'captureTerminalPresentation').mockReturnValue({
       rows: ['<span>retained output</span>', '<span>second row</span>'],
-      wrapped: [],
       cols: 80, viewportY: 0, baseY: 0, cellWidth: 8, cellHeight: 16,
       fontFamily: 'monospace', fontSize: 12, letterSpacing: 0,
     })
@@ -654,7 +653,6 @@ describe('terminal view', () => {
   it('blocks historical DOM input while answering live terminal queries and refocuses at the live end', async () => {
     vi.spyOn(presentation, 'captureTerminalPresentation').mockReturnValue({
       rows: ['<span>pinned output</span>', '<span>second row</span>'],
-      wrapped: [],
       cols: 80, viewportY: 0, baseY: 0, cellWidth: 8, cellHeight: 16,
       fontFamily: 'monospace', fontSize: 12, letterSpacing: 0,
     })

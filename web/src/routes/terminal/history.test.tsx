@@ -17,7 +17,6 @@ vi.mock('@/components/terminal-presentation', () => ({ captureTerminalPresentati
 
 const frozenScreen: FrozenTerminal = {
   rows: Array.from({ length: 40 }, (_, index) => `<span>original screen ${index}</span>`),
-  wrapped: [],
   cols: 80,
   viewportY: 20,
   baseY: 20,
