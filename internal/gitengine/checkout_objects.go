@@ -129,12 +129,12 @@ const (
 // when the disk refuses a copy, that leaves too and the update fails. Work
 // done before the deadline stays for the next call: the loose objects
 // checked by then are checked in within another snapshotTimeout, unless the
-// caller cancels. A copy takes free disk (reserveCopy). A pack not yet
-// checked is checked apart from the call (awaitPackCheck), which fails while
-// that runs. A store that borrows a workspace repository's objects already
-// holds the history on its own, so
-// its objects folder is returned instead. The caller holds run's
-// alternates lock.
+// caller cancelled before the deadline. A copy takes free disk
+// (reserveCopy). A pack not yet checked is checked apart from the call
+// (awaitPackCheck), which fails while that runs. A store that borrows a
+// workspace repository's objects already holds the history on its own, so
+// its objects folder is returned instead. The caller holds run's alternates
+// lock.
 func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout string) (string, error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
