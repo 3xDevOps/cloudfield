@@ -8,13 +8,12 @@ import (
 	"sync/atomic"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // logLimit is how much installer output the manager keeps, from the end,
 // where the failure is.
 const logLimit = 8 << 10
-
-const notRoot = "the server does not run as root; on the host run: sudo cloudfield-server sysbox install"
 
 // Manager runs the installer in the background for the control channel, one
 // install at a time, and remembers how the last one ended.
@@ -93,7 +92,7 @@ func (m *Manager) statusLocked(ctx context.Context) protocol.SysboxStatus {
 	case err != nil:
 		return protocol.SysboxStatus{State: protocol.SysboxOff, Reason: err.Error(), Log: m.log.String()}
 	case !m.root():
-		return protocol.SysboxStatus{State: protocol.SysboxOff, Reason: notRoot}
+		return protocol.SysboxStatus{State: protocol.SysboxOff, Reason: "the server does not run as root; on the host run: sudo " + selfupdate.ServerCommand() + " sysbox install"}
 	}
 	return protocol.SysboxStatus{State: protocol.SysboxOff}
 }

@@ -80,6 +80,9 @@ type GitEngine interface {
 	RemoveRunCheckout(ctx context.Context, run domain.RunID) error
 	RemoveRunHistory(ctx context.Context, run domain.RunID) error
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error
+	// ForgetFinalTrees stops taking run's last commit for what its VM
+	// checkouts hold, for a session that runs on after it.
+	ForgetFinalTrees(run domain.RunID) error
 	StopDiffWatch(run domain.RunID)
 	LastFileChange(run domain.RunID) (time.Time, bool)
 	// IsVMCheckout reports a checkout on a disk of the session's VM, whose

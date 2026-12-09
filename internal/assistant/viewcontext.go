@@ -18,7 +18,7 @@ import (
 
 const (
 	// ViewContextURI names the view context block in a prompt.
-	ViewContextURI = "aether://view-context"
+	ViewContextURI = "cloudfield://view-context"
 
 	viewContextVersion  = 1
 	maxViewContextBytes = 4 << 10
@@ -145,8 +145,8 @@ func cleanPath(s string) string {
 // The tags around the view context for an agent that takes no embedded
 // resource.
 const (
-	viewOpen  = "<aether-view-context>"
-	viewClose = "</aether-view-context>"
+	viewOpen  = "<cloudfield-view-context>"
+	viewClose = "</cloudfield-view-context>"
 )
 
 // promptView is the view context among a prompt's blocks for the agent,

@@ -160,6 +160,9 @@ internal/store/storetest: reached only through the scheduler
 internal/watch: reached only through the scheduler
 internal/grant: reached only through the scheduler, by way of watch relays
 internal/memberevent: reached only through the scheduler, by way of watch; it routes member events in code, with no VM
+internal/selfupdate: the VM engine, gitengine and the scheduler take only the server command name a hint prints, which its unit tests cover
+internal/macinstall: reached only through selfupdate
+internal/serverunit: reached only through the scheduler, for the restart command a hint prints
 '
 cd "$script_dir/.."
 kvm_files=$(grep -rl --include='*_test.go' -E '^//go:build .*kvm' internal)

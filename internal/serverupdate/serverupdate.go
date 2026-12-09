@@ -37,6 +37,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -80,9 +81,9 @@ var ErrIdleDowngrade = errors.New(`allow_downgrade applies now only: use --when 
 // another user, so such a server names the replace-and-restart pair.
 func ManualCommands() []string {
 	if os.Geteuid() != 0 {
-		return []string{"sudo " + cliUpdateName() + " update", "sudo systemctl restart aether-server"}
+		return []string{"sudo " + cliUpdateName() + " update", "sudo systemctl restart " + serverunit.RestartName()}
 	}
-	return []string{"sudo cloudfield-server update"}
+	return []string{"sudo " + selfupdate.ServerCommand() + " update"}
 }
 
 // cliUpdateName is the name of the update command on this host: the aether
@@ -350,8 +351,8 @@ func (s *Service) replacedOnDisk() string {
 	if err != nil || os.SameFile(s.started, now) {
 		return ""
 	}
-	return fmt.Sprintf("%s was replaced on disk but this process still runs %s; restart onto it: sudo systemctl restart aether-server",
-		s.self, version.Version)
+	return fmt.Sprintf("%s was replaced on disk but this process still runs %s; restart onto it: sudo systemctl restart %s",
+		s.self, version.Version, serverunit.RestartName())
 }
 
 // Status reports the server's own update state. The release fields come
@@ -659,7 +660,7 @@ func (s *Service) resolveTag(ctx context.Context, tag string) (string, error) {
 		return "", err
 	}
 	if !Offers(channel, selfupdate.Running(), m.Release()) {
-		return "", fmt.Errorf("%w: aether-server %s is not older than the latest release %s", ErrUpToDate, version.Version, m.Version)
+		return "", fmt.Errorf("%w: %s %s is not older than the latest release %s", ErrUpToDate, selfupdate.ServerCommand(), version.Version, m.Version)
 	}
 	return m.Version, nil
 }

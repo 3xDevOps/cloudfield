@@ -375,7 +375,7 @@ func ensureSettled(dir string) error {
 		// A swap whose undo failed: its .prev files are the binaries to
 		// put back, which a new swap would overwrite. The next start of
 		// aether-server rolls it back.
-		return fmt.Errorf("%w: the update to %s was not undone (%s); restart aether-server, which puts the previous binaries back, then retry",
+		return fmt.Errorf("%w: the update to %s was not undone (%s); restart the server, which puts the previous binaries back, then retry",
 			ErrBusy, last.ToVersion, recordPath(dir))
 	}
 	return nil

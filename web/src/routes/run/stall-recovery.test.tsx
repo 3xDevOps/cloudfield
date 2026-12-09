@@ -23,6 +23,21 @@ function renderCallout(rows: SessionRow[]) {
   return (next: SessionRow[]) => rerender(<StallCallout run={record} agent={agent} rows={next} nav={nav} />)
 }
 
+describe('the stall row', () => {
+  it('names the reason on one row, keeps a failed progress read shown and puts the progress behind its arrow', async () => {
+    vi.spyOn(api, 'runGet').mockRejectedValue(new Error('connection reset'))
+    renderCallout([])
+    const row = screen.getByRole('button', { name: "Possibly stalled · No progress for 6m while awaiting the model's first reply; connection open." })
+    const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+    expect(panel.hidden).toBe(true)
+    expect((await screen.findByText(/^Could not read the agent’s progress: connection reset/)).closest('[hidden]')).toBeNull()
+    fireEvent.click(row)
+    expect(panel.hidden).toBe(false)
+    expect(panel.textContent).toContain('Cloudfield restarts nothing on its own. A slow model can still answer.')
+    expect(row.textContent).toBe('Possibly stalled')
+  })
+})
+
 describe('resend last prompt', () => {
   it("resends the member's last delivered prompt with its files, never Aether's reminder or a queued message", async () => {
     vi.spyOn(api, 'runGet').mockResolvedValue({ ...run({ id: 'run_1' }), liveness: { phase: 'awaiting-first-event', transport: 'open' } })

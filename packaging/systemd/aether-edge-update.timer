@@ -1,6 +1,6 @@
 [Unit]
-Description=Aether edge automatic update window
-Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/edge.md#automatic-updates
+Description=Cloudfield edge automatic update window
+Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#automatic-updates
 
 [Timer]
 # The maintenance window: the run starts at a random point in the hour

@@ -1,5 +1,5 @@
-// The Home tree in Files through a real browser, gateway and server: a file
-// is created, edited, renamed, uploaded over and deleted in the member's
+// My files in Files through a real browser, gateway and server: a file is
+// created, edited, renamed, uploaded over and deleted in the member's
 // persistent home, and each step is read back from the server's disk. A
 // credential file is listed and never opened.
 
@@ -9,7 +9,7 @@ import path from 'node:path'
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test('Files creates, renames, uploads and deletes in the remote home', async ({ page, aether }) => {
+test('My files creates, renames, uploads and deletes in the remote home', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server.addr, repo)
@@ -21,20 +21,20 @@ test('Files creates, renames, uploads and deletes in the remote home', async ({ 
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Files', exact: true }).click()
-  const tree = page.getByRole('complementary', { name: 'Files' })
-  const row = (name: string) => tree.getByRole('button', { name, exact: true })
+  const tree = page.getByRole('tree')
+  const row = (name: string) => tree.getByRole('treeitem', { name, exact: true })
   const item = (name: string) => page.getByRole('menuitem', { name, exact: true })
+  const toolbar = page.getByRole('toolbar', { name: 'File actions' })
   const viewer = page.getByRole('article')
 
-  const homeRow = tree.getByRole('button', { name: /^Home\s?~$/ })
-  await expect(homeRow).toHaveAttribute('aria-expanded', 'false')
-  await homeRow.click()
+  // The page opens on the workspace's base branch; My files is first in the picker.
+  await page.getByRole('combobox', { name: 'Location' }).click()
+  await page.getByRole('option', { name: /^My files/ }).click()
+  await expect(page.getByRole('tree', { name: 'My files' })).toBeVisible()
   await expect(row('.claude')).toBeVisible()
 
-  // New folder from the row's own button, then a file inside it by right click.
-  await homeRow.hover()
-  await tree.getByRole('button', { name: 'Home actions', exact: true }).click()
-  await item('New folder').click()
+  // New folder from the toolbar, then a file inside it by right click.
+  await toolbar.getByRole('button', { name: 'New folder', exact: true }).click()
   await tree.getByRole('textbox', { name: 'New folder name' }).fill('notes')
   await page.keyboard.press('Enter')
   await expect(row('notes')).toBeFocused()
@@ -76,14 +76,14 @@ test('Files creates, renames, uploads and deletes in the remote home', async ({ 
   await expect(row('logo.bin')).toBeVisible()
   expect([...readFileSync(onDisk('notes/logo.bin'))]).toEqual([0, 255, 137, 80])
   await upload([1, 2, 3])
-  const replace = page.getByRole('alertdialog', { name: 'Replace 1 file?' })
+  const replace = page.getByRole('alertdialog', { name: 'Replace 1 file in ~/notes?' })
   await expect(replace).toContainText('logo.bin')
   expect([...readFileSync(onDisk('notes/logo.bin'))]).toEqual([0, 255, 137, 80])
   await replace.getByRole('button', { name: 'Replace', exact: true }).click()
   await expect(replace).toBeHidden()
   // The server writes the bytes before the browser has its reply, and the
   // tree refuses a drop until the upload's status is gone.
-  await expect(tree.getByRole('status').filter({ hasText: 'Uploading' })).toBeHidden()
+  await expect(page.getByRole('status').filter({ hasText: 'Uploading' })).toBeHidden()
   await expect.poll(() => [...readFileSync(onDisk('notes/logo.bin'))]).toEqual([1, 2, 3])
 
   // A file dropped on a folder's row lands in that folder.
@@ -99,7 +99,7 @@ test('Files creates, renames, uploads and deletes in the remote home', async ({ 
 
   // A credential file is listed, and opening it shows the server's refusal.
   await row('.claude').click()
-  await tree.getByRole('button', { name: /^\.credentials\.json\s?Credential file$/ }).click()
+  await tree.getByRole('treeitem', { name: /^\.credentials\.json\s?Credential file$/ }).click()
   await expect(viewer.getByRole('alert')).toHaveText(
     'home.read: .claude/.credentials.json is a credential file; read it in the Environment terminal',
   )

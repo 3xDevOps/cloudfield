@@ -297,7 +297,7 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial
         Drag the canvas or use the arrow keys to pan. Scroll to pan; Control or Command plus scroll zooms around the pointer.
         On touch screens, drag to pan or pinch to zoom. Plus and minus zoom; Home or zero fits all sessions. Tab reaches each session and its controls.
         Sessions read newest first; subsessions sit under the session that started them, whose fold button hides or shows them.
-        The needs you and failed counts open lists that bring a session into view. Needs you includes sessions from every workspace, even with Mine selected.
+        The needs you and failed counts open lists that bring a session into view. Needs you includes sessions from every workspace and every person, whatever the owner filter shows.
       </p>
       <div
         ref={canvas}

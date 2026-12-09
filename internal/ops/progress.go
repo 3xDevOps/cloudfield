@@ -13,7 +13,7 @@ import (
 const (
 	notInReports = "not in the last 100 reports"
 	notTracked   = "Cloudfield does not track releases or deployments of this repository"
-	sourceRecord = "aether record"
+	sourceRecord = "cloudfield record"
 	sourceGitHub = "github"
 )
 
@@ -163,6 +163,9 @@ func unmerged(prs []mergedPR) (string, bool) {
 func recorded(prs []protocol.RecordedPullRequest) []mergedPR {
 	out := make([]mergedPR, 0, len(prs))
 	for _, pr := range prs {
+		// A title and branch names are text an agent or GitHub user wrote;
+		// evidence sits outside untrusted.
+		pr.Title, pr.HeadBranch, pr.BaseBranch = "", "", ""
 		out = append(out, mergedPR{RecordedPullRequest: pr, Source: sourceRecord})
 	}
 	return out

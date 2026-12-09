@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChartGantt, Columns3, Ellipsis, List, Network } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { OwnerFilter } from '@/components/owner-filter'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Callout } from '@/components/ui/callout'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
@@ -23,7 +24,7 @@ import { EmptyBoard } from '@/routes/board/empty-board'
 import { registerRoute } from '@/routes/registry'
 import { finishedRuns, useBoard, workspaceRuns, type BoardColumn } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { useCapability, useDeviceNeeds, useIsWorkspaceAdmin, useSelf, useStateContext } from '@/store/hooks'
+import { useCapability, useDeviceNeeds, useIsWorkspaceAdmin, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
 import { useOlderRuns } from '@/store/run-history'
 import type { BoardView } from '@/store/ui'
 
@@ -31,9 +32,9 @@ import type { BoardView } from '@/store/ui'
 const boardMinWidth = 648
 
 export function Board() {
-  const { columns, archivedCards, hiddenByMine } = useBoard()
+  const { columns, archivedCards, hiddenByOwner } = useBoard()
   const activeWorkspace = useStore((s) => s.activeWorkspace)
-  const mineOnly = useStore((s) => s.mineOnly)
+  const owner = useOwnerFilter()
   const view = useStore((s) => s.boardViews[s.activeWorkspace] ?? 'board')
   const setView = useStore((s) => s.setBoardView)
   const hydrated = useStore((s) => s.hydrated)
@@ -81,9 +82,10 @@ export function Board() {
     ? { ...column('finished'), cards: archivedCards }
     : listed ? { ...column('finished'), cards: column('finished').cards.filter((card) => card.group !== 'review') } : column('finished')
   const needsYou = column('needs-you').cards.length + devices.length + merges.length
+  const ownerHidden = hiddenByOwner && column('working').cards.length + column('finished').cards.length + olderFinished.left + archivedCount === 0
 
   const captureLayout = useCardGlide(area, layout)
-  useMoveGlide(captureLayout, !cardsLaidOut || !hydrated ? [] : [column('needs-you'), ...(listed ? [review] : []), column('working'), finished], [activeWorkspace, mineOnly, showArchived, layout].join(' '))
+  useMoveGlide(captureLayout, !cardsLaidOut || !hydrated ? [] : [column('needs-you'), ...(listed ? [review] : []), column('working'), finished], [activeWorkspace, owner, showArchived, layout].join(' '))
   const choose = (value: string) => {
     const next = value as BoardView
     if (cardsLaidOut && (next === 'board' || next === 'list')) captureLayout()
@@ -118,7 +120,7 @@ export function Board() {
   } else if (hydrated && total === 0) {
     body = (
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <EmptyBoard agents={agentsError === null ? agents : 'unknown'} hiddenByMine={hiddenByMine} />
+        <EmptyBoard agents={agentsError === null ? agents : 'unknown'} hiddenByOwner={hiddenByOwner} />
       </div>
     )
   } else {
@@ -127,12 +129,13 @@ export function Board() {
       <>
         <Column column={column('needs-you')} devices={devices} merges={merges} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
         {listed && review.cards.length > 0 && <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} />}
-        <Column column={column('working')} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
+        <Column column={column('working')} placeholder={placeholder} ownerHidden={ownerHidden} agentNames={agentNames} listScroll={list} />
         {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column
           column={finished}
           label={showArchived ? 'Archived' : undefined}
           unread={(showArchived ? olderArchived : olderFinished).left}
           placeholder={placeholder}
+          ownerHidden={ownerHidden}
           agentNames={agentNames}
           listScroll={list}
           collapsible={layout === 'list'}
@@ -160,6 +163,7 @@ export function Board() {
   return (
     <Tabs value={tab} onValueChange={choose} asChild>
       <div ref={areaRef} className="flex h-full min-w-0 flex-col">
+        {/* A phone's header has room for the owner's avatar beside the view tabs, not their name. */}
         <ViewHeader title="Home" titleAdornment={
           <TabsList look="segmented" aria-label="Board view">
             <TabsTrigger value="board"><Columns3 />Board</TabsTrigger>
@@ -167,7 +171,7 @@ export function Board() {
             <TabsTrigger value="map"><Network />Map</TabsTrigger>
             <TabsTrigger value="lanes"><ChartGantt />Lanes</TabsTrigger>
           </TabsList>
-        } />
+        } actions={<OwnerFilter className="md:w-40 max-md:[&_[data-slot=owner-name]]:sr-only" />} />
         <TabsContent
           key={tab}
           value={tab}

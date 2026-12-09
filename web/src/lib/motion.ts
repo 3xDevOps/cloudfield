@@ -57,6 +57,9 @@ export type Entrance = {
 
 const staggerCap = 8
 
+/** A tile body's landing fade, and a panel's joining the column. */
+export const landingFade: Entrance = { motion: { duration: '--duration-200', easing: '--ease-enter' } }
+
 /** Plays an entrance now and returns its animations; none under reduced motion. */
 export function playEntrance(el: Element, entrance: Entrance): Animation[] {
   if (prefersReducedMotion()) return []

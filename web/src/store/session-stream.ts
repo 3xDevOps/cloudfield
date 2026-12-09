@@ -4,6 +4,7 @@ import { message } from '@/lib/format'
 import type { SessionLease } from '@/lib/session-types'
 import { randomID } from '@/lib/utils'
 import type { ControlMetadata, TakeoverAction } from '@/routes/terminal/attach'
+import { takeoverDenied } from '@/routes/terminal/use-takeover'
 import type { RootStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
 import { batchNotifications } from '@/store/batch'
@@ -152,10 +153,14 @@ export function subscribeSession(store: RootStore, runID: string, autoWrite: boo
         store.getState().acpTakeover(
           runID,
           active ? { ...takeover, receivedAt: performance.now() } : undefined,
-          frame.ok === false ? frame.error ?? 'Takeover request refused' : requester && takeover?.phase === 'denied' ? 'The controller denied your takeover request.' : undefined,
+          frame.ok === false ? frame.error ?? 'Takeover request refused' : requester && takeover?.phase === 'denied' ? takeoverDenied : undefined,
         )
       },
-      onState: (state, error) => store.getState().acpStream(runID, state, error),
+      onState: (state, error) => {
+        store.getState().acpStream(runID, state, error)
+        // The server cancels a pending takeover when either party's stream goes away; its notice dies with this one.
+        if (state !== 'live') store.getState().acpTakeover(runID, undefined)
+      },
     })
   }
   const held = entry

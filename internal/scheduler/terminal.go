@@ -336,9 +336,17 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 // created from. The image is the standard image, not the member's: saving
 // the environment changes the member's image without changing the kept
 // container, and only the standard image can differ for a given container
-// otherwise. Env values are hashed, never stored.
+// otherwise. Env values are hashed, never stored. The pinned mark is left
+// out: a terminal made before the mark keeps its unmarked pins until it is
+// made again, rather than being replaced and losing what it did not save.
 func terminalFingerprint(spec runtime.Spec, standardImage string) string {
 	spec.Image, spec.Name, spec.CreationKey, spec.Fingerprint = standardImage, "", "", ""
+	spec.Mounts = slices.Clone(spec.Mounts)
+	for i := range spec.Mounts {
+		if spec.Mounts[i].Kind == runtime.MountPinned {
+			spec.Mounts[i].Kind = ""
+		}
+	}
 	data, err := json.Marshal(spec)
 	if err != nil {
 		panic(fmt.Sprintf("scheduler: fingerprint terminal spec: %v", err))

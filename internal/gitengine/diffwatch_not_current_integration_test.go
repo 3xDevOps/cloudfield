@@ -122,7 +122,7 @@ func TestRestartedDiffWatchClearsANotCurrentDiff(t *testing.T) {
 	e.registry["run1"] = runInfo{workspace: "ws1", branch: meta.Branch}
 	e.mu.Unlock()
 	diffs := subscribeTypes(t, bus, events.TypeRunDiff)
-	w := &diffWatch{e: e, run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
+	w := &diffWatch{e: e, ctx: t.Context(), run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
 	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("A\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -583,7 +583,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	}
 	exec, err := s.cfg.Host.StartAssistantExec(ctx, m.id, agent, runtime.ExecSpec{
 		Argv: argv, CreationKey: "assistant-" + rand.Text(),
-		Env: append([]string{"AETHER_ASSISTANT=1", "NO_BROWSER=1"}, launch.Env...),
+		Env: append([]string{"CLOUDFIELD_ASSISTANT=1", "NO_BROWSER=1"}, launch.Env...),
 	}, func() {
 		m.mu.Lock()
 		m.installing = true

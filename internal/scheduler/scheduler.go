@@ -395,6 +395,10 @@ type Scheduler struct {
 	publishRefused   map[domain.RunID][]domain.PublishRefusal
 	publishRetrying  bool
 	publishRefusedMu sync.Mutex
+	// publishRetries holds, per run, the retry of its unpublished branches
+	// that runs, the hourly pass's or a person's (RetryPublish), until it
+	// is closed. Guarded by publishRefusedMu.
+	publishRetries map[domain.RunID]chan struct{}
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
 	// captureBoots backs off boots of stopped VMs to capture their work.
@@ -547,6 +551,11 @@ type supervised struct {
 	killRequested  bool
 	killActor      domain.MemberID
 	killBy         domain.RunID // the parent that stopped this child run
+	// killAllowed is asked again where that stop would end a launch.
+	killAllowed func() error
+	// killShown is set once a stop's entry is on the timeline, which shows
+	// a standing stop once however many stops and launch steps see it.
+	killShown bool
 	// diskRetries counts the guard's failed resumes of this hold, and
 	// diskRetryAt is when it tries next. A restart forgets both.
 	diskRetries int
@@ -860,6 +869,7 @@ type pendingRun struct {
 	killRequested bool
 	killActor     domain.MemberID
 	killBy        domain.RunID
+	killAllowed   func() error
 }
 
 func (s *Scheduler) beginPending(run domain.RunID) *pendingRun {

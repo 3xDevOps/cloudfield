@@ -63,10 +63,10 @@ configuration outside `/run/aether` and point an agent that supports MCP at
 it:
 
 ```sh
-cat >/tmp/aether-mcp.json <<'EOF'
+cat >/tmp/cloudfield-mcp.json <<'EOF'
 {"mcpServers":{"aether":{"type":"stdio","command":"/opt/aether/aether-server","args":["mcp"]}}}
 EOF
-claude --mcp-config /tmp/aether-mcp.json
+claude --mcp-config /tmp/cloudfield-mcp.json
 ```
 
 Cloudfield does not write or manage that path, and other agents use different
@@ -74,8 +74,9 @@ syntax. The bridge still reaches only the session socket of its container.
 
 The bridge's MCP `instructions` are the session's role card (see
 [Agent instructions](coordination.md#agent-instructions)). When
-`AETHER_ROLE_CARD=1`, which Cloudfield sets on the bridge when the ACP system
-prompt already carries the card, they are only a brief of under 512 bytes:
+`CLOUDFIELD_ROLE_CARD=1` (also set as `AETHER_ROLE_CARD`), which Cloudfield
+sets on the bridge when the ACP system prompt already carries the card, they
+are only a brief of under 512 bytes:
 report answered when it replied and nothing is pending (left out for a
 Background session), success or failure when the work the agent owns is done
 or cannot be done, needs-input only for a question a human must answer (Background

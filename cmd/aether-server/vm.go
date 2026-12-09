@@ -27,14 +27,14 @@ var kvmDevice = "/dev/kvm"
 
 func vmCmd(args []string) error {
 	if len(args) == 0 || args[0] != "install" {
-		return errors.New(vmUsage)
+		return errors.New(named(vmUsage))
 	}
 	o, _, rest, err := loadOptions("vm install", args[1:], nil)
 	if err != nil {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(vmUsage)
+		return errors.New(named(vmUsage))
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("installing what session VMs need takes root; re-run with sudo")
@@ -200,6 +200,6 @@ func installOMPBroker() {
 		}
 	}
 	if err != nil {
-		slog.Warn("session VMs: install "+f.Name+" for omp's auth broker; omp sessions in VMs cannot sign in until `cloudfield-server vm install` installs it", "path", f.Path, "error", err)
+		slog.Warn("session VMs: install "+f.Name+" for omp's auth broker; omp sessions in VMs cannot sign in until `"+selfupdate.ServerCommand()+" vm install` installs it", "path", f.Path, "error", err)
 	}
 }

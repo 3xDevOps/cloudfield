@@ -74,9 +74,20 @@ func (e *Engine) ClearStaleLocks(key domain.RunID) error {
 }
 
 // FinishWatch takes the diff watch's last snapshot of key's checkout and
-// stops it, as StopDiffWatch does.
-func (e *Engine) FinishWatch(key domain.RunID) {
-	e.stopDiffWatch(key, true)
+// stops it, as StopDiffWatch does. When ctx ends first it stops that
+// snapshot, which the server may or may not have recorded by then.
+func (e *Engine) FinishWatch(ctx context.Context, key domain.RunID) {
+	e.mu.Lock()
+	w := e.watches[key]
+	delete(e.watches, key)
+	e.mu.Unlock()
+	if w == nil {
+		return
+	}
+	if d, ok := w.(*diffWatch); ok {
+		defer context.AfterFunc(ctx, d.cancel)()
+	}
+	w.stop(true)
 }
 
 // ForgetCheckoutHistory stops the diff watch of key's checkout without a

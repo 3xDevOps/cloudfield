@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { OwnerHiddenLine } from '@/components/owner-filter'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -21,6 +22,7 @@ export function Column({
   column,
   label = column.label,
   placeholder,
+  ownerHidden,
   agentNames,
   listScroll,
   collapsible = false,
@@ -33,6 +35,8 @@ export function Column({
   column: BoardColumn
   label?: string
   placeholder: Placeholder
+  /** The owner filter hid every Working and Finished session of the workspace. */
+  ownerHidden?: boolean
   agentNames: Record<string, string>
   listScroll?: RefObject<HTMLElement | null>
   collapsible?: boolean
@@ -66,7 +70,7 @@ export function Column({
           <Skeleton className="h-25 rounded-panel bg-raised" />
         </div>
       )}
-      {count + unread === 0 && placeholder === 'empty' && <p className="px-3 pb-3 text-ui text-muted">Nothing here.</p>}
+      {count + unread === 0 && placeholder === 'empty' && (ownerHidden ? <OwnerHiddenLine className="px-3 pb-3" /> : <p className="px-3 pb-3 text-ui text-muted">Nothing here.</p>)}
       {footer}
     </>
   )

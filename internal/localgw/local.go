@@ -238,14 +238,15 @@ type linkRef struct {
 }
 
 // namedLinks projects cfg.Links for link.status; nil when none are saved
-// so the JSON omits the key.
+// so the JSON omits the key. An edge link may have no address; its server
+// id stands in.
 func namedLinks(cfg cli.Config) []linkRef {
 	if len(cfg.Links) == 0 {
 		return nil
 	}
 	links := make([]linkRef, len(cfg.Links))
 	for i, l := range cfg.Links {
-		links[i] = linkRef{Name: l.Name, Addr: l.Addr, Repo: l.Repo}
+		links[i] = linkRef{Name: l.Name, Addr: cmp.Or(l.Addr, l.ServerID), Repo: l.Repo}
 	}
 	return links
 }
@@ -583,7 +584,7 @@ func noLinkedRepo(cfg cli.Config) *protocol.Error {
 // noAetherRemote names the link command that adds the remote for ws to
 // cfg's repository.
 func noAetherRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no aether or cloudfield remote for this server; add one named aether with the Add remote button or `" +
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no aether or cloudfield remote for this server; add one with the Add remote button or `" +
 		cli.LinkCommand(cli.SelfCommand(), cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
 }
 

@@ -472,18 +472,15 @@ describe('settings view', () => {
     })
     afterEach(() => vi.unstubAllGlobals())
 
-    it('lists the default and named servers, marks the active one, and reloads after a switch', async () => {
+    it('lists each saved server once by name or address, marks the active one, and reloads after a switch', async () => {
       const client = fakeApi({ localLinkStatus: vi.fn(async () => status) })
       seed()
       render(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
 
-      expect(await screen.findByText('Default')).toBeDefined()
-      expect(screen.getByText('prod')).toBeDefined()
-      expect(screen.getAllByText('Active')).toHaveLength(1)
-      const switches = screen.getAllByRole('button', { name: 'Switch' })
-      expect(switches).toHaveLength(2)
+      const saved = within(await screen.findByRole('list', { name: 'Saved servers' }))
+      expect(saved.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['edge:2222Switch', 'prodhost:2222Active', 'stagingstaging:2222Switch'])
 
-      fireEvent.click(switches[0])
+      fireEvent.click(saved.getByRole('button', { name: 'Switch to edge:2222' }))
       await waitFor(() => expect(reload).toHaveBeenCalled())
       expect(client.localLinkSwitch).toHaveBeenCalledWith('')
     })
@@ -498,7 +495,7 @@ describe('settings view', () => {
       seed()
       render(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
 
-      fireEvent.click((await screen.findAllByRole('button', { name: 'Switch' }))[1])
+      fireEvent.click(await screen.findByRole('button', { name: 'Switch to staging' }))
       expect(await screen.findByText('server staging:2222 refused the key')).toBeDefined()
       expect(reload).not.toHaveBeenCalled()
     })

@@ -257,7 +257,7 @@ func TestFetchChecksTheCheckoutAsItIsAfterTheInstall(t *testing.T) {
 	for _, c := range []struct{ name, pattern, action, want string }{
 		{
 			name:    "objects removed",
-			pattern: "*' index-pack '*",
+			pattern: "*'/pack -c safe.directory=* index-pack '*",
 			action:  "rm -f <objects>/pack/pack-*",
 			want:    "cannot read",
 		},
@@ -320,7 +320,7 @@ func TestCommitAcrossARepack(t *testing.T) {
 // after the session-end commit's check opens a loose-object folder and
 // before it lists it, so git removes that folder: the session's own objects,
 // now packed, are still found and the commit carries them, and an object the
-// session does not hold is still refused.
+// session does not hold is still refused; in a view, before the check.
 func TestACommitChecksObjectsPackedWhileAFolderIsListed(t *testing.T) {
 	for _, held := range []bool{true, false} {
 		t.Run(map[bool]string{true: "held", false: "not held"}[held], func(t *testing.T) {
@@ -343,7 +343,7 @@ func TestACommitChecksObjectsPackedWhileAFolderIsListed(t *testing.T) {
 					t.Fatalf("git hash-object: %v", hashErr)
 				}
 				id = strings.TrimSpace(string(out))
-				putUnder(t, checkout, id, false)
+				putUnder(t, checkout, id, true)
 				runCheckoutGit(t, checkout, "update-index", "--add", "--info-only", "--cacheinfo", "100644,"+id+",held.txt")
 				runCheckoutGit(t, checkout, "update-index", "--skip-worktree", "held.txt")
 			}
@@ -359,11 +359,17 @@ func TestACommitChecksObjectsPackedWhileAFolderIsListed(t *testing.T) {
 			}
 			t.Cleanup(func() { looseFolderOpened = nil })
 			commit, err := e.CommitAll(t.Context(), "run-folder", "server commit", domain.GitIdentity{}, nil)
-			if gone == "" {
+			// In a view, git writes the tree reading only the checked reader,
+			// which holds nothing under id, so the commit fails there, before
+			// the check that lists the folders.
+			refusal := "which it does not hold under that id"
+			if !held && e.view != nil {
+				refusal = "invalid object 100644 " + id
+			} else if gone == "" {
 				t.Fatal("no loose-object folder the check opened went before it was listed")
 			}
 			if !held {
-				if err == nil || !strings.Contains(err.Error(), "which it does not hold under that id") {
+				if err == nil || !strings.Contains(err.Error(), refusal) {
 					t.Fatalf("CommitAll = %v, want a refusal naming %s", err, id)
 				}
 				if reached := runCheckoutGit(t, repo, "rev-list", "--objects", "--all"); strings.Contains(reached, id) {
