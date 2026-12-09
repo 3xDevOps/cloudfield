@@ -113,7 +113,7 @@ func TestPublishReachesExtrasWhenTheMainPublishIsRefused(t *testing.T) {
 func TestAPublishWhosePackStopsArrivingEnds(t *testing.T) {
 	dir := t.TempDir()
 	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) exec sleep 30 ;; esac\nexec git \"$@\"\n"
+	script := "#!/bin/sh\ncase \" $* \" in */checked-objects/check-*) ;; *\" pack-objects \"*) exec sleep 30 ;; esac\nexec git \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestAPublishWaitsForIndexingAfterThePackArrived(t *testing.T) {
 func TestCleanupsPublishOutlivesTheRemovalDeadline(t *testing.T) {
 	dir := t.TempDir()
 	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) sleep 1 ;; esac\nexec git \"$@\"\n"
+	script := "#!/bin/sh\ncase \" $* \" in */checked-objects/check-*) ;; *\" pack-objects \"*) sleep 1 ;; esac\nexec git \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

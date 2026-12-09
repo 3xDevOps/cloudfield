@@ -266,6 +266,9 @@ function ImageViewer({ url, name, gallery, zoomed, keys, refocus, onStep, onClos
   )
 }
 
+/** Names a thumbnail's stored image, so a copied message can attach it again when pasted. */
+export const messageImageAttribute = 'data-message-image'
+
 function MessageImage({ runID, messageID, index, name, onURL, onOpen }: MessageImageRef & {
   runID: string
   name: string
@@ -315,9 +318,11 @@ function MessageImage({ runID, messageID, index, name, onURL, onOpen }: MessageI
           {!loaded && <span role="status" className="absolute p-3 text-ui-sm text-muted">Loading {name.toLowerCase()}…</span>}
           {url && (
             <Button type="button" variant="quiet" aria-label={`Open ${name.toLowerCase()} full size`} className={cn('size-full coarse:h-full', focusRingInset)} onClick={onOpen}>
+              {/* The button names the picture; alt text here would be copied in place of the image. */}
               <img
                 src={url}
-                alt={name}
+                alt=""
+                {...{ [messageImageAttribute]: JSON.stringify([runID, messageID, index]) }}
                 className="size-full object-contain"
                 onLoad={(event) => {
                   setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })

@@ -31,7 +31,7 @@ const maxKept = 65536
 // always runs.
 var mutating = map[string]bool{
 	"Setattr": true, "Mknod": true, "Symlink": true, "Link": true, "Remove": true,
-	"Rename": true, "Open": true, "Write": true, "Release": true, "Fsync": true,
+	"Rename": true, "Open": true, "Write": true, "WriteCut": true, "Release": true, "Fsync": true,
 	"Lock": true, "LockRelease": true,
 }
 
@@ -42,7 +42,7 @@ var mutating = map[string]bool{
 //	Lookup, Getattr, Readlink,
 //	Readdir, Read, Statfs,
 //	Getlk, LockRenew (always)
-//	Write                           Write on an O_APPEND handle
+//	Write, WriteCut                 either on an O_APPEND handle
 //	Open                            Open with O_EXCL or O_APPEND
 //	Setattr of the size or times    Setattr of the mode
 //	Fsync, Release                  Mknod, Symlink, Link, Remove, Rename,

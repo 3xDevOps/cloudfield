@@ -214,4 +214,23 @@ describe('with a page open', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Remote browser keyboard')))
   })
+
+  it('keeps the count in a pane narrower than 480px, where Forward moves into Browser actions', async () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.report([{ target, contentRect: { width: 456, height: 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    render(<BrowserView {...shared} runID="run_1" />)
+    await screen.findByLabelText('Shared browser page')
+    const toolbar = within(screen.getByRole('toolbar', { name: 'Browser' }))
+    expect(toolbar.getByRole('button', { name: 'Ports, 2 listening' })).toBeDefined()
+    expect(toolbar.queryByRole('button', { name: 'Forward' })).toBeNull()
+    fireEvent.pointerDown(toolbar.getByRole('button', { name: 'Browser actions' }), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Forward' }))
+    await waitFor(() => expect(api.devBrowserNavigate).toHaveBeenCalledWith(expect.objectContaining({ direction: 'forward' })))
+  })
 })

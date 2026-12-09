@@ -161,19 +161,19 @@ func copyPack(t *testing.T, pack, dir string) {
 	}
 }
 
-// TestARemovalCopiesWhatItCannotLink repacks a checkout after its snapshot
-// and removes it where no object file can be hard-linked, with more to copy
-// than the cap on copies that take no free disk: the removal finishes and
-// the history reads in full.
-func TestARemovalCopiesWhatItCannotLink(t *testing.T) {
+// TestARemovalFinishesWhereNoObjectCanBeLinked repacks a checkout after
+// its snapshot and removes it where no object file can be hard-linked, with
+// more to take than the cap on copies that take no free disk: the removal
+// finishes and the history reads in full.
+func TestARemovalFinishesWhereNoObjectCanBeLinked(t *testing.T) {
 	c := newHistoryCase(t)
 	c.snapshot(t)
 	runCheckoutGit(t, c.checkout, "repack", "-adq")
-	refused := refuseObjectLinks(t)
+	refuseObjectLinks(t)
 	c.removed(t)
 	c.reads(t)
-	if refused.Load() == 0 || c.borrows(t) != c.repo || !c.pinned(t) {
-		t.Fatalf("links refused %d, the history borrows %q, pinned %v", refused.Load(), c.borrows(t), c.pinned(t))
+	if c.borrows(t) != c.repo || !c.pinned(t) {
+		t.Fatalf("the history borrows %q, pinned %v", c.borrows(t), c.pinned(t))
 	}
 }
 

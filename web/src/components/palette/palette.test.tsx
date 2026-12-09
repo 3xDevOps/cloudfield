@@ -8,9 +8,10 @@ import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { agentInfo, alice, assistantOn, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
-vi.mock('@/lib/api', async () => {
+vi.mock('@/lib/api', async (importOriginal) => {
   const { fakeApi } = await import('@/test/fixtures')
-  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error }
+  const { MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType } = await importOriginal<typeof import('@/lib/api')>()
+  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error, MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType }
 })
 
 const active = run({ id: 'run_1', task: 'rewrite the checkout flow' })
@@ -93,6 +94,39 @@ describe('command palette', () => {
     expect(api.runList).toHaveBeenCalledExactlyOnceWith({ workspace_id: workspace.id, query: 'ledger' })
     // A hit is a row of the palette alone: typing adds no session to the lists behind it.
     expect(useStore.getState().runs.run_old).toBeUndefined()
+  })
+
+  it("finds a person's sessions by their name and shows only theirs on Home", async () => {
+    const theirs = run({ id: 'run_bob', task: 'port the billing page', member_id: bob.id })
+    useStore.setState({
+      info: serverInfo,
+      members: { [alice.id]: alice, [bob.id]: bob },
+      runs: { [active.id]: toRecord(active), [theirs.id]: toRecord(theirs) },
+      ownerFilter: '',
+      route: { name: 'overview', params: {} },
+    })
+    open()
+    const search = await screen.findByRole('combobox')
+    expect(search.getAttribute('placeholder')).toBe('Search commands, sessions, people, workspaces…')
+
+    fireEvent.change(search, { target: { value: 'billing' } })
+    expect(within(await screen.findByRole('group', { name: 'Sessions' })).getByRole('option', { name: /port the billing page/ })).toBeDefined()
+    expect(screen.queryByRole('group', { name: 'Bob' })).toBeNull()
+
+    fireEvent.change(search, { target: { value: 'ali' } })
+    const yours = await screen.findByRole('group', { name: 'Alice (you)' })
+    expect(within(yours).getByRole('option', { name: 'Show only your sessions' })).toBeDefined()
+    expect(within(yours).getByRole('option', { name: /rewrite the checkout flow/ })).toBeDefined()
+
+    fireEvent.change(search, { target: { value: 'BO' } })
+    const group = await screen.findByRole('group', { name: 'Bob' })
+    expect(within(group).getByRole('option', { name: /port the billing page/ })).toBeDefined()
+    expect(within(group).queryByRole('option', { name: /rewrite the checkout flow/ })).toBeNull()
+    fireEvent.click(within(group).getByRole('option', { name: "Show only Bob's sessions" }))
+
+    expect(useStore.getState().ownerFilter).toBe(bob.id)
+    expect(useStore.getState().route).toEqual({ name: 'board', params: {} })
+    expect(useStore.getState().paletteOpen).toBe(false)
   })
 
   // xterm swallows Tab, so this shortcut is the way out of a terminal; a modal
@@ -655,7 +689,7 @@ describe('command palette', () => {
 
     it('says so when nothing matches', async () => {
       expect(await search('output')).toEqual([])
-      expect(screen.getByText('No commands, sessions, or workspaces match.')).toBeTruthy()
+      expect(screen.getByText('No commands, sessions, people, or workspaces match.')).toBeTruthy()
     })
   })
 

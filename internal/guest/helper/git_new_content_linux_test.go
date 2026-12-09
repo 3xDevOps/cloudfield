@@ -147,7 +147,7 @@ func TestVMSessionsCountOnlyNewContent(t *testing.T) {
 			t.Fatal(err)
 		}
 		var diff events.RunDiffPayload
-		for diff.SnapshotError == "" {
+		for diff.NotCurrent == nil {
 			select {
 			case <-ctx.Done():
 				t.Fatal("no run.diff event for the refused snapshot")
@@ -155,8 +155,8 @@ func TestVMSessionsCountOnlyNewContent(t *testing.T) {
 				diff, _ = ev.Payload.(events.RunDiffPayload)
 			}
 		}
-		if diff.Tree != "" || !strings.Contains(diff.SnapshotError, "exceeds 128 MiB") {
-			t.Fatalf("snapshot over %d bytes = tree %q, error %q", gitengine.MaxSnapshotInputBytes, diff.Tree, diff.SnapshotError)
+		if diff.Tree != "" || !strings.Contains(diff.NotCurrent.Reported, "exceeds storage limit") {
+			t.Fatalf("snapshot over %d bytes = tree %q, not current %+v", gitengine.MaxSnapshotInputBytes, diff.Tree, diff.NotCurrent)
 		}
 		p.host.StopDiffWatch(testRun)
 		p.keptNothing(t, before, "results.bin")

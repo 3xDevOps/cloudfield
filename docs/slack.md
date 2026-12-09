@@ -48,19 +48,21 @@ An admin does this once, on the server.
 4. On the server:
 
    ```sh
-   sudo cloudfield-server slack setup
+   sudo cfd-server slack setup
    ```
 
-   It asks for the app-level token, then the bot token, on standard input.
-   Typing at a terminal hides them; never pass tokens as arguments. Piped
-   input is one token per line: `sudo cloudfield-server slack setup < tokens.txt`.
+   Where `cfd-server` is not found, type `cloudfield-server`, the same
+   command ([Old names](install.md#old-names)). It asks for the app-level
+   token, then the bot token, on standard input. Typing at a terminal hides
+   them; never pass tokens as arguments. Piped
+   input is one token per line: `sudo cfd-server slack setup < tokens.txt`.
    It checks both tokens with Slack, writes them to
    `<data-dir>/slack/app-token` and `<data-dir>/slack/bot-token` (mode 0600,
    directory 0700; the data directory defaults to `/var/lib/aether`), and
    prints the bot name and Slack workspace. Apply it with
-   `sudo systemctl restart aether-server`. A server that runs as its own user
-   (`User=aether` in the unit) must be able to read the files, so run the
-   setup as that user: `sudo -u aether cloudfield-server slack setup`.
+   `sudo systemctl restart cloudfield-server`. A server that runs as its own
+   user (a `User=` line in the unit) must be able to read the files, so run
+   the setup as that user: `sudo -u <user> cfd-server slack setup`.
 
 The app asks for three scopes and nothing else:
 
@@ -180,8 +182,8 @@ to the bot, outside a thread, only links.
 ## Turn it off
 
 - A member: `cfd slack unlink`, or **Unlink** in **Settings**.
-- An admin: `sudo cloudfield-server slack remove` deletes both token files, then
-  `sudo systemctl restart aether-server`.
+- An admin: `sudo cfd-server slack remove` deletes both token files, then
+  `sudo systemctl restart cloudfield-server`.
 
 Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
 
@@ -190,7 +192,7 @@ Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
 | You see | Fix |
 | --- | --- |
 | `cfd slack link` fails with `slack.link: Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)` | Ask an admin to set it up |
-| `cfd slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cloudfield-server slack setup` again |
+| `cfd slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cfd-server slack setup` again |
 | `cfd slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/aether/aether-server.env` |
 | The bot answers `your Slack link no longer works (...); run cloudfield slack link again` | The device or member behind the link is gone; link again |
 | The bot answers `check your Slack link: ...` | The server could not read its own store to check the link; try again, and read the server log if it repeats |

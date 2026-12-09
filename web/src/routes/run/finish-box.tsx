@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { CloseWarningLines } from '@/components/close-warnings'
+import { byRisk, CloseWarningLines } from '@/components/close-warnings'
 import { ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
+import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
-import { closeAcknowledges, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
+import { closeAcknowledges, closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { canReopenRun, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
+import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { finishedReason, notFinishedYet, runLabel } from '@/lib/status'
-import type { CloseWarningKind, RunCloseCheck } from '@/lib/types'
+import type { CloseWarning, CloseWarningKind, RunCloseCheck } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
 import { sameIdentity, useStore, type RootState } from '@/store'
@@ -67,7 +69,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
     if (own || predicting || !cap.hasMethod('run.review')) return null
     return (
       <div className={className}>
-        <p role="region" aria-label="Finish" className={quietLine}>The agent reports this task is finished. {owner} owns this session and is asked to mark it complete.</p>
+        <p role="region" aria-label="Finish" className={quietLine}>Finished · {owner} owns this session and is asked to mark it complete.</p>
       </div>
     )
   }
@@ -136,26 +138,39 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   className?: string
 }) {
   const perform = useCommandRunner()
+  const openCloseConfirmation = useStore((s) => s.openCloseConfirmation)
   const summary = useReportedSummary(run)
   const { check, asked, set, again } = useFinishCheck(run)
   const tracked = usePullRequest(run, false)
   const [reviewing, setReviewing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [changed, setChanged] = useState(false)
+  const [open, setOpen] = useState(false)
   const does = useId()
+  const sleeps = useId()
+  const panel = useId()
 
   const live = !isTerminal(run.status)
-  // A merged pull request that holds the work, with none still open, makes the close a merged one;
+  // Merged work, with no pull request still open, makes the close a merged one;
   // the session's own unmerged work is then no warning, a subsession's still is.
   const settled = Boolean(check?.merged_pull_request) && !check?.warnings.some((w) => w.kind === 'pull_request' && !w.subsession)
   const mergedClose = live && settled ? merged : undefined
   const asMerged = mergedClose !== undefined
   const shown = check && { ...check, warnings: check.warnings.filter((w) => !(asMerged && w.kind === 'unmerged_work' && !w.subsession)) }
   const warned = Boolean(shown && (shown.error || shown.warnings.length > 0))
+  // The row states the git facts, so the click acknowledges them; anything else is listed in CloseConfirmation first.
+  const confirms = live && Boolean(shown && !shown.error && shown.warnings.some((w) => !w.subsession && w.kind !== 'pull_request' && w.kind !== 'unmerged_work'))
   const command = mergedClose ? { ...closeCommand(run.id, 'merged', closeAcknowledges(shown)), disabled: mergedClose.disabled } : complete
+  const label = !live || !warned ? (asMerged ? 'Close as merged' : 'Mark complete') : 'Close anyway'
+  const description = [
+    live ? `${label} commits any uncommitted files to ${run.branch} and closes the session${asMerged ? ' as merged' : ''}.` : 'The session has already ended; Mark complete records that its result is accepted.',
+    live && (relaunches ? 'The branch stays; Relaunch can reopen it while its sandbox is kept.' : 'The branch stays.'),
+    owner && 'The close is recorded in your name.',
+  ].filter(Boolean).join(' ')
+  const asleep = live && run.asleep_since && run.asleep_saved ? 'Asleep: closing tries to wake it to commit its files; its processes end either way.' : undefined
 
-  const press = useCallback(async () => {
-    if (!check) return
+  const press = useCallback(async (button: HTMLElement) => {
+    if (!check || !shown) return
     const same = sameIdentity()
     setBusy(true)
     try {
@@ -170,19 +185,25 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
       if (said(fresh) !== said(check)) {
         set(fresh)
         setChanged(true)
+        setOpen(true)
         return
       }
       setChanged(false)
-      await perform({ ...command, closes: undefined })
+      if (!confirms) await perform({ ...command, closes: undefined })
+      else if (now.closeConfirmation) toast.info(closeBusyText)
+      else {
+        // Disabled while busy, the button has lost focus by now, so the confirmation is told where to return it.
+        handOverFocus(button)
+        openCloseConfirmation({ check: shown, asked, outcome: asMerged ? 'merged' : 'completed', command: { ...command, closes: undefined }, description })
+      }
     } finally {
       setBusy(false)
     }
-  }, [check, run.id, asked, set, command, perform])
+  }, [check, shown, confirms, asMerged, run.id, asked, set, command, perform, openCloseConfirmation, description])
 
   const pr = tracked.feedback?.pull_request
-  const fact = lead(shown, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)
-  const label = !live || !warned ? (asMerged ? 'Close as merged' : 'Mark complete') : 'Close anyway'
-  const title = <>{owner ? `${owner}’s session` : 'Finished'} · <span className={fact.strong}>{fact.text}</span></>
+  const into = pr?.state === 'merged' ? pr.base_branch : run.base_branch
+  const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> · {fact(shown, settled, run.base_branch, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
   if (run.review === 'later' && !reviewing) {
     return (
       <div className={className}>
@@ -195,55 +216,75 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   }
   return (
     <div className={className}>
-      <section aria-label="Finish" className="flex flex-col gap-1.5 rounded-panel border border-seam bg-chrome px-3 py-2 text-ui">
-        <p className="font-medium text-text">{title}</p>
-        {summary && <Summary text={summary} />}
+      <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1 coarse:pt-2.5 coarse:pb-3">
+        <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mb-2')}>
+          {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
+          {shown && !shown.error && shown.warnings.length > 0 && (
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} acknowledges={asMerged} />
+          )}
+          <p id={does} hidden={!shown}>{description}</p>
+          {asleep && <p id={sleeps}>{asleep}</p>}
+          {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 coarse:gap-y-1.5">
+          <div className="min-w-48 flex-1">
+            {/* On touch the row hugs its text and keeps a 44px target in ::after; the relative button group stays above that target. */}
+            <WorkGroup wrap className="relative coarse:min-h-0 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2" summary={<span className="line-clamp-2">{title}</span>} expanded={open} controls={panel} opensUp onToggle={() => setOpen(!open)} />
+          </div>
+          <div className="relative flex flex-wrap items-center gap-2 pl-5.5">
+            {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
+            <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-accent/60 bg-accent-soft text-accent')} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
+              {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
+            </Button>
+            {notYet && <Button size="sm" variant="secondary" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
+            {(later || run.review === 'later') && <Button size="sm" variant="ghost" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>}
+          </div>
+        </div>
         {shown?.error && (
-          <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
+          <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words pl-5.5 text-ui-sm text-state-failed">
             {shown.error.message}
             <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
           </p>
         )}
-        {shown && !shown.error && shown.warnings.length > 0 && (
-          <div className="max-h-40 overflow-y-auto">
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} acknowledges={asMerged} />
-          </div>
-        )}
-        {live && run.asleep_since && run.asleep_saved && <p className="text-ui-sm text-muted">Asleep: closing tries to wake it to commit its files; its processes end either way.</p>}
-        {changed && <p role="status" className="text-ui-sm text-text">This changed since it was shown. Read it again, then close.</p>}
-        <p id={does} hidden={!shown} className="text-ui-sm text-muted">
-          {live
-            ? <>{label} commits any uncommitted files to {run.branch} and closes the session{asMerged && ' as merged'}. {relaunches ? 'The branch stays; Relaunch can reopen it while its sandbox is kept.' : 'The branch stays.'}</>
-            : 'The session has already ended; Mark complete records that its result is accepted.'}
-          {owner && ' The close is recorded in your name.'}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          {stale && <span className="self-center text-ui-sm text-muted">Reconnect to act</span>}
-          <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-l-2 border-l-accent bg-accent-soft')} aria-describedby={does} disabled={!shown || busy || command.disabled} onClick={() => void press()}>
-            {!shown ? 'Checking…' : busy ? 'Closing…' : label}
-          </Button>
-          {notYet && <Button size="sm" variant="secondary" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
-          {(later || run.review === 'later') && <Button size="sm" variant="ghost" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>}
-        </div>
       </section>
     </div>
   )
 }
 
-function lead(check: RunCloseCheck | undefined, pr: { number: number; text: string } | undefined): { text: string; strong: string } {
-  if (!check) return { text: 'checking what closing affects…', strong: 'text-muted' }
-  if (check.error) return { text: 'could not check what closing affects', strong: 'text-muted' }
-  const own = check.warnings.filter((w) => !w.subsession)
-  const open = own.filter((w) => w.kind === 'pull_request')
-  if (open.length > 1) return { text: `${open.length} pull requests open`, strong: 'text-text' }
-  if (open.length === 1) {
-    const checks = pr && pr.number === open[0].number ? ` · ${pr.text}` : ''
-    return { text: `pull request #${open[0].number} open${checks}`, strong: 'text-text' }
-  }
-  if (check.merged_pull_request) return { text: 'pull request merged', strong: 'text-state-done' }
-  if (own.some((w) => w.kind === 'unmerged_work')) return { text: 'commits not in a merged pull request', strong: 'text-text' }
-  if (own.some((w) => w.kind === 'subsessions')) return { text: 'unfinished subsessions', strong: 'text-text' }
-  return { text: 'no open pull request or unmerged commits', strong: 'text-text' }
+const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-5.5 text-ui-sm text-muted'
+
+/** What the check says of the session's own work, as the row states it. */
+function fact(check: RunCloseCheck | undefined, settled: boolean, base: string | undefined, into: string | undefined, pr?: { number: number; text: string }) {
+  if (!check) return <span className="text-muted">checking what closing affects…</span>
+  if (check.error) return <span className="text-muted">could not check what closing affects</span>
+  const rest = phrases(check.warnings.filter((w) => !w.subsession), base, pr)
+  if (!settled) return <span className="text-text">{rest.length > 0 ? rest : 'no unmerged commits'}</span>
+  return <><span className="text-state-done">{into ? `merged into ${into}` : 'work merged'}</span>{rest.length > 0 && <span className="text-text"> · {rest}</span>}</>
+}
+
+/** One short phrase per kind of warning, most pressing first, joined with " · ", so a row names every one. */
+function phrases(warnings: CloseWarning[], base: string | undefined, pr?: { number: number; text: string }): ReactNode[] {
+  const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`)
+  return [...warnings].sort(byRisk).filter((w, i, all) => all.findIndex((o) => o.kind === w.kind) === i).map((w): ReactNode => {
+    switch (w.kind) {
+      case 'pull_request': {
+        const open = warnings.filter((o) => o.kind === 'pull_request').length
+        return open > 1 ? `${open} PRs open` : `PR #${w.number} open${pr && pr.number === w.number ? ` · ${pr.text}` : ''}`
+      }
+      case 'unmerged_work':
+        return <span key="unmerged" className="text-state-needs-you">{base ? `commits not merged into ${base}` : 'commits not merged'}</span>
+      case 'messages':
+        return w.count ? count(w.count, 'unread or recent message from another session', 'unread or recent messages from other sessions') : 'unread or recent messages from other sessions'
+      case 'awaited':
+        return 'other sessions wait on it'
+      case 'subsessions':
+        return count(w.count ?? w.run_ids?.length ?? 0, 'unfinished subsession', 'unfinished subsessions')
+      case 'cleanup_pending':
+        return w.detail
+      case 'protected':
+        return 'protected'
+    }
+  }).flatMap((phrase, i) => (i > 0 ? [' · ', phrase] : [phrase]))
 }
 
 const endedBadly = (run: RunRecord) => run.status === 'failed' || run.status === 'interrupted'
@@ -257,6 +298,8 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
   const completed = run.status === 'completed' && !run.archived_at
   const failed = endedBadly(run) && !run.archived_at
   const { check, again } = useFinishCheck(run, completed ? 'completed' : undefined, completed || failed)
+  const [expanded, setExpanded] = useState(false)
+  const panel = useId()
   const holds = completed && check ? { ...check, warnings: check.warnings.filter((w) => archiveHolding.has(w.kind)) } : undefined
   const held = holds !== undefined && !holds.error && holds.warnings.some((w) => !w.subsession)
   const work = failed && check && !check.error ? { ...check, warnings: check.warnings.filter((w) => !w.subsession && (w.kind === 'pull_request' || w.kind === 'unmerged_work')) } : undefined
@@ -273,15 +316,39 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
     if (then) open(then.id)
     else navigate('board')
   }
+  const line = (
+    <>
+      <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
+      {failed && run.reason && <span className="break-words"> · {plainReason(run.reason)}</span>}
+      {run.archived_at && ' · hidden from the sidebar and lists'}
+    </>
+  )
+  const blocked = archive && held ? holds : undefined
+  const listed = blocked ?? (work && work.warnings.length > 0 ? work : undefined)
   return (
     <div className={className}>
       <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1">
+        {listed && (
+          <div id={panel} hidden={!expanded} className={panelLines}>
+            {blocked && <p>The server refuses to archive it while:</p>}
+            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
+          </div>
+        )}
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <p className="min-w-48 flex-1 text-ui-sm text-muted">
-            <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
-            {failed && run.reason && <span className="break-words"> · {plainReason(run.reason)}</span>}
-            {run.archived_at && ' · hidden from the sidebar and lists'}
-          </p>
+          {listed ? (
+            <div className="min-w-48 flex-1">
+              <WorkGroup
+                wrap
+                summary={<span className="line-clamp-2">{line} · {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run.base_branch)}</span>}
+                expanded={expanded}
+                controls={panel}
+                opensUp
+                onToggle={() => setExpanded(!expanded)}
+              />
+            </div>
+          ) : (
+            <p className="min-w-48 flex-1 text-ui-sm text-muted">{line}</p>
+          )}
           {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
           <div className="flex items-center gap-2 empty:hidden">
             {pull && ownWork && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
@@ -291,6 +358,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
                 Archive
               </Button>
             )}
+            {blocked && <Button size="sm" variant="link" onClick={again}>Check again</Button>}
           </div>
         </div>
         {archive && holds?.error && (
@@ -299,27 +367,14 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
             <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
           </p>
         )}
-        {archive && held && holds && (
-          <div className="text-ui-sm text-muted">
-            <p className="flex flex-wrap items-center gap-x-3">The server refuses to archive it while: <Button size="sm" variant="quiet" onClick={again}>Check again</Button></p>
-            <div className="max-h-40 overflow-y-auto">
-              <CloseWarningLines check={holds} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
-            </div>
-          </div>
-        )}
         {failed && check?.error && (
           <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
             Could not check its pull requests and commits: {check.error.message}
             <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
           </p>
         )}
-        {work && work.warnings.length > 0 && (
-          <div className="max-h-40 overflow-y-auto text-ui-sm text-muted">
-            <CloseWarningLines check={work} run={run} onLeave={() => {}} />
-          </div>
-        )}
         {next && (
-          <Button size="sm" variant="link" className="max-w-full self-start" onClick={() => open(next.id)}>
+          <Button size="sm" variant="link" className={cn('max-w-full self-start', listed && 'pl-5.5 coarse:pl-5.5')} onClick={() => open(next.id)}>
             <span className="truncate">Next to review: {runLabel(next)}</span>
             <ChevronRight aria-hidden />
           </Button>
@@ -342,28 +397,6 @@ function nextToReview(s: RootState, except: string): RunRecord | undefined {
 
 function useNextToReview(run: RunRecord): RunRecord | undefined {
   return useStore((s) => nextToReview(s, run.id))
-}
-
-/** One line until opened; opened, it scrolls within a bound so the actions stay on screen. */
-function Summary({ text }: { text: string }) {
-  const ref = useRef<HTMLParagraphElement>(null)
-  const [expanded, setExpanded] = useState(false)
-  const [clipped, setClipped] = useState(false)
-  useLayoutEffect(() => {
-    const p = ref.current
-    if (!p || expanded) return
-    const measure = () => setClipped(p.scrollHeight > p.clientHeight)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(p)
-    return () => observer.disconnect()
-  }, [text, expanded])
-  return (
-    <div className="flex min-w-0 items-start gap-2">
-      <p ref={ref} className={cn('min-w-0 flex-1 text-ui-sm whitespace-pre-wrap text-muted', expanded ? 'max-h-[30vh] overflow-y-auto' : 'line-clamp-1')}>{text}</p>
-      {(clipped || expanded) && <Button variant="link" size="sm" className="shrink-0" onClick={() => setExpanded((open) => !open)}>{expanded ? 'Show less' : 'Show more'}</Button>}
-    </div>
-  )
 }
 
 /** The summary of the run's latest success report, which the server records on the workspace timeline. */

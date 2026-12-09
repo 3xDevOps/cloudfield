@@ -166,7 +166,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			closed = f.closedAt
 		}
 		pull := map[string]any{"number": 7, "title": "Fix login", "html_url": "https://github.com/acme/app/pull/7",
-			"state": f.state, "draft": f.draft, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"},
+			"state": f.state, "draft": f.draft, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head, "ref": "fix-login"}, "base": map[string]string{"ref": "main"},
 			"mergeable": true, "mergeable_state": "clean"}
 		switch {
 		case f.computing:
@@ -581,7 +581,7 @@ func TestRunPRMergedOnlyFromGitHubNotFromTheAgentsReport(t *testing.T) {
 	p := newPRHarness(t)
 	run := p.run(p.ada, "Fix login")
 	if err := p.db.RecordRunPullRequest(p.ctx, &store.RunPullRequest{RunID: run.ID, Repository: "acme/app", Number: 7,
-		URL: "https://github.com/acme/app/pull/7", State: "open", ObservedAt: time.Now()}); err != nil {
+		URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", HeadBranch: "fix-login", BaseBranch: "main", ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	sub, err := p.bus.Subscribe(p.ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunPR}}, Buffer: 8})
@@ -614,8 +614,8 @@ func TestRunPRMergedOnlyFromGitHubNotFromTheAgentsReport(t *testing.T) {
 		t.Fatalf("state = %s, next_check_at = %v; want polling stopped, the completed run still watched until it is closed", got.State, got.NextCheckAt)
 	}
 	prs, err := p.db.RunPullRequests(p.ctx, run.ID)
-	if err != nil || len(prs) != 1 || prs[0].State != "merged" || prs[0].MergedAt == nil {
-		t.Fatalf("run pull requests = %+v, %v; want the merge recorded", prs, err)
+	if err != nil || len(prs) != 1 || prs[0].State != "merged" || prs[0].MergedAt == nil || prs[0].HeadBranch != "fix-login" || prs[0].BaseBranch != "main" {
+		t.Fatalf("run pull requests = %+v, %v; want the merge recorded with the branches", prs, err)
 	}
 	select {
 	case e := <-sub.Events():
@@ -624,6 +624,33 @@ func TestRunPRMergedOnlyFromGitHubNotFromTheAgentsReport(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no run.pr event for the merge")
+	}
+}
+
+// A new title or draft state changes a run's recorded pull request; a read
+// without a title does not.
+func TestPRChangedByTitleDraftAndBranches(t *testing.T) {
+	draft := true
+	merged := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	recorded := &store.RunPullRequest{State: "open", Title: "Fix login", Draft: &draft, HeadBranch: "fix/login", BaseBranch: "feat-a", ObservedAt: merged}
+	for _, tc := range []struct {
+		name string
+		snap github.Snapshot
+		want bool
+	}{
+		{"unchanged", github.Snapshot{State: "open", Title: "Fix login", Draft: true}, false},
+		{"no title read", github.Snapshot{State: "open", Draft: true}, false},
+		{"retitled", github.Snapshot{State: "open", Title: "Fix the login", Draft: true}, true},
+		{"ready for review", github.Snapshot{State: "open", Title: "Fix login", HeadRef: "fix/login", BaseRef: "feat-a"}, true},
+		{"retargeted", github.Snapshot{State: "open", Title: "Fix login", Draft: true, HeadRef: "fix/login", BaseRef: "main"}, true},
+		{"no branches read", github.Snapshot{State: "open", Title: "Fix login", Draft: true}, false},
+		{"reused older read", github.Snapshot{State: "open", Title: "Fix login", BaseRef: "main", Reused: true, ReadAt: merged.Add(-time.Second)}, false},
+		{"reused older read of a merge", github.Snapshot{State: "merged", MergedAt: &merged, Reused: true, ReadAt: merged.Add(-time.Second)}, true},
+		{"reused newer read of a close", github.Snapshot{State: "closed", Title: "Fix login", Draft: true, Reused: true, ReadAt: merged.Add(time.Second)}, true},
+	} {
+		if got := prChanged(recorded, tc.snap); got != tc.want {
+			t.Errorf("%s: prChanged = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

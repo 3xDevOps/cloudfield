@@ -74,12 +74,7 @@ describe('App', () => {
     fireEvent.click(row)
 
     expect(row.getAttribute('aria-current')).toBe('page')
-    const strip = await screen.findByRole('tablist', { name: 'Session views' })
-    await vi.waitFor(() =>
-      expect(
-        within(strip).getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected'),
-      ).toBe('true'),
-    )
+    expect((await screen.findByRole('tab', { name: 'Terminal', selected: true })).closest('[aria-label="Main view"]')).not.toBeNull()
   })
 
   // The launch form is hosted by the shell, not by the palette: a button on
@@ -157,6 +152,28 @@ describe('App', () => {
     } finally {
       app.unmount()
       forgetHandedLink()
+      useStore.setState(previous, true)
+    }
+  })
+
+  it('keeps Link another server on screen while the saved server cannot answer, and the error page where the gateway cannot answer either', async () => {
+    const previous = useStore.getState()
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } }, hydrated: false, gatewayRestarting: false, paletteDialog: null })
+    const app = render(<App />)
+
+    try {
+      act(() => useStore.setState({ hydrationError: 'dial tcp: connection refused', unreachable: 'server' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Onboarding' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
+
+      act(() => useStore.setState({ unreachable: 'gateway' }))
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+
+      act(() => useStore.setState({ unreachable: 'server' }))
+      act(() => useStore.getState().navigate('board'))
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+    } finally {
+      app.unmount()
       useStore.setState(previous, true)
     }
   })

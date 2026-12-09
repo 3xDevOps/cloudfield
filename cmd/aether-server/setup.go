@@ -20,6 +20,7 @@ import (
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"golang.org/x/term"
@@ -34,7 +35,7 @@ func setup(args []string) error {
 		return err
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return errors.New("setup asks questions and needs a terminal; use `cloudfield-server install` with flags instead")
+		return errors.New("setup asks questions and needs a terminal; use `" + selfupdate.ServerCommand() + " install` with flags instead")
 	}
 	// Refuse before the questions rather than after them: nobody should
 	// answer six prompts only to be told the write needs sudo.
@@ -150,7 +151,7 @@ func askSysbox(p *prompter, docker bool) bool {
 	case p.err != nil:
 		return false
 	case !docker:
-		_, _ = fmt.Fprintln(p.w, "\n"+sysboxNeedsDocker)
+		_, _ = fmt.Fprintln(p.w, "\n"+sysboxNeedsDocker())
 		return false
 	case sysboxOn():
 		return false
@@ -182,7 +183,7 @@ func reportEdge(w io.Writer, options *flag.FlagSet, claim bool) (string, error) 
 	if pinned != nil {
 		_, _ = fmt.Fprintf(w, "edge key: %s\n", edgeproto.EdgeKeyFingerprint(pinned))
 	} else {
-		_, _ = fmt.Fprintln(w, "edge key: pinned when the server first connects; `cloudfield-server edge status` shows it")
+		_, _ = fmt.Fprintln(w, "edge key: pinned when the server first connects; `"+selfupdate.ServerCommand()+" edge status` shows it")
 	}
 	owner, err := state.Owner()
 	if err != nil {
@@ -265,7 +266,7 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 				webDefault = strconv.Itoa(dashboardPort)
 				if err := dashboardBlocked(tailscaled, dashboardPort); err != nil {
 					webDefault = "0"
-					_, _ = fmt.Fprintf(w, "Defaulting to 0: %v, then run: sudo cloudfield-server config set web-port %d\n", err, dashboardPort)
+					_, _ = fmt.Fprintf(w, "Defaulting to 0: %v, then run: sudo %s config set web-port %d\n", err, selfupdate.ServerCommand(), dashboardPort)
 				}
 			}
 			values["web-port"] = p.ask("web-port", "Dashboard HTTPS port (0 = off)", webDefault)
@@ -403,7 +404,7 @@ func printEdgeDisclosure(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "open port. SSH runs end to end through it, so the edge cannot read it. It sees")
 	_, _ = fmt.Fprintln(w, "this server's host name, host key and IP address, who signs in, device names,")
 	_, _ = fmt.Fprintln(w, "client IP addresses, and when and how much traffic flows.")
-	_, _ = fmt.Fprintln(w, `Turn it off with: cloudfield-server config set edge-url ""`)
+	_, _ = fmt.Fprintln(w, "Turn it off with: "+selfupdate.ServerCommand()+` config set edge-url ""`)
 }
 
 const edgeAccessQuestion = `
@@ -420,7 +421,7 @@ Tailscale and SSH key access stay as they are. Change it later with:
 // until the answer is 1 or 2, and running out of input is an error, so
 // setup never chooses the policy for the operator.
 func askEdgeAccess(p *prompter, values map[string]string) {
-	_, _ = fmt.Fprint(p.w, edgeAccessQuestion)
+	_, _ = fmt.Fprint(p.w, named(edgeAccessQuestion))
 	for p.err == nil {
 		_, _ = fmt.Fprint(p.w, "\nChoose 1 or 2: ")
 		line, err := p.lines.ReadString('\n')

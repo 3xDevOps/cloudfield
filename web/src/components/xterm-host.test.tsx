@@ -48,6 +48,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('xterm theme', () => {
+  it('takes its selection colour from the terminal pane, not the page', async () => {
+    document.documentElement.style.setProperty('--accent-mark', '#0375a3')
+    function PaneProbe({ onReady }: { onReady: (terminal: Terminal) => void }) {
+      const { hostRef, terminal } = useXterm()
+      useEffect(() => {
+        if (terminal) onReady(terminal)
+      }, [onReady, terminal])
+      return <div ref={hostRef} style={{ backgroundColor: '#181825', color: '#cdd6f4', ['--accent-mark' as string]: '#89dceb' }} />
+    }
+    let ready: Terminal | null = null
+    const view = render(<PaneProbe onReady={(terminal) => (ready = terminal)} />)
+    await waitFor(() => expect(ready).not.toBeNull())
+
+    expect(ready!.options.theme?.selectionBackground).toBe('rgba(137, 220, 235, 0.25)')
+    view.unmount()
+    document.documentElement.style.removeProperty('--accent-mark')
+  })
+})
+
 describe('xterm links', () => {
   it('opens OSC 8 links in a new browser tab without a confirm dialog', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)

@@ -140,7 +140,7 @@ x86 kernels cap the whole line at 2047 bytes, and `KernelArgs` fails past it.
 | `aether.net=<address>/<prefix>,<gateway>` | IPv4 address of the VM's one network device and its default route. |
 | `aether.dns=<server>[,<server>...]` | Name servers for `/etc/resolv.conf`. Without it the image's file stays. |
 | `aether.search=<domain>[,<domain>...]` | Search domains for that `/etc/resolv.conf`. |
-| `aether.mount=<volume>,<source>,<target>[,ro\|,overlay]` | Bind `<source>` of a volume at `<target>`, in command-line order. |
+| `aether.mount=<volume>,<source>,<target>[,ro\|,overlay\|,pinned]` | Bind `<source>` of a volume at `<target>`, in command-line order. `pinned` marks a `home` mount of one login file ([the file service](#the-file-service)). |
 | `aether.checkout=<serial>,<key>,<target>` | Mount the checkout disk with virtio serial `<serial>` for the git service under `<key>` and bind its checkout at `<target>`. |
 | `aether.sock=<port>,<path>` | Listen on `<path>` and relay each connection to vsock port `<port>` on the host. |
 | `aether.serve=<port>,<path>` | Listen on vsock port `<port>` for the host and relay each connection to `<path>` (below). |
@@ -363,7 +363,9 @@ mounted. It is package `internal/guest/home`, API
   pinned login (`~/.claude/.credentials.json` or
   `~/.gemini/oauth_creds.json`, one file bound over its own path in the
   VM) answers a rename over it with `EBUSY`, so the agent rewrites it in
-  place, and another session can read it empty for a moment
+  place: a truncate to zero, then a write. The next point says how a VM
+  keeps that from emptying the file on the host; elsewhere, another
+  session can read it empty for a moment
   ([failure-handling.md](failure-handling.md#a-login-reads-as-signed-out-for-a-moment)).
   A rename over it on the host still causes the cut-short read above, and
   not only while the guest trusts the name, because the bind keeps one
@@ -375,6 +377,65 @@ mounted. It is package `internal/guest/home`, API
   ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
   [#1594](https://github.com/3xDevOps/cloudfield/issues/1594) has the
   cause, the measured rates and the designs tried.
+- On a server whose sessions run in VMs, the scheduler marks each pinned
+  login `pinned` (`aether.mount=home,<index>,<target>,pinned`), and the
+  helper applies a truncate to zero of it together with the first write:
+  - A truncate to zero sent through a write handle that is not
+    `O_APPEND`, or by path while exactly one write handle of the helper
+    has the file open (the kernel sends an `open` with `O_TRUNC` that
+    way), is held on that handle and not sent. Until it is sent, the
+    helper answers the file's size as 0 and a read as the end of the file.
+    A handle that has written, or whose held truncate was sent, holds
+    none again.
+  - That handle's first write at offset 0 goes as `WriteCut`: the service
+    writes the data at 0, then cuts the file to the end of what it wrote.
+    The host file goes from the old content to the new and keeps its
+    inode. When the new content is shorter, a reader outside the VM can
+    see the new bytes before the old tail between the two steps.
+  - A first write at another offset, a size other than 0, a sync with no
+    write, and a write, a size change or a write open through another
+    handle of the file send the held truncate first, then the request.
+    The held truncate goes through its handle after a `Getattr` through
+    it, so a service that no longer knows the handle, as after a restore,
+    answers `ESTALE` when the host file was replaced, and the replacement
+    is left as it is.
+  - A handle closed with nothing written drops the truncate, so a writer
+    killed between its truncate and its write leaves the old file. So
+    does `: > file`: the file keeps its old content, so a following
+    `echo x >> file` lands after the old content, and a following write
+    at offset 0 without a truncate leaves the old tail after it. A program
+    that empties the file by a truncate and a close, with no write and no
+    sync, does not empty it. So does a `truncate(path, 0)` that was held
+    on another program's write handle that then closes without writing.
+  - A service without `WriteCut` answers `Unimplemented`; the helper sends
+    the truncate and the write, and holds nothing more until it hears from
+    another run of the service, as after a restore.
+  - The state is the helper's, in the VM's memory, so a save and restore
+    between the truncate and the write keeps it. The service keeps none.
+
+  A rewrite sent in several writes lets a reader outside the VM see a
+  prefix of the new content, never an empty file. Not covered: readers
+  inside the writing VM, which see the file empty while the truncate is
+  held, and Docker servers. Sessions on another machine mount no home
+  files.
+
+  A reader outside the writing VM can still get the new bytes followed by
+  the old tail, or a short read, while the rewrite is in progress.
+  Measured on a KVM test machine with one VM rewriting a pinned file
+  about 40 times a second, alternating 182,160 and 120,000 bytes, and two
+  readers reading in a loop: no empty read in 3,385,404; on the host
+  2,439 mixed and 4,742 short reads in 3,042,678; in another VM 31 mixed
+  and 42 short in 342,726. Without the held truncate the same run found
+  the file empty in 2,435,397 of 2,997,929 host reads and 8,466 of 80,517
+  reads in another VM.
+- A VM created before its server marked pinned logins gets the mark at its
+  next cold start, when no handle of the file is alive in it: the start
+  marks, in the VM's stored record, each mount a plan made now would mark
+  (a file of a member's home, or an added login's credentials), and adds
+  or drops none. A wake, a restore and a reattach after a server restart
+  leave the VM as it booted; a VM saved before the update and restored
+  after it stays unmarked. A kept terminal's fingerprint ignores the mark,
+  so the terminal is not replaced for it.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only
@@ -824,6 +885,7 @@ mounted. It is package `internal/guest/home`, API
   filesystem fell below: it can reach as many bytes as it held on disk
   before the first such truncate. That bound is each file's own and is set
   once, so truncating and rewriting never holds more than the files did.
+  A `WriteCut` counts as a truncate to zero followed by its write.
   A write is checked against the file's size before it, so a client that
   sends several appends to one such file at once, which the guest kernel
   does not, can pass the bound once.
@@ -1561,17 +1623,18 @@ port
 
 | Call | What it does |
 | --- | --- |
-| `Setup` | Called before `Boot` on every boot and server restart, with each checkout's base, base branch and branch as the server records them then, which the helper records as the checkout's identity: a spare session's move at its claim (`Switch`). When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `aether.base`, `aether.branch`, `aether.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. For the checkout of a [spare session](enhanced-sessions.md#spare-sessions) it also runs `git update-index --refresh` then: the disk's index holds the stat data of the server that made the disk, so git reads every file once to tell that none changed, and a spare does that before it waits and not in the `Switch` of its claim. Then it starts the checkout's diff watch. |
-| `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, at most one file change report a second, and the held queries of its snapshots. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. A refusal for size drops the refused tree, so the next change stages a new one. The server's first acknowledgement says it answers held queries; the guest sends none to a server that does not. |
-| `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. |
+| `Setup` | Called before `Boot` on every boot and server restart, with each checkout's base, base branch and branch as the server records them then, which the helper records as the checkout's identity: a spare session's move at its claim (`Switch`). When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `cloudfield.base`, `cloudfield.branch`, `cloudfield.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. For the checkout of a [spare session](enhanced-sessions.md#spare-sessions) it also runs `git update-index --refresh` then: the disk's index holds the stat data of the server that made the disk, so git reads every file once to tell that none changed, and a spare does that before it waits and not in the `Switch` of its claim. Then it starts the checkout's diff watch. |
+| `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, at most one file change report a second, and the held queries of its snapshots. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. A refusal for size drops the refused tree, so the next change stages a new one. A snapshot the guest could not take goes without a tree and with its error as `not_current.error`; the server then marks the diff not current and shows only that text, as the session's ([`GET /api/v1/run/<run_id>/patch`](local-gateway.md#get-apiv1runrun_idpatch)). The server's first acknowledgement says it answers held queries; the guest sends none to a server that does not. |
+| `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. A last snapshot, or its wait for the snapshot lock, still running when that bound ends is stopped, and the server may or may not have recorded it by then; one it had not marks the diff not current; the session's final commit still holds all its work. |
 | `Objects` | Streams a pack of what `wants` reach and no `haves` do: the objects of a published HEAD, of the final commit, and of the evidence tree a helper older than `Counted` stages. |
 | `Counted` | Runs a call that counts new content: a stage for evidence, a snapshot's objects, the live patch or a Files diff. Whatever the call counts, the guest asks about on the stream, at most 4,096 blob ids at a time, and the server answers which ones the workspace repository lacks; then the reply follows. A snapshot's pack holds of the blobs only those. |
 | `Patch` | Renders the live diff, counting every blob; between a helper and a server that both have `Counted`, the live patch goes through it. |
 | `Head` | Returns the commit HEAD names. |
 | `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index, as the server stages a checkout on its disk, with no size bound: for the final commit, and for evidence from a helper older than `Counted`, whose tree the server then receives with `Objects` and counts itself. A helper with `Counted` asked by a server older than it stages evidence within the evidence bound instead, counting every blob. |
 | `Install` | Stores the objects of a pack the server sends in the checkout, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. It keeps the pack as a pack with `index-pack --strict`, which syncs it to disk before a ref names its objects: the commit at a session's end and a subsession's branch are stored this way. For the [spare session](enhanced-sessions.md#spare-sessions) a launch claims, the server asks for no sync, and a pack of fewer than 100 objects is unpacked into loose objects with `unpack-objects --strict`, as `git fetch` unpacks one (`transfer.unpackLimit`). git does not sync a loose object, and the sync is most of what storing a small pack costs. The files, index and refs the `Switch` that follows writes are not synced by git either, and the launch's session is a person's from the claim on: until all of it is on the disk, a VM that stops without a clean shutdown (a host power loss, a killed monitor) comes up with refs that name missing or empty objects, so `HEAD` does not resolve. The kernel alone writes it within about 30 seconds; `Switch` bounds that with a sync of its own. |
-| `Switch` | Moves the checkout of a [spare session](enhanced-sessions.md#spare-sessions) a launch claims from the commit the spare started at to the launch's base, whose objects `Install` brought. It refuses a checkout that is not on its branch at the commit the server names, or in which `git status --porcelain --ignored --untracked-files=all` lists anything. Then, as the checkout's owner, it checks the branch out at the new base, sets `origin/<base branch>` and `aether.base` to it, and checks every file out again when a `.gitattributes` differs between the two commits. It stops the checkout's diff watch without a snapshot, deletes its snapshot store, records the new base and base branch as the checkout's identity and starts the watch again, as `Setup` does on a first boot. Once that is done, and without holding the reply, the helper syncs the checkout's filesystem (`syncfs`), so the objects, files, index and refs of the switch are on the disk shortly after the claim: about 20 ms after the reply on a bare-metal host for a switch that wrote 319 files. It logs `guest: synced the switched checkout to disk checkout=<run id> took=<duration>` on the VM's console, or a warning with the error or after 30 seconds without an end. Its reply says how long each part took, which the server logs with the claim ([Where a launch or a wake spends its time](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)). |
-| `Tree`, `ReadFile`, `WriteFile`, `FileDiff` | The Files view on the checkout, including uploads; between a helper and a server that both have `Counted`, the Files diff goes through it. |
+| `Switch` | Moves the checkout of a [spare session](enhanced-sessions.md#spare-sessions) a launch claims from the commit the spare started at to the launch's base, whose objects `Install` brought. It refuses a checkout that is not on its branch at the commit the server names, or in which `git status --porcelain --ignored --untracked-files=all` lists anything. Then, as the checkout's owner, it checks the branch out at the new base, sets `origin/<base branch>` and `cloudfield.base` to it (`aether.base` in a checkout an earlier release's helper set up), and checks every file out again when a `.gitattributes` differs between the two commits. It stops the checkout's diff watch without a snapshot, deletes its snapshot store, records the new base and base branch as the checkout's identity and starts the watch again, as `Setup` does on a first boot. Once that is done, and without holding the reply, the helper syncs the checkout's filesystem (`syncfs`), so the objects, files, index and refs of the switch are on the disk shortly after the claim: about 20 ms after the reply on a bare-metal host for a switch that wrote 319 files. It logs `guest: synced the switched checkout to disk checkout=<run id> took=<duration>` on the VM's console, or a warning with the error or after 30 seconds without an end. Its reply says how long each part took, which the server logs with the claim ([Where a launch or a wake spends its time](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)). |
+| `Tree`, `ReadFile`, `WriteFile`, `RenamePath`, `RemovePath`, `FileDiff` | The Files view on the checkout, including uploads, renames and deletes; between a helper and a server that both have `Counted`, the Files diff goes through it. A helper from before `RenamePath` and `RemovePath` answers them `Unimplemented`, which the server reports as a guest older than itself. |
+| `Find`, `Search` | List every file of the checkout and search their contents, for `files.find` and `files.search`, with the server's own code and limits. `Search` reads one file at a time through a line buffer of at most 1 MiB, so it stays within the git service's memory cap. The server checks every path and line it gets and refuses a reply of over 50,000 paths, 8 MiB of paths or 1,000 lines, a path over 4,096 bytes, or a match that lies outside its line's text. A helper from before them answers `Unimplemented`, which the server reports as a guest older than itself. |
 | `Sync` | Serves a live overlay's endpoint (`cfd sync --live`) at the checkout. |
 
 The server treats every reply as data from the session. It copies a

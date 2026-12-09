@@ -33,7 +33,7 @@ which the server may still have refused; requests the edge refused are not.
 // or on the pair of one relay origin. It reads the database through a
 // read-only connection, so it neither migrates nor writes.
 func retiring(args []string, getenv func(string) string, out io.Writer) error {
-	fs := flag.NewFlagSet("aether-edge retiring", flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandName+" retiring", flag.ContinueOnError)
 	dataDir := fs.String("data", dataDirDefault(getenv), "data directory of the edge")
 	origin := fs.String("origin", "", "report only the origin pair of this relay origin")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -41,7 +41,7 @@ func retiring(args []string, getenv func(string) string, out io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("aether-edge retiring takes no arguments after its flags, got %d", fs.NArg())
+		return fmt.Errorf("%s retiring takes no arguments after its flags, got %d", commandName, fs.NArg())
 	}
 	want := ""
 	if *origin != "" {

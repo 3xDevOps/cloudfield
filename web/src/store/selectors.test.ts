@@ -2,6 +2,7 @@ import type { Run } from '@/lib/types'
 import { toRecord, type RunRecord } from '@/store/runs'
 import {
   descendantRuns,
+  hiddenByOwner,
   listedRuns,
   needsYouByWorkspace,
   runGroups,
@@ -25,7 +26,7 @@ function record(over: Parameters<typeof run>[0]): RunRecord {
 function input(runs: RunRecord[], over: Partial<RunsInput> = {}, ctx = {}): RunsInput {
   return {
     workspace: workspace.id,
-    mineOnly: false,
+    owner: '',
     ctx: stateContext({ runs: Object.fromEntries(runs.map((r) => [r.id, r])), ...ctx }),
     ...over,
   }
@@ -69,14 +70,21 @@ describe('runGroups', () => {
     expect(ids(groups.finished)).toEqual(['failed', 'interrupted', 'done'])
   })
 
-  it('narrows Working and Finished to the viewer under Mine, never Needs you', () => {
+  it('narrows Working and Finished to the chosen owner, following merges, never Needs you', () => {
     const theirs = record({ id: 'theirs', member_id: bob.id })
-    const theirsStopped = record({ id: 'theirs-stopped', member_id: bob.id, status: 'needs-attention', state: 'needs-you' })
-    const groups = runGroups(
-      input([working, theirs, theirsStopped], { mineOnly: true }, { viewerID: bob.id, viewerRole: bob.role }),
-    )
-    expect(ids(groups['needs-you'])).toEqual(['theirs-stopped'])
+    const merged = record({ id: 'merged', member_id: 'mem_bob_old', status: 'merged' })
+    const groups = runGroups(input([working, stopped, theirs, merged], { owner: bob.id }, { mergedInto: { mem_bob_old: bob.id } }))
+    expect(ids(groups['needs-you'])).toEqual(['stopped'])
     expect(ids(groups.working)).toEqual(['theirs'])
+    expect(ids(groups.finished)).toEqual(['merged'])
+  })
+
+  it('says the owner filter hides a session only when one in scope is someone else\'s', () => {
+    const theirs = record({ id: 'theirs', member_id: bob.id })
+    expect(hiddenByOwner(input([working, theirs]))).toBe(false)
+    expect(hiddenByOwner(input([working, theirs], { owner: bob.id }))).toBe(true)
+    expect(hiddenByOwner(input([theirs, elsewhere], { owner: bob.id }))).toBe(false)
+    expect(hiddenByOwner(input([theirs, elsewhere], { owner: bob.id, workspace: '' }))).toBe(true)
   })
 
   it('hides archived finished runs but never a live one', () => {
@@ -151,13 +159,13 @@ describe('sidebarGroups', () => {
     expect(ids(groups[0].runs[0].settled ?? [])).toEqual(['done'])
   })
 
-  it('applies Mine to child runs', () => {
+  it('applies the owner filter to child runs', () => {
     const root = record({ id: 'run_parent' })
     const mine = record({ id: 'mine', parent_run_id: root.id })
     const theirs = record({ id: 'theirs', member_id: bob.id, parent_run_id: root.id })
     const scope = input([root, mine, theirs])
     expect(ids(sidebarGroups(scope)[0].runs[0].children)).toEqual(['mine', 'theirs'])
-    expect(ids(sidebarGroups({ ...scope, mineOnly: true })[0].runs[0].children)).toEqual(['mine'])
+    expect(ids(sidebarGroups({ ...scope, owner: alice.id })[0].runs[0].children)).toEqual(['mine'])
   })
 
   it('is empty without runs', () => {

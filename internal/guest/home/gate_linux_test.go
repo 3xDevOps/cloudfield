@@ -69,16 +69,17 @@ func tree(t *testing.T, dir string) map[string]string {
 func gatedCalls(c *leaseCase) map[string]any {
 	size, mode := uint64(0), uint32(0o644)
 	return map[string]any{
-		"Write":   &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: c.f.h, Data: []byte("stale")},
-		"Setattr": &guestpb.HomeSetattrRequest{Path: "0/a.txt", Handle: c.f.h, Size: &size, Mode: &mode},
-		"Open":    &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(5, unix.O_RDWR|unix.O_TRUNC)},
-		"Rename":  &guestpb.HomeRenameRequest{Path: "0/a.txt", NewPath: "0/b.txt"},
-		"Remove":  &guestpb.HomeRemoveRequest{Path: "0/a.txt"},
-		"Link":    &guestpb.HomeLinkRequest{Path: "0/a.txt", NewPath: "0/c.txt"},
-		"Mknod":   &guestpb.HomeMknodRequest{Path: "0/d", Mode: unix.S_IFDIR | 0o755},
-		"Symlink": &guestpb.HomeSymlinkRequest{Path: "0/e", Target: []byte("a.txt")},
-		"Fsync":   fsync{&guestpb.HomeHandleRequest{Path: "0/a.txt", Handle: c.f.h}},
-		"Release": &guestpb.HomeHandleRequest{Path: "0/a.txt", Handle: c.f.h},
+		"Write":    &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: c.f.h, Data: []byte("stale")},
+		"WriteCut": writeCut{&guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: c.f.h, Data: []byte("stale")}},
+		"Setattr":  &guestpb.HomeSetattrRequest{Path: "0/a.txt", Handle: c.f.h, Size: &size, Mode: &mode},
+		"Open":     &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(5, unix.O_RDWR|unix.O_TRUNC)},
+		"Rename":   &guestpb.HomeRenameRequest{Path: "0/a.txt", NewPath: "0/b.txt"},
+		"Remove":   &guestpb.HomeRemoveRequest{Path: "0/a.txt"},
+		"Link":     &guestpb.HomeLinkRequest{Path: "0/a.txt", NewPath: "0/c.txt"},
+		"Mknod":    &guestpb.HomeMknodRequest{Path: "0/d", Mode: unix.S_IFDIR | 0o755},
+		"Symlink":  &guestpb.HomeSymlinkRequest{Path: "0/e", Target: []byte("a.txt")},
+		"Fsync":    fsync{&guestpb.HomeHandleRequest{Path: "0/a.txt", Handle: c.f.h}},
+		"Release":  &guestpb.HomeHandleRequest{Path: "0/a.txt", Handle: c.f.h},
 	}
 }
 

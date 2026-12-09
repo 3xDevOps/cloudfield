@@ -23,8 +23,10 @@ the server.
 
 ### Over a tailnet
 
-The server must have tailnet sign-in on. `cloudfield-server setup` turns it on when
+The server must have tailnet sign-in on. `cfd-server setup` turns it on when
 you answer yes to its tailnet question ([install.md](install.md#first-boot)).
+Where `cfd-server` is not found on the server, type `cloudfield-server`, the
+same command.
 The teammate joins your tailnet and runs:
 
 ```sh
@@ -104,7 +106,7 @@ Approve from the dashboard's **Needs you** card, or:
 cfd device list                         # yours; a super admin sees everyone's
 cfd device approve <code or device-id>
 cfd device revoke <device-id>
-sudo cloudfield-server device review           # on the server
+sudo cfd-server device review           # on the server
 ```
 
 `cfd device approve` shows who the device would be admitted as and asks
@@ -114,7 +116,7 @@ Any answer other than `y`, or no answer on stdin, fails with `device approve:
 not approved; a person must check the device shown above and confirm with y in
 their own terminal: cloudfield device approve <code or device-id>, or approve it
 from the dashboard's Needs you card`. If the only super admin has no approved device,
-the refusal includes a code, and they run `sudo cloudfield-server device
+the refusal includes a code, and they run `sudo cfd-server device
 approve <code>` on the server. At most 10 devices wait per account.
 
 ### By invite code
@@ -241,11 +243,11 @@ code does, and another member's connector as an unknown connector id.
 
 ```sh
 cfd member role <id> super_admin|admin|collaborator|viewer
-sudo cloudfield-server member role <id> super_admin   # on the server
+sudo cfd-server member role <id> super_admin   # on the server
 ```
 
-`cloudfield-server member role <member-id> <role>` writes the role straight to the
-server's database, like `cloudfield-server device approve`. Use it from a script or
+`cfd-server member role <member-id> <role>` writes the role straight to the
+server's database, like `cfd-server device approve`. Use it from a script or
 to restore a locked-out server. The role applies to connections that are
 already open: a demoted member's live attach drops with `detached: you can no
 longer control this session`. An approval, removal, role or owner change,
@@ -289,7 +291,7 @@ promote an approved member on the server itself. Find their member id with
 `cfd member list` from that member's own sign-in, then run:
 
 ```sh
-sudo cloudfield-server member role <member-id> super_admin
+sudo cfd-server member role <member-id> super_admin
 ```
 
 To limit who can control sessions:
@@ -429,8 +431,10 @@ too, and an ended session's cleanup keeps its checkout and tries again on a
 later pass. Neither limit has a setting. When the
 workspace repository has `fetch.fsckObjects` (or `transfer.fsckObjects`)
 on, a publish checks the session's objects as a fetch would, with the
-repository's `fetch.fsck.<msg-id>` severities. A refused publish of one of a
-session's repositories does not stop the others.
+repository's `fetch.fsck.<msg-id>` severities. These severities also
+apply over the server's own when it checks a container checkout's objects
+([failure-handling.md](failure-handling.md)). A refused publish of one
+repository does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is
@@ -470,6 +474,50 @@ nothing and the box says so instead:
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: a member moved it to a commit that does not hold the session's HEAD <commit>. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.
 ```
+
+A session's final commit, as it ends, is killed or closed, during
+recovery after a restart, or when a kill stops its launch, has 1 minute,
+and the publish after it has 1 minute of its own; neither ends when the
+request that started them does, and their outcome is kept even when
+that request has gone. A kill or close answers once both have ended.
+When the commit, or the
+publish for a reason other than the bound, fails, the server keeps git's
+error, cut to 2 KiB, with the session, for each repository of the session
+that failed, under that repository's branch; the commit to publish is the
+checkout's HEAD, also when the agent committed everything itself. The
+session's timeline gets the same words:
+
+```
+Cloudfield could not publish commit <commit> to branch cloudfield/run-<task>-<id>:
+<git's error>
+The commit stays with the session's checkout; the server publishes it again within the hour, or when it next starts.
+```
+
+The hourly try, and the one at start, publish exactly that commit, never
+a later HEAD of the checkout, under the same bound and the same rules for
+a branch a member moved or deleted. A failed commit is tried again, commit
+then publish, only while the session's checkout is a directory on the
+server; a VM's is committed by the boot that captures its work. Once
+checkout cleanup has removed a server checkout, its failed commit is no
+longer tried, and the timeline says so. A failed
+commit's error stays until a commit succeeds or the checkout is gone; then the publish after it
+decides what the session keeps: nothing once the branch is published, or
+the publish's own refusal or error. A failed publish's error goes with
+the next publish that succeeds.
+
+The session's page shows each failed commit or publish in the same
+**Branch not published** box, with git's error as it was and **Copy error** beside it, and
+`cloudfield sessions <session-id>` lists each unpublished branch on an
+`unpublished` line, git's error below the table, and in
+`publish_refusals` with `--json`. **Publish again** on a box, or
+`cloudfield republish <session-id>`, runs the hourly try now for every
+unpublished branch of the session that try covers and shows what is still
+not published; the command exits non-zero while any is. Whoever may close the
+session may ask, from the dashboard or the CLI; a connector and the
+assistant may not. The try runs for at most 5 minutes. A VM's failed
+commit, and a checkout the server keeps because its commits are not
+published ([failure handling](failure-handling.md#what-stays-after-a-session-ends)), are not in that try:
+their box has no **Publish again** and says why, as does the CLI.
 
 A parent's `aether-internal subsession fetch` of an ended subsession
 publishes the checkout of the branch it fetches as cleanup does, without
@@ -543,7 +591,7 @@ published once the bound is raised. Every copy of a VM's commits, into that
 store, on into the workspace repository, or for the final commit, brings at
 most 4 GiB whatever the bound, `0` included, and must leave 128 MiB of the
 data disk free. A copy into the store over that fails with its own error in
-the server log, and cleanup does not wait for that HEAD. A publish from the
+the server log, and cleanup keeps the checkout disk for that HEAD. A publish from the
 store over it fails with its own error and the commits stay in the store. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):

@@ -4,6 +4,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 const agentShim = 'sh /workspace/agent.sh'
@@ -29,7 +30,7 @@ test('right-click on Chat opens the session menu at the cursor', async ({ page, 
   await wizard.firstRun.launch('claude', task)
   await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
 
-  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+  await new SessionViews(page).show('Chat')
   const chat = page.getByRole('tabpanel', { name: 'Chat' })
   const box = (await chat.boundingBox())!
   const point = { x: box.x + box.width / 2, y: box.y + 80 }

@@ -1,24 +1,23 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { javascript } from '@codemirror/lang-javascript'
-import { json } from '@codemirror/lang-json'
-import { markdown } from '@codemirror/lang-markdown'
-import { python } from '@codemirror/lang-python'
-import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
-import { toml } from '@codemirror/legacy-modes/mode/toml'
-import { openSearchPanel, searchKeymap } from '@codemirror/search'
-import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
+import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
+import { languages } from '@codemirror/language-data'
+import { searchKeymap } from '@codemirror/search'
+import { Compartment, countColumn, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import {
   Decoration,
   drawSelection,
   EditorView,
-  highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
   keymap,
   lineNumbers,
+  MatchDecorator,
   rectangularSelection,
+  ViewPlugin,
+  type DecorationSet,
+  type ViewUpdate,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { Callout } from '@/components/ui/callout'
@@ -27,26 +26,32 @@ import { message } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { FilePatch } from '@/routes/diff/patch-view'
 import { parsePatch } from '@/routes/diff/parse'
+import { pressed, wordWrap } from '@/routes/files/pane'
 import type { FileTarget } from '@/routes/files/paths'
-import { sourceKey, type WorkspaceSource } from '@/routes/files/sources'
+import { baseName, sourceKey, type WorkspaceSource } from '@/routes/files/sources'
+import { TextMenu, textMenu } from '@/routes/files/text-menu'
+import { plainAbove } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 
-export const editorCommands = {
-  view: null as EditorView | null,
-  openSearch() {
-    if (this.view) openSearchPanel(this.view)
+export const editorHighlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier], color: 'var(--accent-text)' },
+  { tag: tags.heading, color: 'var(--accent-text)', fontWeight: '600' },
+  { tag: [tags.link, tags.url, tags.propertyName, tags.labelName], color: 'var(--accent-text)' },
+  { tag: [tags.string, tags.regexp, tags.inserted], color: 'var(--state-done)' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.escape, tags.unit, tags.constant(tags.name), tags.changed], color: 'var(--state-needs-you)' },
+  { tag: [tags.comment, tags.quote], color: 'var(--text-muted)', fontStyle: 'italic' },
+  { tag: [tags.operator, tags.punctuation, tags.meta], color: 'var(--text-muted)' },
+  {
+    tag: [tags.typeName, tags.className, tags.namespace, tags.macroName, tags.function(tags.variableName), tags.function(tags.propertyName), tags.function(tags.definition(tags.variableName))],
+    color: 'var(--state-working)',
   },
-}
-
-const editorHighlight = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--accent-text)' },
-  { tag: tags.string, color: 'var(--state-done)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--state-needs-you)' },
-  { tag: tags.comment, color: 'var(--text-muted)', fontStyle: 'italic' },
-  { tag: [tags.typeName, tags.function(tags.variableName)], color: 'var(--state-working)' },
+  { tag: [tags.invalid, tags.deleted], color: 'var(--state-failed)' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
 ])
 
-const editorTheme = EditorView.theme({
+export const editorTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '12px', backgroundColor: 'var(--canvas)', color: 'var(--text)' },
   '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-code)' },
   '.cm-content': { padding: '8px 0', minHeight: '100%' },
@@ -54,7 +59,8 @@ const editorTheme = EditorView.theme({
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-muted)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
-  '.cm-activeLine': { backgroundColor: 'var(--hover)' },
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--hover) 60%, transparent)' },
+  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
   '.cm-line.cm-marked-line': { backgroundColor: 'var(--selection)' },
   '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)', borderColor: 'var(--seam)' },
   '@media (pointer: coarse)': {
@@ -70,7 +76,7 @@ const editorTheme = EditorView.theme({
   },
 })
 
-const markAt = StateEffect.define<number>()
+const markAt = StateEffect.define<number | null>()
 const lineMark = Decoration.line({ class: 'cm-marked-line' })
 
 /** The start of the line a link opened the file at. It follows edits. */
@@ -84,17 +90,68 @@ const markedLine = StateField.define<number | null>({
     EditorView.decorations.from(field, (at) => (at === null ? Decoration.none : Decoration.set(lineMark.range(at)))),
 })
 
-function languageFor(path: string) {
-  const lower = path.toLowerCase()
-  if (lower.endsWith('.json') || lower.endsWith('.jsonc')) return json()
-  if (lower.endsWith('.toml')) return StreamLanguage.define(toml)
-  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return markdown()
-  if (lower.endsWith('.py')) return python()
-  if (/\.(?:js|jsx|ts|tsx)$/.test(lower)) return javascript({ jsx: true, typescript: true })
-  return []
+const caretLine = Decoration.line({ class: 'cm-activeLine' })
+
+/** highlightActiveLine, but not while text is selected: a line's background paints over the selection. */
+const activeLine = EditorView.decorations.compute(['selection'], ({ doc, selection }) =>
+  selection.ranges.some((range) => !range.empty) ? Decoration.none : Decoration.set(selection.ranges.map((range) => caretLine.range(doc.lineAt(range.head).from)), true))
+
+const language = new Compartment()
+
+const indents = new MatchDecorator({
+  regexp: /^[ \t]+/g,
+  // Hanging, not padding, which would move the edge tab stops are measured from.
+  decorate: (add, from, _to, match, view) => add(from, from, Decoration.line({ attributes: { style: `text-indent: min(${countColumn(match[0], view.state.tabSize)}ch, 50%) hanging` } })),
+})
+
+/** A wrapped line's later rows start under its text, not at its indent, and never past half the row. */
+const indentWrapped = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) {
+      this.decorations = indents.createDeco(view)
+    }
+    update(update: ViewUpdate) {
+      this.decorations = indents.updateDeco(update, this.decorations)
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+)
+
+const wrapping = new Compartment()
+const wrapped = (on: boolean) => (on ? [EditorView.lineWrapping, indentWrapped] : [])
+
+/** Long lines wrap while the member's word wrap is on; a change reconfigures
+ * the editor in place, so its caret, scroll and history stay. Alt+Z answers
+ * only in the editor's text, so every other field keeps the character macOS
+ * types with it. */
+export const wrapLines = () => [
+  wrapping.of(wrapped(useStore.getState().editorWrap)),
+  ViewPlugin.define(
+    (view) => ({
+      destroy: useStore.subscribe((state, previous) => {
+        if (state.editorWrap !== previous.editorWrap) view.dispatch({ effects: wrapping.reconfigure(wrapped(state.editorWrap)) })
+      }),
+    }),
+    {
+      eventHandlers: {
+        keydown(event) {
+          if (!pressed(event, wordWrap)) return false
+          useStore.getState().toggleEditorWrap()
+          return true
+        },
+      },
+    },
+  ),
+]
+
+/** Each language's parser is a chunk of its own, fetched when a file needs it. */
+export function languageFor(path: string) {
+  const name = baseName(path).replace(/\.jsonc$/i, '.json')
+  return LanguageDescription.matchFilename(languages, name) ?? LanguageDescription.matchFilename(languages, name.toLowerCase())
 }
 
-function Notice({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
+export function Notice({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
   return (
     <p role={alert ? 'alert' : undefined} className={alert ? 'flex min-h-0 flex-1 items-center justify-center p-4 text-ui text-state-failed' : 'flex min-h-0 flex-1 items-center justify-center p-4 text-ui text-muted'}>
       {children}
@@ -110,15 +167,17 @@ export function EditableDocument({
   reveal,
   onChange,
   onSave,
+  onView,
 }: {
   path: string
-  document?: { content: string; truncated: boolean; binary: boolean; loading?: boolean }
+  document?: { content: string; truncated: boolean; loading?: boolean }
   draft?: { content: string }
   canEdit: boolean
   /** The line to scroll to and mark. A new object asks again for the same line. */
   reveal?: FileTarget | null
   onChange: (content: string) => void
   onSave: () => void
+  onView?: (view: EditorView | null) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
@@ -129,7 +188,7 @@ export function EditableDocument({
   const content = draft?.content ?? document?.content ?? ''
 
   useEffect(() => {
-    if (!host.current || !document || document.loading || document.binary || document.truncated) return
+    if (!host.current || !document || document.loading || document.truncated) return
     const editor = new EditorView({
       state: EditorState.create({
         doc: content,
@@ -143,11 +202,15 @@ export function EditableDocument({
           syntaxHighlighting(editorHighlight),
           EditorView.contentAttributes.of({ 'aria-label': `Edit ${path}` }),
           closeBrackets(),
-          languageFor(path),
+          language.of([]),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab, { key: 'Mod-s', run: () => { saveRef.current(); return true } }]),
-          highlightActiveLine(),
+          activeLine,
           markedLine,
+          wrapLines(),
+          textMenu,
           EditorView.editable.of(canEdit),
+          // Without one a read-only editor takes no focus, and so none of its keys.
+          EditorView.contentAttributes.of(canEdit ? {} : { tabindex: '0' }),
           EditorState.readOnly.of(!canEdit),
           editorTheme,
           EditorView.updateListener.of((update) => {
@@ -158,15 +221,15 @@ export function EditableDocument({
       parent: host.current,
     })
     view.current = editor
-    editorCommands.view = editor
     setMounted(editor)
+    onView?.(editor)
     return () => {
-      if (editorCommands.view === editor) editorCommands.view = null
+      onView?.(null)
       editor.destroy()
       view.current = null
       setMounted(null)
     }
-  }, [canEdit, document?.binary, document?.loading, document?.truncated, onChange, path])
+  }, [canEdit, document?.loading, document?.truncated, onChange, path])
 
   useEffect(() => {
     const editor = view.current
@@ -190,20 +253,40 @@ export function EditableDocument({
   }, [content])
 
   useEffect(() => {
-    if (!mounted || !reveal?.line) return
-    const { doc } = mounted.state
-    const line = doc.line(Math.min(reveal.line, doc.lines))
-    const anchor = Math.min(line.from + Math.max(reveal.column ?? 1, 1) - 1, line.to)
-    mounted.dispatch({
-      selection: { anchor },
-      effects: [markAt.of(line.from), EditorView.scrollIntoView(anchor, { y: 'center' })],
-    })
+    if (!mounted || mounted.state.doc.length > plainAbove) return
+    let live = true
+    void languageFor(path)?.load().then((support) => {
+      if (live) mounted.dispatch({ effects: language.reconfigure(support) })
+    }, () => {})
+    return () => {
+      live = false
+    }
+  }, [mounted, path])
+
+  useEffect(() => {
+    if (!mounted || !reveal) return
+    if (reveal.line) {
+      const { doc } = mounted.state
+      const line = doc.line(Math.min(reveal.line, doc.lines))
+      // The server cuts a long line around its match, so the match is found through the cut.
+      const cut = reveal.match ? line.text.indexOf(reveal.match.text) : -1
+      const anchor = cut >= 0 ? line.from + cut + reveal.match!.start : Math.min(line.from + Math.max(reveal.column ?? 1, 1) - 1, line.to)
+      mounted.dispatch({
+        selection: { anchor, head: cut >= 0 ? line.from + cut + reveal.match!.end : anchor },
+        effects: [markAt.of(line.from), EditorView.scrollIntoView(anchor, { y: 'center' })],
+      })
+    }
+    mounted.focus()
   }, [mounted, reveal])
 
   if (!document || document.loading) return <Notice>Loading file…</Notice>
-  if (document.binary) return <Notice>Binary files cannot be edited.</Notice>
   if (document.truncated) return <Notice>The server returned an incomplete file. Reload before editing.</Notice>
-  return <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
+  return (
+    <>
+      <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
+      <TextMenu view={mounted} find />
+    </>
+  )
 }
 
 export function DiffDocument({ selection, client, epoch }: { selection: WorkspaceSource & { path: string }; client: Api; epoch: number }) {

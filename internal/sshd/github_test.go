@@ -23,7 +23,7 @@ func TestGitHubConnectIsMemberScoped(t *testing.T) {
 	if err := c.Call(protocol.MethodGitHubConnect, struct{}{}, &res); err != nil {
 		t.Fatalf("github.connect: %v", err)
 	}
-	if res.Login != "octocat" || !strings.HasSuffix(res.SigningKey, "aether "+string(e.member.ID)) || !strings.HasPrefix(res.Fingerprint, "SHA256:") {
+	if res.Login != "octocat" || !strings.HasSuffix(res.SigningKey, "cloudfield "+string(e.member.ID)) || !strings.HasPrefix(res.Fingerprint, "SHA256:") {
 		t.Fatalf("result = %+v, want the caller's own connection", res)
 	}
 	calls := e.runs.Calls()

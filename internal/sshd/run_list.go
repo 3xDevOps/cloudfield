@@ -169,7 +169,7 @@ func (s *Server) listRuns(ctx context.Context, reach []domain.WorkspaceID, membe
 	if err != nil {
 		return nil, nil, err
 	}
-	finished, err := s.cfg.Store.ListFinishedRuns(ctx, filter, member, p.Archived, before, protocol.RunListPage)
+	finished, err := s.cfg.Store.ListFinishedRuns(ctx, filter, p.Archived, before, protocol.RunListPage)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -182,9 +182,15 @@ func (s *Server) listRuns(ctx context.Context, reach []domain.WorkspaceID, membe
 	history := make([]protocol.RunHistory, 0, len(workspaces))
 	for _, id := range workspaces {
 		c := finished.Counts[id]
+		mine := c.Owners[member]
 		h := protocol.RunHistory{
-			WorkspaceID: string(id), Finished: c.Finished, FinishedMine: c.FinishedMine, Archived: c.Archived, ArchivedMine: c.ArchivedMine,
-			Failed: c.Failed, FailedMine: c.FailedMine, ArchivedFailed: c.ArchivedFailed, ArchivedFailedMine: c.ArchivedFailedMine,
+			WorkspaceID: string(id), Finished: c.Finished, FinishedMine: mine.Finished, Archived: c.Archived, ArchivedMine: mine.Archived,
+			Failed: c.Failed, FailedMine: mine.Failed, ArchivedFailed: c.ArchivedFailed, ArchivedFailedMine: mine.ArchivedFailed,
+			Owners: make([]protocol.RunOwnerCounts, 0, len(c.Owners)),
+		}
+		for _, owner := range slices.Sorted(maps.Keys(c.Owners)) {
+			o := c.Owners[owner]
+			h.Owners = append(h.Owners, protocol.RunOwnerCounts{MemberID: string(owner), Finished: o.Finished, Archived: o.Archived, Failed: o.Failed, ArchivedFailed: o.ArchivedFailed})
 		}
 		// Every session of the workspace past the page follows the page's
 		// last one, so one cursor continues each of them.

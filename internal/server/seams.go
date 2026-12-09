@@ -13,6 +13,7 @@ var (
 	_ scheduler.GitEngine = (*gitengine.Engine)(nil)
 	_ scheduler.PTYHost   = (*ptyhost.Host)(nil)
 	_ sshd.GitTransport   = (*gitengine.Engine)(nil)
+	_ sshd.WorkLander     = (*gitengine.Engine)(nil)
 	_ sshd.PTYAttacher    = (*ptyhost.Host)(nil)
 	_ sshd.RunController  = (*scheduler.Scheduler)(nil)
 

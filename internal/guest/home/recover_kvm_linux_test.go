@@ -106,7 +106,7 @@ func restartingMount(t *testing.T, files ...string) (r *restarting, share, mnt s
 	})
 	if err := mount(mnt, func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", r.socket)
-	}, true); err != nil {
+	}, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = unix.Unmount(mnt, unix.MNT_DETACH) })

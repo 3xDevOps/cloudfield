@@ -36,10 +36,9 @@ import (
 const shutdownTimeout = 20 * time.Second
 
 // commandName is what the process calls itself: cloudfield-edge when it was
-// started under that name, aether-edge under any other. serve and
-// release-check always say aether-edge: released updaters grep
-// release-check's output for that prefix, and the retire guides tell
-// operators to grep the edge's log for it.
+// started under that name, aether-edge under any other. release-check
+// always says aether-edge: released updaters run it through the image's
+// entrypoint and grep its output for that prefix.
 var commandName = nameOf(os.Args[0])
 
 func nameOf(argv0 string) string {
@@ -75,8 +74,7 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
-	switch os.Args[1] {
-	case "serve", "relay", "release-check":
+	if os.Args[1] == "release-check" {
 		commandName = "aether-edge"
 	}
 	cmd, ok := commands[os.Args[1]]
@@ -158,7 +156,7 @@ func serve(args []string) (err error) {
 	svc, err := edge.New(edge.Config{
 		DataDir: o.dataDir, SigninOrigin: o.signinOrigin, RelayOrigin: o.relayOrigin,
 		GitHub: o.github, MorePairs: o.morePairs, Retiring: o.retiring, Retired: o.retired, OpenAIChallenge: o.openAIChallenge, Reviewer: o.reviewer,
-		RecordOrigins: len(o.retiring) > 0,
+		RecordOrigins: len(o.retiring) > 0, Command: commandName,
 	})
 	if err != nil {
 		return err

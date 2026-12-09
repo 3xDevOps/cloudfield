@@ -13,6 +13,7 @@ import { automaticFallback, ChildRunsSwitch, type ChildRunsChoice, fallbackParam
 import { PermissionControl, permissionFeature } from '@/components/launch/permission-control'
 import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
+import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
 import { LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
@@ -132,6 +133,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [link, setLink] = useState(restored ? restored.linear ?? null : offered)
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
   const [task, setTask] = useState(restored?.task ?? prefill)
+  const pictures = useLaunchImages()
+  const imagesOffered = cap.hasMethod('terminal.image') && cap.hasMethod('run.inject')
   const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
   // The follow-up whose question a successful launch settles, and the last follow-up offer the person used or kept the draft over.
   const [followUp, setFollowUp] = useState(() => (restored ? restored.followUp ?? null : offeredFollowUp))
@@ -385,6 +388,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     rememberChoice(harness, mode, chosenModel)
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
+    if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
     if (useStore.getState().launchDraft?.id === draftID) discard()
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
     const lowered = asked && given ? loweredText(asked, given) : ''
@@ -589,6 +593,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         onSubmit={() => { if (!dictating) void submit() }}
         task={task}
         onTask={setTask}
+        images={imagesOffered ? pictures : undefined}
         shared={shared}
         linked={linked}
         choice={choice}
@@ -635,7 +640,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           event.preventDefault()
           if (!open) return
           outsideClick.current = true
-          if (launching || dictating || task.trim()) {
+          if (launching || dictating || task.trim() || pictures.images.length) {
             collapse()
             return
           }
@@ -659,7 +664,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
-          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} />
+          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} images={imagesOffered ? pictures : undefined} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
           {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}

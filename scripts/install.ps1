@@ -38,9 +38,6 @@
   CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
   (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
   the release assets (default https://github.com/<repo>/releases/download).
-  The AETHER_ form of each variable (AETHER_VERSION, AETHER_BIN_DIR,
-  AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL) is still read when the
-  CLOUDFIELD_ one is empty.
 #>
 [CmdletBinding()]
 param(
@@ -929,7 +926,7 @@ function Invoke-AetherGuiBuild {
         $exitCode = [int]$global:LASTEXITCODE
     }
     catch {
-        throw ("aether gui build failed: {0}. The CLI is installed; rerun: {1}" -f $_.Exception.Message.TrimEnd('.'), $rerun)
+        throw ("the desktop app build failed: {0}. The CLI is installed; rerun: {1}" -f $_.Exception.Message.TrimEnd('.'), $rerun)
     }
     finally {
         $ErrorActionPreference = $oldEap
@@ -951,7 +948,7 @@ function Invoke-AetherGuiBuild {
         }
     }
     if ($exitCode -ne 0) {
-        throw ("aether gui build exited with code {0}. The CLI is installed; rerun: {1}" -f $exitCode, $rerun)
+        throw ("the desktop app build exited with code {0}. The CLI is installed; rerun: {1}" -f $exitCode, $rerun)
     }
     return $launcher
 }
@@ -1005,7 +1002,7 @@ function Test-AetherSomeoneToSee {
 function Open-AetherDesktop {
     param([AllowNull()][string] $Launcher)
     if ([string]::IsNullOrEmpty($Launcher) -or -not [IO.Path]::IsPathRooted($Launcher) -or -not $Launcher.EndsWith('.lnk', [StringComparison]::OrdinalIgnoreCase)) {
-        return '`aether gui build` printed no launcher'
+        return 'the desktop app build printed no launcher'
     }
     $start = New-Object System.Diagnostics.ProcessStartInfo $Launcher
     $start.UseShellExecute = $true
@@ -1282,8 +1279,10 @@ function Invoke-AetherInstall {
             $destination = Install-AetherCli $release.Path $binDir $release.Expected (@($destination) + $desktopPaths)
         }
         Write-AetherDetail $destination
-        $cliName = if ((Add-AetherShim $binDir 'cloudfield.cmd') -eq 'ours') { 'cloudfield' } else { 'aether' }
-        if ((Add-AetherShim $binDir 'cfd.cmd') -eq 'taken') {
+        $cloudfieldShim = Add-AetherShim $binDir 'cloudfield.cmd'
+        $cfdShim = Add-AetherShim $binDir 'cfd.cmd'
+        $cliName = if ($cfdShim -eq 'ours') { 'cfd' } elseif ($cloudfieldShim -eq 'ours') { 'cloudfield' } else { 'aether' }
+        if ($cfdShim -eq 'taken') {
             Write-AetherDetail ("{0} is not Cloudfield's, so it was left as it is; type {1}" -f (Join-Path $binDir 'cfd.cmd'), $cliName)
         }
         try {
@@ -1292,7 +1291,7 @@ function Invoke-AetherInstall {
             throw ("CLI installed at {0}, but could not update the user PATH: {1}" -f $destination, $_.Exception.Message)
         }
         if ($pathChanged) {
-            Write-AetherDetail ('added {0} to the user PATH; terminals opened from now on find aether' -f $binDir)
+            Write-AetherDetail ('added {0} to the user PATH; terminals opened from now on find {1}' -f $binDir, $cliName)
         }
         Warn-AetherShadowing $binDir $destination
 
@@ -1314,10 +1313,12 @@ function Invoke-AetherInstall {
         elseif ($role -eq 'client') {
             Write-Host '  open Cloudfield from the Start menu, or link from a new terminal:'
         }
-        Write-Host '  aether link <server-host>      # on a tailnet: the server''s tailnet name'
-        Write-Host '  aether login                   # otherwise, sign in to the edge, Cloudfield''s relay'
-        Write-Host '  aether link --claim <code>     # with the claim link server setup printed'
-        Write-Host '  aether link ''<invite link>''    # or with an invite link from an admin'
+        # A claim link would reach cmd.exe through the .cmd shims, which split
+        # it at &, so the step asks for the code.
+        Write-Host ('  {0,-30} # on a tailnet: the server''s tailnet name' -f "$cliName link <server-host>")
+        Write-Host ('  {0,-30} # otherwise, sign in to the edge, Cloudfield''s relay' -f "$cliName login")
+        Write-Host ('  {0,-30} # with the claim code server setup printed' -f "$cliName link --claim <code>")
+        Write-Host ('  {0,-30} # or with an invite link from an admin' -f "$cliName link '<invite link>'")
         if ($null -ne $openFailure) {
             Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }

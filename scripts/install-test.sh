@@ -449,7 +449,7 @@ reset() {
 	: >"$reqs"
 	: >"$out"
 	: >"$err"
-	rm -f "$bindir/aether" "$bindir/aether-server" "$bindir/cloudfield" "$bindir/cloudfield-server" "$bindir/cfd" \
+	rm -f "$bindir/aether" "$bindir/aether-server" "$bindir/cloudfield" "$bindir/cloudfield-server" "$bindir/cfd" "$bindir/cfd-server" \
 		"$AETHER_UNIT_PATH"
 	chmod 0755 "$sysbin"
 	rm -rf "${sysbin:?}"/* "$home/.local"
@@ -510,13 +510,14 @@ reset "--role server, setup fails"
 SETUP_FAILS=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 ran "aether-server setup"
 not_ran "aether gui build"
+printed "cloudfield install: running cfd-server setup"
 printed "This machine is your Cloudfield server"
 printed "$quickstart"
 printed "  then, on your computer:"
-printed "  aether link <this-host>        # on a tailnet: the server's tailnet name"
-printed "  aether login                   # otherwise, sign in to the edge, Cloudfield's relay"
-ends_with "  aether link '<invite link>'    # or with an invite link from an admin"
-printed "  sudo cloudfield-server setup   # config, systemd unit, and how to start it"
+printed "  cloudfield link <this-host>    # on a tailnet: the server's tailnet name"
+printed "  cloudfield login               # otherwise, sign in to the edge, Cloudfield's relay"
+ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
+printed "  sudo cfd-server setup          # config, systemd unit, and how to start it"
 plain
 
 # --- declining setup exits 0 but writes nothing: no activation line ------
@@ -524,7 +525,7 @@ plain
 reset "--role server, setup declined"
 SETUP_DECLINES=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 ran "aether-server setup"
-printed "sudo cloudfield-server setup"
+printed "sudo cfd-server setup"
 [ "$(activations)" = 0 ] || fail "offered to activate a service that was never written"
 printed "$quickstart"
 
@@ -538,7 +539,7 @@ touch -t 200001010000 "$AETHER_UNIT_PATH"
 SETUP_DECLINES=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  sudo systemctl daemon-reload && sudo systemctl enable --now aether-server"
 [ "$(activations)" = 1 ] || fail "printed the activation line $(activations) times, want once"
-ends_with "  aether link '<invite link>'    # or with an invite link from an admin"
+ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
 
 reset "--role server as root, declined but a unit is already installed"
 touch -t 200001010000 "$AETHER_UNIT_PATH"
@@ -560,8 +561,8 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 [ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
 not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
-printed "did not set up the server: cloudfield-server setup asks questions and there is no terminal"
-printed "sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
+printed "did not set up the server: cfd-server setup asks questions and there is no terminal"
+printed "sudo cfd-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 not_printed "This machine is your Cloudfield server"
 
 # --- --role client: aether gui build runs --------------------------------
@@ -706,15 +707,15 @@ not_ran "aether gui build"
 not_ran "aether-server setup"
 printed "Nothing else was set up on this machine"
 printed "$quickstart"
-printed "  aether link <server>           # on a tailnet: the server's tailnet name"
-ends_with "  aether link '<invite link>'    # or with an invite link from an admin"
+printed "  cloudfield link <server>       # on a tailnet: the server's tailnet name"
+ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
 plain
 
 reset "--role none, unit already installed"
 touch "$AETHER_UNIT_PATH"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
-printed "sudo cloudfield-server update --version v0.0.0-test"
-not_printed "sudo cloudfield-server setup"
+printed "sudo cfd-server update --version v0.0.0-test"
+not_printed "sudo cfd-server setup"
 not_printed "sudo aether-server setup"
 
 # --- the cloudfield names: relative links beside the real files ----------
@@ -723,13 +724,14 @@ not_printed "sudo aether-server setup"
 # an install over the links a v0.8.7 updater made, leaves the same state.
 
 links_are() {
-	for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd; do
+	for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd aether-server:cfd-server; do
 		[ -L "$bindir/${pair#*:}" ] || fail "$bindir/${pair#*:} is not a link"
 		[ "$(readlink "$bindir/${pair#*:}")" = "${pair%%:*}" ] ||
 			fail "$bindir/${pair#*:} links to $(readlink "$bindir/${pair#*:}"), want ${pair%%:*}"
 	done
 	grep -Fq "# release v0.0.0-test" "$bindir/cloudfield" || fail "cloudfield does not run the installed aether"
 	grep -Fq "# release v0.0.0-test" "$bindir/cfd" || fail "cfd does not run the installed aether"
+	grep -Fq "# release v0.0.0-test" "$bindir/cfd-server" || fail "cfd-server does not run the installed aether-server"
 }
 
 reset "a fresh install links the new names, and a rerun keeps them"
@@ -738,12 +740,12 @@ links_are
 not_ran "aether version"
 not_printed "warning"
 not_printed "not Cloudfield's"
-ls -li "$bindir/cfd" "$bindir/cloudfield" "$bindir/cloudfield-server" >"$tmp/layout"
+ls -li "$bindir/cfd" "$bindir/cfd-server" "$bindir/cloudfield" "$bindir/cloudfield-server" >"$tmp/layout"
 sh "$script" --role none >"$out" 2>&1 || fail "rerunning the installer failed"
 links_are
 not_printed "warning"
 not_printed "not Cloudfield's"
-ls -li "$bindir/cfd" "$bindir/cloudfield" "$bindir/cloudfield-server" | diff "$tmp/layout" - || fail "rerunning the installer changed the links"
+ls -li "$bindir/cfd" "$bindir/cfd-server" "$bindir/cloudfield" "$bindir/cloudfield-server" | diff "$tmp/layout" - || fail "rerunning the installer changed the links"
 
 reset "an install over an old one without links adds them"
 printf 'old cli' >"$bindir/aether"
@@ -756,9 +758,12 @@ printf 'old cli' >"$bindir/aether"
 printf 'old server' >"$bindir/aether-server"
 ln -s aether "$bindir/cloudfield"
 ln -s aether-server "$bindir/cloudfield-server"
+ln -s aether "$bindir/cfd"
+ln -s aether-server "$bindir/cfd-server"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 links_are
 not_printed "warning"
+not_printed "not Cloudfield's"
 
 reset "an absolute link to the binary is kept as it is"
 ln -s "$bindir/aether" "$bindir/cloudfield"
@@ -767,18 +772,21 @@ sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
 
 # Whatever else holds a new name was not made here: it is left as it is,
-# no warning, and the printed commands keep the old names. Only cfd, a
-# name other programs use, gets one line saying so.
+# no warning, and the printed commands keep the old names. Only cfd and
+# cfd-server, names other programs use, get one line each saying so.
 reset "a new name that holds something else is left alone"
 printf 'not ours' >"$bindir/cloudfield"
 ln -s elsewhere "$bindir/cloudfield-server"
 ln -s aether-server "$bindir/cfd"
+ln -s aether "$bindir/cfd-server"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(cat "$bindir/cloudfield")" = "not ours" ] || fail "the installer replaced $bindir/cloudfield"
 [ "$(readlink "$bindir/cloudfield-server")" = elsewhere ] || fail "the installer replaced $bindir/cloudfield-server"
 [ "$(readlink "$bindir/cfd")" = aether-server ] || fail "the installer replaced $bindir/cfd"
+[ "$(readlink "$bindir/cfd-server")" = aether ] || fail "the installer replaced $bindir/cfd-server"
 not_printed "warning"
 printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type aether"
+printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type aether-server"
 printed "  sudo aether-server setup       # on the server box"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
@@ -799,6 +807,15 @@ sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd was not said exactly once"
 printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type cloudfield"
 printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+
+reset "another program at cfd-server is left alone, said once, and cloudfield-server is printed"
+printf 'not ours' >"$bindir/cfd-server"
+sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(cat "$bindir/cfd-server")" = "not ours" ] || fail "the installer replaced $bindir/cfd-server"
+[ "$(readlink "$bindir/cloudfield-server")" = aether-server ] || fail "cloudfield-server was not linked"
+[ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd-server was not said exactly once"
+printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type cloudfield-server"
+printed "  sudo cloudfield-server setup   # on the server box"
 
 reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
@@ -1174,7 +1191,7 @@ not_printed "would shadow"
 
 # The no-sudo install carries no aether-server, so only a CLI-only install
 # may offer it.
-reset "role none without a usable sudo says aether-server needs root"
+reset "role none without a usable sudo says the server needs root"
 status=0
 (
 	unset AETHER_BIN_DIR
@@ -1182,7 +1199,7 @@ status=0
 ) >"$out" 2>&1 || status=$?
 [ "$status" != 0 ] || fail "installer exited 0 though sudo failed"
 printed "a terminal is required to read the password"
-printed "Installing aether-server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
+printed "Installing the server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
 not_printed "sh -s -- --client"
 
 reset "macOS role none without a usable sudo points at the no-sudo client install"
