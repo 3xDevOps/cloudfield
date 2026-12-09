@@ -232,6 +232,14 @@ describe('insights page', () => {
     expect(day.getAttribute('tabindex')).toBe('0')
     fireEvent.keyDown(day, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(screen.getByRole('img', { name: 'Wednesday, October 14, 2026: 6 sessions' }))
+    expect(screen.getByText('6 sessions on Wednesday, October 14')).toBeDefined()
+    fireEvent.pointerEnter(screen.getByRole('img', { name: 'Friday, April 17, 2026: 0 sessions' }))
+    expect(screen.getByText('No sessions on Friday, April 17')).toBeDefined()
+    const map = screen.getByRole('group', { name: /^Sessions per day for 26 weeks/ })
+    fireEvent.pointerLeave(map, { pointerType: 'touch' })
+    expect(screen.getByText('No sessions on Friday, April 17')).toBeDefined()
+    fireEvent.pointerLeave(map, { pointerType: 'mouse' })
+    expect(screen.queryByText('No sessions on Friday, April 17')).toBeNull()
   })
 
   it('keeps cost behind a collapsed disclosure and says it is a floor', async () => {
