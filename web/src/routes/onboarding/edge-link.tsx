@@ -23,7 +23,7 @@ import { useCommandName } from '@/store/hooks'
 
 const pollMs = 2000
 
-export type Phase =
+type Phase =
   | { name: 'checking' }
   | { name: 'signed-out' }
   | { name: 'waiting'; login: EdgeLogin }
@@ -72,7 +72,7 @@ function edgeOrigin(edge: string): string {
 }
 
 /** The edge a claim or invite link names, as the gateway spells it. */
-export function linkEdge(link: HandedLink | null): string | undefined {
+function linkEdge(link: HandedLink | null): string | undefined {
   if (!link) return undefined
   const edge = link.kind === 'join' ? parseJoin(link.link)?.edge : parseClaim(link.link)?.edge
   return edge === undefined ? undefined : edgeOrigin(edge)
@@ -454,7 +454,7 @@ export function RetiringNotice({ edge, notice, signedInThere }: { edge: string; 
   )
 }
 
-export function accountName(account: EdgeAccount): string {
+function accountName(account: EdgeAccount): string {
   const name = account.login ?? account.email ?? account.name ?? account.subject
   const provider = providerName[account.provider] ?? account.provider
   return `${name} (${provider})`
