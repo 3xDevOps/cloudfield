@@ -44,8 +44,6 @@ func parsePages() (*template.Template, error) {
 	return t, nil
 }
 
-// accountName is what the pages call an account: its GitHub login, else its
-// email, else its name.
 func accountName(a edgeproto.AccountInfo) string {
 	switch {
 	case a.Login != "":
@@ -56,8 +54,7 @@ func accountName(a edgeproto.AccountInfo) string {
 	return a.Name
 }
 
-// initials is the avatar text the dashboard's Avatar shows for name: the
-// first letters of its first and last words, split at spaces, _ and -.
+// initials matches the dashboard's Avatar (web/src/components/ui/avatar.tsx).
 func initials(name string) string {
 	words := strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '_' || r == '-' })
 	if len(words) == 0 {
@@ -72,7 +69,6 @@ func initials(name string) string {
 	return strings.ToUpper(out)
 }
 
-// sentence is msg with a capital first letter, as a page shows an error.
 func sentence(msg string) string {
 	r, n := utf8.DecodeRuneInString(msg)
 	if n == 0 {

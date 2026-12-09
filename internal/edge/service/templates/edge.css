@@ -117,14 +117,20 @@ a { color: var(--accent-text); text-decoration: underline; text-underline-offset
 
 strong { font-weight: 500; color: var(--text); }
 
+/* An inline-block moves whole to the next line when it fits there, so code
+   breaks inside a word only when it is wider than the line. An ellipsis
+   shortens only inline text. */
 code {
+  display: inline-block;
+  max-width: 100%;
   padding: 0 4px;
   border-radius: var(--radius-chip);
   background: var(--chrome);
   font: 400 var(--text-ui-sm)/18px var(--font-code);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip > code { display: inline; }
 time { white-space: nowrap; }
 
 h1 { font: 600 var(--text-title)/24px var(--font-title); overflow-wrap: anywhere; }
@@ -295,6 +301,7 @@ button:hover, .button:hover { background: var(--hover-chrome); box-shadow: var(-
   width: 14px;
   height: 14px;
   background: currentColor;
+  -webkit-mask: url('/github-mark.svg') center / contain no-repeat;
   mask: url('/github-mark.svg') center / contain no-repeat;
 }
 .wide.github::before { width: 16px; height: 16px; }
