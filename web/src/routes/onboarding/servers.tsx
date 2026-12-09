@@ -62,6 +62,7 @@ export function ServerPicker({
   const [busy, setBusy] = useState<string | null>(null)
   const [trusting, setTrusting] = useState<string | null>(null)
   const [refused, setRefused] = useState<{ row: string; text: string; again?: string } | null>(null)
+  const cancelledRow = useRef<string | null>(null)
 
   const load = useCallback(async () => {
     setError(null)
@@ -180,7 +181,19 @@ export function ServerPicker({
                 </Button>
               ) : (
                 trusting !== server.id && (
-                  <Button size="sm" variant="secondary" disabled={busy !== null} aria-label={`Open ${server.name}`} onClick={() => setTrusting(server.id)}>
+                  <Button
+                    ref={(button) => {
+                      if (button && cancelledRow.current === server.id) {
+                        cancelledRow.current = null
+                        button.focus()
+                      }
+                    }}
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy !== null}
+                    aria-label={`Open ${server.name}`}
+                    onClick={() => setTrusting(server.id)}
+                  >
                     {busy === server.id ? 'Opening…' : 'Open'}
                   </Button>
                 )
@@ -190,7 +203,10 @@ export function ServerPicker({
                   server={server}
                   busy={busy === server.id}
                   onTrust={() => void open(server.id, async () => ({ ...(await client.localEdgeLink(server.id, edge)), server_name: server.name }))}
-                  onCancel={() => setTrusting(null)}
+                  onCancel={() => {
+                    cancelledRow.current = server.id
+                    setTrusting(null)
+                  }}
                 />
               )}
               {refusal(server.id)}
@@ -227,6 +243,8 @@ function Row({ name, meta, muted = false }: { name: string; meta: string; muted?
 /** The one step between a listed server and trusting it on this computer. */
 function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: boolean; onTrust: () => void; onCancel: () => void }) {
   const id = useRef<HTMLElement>(null)
+  const trust = useRef<HTMLButtonElement>(null)
+  useEffect(() => trust.current?.focus(), [])
   return (
     <section aria-label={`Check ${server.name}`} className="flex min-w-0 basis-full flex-col gap-3 rounded-control bg-chrome p-3 text-ui-sm text-muted">
       <p className="text-text">
@@ -242,7 +260,7 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
       <p>Their server shows it with:</p>
       <CopyableCommand command="sudo aether-server edge status" />
       <div className="flex gap-2">
-        <Button size="sm" disabled={busy} onClick={onTrust}>
+        <Button ref={trust} size="sm" disabled={busy} onClick={onTrust}>
           {busy ? 'Opening…' : 'Trust and open'}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>

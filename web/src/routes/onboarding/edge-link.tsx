@@ -1,7 +1,7 @@
 // The local gateway runs the GitHub sign-in and keeps the device token;
 // this screen never sees it.
 
-import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from 'react'
+import { type Dispatch, type Ref, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
 import { CopyableCommand } from '@/components/copyable-command'
@@ -246,7 +246,7 @@ function useEdgeSignIn(client: Api, edge?: string): SignIn {
 }
 
 /** The sign-in button, then the code to confirm while the gateway waits. */
-function SignInBody({ signIn: { phase, error, revoked, starting, signIn, cancel } }: { signIn: SignIn }) {
+function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, primary }: { signIn: SignIn; primary: Ref<HTMLButtonElement> }) {
   const code = useRef<HTMLSpanElement>(null)
   return (
     <div className="flex w-full flex-col items-center gap-4">
@@ -257,6 +257,7 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn, cancel 
             {phase.login.user_code}
           </span>
           <Button
+            ref={primary}
             className="h-9 w-full"
             onClick={() => {
               void copyText(phase.login.user_code, code.current)
@@ -265,16 +266,9 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn, cancel 
           >
             Copy code and open sign-in page
           </Button>
-          <p role="status" className="flex items-center gap-2 text-ui-sm text-muted">
-            <Spinner />
-            Waiting for you to confirm the code
-          </p>
-          <Button variant="quiet" onClick={() => void cancel()}>
-            Cancel
-          </Button>
         </>
       ) : phase.name === 'signed-out' ? (
-        <Button className="h-9 w-full" disabled={starting} onClick={() => void signIn()}>
+        <Button ref={primary} className="h-9 w-full" disabled={starting} onClick={() => void signIn()}>
           <GitHub aria-hidden />
           {starting ? 'Signing in…' : error ? 'Sign in again' : 'Sign in with GitHub'}
         </Button>
@@ -312,6 +306,14 @@ export function EdgeSignIn({
   const signIn = useEdgeSignIn(client, edge)
   const { phase, setPhase } = signIn
   const saved = savedServers(useStore((s) => s.linkStatus))
+  const primary = useRef<HTMLButtonElement>(null)
+  const settled = useRef(false)
+  useLayoutEffect(() => {
+    if (phase.name === 'checking') return
+    // The first state the screen shows takes no focus; a later one takes it when the control in use left with the old one.
+    if (settled.current && (document.activeElement ?? document.body) === document.body) primary.current?.focus()
+    settled.current = true
+  }, [phase.name, signIn.starting])
   const [confirming, setConfirming] = useState(false)
   const [listed, setListed] = useState<EdgeServer[]>([])
   const notices = useEdgeNotices(client, phase.name === 'signed-in')
@@ -335,8 +337,21 @@ export function EdgeSignIn({
         <h1 className="text-title text-text">Sign in to Cloudfield</h1>
         <p className="text-ui text-muted">{phase.name === 'waiting' ? 'Enter this code in your browser.' : leads[link?.kind ?? 'none']}</p>
         <div key={phase.name} className="mt-6 flex w-full justify-center">
-          <SignInBody signIn={signIn} />
+          <SignInBody signIn={signIn} primary={primary} />
         </div>
+        <p role="status" className="mt-2 text-ui-sm text-muted">
+          {phase.name === 'waiting' && (
+            <span className="flex items-center gap-2 animate-[signin-rise_260ms_var(--ease-enter)_150ms_both] motion-reduce:animate-none">
+              <Spinner />
+              Waiting for you to confirm the code
+            </span>
+          )}
+        </p>
+        {phase.name === 'waiting' && (
+          <Button variant="quiet" className="mt-2" onClick={() => void signIn.cancel()}>
+            Cancel
+          </Button>
+        )}
       </div>
     )
   }

@@ -10084,6 +10084,12 @@ sign-in the edge revoked is titled `Signed out.`. While no server is linked, the
 `link.status` again whenever the window gets focus, so a link made from a
 terminal moves it on to the wizard.
 
+When the state changes because of a control the person used, focus moves to
+the new state's primary control: **Copy code and open sign-in page** after
+**Sign in with GitHub**, and the sign-in button after **Cancel** or a
+sign-out. `Waiting for you to confirm the code` is a status region that stays
+mounted through every state, so screen readers announce it.
+
 Signed in, the headline becomes **Your servers** over `Signed in as
 @<login>` with the account's avatar and a quiet **Sign out**, which calls
 `edge.logout` for that edge. That revokes this computer at the edge, which
@@ -10105,7 +10111,8 @@ name (muted offline), its role and Online or Offline, and its action:
   the person who runs it to compare this ID with the one their server
   shows.` with the id and a copy button, then `Their server shows it with:`
   over `sudo aether-server edge status` in a copyable block, and links (`edge.link`, which pins the host key the id
-  derives from) only on **Trust and open**; **Cancel** folds it. The
+  derives from) only on **Trust and open**, which takes the focus;
+  **Cancel** folds it and gives the focus back to the row's **Open**. The
   server this computer already links opens the board without a link.
 - **Join** on the row of a join link, named by the listed server it
   invites to when the edge lists it, else by its server id, with the role

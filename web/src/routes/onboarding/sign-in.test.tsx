@@ -86,6 +86,7 @@ describe('the first screen, signed out', () => {
     expect(buttons[0].querySelector('svg')).not.toBeNull()
     expect(container.querySelector('[data-splash-target] img')?.getAttribute('src')).toBe('/cloudfield-logo-small.svg')
     expect(container.textContent).not.toMatch(/relay|edge|tailnet|SSH/i)
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('shows the code large with one button that copies it and opens the sign-in page, then the servers once the gateway reports the sign-in', async () => {
@@ -105,13 +106,20 @@ describe('the first screen, signed out', () => {
       localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
     })
     render(<SignInScreen client={client} />)
+    const signInButton = await screen.findByRole('button', { name: 'Sign in with GitHub' })
+    // Mounted empty before the sign-in, so its text is announced when it changes.
+    const status = screen.getByRole('status')
+    expect(status.textContent).toBe('')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
+    signInButton.focus()
+    fireEvent.click(signInButton)
 
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     expect(open).toHaveBeenLastCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
     expect(screen.getByText('Enter this code in your browser.')).toBeDefined()
-    expect(screen.getByRole('status').textContent).toBe('Waiting for you to confirm the code')
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status.textContent).toBe('Waiting for you to confirm the code')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Copy code and open sign-in page' }))
     open.mockClear()
     fireEvent.click(screen.getByRole('button', { name: 'Copy code and open sign-in page' }))
     expect(writeText).toHaveBeenCalledWith('WDJB-MJHT')
@@ -159,10 +167,13 @@ describe('the first screen, signed out', () => {
       }),
     })
     const view = render(<SignInScreen client={client} />)
+    const cancel = await screen.findByRole('button', { name: 'Cancel' })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    cancel.focus()
+    fireEvent.click(cancel)
 
-    expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    const signInButton = await screen.findByRole('button', { name: 'Sign in with GitHub' })
+    expect(document.activeElement).toBe(signInButton)
     expect(screen.queryByText('WDJB-MJHT')).toBeNull()
     expect(client.localEdgeLoginCancel).toHaveBeenCalledWith(edge)
     view.unmount()
@@ -230,7 +241,9 @@ describe('the servers an account reaches', () => {
     useStore.setState({ onboardingStep: 'First session', onboardingFurthest: 'First session' })
     render(<SignInScreen client={client} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
+    const openButton = await screen.findByRole('button', { name: 'Open build-box' })
+    openButton.focus()
+    fireEvent.click(openButton)
     const check = within(screen.getByRole('region', { name: 'Check build-box' }))
     expect(
       check.getByText('Make sure this is really build-box: ask the person who runs it to compare this ID with the one their server shows.'),
@@ -239,6 +252,7 @@ describe('the servers an account reaches', () => {
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
     // A server older than v0.8.7 has only aether-server, and this client still reaches it.
     expect(check.getByRole('button', { name: 'Copy sudo aether-server edge status' })).toBeDefined()
+    expect(document.activeElement).toBe(check.getByRole('button', { name: 'Trust and open' }))
     expect((await row('old-box')).textContent).toContain('Viewer · Offline')
     expect(within(await row('old-box')).getByText('old-box').className).toContain('text-muted')
     expect(within(await row('build-box')).getByText('build-box').className).toContain('text-text')
@@ -263,10 +277,12 @@ describe('the servers an account reaches', () => {
     render(<SignInScreen client={client} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    cancel.focus()
+    fireEvent.click(cancel)
 
     expect(screen.queryByRole('region', { name: 'Check build-box' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Open build-box' })).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open build-box' }))
     expect(client.localEdgeLink).not.toHaveBeenCalled()
   })
 
