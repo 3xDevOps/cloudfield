@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Check, ChevronDown, X } from '@/components/icons'
+import { Check, ChevronUp, X } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { FailureCallout } from '@/components/ui/failure-callout'
@@ -293,11 +293,11 @@ export function NotesStrip({ run, room, className }: { run: RunRecord; room: Run
     <>
       {count > 0 && (
         <div className={cn('flex flex-col gap-2', className)}>
+          {expanded && <ol aria-label="Notes" className="flex max-h-[40vh] flex-wrap gap-3 overflow-y-auto">{cards}</ol>}
           <Button variant="quiet" size="sm" className="self-start gap-1" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             {count} {count === 1 ? 'note' : 'notes'}
-            <ChevronDown className={cn('transition-transform', expanded && 'rotate-180')} />
+            <ChevronUp className={cn('transition-transform', expanded && 'rotate-180')} />
           </Button>
-          {expanded && <ol aria-label="Notes" className="flex max-h-[40vh] flex-wrap gap-3 overflow-y-auto">{cards}</ol>}
         </div>
       )}
       {status}
