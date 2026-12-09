@@ -235,7 +235,10 @@ describe('insights page', () => {
     expect(screen.getByText('6 sessions on Wednesday, October 14')).toBeDefined()
     fireEvent.pointerEnter(screen.getByRole('img', { name: 'Friday, April 17, 2026: 0 sessions' }))
     expect(screen.getByText('No sessions on Friday, April 17')).toBeDefined()
-    fireEvent.pointerLeave(screen.getByRole('group', { name: /^Sessions per day for 26 weeks/ }))
+    const map = screen.getByRole('group', { name: /^Sessions per day for 26 weeks/ })
+    fireEvent.pointerLeave(map, { pointerType: 'touch' })
+    expect(screen.getByText('No sessions on Friday, April 17')).toBeDefined()
+    fireEvent.pointerLeave(map, { pointerType: 'mouse' })
     expect(screen.queryByText('No sessions on Friday, April 17')).toBeNull()
   })
 

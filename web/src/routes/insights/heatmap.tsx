@@ -24,11 +24,11 @@ export function Heatmap({ days }: { days: { date: string; runs: number }[] }) {
   const refs = useRef<(SVGRectElement | null)[]>([])
   const frame = useRef<HTMLDivElement>(null)
   const tipRef = useRef<HTMLDivElement>(null)
-  // The tip is centred on its day, kept inside the heatmap's width so the first and last weeks do not clip it.
+  // The tip is centred on its day, kept over the cells so the first and last weeks neither clip it nor cover the day names.
   useLayoutEffect(() => {
     if (!tip || !tipRef.current || !frame.current) return
     const half = tipRef.current.offsetWidth / 2
-    const left = Math.min(Math.max(tip.x, half), frame.current.offsetWidth - half)
+    const left = Math.min(Math.max(tip.x, gutter + half), frame.current.offsetWidth - half)
     if (left !== tip.left) setTip({ ...tip, left })
   }, [tip])
   const cell = useIsMobile() ? 10 : 14
@@ -81,7 +81,8 @@ export function Heatmap({ days }: { days: { date: string; runs: number }[] }) {
             height={7 * (cell + gap) + 14}
             viewBox={`-${gutter} -14 ${width + gutter} ${7 * (cell + gap) + 14}`}
             className="block"
-            onPointerLeave={() => setTip(null)}
+            // A touch fires pointerleave as the finger lifts; a tapped day keeps its tip until the next tap, blur or scroll.
+          onPointerLeave={(event) => event.pointerType !== 'touch' && setTip(null)}
           >
             {months.map((m) => (
               <text key={`${m.col}-${m.name}`} x={m.col * (cell + gap)} y={-4} aria-hidden className="fill-current text-ui-xs text-muted">
@@ -113,7 +114,7 @@ export function Heatmap({ days }: { days: { date: string; runs: number }[] }) {
                   width={cell}
                   height={cell}
                   rx={2}
-                  className={cn(levels[level(d.runs, max)], 'stroke-seam outline-none focus-visible:stroke-accent focus-visible:stroke-2')}
+                  className={cn(levels[level(d.runs, max)], tip?.index === i ? 'stroke-text' : 'stroke-seam', 'outline-none focus-visible:stroke-accent focus-visible:stroke-2')}
                 />
               )
             })}
