@@ -74,6 +74,7 @@ function selectedRowsText(scroller: HTMLElement, selection: Selection | null): s
   if (!selection?.rangeCount || selection.isCollapsed || !selection.anchorNode || !scroller.contains(selection.anchorNode)) return undefined
   const range = selection.getRangeAt(0)
   const rows = [...scroller.querySelectorAll<HTMLElement>('[data-history-row]')].filter((row) => range.intersectsNode(row))
+  if (!rows.length) return undefined
   return rowsText(rows, (row) => {
     const part = document.createRange()
     part.selectNodeContents(row)

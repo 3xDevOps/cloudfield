@@ -222,6 +222,19 @@ test('copies a soft-wrapped screen row as one line with the row before it', asyn
   view.dispose()
 })
 
+test('leaves a copy of the status line to the browser', async () => {
+  const client = fakeApi({ terminalHistory: vi.fn(async () => historyResult([historyLine('retained-output')], { truncated_before: true })) })
+  const view = mountHistory(cacheFor(client))
+  const output = await beginReading(view)
+  fireEvent.scroll(output, { target: { scrollTop: 0 } })
+  const status = await screen.findByText(/Earlier recorded output has expired/)
+  window.getSelection()!.selectAllChildren(status)
+  const setData = vi.fn()
+  expect(fireEvent.copy(output, { clipboardData: { setData } })).toBe(true)
+  expect(setData).not.toHaveBeenCalled()
+  view.dispose()
+})
+
 test('shows the retained-prefix boundary without blocking a keyboard return to live output', async () => {
   const client = fakeApi({ terminalHistory: vi.fn(async () => historyResult([historyLine('retained-output')], { truncated_before: true })) })
   const view = mountHistory(cacheFor(client))
