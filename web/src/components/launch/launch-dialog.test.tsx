@@ -2256,4 +2256,17 @@ describe('images', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
     expect(takeLaunchImages(run().id)).toEqual([])
   })
+
+  it('attaches a pasted image in Enhanced mode and says where it can go in Standard mode', async () => {
+    const info = vi.spyOn(toast, 'info')
+    offerImages()
+    await open()
+    const pasteImage = () => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('shot.png')], items: [], getData: () => '' } })
+    pasteImage()
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(1)
+    expect(info).not.toHaveBeenCalled()
+    fireEvent.click(modeSegment('Standard'))
+    pasteImage()
+    expect(info).toHaveBeenCalledExactlyOnceWith("The task takes text only. Paste images into the session's message box once it starts.")
+  })
 })
