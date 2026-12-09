@@ -182,7 +182,11 @@ sign-in on, its default. Edit it with `sudo systemctl edit --full
 cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
 
 `tailnet-auto-join`, which let an unknown tailnet login join approved instead
-of pending, is gone too: a config that sets it starts with it ignored. The
+of pending, is gone too: a config that sets it starts with it ignored, and a
+unit whose `ExecStart` still passes `--tailnet-auto-join` does not start:
+`flag provided but not defined: -tailnet-auto-join`. Delete the flag with
+`sudo systemctl edit --full cloudfield-server`, then `sudo systemctl restart
+cloudfield-server`. The
 upgrade deletes the members a tailnet login left pending that own nothing;
 one that owns a session, a schedule, a workspace or a grant is kept, logged
 at start and listed by `cfd-server edge status`, and a GitHub account linked
