@@ -88,6 +88,10 @@ export function wakeText(prompt: string): string | undefined {
   return undefined
 }
 
+// Mirror coordhooks.ReportReminderLead in internal/coordhooks/guide.go, now and before it named aether_report:
+// Aether's prompt, not the member's, kept in older sessions' history.
+export const reportReminderLeads = ['Report your state with aether_report or aether-internal report', 'Report your state with aether-internal report']
+
 const launchTools = ['Agent', 'Task', 'Workflow']
 
 export function isLaunch(call: SessionToolCall): boolean {

@@ -1,99 +1,111 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fakeApi, run } from '@/test/fixtures'
 import { createRootStore } from '@/store'
-import { readCheckpoints } from '@/store/diff'
+import { anchorOf, anchorTree, readAnchors, readPersistedDiff, type Anchor } from '@/store/diff'
 
-const snapshot = (time: string, tree: string) => ({
-  time,
-  files: [{ path: 'a.go', additions: 3, deletions: 1 }],
-  tree,
-})
+const at = (seq: number) => `2026-08-14T10:${String(seq).padStart(2, '0')}:00Z`
+const steer = (seq: number, message: string, via?: string) => ({ seq, time: at(seq), type: 'workspace.timeline', actor_id: 'mem_a', payload: { kind: 'steer', message, via } })
+const branch = (seq: number, commit: string, over: object = {}) => ({ seq, time: at(seq), type: 'git.branch', actor_id: '', payload: { branch: 'b', commit, previous: 'p', forced: false, ...over } })
+const diff = (seq: number, payload: object) => ({ seq, time: at(seq), type: 'run.diff', payload: { files: [], ...payload } })
+const message: Anchor = { kind: 'message', seq: 9, time: at(9), text: 'fix it', actorID: 'mem_a' }
 
-describe('checkpoints', () => {
-  it('keep the numbers a menu row shows, not the file list', () => {
-    const store = createRootStore()
-    store.getState().noteDiffSnapshot('run-1', { ...snapshot('2026-08-14T10:00:00Z', 'tree1'), head: 'h1', headSubject: 'fix it' })
-
-    expect(store.getState().diffs['run-1'].checkpoints).toEqual([
-      { time: '2026-08-14T10:00:00Z', tree: 'tree1', head: 'h1', headSubject: 'fix it', files: 1, additions: 3, deletions: 1 },
-    ])
+describe('anchors', () => {
+  it('are the messages people sent and the commits the session made', () => {
+    expect(anchorOf(steer(3, ' make the header sticky\n', 'the Assistant'))).toEqual({ kind: 'message', seq: 3, time: at(3), text: 'make the header sticky', actorID: 'mem_a', via: 'the Assistant' })
+    expect(anchorOf(branch(4, 'c0ffee'))).toEqual({ kind: 'commit', seq: 4, time: at(4), commit: 'c0ffee' })
   })
 
-  it('leave out a diff that is not current, live or read from history', async () => {
+  it('leave out the server’s own prompts, other timeline entries, a new branch and an extra repo’s branch', () => {
+    expect([
+      steer(1, 'Cloudfield has 2 unacknowledged inbox item(s).'),
+      steer(2, 'Report your state with aether_report or aether-internal report (answered) before ending the turn.'),
+      steer(3, 'read your mail', 'agent mail'),
+      steer(4, '  '),
+      { ...steer(5, 'paused'), payload: { kind: 'pause' } },
+      branch(6, 'c0ffee', { previous: '' }),
+      branch(7, 'c0ffee', { repo: 'wsp_api' }),
+    ].map(anchorOf)).toEqual(Array(7).fill(undefined))
+  })
+
+  it('merge history with live ones newest first, one entry per event, and page older while there is more', async () => {
     const store = createRootStore()
     const client = fakeApi()
-    const notCurrent = { since: '2026-08-14T10:02:00Z', error: 'git diff: exit status 128' }
+    vi.mocked(client.workspaceTimeline)
+      .mockResolvedValueOnce({ events: [steer(5, 'second'), branch(6, 'c0ffee')] as never, next_seq: 9, more: true, older_seq: 5 })
+      .mockResolvedValueOnce({ events: [steer(2, 'first')] as never, next_seq: 9, more: false })
+    store.getState().applyAnchors('run-1', [anchorOf(branch(6, 'c0ffee'))!, anchorOf(steer(8, 'third'))!])
+
+    await readAnchors(store, client, run({ id: 'run-1' }))
+    expect(client.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: run().workspace_id, run_id: 'run-1', types: ['workspace.timeline', 'git.branch'], newest: true, limit: 200 })
+    expect(store.getState().diffs['run-1'].anchors.map((anchor) => anchor.seq)).toEqual([8, 6, 5])
+
+    await readAnchors(store, client, run({ id: 'run-1' }), true)
+    expect(client.workspaceTimeline).toHaveBeenLastCalledWith(expect.objectContaining({ before_seq: 5 }))
+    expect(store.getState().diffs['run-1'].anchors.map((anchor) => anchor.seq)).toEqual([8, 6, 5, 2])
+
+    await readAnchors(store, client, run({ id: 'run-1' }), true)
+    expect(client.workspaceTimeline).toHaveBeenCalledTimes(2)
+  })
+
+  it('read past a history page that holds none', async () => {
+    const store = createRootStore()
+    const client = fakeApi()
+    vi.mocked(client.workspaceTimeline)
+      .mockResolvedValueOnce({ events: [{ ...steer(7, 'noted'), payload: { kind: 'note', message: 'noted' } }] as never, next_seq: 9, more: true, older_seq: 7 })
+      .mockResolvedValueOnce({ events: [steer(2, 'first')] as never, next_seq: 9, more: false })
+
+    await readAnchors(store, client, run({ id: 'run-1' }))
+    expect(client.workspaceTimeline).toHaveBeenLastCalledWith(expect.objectContaining({ before_seq: 7 }))
+    expect(store.getState().diffs['run-1']).toMatchObject({ anchors: [{ seq: 2 }], history: { more: false } })
+  })
+
+  it('start at the last snapshot recorded before them, skipping an extra repo’s, a failed one and one that is not current', async () => {
+    const client = fakeApi()
     vi.mocked(client.workspaceTimeline).mockResolvedValue({
       events: [
-        { seq: 1, time: '2026-08-14T10:01:00Z', type: 'run.diff', payload: { files: [], tree: 'tree1' } },
-        { seq: 2, time: '2026-08-14T10:02:00Z', type: 'run.diff', payload: { files: null, not_current: notCurrent } },
+        diff(1, { tree: 'tree1' }),
+        diff(2, { tree: 'tree2' }),
+        diff(3, { tree: 'api', repo: 'wsp_api' }),
+        diff(4, { history_gap: true, snapshot_error: 'too large' }),
+        diff(5, { not_current: { since: at(5), error: 'git diff: exit status 128' } }),
       ] as never,
-      next_seq: 3,
+      next_seq: 9,
       more: false,
     })
-    await readCheckpoints(store, client, run({ id: 'run-1' }))
-    store.getState().noteDiffSnapshot('run-1', { time: '2026-08-14T10:03:00Z', files: [], notCurrent })
 
-    expect(store.getState().diffs['run-1'].checkpoints.map((c) => c.tree)).toEqual(['tree1'])
+    expect(await anchorTree(client, run({ id: 'run-1' }), message)).toBe('tree2')
+    expect(client.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: run().workspace_id, run_id: 'run-1', types: ['run.diff'], newest: true, limit: 50, before_seq: 9 })
   })
 
-  it('leave out the snapshots of an extra repo', async () => {
-    const store = createRootStore()
+  it('read further back when a page holds no recorded snapshot, and start nowhere when the session had none by then', async () => {
     const client = fakeApi()
-    const entry = (seq: number, tree: string, repo?: string) => ({ seq, time: `2026-08-14T10:0${seq}:00Z`, type: 'run.diff', payload: { files: [], tree, ...(repo && { repo }) } })
+    vi.mocked(client.workspaceTimeline)
+      .mockResolvedValueOnce({ events: [diff(7, { tree: 'api', repo: 'wsp_api' })] as never, next_seq: 9, more: true, older_seq: 7 })
+      .mockResolvedValueOnce({ events: [diff(2, { tree: 'tree1' })] as never, next_seq: 9, more: false })
+    expect(await anchorTree(client, run({ id: 'run-1' }), message)).toBe('tree1')
+    expect(client.workspaceTimeline).toHaveBeenLastCalledWith(expect.objectContaining({ before_seq: 7 }))
+
+    vi.mocked(client.workspaceTimeline).mockResolvedValueOnce({ events: [], next_seq: 9, more: false })
+    expect(await anchorTree(client, run({ id: 'run-1' }), message)).toBe('')
+  })
+})
+
+describe('the persisted diff', () => {
+  it('dates the last snapshot that was current, unless a live one already has', async () => {
+    const client = fakeApi()
     vi.mocked(client.workspaceTimeline).mockResolvedValue({
-      events: [entry(1, 'primary'), entry(2, 'api', 'wsp_api')] as never,
+      events: [diff(1, { tree: 'tree1' }), diff(2, { not_current: { since: at(2), error: 'git diff: exit status 128' } })] as never,
       next_seq: 3,
       more: false,
     })
-
-    await readCheckpoints(store, client, run({ id: 'run-1' }))
-
-    expect(store.getState().diffs['run-1'].checkpoints.map((c) => c.tree)).toEqual(['primary'])
-  })
-
-  it('merge history with live snapshots newest first, one entry per tree', async () => {
     const store = createRootStore()
-    const client = fakeApi()
-    const entry = (seq: number, time: string, tree: string) => ({
-      seq,
-      time,
-      type: 'run.diff',
-      payload: { files: [], tree },
-    })
-    vi.mocked(client.workspaceTimeline).mockResolvedValue({
-      events: [entry(1, '2026-08-14T10:00:00Z', 'tree1'), entry(2, '2026-08-14T10:01:00Z', 'tree2')] as never,
-      next_seq: 3,
-      more: false,
-    })
-    store.getState().noteDiffSnapshot('run-1', snapshot('2026-08-14T10:01:00Z', 'tree2'))
-    store.getState().noteDiffSnapshot('run-1', snapshot('2026-08-14T10:02:00Z', 'tree3'))
+    await readPersistedDiff(store, client, run({ id: 'run-1' }))
+    expect(store.getState().diffs['run-1']).toMatchObject({ verifiedAt: at(1), persisted: { notCurrent: { since: at(2) } } })
 
-    await readCheckpoints(store, client, run({ id: 'run-1' }))
-
-    expect(store.getState().diffs['run-1'].checkpoints.map((c) => c.tree)).toEqual(['tree3', 'tree2', 'tree1'])
-  })
-
-  it('keep the newest checkpoint for a tree the run returned to', () => {
-    const store = createRootStore()
-    store.getState().noteDiffSnapshot('run-1', snapshot('2026-08-14T10:00:00Z', 'treeA'))
-    store.getState().noteDiffSnapshot('run-1', snapshot('2026-08-14T10:01:00Z', 'treeB'))
-    store.getState().noteDiffSnapshot('run-1', { ...snapshot('2026-08-14T10:02:00Z', 'treeA'), head: 'h2', headSubject: 'revert it' })
-
-    expect(store.getState().diffs['run-1'].checkpoints.map((c) => [c.tree, c.time, c.headSubject])).toEqual([
-      ['treeA', '2026-08-14T10:02:00Z', 'revert it'],
-      ['treeB', '2026-08-14T10:01:00Z', undefined],
-    ])
-  })
-
-  it('page older history only while the timeline says there is more', async () => {
-    const store = createRootStore()
-    const client = fakeApi()
-    vi.mocked(client.workspaceTimeline).mockResolvedValue({ events: [], next_seq: 1, more: false })
-
-    await readCheckpoints(store, client, run({ id: 'run-1' }))
-    await readCheckpoints(store, client, run({ id: 'run-1' }), true)
-
-    expect(client.workspaceTimeline).toHaveBeenCalledTimes(1)
+    const live = createRootStore()
+    live.getState().noteDiffSnapshot('run-1', { time: at(8), files: [], tree: 'tree8' })
+    live.getState().noteDiffSnapshot('run-1', { time: at(9), files: [], notCurrent: { since: at(9), error: 'x' } })
+    await readPersistedDiff(live, client, run({ id: 'run-1' }))
+    expect(live.getState().diffs['run-1'].verifiedAt).toBe(at(8))
   })
 })

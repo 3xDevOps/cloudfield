@@ -1,7 +1,8 @@
 // Review comments on the Changes view against a real server: the agent writes
 // a file, the reviewer comments on a line and on a dragged range, and the one
 // message they become reaches the agent's terminal. A snapshot that fails
-// shows its error beside the diff until the next one succeeds.
+// shows its error beside the diff until the next one succeeds. A message the
+// reviewer sends becomes a point the diff can start from.
 
 import { renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -129,4 +130,46 @@ test('a failed snapshot says the diff is not current until one succeeds', async 
   rmSync(`${checkout}.diffsnap`)
   renameSync(`${checkout}.away`, `${checkout}.diffsnap`)
   await expect(line).toBeHidden({ timeout: 60_000 })
+})
+
+test('the diff since a message leaves out what the session had changed before it', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('project')
+  await seedWorkspace(alice, aether.server.addr, repo)
+  // Writes one file, then a second once a message arrives.
+  aether.installAgent(await memberID(alice), 'claude', `sleep 1
+printf 'first\\n' > before.txt
+echo agent-ready
+while IFS= read -r line; do
+  printf 'second\\n' > after.txt
+done`)
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
+    workspace_id: workspaces[0].id,
+    harness: 'claude',
+    task: 'write two files',
+  })
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`${alice.url}&run=${run.id}&view=changes`)
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
+  const shows = async (name: string) =>
+    expect(async () => {
+      await refresh.click()
+      await expect(page.getByRole('region', { name })).toBeVisible({ timeout: 2000 })
+    }).toPass({ timeout: 3 * 60 * 1000 })
+  await shows('before.txt')
+
+  await alice.api.rpc('run.inject', { run_id: run.id, message: 'now write the second file', idempotency_key: `compare-${run.id}` })
+  await shows('after.txt')
+
+  await page.getByRole('button', { name: 'All changes', exact: true }).click()
+  await page.getByRole('option', { name: /now write the second file/ }).click()
+  await expect(page.getByRole('button', { name: /^Since / })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'after.txt' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'before.txt' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: /^Since / }).click()
+  await page.getByRole('option', { name: /^All changes/ }).click()
+  await expect(page.getByRole('region', { name: 'before.txt' })).toBeVisible()
 })

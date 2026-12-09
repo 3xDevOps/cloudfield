@@ -22,12 +22,8 @@ import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-termi
 import type { RunNavigation } from '@/routes/run/header'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
-import type { SessionRow } from '@/store/session-rows'
+import { reportReminderLeads, type SessionRow } from '@/store/session-rows'
 import { sessionLease } from '@/store/session-stream'
-
-// Mirror coordhooks.ReportReminderLead in internal/coordhooks/guide.go, now and before it named aether_report:
-// Aether's prompt, not the member's, kept in older sessions' history.
-const reportReminderLeads = ['Report your state with aether_report or aether-internal report', 'Report your state with aether-internal report']
 
 function LastProgress({ liveness, now }: { liveness: RunLiveness; now: number }) {
   if (liveness.last_progress_at) {
