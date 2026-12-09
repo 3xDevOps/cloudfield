@@ -413,7 +413,7 @@ func TestHandoffOwnerOrAdminOnly(t *testing.T) {
 }
 
 // A run must land on someone who can act on it: handing one to a viewer
-// or to a member awaiting approval would orphan it, so both are refused
+// or to a pending member would orphan it, so both are refused
 // before ownership moves.
 func TestHandoffRecipientMustBeAbleToOwnRun(t *testing.T) {
 	t.Parallel()

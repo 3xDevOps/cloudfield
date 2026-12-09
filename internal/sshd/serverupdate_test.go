@@ -453,7 +453,7 @@ func TestServerUpdateDeniedForEveryNonAdminRole(t *testing.T) {
 	}
 }
 
-// A member awaiting approval reaches no method but server.info, the status
+// A pending member reaches no method but server.info, the status
 // method included.
 func TestServerUpdatePendingMemberIsDeniedBothMethods(t *testing.T) {
 	t.Parallel()
