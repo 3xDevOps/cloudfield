@@ -229,13 +229,19 @@ func TestJoinBySigningInRefusals(t *testing.T) {
 
 // The directory the server pushes marks the invitations an account joins
 // by signing in, those that add a member, and not a link to an existing
-// member, so the edge offers Join only where it works.
+// member, nor one whose login the server has recorded on a GitHub account,
+// so the edge offers Join only where it works.
 func TestDirectoryMarksInvitationsJoinedBySigningIn(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	if err := identities(t, e).BindIdentity(ctx, &domain.Identity{Member: e.member.ID, Provider: "github", Subject: "4242", Login: "rook"}); err != nil {
+		t.Fatal(err)
+	}
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "dana", Role: domain.RoleViewer})
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
-	entries, err := e.srv.EdgeDirectory(context.Background())
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "rook", Role: domain.RoleViewer})
+	entries, err := e.srv.EdgeDirectory(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +251,7 @@ func TestDirectoryMarksInvitationsJoinedBySigningIn(t *testing.T) {
 			got[en.Login] = en.JoinBySignIn
 		}
 	}
-	if want := map[string]bool{"dana": true, "octo": false}; !maps.Equal(got, want) {
+	if want := map[string]bool{"dana": true, "octo": false, "rook": false}; !maps.Equal(got, want) {
 		t.Fatalf("invitations joined by signing in = %v, want %v", got, want)
 	}
 }
