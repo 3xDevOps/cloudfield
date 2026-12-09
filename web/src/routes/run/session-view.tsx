@@ -451,7 +451,6 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       )}
       <div
         ref={viewport}
-        data-chat-file-drag={drop.overlay ? '' : undefined}
         tabIndex={-1}
         className="relative flex min-h-0 flex-1 flex-col outline-none"
         onWheelCapture={markInput}

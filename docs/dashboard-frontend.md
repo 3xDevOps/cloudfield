@@ -5000,10 +5000,9 @@ Dragging files over the Chat pane shows a translucent dashed veil reading
 "Drop to attach n files". The conversation and composer use the same drop
 target, with the composer's current capacity and disabled state. The docked
 composer shows the same veil over its frame. Text and link drags are ignored.
-The veil takes no pointer events, so the field keeps its caret. The Chat
-scrollbar thumb is hidden during a drag. Its gutter and scroll position stay
-in place. A refused drop reads "At most n files fit", "Uploading…", "At most 8
-files" or "Files cannot be attached now" (the cursor then shows no drop). `useFileDrop` in
+The veil takes no pointer events, so the field keeps its caret. A refused drop
+reads "At most n files fit", "Uploading…", "At most 8 files" or "Files cannot
+be attached now" (the cursor then shows no drop). `useFileDrop` in
 `web/src/lib/file-drag.ts` counts file items and tracks enter and leave events
 so movement across children keeps the veil visible. It stops events from the
 popover's zone before they reach the Chat pane. A drag over a dialog or
