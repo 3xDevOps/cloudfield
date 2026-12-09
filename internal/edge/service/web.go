@@ -47,6 +47,7 @@ var pageAssets = []struct{ path, file, contentType string }{
 	{"/fonts/open-sans-latin-wght-normal.woff2", "fonts/open-sans-latin-wght-normal.woff2", "font/woff2"},
 	{"/cloudfield-logo-small.svg", "images/cloudfield-logo-small.svg", "image/svg+xml"},
 	{"/cloudfield-favicon.svg", "images/cloudfield-favicon.svg", "image/svg+xml"},
+	{"/github-mark.svg", "images/github-mark.svg", "image/svg+xml"},
 	{"/favicon-32.png", "images/favicon-32.png", "image/png"},
 	{"/apple-touch-icon.png", "images/apple-touch-icon.png", "image/png"},
 }

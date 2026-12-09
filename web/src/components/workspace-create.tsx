@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
@@ -80,7 +81,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
     {canGitHub && <div className="flex flex-col items-start gap-2 border-b border-seam pb-3">
       <h4 className="text-ui font-medium text-text">From GitHub</h4>
       <p className="text-ui-sm text-muted">Connect your account and choose a repository. Private repositories need no deploy key or local clone.</p>
-      <Button size="sm" disabled={busy || uncertain} onClick={() => setChoice('github')}>Add GitHub repository</Button>
+      <Button size="sm" disabled={busy || uncertain} onClick={() => setChoice('github')}><GitHub aria-hidden />Add GitHub repository</Button>
     </div>}
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="flex flex-col items-start gap-2 rounded-panel border border-seam p-3">

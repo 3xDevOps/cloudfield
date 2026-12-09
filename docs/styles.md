@@ -508,6 +508,11 @@ Antigravity CLI are Google's icons, which may not be altered: `AgentGlyph
 colored` shows Google's full-colour file from `web/public/agents/` as an
 image, and a one-colour glyph draws the path of Google's one-colour file in
 the file's own viewBox, so both sit the same.
+A button that signs in with GitHub or connects GitHub leads with the
+`GitHub` mark at the button's icon size, in the button's own text colour,
+never a brand hue. The edge's pages show the same file,
+`internal/edge/service/templates/images/github-mark.svg`, as a mask in the
+text colour around it (`.github` in `edge.css`).
 [notices.md](notices.md) lists where each mark comes from.
 
 ## Geometry and responsive behavior

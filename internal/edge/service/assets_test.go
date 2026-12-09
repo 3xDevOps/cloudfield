@@ -41,6 +41,24 @@ func TestAssetCopiesMatchTheirSources(t *testing.T) {
 	}
 }
 
+// TestGitHubMarkIsTheDashboards checks that the edge's GitHub mark, the
+// Octicons file unchanged, draws the path the dashboard's GitHub icon draws.
+func TestGitHubMarkIsTheDashboards(t *testing.T) {
+	svg, err := templateFS.ReadFile("templates/images/github-mark.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	icons, err := os.ReadFile("../../../web/src/components/icons.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path, _ := bytes.Cut(svg, []byte(` d="`))
+	path, _, _ = bytes.Cut(path, []byte(`"`))
+	if len(path) == 0 || !bytes.Contains(icons, []byte("GitHub = mark('GitHub', '0 0 24 24', ['"+string(path)+"'])")) {
+		t.Error("templates/images/github-mark.svg and the GitHub mark in web/src/components/icons.ts differ")
+	}
+}
+
 func TestAssetsServedOnBothOrigins(t *testing.T) {
 	h := newHarness(t)
 	for _, origin := range []string{testSignin, testRelay} {
