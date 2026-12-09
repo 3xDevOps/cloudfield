@@ -251,13 +251,6 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
   const [settledShown, setSettledShown] = useState(false)
   const touched = useRef(false)
   const hadChildren = useRef(below > 0)
-  const openSubsession = useStore((s) =>
-    (tree.childRuns?.members ?? []).some((row) => isRunRoute(s.route, row.run.id)) ||
-    settled.some((row) => isRunRoute(s.route, row.run.id)))
-
-  useEffect(() => {
-    if (openSubsession) setExpanded(true)
-  }, [openSubsession])
 
   useEffect(() => {
     const hasChildren = below > 0
@@ -266,10 +259,9 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
   }, [below])
 
   const toggle = useCallback(() => {
-    if (openSubsession) return
     touched.current = true
     setExpanded((open) => !open)
-  }, [openSubsession])
+  }, [])
   const shown = expanded ? tree.children : tree.children.filter((child) => child.needsYou)
   const listed = expanded || foldable === 0
   const finished = listed ? settled : []
@@ -280,7 +272,7 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
   const openID = useStore((s) => settled.find((row) => onScreen(s, row.run.id))?.run.id)
   return (
     <>
-      <RunRowItem tree={tree} subsessions={foldable} expanded={expanded} locked={openSubsession} onToggle={toggle} />
+      <RunRowItem tree={tree} subsessions={foldable} expanded={expanded} onToggle={toggle} />
       {shown.length + finished.length + older > 0 && (
         <ul aria-label={`Sessions in ${runLabel(tree.run)}`}>
           {shown.map((child) => (
@@ -340,7 +332,7 @@ function DevicesRow() {
   )
 }
 
-function RunRowItem({ tree, subsessions = 0, expanded, locked, onToggle }: { tree: RunTree; subsessions?: number; expanded?: boolean; locked?: boolean; onToggle?: () => void }) {
+function RunRowItem({ tree, subsessions = 0, expanded, onToggle }: { tree: RunTree; subsessions?: number; expanded?: boolean; onToggle?: () => void }) {
   return (
     <RunRow
       runID={tree.run.id}
@@ -356,7 +348,6 @@ function RunRowItem({ tree, subsessions = 0, expanded, locked, onToggle }: { tre
       childCount={tree.childRuns && childRunCount(tree.childRuns)}
       subsessions={subsessions}
       expanded={expanded}
-      locked={locked}
       onToggle={onToggle}
     />
   )
@@ -376,7 +367,6 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
   childCount?: number
   subsessions: number
   expanded?: boolean
-  locked?: boolean
   onToggle?: () => void
 }) {
   const run = useRun(runID)
@@ -385,7 +375,7 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
 
 const names = new Intl.ListFormat(undefined, { type: 'conjunction' })
 
-function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, workspaceName, counts, childCount, subsessions, expanded, locked, onToggle }: {
+function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, workspaceName, counts, childCount, subsessions, expanded, onToggle }: {
   run: RunRecord
   state: PresentationState
   waiting: boolean
@@ -399,12 +389,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   childCount?: number
   subsessions: number
   expanded?: boolean
-  locked?: boolean
   onToggle?: () => void
 }) {
-  const [emptyExpanded, setEmptyExpanded] = useState(false)
-  const open = onToggle ? expanded : emptyExpanded
-  const toggle = onToggle ?? (() => setEmptyExpanded((was) => !was))
   const navigate = useStore((s) => s.navigate)
   const mobile = useIsMobile()
   const self = useStore((s) => s.info?.member.id)
@@ -471,26 +457,33 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
           event.preventDefault()
           openToSide(run.id)
         } : undefined}
-        leadingAction={(
+        leading={subsessions > 0 ? undefined : (
+          <>
+            <StatusDot tone={toneOf({ state, wait })} />
+            <span
+              data-slot="owner-mark"
+              aria-hidden
+              style={{ backgroundColor: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
+              className="-mx-1 h-1.75 w-1.5 shrink-0 bg-icon-faint [clip-path:polygon(0_0,100%_50%,0_100%)]"
+            />
+          </>
+        )}
+        leadingAction={subsessions > 0 && (
           <span className="flex shrink-0 items-center gap-2 pl-2">
             <StatusDot tone={toneOf({ state, wait })} />
             <Button
               variant="ghost"
               size="icon-sm"
-              label={locked ? 'Cannot collapse while a subsession is open' : subsessions > 0
-                ? `${open ? 'Collapse' : 'Expand'} ${subsessions} subsession${subsessions === 1 ? '' : 's'}`
-                : `${open ? 'Collapse' : 'Expand'} subsessions`}
-              hint={locked ? 'Leave the open subsession to collapse its parent' : undefined}
-              aria-expanded={open}
-              aria-disabled={locked || undefined}
+              label={`${expanded ? 'Collapse' : 'Expand'} ${subsessions} subsession${subsessions === 1 ? '' : 's'}`}
+              aria-expanded={expanded}
               style={{ color: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
               onClick={(event) => {
                 event.stopPropagation()
-                toggle()
+                onToggle?.()
               }}
               className="-mr-2"
             >
-              <ChevronRight className={cn('size-4 text-current', chevronTurn, open && 'rotate-90')} strokeWidth={2.75} />
+              <ChevronRight className={cn(chevronTurn, expanded && 'rotate-90')} />
             </Button>
           </span>
         )}

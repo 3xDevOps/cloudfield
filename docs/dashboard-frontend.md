@@ -478,13 +478,6 @@ top to bottom:
    scrolls on its own, and while more rows sit below the fold its bottom edge
    fades out. The sidebar never collapses on its own at narrow widths; the
    splitter and `⌘B` stay the reader's call.
-
-   Each session row starts with its status dot and an owner-colored
-   disclosure chevron. It points right while closed and down while open,
-   even when the session has no subsessions; opening an empty list shows
-   nothing underneath. If a subsession is the active session, its parent
-   stays expanded; clicking the parent's chevron cannot fold it until the
-   viewer leaves that subsession.
 5. **Manage workspaces**, **Members** and **Settings**, for every member.
    Home through Activity live in the header instead, leaving the sidebar's
    height for sessions. The current destination carries
@@ -525,7 +518,8 @@ top to bottom:
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
 with the colour of the session's owner (`member_id`, not the agent account and
-not the controller); the title; the row's age; the agent's monochrome glyph;
+not the controller), or on a row with subsessions their fold chevron drawn in
+that colour in its place; the title; the row's age; the agent's monochrome glyph;
 and the avatars of whoever is on the session. The age is the compact form
 ("15m", "3h", "2d") of the time the explorer sorts by: when a queued message
 or a teammate's question was sent, once the session's room is loaded in this
