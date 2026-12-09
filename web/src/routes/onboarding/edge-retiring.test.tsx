@@ -13,7 +13,7 @@ const localCaps: GatewayCapabilities = {
   gateway: 'local',
   methods: ['*'],
   ws: ['events', 'attach', 'terminal'],
-  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.hostkey', 'edge.link', 'edge.claim', 'edge.join'],
+  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.link', 'edge.claim', 'edge.join'],
 }
 
 const unlinked: LinkStatus = { server_configured: false, linked: false, addr: '', user: '', repo: '' }

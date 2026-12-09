@@ -1828,14 +1828,6 @@ export interface EdgeServer {
   kind: 'self-hosted' | 'hosted'
 }
 
-/** edge.hostkey: the host key a server presents through the edge, checked
- * against its id, read without authenticating. */
-export interface EdgeHostKey {
-  edge: string
-  server_id: string
-  fingerprint: string
-}
-
 /** A refusal on the edge path, as internal/edge/proto's Refused carries
  * it in the local gateway's error data. Fields beyond `kind` depend on it. */
 export interface EdgeRefusal {

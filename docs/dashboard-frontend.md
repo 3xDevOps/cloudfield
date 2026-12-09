@@ -10102,7 +10102,9 @@ sign-in (`src/routes/onboarding/edge-link.tsx`), which keeps the device
 token: it opens the sign-in page, then the line says `Enter this code in
 your browser.` over the code in `text-stat`, one primary button, **Copy
 code and open sign-in page**, `Waiting for you to confirm the code` while
-it polls `edge.status` every 2s, and a quiet **Cancel** back to the button.
+it polls `edge.status` every 2s, and a quiet **Cancel** back to the button,
+which calls `edge.login.cancel` so the gateway stops polling and the code
+signs nothing in.
 A sign-in already pending when the screen opens resumes. Errors, from
 `edge.login`, a failed sign-in or a sign-in another window replaced, show
 word for word in a failure callout titled `Sign-in did not finish.` above
@@ -10113,7 +10115,10 @@ terminal moves it on to the wizard.
 
 Signed in, the headline becomes **Your servers** over `Signed in as
 @<login>` with the account's avatar and a quiet **Sign out**, which calls
-`edge.logout` for that edge, and `src/routes/onboarding/servers.tsx` lists
+`edge.logout` for that edge. That revokes this computer at the edge, so
+when this computer is linked to a server through it, **Sign out** first
+asks `Signing out disconnects <server> on this computer until you sign in
+again.`, with **Sign out** and **Cancel**. `src/routes/onboarding/servers.tsx` lists
 the servers `edge.servers` reports in one `InsetList`, each row with the
 shell's connection dot (filled in `state-done` online, hollow offline), its
 name, its role and Online or Offline, and its action:

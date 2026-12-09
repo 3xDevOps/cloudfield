@@ -16,7 +16,7 @@ const localCaps: GatewayCapabilities = {
   gateway: 'local',
   methods: ['*'],
   ws: ['events', 'attach', 'terminal'],
-  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.hostkey', 'edge.link', 'edge.claim', 'edge.join'],
+  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.link', 'edge.claim', 'edge.join'],
 }
 
 const unlinked: LinkStatus = { server_configured: false, linked: false, addr: '', user: '', repo: '' }
@@ -148,14 +148,27 @@ describe('the first screen, signed out', () => {
     expect((screen.getByRole('button', { name: 'Sign in again' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('cancels a sign-in waiting on its code', async () => {
+  it('cancels a sign-in waiting on its code at the gateway, so reopening the screen does not bring the code back', async () => {
     seed()
-    render(<SignInScreen client={fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: pending })) })} />)
+    let cancelled = false
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => (cancelled ? { edges: [] } : { edges: [], login: pending })),
+      localEdgeLoginCancel: vi.fn(async (signedOut: string) => {
+        cancelled = true
+        return { edge: signedOut }
+      }),
+    })
+    const view = render(<SignInScreen client={client} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
 
+    expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
     expect(screen.queryByText('WDJB-MJHT')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    expect(client.localEdgeLoginCancel).toHaveBeenCalledWith(edge)
+    view.unmount()
+    render(<SignInScreen client={client} />)
+    expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+    expect(screen.queryByText('WDJB-MJHT')).toBeNull()
   })
 
   it('resumes a sign-in still pending', async () => {
@@ -499,6 +512,27 @@ describe('a link handed over by the OS', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
     expect(client.localEdgeLogout).toHaveBeenCalledWith(edge)
     expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+  })
+
+  it('asks before a sign-out that disconnects the server this computer links through that edge', async () => {
+    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID })
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    render(<SignInScreen client={client} />)
+    await row('build-box')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    const asked = within(await screen.findByRole('alertdialog'))
+    expect(asked.getByText('Signing out disconnects build-box on this computer until you sign in again.')).toBeDefined()
+    fireEvent.click(asked.getByRole('button', { name: 'Cancel' }))
+    expect(client.localEdgeLogout).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sign out' }))
+    await vi.waitFor(() => expect(client.localEdgeLogout).toHaveBeenCalledWith(edge))
   })
 
   it('replaces a handed link with one handed over later', async () => {

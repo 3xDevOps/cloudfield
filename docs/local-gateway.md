@@ -1287,8 +1287,8 @@ retention, so a closed interactive session is unavailable to `run.relaunch` imme
 
 ```json
 {"gateway":"local","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
- "local":["daemon.install","daemon.status","edge.claim","edge.hostkey","edge.join","edge.link",
-          "edge.login","edge.logout","edge.servers","edge.status","forward.start",
+ "local":["daemon.install","daemon.status","edge.claim","edge.join","edge.link","edge.login",
+          "edge.login.cancel","edge.logout","edge.servers","edge.status","forward.start",
           "forward.status","forward.stop","git.identity","link.apply","link.repo",
           "link.reset","link.status","link.switch","pull","pull.switch","repo.fast-forward",
           "repo.push","sync.start","sync.status","sync.stop",
@@ -2779,10 +2779,10 @@ authority.
 | `edge.login` | `{"edge":"https://...","label":"..."}` (both optional) | `{"state":"pending","edge":"https://edge.cloudfield.ai","signin_origin":"https://auth.cloudfield.ai","user_code":"...","verification_uri":"https://auth.cloudfield.ai/device"}` |
 | `edge.status` | `{}` | `{"edges":[{"edge":"https://...","signin_origin":"https://...","account":{"id":"acct_...","provider":"github","subject":"...","login":"...","email":"...","name":"..."},"device":{"id":"...","label":"...","key":"ssh-ed25519 ..."},"error":"..."}],"login":{"state":"pending"\|"signed_in"\|"failed","edge":"...","signin_origin":"...","user_code":"...","verification_uri":"...","account":{...},"error":"..."}}` (`login` only once `edge.login` ran in this process; an entry's `error` replaces its `signin_origin`, `account` and `device` when its stored sign-in cannot be read) |
 | `edge.servers` | `{"edge":"https://..."}` (optional) | `{"edge":"https://...","servers":[{"id":"...","name":"...","online":bool,"role":"admin","access_policy":"account"\|"approved-devices","kind":"self-hosted"\|"hosted"}]}` |
-| `edge.hostkey` | `{"server_id":"...","edge":"https://..."}` (`edge` optional) | `{"edge":"https://...","server_id":"...","fingerprint":"SHA256:..."}` |
 | `edge.link` | `{"server_id":"...","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `server_id` optional) | `{"server_id":"...","edge":"https://...","addr":"...","user":"aether","member":{...}}`, plus `"remote_error"` when the link is saved but the clone's `aether` remote could not be moved |
 | `edge.claim` | `{"code":"<claim code>","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `code` optional) | as `edge.link` |
 | `edge.join` | `{"link":"<join link>","addr":"host[:port]","name":"..."}` (`addr` and `name` optional) | as `edge.link` |
+| `edge.login.cancel` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `edge.logout` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `link.switch` | `{"name":"..."}` (empty selects the default link) | `{"active":"<name>"}` after relinking the gateway in place; the dashboard reloads. It stops the gateway's forwards and syncs first and saves the choice as `gui_server` in `config.json`, which a later `cfd gui` without `--server` starts on. Naming the active link changes nothing. An unknown name is `-32602`: `no server named "<name>"` |
 | `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The SSH key under `~/.ssh` and the linked clone stay, and the edge keeps the device approved until it is revoked there or `cfd logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
@@ -2818,10 +2818,10 @@ does, with the same files in the config directory:
 | --- | --- |
 | `edge.login` | `cfd login` |
 | `edge.servers` | `cfd servers` |
-| `edge.hostkey` | the host key `cfd link --from-edge` shows before it asks |
 | `edge.link` | `cfd link <server id>` |
 | `edge.claim` | `cfd link --claim <code>` |
 | `edge.join` | `cfd link <join link>`, one attempt |
+| `edge.login.cancel` | Ctrl-C while `cfd login` waits |
 | `edge.logout` | `cfd logout` |
 
 - `edge` names the edge by its relay origin. Without it a verb uses the one
@@ -2838,11 +2838,10 @@ does, with the same files in the config directory:
   `edge.login` replaces one still pending. The device code the gateway polls
   with and the device token it receives are never in an answer; the token
   goes only to `edge-tokens.json`, mode `0600`.
-- `edge.hostkey` reads the SSH host key the server presents through the
-  edge, refuses one that does not derive `server_id`, and ends the
-  connection before authenticating. The sign-in screen does not call it: it
-  shows a listed server's id, which the host key `edge.link` pins must
-  derive, and links only once the person confirms it.
+- `edge.login.cancel` stops the gateway polling the sign-in `edge.login`
+  started on that edge and forgets it, so `edge.status` no longer reports
+  it and confirming its code later signs nothing in. The sign-in screen's
+  **Cancel** calls it.
 - `edge.link` and `edge.claim` save the link and swap the gateway connection
   in place, as `link.apply` does; under `cfd gui --server <name>` a link
   to the same server (same address or server id) is saved into that named

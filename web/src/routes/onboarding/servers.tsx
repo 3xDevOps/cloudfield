@@ -40,6 +40,7 @@ export function ServerPicker({
   link,
   current,
   signIn,
+  onServers,
   onLink,
   onLinked,
 }: {
@@ -54,6 +55,7 @@ export function ServerPicker({
   link: HandedLink | null
   current?: { server: string; open: () => void }
   signIn: SignIn
+  onServers: (servers: EdgeServer[]) => void
   onLink: (link: HandedLink) => void
   onLinked: (result: EdgeLinkResult) => void
 }) {
@@ -66,11 +68,13 @@ export function ServerPicker({
   const load = useCallback(async () => {
     setError(null)
     try {
-      setServers((await client.localEdgeServers(edge)).servers)
+      const { servers } = await client.localEdgeServers(edge)
+      setServers(servers)
+      onServers(servers)
     } catch (err) {
       setError(message(err))
     }
-  }, [client, edge])
+  }, [client, edge, onServers])
 
   useEffect(() => {
     void load()

@@ -3,6 +3,7 @@
 
 import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { Confirm } from '@/components/confirm'
 import { CopyableCommand } from '@/components/copyable-command'
 import { GitHub } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
@@ -14,7 +15,7 @@ import type { Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { copyText } from '@/lib/clipboard'
 import { edgeHost, message, providerName } from '@/lib/format'
-import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeStatus, EdgeStatusNotice } from '@/lib/types'
+import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeServer, EdgeStatus, EdgeStatusNotice } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
 import { cn } from '@/lib/utils'
 import { ServerPicker } from '@/routes/onboarding/servers'
@@ -43,6 +44,8 @@ export type SignIn = {
   revoked: boolean
   starting: boolean
   signIn: () => Promise<void>
+  /** Stops waiting on the code, at the gateway too, so confirming it later signs nothing in. */
+  cancel: () => Promise<void>
   /** Back to signing in, saying why. */
   signOut: (error: string) => void
 }
@@ -216,17 +219,27 @@ function useEdgeSignIn(client: Api, edge?: string): SignIn {
     }
   }
 
+  const cancel = async () => {
+    if (phase.name !== 'waiting') return
+    try {
+      await client.localEdgeLoginCancel(phase.login.edge)
+    } catch (err) {
+      setError(message(err))
+    }
+    setPhase((p) => (p.name === 'waiting' ? { name: 'signed-out' } : p))
+  }
+
   const signOut = (why: string) => {
     setError(why)
     setRevoked(true)
     setPhase({ name: 'signed-out' })
   }
 
-  return { phase, setPhase, error, revoked, starting, signIn, signOut }
+  return { phase, setPhase, error, revoked, starting, signIn, cancel, signOut }
 }
 
 /** The sign-in button, then the code to confirm while the gateway waits. */
-function SignInBody({ signIn: { phase, setPhase, error, revoked, starting, signIn } }: { signIn: SignIn }) {
+function SignInBody({ signIn: { phase, error, revoked, starting, signIn, cancel } }: { signIn: SignIn }) {
   const code = useRef<HTMLSpanElement>(null)
   return (
     <div className="flex w-full flex-col items-center gap-4">
@@ -249,7 +262,7 @@ function SignInBody({ signIn: { phase, setPhase, error, revoked, starting, signI
             <Spinner />
             Waiting for you to confirm the code
           </p>
-          <Button variant="quiet" onClick={() => setPhase({ name: 'signed-out' })}>
+          <Button variant="quiet" onClick={() => void cancel()}>
             Cancel
           </Button>
         </>
@@ -291,6 +304,8 @@ export function EdgeSignIn({
   const edge = linkEdge(link)
   const signIn = useEdgeSignIn(client, edge)
   const { phase, setPhase } = signIn
+  const [confirming, setConfirming] = useState(false)
+  const [listed, setListed] = useState<EdgeServer[]>([])
   const notices = useEdgeNotices(client, phase.name === 'signed-in')
   // Each notices answer also says which edges are signed in now: the choice
   // follows it, keeps the chosen edge while it is there, and falls back as
@@ -321,27 +336,37 @@ export function EdgeSignIn({
   const picked = phase.edges.find((e) => e.edge === phase.chosen)
   const shown = picked ?? phase.edges[0]
   const login = shown.account.login ?? shown.account.email ?? shown.account.name ?? shown.account.subject
-  const leave = async () => {
-    try {
-      await client.localEdgeLogout(shown.edge)
-      setPhase(signedInPhase(await client.localEdgeStatus(), edge) ?? { name: 'signed-out' })
-    } catch (err) {
-      toast.error(message(err))
-    }
+  const who = shown.account.login ? `@${login}` : login
+  const signOut = async () => {
+    await client.localEdgeLogout(shown.edge)
+    setPhase(signedInPhase(await client.localEdgeStatus(), edge) ?? { name: 'signed-out' })
   }
+  // Signing out revokes this computer at the edge, which cuts the link to
+  // the server it reaches through that edge.
+  const cuts = current?.edge === shown.edge ? listed.find((s) => s.id === current.server)?.name ?? current.server : null
   return (
     <div key="servers" data-signed-in className="signin-rise flex w-full flex-col items-center gap-2 text-center">
       <h1 className="text-title text-text">Your servers</h1>
       <p className="flex flex-wrap items-center justify-center gap-x-2 text-ui text-muted">
         <Avatar name={login} size="header" />
         <span>
-          Signed in as <span className="font-medium text-text">{shown.account.login ? `@${login}` : login}</span>
+          Signed in as <span className="font-medium text-text">{who}</span>
         </span>
         <span aria-hidden>·</span>
-        <Button variant="quiet" onClick={() => void leave()}>
+        <Button variant="quiet" onClick={() => (cuts ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
           Sign out
         </Button>
       </p>
+      {confirming && cuts && (
+        <Confirm
+          title={`Sign out ${who}?`}
+          description={`Signing out disconnects ${cuts} on this computer until you sign in again.`}
+          action="Sign out"
+          pending="Signing out…"
+          onConfirm={signOut}
+          onClose={() => setConfirming(false)}
+        />
+      )}
       <div className="mt-6 flex w-full flex-col gap-4 text-left">
         <EdgeChoice edges={phase.edges} chosen={phase.chosen} notices={notices} onChoose={(e) => setPhase({ ...phase, chosen: e })} />
         {phase.edges.map((e) => e.edge !== picked?.edge && retiringNotice(e.edge, notices))}
@@ -356,6 +381,7 @@ export function EdgeSignIn({
             link={link}
             current={current?.edge === picked.edge ? current : undefined}
             signIn={signIn}
+            onServers={setListed}
             onLink={onLink}
             onLinked={onLinked}
           />

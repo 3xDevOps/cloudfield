@@ -292,6 +292,25 @@ func sessionOn(dir, origin string) (edgeclient.Session, error) {
 	return client.Session()
 }
 
+// localEdgeLoginCancel drops the sign-in edge.login started on an edge,
+// so its code no longer signs this machine in if someone confirms it.
+func (g *Gateway) localEdgeLoginCancel(_ *http.Request, body []byte) (any, *protocol.Error) {
+	var params struct {
+		Edge string `json:"edge"`
+	}
+	if perr := decodeParams(body, &params); perr != nil {
+		return nil, perr
+	}
+	client, perr := chooseEdge(params.Edge)
+	if perr != nil {
+		return nil, perr
+	}
+	g.local.edge.forget(client.URL())
+	return struct {
+		Edge string `json:"edge"`
+	}{Edge: client.URL()}, nil
+}
+
 func (g *Gateway) localEdgeLogout(r *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
 		Edge string `json:"edge"`
@@ -371,35 +390,6 @@ func (g *Gateway) localEdgeLink(_ *http.Request, body []byte) (any, *protocol.Er
 		return nil, perr
 	}
 	return g.linkEdge(cli.LinkOptions{Addr: params.Addr, Name: params.Name, EdgeURL: client.URL(), ServerID: params.ServerID})
-}
-
-// localEdgeHostKey reads the host key fingerprint of a server through
-// the edge, as aether link --from-edge shows it before asking, without
-// authenticating to the server.
-func (g *Gateway) localEdgeHostKey(r *http.Request, body []byte) (any, *protocol.Error) {
-	var params struct {
-		Edge     string `json:"edge"`
-		ServerID string `json:"server_id"`
-	}
-	if perr := decodeParams(body, &params); perr != nil {
-		return nil, perr
-	}
-	if !edgeproto.ValidServerID(params.ServerID) {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("server_id %q is not a server id; edge.servers lists them", params.ServerID)}
-	}
-	client, perr := chooseEdge(params.Edge)
-	if perr != nil {
-		return nil, perr
-	}
-	fingerprint, err := cli.HostKeyFingerprint(r.Context(), client.URL(), params.ServerID)
-	if err != nil {
-		return nil, edgeError(err)
-	}
-	return struct {
-		Edge        string `json:"edge"`
-		ServerID    string `json:"server_id"`
-		Fingerprint string `json:"fingerprint"`
-	}{Edge: client.URL(), ServerID: params.ServerID, Fingerprint: fingerprint}, nil
 }
 
 // localEdgeClaim claims a server with the code aether-server setup
