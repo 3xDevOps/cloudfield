@@ -1826,9 +1826,9 @@ the [edge](edge.md). After updating the server:
 - **Joining.** An admin invites a GitHub account (`cfd invite --github
   <login>`, or **Invite member** on **Members**). The person signs in with
   GitHub and joins, then reaches the server from every device they sign in
-  on, with no invite link and no device approval; each new computer links
-  the server once. The invite link still works
-  ([Join the server](teams.md#join-the-server)).
+  on, with no device approval; each new computer links the server once. The
+  invite link works too, and some joins need it, such as an account whose
+  member was removed ([Join the server](teams.md#join-the-server)).
 - **Members with only an SSH key** can no longer sign in. **Members who
   joined by a Tailscale login** keep signing in by it while `tailnet-sign-in`
   is on; a later release will require a GitHub account. The server logs both

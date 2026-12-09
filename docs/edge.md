@@ -1110,9 +1110,10 @@ if it is offline) unlinks that GitHub account from its member, revokes the
 devices it signed in and the connectors it authorized, and deletes the open
 invitations that would add it as a new member. No server loses a member, role
 or data, and a tailnet login or other GitHub account linked to the member
-keeps working. Signing in again creates a new account that no server knows:
-link it with `cfd member link`, or an admin invites it, which creates a new
-member.
+keeps working. Signing in again creates a new account at the edge, and each
+of those servers lets it in again only through a link: the one `cfd member
+link` prints, which keeps the member, or a new invitation's link, which
+creates a new member.
 Before deleting the only way a super admin reaches a server, make sure another super admin
 exists or that they still have a tailnet login there from before GitHub sign-in.
 Otherwise only the machine's administrator can restore them
