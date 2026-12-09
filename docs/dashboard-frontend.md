@@ -3376,6 +3376,11 @@ while the agent starts would reach it ahead of the task. If the send fails, a
 toast shows the error and the images wait in the composer as attachments.
 Leaving the session page before the send holds the images until you return
 to it; reloading the page drops them, since the draft does not keep images.
+Where the Task box takes no images, an image pasted into it shows an info
+toast that says where images can go; the Assistant composer and the Message
+dialog do the same. All three call `noteTextOnlyPaste` (`lib/clipboard.ts`),
+which stays quiet when the paste also carries text, since Office apps add a
+picture of copied text.
 
 On desktop, clicking outside the form with a blank or whitespace-only **Task**
 saves the agent, mode and model from an edited or recovered form as launch
@@ -5710,7 +5715,11 @@ The image half of clipboard handling is registered by `useTerminalImage` with
 `registerClipboardImages` on the current xterm input in capture phase. The
 effect cleans up and registers again when the terminal identity changes; it
 claims only image-file paste events from a terminal with a live image
-handler and leaves text to the native xterm path.
+handler and leaves text to the native xterm path. Without a live image
+handler, **Tools → Paste** calls `pasteClipboard(term, refuse, { preferText:
+true })`, which reads the clipboard once and pastes its text before any
+image, so an Office copy pastes its text and an image alone gets the refusal
+toast.
 
 **Shared terminal geometry.** Every terminal renders the server's acknowledged
 grid and subsequent `geometry` frames, including desktop writers whose panes
