@@ -8998,7 +8998,7 @@ admins see **Open invitations** with **Revoke** and the workspaces each
 invitation grants.
 
 **Invite…** carries a workspace multi-select of the workspaces the inviter
-administers, for an account invitation and for an invite code. An admin who is
+administers. An admin who is
 not a super admin must pick at least one and may invite only a viewer or a
 collaborator; a super admin may pick any role and no workspace.
 
@@ -9050,12 +9050,9 @@ and giving up your admin role read "Removing…" and "Becoming *role*…", then
 "Still waiting for the server…" past the deadline, when the dialog can be
 closed and the request goes on.
 
-**Invite…** in the header is the one way to invite. Its dialog has two tabs
-when the gateway serves both: **Account** invites a GitHub login or an email
-with a role (`member.invitation.create`) and then shows the invitation's
-join link once, with **Copy link**; **Invite code** mints a one-time code
-for an SSH-key join (`member.invite`), shown only there, which only a server
-from before GitHub-only sign-in serves. The server records
+**Invite…** in the header is the one way to invite. Its dialog invites a
+GitHub login or an email with a role (`member.invitation.create`) and then
+shows the invitation's join link once, with **Copy link**. The server records
 every new invitation for a GitHub account; an email invitation an earlier
 version stored for another provider shows that provider, such as
 `dana@example.com on google`. **Learn more** says what the link admits:
@@ -9678,8 +9675,8 @@ Categories:
   finds no daemon.
   **Danger zone** comes last, with a red **Clear local state** button. Its
   confirmation dialog names what goes - `config.json`, the edge device key
-  and tokens, and the dashboard's saved settings - and what stays: the SSH
-  key, the clone and the server's data. Confirming calls `link.reset`,
+  and tokens, and the dashboard's saved settings - and what stays: the clone
+  and the server's data. Confirming calls `link.reset`,
   clears `localStorage` and reloads into onboarding, so the computer can link
   to a different server from scratch. A refusal stays in the dialog.
 - **Server**: the server version and protocol, **Check for updates…** (named

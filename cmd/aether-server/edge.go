@@ -307,15 +307,14 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time)
 // those a tailnet login left pending. tailnet is whether the server signs
 // members in by tailnet login.
 func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
-	path := server.StorePath(dataDir)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+	db, err := store.OpenReadOnly(server.StorePath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	db, err := store.Open(path)
 	if err != nil {
 		return err
 	}
-	defer db.Close() //nolint:errcheck // read only
+	defer db.Close() //nolint:errcheck // opened for reading
 	gaps, err := sshd.MemberSignInGaps(context.Background(), db, db, tailnet)
 	if err != nil {
 		return err

@@ -296,8 +296,8 @@ function ResetSection({ client }: { client: Api }) {
           description={(
             <>
               Deletes <Code>config.json</Code>, the edge device key and tokens, and this app's saved settings.
-              This computer disconnects from its server and onboarding starts over. Your SSH key, your clone and the
-              server's data stay. The edge keeps this device approved until you revoke it on its Devices page, or run{' '}
+              This computer disconnects from its server and onboarding starts over. Your clone and the server's
+              data stay. The edge keeps this device approved until you revoke it on its Devices page, or run{' '}
               <Code>{cli} logout</Code> first.
             </>
           )}

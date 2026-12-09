@@ -130,9 +130,9 @@ is fine for a single-user laptop and wrong for a shared box:
   connects, and opens the dashboard, as that member. Where you cannot rule
   that out, turn `tailnet-sign-in` off.
 - A tagged node (CI runners, shared machines) gets no identity and binds
-  nothing. It is refused with `tagged tailnet node; key authentication
-  required`, and signs in with GitHub instead: run `cfd login` on it once,
-  then link by server id.
+  nothing. It is refused with ``tagged tailnet node; sign in with GitHub
+  instead: run `cloudfield login` ``: run `cfd login` on it once, then link
+  by server id.
 - `tailnet-sign-in false` turns the tailnet route off: no tailnet login signs
   anyone in or is bound, the server announces no tailnet address, and there
   is no server-hosted dashboard. Signed-in devices still connect at any
@@ -144,12 +144,32 @@ tailscaled is down.
 
 | Message on the client | What happened |
 | --- | --- |
-| `tailnet identity unavailable; key authentication required` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
+| ``tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login` `` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
 
 `tailnet-require-key`, the option that demanded a member SSH key on top of the
 tailnet login, is gone with SSH key sign-in. A config that still sets it to
 `true` reads as `tailnet-sign-in = false`, so tailnet sign-in stays off after
-the upgrade; the next `cfd-server config set` writes the file that way.
+the upgrade; the next `cfd-server config set`, or Enter through `cfd-server
+setup --force`, writes the file that way. With `edge-url` empty as well,
+nobody can sign in until you turn on GitHub sign-in through the edge and claim
+the server for an existing admin:
+
+```sh
+sudo cfd-server config set edge-url https://edge.cloudfield.ai
+sudo systemctl restart cloudfield-server
+sudo cfd-server edge claim-code --admin <member-id>
+```
+
+That admin runs the `cfd link --claim <code>` it prints. Then link each other
+member a GitHub account with `sudo cfd-server member link <member-id> --github
+<login>`; `sudo cfd-server edge status` lists who still cannot sign in.
+
+A unit whose `ExecStart` still passes `--tailnet-require-key` does not start:
+`flag provided but not defined: -tailnet-require-key`. Where it was true,
+replace it with `--tailnet-sign-in=false`: deleting it alone turns tailnet
+sign-in on, its default. Edit it with `sudo systemctl edit --full
+cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
+
 `tailnet-auto-join`, which let an unknown tailnet login join approved instead
 of pending, is gone too: a config that sets it starts with it ignored. The
 upgrade deletes the members a tailnet login left pending that own nothing;
@@ -171,8 +191,8 @@ tagged, at the join and at every connection; an untagged one is refused with
 device. Tag it in your Tailscale ACLs, for example `tag:cloudfield-host`.
 
 The server also gives no tailnet identity to the address a host last
-connected from: a person on that machine gets `tagged tailnet node; key
-authentication required` and signs in with GitHub. A server that started
+connected from: a person on that machine gets the tagged-node refusal above
+and signs in with GitHub. A server that started
 without tailscaled checks none of this, as for members.
 
 ## Through an edge
