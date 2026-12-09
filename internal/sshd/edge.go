@@ -517,6 +517,25 @@ func displayNameOf(a edgeproto.Account) string {
 	return a.Provider + " " + a.Subject
 }
 
+// displayNameFromLogin derives a human-friendly default display name from
+// an email-shaped login ("alice@example.com" -> "alice").
+func displayNameFromLogin(login string) string {
+	if at := strings.IndexByte(login, '@'); at > 0 {
+		return login[:at]
+	}
+	return login
+}
+
+// memberColorsOf collects the attribution colors already assigned, so
+// attribution.NextColor can pick the least-used one.
+func memberColorsOf(members []*domain.Member) []string {
+	colors := make([]string, 0, len(members))
+	for _, m := range members {
+		colors = append(colors, m.Color)
+	}
+	return colors
+}
+
 // claimServer makes the grant's account this server's admin after the claim
 // code matched, and admits key as that member's device. On a server with no
 // member it creates that member, a super admin. On a server with members,

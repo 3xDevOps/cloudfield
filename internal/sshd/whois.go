@@ -108,16 +108,6 @@ func (l *LocalWhoIs) WhoIs(ctx context.Context, remoteAddr string) (WhoIsIdentit
 	return id, nil
 }
 
-// memberColorsOf collects the attribution colors already assigned, so
-// attribution.NextColor can pick the least-used one.
-func memberColorsOf(members []*domain.Member) []string {
-	colors := make([]string, 0, len(members))
-	for _, m := range members {
-		colors = append(colors, m.Color)
-	}
-	return colors
-}
-
 // authenticateTailnet is the "none" auth callback used when a WhoIs
 // resolver is configured: resolve the remote address to a tailnet login
 // and map it to the member it is bound to. WhoIs runs at most once per
@@ -243,13 +233,4 @@ func (s *Server) WebIdentity() error {
 // in, the ones with neither a device key nor a connector grant.
 func signedInByLogin(member domain.MemberID) func(connIdentity) bool {
 	return func(id connIdentity) bool { return id.member == member && id.device == "" && id.connector == "" }
-}
-
-// displayNameFromLogin derives a human-friendly default display name from
-// an email-shaped login ("alice@example.com" -> "alice").
-func displayNameFromLogin(login string) string {
-	if at := strings.IndexByte(login, '@'); at > 0 {
-		return login[:at]
-	}
-	return login
 }
