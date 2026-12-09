@@ -11434,8 +11434,8 @@ opens a second one.
 contract - `Mod+B` closing the drawer and the palette coming back once it is
 gone - needs a narrow window with a keyboard rather than a phone.
 `sign-ins-merge.spec.ts` gets a merge code as one member and previews it as
-another at phone width; both harness members have an SSH key, so it checks the
-server's refusal verbatim, and `src/routes/members/sign-ins.test.tsx` covers
+another at phone width, both members signed in with GitHub, and
+`src/routes/members/sign-ins.test.tsx` covers
 choosing, proposing and accepting. `board-card`, `run-switch`,
 `run-attach-retry`, `run-provisioning`, `terminal-tools` and the onboarding
 scenarios cover the corresponding real UI transitions, gateway responses and
