@@ -34,8 +34,8 @@ cfd link my-server
 ```
 
 Tailscale proves who they are, and the server adds them as a pending
-collaborator with no workspaces. `cfd link` prints `linked to <server> as <name> (collaborator,
-pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
+collaborator with no workspaces. `cfd link` prints `Connected to <server> as <name> (collaborator,
+pending).` and `Next: an admin runs cloudfield member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
 to run: cloudfield member approve <member-id>`.
 

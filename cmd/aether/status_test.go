@@ -22,9 +22,9 @@ func TestStatusNotLinkedShowsWhatThisComputerHoldsAndTheFirstStep(t *testing.T) 
 	printStatus(&out, r)
 	for _, want := range []string{
 		"config      ", filepath.Join("aether", "config.json") + "\n",
-		"edge        not signed in\n",
+		"github      not signed in\n",
 		"link        not linked\n",
-		named("next        cloudfield login, then aether link --claim <code>; or cloudfield link <host:port>\n"),
+		named("next        cloudfield login, then cloudfield link --claim <code> or cloudfield link '<invite link>'\n"),
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())

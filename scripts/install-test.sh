@@ -80,8 +80,8 @@ if [ "${SETUP_DECLINES:-0}" = 1 ]; then
 	exit 0
 fi
 touch "$AETHER_UNIT_PATH"
-echo "next:"
-echo "  1. start the server on this machine:"
+echo "Next:"
+echo "  1. Start the server here:"
 echo "       sudo systemctl daemon-reload && sudo systemctl enable --now aether-server"
 EOF
 
@@ -485,8 +485,9 @@ ends_with() { [ "$(tail -n 1 "$out")" = "$1" ] || fail "last line is not: $1"; }
 
 question="What is this machine?"
 
-# Every run prints the quickstart pointer.
+# Every run prints the quickstart pointer, and the closing steps end on it.
 quickstart="https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md"
+guide="Guide: $quickstart"
 
 # --- --role server: aether-server setup runs -----------------------------
 
@@ -504,6 +505,11 @@ grep -q "^sudo .*aether-server setup$" "$log" || fail "setup did not go through 
 	fail "more than the guide follows setup's next steps"
 plain
 
+# sudo drops NO_COLOR from the environment, so setup gets it as an argument.
+reset "--role server, NO_COLOR set"
+NO_COLOR=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
+grep -q "^sudo env NO_COLOR=1 .*aether-server setup$" "$log" || fail "setup through sudo did not get NO_COLOR"
+
 # --- a failing setup still lands on the docs, with the rerun command -----
 
 reset "--role server, setup fails"
@@ -511,13 +517,13 @@ SETUP_FAILS=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || f
 ran "aether-server setup"
 not_ran "aether gui build"
 printed "cloudfield install: running cfd-server setup"
-printed "This machine is your Cloudfield server"
-printed "$quickstart"
-printed "  then, on your computer:"
-printed "  cloudfield link <this-host>    # on a tailnet: the server's tailnet name"
-printed "  cloudfield login               # otherwise, sign in to the edge, Cloudfield's relay"
-ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
-printed "  sudo cfd-server setup          # config, systemd unit, and how to start it"
+printed "Done: Cloudfield v0.0.0-test is installed. This machine is your server."
+printed "  1. sudo cfd-server setup              # set up the server; it prints a claim code"
+printed "  2. cloudfield login                   # on your computer: sign in with GitHub"
+printed "  3. cloudfield link --claim <code>     # claim the server with the code setup prints"
+ends_with "$guide"
+not_printed "tailnet"
+not_printed "edge"
 plain
 
 # --- declining setup exits 0 but writes nothing: no activation line ------
@@ -537,22 +543,22 @@ printed "$quickstart"
 reset "--role server, declined but a unit is already installed"
 touch -t 200001010000 "$AETHER_UNIT_PATH"
 SETUP_DECLINES=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
-printed "  sudo systemctl daemon-reload && sudo systemctl enable --now aether-server"
+printed "  1. sudo systemctl daemon-reload && sudo systemctl enable --now aether-server"
 [ "$(activations)" = 1 ] || fail "printed the activation line $(activations) times, want once"
-ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
+ends_with "$guide"
 
 reset "--role server as root, declined but a unit is already installed"
 touch -t 200001010000 "$AETHER_UNIT_PATH"
 SUDO_USER="" STUB_UID=0 SETUP_DECLINES=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 ! grep -q "^sudo .*aether-server setup$" "$log" || fail "root ran setup through sudo"
-printed "  systemctl daemon-reload && systemctl enable --now aether-server"
+printed "  1. systemctl daemon-reload && systemctl enable --now aether-server"
 not_printed "sudo systemctl"
 
 # Piped to `sudo sh`, the installer is root but the person is not.
 reset "--role server through sudo, declined but a unit is already installed"
 touch -t 200001010000 "$AETHER_UNIT_PATH"
 SUDO_USER=ubuntu STUB_UID=0 SETUP_DECLINES=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
-printed "  sudo systemctl daemon-reload && sudo systemctl enable --now aether-server"
+printed "  1. sudo systemctl daemon-reload && sudo systemctl enable --now aether-server"
 
 reset "--role server, no terminal"
 status=0
@@ -563,7 +569,7 @@ not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
 printed "did not set up the server: cfd-server setup asks questions and there is no terminal"
 printed "sudo cfd-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
-not_printed "This machine is your Cloudfield server"
+not_printed "This machine is your server"
 
 # --- --role client: aether gui build runs --------------------------------
 
@@ -571,11 +577,13 @@ reset "--role client"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 ran "aether gui build"
 not_ran "aether-server setup"
-printed "This machine is a client"
-printed "$quickstart"
-printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
-ends_with "  cfd link '<invite link>'       # or with an invite link from an admin"
+[ "$(sed -n '/^Done: /,$p' "$out")" = "$(printf '%s\n' \
+	"Done: Cloudfield v0.0.0-test is installed." \
+	"Open Cloudfield from your applications to connect your server, or connect here:" \
+	"  1. cfd login                          # sign in with GitHub" \
+	"  2. cfd link --claim <code>            # your server, with the code its setup printed" \
+	"     cfd link '<invite link>'           # or a server you were invited to" \
+	"$guide")" ] || fail "the client's closing lines are not what happened, two steps and the guide"
 plain
 
 reset "--role client, gui build fails"
@@ -589,12 +597,12 @@ not_printed "The desktop app was not built"
 # screen running the installer as themselves. Otherwise the closing lines
 # are the ones above, with nothing about opening the app.
 
-started="  Cloudfield is starting: link your server in its window, or in a terminal:"
+started="Cloudfield is open: connect your server there, or here:"
 not_opened() {
 	not_ran "gio "
 	not_ran "gtk-launch "
 	not_ran "open "
-	not_printed "Cloudfield is starting"
+	not_printed "Cloudfield is open"
 	not_printed "did not open"
 }
 
@@ -603,9 +611,9 @@ DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail
 ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
 not_ran "launcher inherited fd"
 printed "$started"
-not_printed "open Cloudfield from your applications"
-printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
-ends_with "  cfd link '<invite link>'       # or with an invite link from an admin"
+not_printed "Open Cloudfield from your applications"
+printed "  1. cfd login "
+ends_with "$guide"
 
 reset "--role client on Wayland opens the app"
 WAYLAND_DISPLAY=wayland-0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
@@ -625,12 +633,12 @@ printed "$started"
 reset "--role client with no display does not open the app"
 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_opened
-printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+printed "Open Cloudfield from your applications to connect your server, or connect here:"
 
 reset "--role client over SSH to a Mac does not open the app"
 STUB_OS=Darwin STUB_MANAGER=Background AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_opened
-printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+printed "Open Cloudfield from your applications to connect your server, or connect here:"
 
 reset "--role client with no terminal does not open the app"
 DISPLAY=:0 AETHER_TTY="$tmp/no-such-tty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
@@ -661,8 +669,8 @@ STUB_MKFIFO_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client 
 ran "aether gui build"
 printed "launcher $home/.local/share/applications/aether-desktop.desktop"
 not_ran "gio "
-not_printed "Cloudfield is starting"
-printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+not_printed "Cloudfield is open"
+printed "Open Cloudfield from your applications to connect your server, or connect here:"
 tail -n 1 "$out" | grep -q "^cloudfield install: the desktop app is installed but did not open: \`cfd gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
 	fail "the last line is not mkfifo's error"
 
@@ -690,13 +698,13 @@ not_opened
 reset "--role client whose app does not open"
 STUB_OPEN_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
-printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-not_printed "Cloudfield is starting"
+printed "Open Cloudfield from your applications to connect your server, or connect here:"
+not_printed "Cloudfield is open"
 ends_with "cloudfield install: the desktop app is installed but did not open: \`gio launch $home/.local/share/applications/aether-desktop.desktop\` exited 2: gio: cannot open \\the app"
 
 reset "--role client with neither gio nor gtk-launch"
 PATH="$no_launcher_path" DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+printed "Open Cloudfield from your applications to connect your server, or connect here:"
 ends_with "cloudfield install: the desktop app is installed but did not open: neither gio nor gtk-launch is installed"
 
 # --- --role none: binaries only ------------------------------------------
@@ -705,10 +713,14 @@ reset "--role none"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 not_ran "aether gui build"
 not_ran "aether-server setup"
-printed "Nothing else was set up on this machine"
-printed "$quickstart"
-printed "  cloudfield link <server>       # on a tailnet: the server's tailnet name"
-ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
+[ "$(sed -n '/^Done: /,$p' "$out")" = "$(printf '%s\n' \
+	"Done: Cloudfield v0.0.0-test is installed. Nothing else was set up on this machine." \
+	"Next:" \
+	"  1. sudo cfd-server setup              # on the server: set it up; it prints a claim code" \
+	"  2. cloudfield login                   # on your computer: sign in with GitHub" \
+	"  3. cloudfield link --claim <code>     # your server, with the code its setup printed" \
+	"     cloudfield link '<invite link>'    # or a server you were invited to" \
+	"$guide")" ] || fail "the closing lines are not what happened, three steps and the guide"
 plain
 
 reset "--role none, unit already installed"
@@ -769,7 +781,7 @@ reset "an absolute link to the binary is kept as it is"
 ln -s "$bindir/aether" "$bindir/cloudfield"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(readlink "$bindir/cloudfield")" = "$bindir/aether" ] || fail "the absolute link was replaced"
-printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
+printed "  1. cfd login "
 
 # Whatever else holds a new name was not made here: it is left as it is,
 # no warning, and the printed commands keep the old names. Only cfd and
@@ -787,9 +799,9 @@ sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 not_printed "warning"
 printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type aether"
 printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type aether-server"
-printed "  sudo aether-server setup       # on the server box"
+printed "  1. sudo aether-server setup "
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+printed "  1. aether login "
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
 status=0
@@ -806,7 +818,7 @@ sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
 [ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd was not said exactly once"
 printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type cloudfield"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+printed "  1. cloudfield login "
 
 reset "another program at cfd-server is left alone, said once, and cloudfield-server is printed"
 printf 'not ours' >"$bindir/cfd-server"
@@ -815,14 +827,14 @@ sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(readlink "$bindir/cloudfield-server")" = aether-server ] || fail "cloudfield-server was not linked"
 [ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd-server was not said exactly once"
 printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type cloudfield-server"
-printed "  sudo cloudfield-server setup   # on the server box"
+printed "  1. sudo cloudfield-server setup "
 
 reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ -x "$bindir/aether" ] || fail "the CLI was not installed"
 [ ! -e "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "a cloudfield appeared anyway"
 printed "cloudfield install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
-printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+printed "  1. aether login "
 
 # --- either layout: every name runs the release just installed ----------
 #
@@ -898,7 +910,7 @@ not_printed "would shadow"
 reset "macOS: the swapped layout prints cloudfield"
 lay_out swapped v0.0.0-test
 STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+printed "  1. cloudfield login "
 [ -f "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "$bindir/cloudfield is not a file"
 
 # On macOS a release before cfd, started as cfd, saves .../cfd for
@@ -923,7 +935,7 @@ not_ran "aether version"
 reset "macOS: a release before cfd installed over a cfd link prints cloudfield"
 ln -s aether "$bindir/cfd"
 STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+printed "  1. cloudfield login "
 not_printed "cfd link"
 
 reset "macOS leaves another program's cfd alone and does not name it"
@@ -931,7 +943,7 @@ printf 'not ours' >"$bindir/cfd"
 STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(cat "$bindir/cfd")" = "not ours" ] || fail "the installer replaced $bindir/cfd"
 not_printed "not Cloudfield's"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+printed "  1. cloudfield login "
 
 # --- AETHER_ROLE=client is the same as --role client ---------------------
 
@@ -1075,7 +1087,7 @@ status=0
 	GUI_INTERRUPTS=1 sh "$script" --role client
 ) >"$out" 2>&1 || status=$?
 [ "$status" = 130 ] || fail "expected exit 130 after an interrupt, got $status"
-not_printed "This machine is a client"
+not_printed "Done: Cloudfield"
 not_printed "$quickstart"
 
 # --- no terminal at all: ask nothing, run nothing, do not block ----------
@@ -1120,8 +1132,8 @@ reset "client without npm or npx on PATH"
 PATH="$no_node_path" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 ran "aether gui build"
 not_ran "aether-server setup"
-printed "This machine is a client"
-printed "cfd link <server-host> "
+printed "Done: Cloudfield v0.0.0-test is installed."
+printed "  1. cfd login "
 not_printed "Node.js 22+"
 printed "$quickstart"
 
@@ -1141,7 +1153,7 @@ printed "installed $home/.local/bin/aether"
 ran "aether gui build"
 # Linked, but not on PATH: the steps keep the name PATH already finds.
 [ "$(readlink "$home/.local/bin/cloudfield")" = aether ] || fail "~/.local/bin/cloudfield is not a link to aether"
-printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+printed "  1. aether login "
 # An aether-server next to the CLI makes `aether update` treat this machine as
 # a server, so a client answer must not download or install one.
 [ ! -e "$home/.local/bin/aether-server" ] || fail "a client answer installed the server binary"

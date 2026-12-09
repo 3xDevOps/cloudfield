@@ -11,6 +11,7 @@ import (
 
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
@@ -57,8 +58,10 @@ func TestRefusedStartWritesNothing(t *testing.T) {
 	want := "refusing to start: " + dataDir + " is a link to cloudfield (" + filepath.Join(root, "var/lib/cloudfield") + ")"
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
 	unit := filepath.Join(unitDir, filepath.Base(serversetup.UnitPath))
-	setup := func() error { return writeSetup(io.Discard, unit, conf, values, true, false, false, "") }
-	install := func() error { return writeInstall(io.Discard, unit, conf, values, true, false) }
+	setup := func() error {
+		return writeSetup(io.Discard, unit, conf, values, true, false, false, reachability.Node{})
+	}
+	install := func() error { return writeInstall(io.Discard, unit, conf, values, true, false, reachability.Node{}) }
 	for name, start := range map[string]func() error{
 		"serve": func() error { return serve([]string{"--config", conf, "--data-dir", dataDir}) },
 		"member role": func() error {

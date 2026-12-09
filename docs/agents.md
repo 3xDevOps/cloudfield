@@ -145,8 +145,8 @@ Then claim the server, which makes the human its administrator:
 cloudfield link --claim <claim code>
 ```
 
-It ends with `linked to server <server id> through edge.cloudfield.ai as <name>
-(admin)`. If the code expired, `sudo cloudfield-server edge claim-code` on the
+It prints `Connected to server <server id> through edge.cloudfield.ai as <name>
+(super_admin).` If the code expired, `sudo cloudfield-server edge claim-code` on the
 server prints a new one.
 
 With Tailscale, the first link becomes admin: `cloudfield link <host>:2222`. Run

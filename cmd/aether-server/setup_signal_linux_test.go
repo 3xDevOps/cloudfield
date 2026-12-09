@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 )
 
 func TestSetupCommandStopsAtConfirmationWithoutWriting(t *testing.T) {
@@ -128,11 +130,11 @@ func TestSetupEndsOnNextStepsWhenSysboxIsInterrupted(t *testing.T) {
 	dir := t.TempDir()
 	var out bytes.Buffer
 	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"),
-		map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true, true, ""); err != nil {
+		map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true, true, reachability.Node{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Docker inside sessions is not installed: context canceled\n") ||
-		!strings.HasSuffix(out.String(), "\n       cloudfield link <this-host>:2222\n") {
+		!strings.HasSuffix(out.String(), "\n       cloudfield link --claim <code>\n") {
 		t.Errorf("want the cancelled install reported and the next steps last:\n%s", out.String())
 	}
 }
