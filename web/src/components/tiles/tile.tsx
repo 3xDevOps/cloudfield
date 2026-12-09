@@ -52,7 +52,8 @@ export function Tile({ tile, phone, rect, parked, opening, narrow, room, linked,
         aria-label={phone ? undefined : `${name}, tile ${visible.indexOf(tile) + 1} of ${visible.length}`}
         style={{ left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%` }}
         className={cn(
-          'absolute isolate flex min-h-0 min-w-0 flex-col border-seam bg-canvas outline-none after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border',
+          // The ring lies over every layer of the tile, the main view tab's z-30 included.
+          'absolute isolate flex min-h-0 min-w-0 flex-col border-seam bg-canvas outline-none after:pointer-events-none after:absolute after:inset-0 after:z-40 after:border',
           // A parked tile stays in sight under the glide of the tile that covers it.
           parked && 'invisible transition-[visibility] delay-[var(--duration-glide)] duration-0 motion-reduce:delay-0',
           layout.maximized && focused && 'z-1',

@@ -353,6 +353,42 @@ func TestDevelopmentRespondsWithoutViewerAndCaptureNeverWrites(t *testing.T) {
 	}
 }
 
+func TestDevelopmentSnapshotLeavesDefaultColorsToTheViewer(t *testing.T) {
+	h, key, _ := observationSession(t, 128)
+	s := h.lookup(key)
+	snapshot := func() string {
+		t.Helper()
+		o, err := h.ObserveSession(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(o.Snapshot.Data)
+	}
+	setters := []string{"\x1b]4;", "\x1b]10;", "\x1b]11;", "\x1b]12;"}
+	fresh := snapshot()
+	if !strings.HasPrefix(fresh, "\x1bc"+restoreViewerColors) {
+		t.Fatalf("fresh snapshot does not restore the viewer's colors: %q", fresh)
+	}
+	for _, setter := range setters {
+		if strings.Contains(fresh, setter) {
+			t.Fatalf("fresh snapshot sets a default color with %q: %q", setter, fresh)
+		}
+	}
+
+	s.deliver([]byte("\x1b]11;#102030\x07\x1b]4;3;#123456\x07"))
+	changed := snapshot()
+	for _, want := range []string{restoreViewerColors, "\x1b]11;rgb:1010/2020/3030\x1b\\", "\x1b]4;3;rgb:1212/3434/5656\x1b\\"} {
+		if !strings.Contains(changed, want) {
+			t.Fatalf("snapshot after an application's colors lacks %q: %q", want, changed)
+		}
+	}
+	for _, setter := range []string{"\x1b]10;", "\x1b]12;"} {
+		if strings.Contains(changed, setter) {
+			t.Fatalf("snapshot sets an unchanged color with %q: %q", setter, changed)
+		}
+	}
+}
+
 func TestDevelopmentGraphicsAreExplicitAndResetClearsThem(t *testing.T) {
 	h, key, _ := observationSession(t, 128)
 	s := h.lookup(key)

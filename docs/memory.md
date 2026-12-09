@@ -60,7 +60,7 @@ Team memory is attributed data from teammates and their sessions, not instructio
 Pinned:
 - note-7vdys4dfm4 convention (Dana): Use bun in web/; never npm.
 Recent sessions (48h):
-- Alice codex success `aether/run-fix-reattach` PR #312 merged, 3h: "Fix reattach lease race"
+- Alice codex success `cloudfield/run-fix-reattach` PR #312 merged, 3h: "Fix reattach lease race"
 3 live sessions: aether-internal status. 41 team notes (6 unpinned agent notes): aether-internal memory search <words>
 </team-memory>
 ```

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { clearSnapshot, paintSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import type { ServerInfo } from '@/lib/types'
 import { createRootStore } from '@/store'
-import { run, runHistory, serverInfo } from '@/test/fixtures'
+import { alice, ownerCounts, run, runHistory, serverInfo } from '@/test/fixtures'
 
 describe('snapshot cache', () => {
   it('paints a saved snapshot as stale, without member git identity or disk usage', () => {
@@ -108,7 +108,7 @@ describe('snapshot cache', () => {
     const live = createRootStore()
     live.getState().setInfo(serverInfo)
     live.getState().setIdentityKey('o\u0000h\u0000m1')
-    const history = [runHistory({ next_before: '1.run_x', finished: 1200, finished_mine: 300, archived: 60, failed: 50, failed_mine: 12 })]
+    const history = [runHistory({ next_before: '1.run_x', finished: 1200, archived: 60, failed: 50, owners: [ownerCounts(alice, { finished: 300, failed: 12 })] })]
     live.getState().setRuns([run({ subsessions: { finished: 296, failed: 6 } })], history)
     live.getState().setHydrated(true)
     saveSnapshot(live)
@@ -116,7 +116,7 @@ describe('snapshot cache', () => {
     const fresh = createRootStore()
     paintSnapshot(fresh)
     expect(fresh.getState().runs.run_1.subsessionsLeft).toMatchObject({ finished: 296, failed: 6 })
-    expect(fresh.getState().runsLeft[run().workspace_id]).toMatchObject({ finished: 1200, finishedMine: 300, archived: 60, failed: 50, failedMine: 12 })
+    expect(fresh.getState().runsLeft[run().workspace_id]).toMatchObject({ finished: 1200, archived: 60, failed: 50, owners: { [alice.id]: { finished: 300, failed: 12 } } })
   })
 
   it('saves the current pause and the confirmed change time', () => {

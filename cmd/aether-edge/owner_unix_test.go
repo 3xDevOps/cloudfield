@@ -4,7 +4,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,35 @@ import (
 	"syscall"
 	"testing"
 )
+
+// ownedBy is a file's info with uid as its owner.
+type ownedBy struct {
+	fs.FileInfo
+	uid uint32
+}
+
+func (o ownedBy) Sys() any { return &syscall.Stat_t{Uid: o.uid} }
+
+// TestCheckOwnerNamesTheOwner: an operator command run as another user is
+// told to run as the owner, by name, or by uid when it has none.
+func TestCheckOwnerNamesTheOwner(t *testing.T) {
+	info, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unnamed = 4294967290
+	want := fmt.Sprintf("edge.db belongs to uid %d and this command runs as uid %d; run it as the edge's user, as in sudo -u '#%d' aether-edge servers list",
+		unnamed, os.Geteuid(), unnamed)
+	if err := checkOwner("edge.db", ownedBy{info, unnamed}); err == nil || err.Error() != want {
+		t.Errorf("a file of a uid with no name: %v, want %s", err, want)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("runs as root, the uid with a name this test uses")
+	}
+	if err := checkOwner("edge.db", ownedBy{info, 0}); err == nil || !strings.Contains(err.Error(), "as in sudo -u root aether-edge servers list") {
+		t.Errorf("a file of root: %v", err)
+	}
+}
 
 func TestCheckDataDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")

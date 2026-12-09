@@ -179,8 +179,11 @@ func TestFreezerRefusesAServer(t *testing.T) {
 		t.Fatalf("a user's process taken for a server: %v", err)
 	}
 	writeFile(t, filepath.Join(proc, "4242", "status"), "Name:\taether-server\nUid:\t0\t0\t0\t0\n")
-	if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "(process 4242)") {
-		t.Fatalf("a machine running aether-server serve: %v", err)
+	for _, name := range []string{"aether-server", "cloudfield-server", "cfd-server"} {
+		writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/"+name+"\x00serve\x00")
+		if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "(process 4242)") {
+			t.Fatalf("a machine running %s serve: %v", name, err)
+		}
 	}
 	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/aether-server\x00host\x00serve\x00")
 	if _, err := newFreezer(dataDir, unit, proc, root); err != nil {

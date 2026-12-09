@@ -3,11 +3,12 @@ import type * as React from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
-import { memberName } from '@/lib/member-name'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useAgentTerminal } from '@/routes/run/agent-terminal'
+import { askedInline, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useRunRoom } from '@/routes/run/room'
+import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useRunShells } from '@/routes/run/shells'
 import { defaultView, type RunView } from '@/routes/run/views'
 import { TakeoverDialog } from '@/routes/terminal/takeover-dialog'
@@ -24,8 +25,7 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
   useEffect(() => {
     if (run.task_bytes !== undefined) api.runGet(run.id).then(useStore.getState().upsertRun, (err: unknown) => toast.error(errorSentence(err)))
   }, [run.id, run.task_bytes])
-  const members = useStore((s) => s.members)
-  const mergedInto = useStore((s) => s.mergedInto)
+  useRecordedPullRequestReads(run)
   // Latched: a session that has shown its default view keeps asking for write control from any other view.
   const surfaceShown = useRef(false)
   surfaceShown.current ||= views.includes(defaultView(run))
@@ -35,22 +35,21 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
   const agentEntry = agents?.find((entry) => entry.name === run.harness)
   const shells = useRunShells(run.id, views.includes('terminal'))
   const room = useRunRoom(run, agent.roomControl)
-  const requesterID = agent.takeover.review?.requester_member_id
-  const holding = !agent.localControl ? agent.takeover.interaction.phase : undefined
+  const { asker, asked } = useTakeoverParty(agent)
 
   return (
     <RunAgentContext value={{ agent, agentName, agentEntry, room, shells }}>
       {children}
+      {/* Once per phase, not every second. */}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {holding === 'holding'
-          ? `Keep holding to request control. ${agent.takeover.interaction.seconds} seconds remaining.`
-          : holding === 'review'
-            ? `Control requested. Waiting for the controller's decision. ${agent.takeover.interaction.seconds} seconds remaining.`
-            : ''}
+        {asker ? `${asker} asks for control.`
+          : !asked ? ''
+            : agent.takeover.interaction.phase === 'holding' ? `Asking ${askedInline(asked)} for control. Press Escape to cancel.`
+              : `${asked} has 7 seconds to answer. With no answer, control moves to you.`}
       </span>
       <TakeoverDialog
         open={Boolean(agent.takeover.review)}
-        requesterName={requesterID ? memberName({ members, mergedInto }, requesterID) : ''}
+        requesterName={asker ?? ''}
         seconds={agent.takeover.interaction.seconds}
         pending={agent.takeover.decisionPending}
         error={agent.session.takeoverError}

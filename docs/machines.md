@@ -20,8 +20,11 @@ port (2222 unless you set `addr`).
 1. On the primary, print a join code:
 
    ```sh
-   sudo cloudfield-server host join-code --address server.example:2222
+   sudo cfd-server host join-code --address server.example:2222
    ```
+
+   Where `cfd-server` is not found, type `cloudfield-server`, the same
+   command ([Old names](install.md#old-names)).
 
    `--address` is the address the host dials; without it the command
    prints this machine's name and the SSH port. The code is
@@ -43,7 +46,7 @@ port (2222 unless you set `addr`).
    Then join:
 
    ```sh
-   sudo cloudfield-server host join server.example:2222
+   sudo cfd-server host join server.example:2222
    ```
 
    It asks for the code with input hidden, or reads it from stdin; the code
@@ -111,7 +114,7 @@ journal (`journalctl -u aether-host`):
 connected and 3 when not:
 
 ```sh
-sudo cloudfield-server host status
+sudo cfd-server host status
 ```
 
 ## When a host loses its primary
@@ -190,7 +193,7 @@ in `<data-dir>/host/freeze.jsonl`.
 
 A server never freezes its slice: the freeze refuses a server's data
 directory, a machine with `/etc/systemd/system/aether-server.service` and
-one where root runs `cloudfield-server serve` under either of the
+one where root runs `cloudfield-server serve` under any of the
 binary's names, and `host freeze-group` and
 `aether-host.service` stop with that error.
 

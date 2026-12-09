@@ -547,7 +547,7 @@ run 0
 write_db new
 touch "$world/restore-fails-after"
 run 1 --rollback --restore-backup
-assert_out "aether-edge restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
+assert_out "the edge's restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
 assert "restore /var/lib/aether-edge/backups/edge-before-restore-"
 assert_db "2 2 new"
 assert_digest "$B"
@@ -736,7 +736,7 @@ for missing in legacy no-release-check; do
 	reset
 	touch "$world/$missing/$A"
 	run 1
-	assert_out "predates aether-edge version --json, release-check, backup and schema"
+	assert_out "predates the edge's version --json, release-check, backup and schema"
 	assert_out "cosign verify-attestation --new-bundle-format"
 	assert_out "AETHER_EDGE_DIGEST=$B in $compose_dir/.env"
 	assert_out "docker compose up -d --wait aether-edge"
@@ -993,7 +993,7 @@ refute "restore"
 refute " stop aether-edge"
 assert_digest "$A"
 assert_state idle
-grep -q "^$B v1.1.0 aether-edge healthcheck --ready fails" "$state/failed" || fail "failed release not denied"
+grep -q "^$B v1.1.0 the edge's healthcheck --ready fails" "$state/failed" || fail "failed release not denied"
 [ "$(cat "$world/running")" = "$A" ] || fail "old release not running"
 
 reset
@@ -1073,7 +1073,7 @@ echo 2 >"$world/floor/$B"
 touch "$world/unready/$B" "$world/restore-fails"
 run 1
 assert_state broken
-assert_out "aether-edge restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
+assert_out "the edge's restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
 
 # A rollback is recorded before the release is denied: when the denylist
 # cannot be written, the state already says rolling-back.

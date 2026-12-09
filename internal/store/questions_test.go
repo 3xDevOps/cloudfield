@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -339,5 +340,87 @@ func TestNeedsInputIsInPersonWhileAnInPersonQuestionIsOpen(t *testing.T) {
 	again := &Question{RunID: run.ID, Source: QuestionFromNeedsInput, IdempotencyKey: "needs-input:n2", Text: "Still waiting on the tag"}
 	if _, err := db.CreateQuestion(ctx, again, 0); err != nil || again.ID != needs.ID || !again.InPerson {
 		t.Fatalf("retry = %+v, %v; want %s in person", again, err, needs.ID)
+	}
+}
+
+// The history of a member's questions pages their sessions' closed
+// questions, the last closed first and by id among those closed together,
+// each once, in the workspaces asked for, off idx_questions_closed.
+func TestClosedQuestionsPageTheLastClosedFirst(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := questionsWorkspace(t, db)
+	other := &domain.Workspace{Name: "web"}
+	if err := db.CreateWorkspace(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetWorkspaceQuestions(ctx, other.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	m, teammate := mustCreateMember(t, db), mustCreateTeammate(t, db)
+	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	elsewhere := mustCreateRun(t, db, other.ID, m.ID, domain.RunRunning)
+	theirs := mustCreateRun(t, db, ws.ID, teammate.ID, domain.RunRunning)
+	base := time.Now().UTC()
+	closeAt := func(run domain.RunID, text string, at time.Duration) *Question {
+		t.Helper()
+		q := mustAsk(t, db, run, text)
+		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "yes", AnsweredBy: m.ID, At: base.Add(at)}); err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	a, b := closeAt(run.ID, "a", 0), closeAt(run.ID, "b", 0)
+	c := closeAt(run.ID, "c", time.Second)
+	e := closeAt(elsewhere.ID, "e", 2*time.Second)
+	closeAt(theirs.ID, "f", time.Second)
+	mustAsk(t, db, run.ID, "still open")
+	tied := []string{a.ID, b.ID}
+	if a.ID < b.ID {
+		tied = []string{b.ID, a.ID}
+	}
+	want := append([]string{e.ID, c.ID}, tied...)
+
+	var got []string
+	var before *QuestionCursor
+	for range len(want) {
+		page, err := db.ClosedQuestionsOwnedBy(ctx, m.ID, []domain.WorkspaceID{ws.ID, other.ID}, before, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		got = append(got, page[0].ID)
+		before = &QuestionCursor{ClosedAt: *page[0].ClosedAt, ID: page[0].ID}
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("paged one at a time = %v, want %v", got, want)
+	}
+	if rest, err := db.ClosedQuestionsOwnedBy(ctx, m.ID, []domain.WorkspaceID{ws.ID, other.ID}, before, 1); err != nil || len(rest) != 0 {
+		t.Fatalf("after the last page = %d questions, %v; want none", len(rest), err)
+	}
+	if one, err := db.ClosedQuestionsOwnedBy(ctx, m.ID, []domain.WorkspaceID{other.ID}, nil, 10); err != nil || len(one) != 1 || one[0].ID != e.ID {
+		t.Fatalf("one workspace = %v, %v; want only %s", one, err, e.ID)
+	}
+
+	query, args, err := closedQuestionsQuery(m.ID, []domain.WorkspaceID{ws.ID}, before, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.db.QueryContext(ctx, `EXPLAIN QUERY PLAN `+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, "TEMP B-TREE") {
+			t.Errorf("history sorts the member's every closed question: %s", detail)
+		}
 	}
 }

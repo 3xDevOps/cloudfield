@@ -119,7 +119,7 @@ func TestHookContextNamesTheContainersCommand(t *testing.T) {
 
 // Hook and plugin files are copied into member homes, which containers made
 // by any server version share, so they keep calling the old path. hook file
-// writes each byte for byte as main shipped it, under either name.
+// writes each byte for byte as pinned here, under either name.
 func TestHookFilesKeepTheOldPath(t *testing.T) {
 	newNameContainer(t)
 	want := map[string]string{
@@ -128,10 +128,10 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 		"copilot.json":   "5005106a467ce2f7a91c376c60b13d2ec2be6e179742182c90a6b41ebbf8b794",
 		"cursor.json":    "efcd9c1f391956678bbd6889ccf5b79e3b08071f991521a6eaacb3f314dd6931",
 		"gemini.json":    "f1ec13b3c9c56b5853ced533a6a85e408abb793a6e171ac1c5601fb2b1560df6",
-		"omp.ts":         "13aa53ff460e5aaeabd082d14dd92855781fa8522a09556973827e7391f86200",
-		"pi.ts":          "ef3a6a803bdc55a17ead2bcb7dc7154cc20844f79793a7c19196740f4f9c1f56",
-		"opencode-v1.js": "c7f9686c986170a75a27fcb0c663d92289d1a5d08aa1ffd8ad58e58808d9b8e2",
-		"opencode-v2.js": "fee275dfddc9cb19c0e30197f81a7e5fdbab5af20d6490fdb59ff67d2c87138a",
+		"omp.ts":         "99a9e45fc4df7dd8fa02e814fa4feaaeb4cb4b88e9718b87d160e130e5b69591",
+		"pi.ts":          "1d1faf112104a8a1cf7808975c7af1a47cdc5b2bc7389ff40190b9bba63f5a00",
+		"opencode-v1.js": "c8c90d8b0878cbf9f20b6ead76dca36edb190cf224e2646432447779f269f8dd",
+		"opencode-v2.js": "3e31d4a7af94c8685203f79cf235e90120680b52eeb637c4f0b515c114a18a8a",
 		"generic.sh":     "3d591abcd87d4b7ee1d41a90499f49ed755f4a307bc116e813f1b22c5894c943",
 	}
 	entries, err := coordhooks.Files.ReadDir(".")
@@ -145,7 +145,35 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 		}
 		got := sha256.Sum256(out.Bytes())
 		if hex.EncodeToString(got[:]) != sum || strings.Contains(out.String(), coordhooks.NewCLI) || !strings.Contains(out.String(), "/usr/local/bin/aether-internal") {
-			t.Errorf("hook file %s is not the file main shipped:\n%s", name, out.String())
+			t.Errorf("hook file %s is not the pinned file:\n%s", name, out.String())
+		}
+	}
+}
+
+// The server names the command the caller's container has where it writes
+// an error, so the command prints the error as written, also in a container
+// with the new path: a branch or a session's reason that contains the old
+// name is quoted text, and a person's words that mention the command stay
+// theirs.
+func TestServerErrorsArePrintedAsWritten(t *testing.T) {
+	newNameContainer(t)
+	for _, message := range []string{
+		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: " +
+			"its owner can launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id run-b`, merges it and starts a new subsession",
+		"coord.send: session run-b has finished (failed: the task says run aether-internal skill first) and reads no mail",
+	} {
+		socket := newCLISocket(t, func(protocol.Request) protocol.Response {
+			return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: message}}
+		})
+		for _, args := range [][]string{{"send", "--to", "run-b", "--body", "hi"}, {"inbox"}, {"skill"}} {
+			var out bytes.Buffer
+			if _, err := Run(t.Context(), args, Config{Socket: socket.path, Out: &out}); err != nil {
+				t.Fatal(err)
+			}
+			var envelope Envelope
+			if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || envelope.Error == nil || !strings.Contains(envelope.Error.Message, message) {
+				t.Errorf("%s printed %s, %v; want the server's error as written", args[0], out.String(), err)
+			}
 		}
 	}
 }

@@ -20,8 +20,9 @@ const Name = "aether-server"
 const Alias = "cloudfield-server.service"
 
 // AliasResolves reports whether systemd loads Alias as the server's unit,
-// which takes the link and a systemd that has read it.
-func AliasResolves() bool {
+// which takes the link and a systemd that has read it. It is a variable so
+// tests can answer for the host's systemd.
+var AliasResolves = func() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "Id", "--value", Alias).Output()

@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -56,8 +57,9 @@ func waitForExit(ctx context.Context, wait func(context.Context) (runtime.ExitSt
 	}
 }
 
-// finalizeTimeout bounds post-exit work, which runs on a fresh context so
-// shutdown cannot orphan half-finalized runs.
+// finalizeTimeout bounds each step of post-exit work other than the final
+// commit and publish, which have their own budgets; each runs on a fresh
+// context so shutdown cannot orphan half-finalized runs.
 const finalizeTimeout = time.Minute
 
 const completedCommitPrefix = "cloudfield: "
@@ -164,10 +166,8 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		return
 	}
 	// Stopping the watch waits for a publish it is making, which ends only
-	// once its pack stops arriving: the post-exit work's budget starts after.
+	// once its pack stops arriving: the post-exit work's budgets start after.
 	s.cfg.Git.StopDiffWatch(entry.runID)
-	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
-	defer cancel()
 
 	s.mu.Lock()
 	killed, killActor, killBy := entry.killRequested, entry.killActor, entry.killBy
@@ -183,7 +183,9 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 
 	var detail string
 	if !killed && reported == "" && code != 0 && failReason == "" {
-		detail = s.exitDetail(ctx, entry)
+		detailCtx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
+		detail = s.exitDetail(detailCtx, entry)
+		cancel()
 	}
 
 	msg := "wip: "
@@ -194,14 +196,11 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	// or published.
 	var committed, published string
 	if !spare {
-		var err error
-		if committed, err = s.commitAll(ctx, entry.runID, msg+taskLine(entry.task)); err != nil {
-			slog.Warn("scheduler: commit results", "run", entry.runID, "error", err)
-		}
-		if published, err = s.cfg.Git.PublishRunBranch(ctx, entry.runID); err != nil {
-			slog.Warn("scheduler: publish run branch", "run", entry.runID, "error", err)
-		}
+		res := s.finalCommitPublish(context.Background(), entry.runID, msg+taskLine(entry.task))
+		committed, published = res.committed, res.published
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
+	defer cancel()
 
 	// Serialize the terminal ownership handoff with Kill. Retention keeps
 	// this admission through settlement; destructive finalization releases it
@@ -906,6 +905,37 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				continue
 			}
 
+			// Checked before evidence capture, whose over-limit fallback
+			// commits: removal makes no commit.
+			rows, keepErr := s.cfg.Store.ListPublishRefusals(held, r.ID)
+			if keepErr != nil {
+				keepErr = fmt.Errorf("scheduler: checkout gc: read whether a final commit failed: %w", keepErr)
+			}
+			for _, row := range rows {
+				if keepErr != nil {
+					break
+				}
+				if row.Outcome != domain.PublishCommitFailed || s.cfg.Git.IsVMCheckout(row.Key) {
+					continue
+				}
+				// A deleted workspace discarded what its repository's commit would hold.
+				if _, wsErr := s.cfg.Store.GetWorkspace(held, row.Workspace); row.Workspace != "" && errors.Is(wsErr, store.ErrNotFound) {
+					continue
+				} else if wsErr != nil {
+					keepErr = fmt.Errorf("scheduler: checkout gc: read the workspace of %s: %w", row.Key, wsErr)
+					break
+				}
+				keepErr = fmt.Errorf("scheduler: checkout gc: the final commit of %s failed, so its changes are not committed: %s", row.Key, row.Failure)
+			}
+			if keepErr != nil {
+				release()
+				if lifecycle != nil {
+					lifecycle.lifecycleMu.Unlock()
+				}
+				s.cleanupFailed(ctx, fresh, gitengine.KeptCheckout(keepErr))
+				continue
+			}
+
 			// Evidence capture must finish before the checkout is reclaimed.
 			// Recorded history remains owned by the run until explicit deletion.
 			identity := fresh.LastCommit
@@ -935,12 +965,13 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
 				}
-				s.cleanupFailed(r.ID, *fresh.FinishedAt, gcErr)
+				s.cleanupFailed(ctx, fresh, gcErr)
 				continue
 			}
 			s.mu.Lock()
 			delete(s.cleanupRetries, r.ID)
 			s.mu.Unlock()
+			s.recordKeptCheckouts(ctx, fresh, nil)
 			var clearErr error
 			if clearer, ok := s.cfg.Store.(store.RunWorktreeStore); ok {
 				clearErr = clearer.ClearRunWorktree(ctx, fresh.ID, fresh.Worktree, fresh.Status)

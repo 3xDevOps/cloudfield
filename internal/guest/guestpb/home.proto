@@ -23,6 +23,12 @@ service Home {
   rpc Open(HomeOpenRequest) returns (HomeEntryReply);
   rpc Read(HomeReadRequest) returns (HomeReadReply);
   rpc Write(HomeWriteRequest) returns (HomeWriteReply);
+  // WriteCut writes data at offset 0 of a handle's file, then cuts the file
+  // to the end of what it wrote: a truncate to zero and a first write the
+  // helper sent as one. It refuses EINVAL for an offset other than 0, no
+  // data, or an O_APPEND file. A service from before it answers
+  // Unimplemented, and the helper sends the truncate and the write.
+  rpc WriteCut(HomeWriteRequest) returns (HomeWriteReply);
   rpc Fsync(HomeHandleRequest) returns (HomeErrnoReply);
   // Release closes the handle's open file, ends its flock, and unlinks it
   // from each owner's byte-range record a lock was taken through it,

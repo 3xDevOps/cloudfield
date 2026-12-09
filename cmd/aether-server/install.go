@@ -71,7 +71,7 @@ func refuseKeptChanges(configPath string, values map[string]string) error {
 	var sets []string
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if options.Lookup(key).Value.String() != values[key] {
-			sets = append(sets, fmt.Sprintf("  %scloudfield-server config set %s %s%s", sudoPrefix(), key, shellquote.Quote(values[key]), configFlag(configPath)))
+			sets = append(sets, fmt.Sprintf("  %s%s config set %s %s%s", sudoPrefix(), selfupdate.ServerCommand(), key, shellquote.Quote(values[key]), configFlag(configPath)))
 		}
 	}
 	if len(sets) == 0 {
@@ -126,7 +126,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	if sysbox {
 		switch {
 		case !docker:
-			_, _ = fmt.Fprintln(w, "\n"+sysboxNeedsDocker)
+			_, _ = fmt.Fprintln(w, "\n"+sysboxNeedsDocker())
 		case !sysboxOn():
 			_, _ = fmt.Fprintln(w)
 			installSysbox(w)
@@ -262,7 +262,7 @@ func writeAndReport(w io.Writer, unitPath, configPath string, values map[string]
 	} else {
 		_, _ = fmt.Fprintf(w, "wrote %s\n", res.ConfigPath)
 	}
-	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  cloudfield-server config set <key> <value>\n")
+	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  %s config set <key> <value>\n", selfupdate.ServerCommand())
 	return nil
 }
 
@@ -345,7 +345,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 			host = net.JoinHostPort(host, port)
 		}
 		line := "on your computer, on the same tailnet: in the Cloudfield app's Connect step choose\n" +
-			"     Tailscale and enter " + host + "; in a terminal:\n       " + show("aether link "+host)
+			"     Tailscale and enter " + host + "; in a terminal:\n       " + show("cloudfield link "+host)
 		if web := options.Lookup("web-port").Value.String(); web != "0" {
 			url := "https://" + tailnetHost + "/"
 			if web != "443" {
@@ -360,11 +360,11 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 		computer = append(computer, relayFrom+": in the Cloudfield app's Connect step choose Cloudfield relay, sign in\n"+
 			"     with GitHub and paste the claim link above; in a terminal:\n       "+claim(claimCode))
 	case edgeURL != "" && owner == nil:
-		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+"cloudfield-server edge claim-code"+configFlag(configPath)))
+		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+selfupdate.ServerCommand()+" edge claim-code"+configFlag(configPath)))
 		computer = append(computer, relayFrom+", sign in and claim the server with that code:\n       "+claim("<code>"))
 	case !tailnet:
 		computer = append(computer, "on your computer (the first link on a fresh server becomes admin):\n       "+
-			show("aether link "+net.JoinHostPort(cmp.Or(listen, "<this-host>"), port)))
+			show("cloudfield link "+net.JoinHostPort(cmp.Or(listen, "<this-host>"), port)))
 	}
 	install := "on your computer, install Cloudfield if it is not there yet (Windows: docs/install.md):\n       " + show(clientInstall)
 	reach := append(here, append([]string{install}, computer...)...)
@@ -375,7 +375,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 		steps = slices.Insert(steps, 0, "install or start Docker on this machine:\n       "+show(dockerInstall))
 	}
 	if edgeURL != "" {
-		steps = append(steps, "optional, to run agents from ChatGPT or Claude, on that computer:\n       "+show("aether mcp"))
+		steps = append(steps, "optional, to run agents from ChatGPT or Claude, on that computer:\n       "+show("cloudfield mcp"))
 	}
 	_, _ = fmt.Fprintf(w, "\n%s\n", show("next:"))
 	for i, step := range steps {
@@ -393,7 +393,7 @@ func claimCommands(edgeURL, code string) []string {
 	if !edgeclient.Hosted(edgeURL) {
 		edge = " --edge " + edgeURL
 	}
-	return []string{"aether login" + edge, "aether link --claim " + code + edge}
+	return []string{"cloudfield login" + edge, "cloudfield link --claim " + code + edge}
 }
 
 // requireRoot refuses before anything is written rather than leaving a

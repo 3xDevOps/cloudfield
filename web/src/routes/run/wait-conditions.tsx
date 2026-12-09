@@ -1,11 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { ChevronDown } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { Tooltip } from '@/components/ui/tooltip'
 import { api, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
@@ -13,7 +16,7 @@ import { memberName } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
 import { runLabel } from '@/lib/status'
 import type { WaitCondition, WaitState } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { chevronTurn, cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -30,9 +33,9 @@ const stateLabel: Record<WaitState, string> = {
 const goodOutcomes = new Set(['merged', 'passed', 'completed', 'reported-success'])
 
 const verb: Record<WaitCondition['kind'], string> = {
-  pr_merged: 'merged',
-  pr_checks: 'checks final',
-  run_finished: 'finished',
+  pr_merged: 'merges',
+  pr_checks: 'checks finish',
+  run_finished: 'finishes',
 }
 
 function toneOf(w: WaitCondition): Tone {
@@ -48,20 +51,26 @@ function toneOf(w: WaitCondition): Tone {
   }
 }
 
-function Target({ wait }: { wait: WaitCondition }) {
+function Target({ wait, repoName, name }: { wait: WaitCondition; repoName?: string; name: string }) {
   const navigate = useStore((s) => s.navigate)
-  const run = useStore((s) => (wait.run_id ? s.runs[wait.run_id] : undefined))
-  if (wait.repo && wait.number) {
-    return <a href={`https://github.com/${wait.repo}/pull/${wait.number}`} target="_blank" rel="noreferrer" className="break-all text-accent underline-offset-2 hover:underline">{wait.repo}#{wait.number}</a>
-  }
-  if (wait.run_id) {
+  if (repoName && wait.number) {
+    const ref = `${wait.repo}#${wait.number}`
     return (
-      <Button variant="link" size="sm" className="inline h-auto p-0 text-left text-ui whitespace-normal" onClick={() => navigate('run', { runId: wait.run_id! })}>
-        {run ? runLabel(run) : wait.run_id}
-      </Button>
+      <Tooltip content={ref}>
+        <a href={`https://github.com/${wait.repo}/pull/${wait.number}`} target="_blank" rel="noreferrer" aria-label={ref} className="flex min-w-0 text-accent underline-offset-2 hover:underline">
+          <span className="truncate">{repoName}</span>
+          <span className="whitespace-nowrap">#{wait.number}</span>
+        </a>
+      </Tooltip>
     )
   }
-  return <Code>{wait.spec}</Code>
+  return (
+    <span className="line-clamp-2 min-w-0 break-words">
+      {wait.run_id
+        ? <Button variant="link" size="sm" className="inline h-auto p-0 text-left text-ui whitespace-normal" onClick={() => navigate('run', { runId: wait.run_id! })}>{name}</Button>
+        : <Code>{name}</Code>}
+    </span>
+  )
 }
 
 function Fact({ term, children, tone }: { term: string; children: ReactNode; tone?: 'failed' }) {
@@ -80,8 +89,15 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const asleepSince = useStore((s) => s.runs[runID]?.asleep_since)
   const wakeError = useStore((s) => s.runs[runID]?.wake_error)
   const wakeErrorSince = useStore((s) => s.runs[runID]?.wake_error_since)
+  const runName = useStore((s) => {
+    const target = wait.run_id ? s.runs[wait.run_id] : undefined
+    return target && runLabel(target)
+  })
   const [cancelling, setCancelling] = useState(false)
   const tone = toneOf(wait)
+  const pending = wait.state === 'pending'
+  const repoName = wait.repo?.slice(wait.repo.indexOf('/') + 1)
+  const name = repoName && wait.number ? `${repoName}#${wait.number}` : runName ?? wait.run_id ?? wait.spec
   const badge = wait.state === 'resolved' && wait.outcome
     ? wait.outcome.charAt(0).toUpperCase() + wait.outcome.slice(1).replaceAll('-', ' ')
     : stateLabel[wait.state]
@@ -100,6 +116,11 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
     : woke && (wait.last_delivery_error
       ? `Not delivered after ${attempts}: ${wait.last_delivery_error}`
       : wait.delivery_attempts > 0 ? `Delivering, ${attempts} so far` : 'Waiting to be delivered')
+  const folds = !pending && tone !== 'failed' && Boolean(wait.delivered_at) && !untold && failures === 0 && !wait.last_error
+  const [toggled, setToggled] = useState<boolean>()
+  const open = toggled ?? !folds
+  // A session wait's summary adds who closed it as merged; otherwise it repeats the badge.
+  const summaryRepeats = wait.state === 'resolved' && (wait.kind === 'run_finished' ? !wait.summary.includes(' by ') : tone === 'done')
   const cancel = () => {
     const identity = useStore.getState().identityKey
     setCancelling(true)
@@ -115,50 +136,59 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
       .finally(() => setCancelling(false))
   }
   return (
-    <li className="flex min-w-0 flex-col gap-1.5 py-2 first:pt-0 last:pb-0" aria-label={wait.spec}>
-      <div className="flex min-w-0 items-start gap-2">
-        <StatusDot tone={tone} label={stateLabel[wait.state]} className="mt-1.5" />
-        <p className="flex min-w-0 flex-1 items-baseline gap-1 text-ui font-medium">
-          <span className="line-clamp-2 min-w-0 break-words"><Target wait={wait} /></span>
-          <span className="shrink-0">{verb[wait.kind]}</span>
-        </p>
-        <Badge tone={tone} className="shrink-0">{badge}</Badge>
-      </div>
-      {wait.summary && wait.summary !== wait.last_error && <p className="text-ui-sm break-words">{wait.summary}</p>}
-      {wait.detail && wait.detail !== wait.last_error && <p className="text-ui-sm text-muted break-words">{wait.detail}</p>}
-      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-ui-sm">
-        {wait.observed.pr_state && <Fact term="Pull request">{wait.observed.pr_state}</Fact>}
-        {wait.observed.run_status && <Fact term="Session status">{wait.observed.run_status}</Fact>}
-        {wait.observed.head_sha && <Fact term="Head commit"><Code title={wait.observed.head_sha}>{wait.observed.head_sha.slice(0, 8)}</Code></Fact>}
-        {checks && (
-          <Fact term={checks.required_only ? 'Required checks' : 'Checks'}>
-            {checks.passed + checks.failed + checks.pending + checks.cancelled === 0
-              ? 'None reported yet'
-              : `${checks.passed} passed, ${checks.failed} failed, ${checks.pending} running${checks.cancelled > 0 ? `, ${checks.cancelled} cancelled` : ''}`}
-          </Fact>
-        )}
-        <Fact term="Last verified">{verified ? <RelativeTime at={verified} /> : 'Not yet'}</Fact>
-        {wait.state === 'pending' && wait.next_check_at && Date.parse(wait.next_check_at) > now && (
-          <Fact term="Next check"><RelativeTime at={wait.next_check_at} /></Fact>
-        )}
-        {failures > 0 && (
-          <Fact term="Failures" tone="failed">
-            {failures} in a row{wait.last_error && `: ${wait.last_error}`}
-            {wait.last_error_at && <span className="text-muted"> · <RelativeTime at={wait.last_error_at} /></span>}
-          </Fact>
-        )}
-        {failures === 0 && wait.last_error && <Fact term="Last error" tone="failed">{wait.last_error}</Fact>}
-        {wait.resolved_at && <Fact term="Resolved"><RelativeTime at={wait.resolved_at} /></Fact>}
-        {delivery && <Fact term="Delivery" tone={wait.last_delivery_error && !wait.delivered_at ? 'failed' : undefined}>{delivery}</Fact>}
-        {wait.ended_by_member_id
-          ? <Fact term="Ended">Cancelled by {wait.ended_by_member_id === self.id ? 'you' : cancelledBy}</Fact>
-          : wait.ended_cause && <Fact term="Ended">{wait.ended_cause}</Fact>}
-        {wait.state === 'pending' && <Fact term="Gives up"><RelativeTime at={wait.expires_at} /></Fact>}
-      </dl>
-      {mayCancel && wait.state === 'pending' && (
-        <Button size="sm" variant="ghost" className="self-start" disabled={cancelling} onClick={cancel}>{cancelling ? 'Cancelling…' : 'Cancel'}</Button>
-      )}
-    </li>
+    <Collapsible asChild open={open}>
+      <li className="flex min-w-0 flex-col py-2 first:pt-0 last:pb-0" aria-label={wait.spec}>
+        <div className="flex min-w-0 items-start gap-2">
+          <StatusDot tone={tone} label={stateLabel[wait.state]} className="mt-1.5" />
+          <p className="flex min-w-0 flex-1 items-baseline gap-1 text-ui font-medium">
+            <Target wait={wait} repoName={repoName} name={name} />
+            {pending && <span className="shrink-0">{verb[wait.kind]}</span>}
+          </p>
+          <Badge tone={tone} className="shrink-0">{badge}</Badge>
+          {!pending && (
+            <Button variant="ghost" size="icon-sm" label={`Details for ${name}`} aria-expanded={open} className="-my-0.5 coarse:-my-3" onClick={() => setToggled(!open)}>
+              <ChevronDown className={cn(chevronTurn, open && 'rotate-180')} />
+            </Button>
+          )}
+        </div>
+        <CollapsibleContent className="flex flex-col gap-1.5 pt-1.5">
+          {wait.summary && wait.summary !== wait.last_error && !summaryRepeats && <p className="text-ui-sm break-words">{wait.summary}</p>}
+          {wait.detail && wait.detail !== wait.last_error && <p className="text-ui-sm text-muted break-words">{wait.detail}</p>}
+          <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-ui-sm">
+            {wait.observed.pr_state && wait.observed.pr_state !== 'open' && wait.observed.pr_state !== wait.outcome && <Fact term="Pull request">{wait.observed.pr_state}</Fact>}
+            {wait.observed.run_status && wait.observed.run_status !== wait.outcome && <Fact term="Session status">{wait.observed.run_status}</Fact>}
+            {wait.observed.head_sha && <Fact term="Head commit"><Code title={wait.observed.head_sha}>{wait.observed.head_sha.slice(0, 8)}</Code></Fact>}
+            {checks && (
+              <Fact term={checks.required_only ? 'Required checks' : 'Checks'}>
+                {checks.passed + checks.failed + checks.pending + checks.cancelled === 0
+                  ? 'None reported yet'
+                  : [`${checks.passed} passed`, checks.failed && `${checks.failed} failed`, checks.pending && `${checks.pending} running`, checks.cancelled && `${checks.cancelled} cancelled`].filter(Boolean).join(', ')}
+              </Fact>
+            )}
+            {pending && <Fact term="Last verified">{verified ? <RelativeTime at={verified} /> : 'Not yet'}</Fact>}
+            {pending && wait.next_check_at && Date.parse(wait.next_check_at) > now && (
+              <Fact term="Next check"><RelativeTime at={wait.next_check_at} /></Fact>
+            )}
+            {failures > 0 && (
+              <Fact term="Failures" tone="failed">
+                {failures} in a row{wait.last_error && `: ${wait.last_error}`}
+                {wait.last_error_at && <span className="text-muted"> · <RelativeTime at={wait.last_error_at} /></span>}
+              </Fact>
+            )}
+            {failures === 0 && wait.last_error && <Fact term="Last error" tone="failed">{wait.last_error}</Fact>}
+            {wait.resolved_at && <Fact term="Resolved"><RelativeTime at={wait.resolved_at} /></Fact>}
+            {delivery && <Fact term="Delivery" tone={wait.last_delivery_error && !wait.delivered_at ? 'failed' : undefined}>{delivery}</Fact>}
+            {wait.ended_by_member_id
+              ? <Fact term="Ended">Cancelled by {wait.ended_by_member_id === self.id ? 'you' : cancelledBy}</Fact>
+              : wait.ended_cause && <Fact term="Ended">{wait.ended_cause}</Fact>}
+            {pending && <Fact term="Gives up"><RelativeTime at={wait.expires_at} /></Fact>}
+          </dl>
+          {mayCancel && pending && (
+            <Button size="sm" variant="ghost" className="self-start" disabled={cancelling} onClick={cancel}>{cancelling ? 'Cancelling…' : 'Cancel'}</Button>
+          )}
+        </CollapsibleContent>
+      </li>
+    </Collapsible>
   )
 }
 
@@ -179,7 +209,7 @@ export function WaitConditions({ run, inset, client = api }: { run: RunRecord; i
         {pending > 0 && <span className="text-text tabular-nums">{pending}</span>}
       </SectionLabel>
       <p className="text-ui-sm text-muted">
-        {pending > 0 ? 'The server checks these and wakes the agent when one resolves.' : 'Nothing is pending. The last conditions the agent waited on:'}
+        {pending > 0 ? 'The server checks these and wakes the agent when one resolves.' : 'Nothing is pending. The agent last waited on:'}
       </p>
       <ul className="flex flex-col divide-y divide-seam">
         {ordered.map((wait) => <WaitRow key={wait.id} wait={wait} runID={run.id} mayCancel={mayCancel} client={client} />)}

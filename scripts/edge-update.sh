@@ -216,7 +216,7 @@ run_on_data() {
 # candidate instead would trust what is being verified.
 bootstrap() {
 	to="${new:-sha256:<digest>}"
-	say "$image@$1 predates aether-edge version --json, release-check, backup and schema, which this updater runs from the running image. Upgrade once by hand (docs/edge.md, \"First upgrade\"), in $compose_dir:"
+	say "$image@$1 predates the edge's version --json, release-check, backup and schema, which this updater runs from the running image. Upgrade once by hand (docs/edge.md, \"First upgrade\"), in $compose_dir:"
 	say "  1. verify $to: cosign verify-attestation --new-bundle-format --type $promotion_type --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp '$promoter' $image@$to"
 	say "  2. back up: docker compose stop $service && cp -a data data.pre-update"
 	say "  3. pin it: set AETHER_EDGE_DIGEST=$to in $digest_file"
@@ -343,7 +343,7 @@ post_checks() {
 	fi
 	if regional; then
 		if ! timeout 30 docker exec "$service" aether-edge healthcheck --ready; then
-			why="aether-edge healthcheck --ready fails in $service"
+			why="the edge's healthcheck --ready fails in $service"
 			return 1
 		fi
 		say "checks passed: $1 ready as a regional relay"
@@ -360,7 +360,7 @@ post_checks() {
 	deadline=$(($(date +%s) + server_wait))
 	while :; do
 		if ! n="$(claimed_servers)"; then
-			why="aether-edge healthcheck --ready fails in $service"
+			why="the edge's healthcheck --ready fails in $service"
 			retry=0
 		elif [ "$n" -ge "$2" ]; then
 			say "checks passed: $1 ready, fingerprint $fp, $n claimed servers (before: $servers)"
@@ -382,7 +382,7 @@ db_needs_restore() {
 	if [ "$schema_rc" = 0 ]; then
 		if ! floor="$(printf '%s\n' "$out" | jq -er '.compat_floor | numbers')" ||
 			! supported="$(printf '%s\n' "$out" | jq -er '.supported | numbers')"; then
-			why="aether-edge schema --json printed $out"
+			why="the edge's schema --json printed $out"
 			return 2
 		fi
 		if [ "$floor" -le "$supported" ]; then
@@ -396,7 +396,7 @@ db_needs_restore() {
 		why="docker run $image@$1 schema --json exited $schema_rc"
 		return 2
 	fi
-	say "aether-edge schema cannot read the database"
+	say "the edge's schema command cannot read the database"
 	return 0
 }
 
@@ -425,7 +425,7 @@ prepare_db() {
 		return 1
 	fi
 	if ! run_on_data "$1" restore "$2"; then
-		why="aether-edge restore $2 failed"
+		why="the edge's restore $2 failed"
 		return 1
 	fi
 }
@@ -562,13 +562,13 @@ record_pre_state() {
 	elif [ "$mode" = rollback ]; then
 		servers=0
 	else
-		die "aether-edge healthcheck --ready --json failed in $service; the running edge must be ready before an update"
+		die "the edge's healthcheck --ready --json failed in $service; the running edge must be ready before an update"
 	fi
 	backup="$backups/$1-$(date -u +%Y%m%dT%H%M%SZ).db"
 	if ! timeout 300 docker exec "$service" aether-edge backup "$backup"; then
-		[ "$mode" = rollback ] || die "aether-edge backup $backup failed; nothing changed"
+		[ "$mode" = rollback ] || die "the edge's backup $backup failed; nothing changed"
 		resolve_data || die "$why; nothing changed"
-		run_on_data "$2" backup "$backup" || die "aether-edge backup $backup failed; nothing changed"
+		run_on_data "$2" backup "$backup" || die "the edge's backup $backup failed; nothing changed"
 	fi
 	say "backed up the database to $backup; fingerprint $fingerprint, $servers claimed servers"
 }
@@ -644,7 +644,7 @@ update() {
 		exit 0
 	fi
 
-	to_json="$(docker run --rm --network none "$image@$new" version --json)" || die "aether-edge version --json failed in $image@$new"
+	to_json="$(docker run --rm --network none "$image@$new" version --json)" || die "the edge's version --json failed in $image@$new"
 	got="$(printf '%s\n' "$to_json" | jq -r .version)"
 	[ "$got" = "$new_version" ] || die "$image@$new reports version $got but is labelled $new_version"
 	if ! predates_channels "$from_json" &&

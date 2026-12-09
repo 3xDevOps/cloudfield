@@ -2,9 +2,6 @@
   position: relative;
   overflow: hidden;
   isolation: isolate;
-  touch-action: none;
-  user-select: none;
-  -webkit-touch-callout: none;
 }
 
 .terminal-control-label {
@@ -30,6 +27,15 @@
   align-items: center;
   justify-content: center;
   color: var(--on-failed);
+}
+
+/* The requester's own request is progress, not a loss. */
+.terminal-control-button[data-requesting] .terminal-control-fill {
+  background: var(--accent-mark);
+}
+
+.terminal-control-button[data-requesting] .terminal-control-covered {
+  color: var(--on-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {

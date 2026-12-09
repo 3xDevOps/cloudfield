@@ -10,7 +10,8 @@ export function preloadChunks() {
   return Promise.all(starts.map((start) => start().catch(() => {})))
 }
 
-class ChunkError extends Component<{ children: ReactNode }, { error?: unknown }> {
+/** Shows what a render below it threw. Give it a key to start over. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error?: unknown }> {
   state: { error?: unknown } = {}
 
   static getDerivedStateFromError(error: unknown) {
@@ -43,11 +44,11 @@ export function lazyChunk<P extends object>(load: () => Promise<ComponentType<P>
   const Loaded = (props: P) => (Ready ? <Ready {...props} /> : <Pending {...props} />)
   return function LazyChunk(props: P) {
     return (
-      <ChunkError>
+      <ErrorBoundary>
         <Suspense fallback={fallback}>
           <Loaded {...props} />
         </Suspense>
-      </ChunkError>
+      </ErrorBoundary>
     )
   }
 }

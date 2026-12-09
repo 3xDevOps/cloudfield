@@ -33,11 +33,13 @@ const (
 	exitedFailedReasonPrefix      = "agent exited "
 	evidenceUnavailableReason     = "evidence unavailable: session checkout missing"
 	evidenceOverLimitReason       = "evidence unavailable: evidence storage limit exceeded"
-	workUncapturedReason          = "work could not be captured: the session VM stopped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost"
+	workUncapturedReason          = "work could not be captured: the session VM stopped before its final commit and is gone"
+	// workLostReason is workUncapturedReason as older servers stored it.
+	workLostReason = "work could not be captured: the session VM stopped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost"
 )
 
 // cleanupNotes are the notes checkout cleanup appends to a terminal reason.
-var cleanupNotes = []string{evidenceUnavailableReason, evidenceOverLimitReason, workUncapturedReason}
+var cleanupNotes = []string{evidenceUnavailableReason, evidenceOverLimitReason, workUncapturedReason, workLostReason}
 
 // withoutCleanupNote strips the note checkout cleanup appended, returning it,
 // so the retention reasons below still match exactly.
@@ -76,17 +78,31 @@ type closeSpec struct {
 	// reportedOnly closes only a live run whose reported success awaits
 	// review, checked under the locks Relaunch and setReview take.
 	reportedOnly bool
+	// allowed, when set, is asked under the same locks, and its error
+	// refuses the close.
+	allowed func() error
 	// note is written on the timeline of a live session this close ends
 	// with its work committed and its sandbox kept, and of no other.
 	note string
 	// acknowledged is the boot error a person was shown before closing
 	// (CloseRunAnyway).
 	acknowledged string
+	// wrote, when set, is set once this close writes its outcome.
+	wrote *bool
+}
+
+func (c closeSpec) written() {
+	if c.wrote != nil {
+		*c.wrote = true
+	}
 }
 
 func (c closeSpec) cause() finishCause {
 	if c.reported {
 		return causeReported
+	}
+	if c.allowed != nil {
+		return causeParent
 	}
 	return memberCause(c.actor)
 }
