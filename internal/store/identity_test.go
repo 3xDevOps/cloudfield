@@ -186,7 +186,7 @@ func TestDeviceApprovalMigration(t *testing.T) {
 // members stay.
 func TestPendingTailnetMemberMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, 154)
+	raw := openLegacy(t, path, 155)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
 			VALUES ('ada', 'Ada', '', 'ada@example.com', 0, '#e6194b', 'super_admin', 1),

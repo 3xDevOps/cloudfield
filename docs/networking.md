@@ -166,6 +166,16 @@ replace it with `--tailnet-sign-in=false`: deleting it alone turns tailnet
 sign-in on, its default. Edit it with `sudo systemctl edit --full
 cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
 
+A release from before SSH key sign-in was removed does not know
+`tailnet-sign-in` and does not start where it is set: `serversetup: unknown
+option "tailnet-sign-in"` from the config file, `flag provided but not
+defined: -tailnet-sign-in` from the unit. Before a downgrade to one, edit the
+file the unit's `--config` names (`/etc/aether/server.conf` in the shipped
+unit) and the unit's `ExecStart`: replace `tailnet-sign-in = false` with
+`tailnet-require-key = true` and `--tailnet-sign-in=false` with
+`--tailnet-require-key`, and delete `tailnet-sign-in = true` or
+`--tailnet-sign-in=true`.
+
 `tailnet-auto-join`, which let an unknown tailnet login join approved instead
 of pending, is gone too: a config that sets it starts with it ignored, and a
 unit whose `ExecStart` still passes `--tailnet-auto-join` does not start:

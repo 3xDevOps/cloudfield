@@ -161,6 +161,62 @@ func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 	}
 }
 
+// An account the server let go joins again only by an invitation's link,
+// whatever login or email the invitation names; the link still joins it.
+func TestLetGoAccountJoinsOnlyByLink(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		remove func(t *testing.T, e *testEnv, m domain.MemberID) error
+	}{
+		{name: "member removed", remove: func(t *testing.T, e *testEnv, m domain.MemberID) error {
+			return controlClient(t, e).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(m)}, nil)
+		}},
+		{name: "account unlinked", remove: func(t *testing.T, e *testEnv, m domain.MemberID) error {
+			return controlClient(t, e).Call(protocol.MethodMemberIdentityRemove,
+				protocol.MemberIdentityRemoveParams{MemberID: string(m), Provider: octo.Provider, Subject: octo.Subject}, nil)
+		}},
+		{name: "account deleted at the edge", remove: func(_ *testing.T, e *testEnv, _ domain.MemberID) error {
+			return e.srv.EdgeAccountDeleted(context.Background(), octo.Provider, octo.Subject)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			asSuperAdmin(t, e)
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
+			if _, banner, err := e.signInAs(t, octo); err != nil {
+				t.Fatalf("invited octo: %v (banner %q)", err, banner)
+			}
+			m, ok := joinedAs(t, e, octo)
+			if !ok {
+				t.Fatal("octo did not join")
+			}
+			if err := tc.remove(t, e, m.ID); err != nil {
+				t.Fatal(err)
+			}
+			renamed := octo
+			renamed.Login, renamed.Email = "octo-new", "octo-new@example.com"
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Email: renamed.Email, Role: domain.RoleCollaborator})
+			_, banner, err := e.signInAs(t, renamed)
+			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
+				t.Fatalf("octo signing in again as %s = %v, banner %q; want %s", renamed.Email, err, banner, edgeproto.RefusedInvitationNeedsLink)
+			}
+			signer := newSigner(t)
+			c, banner, err := e.dialEdge(t, grantFor(renamed, signer, "laptop"), signer, e.edgeUser(t, renamed))
+			if err != nil {
+				t.Fatalf("octo joining by the link: %v (banner %q)", err, banner)
+			}
+			if got := serverInfoMember(t, controlClientOn(t, c)); got.Role != string(domain.RoleCollaborator) {
+				t.Fatalf("octo joined by the link as %+v", got)
+			}
+			if removed, err := identities(t, e).AccountRemoved(context.Background(), octo.Provider, octo.Subject); err != nil || removed {
+				t.Fatalf("account still let go after joining by the link = %v, %v", removed, err)
+			}
+		})
+	}
+}
+
 // Signing in joins only through an open invitation that names the
 // account now: an expired, revoked or used one, a login not confirmed
 // within a day, or no invitation at all is refused as before, and records
@@ -278,8 +334,9 @@ func TestAccountLinkNeedsItsSecret(t *testing.T) {
 
 // A login the server has recorded on a GitHub account pins an invitation
 // for that login to the account: here GitHub user 1001 signed in as octo
-// before its account was unlinked from a member. 1001 joins by signing
-// in; another account that holds the login octo now needs the link.
+// before its account was unlinked from a member. Another account that
+// holds the login octo now needs the link, and so does 1001, an account
+// the server let go; the link joins 1001.
 func TestJoinBySigningInKeepsALoginToTheAccountTheServerKnows(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -309,8 +366,12 @@ func TestJoinBySigningInKeepsALoginToTheAccountTheServerKnows(t *testing.T) {
 	if m, ok := joinedAs(t, e, renamed); ok {
 		t.Fatalf("another account named octo bound to %+v", m)
 	}
-	if _, banner, err = e.signInAs(t, octo); err != nil {
-		t.Fatalf("octo, the account the server knows: %v (banner %q)", err, banner)
+	if _, banner, err = e.signInAs(t, octo); err == nil {
+		t.Fatalf("octo, unlinked, joined by signing in (banner %q)", banner)
+	}
+	signer := newSigner(t)
+	if _, banner, err = e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, e.edgeUser(t, octo)); err != nil {
+		t.Fatalf("octo, the account the server knows, by the link: %v (banner %q)", err, banner)
 	}
 	if m, ok := joinedAs(t, e, octo); !ok || m.Role != domain.RoleViewer || m.ID == xavier.ID {
 		t.Fatalf("octo joined as %+v, want a new viewer", m)

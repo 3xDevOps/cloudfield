@@ -1438,8 +1438,10 @@ the server decides who is a member.
   joinable this way too. The server asks for the invitation's link instead
   only when a member identity or device on it still records that login or
   email under another GitHub account; removing that member, or deleting their
-  account at the edge, forgets the record. Linking an account to an existing
-  member always needs the link.
+  account at the edge, forgets the record. It also asks for the link from an
+  account the server let go (its member removed, the account unlinked, or
+  deleted at the edge) until that account joins by a link. Linking an account
+  to an existing member always needs the link.
 - A device key the server registered also works on the direct SSH port,
   without the edge, until the device is revoked on the server. Signing out at
   the edge does not stop that.
