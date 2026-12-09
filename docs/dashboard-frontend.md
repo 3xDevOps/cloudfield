@@ -4969,7 +4969,13 @@ for inside a field, so the textarea answers it itself through `isPress`; the
 binding stays registered so the shortcuts reference lists it. A key still composing in an input method
 never sends. The shared upload state in
 `composer-images.tsx` accepts file selection, native file paste and drops,
-enforces the eight-file limit, and uploads PNG, JPEG, GIF and WebP through
+and attaches again the images of a message copied from the transcript: each
+thumbnail has an empty alt, so the copy carries no "Attached image" text, and
+a `data-message-image` attribute naming its run, message and index, which the
+paste downloads through `api.roomImage`. Images without that attribute, such
+as ones copied from other sites, are ignored, and a failed download shows
+"Could not paste the copied image:" with the error. It enforces the
+eight-file limit and uploads PNG, JPEG, GIF and WebP through
 `terminal.image` and every other file through `terminal.file`, one at a time
 and stopping at the first failure. A file over its limit (8 MiB for an image,
 64 MiB for anything else) is refused before it joins the draft, naming the

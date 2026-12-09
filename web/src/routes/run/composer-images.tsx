@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type * as React from 'react'
+import { messageImageAttribute } from '@/components/messages/message-images'
 import { api, isTerminalImageType, MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES } from '@/lib/api'
 import { message } from '@/lib/format'
 import { clipboardFiles } from '@/lib/term-clipboard'
@@ -74,6 +75,29 @@ export function usePreviewURL(image: ComposerImage): string | undefined {
   return url
 }
 
+/**
+ * A sent message copied from the transcript carries its images only as
+ * markup. Their blob: URLs die when the message scrolls away, so each
+ * thumbnail also names its stored image, which is fetched again here.
+ */
+function copiedMessageImages(data: DataTransfer): [string, string, number][] {
+  const html = data.getData('text/html')
+  if (!html.includes(messageImageAttribute)) return []
+  return Array.from(new DOMParser().parseFromString(html, 'text/html').querySelectorAll(`img[${messageImageAttribute}]`), (image) => {
+    try {
+      const ref: unknown = JSON.parse(image.getAttribute(messageImageAttribute)!)
+      return Array.isArray(ref) && typeof ref[0] === 'string' && typeof ref[1] === 'string' && Number.isInteger(ref[2]) ? [ref as [string, string, number]] : []
+    } catch {
+      return []
+    }
+  }).flat()
+}
+
+async function copiedImage([runID, messageID, index]: [string, string, number]): Promise<File> {
+  const blob = await api.roomImage(runID, messageID, index)
+  return new File([blob], '', { type: blob.type })
+}
+
 export interface ComposerImageState {
   attachments: string[]
   previews: ComposerImage[]
@@ -146,9 +170,16 @@ export function useComposerImages(runID: string, enabled: boolean): ComposerImag
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (!enabled) return
     const files = clipboardFiles(event.clipboardData)
-    if (!files.length) return
-    if (!event.clipboardData.getData('text/plain')) event.preventDefault()
-    void upload(files)
+    const sources = files.length ? [] : copiedMessageImages(event.clipboardData)
+    if (!files.length && !sources.length) return
+    if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
+    if (files.length) {
+      void upload(files)
+      return
+    }
+    void Promise.all(sources.map(copiedImage)).then(upload, (cause: unknown) => {
+      saveComposerDraft(runID, { uploadError: `Could not paste the copied image: ${message(cause)}` })
+    })
   }
 
   return {
