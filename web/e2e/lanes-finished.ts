@@ -3,7 +3,7 @@
 
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import { type Aether, expect } from './fixtures'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 
 const minute = 60_000
 
@@ -57,9 +57,9 @@ export async function deliverStatus(page: Page, runs: Run[], id: string, to: str
  */
 export async function plantFinishedLanes(page: Page, aether: Aether) {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owners = { alice: await memberID(alice), bob: await memberID(bob) }

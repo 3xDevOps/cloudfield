@@ -339,6 +339,7 @@ func TestRunCloseCheckAuthorization(t *testing.T) {
 
 type childReadFails struct {
 	store.Store
+	store.IdentityStore
 	fail domain.RunID
 }
 
@@ -369,7 +370,7 @@ func TestRunCloseCheckChildReadFails(t *testing.T) {
 	if err := db.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildQueued, domain.ChildLaunching); err != nil {
 		t.Fatal(err)
 	}
-	e.srv.cfg.Store = childReadFails{Store: e.store, fail: c.RunID}
+	e.srv.cfg.Store = childReadFails{Store: e.store, IdentityStore: e.db, fail: c.RunID}
 	var res protocol.RunCloseCheckResult
 	if err := controlClient(t, e).Call(protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{string(e.run.ID)}}, &res); err != nil {
 		t.Fatal(err)
@@ -381,6 +382,7 @@ func TestRunCloseCheckChildReadFails(t *testing.T) {
 
 type runGone struct {
 	store.Store
+	store.IdentityStore
 	gone domain.RunID
 }
 
@@ -406,7 +408,7 @@ func TestRunCloseCheckLeavesOutADeletedSender(t *testing.T) {
 		Kind: store.RunMessageKindMessage, CreatedAt: time.Now()}, 100); err != nil {
 		t.Fatal(err)
 	}
-	e.srv.cfg.Store = runGone{Store: e.store, gone: sender.ID}
+	e.srv.cfg.Store = runGone{Store: e.store, IdentityStore: e.db, gone: sender.ID}
 	var res protocol.RunCloseCheckResult
 	if err := controlClient(t, e).Call(protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{string(e.run.ID)}}, &res); err != nil {
 		t.Fatal(err)

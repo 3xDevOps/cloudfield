@@ -7,7 +7,7 @@
 import type { Page, Route } from '@playwright/test'
 import type { ServerReleaseChannelSet } from '../src/lib/types'
 import { expect, test } from './fixtures'
-import { seedWorkspace } from './harness/setup'
+import { join, seedWorkspace } from './harness/setup'
 
 const json = (route: Route, body: unknown) =>
   route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -34,7 +34,7 @@ async function routeChannelSet(page: Page) {
 
 test('a super admin confirms nightly and a switch that makes the server wait before anything saves', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const calls = await routeChannelSet(page)
 
   await page.goto(`${alice.url}&page=settings&id=server`)
@@ -61,10 +61,9 @@ test('a super admin confirms nightly and a switch that makes the server wait bef
 
 test('a member who is not a super admin sees the channel and no way to change it', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
-  const invite = await aether.invite(alice)
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
 
   await page.goto(`${bob.url}&page=settings&id=server`)
   const section = page.getByRole('region', { name: 'Release channel' })
@@ -74,7 +73,7 @@ test('a member who is not a super admin sees the channel and no way to change it
 
 test('a super admin sets automatic updates on the real server, and is asked before "as soon as released"', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
 
   await page.goto(`${alice.url}&page=settings&id=server`)
   const section = page.getByRole('region', { name: 'Release channel' })

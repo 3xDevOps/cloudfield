@@ -142,6 +142,25 @@ Sign-ins → Link a GitHub account** or `cfd member link --github dana`. Open th
 link it prints while signed in with that account, then approve the new device
 from your existing sign-in.
 
+For a member who cannot sign in to run that, such as one whose only sign-in is
+an SSH key or a tailnet login, run it on the server:
+
+```sh
+sudo cfd-server member link <member-id> --github dana
+```
+
+It prints the same kind of join link, valid for 7 days, and replaces the
+member's open link. The running server sends the link to the edge when it
+next reads the database, within about a minute; until then the edge refuses it
+with `not a member of this server`. Open it while signed in as `dana`, then
+approve the device from a super admin's sign-in or with `sudo cfd-server
+device review`. Nothing
+is bound before that sign-in: the server keeps an account by its GitHub user
+id, which the login does not give, and a login can be renamed and taken by
+someone else. The command needs the edge on and refuses while the edge has not
+recorded the server; claim it first with `sudo cfd-server edge claim-code
+--admin <member-id>`.
+
 Someone who already became two members can merge them. Run `cfd member merge
 start` on one sign-in, which prints a code valid for 10 minutes. On the other,
 run `cfd member merge <code>` (options `--keep <member id>`, `--keep-admin`,

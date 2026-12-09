@@ -432,11 +432,10 @@ func (e *chaosEnv) seedStore(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	member := &domain.Member{
 		DisplayName: "Chaos Tester",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(e.signer.PublicKey())),
 		Color:       "#e6194b",
 		Role:        domain.RoleSuperAdmin,
 	}
-	if err := db.CreateMember(e.ctx, member); err != nil {
+	if err := storetest.GitHubMember(e.ctx, db, member, e.signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	e.ws = &domain.Workspace{

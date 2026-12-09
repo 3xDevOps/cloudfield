@@ -14,7 +14,7 @@ test.skip(!dockerReachable(), 'the session that writes the log needs a reachable
 test('Activity narrows the log from one filter and switches to agent messages', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -143,7 +143,7 @@ test('Activity narrows the log from one filter and switches to agent messages', 
 test('Activity shows real agent messages and narrows them to one thread', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const aliceID = await memberID(alice)
   aether.installAgent(aliceID, 'claude', 'sleep 600')
   aether.installAgent(aliceID, 'codex', 'sleep 600')

@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -127,7 +128,6 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 	keyPath, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "Update Admin",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#e6194b",
 		Role:        domain.RoleSuperAdmin,
 	}
@@ -136,7 +136,7 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 		Environment: domain.WorkspaceEnvironment{},
 		BaseBranch:  domain.DefaultBaseBranch,
 	}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {
@@ -413,11 +413,10 @@ func (h *updateHarness) start(t *testing.T, ctx context.Context, ver string) *ru
 	if h.member == nil {
 		h.member = &domain.Member{
 			DisplayName: "Update Admin",
-			PublicKey:   string(ssh.MarshalAuthorizedKey(h.signer.PublicKey())),
 			Color:       "#e6194b",
 			Role:        domain.RoleSuperAdmin,
 		}
-		if err := srv.Store().CreateMember(ctx, h.member); err != nil {
+		if err := storetest.GitHubMember(ctx, srv.db, h.member, h.signer.PublicKey()); err != nil {
 			t.Fatalf("seed member: %v", err)
 		}
 		if err := srv.Store().CreateWorkspace(ctx, &domain.Workspace{Name: "update", BaseBranch: domain.DefaultBaseBranch}); err != nil {

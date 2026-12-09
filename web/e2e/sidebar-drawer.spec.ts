@@ -10,7 +10,7 @@ test('the drawer answers the key that opened it and gives the rest back', async 
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   // Narrow enough for the drawer, wide enough to be a desktop with a keyboard.
   await page.setViewportSize({ width: 600, height: 800 })

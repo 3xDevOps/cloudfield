@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationTerminalExec runs the linked CLI against the wired server.
@@ -31,11 +30,10 @@ func TestIntegrationTerminalExec(t *testing.T) {
 	keyPath, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "Viewer",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleViewer,
 	}
-	if err := srv.Store().CreateMember(ctx, member); err != nil {
+	if err := storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	runCtx, stop := context.WithCancel(ctx)

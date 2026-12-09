@@ -20,7 +20,7 @@ export interface Planted {
 /** Unless `held`, the first read of the session list leaves the session out, as one beyond its first page would be. */
 export async function plantEnded(page: Page, aether: Aether, held = true): Promise<{ url: string; planted: Planted }> {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owner = await memberID(alice)

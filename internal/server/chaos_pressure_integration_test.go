@@ -21,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // pressureAgent is the deterministic agent both pressure scenarios run. It
@@ -418,11 +419,10 @@ func newPressureEnv(ctx context.Context, t *testing.T, cfg Config) *pressureEnv 
 
 	member := &domain.Member{
 		DisplayName: "Pressure Tester",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(e.signer.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleSuperAdmin,
 	}
-	if err := e.srv.Store().CreateMember(ctx, member); err != nil {
+	if err := storetest.GitHubMember(ctx, e.srv.db, member, e.signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	e.ws = &domain.Workspace{

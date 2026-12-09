@@ -735,7 +735,7 @@ func TestRunShellAttachDropsOnSteerAndMembershipRevocation(t *testing.T) {
 		t.Parallel()
 		e := revocableEnv(t)
 		installDevelopmentTestService(e)
-		collab, cm := addMember(t, e, "Shell viewer", domain.RoleCollaborator, false)
+		collab, cm := addKeyMember(t, e, "Shell viewer", domain.RoleCollaborator, false)
 		if _, err := e.store.ShareAccount(t.Context(), e.member.ID, cm.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -758,7 +758,7 @@ func TestTerminalDropsOnMembershipRevocation(t *testing.T) {
 	e.pty.replay = []byte("scrollback")
 	// A fresh collaborator with no runs: deleting the run owner would trip
 	// the runs foreign key, and revocation is about membership, not runs.
-	collab, cm := addMember(t, e, "Terminal user", domain.RoleCollaborator, false)
+	collab, cm := addKeyMember(t, e, "Terminal user", domain.RoleCollaborator, false)
 	c, ack := rawTerminal(t, e, collab, true, "main")
 	if !ack.OK || ack.Tab != "main" || ack.Cols != 80 || ack.Rows != 24 || ack.Replay != len(e.pty.replay) {
 		t.Fatalf("terminal ack = %+v, want main 80x24 with replay %d", ack, len(e.pty.replay))
@@ -909,7 +909,11 @@ func TestAttachDropsWriterOnEveryRevocationPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := revocableEnv(t)
-			collab, cm := addMember(t, e, "Cody", domain.RoleCollaborator, false)
+			add := addMember
+			if tc.want == protocol.AttachExitMembershipRevoked {
+				add = addKeyMember
+			}
+			collab, cm := add(t, e, "Cody", domain.RoleCollaborator, false)
 			if tc.setup != nil {
 				tc.setup(t, e, cm)
 			}
@@ -932,7 +936,7 @@ func TestAttachReadOnlySurvivesSteerLossUntilMembershipGoes(t *testing.T) {
 	ctx := context.Background()
 	e := revocableEnv(t)
 	e.pty.replay = []byte("out")
-	collab, cm := addMember(t, e, "Cody", domain.RoleCollaborator, false)
+	collab, cm := addKeyMember(t, e, "Cody", domain.RoleCollaborator, false)
 
 	c, ack := rawAttach(t, e, collab, e.run.ID, false)
 	if !ack.OK {

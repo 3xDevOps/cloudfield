@@ -208,12 +208,18 @@ example:
   sudo cloudfield-server edge status
 `,
 	"member": `usage: cloudfield-server member role <member-id> <viewer|collaborator|admin|super_admin> [--config <file>]
+       cloudfield-server member link <member-id> --github <login> [--config <file>]
 
-set a member's role in the store; the last super admin is never demoted, and
-a member who owns workspaces stays an admin
+role sets a member's role in the store; the last super admin is never
+demoted, and a member who owns workspaces stays an admin
+
+link prints a join link that binds the GitHub account <login> to the member
+when it signs in through it; that device is then approved like any other
+(docs/teams.md#link-or-merge-sign-ins)
 
 example:
   sudo cloudfield-server member role <member-id> super_admin
+  sudo cloudfield-server member link <member-id> --github <login>
 `,
 	"host": `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
        cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
@@ -320,7 +326,7 @@ commands:
   update   [--version <tag>]: replace the server and CLI binaries and restart the service
   edge     status | claim-code | trust | leave
   device   approve <code> | review: approve or revoke members' edge devices
-  member   role <member-id> <role>: set a member's role
+  member   role <member-id> <role> | link <member-id> --github <login>: set a member's role or link a GitHub account
   host     join-code | join <address> | serve | status | list | remove: add a machine that runs session VMs (docs/machines.md)
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)

@@ -31,7 +31,7 @@ async function liveStatus(page: Page, id: string, to: string, task = id) {
 
 async function setUp(page: Page, aether: Aether, between = 0) {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const member = await memberID(alice)
@@ -301,7 +301,7 @@ test.describe('a request opened in a running turn', () => {
     test(`dates its Needs you segment from the request, the turn started ${started}`, async ({ page, aether }) => {
       await page.setViewportSize({ width: 1280, height: 800 })
       const alice = await aether.member('alice')
-      await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+      await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
       const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
       const member = await memberID(alice)
       const run = {

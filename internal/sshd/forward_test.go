@@ -363,7 +363,7 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 			})
 			listener := startForwardEchoBackend(t)
 			e.runs.setTerminalAddr("127.0.0.1")
-			signer, member := addMember(t, e, "Terminal user", domain.RoleCollaborator, false)
+			signer, member := addKeyMember(t, e, "Terminal user", domain.RoleCollaborator, false)
 			watch := watchMemberRevocation(e, member.ID, tc.revoked)
 			ch := openDirectTCPIPChannel(t, e, signer, forwardTestPayload{
 				DestHost: "terminal",
@@ -390,7 +390,7 @@ func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
 	})
 	listener := startForwardEchoBackend(t)
 	e.runs.setAddr("127.0.0.1")
-	signer, member := addMember(t, e, "Run user", domain.RoleCollaborator, false)
+	signer, member := addKeyMember(t, e, "Run user", domain.RoleCollaborator, false)
 	watch := watchMemberRevocation(e, member.ID, func(m *domain.Member, err error) bool {
 		return err == nil && m.Role == domain.RoleViewer
 	})

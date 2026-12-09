@@ -8,7 +8,7 @@ test.skip(!dockerReachable(), 'the launch dialog needs a reachable Docker daemon
 test('pasted tasks grow to the limit and scroll past it', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   aether.installClaudeACPMock(await memberID(alice))
   await page.goto(alice.url)
 

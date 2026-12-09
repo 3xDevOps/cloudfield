@@ -6,6 +6,7 @@
 
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 const ready = {
   state: 'idle',
@@ -54,7 +55,7 @@ async function shot(page: Page, name: string) {
 
 test('the assistant shows what it saved with Undo and Edit, and Temporary chat says what it means', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   await script(page)
 
   await page.setViewportSize({ width: 1280, height: 800 })

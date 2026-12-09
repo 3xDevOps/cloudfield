@@ -7,7 +7,7 @@ test('a confirm opens as a sheet along the bottom of a phone screen', async ({
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -47,7 +47,7 @@ test('the launch form keeps its footer on screen with the keyboard up', async ({
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   await page.goto(alice.url)
   await shrinkToKeyboardHeight(page)
@@ -78,7 +78,7 @@ test('the launch form keeps its footer on screen with the keyboard up', async ({
 test('a launch refusal sits below the form, not over it', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   await page.goto(alice.url)
   await page

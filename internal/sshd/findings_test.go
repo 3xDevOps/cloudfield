@@ -335,17 +335,8 @@ func TestHandshakeCap(t *testing.T) {
 // RPCs, git transport, and attach - not just future handshakes.
 func TestRemovedMemberLosesAccess(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	signer := newSigner(t)
-	ghost := &domain.Member{
-		DisplayName: "Ghost",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
-		Color:       "#911eb4",
-		Role:        domain.RoleCollaborator,
-	}
-	if err := e.store.CreateMember(context.Background(), ghost); err != nil {
-		t.Fatalf("create member: %v", err)
-	}
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
+	signer, ghost := addMember(t, e, "Ghost", domain.RoleCollaborator, false)
 	client, err := e.dialWith(signer, nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)

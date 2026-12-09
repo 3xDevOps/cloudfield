@@ -7,15 +7,15 @@
 // room, and its result carries the lowered limits all the same.
 
 import { expect, test } from './fixtures'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 
 test('a member who asks for more than the server limit is told before and after the launch', async ({ browser, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   await alice.api.rpc('server.run_limits', { cpus: 0.5 })
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   aether.installAgent(await memberID(bob), 'claude')
 
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })).newPage()
@@ -46,10 +46,10 @@ test('a member who asks for more than the server limit is told before and after 
 test('a limit that is not a whole number of GiB is shown to two decimals and saved unchanged', async ({ browser, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   await alice.api.rpc('server.run_limits', { memory_bytes: 12_000_000_000 })
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   aether.installAgent(await memberID(bob), 'claude')
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })

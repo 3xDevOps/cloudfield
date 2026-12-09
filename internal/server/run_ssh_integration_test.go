@@ -18,12 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // sshUser is one member's laptop: a linked aether CLI, a home with the ssh
@@ -317,10 +316,9 @@ echo 'f00dfeed: end'
 	// the reason a shell tab gives, and nothing runs.
 	cyKey, cySigner := writeClientKey(t)
 	cy := &domain.Member{
-		DisplayName: "Cy", PublicKey: string(ssh.MarshalAuthorizedKey(cySigner.PublicKey())),
-		Color: "#4363d8", Role: domain.RoleCollaborator,
+		DisplayName: "Cy", Color: "#4363d8", Role: domain.RoleCollaborator,
 	}
-	if err = server.srv.Store().CreateMember(ctx, cy); err != nil {
+	if err = storetest.GitHubMember(ctx, server.srv.db, cy, cySigner.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	if err = server.srv.Store().GrantWorkspace(ctx, e.ws.ID, cy.ID, e.ada.id); err != nil {

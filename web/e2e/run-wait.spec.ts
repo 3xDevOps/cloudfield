@@ -31,7 +31,7 @@ async function shoot(page: Page, name: string, phone: Page | null, url: string) 
 test('a session waits until another session finishes, and a person sees and cancels its conditions', async ({ page, aether, browser }) => {
   test.setTimeout(8 * 60 * 1000)
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('wait-project'), 'wait-project')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('wait-project'), 'wait-project')
   aether.installAgent(await memberID(alice), 'claude', 'printf "agent ready\\n"\nsleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   // The shared test host can be short of the scheduler's memory floor for a while; a launch it refuses for that is retried.

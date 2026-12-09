@@ -14,7 +14,7 @@ test('an idle session falls asleep, shows since when, and Wake brings it back', 
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo' })

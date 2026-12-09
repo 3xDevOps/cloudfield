@@ -10,7 +10,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test('the Files editor wraps long lines and answers a right click with text actions', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   aether.installAgent(await memberID(alice), 'claude', 'while :; do sleep 1; done')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'tidy the docs' })

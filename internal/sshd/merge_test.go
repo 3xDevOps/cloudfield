@@ -254,8 +254,10 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	if m, _ := e.store.GetMember(ctx, tina.ID); m.Role != domain.RoleCollaborator {
 		t.Fatalf("a call naming the absorbed member changed the survivor: %+v", m)
 	}
-	if entries, gerr := e.srv.EdgeDirectory(ctx); gerr != nil || len(entries) != 1 || entries[0].Subject != octo.Subject {
-		t.Fatalf("edge directory = %+v, %v", entries, gerr)
+	entries, gerr := e.srv.EdgeDirectory(ctx)
+	entries = slices.DeleteFunc(entries, func(en edgeproto.DirectoryEntry) bool { return en.Subject == string(e.member.ID) })
+	if gerr != nil || len(entries) != 1 || entries[0].Subject != octo.Subject {
+		t.Fatalf("edge directory beside the seeded member = %+v, %v", entries, gerr)
 	}
 	replay, err := mergeAccept(tailnet, proposal, false)
 	if err != nil || replay.Merge.ID != res.Merge.ID {
@@ -311,12 +313,13 @@ func TestMergeRefusals(t *testing.T) {
 	e, whois := mergeEnv(t, nil)
 	ctx := context.Background()
 	admin := controlClient(t, e)
-	viewerKey, viewer := addMember(t, e, "Vi", domain.RoleViewer, false)
+	viewerKey, viewer := addKeyMember(t, e, "Vi", domain.RoleViewer, false)
 	vi := controlAs(t, e, viewerKey)
+	kaiKey, _ := addKeyMember(t, e, "Kai", domain.RoleViewer, false)
 
 	wantRefusal(t, vi.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: mergeStart(t, vi)}, nil),
 		"already the same member")
-	wantRefusal(t, vi.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: mergeStart(t, admin)}, nil),
+	wantRefusal(t, vi.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: mergeStart(t, controlAs(t, e, kaiKey))}, nil),
 		"both members have an SSH public key")
 
 	pending := addTailnetMember(t, e, "pat@example.com", domain.RoleViewer)
@@ -715,7 +718,10 @@ func TestDemotingMergeRevokesInviteCodes(t *testing.T) {
 func TestMergeFencesOnlyTheMembersLeasesAndDropsTheirLinks(t *testing.T) {
 	t.Parallel()
 	ctrl := control.New(control.Config{})
-	e, whois := mergeEnv(t, func(c *Config) { c.Control = ctrl })
+	e, whois := mergeEnv(t, func(c *Config) {
+		c.Control = ctrl
+		c.revalidateInterval = time.Hour
+	})
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	ctx := context.Background()
 	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)

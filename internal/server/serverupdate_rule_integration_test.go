@@ -12,14 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationServerUpdateAppliesUnderTheAvailableRule runs an update the
@@ -74,11 +73,10 @@ func TestIntegrationServerUpdateAppliesUnderTheAvailableRule(t *testing.T) {
 	}
 	keyPath, signer := writeClientKey(t)
 	member := &domain.Member{
-		DisplayName: "Update Admin", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
-		Color: "#e6194b", Role: domain.RoleSuperAdmin,
+		DisplayName: "Update Admin", Color: "#e6194b", Role: domain.RoleSuperAdmin,
 	}
 	ws := &domain.Workspace{Name: "update", BaseBranch: domain.DefaultBaseBranch}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {

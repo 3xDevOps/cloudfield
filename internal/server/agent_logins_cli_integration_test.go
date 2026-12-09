@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
@@ -32,6 +31,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // loginsRuntime runs the sign-in of an added login as a stand-in for
@@ -293,8 +293,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	keyPath, signer := writeClientKey(t)
-	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#4363d8", Role: domain.RoleSuperAdmin}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	member := &domain.Member{DisplayName: "Ada", Color: "#4363d8", Role: domain.RoleSuperAdmin}
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	for _, agent := range []string{"claude", "codex"} {
@@ -735,8 +735,8 @@ func startTabsServer(ctx context.Context, t *testing.T, rt *tabsRuntime) (*cliUs
 	})
 	addr := waitSSHAddr(t, srv)
 	keyPath, signer := writeClientKey(t)
-	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#4363d8", Role: domain.RoleSuperAdmin}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	member := &domain.Member{DisplayName: "Ada", Color: "#4363d8", Role: domain.RoleSuperAdmin}
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	return newCLIUser(t, buildCLIBinary(t), addr, keyPath), filepath.Join(data, "homes", string(member.ID))

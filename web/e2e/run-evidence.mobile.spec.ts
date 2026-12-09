@@ -7,7 +7,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test('captures stay tappable in a short phone sheet', async ({ page, aether }, testInfo) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const task = 'inspect retained evidence on a phone'
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {

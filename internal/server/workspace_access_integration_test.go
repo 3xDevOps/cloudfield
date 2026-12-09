@@ -12,11 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // wsaEnv is the access matrix: super admin S, admin A owning wsA, admin B
@@ -172,32 +171,20 @@ func newWSAEnv(ctx context.Context, t *testing.T) *wsaEnv {
 		w.members[name] = m
 	}
 
-	// S is the first key to reach a fresh server.
-	sPath, sKey := writeClientKey(t)
-	connect("S", &wsaMember{name: "S", key: sKey, keyPath: sPath})
-	S := w.members["S"]
-	sRole := memberInfo(t, S.ctrl).Role
-
-	// Everyone else joins with an invite code and their own key.
-	for _, name := range wsaNames[1:] {
-		var invite protocol.MemberInviteResult
-		if err := S.ctrl.Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{}, &invite); err != nil {
-			t.Fatalf("member.invite for %s: %v", name, err)
+	// S is the super admin; the others start as collaborators and take their
+	// roles below.
+	for _, name := range wsaNames {
+		role := domain.RoleCollaborator
+		if name == "S" {
+			role = domain.RoleSuperAdmin
 		}
 		path, key := writeClientKey(t)
-		join, err := ssh.Dial("tcp", w.srv.addr, &ssh.ClientConfig{
-			User:            "invite:" + invite.Code + ":" + name,
-			Auth:            []ssh.AuthMethod{ssh.PublicKeys(key)},
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-			Timeout:         10 * time.Second,
-		})
-		if err != nil {
-			t.Fatalf("invite join for %s: %v", name, err)
+		if err := storetest.GitHubMember(ctx, w.srv.srv.db, &domain.Member{DisplayName: name, Color: "#3cb44b", Role: role}, key.PublicKey()); err != nil {
+			t.Fatalf("seed member %s: %v", name, err)
 		}
-		_ = memberInfo(t, openControl(t, join))
-		_ = join.Close()
 		connect(name, &wsaMember{name: name, key: key, keyPath: path})
 	}
+	S := w.members["S"]
 	setRole := func(name string, role domain.Role) {
 		m := w.members[name]
 		err := S.ctrl.Call(protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: m.id, Role: string(role)}, nil)
@@ -213,17 +200,6 @@ func newWSAEnv(ctx context.Context, t *testing.T) *wsaEnv {
 	setRole("A", domain.RoleAdmin)
 	setRole("B", domain.RoleAdmin)
 	setRole("V", domain.RoleViewer)
-	if sRole != string(domain.RoleSuperAdmin) {
-		t.Errorf("setup: the bootstrap member is %q, want super_admin (continuing with the store)", sRole)
-		row, err := st.GetMember(ctx, domain.MemberID(S.id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		row.Role = domain.RoleSuperAdmin
-		if err := st.UpdateMember(ctx, row); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	addWorkspace := func(owner, name string) string {
 		m := w.members[owner]

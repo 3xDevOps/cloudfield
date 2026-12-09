@@ -1,6 +1,6 @@
 // Profile > Sign-ins > Merge across two real members: one gets a merge code,
-// the other enters it and previews. Every member this harness creates joins
-// with its own SSH key, and a member has at most one, so the server refuses
+// the other enters it and previews. Both members link by address with their
+// own SSH key, and a member has at most one, so the server refuses
 // the preview; the spec checks that refusal reaches the dashboard verbatim.
 // Choosing settings, proposing and accepting are covered by
 // src/routes/members/sign-ins.test.tsx.
@@ -8,7 +8,7 @@
 import type { Page } from '@playwright/test'
 
 import { expect, test } from './fixtures'
-import { memberID, seedWorkspace } from './harness/setup'
+import { memberID } from './harness/setup'
 
 async function openMerge(page: Page, phone = false) {
   if (phone) await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'More pages' }).click()
@@ -23,7 +23,7 @@ async function openMerge(page: Page, phone = false) {
 
 test('a merge code from one member is previewed by another, and the refusal is shown verbatim', async ({ page, browser, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
   const invite = await aether.invite(alice)
   const bob = await aether.member('bob')
   await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })

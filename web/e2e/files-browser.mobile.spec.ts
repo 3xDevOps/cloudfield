@@ -13,7 +13,7 @@ test('mobile Files opens a second file from the tree swapped in for the editor',
   const alice = await aether.member('alice')
   // seedRepo provides two committed text files: README.md and agent.sh.
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   await page.goto(alice.url)
 

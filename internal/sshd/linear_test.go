@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/linear/api"
@@ -156,6 +157,7 @@ func TestLinearConnectLeavesNoKeyForARemovedMember(t *testing.T) {
 	keys := api.NewKeys(t.TempDir())
 	e = newTestEnv(t, func(c *Config) {
 		c.Services.Linear = &api.Service{Keys: keys, Client: &api.Client{URL: linearAPI.URL, HTTP: linearAPI.Client()}}
+		c.revalidateInterval = time.Hour
 	})
 	targetKey, m := addMember(t, e, "Target", domain.RoleCollaborator, false)
 	target = m
@@ -249,6 +251,7 @@ func TestLinearConnectDeletesTheKeyItCannotConfirm(t *testing.T) {
 	keys := api.NewKeys(t.TempDir())
 	e = newTestEnv(t, func(c *Config) {
 		c.Services.Linear = &api.Service{Keys: keys, Client: &api.Client{URL: linearAPI.URL, HTTP: linearAPI.Client()}}
+		c.revalidateInterval = time.Hour
 	})
 	targetKey, target := addMember(t, e, "Target", domain.RoleCollaborator, false)
 	err := controlAs(t, e, targetKey).Call(protocol.MethodLinearConnect, protocol.LinearConnectParams{APIKey: "key-target"}, nil)

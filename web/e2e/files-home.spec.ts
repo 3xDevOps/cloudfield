@@ -12,7 +12,7 @@ import { memberID, seedWorkspace } from './harness/setup'
 test('My files creates, renames, uploads and deletes in the remote home', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const home = aether.server.memberHome(await memberID(alice))
   const onDisk = (rel: string) => path.join(home, rel)
   mkdirSync(onDisk('.claude'), { recursive: true })

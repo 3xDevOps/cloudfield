@@ -12,10 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 const homeLockAgentScript = `touch "$HOME/lockme" "$HOME/free"
@@ -46,11 +45,10 @@ func TestIntegrationHomeLocksCLI(t *testing.T) {
 	keyPath, signer := writeClientKey(t)
 	member := &domain.Member{
 		DisplayName: "Lock Tester",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleAdmin,
 	}
-	if err = srv.Store().CreateMember(ctx, member); err != nil {
+	if err = storetest.GitHubMember(ctx, srv.db, member, signer.PublicKey()); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
 	ws := &domain.Workspace{Name: "locks", BaseBranch: domain.DefaultBaseBranch, OwnerID: member.ID}

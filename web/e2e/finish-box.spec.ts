@@ -26,7 +26,7 @@ interface Planted {
 
 async function open(page: Page, aether: Aether, state: State): Promise<Planted> {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owner = state.teammate ? 'mem-bob' : await memberID(alice)

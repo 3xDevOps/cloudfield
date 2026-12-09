@@ -6,6 +6,7 @@
 
 import type { Page, WebSocketRoute } from '@playwright/test'
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 const prompt = 'Paste code here if prompted >'
 const url = 'https://claude.com/cai/oauth/authorize?code=true&client_id=client&response_type=code&state=state'
@@ -72,7 +73,7 @@ async function expectSettled(page: Page, signIn: SignIn) {
 
 test('the sign-in terminal in Settings keeps its size through open, input, resize, reopen and exit', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const signIns = await playSignIn(page, 'idle')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto(alice.url)
@@ -111,7 +112,7 @@ test('the sign-in terminal in Settings keeps its size through open, input, resiz
 
 test('the sign-in terminal in the assistant panel keeps its size', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const signIns = await playSignIn(page, 'setup')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto(alice.url)
@@ -124,7 +125,7 @@ test('the sign-in terminal in the assistant panel keeps its size', async ({ page
 
 test('the assistant panel starts the first sign-in on its own, once', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const signIns = await playSignIn(page, 'setup', false)
   await page.goto(alice.url)
   await page.getByRole('button', { name: 'Assistant' }).first().click()

@@ -6,7 +6,7 @@
 
 import type { Browser, Page } from '@playwright/test'
 import { type Aether, expect, test } from './fixtures'
-import { seedWorkspace } from './harness/setup'
+import { join, seedWorkspace } from './harness/setup'
 
 /** Dark screenshots at desktop and phone widths, each in its own context so
  * the phones have touch; `ready` brings a fresh page to the state shown. */
@@ -35,17 +35,16 @@ const byID = (page: Page, id: string) => page.locator(`article[aria-labelledby="
 
 async function twoMembers(aether: Aether) {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
-  const invite = await aether.invite(alice)
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   return { alice, bob, ws: workspaces[0].id }
 }
 
 test('the Knowledge page is out of reach while the switch is off, and follows it live', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const ws = workspaces[0].id
   await page.setViewportSize({ width: 1280, height: 900 })

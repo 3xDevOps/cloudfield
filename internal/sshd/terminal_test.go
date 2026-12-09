@@ -23,6 +23,7 @@ import (
 
 type historyRunLookupStore struct {
 	store.Store
+	store.IdentityStore
 	calls atomic.Int64
 }
 
@@ -102,7 +103,7 @@ func TestTerminalHistoryIsUniversalReadAndMapsResult(t *testing.T) {
 
 func TestTerminalHistoryRevalidatesOpenControlChannelMembershipBeforePTY(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 	signer, member := addMember(t, e, "History viewer", domain.RoleViewer, false)
 	history := &historyTestPTY{fakePTY: e.pty}
 	e.srv.cfg.PTY = history
@@ -136,7 +137,7 @@ func TestTerminalHistoryRevalidatesOpenControlChannelMembershipBeforePTY(t *test
 }
 
 func TestExpiredTerminalCursorDoesNotBypassPermissionOrRestart(t *testing.T) {
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 	signer, member := addMember(t, e, "Expired history viewer", domain.RoleViewer, false)
 	history := &historyTestPTY{fakePTY: e.pty, err: ptyhost.ErrHistoryCursorExpired}
 	e.srv.cfg.PTY = history
@@ -243,7 +244,7 @@ func TestTerminalHistoryNormalizesWireBoundsBeforePTY(t *testing.T) {
 func TestTerminalHistoryRejectsMalformedBoundsBeforePTY(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	lookups := &historyRunLookupStore{Store: e.srv.cfg.Store}
+	lookups := &historyRunLookupStore{Store: e.srv.cfg.Store, IdentityStore: e.db}
 	e.srv.cfg.Store = lookups
 	history := &historyTestPTY{fakePTY: e.pty}
 	e.srv.cfg.PTY = history
@@ -289,7 +290,7 @@ func TestTerminalHistoryRejectsMalformedBoundsBeforePTY(t *testing.T) {
 func TestTerminalHistoryValidRequestResolvesAndExecutesOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	lookups := &historyRunLookupStore{Store: e.srv.cfg.Store}
+	lookups := &historyRunLookupStore{Store: e.srv.cfg.Store, IdentityStore: e.db}
 	e.srv.cfg.Store = lookups
 	history := &historyTestPTY{fakePTY: e.pty}
 	e.srv.cfg.PTY = history

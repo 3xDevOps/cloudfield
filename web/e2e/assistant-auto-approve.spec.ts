@@ -4,10 +4,11 @@
 // reload. Answering the suggestion goes through the same server method.
 
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 
 test('auto-approval is turned on only after the warning and is stored on the server', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   const settings = (params?: Record<string, unknown>) =>
     alice.api.rpc<{ auto_approve: boolean; suggest_auto_approve: boolean; suggestion_off: boolean }>('assistant.settings', params)
 

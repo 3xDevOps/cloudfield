@@ -5,13 +5,14 @@
 // finds home and leaves the app.
 
 import { expect, test } from './mobile'
+import { signInAdmin } from './harness/setup'
 
 const routeHome =
   "history.replaceState(history.state, '', matchMedia('(max-width: 767px)').matches ? '/?page=needs-you' : '/'); dispatchEvent(new PopStateEvent('popstate'))"
 
 test('the Android shell takes a page opened from outside home to Needs you without a reload', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   await page.goto(`${alice.url}&page=settings&id=notifications`)
   const tabs = page.getByRole('navigation', { name: 'Main navigation' })
   const needsYou = tabs.getByRole('button', { name: /^Needs you/ })

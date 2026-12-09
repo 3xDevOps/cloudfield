@@ -11,7 +11,7 @@ test.skip(!dockerReachable(), 'the session container System measures needs a rea
 test('Insights › System measures a running run and opens it from the list', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const task = 'hold the system fixture'
   // An interactive run keeps its supervised shell after the fake agent exits, so its container stays up.

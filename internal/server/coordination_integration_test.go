@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // The host half of the conflict-coordination E2E. Both scenarios drive the
@@ -259,11 +260,10 @@ func (e *coordEnv) seedMember(ctx context.Context, t *testing.T, srv *coordServe
 	t.Helper()
 	m := &domain.Member{
 		DisplayName: name,
-		PublicKey:   string(ssh.MarshalAuthorizedKey(key.PublicKey())),
 		Color:       color,
 		Role:        domain.RoleSuperAdmin,
 	}
-	if err := srv.srv.Store().CreateMember(ctx, m); err != nil {
+	if err := storetest.GitHubMember(ctx, srv.srv.db, m, key.PublicKey()); err != nil {
 		t.Fatalf("seed member %s: %v", name, err)
 	}
 	return m.ID

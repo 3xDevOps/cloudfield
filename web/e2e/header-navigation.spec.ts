@@ -4,7 +4,7 @@ import { seedWorkspace } from './harness/setup'
 test('header navigation preserves destinations and focus across resize and text-size changes', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   // The release tag beside the mark takes its own width, and CI's tagless
   // clone shows dev where a tagged one shows its tag, so the version is pinned.
   await page.route('**/api/v1/server.info', async (route) => {

@@ -12,7 +12,7 @@ test.skip(!dockerReachable(), 'the sessions need a reachable Docker daemon')
 test('a run starts in Enhanced unless Standard is picked', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   aether.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id

@@ -21,7 +21,7 @@ const runID = 'run-dictation'
 async function openComposer(page: Page, aether: Aether, features: string[]) {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const id = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
   const now = new Date().toISOString()

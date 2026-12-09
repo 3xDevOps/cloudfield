@@ -13,12 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // environmentAgentScript records what the setup script left behind by the
@@ -60,22 +59,21 @@ func TestIntegrationWorkspaceEnvironment(t *testing.T) {
 	adminKey, adminSigner := writeClientKey(t)
 	admin := &domain.Member{
 		DisplayName: "Workspace Admin",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(adminSigner.PublicKey())),
 		Color:       "#4363d8",
 		Role:        domain.RoleAdmin,
 	}
 	_, launcherSigner := writeClientKey(t)
 	launcher := &domain.Member{
 		DisplayName: "Launcher",
-		PublicKey:   string(ssh.MarshalAuthorizedKey(launcherSigner.PublicKey())),
 		Color:       "#e6194b",
 		Role:        domain.RoleCollaborator,
 	}
 	ws := &domain.Workspace{Name: "environment", BaseBranch: domain.DefaultBaseBranch}
-	for _, m := range []*domain.Member{admin, launcher} {
-		if err = srv.Store().CreateMember(ctx, m); err != nil {
-			t.Fatalf("seed member: %v", err)
-		}
+	if err = storetest.GitHubMember(ctx, srv.db, admin, adminSigner.PublicKey()); err != nil {
+		t.Fatalf("seed member: %v", err)
+	}
+	if err = storetest.GitHubMember(ctx, srv.db, launcher, launcherSigner.PublicKey()); err != nil {
+		t.Fatalf("seed member: %v", err)
 	}
 	ws.OwnerID = admin.ID
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {

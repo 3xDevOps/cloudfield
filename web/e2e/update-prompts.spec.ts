@@ -7,7 +7,7 @@
 import type { Page, Route } from '@playwright/test'
 import type { ServerUpdateStatus, UpdateApplyResult, UpdateStatus } from '../src/lib/types'
 import { expect, test } from './fixtures'
-import { seedWorkspace } from './harness/setup'
+import { join, seedWorkspace } from './harness/setup'
 
 const checkedAt = '2026-10-16T12:00:00Z'
 
@@ -78,7 +78,7 @@ const updates = (page: Page) => page.getByRole('dialog', { name: 'Updates' })
 
 test('a release found by the half-hourly check surfaces in the sidebar', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
 
   let released = false
   const checks = await routeUpdateCheck(page, () => clientStatus(released ? 'v0.8.0' : 'v0.7.0'))
@@ -102,7 +102,7 @@ test('a release found by the half-hourly check surfaces in the sidebar', async (
 
 test('Check for updates says up to date, then shows a failed lookup verbatim', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
 
   const rateLimited = 'check for releases: api.github.com: 403 rate limit exceeded'
   let failing = false
@@ -140,7 +140,7 @@ test('Check for updates says up to date, then shows a failed lookup verbatim', a
 
 test('a server that refuses this client gates the dashboard until it updates', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
 
   // Flipped once update.apply answers: from then on this client runs the
   // server's release, so the server accepts it and update.check says so.
@@ -204,9 +204,9 @@ test('a server that refuses this client gates the dashboard until it updates', a
 
 test('the server updates before its clients, and only an admin can start it', async ({ page, browser, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
 
   const open = async (target: Page, url: string, serverFirst: boolean) => {
     await routeUpdateCheck(target, () => clientStatus('v0.8.0', {}, { server_behind: true, server_first: serverFirst }))

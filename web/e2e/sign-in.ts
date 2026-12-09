@@ -12,14 +12,18 @@ import { expect, type Locator, type Page } from '@playwright/test'
 
 import type { Aether, Member } from './fixtures'
 import { repoRoot } from './harness/paths'
-import { memberID } from './harness/setup'
+import { memberID, seedWorkspace, signInAdmin } from './harness/setup'
 
 const standIn = path.join(repoRoot, '.agents', 'skills', 'verify-cloudfield', 'stand-ins', 'claude')
 
-/** Links `name` as the admin and puts the stand-in `claude` in their environment home. */
-export async function memberWithStandIn(aether: Aether, name: string): Promise<Member> {
+/**
+ * Signs `name` in as the admin, with `repo` pushed into a workspace when
+ * given, and puts the stand-in `claude` in their environment home.
+ */
+export async function memberWithStandIn(aether: Aether, name: string, repo?: string): Promise<Member> {
   const member = await aether.member(name)
-  await member.api.local('link.apply', { addr: aether.server.addr, name: member.name })
+  if (repo) await seedWorkspace(member, aether.server, repo)
+  else await signInAdmin(member, aether.server)
   const bin = path.join(aether.server.memberHome(await memberID(member)), '.local', 'bin')
   mkdirSync(bin, { recursive: true })
   copyFileSync(standIn, path.join(bin, 'claude'))

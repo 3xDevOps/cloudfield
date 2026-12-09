@@ -38,7 +38,7 @@ const frames = (page: Page) => page.evaluate(() => (window as unknown as { chatF
 
 test('a Chat returned to paints its first frame at the scroll position it settles on', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const started = new Date(Date.now() - 20 * 60_000).toISOString()

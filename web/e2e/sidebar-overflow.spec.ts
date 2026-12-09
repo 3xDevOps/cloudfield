@@ -14,7 +14,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test('a long session title does not let the session list scroll sideways', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', task, mode: 'headless' })
 

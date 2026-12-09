@@ -8,7 +8,7 @@ import { memberID, seedWorkspace } from './harness/setup'
 test('bar text ends in an ellipsis clear of the Needs you tag, and lanes and marks are easy to hit', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const member = await memberID(alice)

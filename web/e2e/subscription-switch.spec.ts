@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { memberID } from './harness/setup'
 import { chooseKind, claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog } from './sign-in'
 
 test.skip(!dockerReachable(), 'a subscription switch needs Docker to replace the sandbox')
@@ -11,9 +11,8 @@ test.use({ colorScheme: 'dark' })
 for (const viewport of [{ width: 1440, height: 900 }, { width: 412, height: 839 }]) {
   test(`switch a live session's subscription at ${viewport.width}px`, async ({ page, aether }, info) => {
     await page.setViewportSize(viewport)
-    const alice = await memberWithStandIn(aether, 'alice')
+    const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
     const id = await memberID(alice)
-    await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
     const file = path.join(aether.server.memberHome(id), '.claude', '.credentials.json')
     mkdirSync(path.dirname(file), { recursive: true })

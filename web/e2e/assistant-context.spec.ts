@@ -36,7 +36,7 @@ test('Fix this on a failed run attaches the run and sends exactly what Inspect s
   const repo = await aether.seedRepo('project')
   writeFileSync(path.join(repo, 'agent.sh'), 'echo importer-broke\nexit 3\n')
   execFileSync('git', ['-C', repo, '-c', 'user.name=E2E', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'fail'])
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', mode: 'headless', task })
   await expect

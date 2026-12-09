@@ -48,7 +48,7 @@ test('an agent starts a child run that its owner sees, follows and stops', async
   test.setTimeout(8 * 60 * 1000)
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('child-runs-project')
-  await seedWorkspace(alice, aether.server.addr, repo, 'child-runs-project')
+  await seedWorkspace(alice, aether.server, repo, 'child-runs-project')
   const aliceID = await memberID(alice)
   aether.installAgent(aliceID, 'claude', 'printf "parent agent ready\\n"\nsleep 600')
   aether.installAgent(aliceID, 'codex', 'printf "reviewer ready\\n"\nsleep 600')
@@ -154,7 +154,7 @@ test('the sidebar folds a parent session’s subsessions and leaves out the fini
   test.setTimeout(8 * 60 * 1000)
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('sidebar-subsessions-project')
-  await seedWorkspace(alice, aether.server.addr, repo, 'sidebar-subsessions-project')
+  await seedWorkspace(alice, aether.server, repo, 'sidebar-subsessions-project')
   const aliceID = await memberID(alice)
   aether.installAgent(aliceID, 'claude', idleAgent)
   // The children are Claude sessions: a Codex shim has no app-server, and its failure replaces a reported state.

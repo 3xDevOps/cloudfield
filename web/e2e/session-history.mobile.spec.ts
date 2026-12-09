@@ -9,7 +9,7 @@ import { history, serveHistory } from './session-history'
 
 test('the phone Sessions list counts every finished session and reads older ones on request', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('billing'), 'billing')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('billing'), 'billing')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await serveHistory(page, history(workspaces[0].id, await memberID(alice)))
   await page.goto(alice.url)

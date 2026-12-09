@@ -12,7 +12,7 @@ import type { Page } from '@playwright/test'
 
 import { expect, test, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -52,7 +52,7 @@ async function allow(page: Page, member: Member, runID: string) {
 
 test('with every tab closed a need is noticed once, an answered need never again, and push says no device', async ({ browser, aether }, testInfo) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   await aether.installACPMock(alice, await memberID(alice))
   const runID = await launch(alice, 'demo')
 
@@ -97,7 +97,7 @@ test('with every tab closed a need is noticed once, an answered need never again
 test('a watch survives a server crash without repeating a notice and notices the next need once', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   await aether.installACPMock(alice, await memberID(alice))
   const runID = await launch(alice, 'demo')
   const { watch } = await alice.api.rpc<{ watch: { id: string } }>('watch.create', { target: { kind: 'run', run_id: runID } })
@@ -132,11 +132,10 @@ const hhmm = (at: Date) => at.toISOString().slice(11, 16)
 test('quiet hours hold a push and release it, and a removed member hears nothing more', async ({ browser, aether }, testInfo) => {
   test.setTimeout(8 * 60 * 1000)
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   await aether.installACPMock(alice, await memberID(alice))
-  const invite = await aether.invite(alice)
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
   const bobID = await memberID(bob)
   const runID = await launch(alice, 'demo')
   const own = (await alice.api.rpc<{ watch: { id: string } }>('watch.create', { target: { kind: 'run', run_id: runID } })).watch

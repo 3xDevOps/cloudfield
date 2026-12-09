@@ -20,7 +20,7 @@ test('a backgrounded tab reopens its event socket the moment it returns', async 
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   // The pocket: while it is on, every handshake fails the way a phone with
   // no usable network fails. Off, the socket reaches the real gateway.
@@ -81,7 +81,7 @@ test('a replay reconnect that goes live clears the edge refusal before it', asyn
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
 
   let refusing = false
   const subscribes: { replay: boolean; after_seq: number }[] = []

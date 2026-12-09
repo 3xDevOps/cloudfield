@@ -274,6 +274,7 @@ func TestWorkspaceDeleteDoesNotWaitForUnrelatedControlRead(t *testing.T) {
 type deletionDiscoveryStore struct {
 	store.Store
 	store.HandoffOutboxStore
+	store.IdentityStore
 	workspace bool
 	paused    atomic.Bool
 	found     chan struct{}
@@ -316,6 +317,7 @@ func TestWorkspaceDeleteWinsTargetDiscoveryRace(t *testing.T) {
 			e, git := workspaceDeletionEnv(t, func(c *Config) {
 				barrier.Store = c.Store
 				barrier.HandoffOutboxStore = c.Store.(store.HandoffOutboxStore)
+				barrier.IdentityStore = c.Store.(store.IdentityStore)
 				c.Store = barrier
 			})
 			repo, err := git.InitWorkspaceRepo(t.Context(), e.ws.ID)

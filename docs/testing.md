@@ -85,6 +85,11 @@ When you write a test:
   In `internal/server`, every server a test starts with `New` opens its
   database this way. `TestIntegrationEndToEnd` alone starts one on an empty
   data directory and builds the schema.
+- Create a member who connects with `storetest.GitHubMember`: a member, a
+  GitHub identity and an approved device whose key signs in on the direct
+  listener, as a member signed in through the relay does. Use an SSH key,
+  an invite code or a tailnet login only in a test of that sign-in or of a
+  member without GitHub.
 - Call `testhome.Isolate(t)` (`internal/testhome`) in any test that reads or
   writes the CLI's link config through `cli.Load`, `cli.Save` or a gateway
   handler. It sets `AETHER_CONFIG_DIR` and the platform home and config
@@ -1422,14 +1427,26 @@ not covered.
 Each test gets its own stack:
 
 - One `aether-server` on its own loopback port, with a temporary data
-  directory, the `busybox:1.36` image and `AETHER_FAKE_AGENT`. The first
-  identity to connect becomes the admin. `AETHER_NO_UPDATE_CHECK=1` keeps
+  directory, the `busybox:1.36` image and `AETHER_FAKE_AGENT`.
+  `AETHER_NO_UPDATE_CHECK=1` keeps
   it from reading this project's published releases and channel pointers,
   so `server.update_status` reports no release and a channel not chosen
   yet; a spec that needs other update state answers that method itself.
 - One `cfd gui` per member, each with its own `HOME` and
   `AETHER_CONFIG_DIR`, so nothing touches your own keys or links.
 - Real git repositories on disk.
+
+The suite has no relay, so `signInAdmin` and `join` in
+`web/e2e/harness/setup.ts` write a member into the server's database as a
+first GitHub sign-in leaves it, with `internal/store/storetest/seedmember`:
+a GitHub identity and the gateway's device key, approved. The gateway then
+links by server id and the server's direct address. `join` also grants the
+admin's workspaces, as an invitation does. Specs about linking by address,
+invite codes or the Connect step still link through those. A page linked
+through an edge keeps no saved state and no unfinished New session form
+across a reload ([privacy.md](privacy.md#what-the-app-stores-on-the-phone)),
+so specs about those call `keepSavedState(page)`, which shows the page its
+link without the edge.
 
 `aether.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a

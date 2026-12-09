@@ -8,7 +8,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
-import { seedWorkspace } from './harness/setup'
+import { join, seedWorkspace } from './harness/setup'
 
 /** An ed25519 key line as the store keeps it, and its SHA256 fingerprint as `ssh-keygen -l` prints it. */
 function hostKey(): { line: string; fingerprint: string } {
@@ -29,10 +29,9 @@ const card = (page: Page) => page.getByRole('region', { name: 'build-box' })
 
 test('a super admin turns a joined host on after comparing its fingerprint, sets who may use it and removes it; a member allows it for their home', async ({ page, browser, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
-  const invite = await aether.invite(alice)
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const bob = await aether.member('bob')
-  await bob.api.local('link.apply', { addr: aether.server.addr, invite, name: 'bob' })
+  await join(alice, bob, aether.server, 'bob')
 
   const key = hostKey()
   const planted = db(aether.server.dataDir, false)

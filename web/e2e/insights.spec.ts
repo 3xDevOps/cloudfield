@@ -10,7 +10,7 @@ test.skip(!dockerReachable(), 'the session Insights counts needs a reachable Doc
 test('Insights counts a finished run and keeps it across period and scope', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const task = 'write the insights fixture'
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
@@ -110,7 +110,7 @@ function week(scope: string) {
 
 test('Insights dims the other days while one is hovered, for me and for the team', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   await page.route('**/api/v1/insights.get', (route) => route.fulfill({ json: week(route.request().postDataJSON().scope) }))
   await page.setViewportSize({ width: 1280, height: 1900 })
   await page.goto(alice.url)
@@ -143,7 +143,7 @@ test('Insights dims the other days while one is hovered, for me and for the team
 
 test('Insights shows the update notice when the server answers without outcomes', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('**/api/v1/insights.get', (route) => {
@@ -163,7 +163,7 @@ test.describe('on a phone in the dark', () => {
 
   test('Insights fits the width and keeps every box and bar readable', async ({ page, aether }) => {
     const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
     await page.route('**/api/v1/insights.get', (route) => route.fulfill({ json: week(route.request().postDataJSON().scope) }))
     await page.goto(`${alice.url}${alice.url.includes('?') ? '&' : '?'}page=insights`)
 

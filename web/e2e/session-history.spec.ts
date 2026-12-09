@@ -10,7 +10,7 @@ import { type History, history, serveHistory } from './session-history'
 
 async function setUp(page: Page, aether: Aether, query = ''): Promise<{ data: History; asked: Record<string, unknown>[] }> {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('billing'), 'billing')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('billing'), 'billing')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const data = history(workspaces[0].id, await memberID(alice))
   const asked: Record<string, unknown>[] = []
