@@ -722,26 +722,11 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 			return nil, rpcError(err)
 		}
 	}
-	entries, err := s.EdgeDirectory(ctx)
-	if err != nil {
+	if err := DirectoryRoom(ctx, ids, s.cfg.Store, inv.Member); err != nil {
+		if errors.Is(err, errDirectoryFull) {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": " + err.Error()}
+		}
 		return nil, rpcError(err)
-	}
-	room := edgeproto.MaxDirectoryEntries
-	if inv.Member != "" {
-		open, err := ids.ListInvitations(ctx)
-		if err != nil {
-			return nil, rpcError(err)
-		}
-		for _, o := range open {
-			if o.Member == inv.Member && time.Now().Before(o.ExpiresAt) {
-				room++
-			}
-		}
-	}
-	if len(entries) >= room {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: the edge directory already holds %d members and open invitations, the most an edge accepts; revoke an open invitation first",
-			method, len(entries))}
 	}
 	if err := ids.CreateInvitation(ctx, inv); err != nil {
 		return nil, rpcError(err)

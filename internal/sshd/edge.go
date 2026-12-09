@@ -875,14 +875,18 @@ func (s *Server) EdgeAccountDeleted(ctx context.Context, provider, subject strin
 	return nil
 }
 
-// EdgeDirectory is the directory the edge agent pushes: every member bound
-// to an edge identity, and every open, unexpired invitation.
 func (s *Server) EdgeDirectory(ctx context.Context) ([]edgeproto.DirectoryEntry, error) {
 	ids, err := s.identityStore()
 	if err != nil {
 		return nil, err
 	}
-	members, err := s.cfg.Store.ListMembers(ctx)
+	return edgeDirectory(ctx, ids, s.cfg.Store)
+}
+
+// edgeDirectory is the directory the edge agent pushes: every member bound
+// to an edge identity, and every open, unexpired invitation.
+func edgeDirectory(ctx context.Context, ids store.IdentityStore, ml MemberLister) ([]edgeproto.DirectoryEntry, error) {
+	members, err := ml.ListMembers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sshd: edge directory: %w", err)
 	}
@@ -936,6 +940,34 @@ func (s *Server) EdgeDirectory(ctx context.Context) ([]edgeproto.DirectoryEntry,
 		}
 	}
 	return entries, nil
+}
+
+var errDirectoryFull = errors.New("the most an edge accepts; revoke an open invitation first")
+
+// DirectoryRoom refuses one more invitation once the edge directory is
+// full: past the edge's limit it stops being pushed at all. A link to
+// member replaces member's open link, so that one does not count.
+func DirectoryRoom(ctx context.Context, ids store.IdentityStore, ml MemberLister, link domain.MemberID) error {
+	entries, err := edgeDirectory(ctx, ids, ml)
+	if err != nil {
+		return err
+	}
+	room := edgeproto.MaxDirectoryEntries
+	if link != "" {
+		open, err := ids.ListInvitations(ctx)
+		if err != nil {
+			return err
+		}
+		for _, o := range open {
+			if o.Member == link && time.Now().Before(o.ExpiresAt) {
+				room++
+			}
+		}
+	}
+	if len(entries) >= room {
+		return fmt.Errorf("the edge directory already holds %d members and open invitations, %w", len(entries), errDirectoryFull)
+	}
+	return nil
 }
 
 // EdgeDirectoryChanged signals after any change that can alter

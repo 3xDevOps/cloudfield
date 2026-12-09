@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
@@ -63,6 +64,64 @@ func TestMemberRoleCommand(t *testing.T) {
 	}
 	if _, err := role("mem-nobody", domain.RoleViewer); err == nil || !strings.Contains(err.Error(), "no member mem-nobody") {
 		t.Fatalf("unknown member = %v", err)
+	}
+}
+
+// member link stores a link invitation for the member naming the login and
+// prints its join link, whose secret only the invitation's hash matches; a
+// second link replaces the first.
+func TestMemberLinkCommand(t *testing.T) {
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	sam := &domain.Member{DisplayName: "Sam", TailnetLogin: "sam@", Color: "#e6194b", Role: domain.RoleSuperAdmin}
+	pat := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@", Color: "#ffe119", Role: domain.RoleViewer, Pending: true}
+	for _, m := range []*domain.Member{sam, pat} {
+		if err = db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serverID := strings.Repeat("a", edgeproto.ServerIDLength)
+	link := func(id domain.MemberID, login string) (string, error) {
+		var out bytes.Buffer
+		lerr := memberLink(ctx, &out, db, id, login, "https://edge.example", serverID)
+		return out.String(), lerr
+	}
+	if _, err = link("mem-nobody", "octocat"); err == nil || !strings.Contains(err.Error(), "no member mem-nobody") {
+		t.Fatalf("unknown member = %v", err)
+	}
+	if _, err = link(pat.ID, "pat"); err == nil || !strings.Contains(err.Error(), "is pending") {
+		t.Fatalf("pending member = %v", err)
+	}
+	if _, err = link(sam.ID, "  "); err == nil || !strings.Contains(err.Error(), "--github") {
+		t.Fatalf("empty login = %v", err)
+	}
+	if _, err = link(sam.ID, "octo"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := link(sam.ID, " octocat ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invs, err := db.ListInvitations(ctx)
+	if err != nil || len(invs) != 1 {
+		t.Fatalf("invitations = %+v, %v; want only the second link", invs, err)
+	}
+	inv := invs[0]
+	if inv.Member != sam.ID || inv.CreatedBy != sam.ID || inv.Login != "octocat" || inv.Provider != edgeproto.ProviderGitHub || inv.Role != "" {
+		t.Fatalf("invitation = %+v", inv)
+	}
+	first, _, _ := strings.Cut(out, "\n")
+	edge, sid, id, secret, err := edgeproto.ParseJoinLink(strings.TrimPrefix(first, "join link: "))
+	if err != nil || edge != "https://edge.example" || sid != serverID || id != string(inv.ID) || edgeproto.HashToken(secret) != inv.SecretHash {
+		t.Fatalf("join link in %q = %s %s %s, %v; want invitation %s", out, edge, sid, id, err, inv.ID)
+	}
+	if !strings.Contains(out, "github:octocat can link to Sam ("+string(sam.ID)+")") || !strings.Contains(out, "device review") {
+		t.Fatalf("output = %q", out)
 	}
 }
 
