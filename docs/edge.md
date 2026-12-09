@@ -735,9 +735,10 @@ machine already uses, else `https://edge.cloudfield.ai`
 `account` for every server of this release, `approved-devices` for an older
 one that still has a person approve each device. The edge's server list
 (`GET /v1/servers`) sets `"invited": true` on a server that only an open
-invitation lists, which the account has not joined. An edge older than this
-release sends no such field; a server you are invited to then looks like any
-other until you join it.
+invitation lists, which the account has not joined. `cfd servers` shows it as
+`yes` under `INVITED` and prints the command that joins it. An edge older than
+this release sends no such field; a server you are invited to then looks like
+any other until you join it.
 
 `cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm

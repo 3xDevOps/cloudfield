@@ -45,13 +45,17 @@ func runServers(args []string) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tNAME\tROLE\tONLINE\tKIND\tACCESS")
+	_, _ = fmt.Fprintln(tw, "ID\tNAME\tROLE\tONLINE\tKIND\tACCESS\tINVITED")
 	for _, s := range servers {
-		online := "no"
+		online, invited := "no", ""
 		if s.Online {
 			online = "yes"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Name, s.Role, online, s.Kind, s.AccessPolicy)
+		// Blank, not "no": an edge before the field marks no server.
+		if s.Invited {
+			invited = "yes"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Name, s.Role, online, s.Kind, s.AccessPolicy, invited)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -59,5 +63,10 @@ func runServers(args []string) error {
 	c := attribution.ColorsFor(os.Stdout)
 	fmt.Printf("Link one with the id its admin gave you: %s\n", c.Cmd(named("cloudfield link <id>")))
 	fmt.Printf("or with an id from this list, checked first: %s\n", c.Cmd(named("cloudfield link --from-edge <id>")))
+	for _, s := range servers {
+		if s.Invited {
+			fmt.Printf("You are invited to %s; linking it joins: %s\n", s.Name, c.Cmd(named("cloudfield link --from-edge "+s.ID)))
+		}
+	}
 	return nil
 }

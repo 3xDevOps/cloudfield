@@ -237,6 +237,7 @@ func TestLoginNeverPrintsTheToken(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(edgeproto.ServersResponse{Servers: []edgeproto.ServerInfo{
 			{ID: testServerID, Name: "prod", Online: true, Role: "admin"},
 			{ID: testServerID, Name: "solo", Online: true, Role: "admin", AccessPolicy: edgeproto.PolicyAccount},
+			{ID: testServerID, Name: "team", Online: false, Role: "viewer", AccessPolicy: edgeproto.PolicyAccount, Invited: true},
 		}})
 	})
 
@@ -255,13 +256,31 @@ func TestLoginNeverPrintsTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		testServerID, "prod", "yes", "self-hosted",
-		"approved-devices\n", "account\n",
 		named("cloudfield link <id>"), named("cloudfield link --from-edge <id>"),
+		"You are invited to team; linking it joins: " + named("cloudfield link --from-edge "+testServerID) + "\n",
 	} {
 		if !strings.Contains(listed, want) {
 			t.Fatalf("servers output %q lacks %q", listed, want)
 		}
+	}
+	rows := map[string]string{}
+	for line := range strings.Lines(listed) {
+		if f := strings.Fields(line); len(f) > 1 {
+			rows[f[1]] = strings.Join(f, " ")
+		}
+	}
+	for name, want := range map[string]string{
+		"NAME": "ID NAME ROLE ONLINE KIND ACCESS INVITED",
+		"prod": testServerID + " prod admin yes self-hosted approved-devices",
+		"solo": testServerID + " solo admin yes self-hosted account",
+		"team": testServerID + " team viewer no self-hosted account yes",
+	} {
+		if rows[name] != want {
+			t.Errorf("servers row %q = %q, want %q", name, rows[name], want)
+		}
+	}
+	if strings.Count(listed, "You are invited to") != 1 {
+		t.Errorf("servers output %q names a join for a server the account is not invited to", listed)
 	}
 	if strings.Contains(out+listed, token) {
 		t.Fatal("a command printed the device token")
