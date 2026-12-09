@@ -10,12 +10,12 @@ import (
 )
 
 // A server whose first admin joined with an SSH key has members and no
-// owner, and the edge has not recorded it, so it refuses invitations.
-// The admin issues themself a claim code over their connection at the
-// server's address and claims with it through the edge: the account is bound to their member,
-// the device approved and the server owned, with no member added. A
-// collaborator gets no code, the admin's next device signs in, and an
-// owned server issues none.
+// owner, and the edge has not recorded it, so it refuses invitations. The
+// admin issues themself a claim code over their connection at the server's
+// address and claims with it through the edge: the account is bound to
+// their member, the device approved and the server owned, with no member
+// added. A collaborator gets no code, the admin's next device signs in, and
+// an owned server issues none.
 func TestAdminConnectsTheirAccount(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

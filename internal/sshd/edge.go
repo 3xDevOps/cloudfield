@@ -69,8 +69,9 @@ func (s *Server) identityStore() (store.IdentityStore, error) {
 //
 // The relayed transport has its own ssh.ServerConfig and its own pre-auth
 // handshake budget. It offers public key authentication only: no "none"
-// method, no tailnet WhoIs, no claim or host join user names. The key offered must be the grant's device key. nc's
-// RemoteAddr is whatever the relay put there and is never read.
+// method, no tailnet WhoIs, no claim or host join user names. The key
+// offered must be the grant's device key. nc's RemoteAddr is whatever the
+// relay put there and is never read.
 func (s *Server) ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto.Grant) {
 	if grant.Kind != edgeproto.KindSSH {
 		slog.Warn("sshd: relayed connection refused: grant is not for an ssh connection", "kind", grant.Kind)
@@ -516,19 +517,19 @@ func displayNameOf(a edgeproto.Account) string {
 	return a.Provider + " " + a.Subject
 }
 
-// claimServer makes the grant's account this server's admin after the
-// claim code matched, and admits key as that member's device. On a
-// server with no member it creates that member, a super admin. On a server with members,
+// claimServer makes the grant's account this server's admin after the claim
+// code matched, and admits key as that member's device. On a server with no
+// member it creates that member, a super admin. On a server with members,
 // the account must already be an admin's identity (a repeated claim), or
 // match an admin's open link from member.identity.link, which it then
 // consumes: an admin who joined by tailnet, or by SSH key before GitHub
-// sign-in, links the account first, then claims. A code the machine's administrator issued for an
-// existing admin binds the account to that admin instead (recoverAdmin).
-// Anything else is refused with edgeproto.RefusalClaimed. It runs under
-// registerMu, which member.role and member.remove also hold, so the admin
-// checked here stays an admin until the claim is done. Under registerMu
-// and before anything changes it calls admit, and stops with admit's
-// error.
+// sign-in, links the account first, then claims. A code the machine's
+// administrator issued for an existing admin binds the account to that
+// admin instead (recoverAdmin). Anything else is refused with
+// edgeproto.RefusalClaimed. It runs under registerMu, which member.role and
+// member.remove also hold, so the admin checked here stays an admin until
+// the claim is done. Under registerMu and before anything changes it calls
+// admit, and stops with admit's error.
 func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID, admit func() error) (*ssh.Permissions, error) {
 	ids, err := s.identityStore()
 	if err != nil {

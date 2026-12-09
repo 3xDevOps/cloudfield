@@ -30,11 +30,11 @@ const upgradeFromEnv = "AETHER_UPGRADE_FROM"
 // this build while an Enhanced turn streams. The release creates and
 // migrates its own database, and its first SSH key becomes the super admin,
 // as on a fresh install. This build signs in no SSH key, so once it runs
-// that admin is linked a GitHub account with the key as its device. The agent holds the turn partway until this build
-// answers, so the rest of the turn streams through it. The update is a
-// SIGTERM of the release and a start of this build on the same files; the
-// release's own update path, its systemd stop and the staged trial and
-// commit, is not exercised.
+// that admin is linked a GitHub account with the key as its device. The
+// agent holds the turn partway until this build answers, so the rest of the
+// turn streams through it. The update is a SIGTERM of the release and a
+// start of this build on the same files; the release's own update path, its
+// systemd stop and the staged trial and commit, is not exercised.
 func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	oldBin := os.Getenv(upgradeFromEnv)
 	if oldBin == "" {

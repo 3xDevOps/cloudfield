@@ -73,11 +73,11 @@ func (s *stubWhoIs) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
 // tailnet identity, Bo joins pending and is approved, and Cam, a GitHub
 // member, connects with their device key while WhoIs is down, after an
 // invite code is refused - which also proves the auth fallback (devices
-// connect, tailnet-only members are refused with the banner). The workspace is administered over the control channel, then the
-// members collaborate through the fake agent: Cam steers Bo's run, Bo
-// hands it off to Cam, the budget cap refuses a launch until Ada overrides
-// it, and a crashing agent lands failed with its partial work committed as
-// wip.
+// connect, tailnet-only members are refused with the banner). The workspace
+// is administered over the control channel, then the members collaborate
+// through the fake agent: Cam steers Bo's run, Bo hands it off to Cam, the
+// budget cap refuses a launch until Ada overrides it, and a crashing agent
+// lands failed with its partial work committed as wip.
 func TestIntegrationMultiMember(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

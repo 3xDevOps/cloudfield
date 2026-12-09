@@ -1752,7 +1752,7 @@ export interface AgentDefinition {
 }
 
 // POST /local/v1/<verb> results (internal/localgw/local.go); only a gateway
-// with the user's repository and SSH key serves these.
+// with the user's repository and link serves these.
 
 /** link.status: whether this gateway has a linked server and repository. */
 export interface LinkStatus {

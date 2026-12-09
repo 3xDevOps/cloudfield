@@ -2,7 +2,7 @@
 // aether CLI verbs and the local gateway's /local/v1 surface: linking a
 // repository, pulling run branches, scaffolding images, installing the
 // sync daemon, and managing live-overlay sync sessions. Everything here
-// runs with the user's own repository and SSH key; nothing talks to the
+// runs with the user's own repository and link; nothing talks to the
 // server directly - callers supply server-derived inputs (workspace IDs,
 // pull coordinates, dialed streams).
 package localops

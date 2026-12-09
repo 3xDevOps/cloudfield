@@ -53,11 +53,11 @@ func SelfRunsAs(name string) bool {
 	return err == nil && selfupdate.RunsAs(self, name)
 }
 
-// LinkCommand is the `<name> link` command that links cfg's server
-// again: with --name for a named profile, which it saves into, with --edge for an edge link whenever a link
-// by server id alone would pick another edge, and with --addr for an edge
-// link that also has a direct address. With no server it names a
-// placeholder for one.
+// LinkCommand is the `<name> link` command that links cfg's server again:
+// with --name for a named profile, which it saves into, with --edge for an
+// edge link whenever a link by server id alone would pick another edge, and
+// with --addr for an edge link that also has a direct address. With no
+// server it names a placeholder for one.
 func LinkCommand(name string, cfg Config) string {
 	target := "<server-address-or-id>"
 	if server := cmp.Or(cfg.ServerID, cfg.Addr); server != "" {
