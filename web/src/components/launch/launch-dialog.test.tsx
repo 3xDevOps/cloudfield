@@ -278,6 +278,8 @@ describe('saved launch draft', () => {
     expect(screen.getByText('second closed')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: '1 more closed draft' }))
     expect(screen.getAllByRole('button', { name: 'Restore' })).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Show fewer', expanded: true }))
+    expect(screen.getAllByRole('button', { name: 'Restore' })).toHaveLength(1)
   })
 
   it('keeps the typed form when a restore cannot be saved', async () => {

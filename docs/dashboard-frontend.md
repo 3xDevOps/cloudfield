@@ -3398,7 +3398,8 @@ and **New session** restore the draft.
 **X**, and closing the phone sheet, never delete a draft: a form with task
 text joins the closed drafts. **New session** then opens a fresh form with
 the newest closed draft at its top: its task, "Closed <time ago>",
-**Restore** and **Discard**. **N more closed drafts** lists the others.
+**Restore** and **Discard**. **N more closed drafts** lists the others and
+**Show fewer** hides them.
 **Restore** loads that draft into the form; a task typed in the fresh
 form joins the closed drafts in its place. A closed draft stays until it is
 restored or discarded, even after another launch; a form closed while its own

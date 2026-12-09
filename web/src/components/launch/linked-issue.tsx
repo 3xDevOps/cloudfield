@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { History, Linear } from '@/components/icons'
+import { ChevronRight, History, Linear } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import type { LaunchDraft } from '@/components/launch/draft'
 import { timeAgo } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import type { LinearLink } from '@/lib/types'
 
 /** The launch sends `link.url` as linear_issue_url; this is where that shows and can be undone. */
@@ -73,8 +74,9 @@ export function ClosedDrafts({ drafts, onRestore, onDiscard }: { drafts: LaunchD
         </Callout>
       ))}
       {older.length > 0 && (
-        <Button type="button" variant="quiet" size="sm" className="self-start" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? 'Show only the newest draft' : `${older.length} more closed ${older.length === 1 ? 'draft' : 'drafts'}`}
+        <Button type="button" variant="quiet" size="sm" className="self-start text-ui-sm" aria-expanded={all} onClick={() => setAll(!all)}>
+          <ChevronRight aria-hidden className={cn('size-3.5 transition-transform motion-reduce:transition-none', all && 'rotate-90')} />
+          {all ? 'Show fewer' : `${older.length} more closed ${older.length === 1 ? 'draft' : 'drafts'}`}
         </Button>
       )}
     </section>
