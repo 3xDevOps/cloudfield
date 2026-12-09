@@ -138,7 +138,11 @@ sign-in:
 cfd member link --github dana --member <member-id>
 ```
 
-or on the server itself, which also works for an admin who can no longer sign
+A server from before GitHub-only sign-in would link the account to you
+instead, so the CLI stops first with `--member: server <version> links an
+account only to your own member; update the server with cfd server update`.
+
+Or on the server itself, which also works for an admin who can no longer sign
 in:
 
 ```sh

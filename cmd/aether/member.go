@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -169,6 +170,16 @@ func memberLink(args []string) error {
 	}
 	params := protocol.MemberIdentityLinkParams{Login: *github, Email: *email, MemberID: *member}
 	return withControl(func(c *protocol.Client) error {
+		// An older server drops member_id and binds the account to the caller.
+		if *member != "" {
+			var info protocol.ServerInfoResult
+			if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+				return err
+			}
+			if !slices.Contains(info.Features, protocol.FeatureLinkMember) {
+				return fmt.Errorf("--member: server %s links an account only to your own member; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
+			}
+		}
 		var res protocol.MemberInvitationResult
 		if err := c.Call(protocol.MethodMemberIdentityLink, params, &res); err != nil {
 			return err

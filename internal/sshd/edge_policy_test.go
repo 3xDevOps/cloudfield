@@ -125,6 +125,10 @@ func TestSuperAdminLinksAnotherMember(t *testing.T) {
 	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
+	var info protocol.ServerInfoResult
+	if err := controlClient(t, e).Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil || !slices.Contains(info.Features, protocol.FeatureLinkMember) {
+		t.Fatalf("server.info features = %v, %v; want %q, which the CLI checks before --member", info.Features, err, protocol.FeatureLinkMember)
+	}
 	_, kay := addKeyMember(t, e, "Kay", domain.RoleCollaborator, false)
 	link := protocol.MemberIdentityLinkParams{Login: "kay", MemberID: string(kay.ID)}
 	adminKey, _ := addMember(t, e, "Ada", domain.RoleAdmin, false)

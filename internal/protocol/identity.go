@@ -114,6 +114,10 @@ type MemberIdentityLinkParams struct {
 	MemberID string `json:"member_id,omitempty"`
 }
 
+// FeatureLinkMember marks a server whose member.identity.link takes
+// member_id. An older server drops it and links the caller's own member.
+const FeatureLinkMember = "link-member"
+
 // MemberInvitationResult is the result of member.invitation.create and
 // member.identity.link. Link is the join link, the only copy of its
 // secret; ServerID is the server's edge id.
