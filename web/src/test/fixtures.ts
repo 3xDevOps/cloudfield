@@ -901,6 +901,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     localLinkReset: vi.fn(async () => ({ deleted: '/config/aether' })),
     localEdgeStatus: vi.fn(async () => ({ edges: [] })),
     localEdgeLogin: vi.fn(async () => needsOverride('localEdgeLogin')),
+    localEdgeLogout: vi.fn(async (edge: string) => ({ edge })),
     localEdgeServers: vi.fn(async () => needsOverride('localEdgeServers')),
     localEdgeHostKey: vi.fn(async () => needsOverride('localEdgeHostKey')),
     localEdgeLink: vi.fn(async () => needsOverride('localEdgeLink')),

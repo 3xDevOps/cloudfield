@@ -640,6 +640,11 @@ div.xterm .xterm-viewport {
     transition: transform 520ms var(--ease-standard);
   }
 
+  .launch-splash--landed .launch-splash__lockup {
+    opacity: 0;
+    transition: opacity 160ms var(--ease-standard);
+  }
+
   .launch-splash__field {
     position: absolute;
     inset: 0;
@@ -674,6 +679,11 @@ div.xterm .xterm-viewport {
     width: 100%;
     height: auto;
     overflow: visible;
+  }
+
+  /* The opening waits on its first frame until launch-splash.tsx says the app is idle. */
+  .launch-splash:not(.launch-splash--playing) .launch-splash__lockup * {
+    animation-play-state: paused;
   }
 
   /* Delays are set per element from T in launch-splash-opening.tsx. */
@@ -751,8 +761,9 @@ div.xterm .xterm-viewport {
     }
   }
 
-  /* The first screen's headline, sentence and action rise in one after another;
-     while the splash is up they wait, and the logo it lands on stays hidden. */
+  /* The first screen's headline, sentence and action rise in one after another,
+     from the last third of the splash's glide; the logo it lands on stays
+     hidden until the glide ends. */
   .signin-rise > * {
     animation: signin-rise 260ms var(--ease-enter) both;
   }
@@ -765,7 +776,7 @@ div.xterm .xterm-viewport {
     animation-delay: 150ms;
   }
 
-  :root[data-splash] .signin-rise > *,
+  :root[data-splash]:not([data-splash='rise']) .signin-rise > *,
   :root[data-splash] [data-splash-target] {
     animation: none;
     opacity: 0;

@@ -2,16 +2,17 @@
 // this screen never sees it.
 
 import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
 import { GitHub } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { CopyButton } from '@/components/ui/copy-button'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import { Spinner } from '@/components/ui/spinner'
 import type { Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
+import { copyText } from '@/lib/clipboard'
 import { edgeHost, message, providerName } from '@/lib/format'
 import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeStatus, EdgeStatusNotice } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
@@ -30,14 +31,16 @@ export type Phase =
 type SignedInEdge = { edge: string; account: EdgeAccount }
 
 // Pre-wrapped: a server's refusal lists the commands that fix it, one per line.
-export function ErrorLine({ children }: { children: string }) {
-  return <Callout tone="failed" role="alert" className="self-stretch text-left whitespace-pre-wrap">{children}</Callout>
+export function ErrorLine({ title, children }: { title?: string; children: string }) {
+  return <Callout tone="failed" role="alert" title={title} className="self-stretch text-left whitespace-pre-wrap">{children}</Callout>
 }
 
 export type SignIn = {
   phase: Phase
   setPhase: Dispatch<SetStateAction<Phase>>
   error: string | null
+  /** The error says why a saved sign-in stopped working, not why one in progress failed. */
+  revoked: boolean
   starting: boolean
   signIn: () => Promise<void>
   /** Back to signing in, saying why. */
@@ -101,6 +104,7 @@ function useEdgeNotices(client: Api, signedIn: boolean): EdgeStatus | null {
 function useEdgeSignIn(client: Api, edge?: string): SignIn {
   const [phase, setPhase] = useState<Phase>({ name: 'checking' })
   const [error, setError] = useState<string | null>(null)
+  const [revoked, setRevoked] = useState(false)
   const [starting, setStarting] = useState(false)
 
   useEffect(() => {
@@ -113,6 +117,7 @@ function useEdgeSignIn(client: Api, edge?: string): SignIn {
         : { name: 'checking' },
     )
     setError(null)
+    setRevoked(false)
     void (async () => {
       try {
         const status = await client.localEdgeStatus()
@@ -193,6 +198,7 @@ function useEdgeSignIn(client: Api, edge?: string): SignIn {
   const signIn = async () => {
     setStarting(true)
     setError(null)
+    setRevoked(false)
     // Opened before the await so it is not blocked as a popup. The desktop
     // shell refuses blank windows and opens the address in the system browser.
     const popup = window.open('about:blank', '_blank')
@@ -212,39 +218,45 @@ function useEdgeSignIn(client: Api, edge?: string): SignIn {
 
   const signOut = (why: string) => {
     setError(why)
+    setRevoked(true)
     setPhase({ name: 'signed-out' })
   }
 
-  return { phase, setPhase, error, starting, signIn, signOut }
+  return { phase, setPhase, error, revoked, starting, signIn, signOut }
 }
 
 /** The sign-in button, then the code to confirm while the gateway waits. */
-function SignInBody({ signIn: { phase, error, starting, signIn } }: { signIn: SignIn }) {
+function SignInBody({ signIn: { phase, setPhase, error, revoked, starting, signIn } }: { signIn: SignIn }) {
   const code = useRef<HTMLSpanElement>(null)
   return (
-    <div className="flex w-full max-w-xs flex-col items-center gap-4">
-      {error && <ErrorLine>{error}</ErrorLine>}
+    <div className="flex w-full flex-col items-center gap-4">
+      {error && <ErrorLine title={phase.name !== 'signed-out' ? undefined : revoked ? 'Signed out.' : 'Sign-in did not finish.'}>{error}</ErrorLine>}
       {phase.name === 'waiting' ? (
         <>
-          <div className="flex flex-col items-center gap-2">
-            <p className="text-ui text-muted">Enter this code in your browser</p>
-            <div className="flex items-center gap-1 rounded-panel border border-seam bg-chrome py-1.5 pr-1.5 pl-4">
-              <span ref={code} className="font-code text-stat text-text select-all">{phase.login.user_code}</span>
-              <CopyButton text={phase.login.user_code} label="Copy code" source={code} />
-            </div>
-          </div>
-          <Button className="h-9 w-full" onClick={() => window.open(phase.login.verification_uri, '_blank', 'noopener,noreferrer')}>
-            Open the sign-in page
+          <span ref={code} className="rounded-panel border border-seam bg-chrome px-4 py-1.5 font-code text-stat text-text select-all">
+            {phase.login.user_code}
+          </span>
+          <Button
+            className="h-9 w-full"
+            onClick={() => {
+              void copyText(phase.login.user_code, code.current)
+              window.open(phase.login.verification_uri, '_blank', 'noopener,noreferrer')
+            }}
+          >
+            Copy code and open sign-in page
           </Button>
           <p role="status" className="flex items-center gap-2 text-ui-sm text-muted">
             <Spinner />
             Waiting for you to confirm the code
           </p>
+          <Button variant="quiet" onClick={() => setPhase({ name: 'signed-out' })}>
+            Cancel
+          </Button>
         </>
       ) : phase.name === 'signed-out' ? (
         <Button className="h-9 w-full" disabled={starting} onClick={() => void signIn()}>
           <GitHub aria-hidden />
-          {starting ? 'Signing in…' : 'Sign in with GitHub'}
+          {starting ? 'Signing in…' : error ? 'Sign in again' : 'Sign in with GitHub'}
         </Button>
       ) : (
         <div className="h-9" />
@@ -254,7 +266,7 @@ function SignInBody({ signIn: { phase, error, starting, signIn } }: { signIn: Si
 }
 
 const leads: Record<'none' | HandedLink['kind'], string> = {
-  none: 'Every computer you sign in on reaches the same servers.',
+  none: 'Use your GitHub account to find your servers.',
   join: 'Sign in with the GitHub account your invitation names to join its server.',
   claim: 'Sign in with GitHub to claim your new server. You become its admin.',
 }
@@ -298,7 +310,7 @@ export function EdgeSignIn({
     return (
       <div key="sign-in" className={cn('signin-rise flex w-full flex-col items-center gap-2 text-center', phase.name === 'checking' && 'invisible')}>
         <h1 className="text-title text-text">Sign in to Cloudfield</h1>
-        <p className="text-ui text-muted">{leads[link?.kind ?? 'none']}</p>
+        <p className="text-ui text-muted">{phase.name === 'waiting' ? 'Enter this code in your browser.' : leads[link?.kind ?? 'none']}</p>
         <div key={phase.name} className="mt-6 flex w-full justify-center">
           <SignInBody signIn={signIn} />
         </div>
@@ -309,14 +321,26 @@ export function EdgeSignIn({
   const picked = phase.edges.find((e) => e.edge === phase.chosen)
   const shown = picked ?? phase.edges[0]
   const login = shown.account.login ?? shown.account.email ?? shown.account.name ?? shown.account.subject
+  const leave = async () => {
+    try {
+      await client.localEdgeLogout(shown.edge)
+      setPhase(signedInPhase(await client.localEdgeStatus(), edge) ?? { name: 'signed-out' })
+    } catch (err) {
+      toast.error(message(err))
+    }
+  }
   return (
-    <div key="servers" className="signin-rise flex w-full flex-col items-center gap-2 text-center">
+    <div key="servers" data-signed-in className="signin-rise flex w-full flex-col items-center gap-2 text-center">
       <h1 className="text-title text-text">Your servers</h1>
-      <p className="flex items-center gap-2 text-ui text-muted">
+      <p className="flex flex-wrap items-center justify-center gap-x-2 text-ui text-muted">
         <Avatar name={login} size="header" />
         <span>
           Signed in as <span className="font-medium text-text">{shown.account.login ? `@${login}` : login}</span>
         </span>
+        <span aria-hidden>·</span>
+        <Button variant="quiet" onClick={() => void leave()}>
+          Sign out
+        </Button>
       </p>
       <div className="mt-6 flex w-full flex-col gap-4 text-left">
         <EdgeChoice edges={phase.edges} chosen={phase.chosen} notices={notices} onChoose={(e) => setPhase({ ...phase, chosen: e })} />

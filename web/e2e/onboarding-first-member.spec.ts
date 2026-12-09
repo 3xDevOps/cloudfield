@@ -13,7 +13,7 @@ test('an unlinked computer opens on one sign-in screen, whose button reaches the
   await page.goto(alice.url)
 
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeVisible()
-  await expect(page.getByText('Every computer you sign in on reaches the same servers.')).toBeVisible()
+  await expect(page.getByText('Use your GitHub account to find your servers.')).toBeVisible()
   await expect(page.getByRole('button')).toHaveText(['Sign in with GitHub'])
   await expect(page.getByRole('navigation', { name: 'Cloudfield' })).toHaveCount(0)
   expect(await page.locator('body').innerText()).not.toMatch(/relay|edge|tailnet|SSH/i)
@@ -24,7 +24,7 @@ test('an unlinked computer opens on one sign-in screen, whose button reaches the
   await expect(page.getByText('Sign in with GitHub to claim your new server. You become its admin.')).toBeVisible()
   await page.getByRole('button', { name: 'Sign in with GitHub' }).click()
   await expect(page.getByRole('main').getByRole('alert')).toContainText('127.0.0.1:9')
-  await expect(page.getByRole('button', { name: 'Sign in with GitHub' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Sign in again' })).toBeEnabled()
 })
 
 test('the first member creates a workspace and seeds it', async ({ page, aether }) => {

@@ -16,8 +16,12 @@ const MIN_VISIBLE_MS = 600
 const MAX_VISIBLE_MS = 2500
 /** The fade in index.css runs 260ms; unmount as it finishes. */
 const FADE_MS = 260
-/** The landing glide in index.css runs 520ms; unmount as it finishes. */
+/** The landing glide in index.css runs 520ms. */
 const LAND_MS = 520
+/** The landed lockup's fade into the screen's own logo in index.css runs 160ms. */
+const SETTLE_MS = 160
+/** The opening plays once the app is idle, or after this long however busy it is. */
+const IDLE_WAIT_MS = 1000
 
 const SHOWN_KEY = 'aether.launchSplashShown'
 
@@ -58,21 +62,23 @@ export function LaunchSplash() {
   // what the member needs to read, not an opening that never ends.
   const failed = useStore((s) => s.hydrationError !== null)
   const [held, setHeld] = useState(true)
+  const [playing, setPlaying] = useState(false)
   const [opened, setOpened] = useState(false)
   const [capped, setCapped] = useState(false)
-  const [leaving, setLeaving] = useState<'fade' | 'land' | null>(null)
+  const [leaving, setLeaving] = useState<'fade' | 'land' | 'landed' | null>(null)
   const [removed, setRemoved] = useState(false)
   const splash = useRef<HTMLDivElement>(null)
+  const landed = leaving === 'landed'
 
   // The sign-in screen keeps its logo and words back while this is set.
   useLayoutEffect(() => {
-    if (!show || removed) return
+    if (!show || removed || landed) return
     const root = document.documentElement
     root.dataset.splash = ''
     return () => {
       delete root.dataset.splash
     }
-  }, [show, removed])
+  }, [show, removed, landed])
 
   useEffect(() => {
     // The shell session counts as launched whether or not the splash played,
@@ -86,14 +92,23 @@ export function LaunchSplash() {
     }
     if (!show) return
     const hold = window.setTimeout(() => setHeld(false), MIN_VISIBLE_MS)
-    const open = window.setTimeout(() => setOpened(true), OPENING_MS)
     const cap = window.setTimeout(() => setCapped(true), MAX_VISIBLE_MS)
+    // The opening runs on the clock, and a launch is when the app is busiest:
+    // started at once, it would jump ahead after each long task.
+    let live = true
+    window.requestIdleCallback(() => live && setPlaying(true), { timeout: IDLE_WAIT_MS })
     return () => {
+      live = false
       window.clearTimeout(hold)
-      window.clearTimeout(open)
       window.clearTimeout(cap)
     }
   }, [show])
+
+  useEffect(() => {
+    if (!playing) return
+    const open = window.setTimeout(() => setOpened(true), OPENING_MS)
+    return () => window.clearTimeout(open)
+  }, [playing])
 
   useEffect(() => {
     if (!show || leaving || held || !(hydrated || failed || capped)) return
@@ -108,9 +123,29 @@ export function LaunchSplash() {
   }, [show, leaving, held, hydrated, failed, capped, opened])
 
   useEffect(() => {
-    if (!leaving) return
-    const remove = window.setTimeout(() => setRemoved(true), leaving === 'land' ? LAND_MS : FADE_MS)
-    return () => window.clearTimeout(remove)
+    if (leaving === 'fade' || leaving === 'landed') {
+      const remove = window.setTimeout(() => setRemoved(true), leaving === 'fade' ? FADE_MS : SETTLE_MS)
+      return () => window.clearTimeout(remove)
+    }
+    if (leaving !== 'land') return
+    // The screen's own logo shows only once the glide has ended, under the
+    // lockup as it fades: a lockup rastered mid-glide draws its strokes a
+    // little heavier than the logo does. The timer covers a glide with no
+    // distance to travel, which ends without a transitionend.
+    const lockup = splash.current!.querySelector('.launch-splash__lockup')!
+    const settle = (e: Event) => {
+      if (e.target === lockup) setLeaving('landed')
+    }
+    lockup.addEventListener('transitionend', settle)
+    const rise = window.setTimeout(() => {
+      document.documentElement.dataset.splash = 'rise'
+    }, (LAND_MS * 2) / 3)
+    const end = window.setTimeout(() => setLeaving('landed'), LAND_MS + 100)
+    return () => {
+      lockup.removeEventListener('transitionend', settle)
+      window.clearTimeout(rise)
+      window.clearTimeout(end)
+    }
   }, [leaving])
 
   if (!show || removed) return null
@@ -118,10 +153,10 @@ export function LaunchSplash() {
   return (
     <div
       ref={splash}
-      className={`launch-splash${leaving === 'fade' ? ' launch-splash--leaving' : leaving === 'land' ? ' launch-splash--landing' : ''}`}
+      className={`launch-splash${playing ? ' launch-splash--playing' : ''}${leaving === 'fade' ? ' launch-splash--leaving' : leaving === 'land' ? ' launch-splash--landing' : landed ? ' launch-splash--landing launch-splash--landed' : ''}`}
       aria-hidden="true"
     >
-      <Opening />
+      <Opening mode={leaving ? 'still' : playing ? 'playing' : 'asleep'} />
     </div>
   )
 }

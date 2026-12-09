@@ -804,8 +804,8 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 		t.Errorf("want Sysbox output, then the claim link, then the next steps:\n%s", got)
 	}
 	if !strings.HasSuffix(got, "\n       "+serversetup.ActivateCommand+"\n"+installStep(2)+
-		"  3. on your computer: in the Cloudfield app's Connect step choose Cloudfield relay, sign in\n"+
-		"     with GitHub and paste the claim link above; in a terminal:\n"+
+		"  3. on your computer: in the Cloudfield app, sign in with GitHub and paste\n"+
+		"     the claim link above; in a terminal:\n"+
 		"       cloudfield login\n"+
 		"       cloudfield link --claim "+code+"\n"+mcpStep(4)) {
 		t.Errorf("output does not end on starting the server, claiming it and adding it to ChatGPT or Claude:\n%s", got)
@@ -857,8 +857,7 @@ func TestPrintNextStepsNamesTheTailnetHost(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := installStep(2) +
-			"  3. on your computer, on the same tailnet: in the Cloudfield app's Connect step choose\n" +
-			"     Tailscale and enter " + tc.link + "; in a terminal:\n" +
+			"  3. on your computer, on the same tailnet, in a terminal:\n" +
 			"       cloudfield link " + tc.link + "\n" + tc.open
 		if !strings.HasSuffix(out.String(), want) || strings.Contains(out.String(), "<this-host>") {
 			t.Errorf("addr %s, web-port %s: next steps do not end on linking %s:\n%s", tc.addr, tc.web, tc.link, out.String())
@@ -895,7 +894,7 @@ func TestPrintNextStepsFollowsTheSavedTailnetConfig(t *testing.T) {
 	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "code", true, "box.tail1234.ts.net"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "cloudfield link box.tail1234.ts.net\n  4. or, on a computer off the tailnet: in the Cloudfield app's Connect step choose Cloudfield relay") {
+	if !strings.Contains(out.String(), "cloudfield link box.tail1234.ts.net\n  4. or, on a computer off the tailnet: in the Cloudfield app, sign in with GitHub") {
 		t.Errorf("the claim does not read as the alternative to the tailnet link:\n%s", out.String())
 	}
 }

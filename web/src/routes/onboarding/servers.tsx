@@ -1,20 +1,22 @@
-import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
 import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { CopyButton } from '@/components/ui/copy-button'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusDot } from '@/components/ui/status-dot'
 import { ApiError, type Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import type { EdgeAccount, EdgeLinkResult, EdgeServer, Member } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
+import { cn } from '@/lib/utils'
 import { roleLabel } from '@/routes/members/roster'
 import { ErrorLine, type SignIn } from '@/routes/onboarding/edge-link'
 
@@ -120,8 +122,8 @@ export function ServerPicker({
 
   const linkRow = join ? (
     <InsetListItem className="flex-wrap">
-      <StatusDot tone={invited ? (invited.online ? 'done' : 'neutral') : 'neutral'} />
-      <Row name={invited?.name ?? join.server} meta={`Invite link${invited ? ` · ${role(invited.role)}` : ''}`} />
+      <Presence />
+      <Row name={invited?.name ?? join.server} meta={invited ? `${role(invited.role)} · Invite link` : 'Invite link'} />
       <Button size="sm" disabled={busy !== null} aria-label={`Join ${invited?.name ?? join.server}`} onClick={() => void open('link', () => client.localEdgeJoin(link!.link))}>
         {busy === 'link' ? 'Joining…' : 'Join'}
       </Button>
@@ -129,7 +131,7 @@ export function ServerPicker({
     </InsetListItem>
   ) : claim ? (
     <InsetListItem className="flex-wrap">
-      <StatusDot tone="neutral" />
+      <Presence />
       <Row name="Your new server" meta={`Claim link · makes ${login} its admin`} />
       <Button size="sm" disabled={busy !== null} onClick={() => void open('link', () => client.localEdgeClaim(claim.code, edge))}>
         {busy === 'link' ? 'Claiming…' : 'Claim'}
@@ -138,6 +140,7 @@ export function ServerPicker({
     </InsetListItem>
   ) : null
 
+  const none = servers?.length === 0 && !linkRow
   return (
     <div className="flex w-full flex-col gap-6">
       {retired && notice}
@@ -152,7 +155,12 @@ export function ServerPicker({
         </div>
       )}
       {!retired && notice}
-      {!retired && (
+      {!retired && none && (
+        <EmptyState title="No servers yet" className="py-2">
+          Ask an admin to invite {login}, or set up a server.
+        </EmptyState>
+      )}
+      {!retired && !none && (
         <InsetList aria-label="Your servers">
           {linkRow}
           {loading && [0, 1].map((n) => (
@@ -162,7 +170,7 @@ export function ServerPicker({
           ))}
           {listed.map((server) => (
             <InsetListItem key={server.id} className="flex-wrap">
-              <StatusDot tone={server.online ? 'done' : 'neutral'} />
+              <Presence online={server.online} />
               <Row name={server.name} meta={`${role(server.role)} · ${server.online ? 'Online' : 'Offline'}`} />
               {current?.server === server.id ? (
                 <Button size="sm" variant="secondary" aria-label={`Open ${server.name}`} onClick={current.open}>
@@ -186,16 +194,21 @@ export function ServerPicker({
               {refusal(server.id)}
             </InsetListItem>
           ))}
-          {servers?.length === 0 && !linkRow && (
-            <InsetListItem className="justify-center text-center text-muted">
-              No servers yet. Ask an admin to invite {login}.
-            </InsetListItem>
-          )}
         </InsetList>
       )}
       {!retired && <LinkField onLink={onLink} />}
-      {!retired && <OwnServer />}
+      {!retired && (servers !== null || error) && <OwnServer defaultOpen={none} />}
     </div>
+  )
+}
+
+/** Filled when the edge sees the server online. A link's row leaves the slot
+ * empty: its server is not this account's yet. */
+function Presence({ online }: { online?: boolean }) {
+  return (
+    <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
+      {online !== undefined && <span className={cn('size-2 rounded-full', online ? 'bg-state-done' : 'border border-icon-faint')} />}
+    </span>
   )
 }
 
@@ -210,12 +223,16 @@ function Row({ name, meta }: { name: string; meta: string }) {
 
 /** The one step between a listed server and trusting it on this computer. */
 function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: boolean; onTrust: () => void; onCancel: () => void }) {
+  const id = useRef<HTMLElement>(null)
   return (
     <section aria-label={`Check ${server.name}`} className="flex basis-full flex-col items-start gap-2 rounded-control bg-chrome p-3 text-ui-sm text-muted">
       <p className="text-text">Check this server ID with an admin before you open {server.name} on this computer.</p>
-      <p className="self-stretch rounded-control border border-seam bg-canvas px-2 py-1 font-code break-all text-text select-all">{server.id}</p>
+      <span className="flex items-center gap-1 self-stretch">
+        <code ref={id} className="min-w-0 font-code break-all text-text select-all">{server.id}</code>
+        <CopyButton text={server.id} label="Copy server ID" source={id} />
+      </span>
       <p>
-        They see it with <Code>sudo cloudfield-server edge status</Code>.
+        They see it with <Code className="bg-canvas whitespace-nowrap">sudo cloudfield-server edge status</Code>.
       </p>
       <div className="mt-1 flex gap-2">
         <Button size="sm" disabled={busy} onClick={onTrust}>
@@ -275,10 +292,11 @@ function LinkField({ onLink }: { onLink: (link: HandedLink) => void }) {
   )
 }
 
-function OwnServer() {
+function OwnServer({ defaultOpen }: { defaultOpen: boolean }) {
   return (
-    <Collapsible>
-      <CollapsibleTrigger className="w-auto text-muted">Set up your own server</CollapsibleTrigger>
+    <Collapsible defaultOpen={defaultOpen}>
+      {/* Pulled left by its padding and the chevron's inset, so the arrow lines up with the label above. */}
+      <CollapsibleTrigger className="-ml-2 w-auto text-muted">Set up your own server</CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5 text-ui-sm text-muted">
         <p>On a Linux machine with Docker, run:</p>
         <CopyableCommand wrap command={installCommand} />

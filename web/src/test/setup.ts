@@ -88,6 +88,10 @@ HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElemen
 // to animate toward.
 const svgProto = SVGElement.prototype as unknown as { getTotalLength?: () => number }
 if (!svgProto.getTotalLength) svgProto.getTotalLength = () => 100
+// jsdom has no idle callbacks; a browser runs one once its queue is empty.
+if (!window.requestIdleCallback) {
+  window.requestIdleCallback = (callback) => window.setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 0 }), 0)
+}
 globalThis.ResizeObserver = class {
   observe() {}
   unobserve() {}
