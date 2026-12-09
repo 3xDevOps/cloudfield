@@ -9675,8 +9675,8 @@ Categories:
   finds no daemon.
   **Danger zone** comes last, with a red **Clear local state** button. Its
   confirmation dialog names what goes - `config.json`, the edge device key
-  and tokens, and the dashboard's saved settings - and what stays: the SSH
-  key, the clone and the server's data. Confirming calls `link.reset`,
+  and tokens, and the dashboard's saved settings - and what stays: the clone
+  and the server's data. Confirming calls `link.reset`,
   clears `localStorage` and reloads into onboarding, so the computer can link
   to a different server from scratch. A refusal stays in the dialog.
 - **Server**: the server version and protocol, **Check for updates…** (named
