@@ -1,7 +1,8 @@
 # The MCP bridge
 
 Cloudfield's MCP bridge is an in-container MCP server for six coordination
-tools and two team memory tools, registered automatically for Enhanced sessions
+tools, a seventh (`aether_withdraw`) where the workspace has questions on, and
+two team memory tools, registered automatically for Enhanced sessions
 and manually elsewhere. The canonical agent interface is the
 `cloudfield-internal` CLI (`aether-internal` in containers created before the
 rename and in micro VM sessions), which is available in every managed
@@ -100,7 +101,8 @@ identity claim.
 
 ## The tool surface
 
-The bridge exposes eight tools, and four subsession tools on servers that
+The bridge exposes eight tools, nine where the workspace has questions on,
+and four subsession tools on servers that
 offer [subsessions](coordination.md#subsessions). Their parameters, receipts,
 authorization rules, limits, idempotency behavior, and durable storage map to
 the established v3 session socket methods. This is the bridge's complete

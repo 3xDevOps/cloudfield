@@ -853,7 +853,8 @@ for theirs, the words for an answer in words, "through <name>" with the
 server's `answered_through`, a connector or the Assistant's grant); an
 answer after the default, with the default it took; "Went ahead on its
 default: <label>"; who dismissed it; "Not answered here: the session got a
-prompt or reported again" for a superseded one; any other state as the
+prompt or reported again" for a superseded one; "The session withdrew it"
+for a withdrawn one; any other state as the
 server names it. "Its pick: <label>" follows, muted, when the session
 picked otherwise. An answer has the done tone, a default the held tone,
 and a question closed without an answer the closed tone. There are no
