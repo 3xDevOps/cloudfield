@@ -21,6 +21,7 @@ import (
 
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/version"
 	"github.com/coder/websocket"
@@ -594,7 +595,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	}
 	if stored, serr := a.state.Notices(a.serverID); serr == nil && !stored.Received.Before(start) {
 		if n, ok := stored.For(a.origin); ok {
-			slog.Warn("edge: "+NoticeLine(n, "sudo cloudfield-server edge move "+shellquote.Quote(n.Replacement)+
+			slog.Warn("edge: "+NoticeLine(n, "sudo "+selfupdate.ServerCommand()+" edge move "+shellquote.Quote(n.Replacement)+
 				" (with the service's --config <file>, if it has one) if edge-url there still names "+a.origin), "edge", a.origin, "replacement", n.Replacement, "date", n.Date, "first_use", e.pinned)
 		}
 	}
@@ -650,7 +651,7 @@ func (a *Agent) reconcileOwner(s *session, state string) error {
 		}
 		return s.send(edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(*owner)})
 	}
-	slog.Warn("edge: the edge records an owner this server does not have for its key; reporting the server ownerless. Claim it with a code from `cloudfield-server edge claim-code`",
+	slog.Warn("edge: the edge records an owner this server does not have for its key; reporting the server ownerless. Claim it with a code from `"+selfupdate.ServerCommand()+" edge claim-code`",
 		"edge", a.origin)
 	return s.send(edgeproto.Ownerless{})
 }
@@ -669,7 +670,7 @@ func (a *Agent) forgetOwner() error {
 	if err := a.state.ClearOwner(); err != nil {
 		return err
 	}
-	slog.Warn("edge: the edge does not know this server's owner; claim it again with a code from `cloudfield-server edge claim-code`",
+	slog.Warn("edge: the edge does not know this server's owner; claim it again with a code from `"+selfupdate.ServerCommand()+" edge claim-code`",
 		"edge", a.origin, "owner_provider", owner.Provider, "owner_subject", owner.Subject)
 	return nil
 }

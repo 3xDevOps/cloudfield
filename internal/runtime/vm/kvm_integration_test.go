@@ -850,8 +850,8 @@ func TestKVMDictationVM(t *testing.T) {
 		out := &outputBuffer{}
 		id, startErr := r.StartDictation(t.Context(), runtime.DictationSpec{
 			Owner: "i9test", Image: "docker.io/library/ubuntu:24.04", User: "65534:65534",
-			Entrypoint: append([]string{"/aether-dictation", "-test.run", "^TestKVMEngineNow$", "--"}, args...),
-			ReadOnly:   map[string]string{self: "/aether-dictation"},
+			Entrypoint: append([]string{"/cloudfield-dictation", "-test.run", "^TestKVMEngineNow$", "--"}, args...),
+			ReadOnly:   map[string]string{self: "/cloudfield-dictation"},
 			Writable:   map[string]string{sock: "/run/dictation"}, Socket: "engine.sock",
 			CPUs: 1, MemoryBytes: 1 << 30, Output: out,
 		})

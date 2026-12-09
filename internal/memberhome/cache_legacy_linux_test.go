@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
 func writeLegacyFile(t *testing.T, home, relative, content string) string {
@@ -208,7 +209,7 @@ func TestLegacyStagingNeverFollowsReplacedParent(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(home, ".cache")); err != nil {
 		t.Fatal(err)
 	}
-	if err := renameCacheEntry(source, "pip", target, ".legacy-cache-2"); err != nil {
+	if err := rootfs.RenameNoReplace(source, "pip", target, ".legacy-cache-2"); err != nil {
 		t.Fatal(err)
 	}
 	if err := removeCacheDirectory(t.Context(), target, ".legacy-cache-2", filepath.Join(manager.CacheRoot(), "member", CachePoolRuns, ".legacy-cache-2"), manager.removeHome); err != nil {

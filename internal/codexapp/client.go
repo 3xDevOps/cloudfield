@@ -111,7 +111,7 @@ func Dial(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Clie
 	c := &Client{input: w, cfg: cfg, threads: make(map[string]bool), unread: make(map[string]threadStatus), unloaded: make(map[string]bool)}
 	c.conn = acp.NewConnection(c.handle, w, r)
 	info := map[string]any{
-		"clientInfo": map[string]string{"name": "aether", "title": "Cloudfield", "version": version.String()},
+		"clientInfo": map[string]string{"name": "cloudfield", "title": "Cloudfield", "version": version.String()},
 		// Codex 0.131.0 lists a thread's turns only for a client that opts in.
 		"capabilities": map[string]bool{"experimentalApi": true},
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/gitview"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // View is git that started in a view of an engine's checkouts folder.
@@ -40,8 +41,8 @@ type OldKernelError struct {
 
 func (e *OldKernelError) Error() string {
 	return fmt.Sprintf("gitengine: %v: the view staging git runs in needs Linux 5.14 or newer; this host runs Linux %s. "+
-		"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; "+
-		"the server then runs staging git without a view.", e.err, e.Release)
+		"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo %s config set git-view false`; "+
+		"the server then runs staging git without a view.", e.err, e.Release, selfupdate.ServerCommand())
 }
 
 func (e *OldKernelError) Unwrap() error { return e.err }

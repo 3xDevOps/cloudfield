@@ -175,6 +175,7 @@ export function WorkGroup({
   expanded,
   controls,
   wrap,
+  className,
   onToggle,
 }: {
   summary: React.ReactNode
@@ -182,6 +183,7 @@ export function WorkGroup({
   expanded: boolean
   controls?: string
   wrap?: boolean
+  className?: string
   onToggle: () => void
 }) {
   return (
@@ -195,6 +197,7 @@ export function WorkGroup({
         focusRingInset,
         'flex w-full min-w-0 items-center gap-2 rounded-control text-left text-ui-sm text-muted hover:text-text',
         wrap ? 'min-h-6 py-0.5 coarse:min-h-11' : 'h-6 coarse:h-11',
+        className,
       )}
     >
       <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />

@@ -18,6 +18,7 @@ import (
 
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // StateDir is where the agent keeps its state under a server data
@@ -358,7 +359,7 @@ func (s *State) publishPin(key ed25519.PublicKey) (pin, bool, error) {
 		p, oerr := openPin(s.path(pinFile))
 		if oerr == nil && p.Key == nil {
 			oerr = fmt.Errorf("edgeagent: %s exists but names no readable pin file, as a symbolic link to a missing file does; "+
-				"pin the edge's key with `cloudfield-server edge trust`", s.path(pinFile))
+				"pin the edge's key with `%s edge trust`", s.path(pinFile), selfupdate.ServerCommand())
 		}
 		return p, false, oerr
 	}
@@ -396,8 +397,8 @@ func (s *State) refuseEarlierPins() error {
 		return nil
 	}
 	return fmt.Errorf("edgeagent: %s: an edge key pinned by an earlier development build, which this server does not read; "+
-		"pin the edge's key with `sudo cloudfield-server edge trust`, or remove the old state with `sudo rm -r %s` to pin the key the edge presents at the next connection",
-		strings.Join(earlier, ", "), strings.Join(dirs, " "))
+		"pin the edge's key with `sudo %s edge trust`, or remove the old state with `sudo rm -r %s` to pin the key the edge presents at the next connection",
+		strings.Join(earlier, ", "), selfupdate.ServerCommand(), strings.Join(dirs, " "))
 }
 
 // Owner returns the account that owns this server at the edge holding
@@ -728,7 +729,7 @@ func (s *State) transferOwner(origin string, owner edgeproto.Account, report fun
 		return err
 	}
 	if prev == nil {
-		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `cloudfield-server edge claim-code`", origin)
+		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `%s edge claim-code`", origin, selfupdate.ServerCommand())
 	}
 	if err := s.writeOwner(owner); err != nil {
 		return err

@@ -400,3 +400,49 @@ func TestRunViewCarriesTheLoginASessionIsOn(t *testing.T) {
 		}
 	}
 }
+
+// An ended session's unpublished branches are in its view: each outcome in
+// words with its branch and commit, then git's error of a failed one and
+// the command that publishes them again; --json carries them as run.get
+// does.
+func TestRunViewShowsUnpublishedBranches(t *testing.T) {
+	failed := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1", Outcome: "commit-failed", Error: "error: pre-commit hook failed\nlint: 2 problems", Note: "server words", Retry: true}
+	refused := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1-docs", Outcome: "refused", Head: "5f3e2a1c9b", Size: 20000, Whole: true, Bound: 10240,
+		Command: "sudo git -C /r config receive.maxInputSize 20000", Note: "server words", Retry: true}
+	kept := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1-api", Outcome: "checkout-kept", Error: "gitengine: keep the checkout: disk full",
+		Note: "server words", RetryReason: "the server tries again when it next cleans up checkouts"}
+	v := viewOf(protocol.Run{ID: "r1", Status: "abandoned", PublishRefusals: []protocol.PublishRefusal{failed, refused, kept}}, "demo", nil, nil)
+	var buf bytes.Buffer
+	if err := writeJSON(&buf, v); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		PublishRefusals []protocol.PublishRefusal `json:"publish_refusals"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil || !reflect.DeepEqual(got.PublishRefusals, []protocol.PublishRefusal{failed, refused, kept}) {
+		t.Fatalf("sessions r1 --json publish_refusals = %+v, %v", got.PublishRefusals, err)
+	}
+	buf.Reset()
+	if err := printRunView(&buf, v, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"unpublished  cloudfield/run-fix-1: the final commit failed\n",
+		"unpublished  cloudfield/run-fix-1-docs: refused: over the workspace's size bound, commit 5f3e2a1c9b\n",
+		"unpublished  cloudfield/run-fix-1-api: the server keeps its checkout\n",
+		"git's error for cloudfield/run-fix-1:\n  error: pre-commit hook failed\n  lint: 2 problems\n" +
+			"the server's error for cloudfield/run-fix-1-api:\n  gitengine: keep the checkout: disk full\n" +
+			"cloudfield/run-fix-1-api is not tried again: the server tries again when it next cleans up checkouts\n" +
+			named("publish again now: cloudfield republish r1\n"),
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("sessions r1 =\n%s\nwant %q", buf.String(), want)
+		}
+	}
+
+	buf.Reset()
+	v.PublishRefusals = []protocol.PublishRefusal{kept}
+	if err := printRunView(&buf, v, nil, ""); err != nil || strings.Contains(buf.String(), "republish") {
+		t.Fatalf("sessions r1 with only a kept checkout =\n%s\n%v; want no command that would not try it", buf.String(), err)
+	}
+}

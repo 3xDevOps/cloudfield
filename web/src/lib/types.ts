@@ -135,6 +135,24 @@ export interface QuestionAnswerResult {
   state: string
 }
 
+/** A closed question of one of the caller's sessions, from `question.history`. */
+export interface QuestionHistoryItem {
+  run_id: string
+  workspace_id: string
+  title: string
+  harness: string
+  asked_at: string
+  closed_at: string
+  question: Omit<AttentionQuestion, 'state'> & { state: string }
+  /** The option the stored answer names; `answer_text` holds an answer in words instead. */
+  answer_option?: string
+  answer_text?: string
+  /** The member who answered or dismissed it. */
+  answered_by?: string
+  /** The connector that answered, or the grant an Assistant's answer passed under; absent for the app, the CLI and an Assistant answer a person approved. */
+  answered_through?: string
+}
+
 /** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
@@ -321,17 +339,22 @@ export interface AutoAllow {
 
 /**
  * A branch of an ended session Cloudfield has not published. `size` is at least that many bytes unless `whole`;
- * `command` raises the bound enough for it, for a refusal only. `note` is the server's words for all of it.
+ * `command` raises the bound enough for it, for a refusal only. `error` is git's error of a failed commit or publish, or
+ * the server's for a kept checkout. `note` is the server's words for all of it. `retry` says Publish again tries it
+ * (older servers leave it out); otherwise `retry_reason` says why not.
  */
 export interface PublishRefusal {
   branch: string
-  outcome: 'refused' | 'branch-moved' | 'branch-deleted'
+  outcome: 'refused' | 'branch-moved' | 'branch-deleted' | 'commit-failed' | 'publish-failed' | 'checkout-kept'
   head: string
   size: number
   whole: boolean
   bound: number
   command?: string
+  error?: string
   note: string
+  retry?: boolean
+  retry_reason?: string
 }
 
 export interface Run {
@@ -473,6 +496,11 @@ export interface RecordedPullRequest {
   state: string
   merged_at?: string
   checked_at: string
+  /** Absent from a server that does not record them. */
+  title?: string
+  head_branch?: string
+  base_branch?: string
+  draft?: boolean
 }
 
 export interface RunRepo {
@@ -480,6 +508,7 @@ export interface RunRepo {
   name: string
   path: string
   branch: string
+  base_branch?: string
   primary: boolean
 }
 
@@ -1420,6 +1449,8 @@ export interface RunDiffPayload {
 export interface NotCurrent {
   since: string
   error: string
+  /** The error a session's VM reported for its failed snapshot, as plain text. */
+  reported?: string
 }
 
 /**
@@ -1489,13 +1520,24 @@ export interface RunHistory {
   /** Continues past the page answered; absent when nothing older is left. */
   next_before?: string
   finished: number
-  finished_mine: number
   archived: number
-  archived_mine: number
   failed: number
-  failed_mine: number
   archived_failed: number
+  /** The caller's share of each count: all that a server from before `owners` tells of any member. */
+  finished_mine: number
+  archived_mine: number
+  failed_mine: number
   archived_failed_mine: number
+  /** The same counts per member that owns any; absent from an older server. */
+  owners?: RunOwnerCounts[]
+}
+
+export interface RunOwnerCounts {
+  member_id: string
+  finished: number
+  archived: number
+  failed: number
+  archived_failed: number
 }
 
 /** `history` is absent from a server that answers every session. */
@@ -1530,6 +1572,26 @@ export interface FilesTreeResult {
   entries: FileTreeEntry[]
 }
 
+/** files.find: every file path of a checkout or base branch, sorted. */
+export interface FilesFindResult {
+  paths: string[]
+  truncated: boolean
+}
+
+/** One matching line; `text.slice` by UTF-8 bytes `match_start` to `match_end` is the line's first match. */
+export interface FilesSearchMatch {
+  path: string
+  line: number
+  text: string
+  match_start: number
+  match_end: number
+}
+
+export interface FilesSearchResult {
+  matches: FilesSearchMatch[]
+  truncated: boolean
+}
+
 export interface FileRead {
   content: string
   truncated: boolean
@@ -1537,6 +1599,11 @@ export interface FileRead {
   size: number
   revision: string
   writable: boolean
+}
+
+export interface FileDownload {
+  content_base64: string
+  size: number
 }
 
 export interface FileDiff {

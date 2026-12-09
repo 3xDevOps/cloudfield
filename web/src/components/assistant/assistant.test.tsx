@@ -123,7 +123,7 @@ describe('opening the assistant', () => {
     const sidebar = within(screen.getByRole('navigation', { name: 'Cloudfield' }))
     const assistant = sidebar.getByRole('button', { name: 'Assistant' })
     expect(assistant.parentElement?.parentElement).toBe(sidebar.getByRole('group', { name: 'New session' }).parentElement)
-    expect(assistant.parentElement?.parentElement).not.toBe(sidebar.getByRole('button', { name: 'Search' }).parentElement)
+    expect(assistant.parentElement?.parentElement).not.toBe(sidebar.getByRole('button', { name: 'Hide sidebar' }).parentElement)
     const header = screen.getAllByRole('banner')[0]!
     expect(within(header).queryByRole('button', { name: 'Assistant' })).toBeNull()
 

@@ -55,7 +55,7 @@ export default function (omp: ExtensionAPI) {
   }
 
   function report(error: unknown) {
-    const message = `Aether mailbox: ${error instanceof Error ? error.message : String(error)}`
+    const message = `Cloudfield mailbox: ${error instanceof Error ? error.message : String(error)}`
     if (message === lastError) return
     lastError = message
     try {

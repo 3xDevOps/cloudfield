@@ -129,9 +129,10 @@ func gatherStatus() (statusReport, error) {
 	}
 	cfg, err := cli.Load()
 	if errors.Is(err, cli.ErrNotLinked) {
-		r.Next = "aether link --claim <code>, or " + cli.SelfCommand() + " link <host:port>"
+		name := cli.SelfCommand()
+		r.Next = name + " link --claim <code>, or " + name + " link <host:port>"
 		if len(r.Edges) == 0 {
-			r.Next = cli.SelfCommand() + " login, then aether link --claim <code>; or " + cli.SelfCommand() + " link <host:port>"
+			r.Next = name + " login, then " + name + " link --claim <code>; or " + name + " link <host:port>"
 		}
 		return r, nil
 	}

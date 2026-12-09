@@ -23,7 +23,7 @@ import type { RunRecord } from '@/store/runs'
 
 /** `watching` is the line under a terminal this tab does not control: who does, and the way to take over. */
 function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTerminal; watching?: boolean }) {
-  const summary = usePresenceSummary(run, agent)
+  const { summary, title } = usePresenceSummary(run, agent)
   // "Nobody controls" would truncate beside Take control at 360px.
   const narrow = useMediaQuery('(max-width: 399px)')
   const { state } = agent.session
@@ -40,7 +40,7 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       {ended && <span className="shrink-0 text-ui-sm text-muted">{isRetainedRun(run) ? 'Sandbox stopped' : 'Sandbox removed'} · read-only</span>}
       {showConnection && <span className="shrink-0 text-ui-sm text-state-needs-you">{connectionLabel[state.connection]}</span>}
       {agent.steerable && (
-        <span className={cn('min-w-0 truncate text-ui-sm text-muted', watching && 'flex-1')}>
+        <span className={cn('min-w-0 truncate text-ui-sm text-muted tabular-nums', watching && 'flex-1')} title={title}>
           {narrow ? summary.replace(/^Nobody controls/, 'No one') : summary}
         </span>
       )}
@@ -153,14 +153,14 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
   const watching = !useMediaQuery(phoneScreen) && mirror.current
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div className="tab-room-first relative flex h-full min-h-0 flex-col">
       {shells.error && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-seam px-3 py-1">
+        <div className="flex min-h-tab-0 shrink-0 items-center gap-2 border-b border-seam py-1 pr-3 pl-tab-3">
           <p role="alert" className="min-w-0 flex-1 text-ui-sm text-state-failed">{shells.error}</p>
           {retryShellList && <Button size="sm" variant="ghost" onClick={retryShellList}>Retry</Button>}
         </div>
       )}
-      <div className="shrink-0 px-3 pt-2 empty:hidden">
+      <div className="shrink-0 px-3 pt-tab-2 empty:hidden">
         <SleepCallout run={run} />
       </div>
       <div className="relative min-h-0 flex-1">
@@ -218,7 +218,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
         </div>
       ) : !shellShown && (
         <div className="absolute inset-0 flex flex-col">
-          <div role="toolbar" aria-label="Terminal toolbar" className="flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome px-1 coarse:h-11">
+          <div role="toolbar" aria-label="Terminal toolbar" className="flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome pr-1 pl-tab-1 coarse:h-11">
             {tabs}
           </div>
           <EmptyState

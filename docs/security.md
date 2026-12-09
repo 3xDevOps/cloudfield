@@ -230,7 +230,7 @@ names.
 - A session of a workspace with [egress control](environments.md#egress-control)
   on starts on `aether-egress` instead: the same, but `--internal`, so its one
   way out is the server's egress proxy on the network's gateway.
-- The packaged systemd unit runs `aether-server` as root. Docker socket access
+- The packaged systemd unit runs the server as root. Docker socket access
   is root-equivalent anyway, and root lets the server hand homes and
   checkouts to the agent's user. An unprivileged server runs every container
   as its own uid and gid, the only owner it can hand files to.
@@ -271,11 +271,17 @@ folders they borrow read-only (the checkout reader, and the workspace
 repository's for evidence, for the session-end commit and for a history
 whose checkout is removed), git with its loader and libraries, `/dev/null`
 and `/dev/urandom`. Git reads the checkout's objects only through the
-checkout reader, `checkouts/<run-id>.diffsnap/checkout-reader/objects/`:
-before each read the server brings it up to date with hard links to the
-checkout's loose objects and complete packs (`.pack` with its `.idx`, and
-that pack's `.rev` and `.bitmap`), each opened without following a link
-and only when it is a regular file, or with a copy where a link is refused.
+checkout reader, `checkouts/<run-id>.diffsnap/checked-objects/objects/`:
+before each read the server brings it up to date with the checkout's loose
+objects and complete packs, each opened without following a link and only
+when it is a regular file. No object from the checkout is visible to git
+until it is named by its content: a loose object is copied once its
+content hashes to its name, and a pack is linked from the workspace
+repository when that holds a pack of the same bytes, or else indexed again
+with `git index-pack` from the open file into a quarantine; the checkout's
+own `.idx`, `.rev` and `.bitmap` are never read. `git fsck` then checks
+each object's format, not that the objects it names exist
+([failure-handling.md](failure-handling.md)).
 A git that reads the checkout's work tree borrows only
 the checkout reader and the command's scratch folders: the
 session-end commit stages there and moves the tree it wrote, as a pack, to
@@ -323,9 +329,10 @@ back. Each view copies the host's mounts as it starts, so on a host with
 more than 3,000 mounts every start logs `serve: this host has <n> mounts`. A
 server that does not run as root, or runs in a container whose profile
 forbids mounts, cannot set up a view and needs
-`cloudfield-server config set git-view false`. With it off, staging git
+`cfd-server config set git-view false` (`cloudfield-server` where
+`cfd-server` is not found). With it off, staging git
 is no longer limited to the checkout's own objects, every start logs
-`staging git is not confined` and `cloudfield-server status` says so.
+`staging git is not confined` and `cfd-server status` says so.
 A session VM's git service runs its git the same way inside the VM.
 
 ## Permission tiers
@@ -907,7 +914,7 @@ in the database, and `cfd env save` never captures the home.
 | File | Holds |
 | --- | --- |
 | `~/.config/gh/hosts.yml` | The gh token, in plain text. |
-| `~/.ssh/aether_signing.pub` | The public half of the signing key, the one registered on GitHub. |
+| `~/.ssh/cloudfield_signing.pub` | The public half of the signing key, the one registered on GitHub. A home connected under an earlier release has it as `~/.ssh/aether_signing.pub` until its next GitHub connect. |
 | `~/.gitconfig` | gh's credential helper for `https://github.com` and the commit-signing settings, with `user.signingkey = key::<public key>`. |
 
 The private key is never in your home. The server keeps it in
@@ -950,10 +957,10 @@ To revoke the connection:
 2. Remove the signing key at
    [github.com/settings/keys](https://github.com/settings/keys), and any
    signing key there you did not add yourself.
-3. Delete `~/.config/gh/hosts.yml` and `~/.ssh/aether_signing.pub` from your
-   home. To retire the private key, a server admin deletes
-   `signing-keys/<member-id>` from the data directory; the next `cfd github
-   connect` creates a new one.
+3. Delete `~/.config/gh/hosts.yml` and `~/.ssh/cloudfield_signing.pub` (or
+   `~/.ssh/aether_signing.pub`) from your home. To retire the private key, a
+   server admin deletes `signing-keys/<member-id>` from the data directory;
+   the next `cfd github connect` creates a new one.
 4. Clear the signing settings in your environment terminal. Without the
    private key, every `git commit` in a session fails with `error: Couldn't find
    key in agent?` until you do:
@@ -1209,7 +1216,7 @@ library adds two exported components, as every UnifiedPush app has: a
 receiver for the distributor's broadcasts, which acts only on a registration
 it made and hands the app only what decrypts with its keys, and a service the
 distributor binds to keep the app running while it delivers. Any app can
-also open Cloudfield at a dashboard route, as an `aether://` link can, or take
+also open Cloudfield at a dashboard route, as a `cloudfield://` link can, or take
 down one of its notifications; a route is only shown, never acted on.
 
 ### Terminal image uploads
@@ -1224,16 +1231,17 @@ container that mounts the home can read them, and saved images leave them out.
 
 ### Session file uploads
 
-**Upload files…** in a session's **Files** needs permission to steer the session and
-writes into its checkout. An uploaded file is part of the session's changes, and
-so of what it commits and publishes, unless the repository ignores it. Files
-lists ignored files too, and anyone who can view the session can read any file in
-its checkout, a `.env` included. Keep a value viewers must not see as a
+Uploading, renaming, moving and deleting in a session's **Files** need
+permission to steer the session and change its checkout. An uploaded file is
+part of the session's changes, and so of what it commits and publishes,
+unless the repository ignores it. Files lists ignored files too, and anyone
+who can view the session can read any file in its checkout, a `.env`
+included. Keep a value viewers must not see as a
 workspace secret and out of files.
 
 ### Dictation
 
-`sudo cloudfield-server dictation install` downloads sherpa-onnx's prebuilt engine
+`sudo cfd-server dictation install` downloads sherpa-onnx's prebuilt engine
 and an ONNX model from the sherpa-onnx GitHub releases and accepts only files
 matching the SHA-256 sums pinned in `cloudfield-server`, and pulls the engine's
 image by digest ([dictation.md](dictation.md#install)). The engine has no
@@ -1331,7 +1339,7 @@ A [host](machines.md) is a machine that joined this server to run session VMs
 for it. In this release it runs none: it joins and keeps a link.
 
 - It joins only with a code printed by root on the server (`sudo
-  cloudfield-server host join-code`): single use, 30 minutes, 5 attempts,
+  cfd-server host join-code`): single use, 30 minutes, 5 attempts,
   only its hash stored. No dashboard or API call issues one. An attempt is
   spent only after the joining machine proved it holds its key, so a scan
   cannot use the code up without one.
@@ -1363,11 +1371,11 @@ The [edge](edge.md) relays SSH for members with no tailnet or direct route to
 the server. It vouches for who signed in with GitHub; the server decides who
 is a member.
 
-- A server uses an edge only when its config names one. `cloudfield-server setup`
+- A server uses an edge only when its config names one. `cfd-server setup`
   turns on the project's edge on a host without tailscaled, and says so.
 - Until it has a member, a server with an edge takes its first super admin by SSH
   key only from a loopback address: the server itself or an SSH tunnel.
-  Everyone else claims it with `sudo cloudfield-server edge claim-code`, so a scan
+  Everyone else claims it with `sudo cfd-server edge claim-code`, so a scan
   that finds port 2222 open cannot take super admin first. A forwarder on the host
   that connects outside clients to `127.0.0.1:2222`, such as `socat`, defeats
   this. Without an edge, a server with tailnet sign-in takes that first key
@@ -1375,7 +1383,7 @@ is a member.
   any address.
 - SSH is encrypted end to end. The edge cannot read it or pose as your server.
 - The server pins the edge's signing key. A different key is refused until you
-  compare fingerprints and run `sudo cloudfield-server edge trust`.
+  compare fingerprints and run `sudo cfd-server edge trust`.
 - `edge-access`, set only on the server host, decides what a GitHub sign-in
   is worth. Under `approved-devices` (the default) a person must also approve
   each new device. Under `account` a member's GitHub sign-in is enough, so a
@@ -1392,11 +1400,11 @@ is a member.
 - Linking a second GitHub account to a member, or merging two members, needs
   proof from both sign-ins and a person's approval. A merged member keeps the
   lower role. Do not enter a merge code you did not ask for.
-- `sudo cloudfield-server edge claim-code --admin <member-id>` recovers access for
+- `sudo cfd-server edge claim-code --admin <member-id>` recovers access for
   an existing admin or super admin and nothing else; it raises no role.
 - The first link pins the server's identity. A server id from `cfd servers`
   comes from the edge: before you confirm, compare the id and fingerprint the
-  CLI shows with `sudo cloudfield-server edge status` on the server.
+  CLI shows with `sudo cfd-server edge status` on the server.
 
 The edge operator sees server ids and host names, account identities, device
 labels, client addresses, timing and byte counts
@@ -1410,7 +1418,7 @@ A **host** is a machine that runs session VMs for a Cloudfield server, the
 | Change | Who | Method |
 | --- | --- | --- |
 | Turn a host on (`named` or `on`) or `off`, rename it, set its session cap | a super admin | `host.set` |
-| Remove a host and close its connections | a super admin; on the primary, `sudo cloudfield-server host remove <host-id>` | `host.remove` |
+| Remove a host and close its connections | a super admin; on the primary, `sudo cfd-server host remove <host-id>` | `host.remove` |
 | Allow or withdraw one workspace on a host | a super admin | `host.workspace.set` |
 | Let a host serve your home, or withdraw that | each member, for their own home only | `host.member.set` |
 
@@ -1426,14 +1434,14 @@ A **host** is a machine that runs session VMs for a Cloudfield server, the
   device nobody approved is refused the four changes.
 - Each change through these methods is kept in the
   [audit history](connectors.md#audit-history) with the host's id, whoever
-  made it. `cloudfield-server host remove` on the primary writes the
+  made it. `cfd-server host remove` on the primary writes the
   database directly and is not recorded there.
 - `host.list` is open to every member. A member who is not a super admin
   does not see the workspaces a host is allowed, and sees a fixed sentence
   in place of the reason a host cannot run session VMs, which can name a
   path on the host. Nobody sees a host's address there.
 - A removed host keeps its row, so its key is refused from then on.
-- On the primary, `sudo cloudfield-server host list` prints the hosts from
+- On the primary, `sudo cfd-server host list` prints the hosts from
   the database, without migrating it. Whether each is connected lives in
   the running server's memory, so the console prints `unknown from the
   console` for it. A name or release with a character a terminal would act
@@ -1629,7 +1637,7 @@ token enters the container.
 - Messages are capped at 4 KiB and 100 unread per inbox. Sessions in one
   workspace share a repository, so they can still steer each other through
   file contents.
-- `cloudfield-server config set conflict-coordination false` turns off messages
+- `cfd-server config set conflict-coordination false` turns off messages
   between sessions and outcome reports; overlap warnings stay.
 - Each container holds a read-only copy of the server binary for the optional
   MCP bridge. It carries no credentials.
@@ -1798,11 +1806,11 @@ Limits of that arrangement:
   by it; a scheduled nightly has no admin behind it, and builds only a `main`
   commit whose CI is green.
 
-**What an admin can do by hand.** On the server host, `sudo cloudfield-server update
+**What an admin can do by hand.** On the server host, `sudo cfd-server update
 --version <tag>` and `cfd update --version <tag>` install a release you name,
 signature checked, whatever the pointer says. Removing `server-update/check.json`
 (or a client's `update.json`) forgets the marks; the error for an unreadable
-state file names this. `sudo cloudfield-server update --channel
+state file names this. `sudo cfd-server update --channel
 <channel> --yes` moves a server to another channel. Restoring a pointer is a
 maintainer step ([CONTRIBUTING.md](../CONTRIBUTING.md#releases)).
 
@@ -1816,13 +1824,13 @@ verified before either is replaced.
 
 **Install** in the **Docker inside sessions** row of **Settings → Server** (admins
 only) runs the Sysbox installer built into the server binary as root, the same
-one `sudo cloudfield-server sysbox install` runs; the dashboard sends no script or
+one `sudo cfd-server sysbox install` runs; the dashboard sends no script or
 URL. A server that is not root refuses with `the server does not run as root;
 on the host run: sudo cloudfield-server sysbox install`.
 
 ### Client self-update on macOS
 
-When the `aether` CLI lives in a directory only root can write, such as
+When the CLI lives in a directory only root can write, such as
 `/usr/local/bin`, the dashboard's **Update now** asks for your password in a
 macOS dialog titled `osascript`. It authorizes one fixed command that copies
 the download, staged in `~/Library/Caches/aether/update` (mode `0700`), into

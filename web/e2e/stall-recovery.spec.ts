@@ -7,6 +7,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -45,6 +46,9 @@ test('a turn with no progress reads Possibly stalled with its last progress, and
   await expect(runs.getByRole('button', { name: /^Needs you/ })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Nothing is waiting on you.')
   await expect(page.getByText('Disconnected', { exact: true })).toHaveCount(0)
+  const row = callout.getByRole('button', { name: /^Possibly stalled/ })
+  await expect(row).toContainText(words)
+  await row.click()
   await expect(callout.getByText(words)).toBeVisible()
   await expect(callout.getByText('awaiting-first-event')).toBeVisible()
   await expect(callout.locator('dt', { hasText: 'Connection' }).locator('+ dd')).toHaveText('open')
@@ -54,7 +58,7 @@ test('a turn with no progress reads Possibly stalled with its last progress, and
 
   await callout.getByRole('button', { name: 'Open trace' }).click()
   await expect(page.getByRole('tree', { name: 'Trace' }).getByRole('treeitem', { name: /^chatter, Turn/ })).toBeVisible()
-  await page.getByRole('tab', { name: 'Chat' }).click()
+  await new SessionViews(page).show('Chat')
 
   await callout.getByRole('button', { name: 'Resend last prompt…' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Resend your last prompt?' })

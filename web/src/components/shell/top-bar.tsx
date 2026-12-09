@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Ellipsis, Search } from '@/components/icons'
 import { focusView } from '@/components/shell/center-view'
 import { ConnectionLine } from '@/components/shell/connection'
+import { NeedsYouButton } from '@/components/shell/needs-you-button'
 import { desktopBridge, WindowControls } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
 import { ListRow } from '@/components/ui/list-row'
@@ -58,6 +59,7 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
           )}
         >
           {navigation && <HeaderNavigation />}
+          {navigation && collapsed && <NeedsYouButton />}
           {navigation && collapsed && <AssistantButton />}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <img src="/cloudfield-mark.svg" alt="Cloudfield" width={24} height={24} className="hidden dark:block" />

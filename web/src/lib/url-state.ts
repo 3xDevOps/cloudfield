@@ -12,18 +12,19 @@ const pageIDs: Record<string, string> = {
   'needs-you': 'question',
 }
 
-const keys = ['run', 'view', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'assistant', 'card']
+const keys = ['run', 'view', 'main', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'tab', 'assistant', 'card']
 
 const boardRoute: Route = { name: 'board', params: {} }
 
 export function routeQuery(route: Route): URLSearchParams {
   const query = new URLSearchParams()
-  const { runId, view, agent, repo } = route.params
+  const { runId, view, main, agent, repo } = route.params
   if (route.name === 'run' && runId) {
     query.set('run', runId)
     if (view) query.set('view', view)
+    if (view && main) query.set('main', main)
     if (agent) query.set('agent', agent)
-    if (repo && view === 'changes') query.set('repo', repo)
+    if (repo && (view === 'changes' || (view && main === 'changes'))) query.set('repo', repo)
     return query
   }
   // A phone's empty address opens Needs you, so its board needs a name.
@@ -33,6 +34,7 @@ export function routeQuery(route: Route): URLSearchParams {
   if (id) query.set('id', id)
   if (route.name === 'settings' && route.params.watch) query.set('watch', route.params.watch)
   if (route.name === 'settings' && route.params.entry) query.set('entry', route.params.entry)
+  if (route.name === 'needs-you' && route.params.tab) query.set('tab', route.params.tab)
   return query
 }
 
@@ -43,8 +45,9 @@ export function routeFromQuery(query: URLSearchParams): Route {
     const view = renamedViews[asked] ?? asked
     const route = runRoute(run, isRunView(view) ? view : undefined)
     const agent = query.get('agent')
-    const repo = route.params.view === 'changes' ? query.get('repo') : null
-    return agent || repo ? { ...route, params: { ...route.params, ...(agent ? { agent } : {}), ...(repo ? { repo } : {}) } } : route
+    const main = route.params.view ? query.get('main') ?? undefined : undefined
+    const repo = route.params.view === 'changes' || main === 'changes' ? query.get('repo') : null
+    return { ...route, params: { ...route.params, ...(isRunView(main) && { main }), ...(agent && { agent }), ...(repo && { repo }) } }
   }
   const page = query.get('page')
   if (!page) return boardRoute
@@ -52,7 +55,8 @@ export function routeFromQuery(query: URLSearchParams): Route {
   const param = pageIDs[page]
   const watch = page === 'settings' ? query.get('watch') : null
   const entry = page === 'settings' ? query.get('entry') : null
-  return { name: page, params: { ...(param && id ? { [param]: id } : {}), ...(watch ? { watch } : {}), ...(entry ? { entry } : {}) } }
+  const tab = page === 'needs-you' ? query.get('tab') : null
+  return { name: page, params: { ...(param && id ? { [param]: id } : {}), ...(watch ? { watch } : {}), ...(entry ? { entry } : {}), ...(tab ? { tab } : {}) } }
 }
 
 export function hrefFor(href: string, route: Route): string {
@@ -202,6 +206,13 @@ export function pushedEntry(route: Route, previous: Route): EntryState {
   return { depth, entered: same ? sessionEntry() ?? depth : depth }
 }
 
+function withoutMain(href: string): string {
+  const url = new URL(href)
+  url.searchParams.delete('main')
+  url.searchParams.sort()
+  return url.toString()
+}
+
 interface RouteStore {
   getState: () => { route: Route; navigate: (name: string, params?: Record<string, string>, options?: NavigateOptions) => void }
   subscribe: (listener: (state: { route: Route }, previous: { route: Route }) => void) => () => void
@@ -216,7 +227,8 @@ export function bindRouteToUrl(store: RouteStore, onAddress?: (query: URLSearchP
   const sync = (route: Route, previous?: Route) => {
     const next = hrefFor(window.location.href, route)
     if (next === window.location.href) return
-    if (previous) window.history.pushState(pushedEntry(route, previous), '', next)
+    // An address that differs only in the main view is the same entry learning it, as when Back lands on one that lacks it.
+    if (previous && withoutMain(next) !== withoutMain(window.location.href)) window.history.pushState(pushedEntry(route, previous), '', next)
     else window.history.replaceState(window.history.state, '', next)
   }
   sync(store.getState().route)
@@ -235,7 +247,7 @@ export function bindRouteToUrl(store: RouteStore, onAddress?: (query: URLSearchP
       window.history.replaceState(window.history.state, '', clean.toString())
     }
     const route = addressedRoute(query)
-    store.getState().navigate(route.name, route.params, { remember: false })
+    store.getState().navigate(route.name, route.params, { remember: false, restore: true })
   }
   window.addEventListener('popstate', pop)
   const stopHanded = onHandedLink(() => store.getState().navigate('onboarding'))

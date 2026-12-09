@@ -286,6 +286,9 @@ const (
 	causeReported
 	// causeMember is a close or kill a member asked for.
 	causeMember
+	// causeParent is a close a parent asked for, written only while the
+	// child is attached to it.
+	causeParent
 )
 
 // memberCause is the cause of a close or kill asked for by actor. CloseRun
@@ -373,6 +376,8 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		write = s.cfg.Store.FinishRunReported
 	case causeMember:
 		write = s.cfg.Store.FinishRunByMember
+	case causeParent:
+		write = s.cfg.Store.FinishRunForParent
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {

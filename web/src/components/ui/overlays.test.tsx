@@ -140,7 +140,7 @@ test('a dialog is named by its title and closes from its Close button', async ()
 
 test('a dialog that opens on its own shows no hint on the control it focuses', async () => {
   fireEvent.keyDown(document.body, { key: 'Tab' })
-  await act(() => new Promise((resolve) => setTimeout(resolve)))
+  await act(() => new Promise((resolve) => setTimeout(() => setTimeout(resolve))))
   render(
     <Dialog defaultOpen>
       <DialogContent>

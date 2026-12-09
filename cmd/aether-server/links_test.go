@@ -57,8 +57,9 @@ func TestOnlyServeUnderSystemdLinks(t *testing.T) {
 		return dir
 	}
 	links := func(dir string) []string {
-		found, _ := filepath.Glob(filepath.Join(dir, "cloudfield*"))
-		return found
+		cloudfield, _ := filepath.Glob(filepath.Join(dir, "cloudfield*"))
+		cfd, _ := filepath.Glob(filepath.Join(dir, "cfd*"))
+		return append(cloudfield, cfd...)
 	}
 
 	dir := install(t)
@@ -83,7 +84,7 @@ func TestOnlyServeUnderSystemdLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(t, dir, "aether-server", "serve", "--data-dir", notADir)
-	for link, target := range map[string]string{"cloudfield": "aether", "cloudfield-server": "aether-server"} {
+	for link, target := range map[string]string{"cloudfield": "aether", "cloudfield-server": "aether-server", "cfd": "aether", "cfd-server": "aether-server"} {
 		if got, err := os.Readlink(filepath.Join(dir, link)); err != nil || got != target {
 			t.Fatalf("after serve under systemd, %s -> %q, %v; want %s", link, got, err, target)
 		}

@@ -150,7 +150,7 @@ func (s *Service) visitor(r *http.Request) (visitor, bool, error) {
 	if err != nil {
 		return visitor{}, false, err
 	}
-	if err := unsupported(sess.Account.Account); err != nil {
+	if err := s.unsupported(sess.Account.Account); err != nil {
 		// The session ends, so the next page this browser opens offers
 		// a GitHub sign-in.
 		if derr := s.store.DeleteSession(r.Context(), sess.ID); derr != nil {

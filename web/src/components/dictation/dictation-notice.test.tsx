@@ -14,7 +14,7 @@ function Notice({ text }: { text: string }) {
   )
 }
 
-test.each(['sudo aether-server dictation install', 'sudo cloudfield-server dictation install'])(
+test.each(['sudo aether-server dictation install', 'sudo cloudfield-server dictation install', 'sudo cfd-server dictation install'])(
   'shows %s as a command',
   (command) => {
     render(<Notice text={`dictation is not installed; run ${command}`} />)

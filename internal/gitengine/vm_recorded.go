@@ -74,6 +74,23 @@ func (e *Engine) recordedFilesRead(ctx context.Context, run domain.RunID, path s
 	return fileRead(content, truncated, size), nil
 }
 
+func (e *Engine) recordedFilesFind(ctx context.Context, run domain.RunID) ([]string, bool, error) {
+	store, tree, _, err := e.recordedTrees(ctx, run)
+	if err != nil {
+		return nil, false, err
+	}
+	paths, _, truncated, err := e.treeFiles(ctx, store, tree, true)
+	return paths, truncated, err
+}
+
+func (e *Engine) recordedFilesSearch(ctx context.Context, run domain.RunID, re matcher) ([]SearchMatch, bool, error) {
+	store, tree, _, err := e.recordedTrees(ctx, run)
+	if err != nil {
+		return nil, false, err
+	}
+	return e.searchTree(ctx, store, tree, re)
+}
+
 func (e *Engine) recordedFileDiff(ctx context.Context, run domain.RunID, path string) (Patch, error) {
 	store, tree, base, err := e.recordedTrees(ctx, run)
 	if err != nil {

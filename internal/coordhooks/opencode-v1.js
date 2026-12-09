@@ -25,7 +25,7 @@ export default async function ({ client, directory }) {
   const owner = process.env.AETHER_NATIVE_HOOK_OWNER
   if (owner && owner !== String(process.pid)) return {}
   const previous = globalThis[OWNER]
-  if (previous && previous.version !== 1) throw new Error('Aether: do not co-load OpenCode V1 and V2 mailbox plugins')
+  if (previous && previous.version !== 1) throw new Error('Cloudfield: do not co-load OpenCode V1 and V2 mailbox plugins')
   previous?.dispose()
   process.env.AETHER_NATIVE_HOOK_OWNER = String(process.pid)
   const state = {
@@ -48,7 +48,7 @@ export default async function ({ client, directory }) {
   let wakeGeneration
   let binding = Promise.resolve()
   const current = () => globalThis[OWNER] === state && !lifetime.signal.aborted && !state.retired
-  const report = error => console.error('[aether mailbox]', error.message ?? error)
+  const report = error => console.error('[cloudfield mailbox]', error.message ?? error)
 
   function cancel() {
     generation++
@@ -159,7 +159,7 @@ export default async function ({ client, directory }) {
       if (globalThis[OWNER] !== state) return
       const token = output?.parts.find(part => part.metadata?.aetherMailbox)?.metadata.aetherMailbox
       if (token !== undefined) {
-        if (!current() || token !== wakeToken || wakeGeneration !== generation || state.paused) throw new Error('Aether mailbox wake was cancelled')
+        if (!current() || token !== wakeToken || wakeGeneration !== generation || state.paused) throw new Error('Cloudfield mailbox wake was cancelled')
         state.busy = true
         state.completed = false
         return

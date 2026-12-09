@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -623,20 +624,24 @@ func (e *Engine) lastSnapshotTree(run domain.RunID) string {
 // its tree is pinned with the interval and becomes refs/aether/upstream in
 // the same transaction that publishes the tree, so the two never split.
 func (e *Engine) writeWatchSnapshot(ctx context.Context, run domain.RunID, checkout, base string, publish func(string) error) (string, error) {
-	return e.recordWatchSnapshot(ctx, run, base, func() (string, bool, error) {
+	return e.recordWatchSnapshot(ctx, 0, run, base, func() (string, bool, error) {
 		return e.stageSnapshotTreeLocked(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
 	}, publish)
 }
 
 // recordWatchSnapshot is writeWatchSnapshot with the tree of the interval
 // coming from stage, which runs under the run's snapshot lock and reports
-// whether it gave the tree its history ref.
-func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base string, stage func() (string, bool, error), publish func(string) error) (string, error) {
+// whether it gave the tree its history ref. Its own steps, the lock wait and
+// each ref update among them, each run within step unless it is zero.
+func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, run domain.RunID, base string, stage func() (string, bool, error), publish func(string) error) (string, error) {
+	next, end := recordSteps(ctx, step)
+	defer end()
 	lock := e.snapshotLock(run)
-	if err := lock.LockContext(ctx); err != nil {
+	if err := lock.LockContext(next()); err != nil {
 		return "", fmt.Errorf("gitengine: wait for the snapshot lock of session %s: %w", run, err)
 	}
 	defer lock.Unlock()
+	ctx = next()
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return "", err
@@ -681,6 +686,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 		if err != nil {
 			return "", err
 		}
+		ctx = next()
 		previous, _, err = e.gitBareBounded(ctx, store, 256, "for-each-ref", "--format=%(objectname)", snapshotPublishedRef)
 		if err != nil {
 			return "", err
@@ -711,7 +717,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 			transaction += "update " + snapshotInflightFreshRef + " " + tree + "\n"
 		}
 		transaction += "prepare\ncommit\n"
-		if _, pinErr := e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); pinErr != nil {
+		if _, pinErr := e.gitInput(next(), store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); pinErr != nil {
 			return "", pinErr
 		}
 	}
@@ -731,7 +737,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 					unpin += "update refs/aether/latest " + previous + "\n"
 				}
 				unpin += "prepare\ncommit\n"
-				if _, unpinErr := e.gitInput(ctx, store, e.gitEnv(), []byte(unpin), "update-ref", "--stdin"); unpinErr != nil {
+				if _, unpinErr := e.gitInput(next(), store, e.gitEnv(), []byte(unpin), "update-ref", "--stdin"); unpinErr != nil {
 					return "", errors.Join(publishErr, unpinErr)
 				}
 			}
@@ -757,7 +763,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 	transaction += "update " + snapshotPublishedRef + " " + tree +
 		"\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +
 		"\ndelete " + snapshotInflightFreshRef + "\nprepare\ncommit\n"
-	if _, acknowledgeErr := e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); acknowledgeErr != nil {
+	if _, acknowledgeErr := e.gitInput(next(), store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); acknowledgeErr != nil {
 		return "", acknowledgeErr
 	}
 	if removeErr := os.Remove(filepath.Join(store, "history-gap")); removeErr != nil {
@@ -897,6 +903,12 @@ func (e *Engine) scratchObjects(ctx context.Context, dir, checkout string, run d
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err
 	}
+	return e.borrowCheckoutReader(ctx, dir, checkout, run)
+}
+
+// borrowCheckoutReader points dir's objects at run's checkout reader, which
+// is up to date once it returns. The caller holds run's alternates lock.
+func (e *Engine) borrowCheckoutReader(ctx context.Context, dir, checkout string, run domain.RunID) (string, error) {
 	objects, err := e.checkoutReader(ctx, run, checkout)
 	if err != nil {
 		return "", err
@@ -946,16 +958,28 @@ func (e *Engine) scratchIndex(ctx context.Context, dir, checkout string, run dom
 	if err != nil {
 		return "", err
 	}
-	if _, statErr := os.Stat(index); statErr == nil {
-		// A persistent store keeps its own index: re-seeding would throw
-		// away the stat cache every snapshot has been refreshing.
-		return index, nil
-	}
-	// Seeding from the checkout's own index carries git's stat cache over,
-	// so staging costs a scan of the worktree rather than a rehash of every
-	// tracked file. A checkout without one still works.
-	if err := e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	read, err := e.readCheckoutIndex(checkout)
+	if err != nil {
 		return "", err
+	}
+	// A persistent store keeps its own index, with the stat cache every
+	// snapshot refreshes, until the checkout's index changes. It records
+	// the sum of the index its seed copied, which the read above may not be.
+	seeded := filepath.Join(dir, "index-seed")
+	if was, readErr := os.ReadFile(seeded); readErr == nil && string(was) == indexSum(read) {
+		if _, statErr := os.Stat(index); statErr == nil {
+			return index, nil
+		}
+	}
+	if e.beforeIndexSeed != nil {
+		e.beforeIndexSeed()
+	}
+	sum, err := e.seedCheckoutIndex(ctx, run, checkout, index)
+	if err != nil {
+		return "", err
+	}
+	if err = os.WriteFile(seeded, []byte(sum), 0o600); err != nil {
+		return "", fmt.Errorf("gitengine: record the index seed of session %s: %w", run, err)
 	}
 	return index, nil
 }
