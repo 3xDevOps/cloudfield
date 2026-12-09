@@ -95,11 +95,16 @@ function useAccessLists(client: Api): [Record<string, WorkspaceAccess>, (workspa
   return [lists, load]
 }
 
-function removal(member: Member, refused: string | null) {
+const blockers = 'Their sessions and schedules must be deleted, and their workspaces handed to someone else, first.'
+
+// The server says `in use` for sessions or schedules left; neither refusal changes on a retry.
+const stillHeld = (refusal: string) => /\bin use\b|\bwhile they own workspaces\b/.test(refusal)
+
+function removal(member: Member, held: boolean) {
   const name = member.display_name
   if (member.pending) return { title: `Decline ${name}?`, description: `${name} is removed. If they connect over your tailnet again, they wait here again.`, action: 'Decline', pending: 'Declining…' }
-  if (refused !== null && /\bin use\b/.test(refused)) return { title: `${name} can't be removed yet`, description: 'They still have sessions or schedules. Delete those first, then remove them.' }
-  return { title: `Remove ${name}?`, description: `${name} loses access at once. The server refuses while they still have sessions or schedules, or own workspaces.`, action: 'Remove', pending: 'Removing…' }
+  if (held) return { title: `${name} can't be removed yet`, description: blockers }
+  return { title: `Remove ${name}?`, description: `${name} loses access at once. ${blockers}`, action: 'Remove', pending: 'Removing…' }
 }
 
 const reaches = (access: WorkspaceAccess, id: string) => access.owner_member_id === id || access.grants.some((g) => g.member_id === id)
@@ -116,7 +121,7 @@ export function Roster({ client }: { client: Api }) {
   const selfRole = useSelfRole()
   const workspaces = useStore((s) => s.workspaces)
   const [removing, setRemoving] = useState<Member | null>(null)
-  const [refused, setRefused] = useState<string | null>(null)
+  const [refused, setRefused] = useState<{ id: string; error: string } | null>(null)
   const [demoting, setDemoting] = useState<Member['role'] | null>(null)
   const [accessing, setAccessing] = useState<Member | null>(null)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
@@ -169,6 +174,23 @@ export function Roster({ client }: { client: Api }) {
     update(member, { role }, () => client.memberRole(member.id, role), `${member.display_name} is now ${roleLabel[role].toLowerCase()}`)
   }
 
+  const askRemove = (member: Member) => {
+    setRefused(null)
+    setRemoving(member)
+  }
+
+  const closeRemove = () => {
+    setRemoving(null)
+    setRefused(null)
+  }
+
+  const showSessions = (member: Member) => {
+    closeRemove()
+    const { setOwnerFilter, navigate } = useStore.getState()
+    setOwnerFilter(member.id)
+    navigate('sessions')
+  }
+
   const toggle = (id: string) => setOpen((ids) => {
     const next = new Set(ids)
     if (!next.delete(id)) next.add(id)
@@ -181,6 +203,7 @@ export function Roster({ client }: { client: Api }) {
   const canRemove = superAdmin && caps.hasMethod('member.remove')
   const canApprove = isAdmin && caps.hasMethod('member.approve')
   const canAccess = scoped && caps.hasMethod('workspace.access.grant') && caps.hasMethod('workspace.access.revoke') && administered(workspaces, selfRole).length > 0
+  const held = removing !== null && refused?.id === removing.id && stillHeld(refused.error)
   const workspaceCount = (member: Member) => {
     if (!superAdmin || !scoped || Object.keys(access).length === 0) return null
     if (member.role === 'super_admin') return 'every workspace'
@@ -201,15 +224,18 @@ export function Roster({ client }: { client: Api }) {
                 <InsetListItem key={member.id} className="flex-wrap gap-y-2">
                   <Avatar name={member.display_name} color={member.color} size="header" className="size-7" />
                   <span className="flex min-w-0 flex-[1_1_14rem] flex-col">
-                    <span className="truncate text-ui font-medium text-text">{member.display_name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {canApprove && <StatusDot tone="needs-you" label="Needs you" />}
+                      <span className="truncate text-ui font-medium text-text">{member.display_name}</span>
+                    </span>
                     <span className="text-ui-sm break-words text-muted">
-                      {login && `${login} · `}from your tailnet · joins as {roleLabel[member.role].toLowerCase()}
+                      {login && `${login} · `}from your tailnet · joins as {roleLabel[member.role]}
                     </span>
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-2">
-                    {canRemove && <Button size="sm" variant="ghost" onClick={() => setRemoving(member)}>Decline</Button>}
+                    {canRemove && <Button variant="ghost" onClick={() => askRemove(member)}>Decline</Button>}
                     {canApprove
-                      ? <Button size="sm" variant="secondary" onClick={() => update(member, { pending: false }, () => client.memberApprove(member.id), `${member.display_name} approved`)}>Approve</Button>
+                      ? <Button variant="secondary" onClick={() => update(member, { pending: false }, () => client.memberApprove(member.id), `${member.display_name} approved`)}>Approve</Button>
                       : <span className="text-ui-sm text-muted">Waiting for an admin</span>}
                   </span>
                 </InsetListItem>
@@ -220,6 +246,7 @@ export function Roster({ client }: { client: Api }) {
       )}
       {superAdmin && <NoGitHubNotice client={client} members={people.filter((m) => signIns[m.id])} signIns={signIns} />}
       <section aria-label="People" className="flex min-w-0 flex-col gap-2">
+        <SectionLabel as="h2" className="flex items-center gap-1.5">Members <CountBadge>{people.length}</CountBadge></SectionLabel>
         {!superAdmin && <p className="text-ui-sm text-muted">You see super admins and the members of workspaces you can use.</p>}
         {canShare && people.length > 1 && <AccountSharingNote />}
         {sharing.notices}
@@ -246,7 +273,7 @@ export function Roster({ client }: { client: Api }) {
                 : online.has(member.id)
                   ? <span key="seen" className="flex items-center gap-1 text-text"><StatusDot tone="done" />Online</span>
                   : <span key="seen">{seen ? <>seen <RelativeTime at={seen} /></> : 'Offline'}</span>,
-              !you && sharing.sharesWithMe(member.id) && <span key="shares">shares their account with you</span>,
+              !you && sharing.sharesWithMe(member.id) && <span key="shares">shares their agent logins with you</span>,
               devices !== null && devices.length > 0 && (
                 <Button key="devices" variant="quiet" className="text-ui-sm" aria-expanded={expanded} aria-controls={`devices-${member.id}`}
                   aria-label={`Signed-in devices of ${member.display_name}`} onClick={() => toggle(member.id)}>
@@ -264,22 +291,28 @@ export function Roster({ client }: { client: Api }) {
                       <span className="min-w-0 truncate text-ui font-medium text-text">{member.display_name}</span>
                       {you && <span className="shrink-0 text-ui-sm text-muted">(you)</span>}
                     </span>
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
-                      {meta.flatMap((part, i) => (i ? [<span key={`dot${i}`} aria-hidden>·</span>, part] : [part]))}
+                    {/* A dot that starts a wrapped line falls outside the clip. */}
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-4 text-ui-sm text-muted [clip-path:inset(-4px)] sm:flex-nowrap">
+                      {meta.map((part, i) => (
+                        <span key={part.key} className={cn('relative flex items-center', part.key === 'login' ? 'min-w-0' : 'shrink-0')}>
+                          {i > 0 && <span aria-hidden className="absolute -left-2.5 w-1 text-center">·</span>}
+                          {part}
+                        </span>
+                      ))}
                     </span>
                   </span>
                   {((canShare && !you) || canRole || canAccess || canRemove) && (
-                    <span className="ml-auto flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 max-sm:w-full max-sm:pl-10">
+                    <span className="ml-auto flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 max-sm:order-last max-sm:w-full max-sm:pl-10">
                       {canShare && !you && (
                         <span className="flex items-center gap-2 max-sm:w-full sm:mr-2">
                           <Switch
                             id={`share-${member.id}`}
-                            aria-label={`${member.display_name} can use my account`}
+                            aria-label={`${member.display_name} can use my agent logins`}
                             checked={sharing.shares(member.id)}
                             disabled={sharing.pending.has(member.id)}
                             onCheckedChange={() => sharing.toggle(member)}
                           />
-                          <label htmlFor={`share-${member.id}`} className="text-ui-sm whitespace-nowrap text-text">Can use my account</label>
+                          <label htmlFor={`share-${member.id}`} className="text-ui-sm whitespace-nowrap text-text">Can use my agent logins</label>
                         </span>
                       )}
                       {canRole && (
@@ -301,18 +334,18 @@ export function Roster({ client }: { client: Api }) {
                       {canRemove && (you
                         ? <span aria-hidden className="w-7 max-sm:hidden coarse:w-11" />
                         : (
-                          <Button variant="ghost" size="icon" className="max-sm:absolute max-sm:top-1.5 max-sm:right-1.5" label={`Remove ${member.display_name}`} onClick={() => setRemoving(member)}>
+                          <Button variant="ghost" size="icon" className="max-sm:absolute max-sm:top-1.5 max-sm:right-1.5" label={`Remove ${member.display_name}`} onClick={() => askRemove(member)}>
                             <Trash2 />
                           </Button>
                         ))}
                     </span>
                   )}
+                  {expanded && devices && (
+                    <div id={`devices-${member.id}`} className="flex w-full min-w-0 flex-col gap-1.5 pl-10">
+                      <SignedInDevices client={client} devices={devices} owner={you ? undefined : member.display_name} onRevoked={() => reloadSignIns(member.id)} />
+                    </div>
+                  )}
                 </div>
-                {expanded && devices && (
-                  <div id={`devices-${member.id}`} className="flex min-w-0 flex-col gap-1.5 px-3 pb-3 pl-13">
-                    <SignedInDevices client={client} devices={devices} owner={you ? undefined : member.display_name} onRevoked={() => reloadSignIns(member.id)} />
-                  </div>
-                )}
               </li>
             )
           })}
@@ -323,19 +356,17 @@ export function Roster({ client }: { client: Api }) {
       )}
       {removing && (
         <Confirm
-          {...removal(removing, refused)}
+          {...removal(removing, held)}
+          secondary={held && <Button variant="secondary" onClick={() => showSessions(removing)}>Show {removing.display_name}&apos;s sessions</Button>}
           onConfirm={() => client.memberRemove(removing.id).catch((err: unknown) => {
-            setRefused(message(err))
+            setRefused({ id: removing.id, error: message(err) })
             throw err
           })}
           onDone={() => {
             toast.success(`${removing.display_name} ${removing.pending ? 'declined' : 'removed'}`)
             void refetch()
           }}
-          onClose={() => {
-            setRemoving(null)
-            setRefused(null)
-          }}
+          onClose={closeRemove}
         />
       )}
       {demoting && self && (

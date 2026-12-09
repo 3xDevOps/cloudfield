@@ -86,7 +86,7 @@ test('a member shares their agent account and a teammate launches on it', async 
     await page.getByRole('navigation', { name: 'Cloudfield' })
       .getByRole('button', { name: 'Members', exact: true }).click()
     const sharing = page.getByRole('region', { name: 'People' })
-    const share = sharing.getByRole('switch', { name: `${bobName} can use my account` })
+    const share = sharing.getByRole('switch', { name: `${bobName} can use my agent logins` })
     await share.click()
     await expect(share).toBeChecked()
     const notice = sharing.getByRole('status')

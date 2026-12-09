@@ -13,7 +13,7 @@ import { AtInput, githubLoginOf } from '@/routes/members/invitations'
 import { LinkDialog } from '@/routes/members/sign-ins'
 import { useStore } from '@/store'
 
-/** Neither a GitHub account nor a tailnet login among a member's sign-ins: GitHub is how members sign in. */
+// GitHub is how members sign in; a tailnet login still lets one in.
 export const cannotSignIn = (signIns: MemberIdentities) => !signIns.tailnet_login && !signIns.identities.some((i) => i.provider === 'github')
 
 export const attachButtonID = (member: Member) => `attach-github-${member.id}`
@@ -28,7 +28,7 @@ export function NoGitHubNotice({ client, members, signIns }: { client: Api; memb
       tone="needs-you"
       role="region"
       aria-label="Members without a GitHub account"
-      title={stranded.length === 1 ? `${stranded[0].display_name} cannot sign in` : `${stranded.length} members cannot sign in`}
+      title={stranded.length === 1 ? `${stranded[0].display_name} can't sign in` : `${stranded.length} members can't sign in`}
     >
       <p className="text-muted">Members sign in with GitHub, and {stranded.length === 1 ? 'this member has' : 'these members have'} no GitHub account yet.</p>
       <ul className="mt-2 flex min-w-0 flex-col gap-1.5">
@@ -36,7 +36,7 @@ export function NoGitHubNotice({ client, members, signIns }: { client: Api; memb
           <li key={member.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <Avatar name={member.display_name} color={member.color} size="header" />
             <span className="min-w-0 flex-1 truncate">{member.display_name}{member.id === self?.id && <span className="text-muted"> (you)</span>}</span>
-            <Button id={attachButtonID(member)} size="sm" variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
+            <Button id={attachButtonID(member)} variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
               <GitHub aria-hidden />
               Attach GitHub account
             </Button>
@@ -60,7 +60,10 @@ function AttachDialog({ member, onClose }: { member: Member; onClose: () => void
       <DialogContent className="sm:max-w-md" {...returnFocus}>
         <DialogHeader>
           <DialogTitle>Attach a GitHub account to {member.display_name}</DialogTitle>
-          <DialogDescription>Run the command on the server. It prints a link; {member.display_name} opens it signed in to GitHub with that account.</DialogDescription>
+          <DialogDescription>
+            Enter {member.display_name}&apos;s GitHub username, then run this on the server. It prints a link for {member.display_name} to open while
+            signed in to GitHub.
+          </DialogDescription>
         </DialogHeader>
         <FormField label="Their GitHub username" error={who.trim() && !login ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : undefined}>
           <AtInput value={who} onChange={setWho} />

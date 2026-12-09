@@ -60,12 +60,13 @@ const pickRole = (member: string, role: string) => pickOption(screen.getByRole('
 const row = (name: string) => screen.getByRole('listitem', { name })
 
 describe('members page', () => {
-  it('heads the page with the member count and an Invite member button', async () => {
+  it('heads the page with the member count and an Invite member button, and labels the member list', async () => {
     seed()
     render(<MembersRoute params={{}} client={api()} />)
 
-    expect(screen.getByRole('heading', { level: 2, name: /^Members/ }).textContent).toBe('Members 2')
+    expect(screen.getByText('2 members')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Invite member' })).toBeDefined()
+    expect(within(screen.getByRole('region', { name: 'People' })).getByRole('heading', { level: 2 }).textContent).toBe('Members 2')
     expect(await within(row('Bob')).findByText('@mem_bob-gh')).toBeDefined()
   })
 
@@ -83,13 +84,13 @@ describe('members page', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    await waitFor(() => expect(within(row('Bob')).getByText('shares their account with you')).toBeDefined())
+    await waitFor(() => expect(within(row('Bob')).getByText('shares their agent logins with you')).toBeDefined())
     expect(within(row('Bob')).getByText('Online')).toBeDefined()
     expect(within(row('Bob')).getByRole('combobox', { name: 'Role of Bob' }).textContent).toBe('Collaborator')
-    expect(within(row('Bob')).getByRole('switch', { name: 'Bob can use my account' }).getAttribute('aria-checked')).toBe('false')
-    expect(within(row('Bob')).getByText('Can use my account')).toBeDefined()
+    expect(within(row('Bob')).getByRole('switch', { name: 'Bob can use my agent logins' }).getAttribute('aria-checked')).toBe('false')
+    expect(within(row('Bob')).getByText('Can use my agent logins')).toBeDefined()
     expect(row('Vera').textContent).toMatch(/seen .+ ago/)
-    expect(within(row('Vera')).queryByText('shares their account with you')).toBeNull()
+    expect(within(row('Vera')).queryByText('shares their agent logins with you')).toBeNull()
     expect(within(row('Alice')).getByText('(you)')).toBeDefined()
     expect(within(row('Alice')).queryByRole('switch')).toBeNull()
     expect(within(row('Alice')).queryByRole('button', { name: 'Remove Alice' })).toBeNull()
@@ -130,7 +131,7 @@ describe('members page', () => {
     render(<MembersRoute params={{}} client={api({ memberList: vi.fn(async () => ({ members: [alice] })) })} />)
 
     expect(await screen.findByRole('heading', { name: 'Invite your team' })).toBeDefined()
-    expect(screen.getByText('Teammates sign in with GitHub. Invite their account and send them the link.')).toBeDefined()
+    expect(screen.getByText('Teammates sign in with GitHub. Invite them by their GitHub username.')).toBeDefined()
     expect(screen.getAllByRole('button', { name: 'Invite member' })).toHaveLength(1)
     expect(await within(row('Alice')).findByRole('button', { name: 'Signed-in devices of Alice' })).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Invite member' }))
@@ -234,8 +235,9 @@ describe('members page', () => {
     render(<MembersRoute params={{}} client={client} />)
 
     const waiting = within(await screen.findByRole('region', { name: 'Pending members' }))
-    expect(await waiting.findByText('cara@example.com · from your tailnet · joins as collaborator')).toBeDefined()
+    expect(await waiting.findByText('cara@example.com · from your tailnet · joins as Collaborator')).toBeDefined()
     expect(waiting.getByRole('heading', { name: 'Waiting for approval 1' })).toBeDefined()
+    expect(waiting.getByRole('img', { name: 'Needs you' })).toBeDefined()
     fireEvent.click(waiting.getByRole('button', { name: 'Decline' }))
     const dialog = within(await screen.findByRole('alertdialog', { name: 'Decline Cara?' }))
     expect(dialog.getByText('Cara is removed. If they connect over your tailnet again, they wait here again.')).toBeDefined()
@@ -408,22 +410,24 @@ describe('members page', () => {
     expect(useStore.getState().info?.member.display_name).toBe('Alice')
   })
 
-  it('says before a removal what the server refuses, and labels the confirm while it answers', async () => {
+  it('says before a removal what has to go first, and labels the confirm while it answers', async () => {
     const client = api({ memberRemove: vi.fn(() => new Promise<never>(() => {})) })
     seed()
     render(<MembersRoute params={{}} client={client} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove Bob' }))
     const dialog = within(await screen.findByRole('alertdialog', { name: 'Remove Bob?' }))
-    expect(dialog.getByText('Bob loses access at once. The server refuses while they still have sessions or schedules, or own workspaces.')).toBeDefined()
+    expect(dialog.getByText('Bob loses access at once. Their sessions and schedules must be deleted, and their workspaces handed to someone else, first.')).toBeDefined()
     expect(dialog.queryByText(/sessions and history stay/)).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Remove' }))
 
     expect(dialog.getByRole('button', { name: 'Removing…' }).hasAttribute('disabled')).toBe(true)
   })
 
-  it('shows a refusal for sessions or schedules word for word, with what to do and only Close', async () => {
-    const refusal = 'member.remove: store: delete member: store: in use: constraint failed: FOREIGN KEY constraint failed (787)'
+  it.each([
+    ['sessions or schedules', 'member.remove: store: delete member: store: in use: constraint failed: FOREIGN KEY constraint failed (787)'],
+    ['owned workspaces', 'member.remove: removing mem_bob is refused while they own workspaces main-repo (wsp_1); give each a new owner first: cloudfield workspace owner <workspace> <member-id>'],
+  ])('shows a refusal for %s word for word, with what to do, Close and the way to their sessions', async (_, refusal) => {
     const client = api({
       memberRemove: vi.fn(async () => {
         throw new ApiError(200, refusal, -32003)
@@ -438,14 +442,46 @@ describe('members page', () => {
 
     const refused = within(await screen.findByRole('alertdialog', { name: "Bob can't be removed yet" }))
     expect(refused.getByRole('alert').textContent).toBe(refusal)
-    expect(refused.getByText('They still have sessions or schedules. Delete those first, then remove them.')).toBeDefined()
+    expect(refused.getByText('Their sessions and schedules must be deleted, and their workspaces handed to someone else, first.')).toBeDefined()
     expect(refused.queryByRole('button', { name: 'Remove' })).toBeNull()
     await waitFor(() => expect(document.activeElement).toBe(refused.getByRole('button', { name: 'Close' })))
     expect(client.memberRemove).toHaveBeenCalledWith(bob.id)
+
+    fireEvent.click(refused.getByRole('button', { name: "Show Bob's sessions" }))
+    expect(useStore.getState().ownerFilter).toBe(bob.id)
+    expect(useStore.getState().route).toEqual({ name: 'sessions', params: {} })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('keeps a refusal that comes after its dialog closed away from the next member’s Remove', async () => {
+    const refuse = Promise.withResolvers<never>()
+    const client = api({
+      memberList: vi.fn(async () => ({ members: [alice, bob, vera] })),
+      memberRemove: vi.fn(() => refuse.promise),
+    })
+    seed({ members: { [alice.id]: alice, [bob.id]: bob, [vera.id]: vera } })
+    render(<MembersRoute params={{}} client={client} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Bob' }))
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Remove Bob?' }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+      act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
+    } finally {
+      vi.useRealTimers()
+    }
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await act(async () => refuse.reject(new ApiError(200, 'member.remove: store: delete member: store: in use: constraint failed', -32003)))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Vera' }))
+    const next = within(await screen.findByRole('alertdialog', { name: 'Remove Vera?' }))
+    expect(next.getByRole('button', { name: 'Remove' })).toBeDefined()
   })
 
   it('keeps any other refusal in the dialog word for word under the plain description', async () => {
-    const refusal = 'member.remove: removing mem_bob is refused while they own workspaces main-repo (wsp_1); give each a new owner first: cloudfield workspace owner <workspace> <member-id>'
+    const refusal = 'member.remove: member.remove requires the super_admin role'
     const client = api({
       memberRemove: vi.fn(async () => {
         throw new ApiError(200, refusal, -32002)
@@ -521,6 +557,21 @@ describe('members page', () => {
     expect(dialog.getByRole('checkbox', { name: 'main-repo' }).getAttribute('aria-checked')).toBe('true')
   })
 
+  it('keeps Enter in the workspace search from changing access or closing the dialog', async () => {
+    const many = Object.fromEntries(['api', 'web', 'docs', 'infra', 'mobile', 'design', 'data'].map((name) => [`wsp_${name}`, { ...workspace, id: `wsp_${name}`, name, role: 'super_admin' as const }]))
+    seed({ workspaces: many })
+    const client = api({ workspaceAccessList: vi.fn(async (id: string) => ({ workspace_id: id, owner_member_id: alice.id, grants: [] })) })
+    render(<MembersRoute params={{}} client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Workspaces of Bob' }))
+    const dialog = within(await screen.findByRole('dialog', { name: "Bob's workspaces" }))
+    await userEvent.type(dialog.getByRole('searchbox', { name: 'Search workspaces' }), 'd{Enter}')
+
+    expect(screen.getByRole('dialog', { name: "Bob's workspaces" })).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Select all matching' })).toBeDefined()
+    expect(client.workspaceAccessGrant).not.toHaveBeenCalled()
+  })
+
   it('grants every workspace but the ones a member owns with Select all', async () => {
     seed({ workspaces: { [workspace.id]: { ...workspace, role: 'super_admin' }, [otherWorkspace.id]: { ...otherWorkspace, role: 'super_admin' } } })
     const client = api({
@@ -556,7 +607,7 @@ describe('members who cannot sign in', () => {
     render(<MembersRoute params={{}} client={client()} />)
 
     const notice = within(await screen.findByRole('region', { name: 'Members without a GitHub account' }))
-    expect(notice.getByText('Erin cannot sign in')).toBeDefined()
+    expect(notice.getByText("Erin can't sign in")).toBeDefined()
     expect(notice.getByText('Members sign in with GitHub, and this member has no GitHub account yet.')).toBeDefined()
     expect(notice.queryByText('Tess')).toBeNull()
     expect(within(row('Erin')).queryByText(/^@/)).toBeNull()
@@ -579,6 +630,7 @@ describe('members who cannot sign in', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Attach a GitHub account to Erin' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Erin' }))
+    expect(dialog.getByText("Enter Erin's GitHub username, then run this on the server. It prints a link for Erin to open while signed in to GitHub.")).toBeDefined()
     fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'https://github.com/erin-s' } })
 
     expect(dialog.getByText('sudo cloudfield-server member link mem_erin --github erin-s')).toBeDefined()

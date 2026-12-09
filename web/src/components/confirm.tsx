@@ -21,7 +21,7 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
  * whether the dialog is still open, and a failure then shows as a toast.
  * After a confirmed action the opener may be gone, so `focusAfter`, when
  * given, picks where focus goes. Without `action`, as after a refusal that
- * retrying cannot change, only Close is left.
+ * retrying cannot change, only Close is left, beside `secondary` when given.
  */
 export function Confirm({
   title,
@@ -32,6 +32,7 @@ export function Confirm({
   onDone,
   focusAfter,
   onClose,
+  secondary,
   children,
 }: {
   title: string
@@ -42,6 +43,7 @@ export function Confirm({
   onDone?: (open: boolean) => void
   focusAfter?: () => void
   onClose: () => void
+  secondary?: ReactNode
   children?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
@@ -89,6 +91,7 @@ export function Confirm({
         {children}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <AlertDialogFooter>
+          {secondary}
           <AlertDialogCancel ref={cancel} disabled={busy && !late}>{late || !action ? 'Close' : 'Cancel'}</AlertDialogCancel>
           {action && (
             <AlertDialogAction

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { Member } from '@/lib/types'
 import { MembersRoute } from '@/routes/members'
 import { administered, invitableRoles, workspacesValid } from '@/routes/members/workspace-picker'
@@ -75,7 +76,7 @@ describe('invite workspace rules', () => {
     const dialog = await inviteDialog()
 
     expect(roles(dialog)).toEqual(['viewer', 'collaborator', 'admin', 'super_admin'])
-    expect(dialog.getByText('They reach only the workspaces you pick. Leave all unchecked to grant some later.')).toBeDefined()
+    expect(dialog.getByText('They reach only the workspaces you pick. Leave all unchecked to choose later.')).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Select all' }))
     expect(dialog.getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked'))).toEqual(['true', 'true'])
     fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }))
@@ -95,10 +96,24 @@ describe('invite workspace rules', () => {
 
     fireEvent.change(dialog.getByRole('searchbox', { name: 'Search workspaces' }), { target: { value: 'D' } })
     expect(dialog.getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['docs', 'design', 'data'])
-    fireEvent.click(dialog.getByRole('button', { name: 'Select all' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Select all matching' }))
     fireEvent.change(dialog.getByRole('searchbox', { name: 'Search workspaces' }), { target: { value: '' } })
 
     expect(dialog.getAllByRole('checkbox', { checked: true }).map((c) => c.closest('label')!.textContent)).toEqual(['docs', 'design', 'data'])
+  })
+
+  it('keeps Enter in the workspace search from sending the invitation', async () => {
+    seed(root)
+    useStore.setState({ workspaces: Object.fromEntries(['api', 'web', 'docs', 'infra', 'mobile', 'design', 'data'].map((name) => [`wsp_${name}`, { ...workspace, id: `wsp_${name}`, name, role: 'super_admin' as const }])) })
+    const client = fakeApi()
+    render(<MembersRoute params={{}} client={client} />)
+    const dialog = await inviteDialog()
+
+    fireEvent.change(dialog.getByLabelText('GitHub username'), { target: { value: 'octocat' } })
+    await userEvent.type(dialog.getByRole('searchbox', { name: 'Search workspaces' }), 'do{Enter}')
+
+    expect(dialog.getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['docs'])
+    expect(client.memberInvitationCreate).not.toHaveBeenCalled()
   })
 
   it('hides the workspace picker for a super admin invitee and sends no workspaces', async () => {

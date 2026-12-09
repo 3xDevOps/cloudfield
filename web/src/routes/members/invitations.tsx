@@ -125,14 +125,12 @@ function Creating() {
   return usePastDeadline(true) ? stillWaiting : 'Creating…'
 }
 
-/** A button that copies `text` and says Copied for a moment: primary, or secondary at `size` sm. */
-function CopyLink({ text, label = 'Copy link', size }: { text: string; label?: string; size?: 'sm' }) {
+function CopyLink({ text, label = 'Copy link', variant }: { text: string; label?: string; variant?: 'secondary' }) {
   const [copied, confirm] = useTimedFlag(1800)
   return (
     <Button
       type="button"
-      size={size}
-      variant={size ? 'secondary' : 'primary'}
+      variant={variant}
       aria-label={copied ? 'Copied' : label}
       onClick={() => void copyText(text, null, { quiet: true }).then((done) => done && confirm())}
     >
@@ -221,15 +219,16 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
                 {!invitation.provisional && (
                   <span className="ml-auto flex shrink-0 items-center gap-2">
                     {invitation.link
-                      ? <CopyLink size="sm" text={invitation.link} label={`Copy link for ${invitee(invitation)}`} />
+                      ? <CopyLink variant="secondary" text={invitation.link} label={`Copy link for ${invitee(invitation)}`} />
                       : !invitation.member_id && (
-                        <Button size="sm" variant="secondary" aria-label={`New link for ${invitee(invitation)}`}
+                        <Button variant="secondary" aria-label={`Copy link for ${invitee(invitation)}`}
                           hint="Makes a new link; the old one stops working."
                           onClick={() => onNewLink(invitation)}>
-                          New link
+                          <Copy aria-hidden />
+                          Copy link
                         </Button>
                       )}
-                    <Button size="sm" variant="ghost" aria-label={`Revoke invitation for ${invitee(invitation)}`} onClick={() => setRevoking(invitation)}>
+                    <Button variant="ghost" aria-label={`Revoke invitation for ${invitee(invitation)}`} onClick={() => setRevoking(invitation)}>
                       Revoke
                     </Button>
                   </span>
@@ -262,13 +261,14 @@ function blocked(edge: ServerEdge | null): 'off' | 'unclaimed' | null {
   return !edge.claimed && edge.owner === null ? 'unclaimed' : null
 }
 
-export function InviteDialog({ draft, error, pending = false, created, onClose, onInvite, onAnother }: {
+export function InviteDialog({ draft, error, pending = false, created, onClose, onInvite, onNewLink, onAnother }: {
   draft?: InviteDraft
   error?: string
   pending?: boolean
   created?: InvitationResult
   onClose: () => void
   onInvite: (draft: InviteDraft) => void
+  onNewLink: (invitation: Invitation) => void
   onAnother: () => void
 }) {
   const returnFocus = useReturnFocus()
@@ -280,7 +280,7 @@ export function InviteDialog({ draft, error, pending = false, created, onClose, 
           ? <Invited created={created} onClose={onClose} onAnother={onAnother} />
           : reason
             ? <CannotInvite reason={reason} onClose={onClose} />
-            : <InviteForm key={draftKey(draft)} draft={draft} error={error} pending={pending} onClose={onClose} onInvite={onInvite} />}
+            : <InviteForm key={draftKey(draft)} draft={draft} error={error} pending={pending} onClose={onClose} onInvite={onInvite} onNewLink={onNewLink} />}
       </DialogContent>
     </Dialog>
   )
@@ -309,8 +309,8 @@ function CannotInvite({ reason, onClose }: { reason: 'off' | 'unclaimed'; onClos
       ) : reason === 'off' ? (
         <div className="flex min-w-0 flex-col gap-2 text-ui text-text">
           <p>Run on the server:</p>
-          <CopyableCommand command="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai" />
-          <CopyableCommand command="sudo systemctl restart cloudfield-server" />
+          <CopyableCommand command="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai" wrap />
+          <CopyableCommand command="sudo systemctl restart cloudfield-server" wrap />
           <p>Then connect your GitHub account in Settings › Remote access.</p>
         </div>
       ) : (
@@ -324,12 +324,13 @@ function CannotInvite({ reason, onClose }: { reason: 'off' | 'unclaimed'; onClos
   )
 }
 
-function InviteForm({ draft, error, pending, onClose, onInvite }: {
+function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
   draft?: InviteDraft
   error?: string
   pending: boolean
   onClose: () => void
   onInvite: (draft: InviteDraft) => void
+  onNewLink: (invitation: Invitation) => void
 }) {
   const [by, setBy] = useState(draft?.by ?? 'login')
   const [who, setWho] = useState(draft?.who ?? '')
@@ -338,6 +339,7 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
   const selfRole = useSelfRole()
   const scoped = useWorkspaceAccessServer()
   const choices = administered(useStore((s) => s.workspaces), selfRole)
+  const invitations = useStore((s) => s.invitations)
   const [picked, setPicked] = useState(draft?.workspaceIDs ?? (choices.length === 1 && selfRole !== 'super_admin' ? [choices[0].id] : []))
   const late = usePastDeadline(pending)
   const roleID = useId()
@@ -346,6 +348,10 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
   const login = githubLoginOf(who)
   const target = by === 'login' ? login : emailPattern.test(who.trim()) ? who.trim() : null
   const invalid = touched && who.trim() !== '' && target === null
+  const held = target && invitations?.find((i) => {
+    const prior = draftOf(i)
+    return !i.member_id && !i.provisional && prior.by === by && prior.who.toLowerCase() === target.toLowerCase()
+  })
   const workspacesOK = role === 'super_admin' || workspacesValid(selfRole, picked, scoped)
 
   const switchBy = () => {
@@ -365,7 +371,7 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
       onSubmit={(e) => {
         e.preventDefault()
         setTouched(true)
-        if (!target || !workspacesOK) return
+        if (!target || !workspacesOK || held) return
         onInvite({ by, who: target, role, workspaceIDs: role === 'super_admin' || !scoped ? [] : picked })
       }}
     >
@@ -377,6 +383,12 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
         <FormField
           label={by === 'login' ? 'GitHub username' : 'Email of their GitHub account'}
           error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
+          help={held && (
+            <>
+              {invitee(held)} already has an invitation.{' '}
+              <Button type="button" variant="link" className="text-ui-sm" disabled={pending} onClick={() => onNewLink(held)}>Copy a new link</Button>
+            </>
+          )}
         >
           {by === 'login' ? (
             <AtInput ref={field} value={who} onChange={setWho} onBlur={() => setTouched(true)} />
@@ -412,23 +424,22 @@ function InviteForm({ draft, error, pending, onClose, onInvite }: {
               ? 'You can invite once you own a workspace. Ask a super admin.'
               : selfRole !== 'super_admin'
                 ? 'Pick at least one: you invite people into workspaces you own.'
-                : 'They reach only the workspaces you pick. Leave all unchecked to grant some later.'}
+                : 'They reach only the workspaces you pick. Leave all unchecked to choose later.'}
             onChange={setPicked}
           />
         )}
       {/* In the pinned footer, a refusal shows beside Create invite however far the form is scrolled. */}
       <div className={cn(stickyFooterClass, 'flex flex-col gap-3')}>
-        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        {error && <Callout tone="failed" role="alert" title="Couldn't create the invite">{error}</Callout>}
         <DialogFooter>
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={pending || who.trim() === '' || !workspacesOK}>{late ? stillWaiting : pending ? 'Creating…' : 'Create invite'}</Button>
+          <Button type="submit" disabled={pending || who.trim() === '' || !workspacesOK || !!held}>{late ? stillWaiting : pending ? 'Creating…' : 'Create invite'}</Button>
         </DialogFooter>
       </div>
     </form>
   )
 }
 
-/** A GitHub username field; a typed @name or a pasted profile link becomes the login. */
 export function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: string; onChange: (value: string) => void }) {
   return (
     <span className="relative flex min-w-0">

@@ -93,7 +93,7 @@ describe('sign-ins', () => {
     ])
     expect(screen.queryByText(/SSH key/)).toBeNull()
     const devices = within(screen.getByRole('list', { name: 'Your signed-in devices' }))
-    expect(devices.getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringMatching(/^alice-laptopSigned in .+ agoSign out$/)])
+    expect(devices.getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringMatching(/^alice-laptopsigned in .+ agoSign out$/)])
     fireEvent.click(devices.getByRole('button', { name: 'Sign out alice-laptop' }))
     fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Sign out alice-laptop?' })).getByRole('button', { name: 'Sign out' }))
     await vi.waitFor(() => expect(client.memberDeviceRevoke).toHaveBeenCalledWith('dev_1'))

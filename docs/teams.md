@@ -931,7 +931,7 @@ and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).
 One member can let a collaborator launch sessions on theirs.
 
-The owner turns on **Can use my account** on the recipient's row in **Members**. The
+The owner turns on **Can use my agent logins** on the recipient's row in **Members**. The
 recipient picks the owner under **New session → Account**, below the agent.
 Each row there is marked **You** or **Shared** and says what a launch of the
 chosen agent on that account meets:

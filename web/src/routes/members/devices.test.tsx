@@ -42,8 +42,8 @@ describe('signed-in devices', () => {
 
     const list = within(screen.getByRole('list', { name: 'Signed-in devices of Bob' }))
     expect(list.getAllByRole('listitem').map((li) => li.textContent?.replace(/Sign out$/, ''))).toEqual([
-      expect.stringMatching(/^laptopLast seen .+ ago$/),
-      expect.stringMatching(/^desktopSigned in .+ ago$/),
+      expect.stringMatching(/^laptopseen .+ ago$/),
+      expect.stringMatching(/^desktopsigned in .+ ago$/),
     ])
     expect(screen.queryByText(/approval/i)).toBeNull()
   })

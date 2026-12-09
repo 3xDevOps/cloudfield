@@ -12,7 +12,6 @@ import { useIsSuperAdmin } from '@/store/hooks'
 /** Devices that reach the server now: a revoked one does not, and a pending one comes only from a server that still approves each device. */
 export const signedIn = <D extends Pick<Device, 'status'>>(devices: D[]) => devices.filter((d) => d.status === 'registered' || d.status === 'approved')
 
-/** A member's signed-in devices, each with Sign out where the server allows it. */
 export function SignedInDevices({ client, devices, owner, onRevoked }: {
   client: Api
   devices: Device[]
@@ -38,7 +37,7 @@ export function SignedInDevices({ client, devices, owner, onRevoked }: {
               <span className="truncate text-ui text-text">{device.label}</span>
               <span className="truncate text-ui-sm text-muted">
                 {accounts > 1 && `@${device.account} · `}
-                {device.last_seen_at ? <>Last seen <RelativeTime at={device.last_seen_at} /></> : <>Signed in <RelativeTime at={device.created_at} /></>}
+                {device.last_seen_at ? <>seen <RelativeTime at={device.last_seen_at} /></> : <>signed in <RelativeTime at={device.created_at} /></>}
               </span>
             </span>
             {mayRevoke(device) && (

@@ -27,7 +27,6 @@ export function workspacesValid(selfRole: Member['role'] | null, picked: string[
 
 const searchAbove = 6
 
-/** A checklist of workspaces with Select all, and a search field once the list is long. */
 export function WorkspacePicker({ workspaces, picked, why, locked, tag, onChange }: {
   workspaces: Workspace[]
   picked: string[]
@@ -48,7 +47,7 @@ export function WorkspacePicker({ workspaces, picked, why, locked, tag, onChange
         <span id={`${id}-label`} className="text-ui font-medium text-text">Workspaces</span>
         {shown.length > 1 && (
           <Button type="button" variant="link" className="text-ui-sm" onClick={() => onChange(all ? picked.filter((p) => !ids.has(p)) : [...new Set([...picked, ...ids])])}>
-            {all ? 'Clear all' : 'Select all'}
+            {`${all ? 'Clear all' : 'Select all'}${needle ? ' matching' : ''}`}
           </Button>
         )}
       </div>
@@ -56,7 +55,8 @@ export function WorkspacePicker({ workspaces, picked, why, locked, tag, onChange
       {workspaces.length > searchAbove && (
         <div className="relative mt-1 flex items-center">
           <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted" />
-          <Input type="search" aria-label="Search workspaces" placeholder="Search workspaces" className="pl-7" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Input type="search" aria-label="Search workspaces" placeholder="Search workspaces" className="pl-7" value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} />
         </div>
       )}
       {workspaces.length > 0 && (

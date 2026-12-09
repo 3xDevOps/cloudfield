@@ -21,6 +21,8 @@ function invitation(over: Partial<Invitation> = {}): Invitation {
   }
 }
 
+const heading = "Couldn't create the invite"
+
 const directoryFull = 'the edge directory already holds 500 members and open invitations, the most an edge accepts; revoke an open invitation first'
 
 const joinLink = 'https://edge.example/join/wqc4lsjvzdzrwq3k5dabdtajwj/inv-7k2m9q4xbd#abcdefghijklmnop'
@@ -117,10 +119,9 @@ describe('invitations', () => {
     expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('Viewer · invited by Bob · expires in 7 days')
     expect(list.getByText('old@example.com on google')).toBeDefined()
     expect(list.getByText(/^Links to Bob/)).toBeDefined()
-    // The server keeps no link, so a row this tab did not create offers a new one.
-    expect(list.getByRole('button', { name: 'New link for @octocat' })).toBeDefined()
-    expect(list.queryByRole('button', { name: /^Copy link/ })).toBeNull()
-    expect(list.queryByRole('button', { name: 'New link for @bob-gh' })).toBeNull()
+    expect(list.getByRole('button', { name: 'Copy link for @octocat' })).toBeDefined()
+    expect(list.getByRole('button', { name: 'Copy link for dev@example.com' })).toBeDefined()
+    expect(list.queryByRole('button', { name: 'Copy link for @bob-gh' })).toBeNull()
   })
 
   it('invites a GitHub username and shows the link to send, with what happens next', async () => {
@@ -301,7 +302,7 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     const reopened = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect((await reopened.findByRole('alert')).textContent).toBe(directoryFull)
+    expect((await reopened.findByRole('alert')).textContent).toBe(`${heading}${directoryFull}`)
     expect((reopened.getByLabelText('GitHub username') as HTMLInputElement).value).toBe('octocat')
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator' })
@@ -378,7 +379,7 @@ describe('invitations', () => {
     await act(async () => refuse(new ApiError(200, 'member.invitation.create: octocat is already a member', -32003)))
 
     const reopened = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect(reopened.getByRole('alert').textContent).toBe('octocat is already a member')
+    expect(reopened.getByRole('alert').textContent).toBe(`${heading}octocat is already a member`)
     expect((reopened.getByLabelText('GitHub username') as HTMLInputElement).value).toBe('octocat')
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
   })
@@ -391,7 +392,7 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     const reopened = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect((await reopened.findByRole('alert')).textContent).toBe('Failed to fetch The invitation may have been created; check Invitations before you invite again.')
+    expect((await reopened.findByRole('alert')).textContent).toBe(`${heading}Failed to fetch The invitation may have been created; check Invitations before you invite again.`)
     expect((reopened.getByLabelText('GitHub username') as HTMLInputElement).value).toBe('octocat')
     expect(client.memberInvitationList).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
@@ -409,7 +410,7 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     expect((await dialog.findByRole('alert')).textContent).toBe(
-      'Failed to fetch The server created the invitation, but its link came only in the answer that was lost; revoke it and invite again.',
+      `${heading}Failed to fetch The server created the invitation, but its link came only in the answer that was lost; revoke it and invite again.`,
     )
     expect((await section()).getByRole('button', { name: 'Revoke invitation for @octocat', hidden: true })).toBeDefined()
   })
@@ -458,7 +459,7 @@ describe('invitations', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
+    fireEvent.click(await (await section()).findByRole('button', { name: 'Copy link for @octocat' }))
 
     const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
     expect((done.getByLabelText('Invite link') as HTMLInputElement).value).toBe(`${joinLink}2`)
@@ -467,7 +468,7 @@ describe('invitations', () => {
     await waitFor(() => expect(useStore.getState().invitations?.map((i) => i.id)).toEqual(['inv_fresh']))
   })
 
-  it('still revokes the old invitation when a refused new link is sent again', async () => {
+  it('sends a refused new link again from the dialog, and still revokes the old invitation', async () => {
     seed()
     const old = invitation({ role: 'viewer' })
     const client = fakeApi({
@@ -479,12 +480,39 @@ describe('invitations', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
+    fireEvent.click(await (await section()).findByRole('button', { name: 'Copy link for @octocat' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect((await dialog.findByRole('alert')).textContent).toBe(directoryFull)
-    fireEvent.click(dialog.getByRole('button', { name: 'Create invite' }))
+    expect((await dialog.findByRole('alert')).textContent).toBe(`${heading}${directoryFull}`)
+    expect(dialog.getByText(/^@octocat already has an invitation/)).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Copy a new link' }))
 
     expect(await screen.findByRole('dialog', { name: '@octocat is invited' })).toBeDefined()
+    await vi.waitFor(() => expect(client.memberInvitationRevoke).toHaveBeenCalledWith('inv_octocat'))
+  })
+
+  it('makes a new link, not a second invitation, for a username that already has one', async () => {
+    seed()
+    const old = invitation({ workspace_ids: [workspace.id], role: 'viewer' })
+    const client = fakeApi({
+      memberInvitationList: vi.fn(async () => [old]),
+      memberInvitationCreate: vi.fn(async () => result(invitation({ id: 'inv_fresh', workspace_ids: [workspace.id], role: 'viewer' }), `${joinLink}2`)),
+      memberInvitationRevoke: vi.fn(async () => ({})),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+    await (await section()).findByText('@octocat')
+    const dialog = await inviteDialog()
+
+    fireEvent.change(dialog.getByLabelText('GitHub username'), { target: { value: 'OctoCat' } })
+    expect(dialog.getByText(/^@octocat already has an invitation/)).toBeDefined()
+    expect((dialog.getByRole('button', { name: 'Create invite' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(dialog.getByRole('form', { name: 'Invite a member' }))
+    expect(client.memberInvitationCreate).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: 'Copy a new link' }))
+
+    const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
+    expect((done.getByLabelText('Invite link') as HTMLInputElement).value).toBe(`${joinLink}2`)
+    expect(client.memberInvitationCreate).toHaveBeenCalledTimes(1)
+    expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'viewer', workspace_ids: [workspace.id] })
     await vi.waitFor(() => expect(client.memberInvitationRevoke).toHaveBeenCalledWith('inv_octocat'))
   })
 
@@ -499,7 +527,7 @@ describe('invitations', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
+    fireEvent.click(await (await section()).findByRole('button', { name: 'Copy link for @octocat' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
     await dialog.findByRole('alert')
     invite(dialog, 'dana')
@@ -709,7 +737,7 @@ describe('a server that cannot invite yet', () => {
     const dialog = await inviteDialog()
 
     expect(dialog.getByText('Teammates sign in with GitHub, and GitHub sign-in is off on this server.')).toBeDefined()
-    expect(dialog.getByText('sudo cloudfield-server config set edge-url https://edge.cloudfield.ai')).toBeDefined()
+    expect(dialog.getByText('sudo cloudfield-server config set edge-url https://edge.cloudfield.ai').className).toContain('whitespace-pre-wrap')
     expect(dialog.queryByLabelText('GitHub username')).toBeNull()
   })
 

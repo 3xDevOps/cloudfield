@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { UserPlus, Users } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { CountBadge } from '@/components/ui/count-badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { PageBody } from '@/components/ui/page-body'
 import { ViewHeader } from '@/components/view-header'
@@ -19,7 +18,6 @@ import { useCapability, useIsAdmin } from '@/store/hooks'
 
 interface Inviting {
   draft?: InviteDraft
-  replaces?: Invitation
   error?: string
   pending?: boolean
   created?: InvitationResult
@@ -55,7 +53,7 @@ function MembersPage({ client }: { client: Api }) {
   }, [client, servesEdge])
 
   const invite = async (draft: InviteDraft, replaces?: Invitation) => {
-    const asked: Inviting = { ...open.current, draft: open.current ? open.current.draft : draft, replaces, error: undefined, pending: true }
+    const asked: Inviting = { ...open.current, draft: open.current ? open.current.draft : draft, error: undefined, pending: true }
     setInviting(asked)
     const same = sameIdentity()
     // The dialog that asked shows the answer; once it is closed or replaced, a toast does.
@@ -78,9 +76,11 @@ function MembersPage({ client }: { client: Api }) {
       if (!same()) return
       const error = errorSentence(cause)
       if (asking()) setInviting({ ...asked, pending: false, error })
-      else toastFailure(error, { reopen: () => void (same() && reopen('members', { draft, replaces, error }, 'members')), same })
+      else toastFailure(error, { reopen: () => void (same() && reopen('members', { draft, error }, 'members')), same })
     }
   }
+
+  const newLink = (invitation: Invitation) => void invite(draftOf(invitation), invitation)
 
   const inviteButton = <Button onClick={() => setInviting({})}><UserPlus aria-hidden />Invite member</Button>
 
@@ -89,20 +89,18 @@ function MembersPage({ client }: { client: Api }) {
       <ViewHeader title="Members" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <PageBody width="lg" className="gap-6">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            <h2 className="flex items-center gap-2 text-title text-text">
-              Members <CountBadge aria-label={`${people.length} ${people.length === 1 ? 'member' : 'members'}`}>{people.length}</CountBadge>
-            </h2>
+          <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="text-ui text-muted">{people.length === 1 ? '1 member' : `${people.length} members`}</p>
             {canInvite && !alone && <span className="ml-auto">{inviteButton}</span>}
           </div>
           <Roster client={client} />
           {alone && (
             <EmptyState icon={<Users />} title="Invite your team" action={inviteButton} className="py-10">
-              Teammates sign in with GitHub. Invite their account and send them the link.
+              Teammates sign in with GitHub. Invite them by their GitHub username.
             </EmptyState>
           )}
           {isAdmin && caps.hasMethod('member.invitation.list') && (
-            <InvitationsSection client={client} onNewLink={(invitation) => void invite(draftOf(invitation), invitation)} />
+            <InvitationsSection client={client} onNewLink={newLink} />
           )}
         </PageBody>
       </div>
@@ -113,7 +111,8 @@ function MembersPage({ client }: { client: Api }) {
           pending={inviting.pending}
           created={inviting.created}
           onClose={() => setInviting(null)}
-          onInvite={(draft) => void invite(draft, inviting.replaces && draftOf(inviting.replaces).who.toLowerCase() === draft.who.toLowerCase() ? inviting.replaces : undefined)}
+          onInvite={(draft) => void invite(draft)}
+          onNewLink={newLink}
           onAnother={() => setInviting({ draft: inviting.draft && { ...inviting.draft, who: '' } })}
         />
       )}
