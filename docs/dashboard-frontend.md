@@ -542,7 +542,10 @@ the All workspaces list, the session header and its tab show the same time
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
-members' working rows recede: their title is in the muted colour.
+members' working rows recede: their title, workspace prefix and time are in
+`text-recede`. Every other row's title is weight 500 in `text-unread`, 3:1
+darker than a receding title in light and 2:1 brighter in dark. A selected
+or dragged row keeps its usual colors.
 
 **Who is on a session** is every member with a terminal or an Enhanced session
 attached to it, the viewer included: the `watching` lists of
@@ -604,7 +607,7 @@ session), and `u` opens the next session that needs you, oldest first.
 
 A Finished or Failed row does not recede while no member has opened its session
 since it finished (`finish_unopened`, see [Session state](#session-state)): its title
-keeps the text colour and its accessible name says "Not opened yet" before
+stays `text-unread` at weight 500 and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
 An interrupted session, or a failed one with no report from its agent, is

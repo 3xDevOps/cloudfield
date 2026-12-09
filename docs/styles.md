@@ -120,6 +120,8 @@ the system theme over the native error and update panels.
 | `--scrim-strong` | `bg-scrim-strong` | black 85% | black 85% | ACP image viewer |
 | `--text` | `text-text` | `#303246` | `#cdd6f4` | Text |
 | `--text-muted` | `text-muted` | `#5c5f77` | `#a6adc8` | Placeholders, timestamps, meta |
+| `--text-recede` | `text-recede` | `#5c5f77` | `#9095ad` | The title, workspace prefix and time of a sidebar row that recedes |
+| `--text-unread` | `text-unread` | `#11111b` | `#cdd6f4` | The title of an unread sidebar row |
 | `--icon-faint` | `text-icon-faint` | `#7c7f93` | `#7f849c` | Disabled text, decorative icons, scrollbar thumbs, tree connectors |
 | `--accent-fill` | `bg-action` | `#a44007` | `#fab387` | The one primary button |
 | `--accent-mark` | `bg-accent`, `border-accent`, `outline-accent` | `#0375a3` | `#89dceb` | What is selected or active: checked controls, the current tab, progress, control outlines |
@@ -136,7 +138,14 @@ series and agent colours that need it, are the Latte colour darkened until
 the contrast test passes, which leaves the light primary a rust rather than
 a pastel peach; `--text` is Latte text darkened until it stands 2:1 from
 `--text-muted` (Latte subtext 1); `--hover` is set between Latte steps and
-`--control-border` is darkened until it holds 3:1 on a hovered row. In both
+`--control-border` is darkened until it holds 3:1 on a hovered row.
+An unread row's title is `--text-unread`, a read row's `--text-recede`:
+3:1 apart in light and 2:1 in dark, so a read row is told from an unread
+one at a glance. Light `--text-recede` cannot get lighter and hold 4.5:1
+on `--hover-chrome`, so light `--text-unread` is Mocha crust (`#11111b`), darker than
+`--text`; dark `--text-unread` is `--text`. Dark `--text-muted` is only
+1.5:1 from `--text` and cannot drop further and still hold 4.5:1 on
+`--selection`. In both
 themes `--selection` is a sky tint of the canvas, 22% in dark so a selected
 row stands apart from a hovered one.
 
@@ -462,7 +471,7 @@ glide and fade stop.
 | Icons through components/icons | A `lucide-react` import outside `web/src/components/icons.ts` |
 | One name per icon | lucide aliases such as `XIcon`, `Loader2`, `AlertTriangle` or `MoreHorizontal` |
 | No bare buttons | `<button` outside `components/ui/`; use `Button` |
-| No opacity on rows | `opacity-*` in `components/shell/` and `routes/board/`; a receding row uses `text-muted` |
+| No opacity on rows | `opacity-*` in `components/shell/` and `routes/board/`; a receding row uses `text-recede` |
 | Token names | Colour names that are not tokens and render nothing: `background`, `foreground`, `card`, `popover`, `sidebar`, `primary`, `secondary`, `muted-foreground`, `destructive`, `input`, `ring`, `border`, `toolbar-hover`, `field`, and `state-attention`, `-success`, `-warn`, `-waiting`, `-needs-attention`, `-idle` |
 
 It also fails when a looping keyframe in `index.css` or `motion.css`
@@ -473,14 +482,16 @@ buttons still has one. The test also fails
 when a listed file already complies, so the lists only shrink.
 
 The same file checks contrast in both themes: `text` and `text-muted` on
-every surface and on `selection`, accent text on canvas and chrome,
+every surface and on `selection`, `text-recede` and `text-unread` on chrome
+and `hover-chrome`, accent text on canvas and chrome,
 `on-accent` on the primary fill and on the accent mark, `on-failed` and `on-done` on their fills, and the
 states and diff colours on canvas at 4.5:1; each state and the accent text
 on its own soft fill over canvas and chrome, and the sticky note's text and
 name on the note, at 4.5:1; control borders on canvas, raised and both
 hover fills, `icon-faint` and the chart series on canvas, and the agent
 colours on every surface and on `selection`, at 3:1. It fails when `text`
-is under 1.5:1 from `text-muted`, when an agent colour equals a state,
+is under 1.5:1 from `text-muted`, when `text-unread` is under 2:1 from
+`text-recede`, when an agent colour equals a state,
 accent or primary colour, or when a chart series the code names (1 to 5 and 8)
 equals the primary fill. It also checks that every `text-*`
 and `bg-*` class in `components/ui/` names a token defined in `index.css`.
@@ -644,8 +655,11 @@ connectors: a trunk under the centre of the root's status dot, and for each
 child a wire from the trunk to the row's left edge, level with the child's
 dot. The trunk ends at the last child's wire. Connectors stay in the indent,
 outside every row's hover, selection and focus box. A row that recedes shows
-its title in `text-muted`, never with opacity; a finished row no member has
-opened yet keeps `text-text` (see
+its title, workspace prefix and time in `text-recede`, never with opacity,
+except while it is selected or dragged, since `text-recede` fails 4.5:1 on
+`selection`; a row that does not recede
+sets its title at weight 500. A finished row no member has
+opened yet is `text-unread` at weight 500 (see
 [dashboard-frontend.md](dashboard-frontend.md#sidebar)). A row's details box
 is a 288px floating surface docked flush to the row's right edge, its
 top-left corner square where it meets the row. Group headers
