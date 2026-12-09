@@ -100,8 +100,8 @@ process or OS user on a tailnet machine can connect as its owner. That is fine
 for a single-user laptop and wrong for a shared box. Two guards:
 
 - A tagged node (CI runners, shared machines) gets no identity. It is refused
-  with `tagged tailnet node; key authentication required`, and signs in with
-  GitHub instead: run `cfd login` on it once, then link by server id.
+  with ``tagged tailnet node; sign in with GitHub instead: run `cloudfield
+  login` ``: run `cfd login` on it once, then link by server id.
 - `tailnet-sign-in false` turns sign-in by tailnet login off, so people sign in
   with GitHub through the edge. Use it when you cannot guarantee single-user
   devices. `cfd-server setup` writes it when you answer no to its tailnet
@@ -113,7 +113,7 @@ while tailscaled is down.
 
 | Message on the client | What happened |
 | --- | --- |
-| `tailnet identity unavailable; key authentication required` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
+| ``tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login` `` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
 
 `tailnet-require-key`, the option that demanded a member SSH key on top of the
 tailnet login, is gone with SSH key sign-in. A config that still sets it to
@@ -134,8 +134,8 @@ tagged, at the join and at every connection; an untagged one is refused with
 device. Tag it in your Tailscale ACLs, for example `tag:cloudfield-host`.
 
 The server also gives no tailnet identity to the address a host last
-connected from: a person on that machine gets `tagged tailnet node; key
-authentication required` and signs in with GitHub. A server that started
+connected from: a person on that machine gets the tagged-node refusal above
+and signs in with GitHub. A server that started
 without tailscaled checks none of this, as for members.
 
 ## Through an edge

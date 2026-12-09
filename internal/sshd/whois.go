@@ -124,7 +124,7 @@ func memberColorsOf(members []*domain.Member) []string {
 // most once per connection ("none" is the first auth attempt every
 // client sends). Every failure falls back to the publickey path, a
 // signed-in device's key; tagged nodes and resolver failures carry a
-// banner explaining why a key is required.
+// banner naming GitHub sign-in, the way to get one.
 func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, error) {
 	if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
 		return nil, errors.New("sshd: a host signs in with its key, never by tailnet identity")
@@ -135,14 +135,14 @@ func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, err
 	if errors.Is(err, ErrTaggedNode) {
 		return nil, &ssh.BannerError{
 			Err:     err,
-			Message: "tagged tailnet node; key authentication required\n",
+			Message: "tagged tailnet node; sign in with GitHub instead: run `cloudfield login`\n",
 		}
 	}
 	if err != nil {
 		slog.Warn("sshd: tailnet whois failed; falling back to key auth", "error", errors.Unwrap(err))
 		return nil, &ssh.BannerError{
 			Err:     err,
-			Message: "tailnet identity unavailable; key authentication required\n",
+			Message: "tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login`\n",
 		}
 	}
 	m, err := s.tailnetMember(ctx, id)

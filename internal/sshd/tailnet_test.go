@@ -248,8 +248,8 @@ func TestTailnetResolverErrorFallsBackToKeys(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("tailnet-only member connected while the resolver is down")
 	}
-	if !strings.Contains(banner.String(), "tailnet identity unavailable") {
-		t.Errorf("banner = %q, want the whois-failure explanation", banner.String())
+	if !strings.Contains(banner.String(), "tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login`\n") {
+		t.Errorf("banner = %q, want the whois failure and the way in", banner.String())
 	}
 }
 
@@ -274,8 +274,8 @@ func TestTailnetTaggedNodeRequiresKey(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("tagged node connected without a key")
 	}
-	if !strings.Contains(banner.String(), "tagged tailnet node") {
-		t.Errorf("banner = %q, want the tagged-node explanation", banner.String())
+	if !strings.Contains(banner.String(), "tagged tailnet node; sign in with GitHub instead: run `cloudfield login`\n") {
+		t.Errorf("banner = %q, want the tagged-node refusal and the way in", banner.String())
 	}
 
 	banner.Reset()
