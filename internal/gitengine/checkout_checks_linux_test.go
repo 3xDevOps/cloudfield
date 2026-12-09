@@ -1136,6 +1136,29 @@ func TestACheckPastItsLimitIsRefusedUntilThePackChanges(t *testing.T) {
 	}
 }
 
+// TestACheckStoppedPastItsLimitGoesOn stops this process, as a paused VM
+// stops its git service, for longer than the limit of a check under way: the
+// time it was stopped is not the check's, so the pack passes.
+func TestACheckStoppedPastItsLimitGoesOn(t *testing.T) {
+	saved := checkFloor
+	checkFloor = 3 * time.Second
+	t.Cleanup(func() { checkFloor = saved })
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	newPack(t, checkout, 1<<10)
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), fmt.Sprintf("case \"$*\" in *index-pack*--max-input-size*) kill -STOP %[1]d; sleep 4; kill -CONT %[1]d;; esac", os.Getpid()))
+	for range 100 {
+		_, err := refreshReader(t.Context(), e, checkout)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, ErrObjectsChecking) {
+			t.Fatalf("refresh with a check stopped past its limit = %v", err)
+		}
+	}
+	t.Fatal("the check did not end")
+}
+
 // TestTheLooseBatchTakesATurn checks a new loose object while every turn
 // is taken: the refresh waits for one as reads wait for a pack's check, and
 // once a turn is free it takes the object.
