@@ -123,7 +123,9 @@ cfd link my-server:2222 --invite <code> --name "Dana"
 ```
 
 The member is a collaborator at once, because the code was the approval. A code
-stops working when the member who minted it stops being an admin or super admin.
+stops working when the member who minted it stops being an admin or super admin,
+and a code minted from a device signed in with GitHub stops working when that
+device is revoked.
 
 ### Link or merge sign-ins
 

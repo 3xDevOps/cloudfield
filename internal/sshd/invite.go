@@ -23,11 +23,14 @@ import (
 const defaultInviteTTL = 24 * time.Hour
 
 // inviteRecord is an open invite code. IssuedBy is the admin who minted
-// it, empty for codes minted before it was recorded. Workspaces are
-// granted to the member it admits, those IssuedBy still administers.
+// it, empty for codes minted before it was recorded. Device is the edge
+// device it was minted on, empty over a key or tailnet connection and for
+// codes minted before it was recorded. Workspaces are granted to the
+// member it admits, those IssuedBy still administers.
 type inviteRecord struct {
 	ExpiresAt  time.Time            `json:"expires_at"`
 	IssuedBy   domain.MemberID      `json:"issued_by,omitempty"`
+	Device     domain.DeviceID      `json:"device,omitempty"`
 	Workspaces []domain.WorkspaceID `json:"workspaces,omitempty"`
 }
 
@@ -62,7 +65,7 @@ func invitePath(dir, code string) string {
 	return filepath.Join(dir, code)
 }
 
-func mintInvite(dir string, ttl time.Duration, issuer domain.MemberID, workspaces []domain.WorkspaceID) (code string, expires time.Time, err error) {
+func mintInvite(dir string, ttl time.Duration, issuer domain.MemberID, device domain.DeviceID, workspaces []domain.WorkspaceID) (code string, expires time.Time, err error) {
 	if dir == "" {
 		return "", time.Time{}, errors.New("sshd: invites directory not configured")
 	}
@@ -78,7 +81,7 @@ func mintInvite(dir string, ttl time.Duration, issuer domain.MemberID, workspace
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return "", time.Time{}, fmt.Errorf("sshd: create invites dir: %w", err)
 	}
-	rec := inviteRecord{ExpiresAt: expires, IssuedBy: issuer, Workspaces: workspaces}
+	rec := inviteRecord{ExpiresAt: expires, IssuedBy: issuer, Device: device, Workspaces: workspaces}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		return "", time.Time{}, err
@@ -152,11 +155,14 @@ func (s *Server) joinInviteMember(ctx context.Context, code, keyLine, display st
 			return nil, fmt.Errorf("sshd: invite join: %w", aerr)
 		}
 		if !admin {
-			refused := fmt.Errorf("sshd: invite was issued by %s, who is no longer an admin", rec.IssuedBy)
-			if berr := burnInvite(s.cfg.InvitesDir, code); berr != nil {
-				return nil, fmt.Errorf("%w; burn invite: %w", refused, berr)
-			}
-			return nil, refused
+			return nil, s.refuseInvite(code, fmt.Errorf("sshd: invite was issued by %s, who is no longer an admin", rec.IssuedBy))
+		}
+	}
+	if rec.Device != "" {
+		if derr := s.checkConnIdentity(ctx, connIdentity{member: issuer, device: rec.Device}); errors.As(derr, new(GrantRefused)) {
+			return nil, s.refuseInvite(code, fmt.Errorf("sshd: invite was minted on a device that no longer admits it: %w", derr))
+		} else if derr != nil {
+			return nil, fmt.Errorf("sshd: invite join: %w", derr)
 		}
 	}
 	if err = burnInvite(s.cfg.InvitesDir, code); err != nil {
@@ -195,6 +201,15 @@ func (s *Server) joinInviteMember(ctx context.Context, code, keyLine, display st
 	slog.Info("sshd: invite join: collaborator registered",
 		"member", m.ID, "key", fingerprintOf(keyLine), "display", display, "workspaces", rec.Workspaces)
 	return m, nil
+}
+
+// refuseInvite burns a code that can never admit anyone again and
+// returns refused.
+func (s *Server) refuseInvite(code string, refused error) error {
+	if err := burnInvite(s.cfg.InvitesDir, code); err != nil {
+		return fmt.Errorf("%w; burn invite: %w", refused, err)
+	}
+	return refused
 }
 
 // inviteIssuer returns issuer, or the member a merge made it, and whether

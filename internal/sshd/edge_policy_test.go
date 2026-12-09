@@ -154,6 +154,42 @@ func TestPrivilegedMethodsTakeASignedInDevice(t *testing.T) {
 	}
 }
 
+// An invite code minted on a device stops admitting anyone once that
+// device is revoked, so an account taken over and recovered leaves no
+// code behind that outlives the device it signed in on.
+func TestInviteCodeEndsWithItsDevice(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "invites")
+	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
+	asSuperAdmin(t, e)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleSuperAdmin})
+	laptop := newSigner(t)
+	var minted protocol.MemberInviteResult
+	if err := controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop")).Call(protocol.MethodMemberInvite,
+		protocol.MemberInviteParams{}, &minted); err != nil {
+		t.Fatalf("invite code from a signed-in device: %v", err)
+	}
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = controlClient(t, e).Call(protocol.MethodMemberDeviceRevoke,
+		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	before, err := e.store.ListMembers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyLine := string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey()))
+	if m, jerr := e.srv.joinInviteMember(context.Background(), minted.Code, keyLine, "eve"); jerr == nil {
+		t.Fatalf("a revoked device's invite code admitted member %s", m.ID)
+	}
+	if after, err := e.store.ListMembers(context.Background()); err != nil || len(after) != len(before) {
+		t.Fatalf("members after joining with a revoked device's code = %d, %v; want %d", len(after), err, len(before))
+	}
+}
+
 // A connector authorized by signing in at the edge holds no device, so
 // it takes no step that raises privilege or admits a credential.
 func TestPrivilegedMethodsRefuseAnEdgeSignIn(t *testing.T) {

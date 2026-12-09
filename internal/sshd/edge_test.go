@@ -250,7 +250,7 @@ func TestEdgeIgnoresInviteCodeUserAndTailnet(t *testing.T) {
 		c.InvitesDir = dir
 		c.WhoIs = whois
 	})
-	code, _, err := mintInvite(dir, time.Hour, "", nil)
+	code, _, err := mintInvite(dir, time.Hour, "", "", nil)
 	if err != nil {
 		t.Fatalf("mint invite: %v", err)
 	}

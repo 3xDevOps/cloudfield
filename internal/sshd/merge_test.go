@@ -539,7 +539,7 @@ func TestInviteCodeDiesWithItsIssuersAdminRole(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
 	asSuperAdmin(t, e)
 	_, zed := addMember(t, e, "Zed", domain.RoleAdmin, false)
-	code, _, err := mintInvite(dir, time.Hour, zed.ID, nil)
+	code, _, err := mintInvite(dir, time.Hour, zed.ID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +668,7 @@ func TestDemotingMergeRevokesInviteCodes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "invites")
 	e, whois := mergeEnv(t, func(c *Config) { c.InvitesDir = dir })
 	_, _ = addMember(t, e, "Zed", domain.RoleSuperAdmin, false)
-	code, _, err := mintInvite(dir, time.Hour, e.member.ID, nil)
+	code, _, err := mintInvite(dir, time.Hour, e.member.ID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

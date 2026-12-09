@@ -970,9 +970,8 @@ expire, and stay on every server until revoked.
 3. If the account was an admin's or super admin's, check what they could have
    done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
    logins `device review` lists. Revoke with `cfd invite revoke <id>` and
-   `cfd member remove <id>`. An invite code minted by any of its devices is a
-   file in the server's invites directory until redeemed or expired, and no
-   command lists it.
+   `cfd member remove <id>`. An invite code minted on one of its devices stops
+   working when that device is revoked.
 4. If the account was linked to a member while someone else held it, remove the
    account without removing the member. Its devices are revoked, the
    connectors its sign-in authorized are deleted, and the member, role, SSH
