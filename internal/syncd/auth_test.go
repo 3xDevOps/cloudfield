@@ -2,11 +2,9 @@ package syncd
 
 import (
 	"context"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -15,62 +13,21 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
-// The daemon shares the CLI's key discovery: a locked id_ed25519 next to
-// a usable id_rsa connects to a keyless server and to one that admits
-// only the RSA key, without any --key flag.
-func TestConnectDiscoversKeysLikeTheCLI(t *testing.T) {
+// A daemon linked by address offers no key: the server signs it in by
+// the tailnet login it reads from the connection.
+func TestConnectByAddressSignsInWithoutAKey(t *testing.T) {
 	home := testhome.Isolate(t)
-	testhome.WriteSSHKey(t, filepath.Join(home, ".ssh", "id_ed25519"), testhome.Ed25519Key(t), "secret")
-	rsaSigner := testhome.WriteSSHKey(t, filepath.Join(home, ".ssh", "id_rsa"), testhome.RSAKey(t), "")
-	want := string(rsaSigner.PublicKey().Marshal())
-
-	for name, cfg := range map[string]*ssh.ServerConfig{
-		"keyless server": {NoClientAuth: true},
-		"rsa-only server": {PublicKeyCallback: func(_ ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
-			if string(pub.Marshal()) == want {
-				return &ssh.Permissions{}, nil
-			}
-			return nil, errors.New("wrong key")
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			addr, known := serveEvents(t, cfg)
-			d, err := New(Config{Server: addr, RepoPath: home, KnownHostsPath: known})
-			if err != nil {
-				t.Fatal(err)
-			}
-			client, stream, err := d.connect(context.Background())
-			if err != nil {
-				t.Fatalf("connect: %v", err)
-			}
-			_ = stream.Close()
-			_ = client.Close()
-		})
-	}
-}
-
-// An unattended daemon with nothing to offer still explains itself in
-// the reconnect log instead of a bare "attempted methods [none]".
-func TestConnectWithoutUsableKeyIsActionable(t *testing.T) {
-	home := testhome.Isolate(t)
-	addr, known := serveEvents(t, &ssh.ServerConfig{
-		PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
-			return nil, errors.New("no member")
-		},
-	})
+	addr, known := serveEvents(t, &ssh.ServerConfig{NoClientAuth: true})
 	d, err := New(Config{Server: addr, RepoPath: home, KnownHostsPath: known})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = d.connect(context.Background())
-	if err == nil {
-		t.Fatal("connect succeeded with no usable key")
+	client, stream, err := d.connect(context.Background())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
 	}
-	for _, want := range []string{"id_ed25519: not found", "id_rsa: not found", "ssh-add", "--key <private-key>"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error lacks %q:\n%v", want, err)
-		}
-	}
+	_ = stream.Close()
+	_ = client.Close()
 }
 
 // serveEvents runs a one-connection SSH server that accepts a session

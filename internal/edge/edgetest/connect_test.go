@@ -11,8 +11,8 @@ import (
 
 // A server whose first admin joined with an SSH key has members and no
 // owner, and the edge has not recorded it, so it refuses invitations.
-// The admin issues themself a claim code over their key connection and
-// claims with it through the edge: the account is bound to their member,
+// The admin issues themself a claim code over their connection at the
+// server's address and claims with it through the edge: the account is bound to their member,
 // the device approved and the server owned, with no member added. A
 // collaborator gets no code, the admin's next device signs in, and an
 // owned server issues none.
@@ -20,8 +20,8 @@ func TestAdminConnectsTheirAccount(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	a := h.newServer()
-	admin, adminKey := keyMember(t, a, "Admin", domain.RoleSuperAdmin)
-	_, collabKey := keyMember(t, a, "Collab", domain.RoleCollaborator)
+	admin, adminKey := deviceMember(t, a, "Admin", domain.RoleSuperAdmin)
+	_, collabKey := deviceMember(t, a, "Collab", domain.RoleCollaborator)
 	sc, err := dialKey(a, adminKey)
 	if err != nil {
 		t.Fatal(err)

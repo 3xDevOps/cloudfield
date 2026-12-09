@@ -331,7 +331,7 @@ func TestEdgeLinkUnderAnotherNameOnANamedProfileSavesBoth(t *testing.T) {
 	g := newVerbGateway(t, workspaceListBackend(""), selected)
 	connected := selected
 	connected.EdgeURL, connected.ServerID = "https://edge.example", "aaaa"
-	requested := cli.NamedLink{Name: "laptop", Addr: "work:2222", User: "bob", AutoKey: true, EdgeURL: connected.EdgeURL, ServerID: connected.ServerID}
+	requested := cli.NamedLink{Name: "laptop", Addr: "work:2222", User: "bob", EdgeURL: connected.EdgeURL, ServerID: connected.ServerID}
 	if perr := g.adoptLink(cli.LinkResult{Config: cli.UpsertLink(connected, requested)}, "laptop"); perr != nil {
 		t.Fatalf("adoptLink: %v", perr)
 	}
@@ -378,7 +378,7 @@ func TestLinkingAnotherServerFromANamedProfileAddsALink(t *testing.T) {
 	if reloaded.Addr != initial.Addr || reloaded.User != initial.User || reloaded.GUIServer != "ab-2" {
 		t.Fatalf("default link = %+v, want it unchanged and gui_server ab-2", reloaded)
 	}
-	want := append(slices.Clone(initial.Links), cli.NamedLink{Name: "ab-2", Addr: "new:2222", User: "carol", AutoKey: true, EdgeURL: linked.EdgeURL, ServerID: "ab"})
+	want := append(slices.Clone(initial.Links), cli.NamedLink{Name: "ab-2", Addr: "new:2222", User: "carol", EdgeURL: linked.EdgeURL, ServerID: "ab"})
 	if !slices.Equal(reloaded.Links, want) {
 		t.Fatalf("saved links = %+v, want %+v", reloaded.Links, want)
 	}

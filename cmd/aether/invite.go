@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -15,15 +14,12 @@ import (
 func init() {
 	register(command{
 		name:  "invite",
-		short: "invite a GitHub account through the edge, or mint a one-time invite code",
-		usage: "cloudfield invite [--ttl <seconds>] [--workspace <workspace>]...\n" +
-			"cloudfield invite --github <login> [--role <super_admin|admin|collaborator|viewer>] [--workspace <workspace>]...\n" +
+		short: "invite a GitHub account through the edge",
+		usage: "cloudfield invite --github <login> [--role <super_admin|admin|collaborator|viewer>] [--workspace <workspace>]...\n" +
 			"cloudfield invite --email <address> [--role <super_admin|admin|collaborator|viewer>] [--workspace <workspace>]...\n" +
 			"cloudfield invite list\n" +
 			"cloudfield invite revoke <invitation-id>",
-		example: "cloudfield invite\n" +
-			"cloudfield invite --workspace web\n" +
-			"cloudfield invite --github alice --role collaborator --workspace web --workspace api\n" +
+		example: "cloudfield invite --github alice --role collaborator --workspace web --workspace api\n" +
 			"cloudfield invite list",
 		flags: true,
 		run:   runInvite,
@@ -52,7 +48,7 @@ func runInvite(args []string) error {
 			})
 		}
 	}
-	params, ttl, workspaces, err := parseInviteArgs(args)
+	params, workspaces, err := parseInviteArgs(args)
 	if err != nil {
 		return err
 	}
@@ -60,9 +56,6 @@ func runInvite(args []string) error {
 		ids, err := resolveWorkspaces(c, workspaces)
 		if err != nil {
 			return err
-		}
-		if params == nil {
-			return inviteCode(c, ttl, ids)
 		}
 		params.WorkspaceIDs = ids
 		var res protocol.MemberInvitationResult
@@ -78,50 +71,27 @@ func runInvite(args []string) error {
 	})
 }
 
-const inviteUsage = "usage: cloudfield invite [--ttl <seconds>]\n" +
-	"       cloudfield invite --github <login> | --email <address> [--role super_admin|admin|collaborator|viewer]\n" +
+const inviteUsage = "usage: cloudfield invite --github <login> | --email <address> [--role super_admin|admin|collaborator|viewer]\n" +
 	"       cloudfield invite ... [--workspace <workspace>]...\n" +
 	"       cloudfield invite list | revoke <invitation-id>"
 
-// parseInviteArgs reads an invite command line: the invitation of an edge
-// account, or nil and the lifetime of a one-time invite code. A flag of
-// the other kind is refused rather than ignored. The workspaces are the
-// names or ids typed, in order, for the caller to resolve.
-func parseInviteArgs(args []string) (*protocol.MemberInvitationCreateParams, int, []string, error) {
+// parseInviteArgs reads an invite command line: the invitation of a GitHub
+// account, and the workspaces it grants as typed, names or ids in order,
+// for the caller to resolve.
+func parseInviteArgs(args []string) (*protocol.MemberInvitationCreateParams, []string, error) {
 	fs := newFlagSet("invite")
-	ttl := fs.Int("ttl", 86400, "lifetime of a one-time invite code in seconds")
 	github := fs.String("github", "", "invite this GitHub login; prints the link they join with")
 	email := fs.String("email", "", "invite the GitHub account whose verified primary email this is")
-	role := fs.String("role", "collaborator", "role of an invited account: super_admin, admin, collaborator, or viewer")
+	role := fs.String("role", "collaborator", "role of the invited account: super_admin, admin, collaborator, or viewer")
 	var workspaces stringList
 	fs.Var(&workspaces, "workspace", "workspace the invited member is granted, by name or id (repeatable)")
 	if err := fs.Parse(args); err != nil {
-		return nil, 0, nil, err
+		return nil, nil, err
 	}
-	set := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	switch {
-	case fs.NArg() != 0:
-		return nil, 0, nil, errors.New(named(inviteUsage))
-	case *github == "" && *email == "":
-		if set["role"] {
-			return nil, 0, nil, errors.New("invite: --role applies to --github and --email; a one-time invite code always joins as a collaborator\n" + named(inviteUsage))
-		}
-		return nil, *ttl, workspaces, nil
-	case set["ttl"]:
-		return nil, 0, nil, errors.New("invite: --ttl applies to a one-time invite code; an account invitation expires after 7 days\n" + named(inviteUsage))
+	if fs.NArg() != 0 || *github == "" && *email == "" {
+		return nil, nil, errors.New(named(inviteUsage))
 	}
-	return &protocol.MemberInvitationCreateParams{Login: *github, Email: *email, Role: *role}, 0, workspaces, nil
-}
-
-func inviteCode(c *protocol.Client, ttl int, workspaceIDs []string) error {
-	var res protocol.MemberInviteResult
-	if err := c.Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{TTLSeconds: ttl, WorkspaceIDs: workspaceIDs}, &res); err != nil {
-		return err
-	}
-	fmt.Println(res.Code)
-	fmt.Fprintf(os.Stderr, "expires %s\n", res.ExpiresAt)
-	return nil
+	return &protocol.MemberInvitationCreateParams{Login: *github, Email: *email, Role: *role}, workspaces, nil
 }
 
 func resolveWorkspaces(c *protocol.Client, idsOrNames []string) ([]string, error) {

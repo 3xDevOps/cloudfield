@@ -38,9 +38,6 @@ func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
 	if cfg.ServerID != "" {
 		runArgs = append(runArgs, "--server-id", cfg.ServerID, "--edge-url", cfg.EdgeURL)
 	}
-	if cfg.KeyPath != "" {
-		runArgs = append(runArgs, "--key", cfg.KeyPath)
-	}
 	if cfg.KnownHostsPath != "" {
 		runArgs = append(runArgs, "--known-hosts", cfg.KnownHostsPath)
 	}
@@ -78,8 +75,7 @@ func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
 // InstallDaemon is the /local/v1 daemon.install core: it installs the
 // sync-daemon service unit for link's server and repository, with the
 // user, remote and base branch at their defaults, and returns the unit
-// path plus the activation note. An empty link.KeyPath leaves the daemon
-// on ~/.ssh/id_ed25519.
+// path plus the activation note.
 func InstallDaemon(link syncd.Config) (unitPath, note string, err error) {
 	if link.RepoPath == "" {
 		link.RepoPath = "."

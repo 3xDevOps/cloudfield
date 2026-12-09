@@ -2,16 +2,11 @@ package edgetest
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // deadAddr is a loopback address nothing listens on.
@@ -174,20 +170,21 @@ func TestBlockedServerStatusSaysWhy(t *testing.T) {
 	})
 }
 
-// keyMember adds a member who reaches the server by SSH key alone, as
-// `aether link <address>` with an invite code or an admin's key does.
-func keyMember(t *testing.T, s *serverNode, name string, role domain.Role) (*domain.Member, ssh.Signer) {
+// deviceMember adds a member who signed in with GitHub before, and the
+// key of its device, which reaches the server at its address as
+// `cloudfield link <server id> --addr` does.
+func deviceMember(t *testing.T, s *serverNode, name string, role domain.Role) (*domain.Member, ssh.Signer) {
 	t.Helper()
 	key := newSigner(t)
-	m := &domain.Member{DisplayName: name, Color: "#4363d8", Role: role, PublicKey: string(ssh.MarshalAuthorizedKey(key.PublicKey()))}
-	if err := s.db.CreateMember(context.Background(), m); err != nil {
+	m := &domain.Member{DisplayName: name, Color: "#4363d8", Role: role}
+	if err := storetest.GitHubMember(context.Background(), s.db, m, key.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	return m, key
 }
 
-// dialKey connects to s's address with an SSH key, as a key-linked
-// client does.
+// dialKey connects to s's address with key, as a client linked by server
+// id and address does before it tries the edge.
 func dialKey(s *serverNode, key ssh.Signer) (*ssh.Client, error) {
 	return ssh.Dial("tcp", s.addr, &ssh.ClientConfig{
 		User: "aether",
@@ -204,7 +201,8 @@ func dialKey(s *serverNode, key ssh.Signer) (*ssh.Client, error) {
 
 // A restart that announces another policy changes what the edge lists
 // and nothing else: the edge only reports the policy, so the devices that
-// signed in before, member SSH keys and tailnet identities keep working.
+// signed in before, through the edge or at the address, and tailnet
+// identities keep working.
 func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -214,7 +212,7 @@ func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	h.claimServer(al, a)
 	h.join(h.control(al, a), bo, a, "collaborator")
 	h.mustDial(al2, a)
-	keyed, key := keyMember(t, a, "Keyed", domain.RoleCollaborator)
+	keyed, key := deviceMember(t, a, "Keyed", domain.RoleCollaborator)
 
 	h.announceOlder(t)
 	a.restart()
@@ -231,7 +229,7 @@ func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	}
 	sc, err := dialKey(a, key)
 	if err != nil {
-		t.Fatalf("member SSH key after the restart: %v", err)
+		t.Fatalf("device at the address after the restart: %v", err)
 	}
 	defer sc.Close() //nolint:errcheck // test client
 	if info := call[protocol.ServerInfoResult](t, controlOver(t, sc), protocol.MethodServerInfo, struct{}{}); info.Member.ID != string(keyed.ID) {
@@ -243,66 +241,28 @@ func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	}
 }
 
-// newKeyFile creates an SSH key and saves it as an OpenSSH private key
-// file, as ~/.ssh/id_ed25519.
-func newKeyFile(t *testing.T) (ssh.Signer, string) {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	block, err := ssh.MarshalPrivateKey(priv, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "id_ed25519")
-	if err = os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signer, path
-}
-
 // The paths that never involve the edge work with the edge down, on a
-// server that enrolled with it: an invite code redeemed with an SSH key,
-// that key afterwards, and the in-process client of the tailnet-hosted
-// dashboard.
+// server that enrolled with it: a signed-in device at the server's address,
+// the fallback a link by server id and address takes, and the in-process
+// client of the tailnet-hosted dashboard.
 func TestExistingPathsWithoutTheEdge(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	a := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
-	code := call[protocol.MemberInviteResult](t, h.control(al, a), protocol.MethodMemberInvite, protocol.MemberInviteParams{}).Code
 	h.stopEdge()
 
-	signer, keyPath := newKeyFile(t)
-	cfg := cli.Config{Addr: a.addr, Key: keyPath, KnownHosts: filepath.Join(t.TempDir(), "known_hosts")}
-	for i, dial := range []func() (*cli.Conn, error){
-		func() (*cli.Conn, error) { return cli.DialInvite(cfg, code, "Newcomer") },
-		func() (*cli.Conn, error) { return cli.Dial(cfg) },
-	} {
-		conn, err := dial()
-		if err != nil {
-			t.Fatalf("dial %d with the invited key: %v", i, err)
-		}
-		ctl, err := conn.Control()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info := call[protocol.ServerInfoResult](t, ctl, protocol.MethodServerInfo, struct{}{}); info.Member.DisplayName != "Newcomer" {
-			t.Fatalf("invited member = %+v", info.Member)
-		}
-		_ = conn.Close()
+	sc, err := dialKey(a, al.signer(t))
+	if err != nil {
+		t.Fatalf("alice's device at the address with the edge down: %v", err)
 	}
-	if _, err := dialKey(a, signer); err != nil {
-		t.Fatalf("the invited key, raw: %v", err)
+	defer sc.Close() //nolint:errcheck // test client
+	if info := call[protocol.ServerInfoResult](t, controlOver(t, sc), protocol.MethodServerInfo, struct{}{}); info.Member.ID != string(a.memberOf(t, alice).ID) {
+		t.Fatalf("device connection is %+v", info.Member)
 	}
 	var list protocol.MemberListResult
-	if err := a.local(t, a.memberOf(t, alice).ID, protocol.MethodMemberList, struct{}{}, &list); err != nil || len(list.Members) != 2 {
+	if err := a.local(t, a.memberOf(t, alice).ID, protocol.MethodMemberList, struct{}{}, &list); err != nil || len(list.Members) != 1 {
 		t.Fatalf("tailnet dashboard with the edge down: %+v %v", list, err)
 	}
 }

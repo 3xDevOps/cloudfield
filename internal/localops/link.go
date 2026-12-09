@@ -52,7 +52,7 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, str
 			return cfg, Remote{}, "", fmt.Errorf("localops: named server %q no longer exists; restart cloudfield gui", cfg.Active)
 		}
 		current, _ := saved.Named(cfg.Active)
-		if current.Addr != cfg.Addr || current.User != cfg.User || current.Key != cfg.Key ||
+		if current.Addr != cfg.Addr || current.User != cfg.User ||
 			current.KnownHosts != cfg.KnownHosts || current.EdgeURL != cfg.EdgeURL || current.ServerID != cfg.ServerID {
 			return cfg, Remote{}, "", fmt.Errorf("localops: named server %q changed; restart cloudfield gui before linking a repository", cfg.Active)
 		}

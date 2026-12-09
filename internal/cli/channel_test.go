@@ -330,7 +330,6 @@ func serveStreamThenEnd(t *testing.T, host ssh.Signer, ack any, status, reset bo
 // status, so one that ends without it lost its connection. The run-ssh
 // tunnel never sends one, so it ends cleanly either way.
 func TestStreamEndsWithAnErrorOnlyWhenAPromisedExitStatusIsMissing(t *testing.T) {
-	disableAgent(t)
 	host := newHostKey(t)
 	for _, tc := range []struct {
 		name   string
@@ -369,8 +368,8 @@ func TestStreamEndsWithAnErrorOnlyWhenAPromisedExitStatusIsMissing(t *testing.T)
 				end := make(chan struct{})
 				dir := t.TempDir()
 				conn, err := Dial(Config{
-					Addr: serveStreamThenEnd(t, host, tc.ack, tc.status, reset, end),
-					Key:  filepath.Join(dir, "missing-key"), KnownHosts: filepath.Join(dir, "known_hosts"),
+					Addr:       serveStreamThenEnd(t, host, tc.ack, tc.status, reset, end),
+					KnownHosts: filepath.Join(dir, "known_hosts"),
 				})
 				if err != nil {
 					t.Fatal(err)

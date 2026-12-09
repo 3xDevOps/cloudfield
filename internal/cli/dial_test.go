@@ -3,213 +3,72 @@ package cli
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-func TestDialAllowsKeylessNoneAuthenticationWithInvalidKey(t *testing.T) {
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(privateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-
-	serverDone := make(chan error, 1)
-	go func() {
-		conn, acceptErr := listener.Accept()
-		if acceptErr != nil {
-			serverDone <- acceptErr
-			return
-		}
-		serverConfig := &ssh.ServerConfig{NoClientAuth: true}
-		serverConfig.AddHostKey(signer)
-		serverConn, _, _, handshakeErr := ssh.NewServerConn(conn, serverConfig)
-		if handshakeErr == nil {
-			_ = serverConn.Close()
-		}
-		serverDone <- handshakeErr
-	}()
-
-	disableAgent(t)
-	dir := t.TempDir()
-	keyPath := filepath.Join(dir, "invalid-key")
-	if writeErr := os.WriteFile(keyPath, []byte("not an SSH private key"), 0o600); writeErr != nil {
-		t.Fatal(writeErr)
-	}
-	conn, err := Dial(Config{
-		Addr:       listener.Addr().String(),
-		Key:        keyPath,
-		KnownHosts: filepath.Join(dir, "known_hosts"),
-	})
-	if err != nil {
-		t.Fatalf("keyless Dial: %v", err)
-	}
-	_ = conn.Close()
-	if err := <-serverDone; err != nil {
-		t.Fatalf("server handshake: %v", err)
-	}
-}
-
-func TestDialContinuesWithoutUnresponsiveAgent(t *testing.T) {
-	agentSocket, stopAgent := startStallingAgent(t)
-	t.Setenv("SSH_AUTH_SOCK", agentSocket)
-
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(privateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-
-	serverDone := make(chan error, 1)
-	go func() {
-		conn, acceptErr := listener.Accept()
-		if acceptErr != nil {
-			serverDone <- acceptErr
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		serverConfig := &ssh.ServerConfig{NoClientAuth: true}
-		serverConfig.AddHostKey(signer)
-		serverConn, _, _, handshakeErr := ssh.NewServerConn(conn, serverConfig)
-		if handshakeErr == nil {
-			_ = serverConn.Close()
-		}
-		serverDone <- handshakeErr
-	}()
-
-	dir := t.TempDir()
-	type dialResult struct {
-		conn *Conn
-		err  error
-	}
-	result := make(chan dialResult, 1)
-	go func() {
-		conn, err := Dial(Config{
-			Addr:       listener.Addr().String(),
-			Key:        filepath.Join(dir, "missing-key"),
-			KnownHosts: filepath.Join(dir, "known_hosts"),
+// A link by address offers no key: the server signs the connection in by
+// its tailnet login, in the "none" method, or refuses it, and the refusal
+// names the way in alongside what the server said.
+func TestDialByAddressSignsInWithoutAKey(t *testing.T) {
+	for name, refuse := range map[string]bool{"tailnet login": false, "refused": true} {
+		t.Run(name, func(t *testing.T) {
+			_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, err := ssh.NewSignerFromKey(privateKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = listener.Close() })
+			go func() {
+				conn, acceptErr := listener.Accept()
+				if acceptErr != nil {
+					return
+				}
+				serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+				if refuse {
+					serverConfig.NoClientAuthCallback = func(ssh.ConnMetadata) (*ssh.Permissions, error) {
+						return nil, &ssh.BannerError{Err: errors.New("no tailnet login"), Message: "tailnet identity unavailable\n"}
+					}
+					serverConfig.PublicKeyCallback = func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+						return nil, errors.New("no device")
+					}
+				}
+				serverConfig.AddHostKey(signer)
+				if serverConn, _, _, hsErr := ssh.NewServerConn(conn, serverConfig); hsErr == nil {
+					_ = serverConn.Close()
+				}
+			}()
+			conn, err := Dial(Config{Addr: listener.Addr().String(), KnownHosts: filepath.Join(t.TempDir(), "known_hosts")})
+			if !refuse {
+				if err != nil {
+					t.Fatalf("Dial: %v", err)
+				}
+				_ = conn.Close()
+				return
+			}
+			for _, want := range []string{"attempted methods [none]", "server said:\n    tailnet identity unavailable",
+				"to sign in with GitHub, run " + SelfCommand() + " login, then " + SelfCommand() + " link '<invite link>'"} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("Dial = %v, want it to contain %q", err, want)
+				}
+			}
 		})
-		result <- dialResult{conn: conn, err: err}
-	}()
-
-	timer := time.NewTimer(dialTimeout)
-	defer timer.Stop()
-	var dialed dialResult
-	select {
-	case dialed = <-result:
-	case <-timer.C:
-		stopAgent()
-		dialed = <-result
-		if dialed.conn != nil {
-			_ = dialed.conn.Close()
-		}
-		t.Fatal("Dial blocked on an unresponsive SSH agent")
-	}
-	stopAgent()
-	if dialed.err != nil {
-		t.Fatalf("keyless Dial with unresponsive agent: %v", dialed.err)
-	}
-	_ = dialed.conn.Close()
-	if err := <-serverDone; err != nil {
-		t.Fatalf("server handshake: %v", err)
-	}
-}
-
-type deadlineConn struct {
-	net.Conn
-	deadlines []time.Time
-}
-
-func (c *deadlineConn) SetDeadline(t time.Time) error {
-	c.deadlines = append(c.deadlines, t)
-	return c.Conn.SetDeadline(t)
-}
-
-const agentStepBound = 500 * time.Millisecond
-
-func TestAgentSignersBoundsAgentExchange(t *testing.T) {
-	client, server := net.Pipe()
-	_ = server.Close()
-	conn := &deadlineConn{Conn: client}
-	var budget time.Duration
-	setDialAgent(t, func(timeout time.Duration) (net.Conn, error) {
-		budget = timeout
-		return conn, nil
-	})
-
-	before := time.Now()
-	_, _, _ = agentSigners()
-	elapsed := time.Since(before)
-
-	if budget <= 0 || budget > agentStepBound {
-		t.Fatalf("agent dial budget = %v, want (0, %v]", budget, agentStepBound)
-	}
-	if len(conn.deadlines) == 0 || conn.deadlines[0].IsZero() {
-		t.Fatalf("agent deadlines = %v, want a deadline before the first exchange", conn.deadlines)
-	}
-	if got, limit := conn.deadlines[0].Sub(before), agentStepBound+elapsed; got <= 0 || got > limit {
-		t.Fatalf("agent deadline %v after the call, want (0, %v]", got, limit)
-	}
-}
-
-func TestDialInviteRejectsInvalidKeyBeforeDialing(t *testing.T) {
-	disableAgent(t)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-
-	dir := t.TempDir()
-	keyPath := filepath.Join(dir, "invalid-key")
-	if writeErr := os.WriteFile(keyPath, []byte("not an SSH private key"), 0o600); writeErr != nil {
-		t.Fatal(writeErr)
-	}
-	_, err = DialInvite(Config{
-		Addr:       listener.Addr().String(),
-		Key:        keyPath,
-		KnownHosts: filepath.Join(dir, "known_hosts"),
-	}, "invite-code", "Ada")
-	if err == nil || !strings.Contains(err.Error(), "parse ssh key") {
-		t.Fatalf("DialInvite error = %v, want invalid-key error", err)
-	}
-
-	if err := listener.(*net.TCPListener).SetDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	accepted, acceptErr := listener.Accept()
-	if acceptErr == nil {
-		_ = accepted.Close()
-		t.Fatal("DialInvite dialed the server before rejecting the invalid key")
-	}
-	if netErr, ok := acceptErr.(net.Error); !ok || !netErr.Timeout() {
-		t.Fatalf("accept after DialInvite = %v, want timeout", acceptErr)
 	}
 }
 
@@ -217,7 +76,6 @@ func TestDialInviteRejectsInvalidKeyBeforeDialing(t *testing.T) {
 // one an attacker in the path would supply: the user must at least be told
 // which fingerprint was trusted.
 func TestDialAnnouncesNewlyPinnedHostKey(t *testing.T) {
-	disableAgent(t)
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -246,11 +104,7 @@ func TestDialAnnouncesNewlyPinnedHostKey(t *testing.T) {
 	dir := t.TempDir()
 	knownHosts := filepath.Join(dir, "known_hosts")
 	stderr := captureStderr(t)
-	conn, err := Dial(Config{
-		Addr:       listener.Addr().String(),
-		Key:        filepath.Join(dir, "missing-key"),
-		KnownHosts: knownHosts,
-	})
+	conn, err := Dial(Config{Addr: listener.Addr().String(), KnownHosts: knownHosts})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -266,7 +120,6 @@ func TestDialAnnouncesNewlyPinnedHostKey(t *testing.T) {
 }
 
 func TestDialHostKeyMismatchNamesTheFix(t *testing.T) {
-	disableAgent(t)
 	newSigner := func() ssh.Signer {
 		_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
@@ -309,25 +162,6 @@ func TestDialHostKeyMismatchNamesTheFix(t *testing.T) {
 	}
 }
 
-// setDialAgent installs a stub agent transport for the duration of the test
-// so the outcome does not depend on whether the host runs an SSH agent.
-func setDialAgent(t *testing.T, fn func(time.Duration) (net.Conn, error)) {
-	t.Helper()
-	saved := dialAgent
-	dialAgent = fn
-	t.Cleanup(func() { dialAgent = saved })
-}
-
-// disableAgent pins "no agent configured" for the duration of the test.
-// Clearing SSH_AUTH_SOCK alone is not enough: on Windows the agent
-// transport falls back to the OpenSSH named pipe, so a runner with
-// ssh-agent running would inject signers these tests do not expect.
-func disableAgent(t *testing.T) {
-	t.Helper()
-	t.Setenv("SSH_AUTH_SOCK", "")
-	setDialAgent(t, func(time.Duration) (net.Conn, error) { return nil, nil })
-}
-
 // captureStderr redirects os.Stderr until the returned function reads back
 // everything written to it.
 func captureStderr(t *testing.T) func() string {
@@ -362,44 +196,4 @@ func captureStderr(t *testing.T) func() string {
 		}
 		return string(out)
 	}
-}
-
-func startStallingAgent(t *testing.T) (string, func()) {
-	t.Helper()
-
-	// Not t.TempDir(): its directory name embeds the test name, and the
-	// resulting socket path can exceed the 108-byte sun_path limit that
-	// Windows AF_UNIX shares with POSIX.
-	dir, err := os.MkdirTemp("", "ag")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "agent.sock")
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	release := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		conn, acceptErr := listener.Accept()
-		if acceptErr != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		<-release
-	}()
-
-	var stopOnce sync.Once
-	stop := func() {
-		stopOnce.Do(func() {
-			close(release)
-			_ = listener.Close()
-			<-done
-		})
-	}
-	t.Cleanup(stop)
-	return socket, stop
 }

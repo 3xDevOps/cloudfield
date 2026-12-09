@@ -23,15 +23,7 @@ import (
 // the version and build from it to refuse a client older than its release.
 func ClientBanner() string { return "SSH-2.0-Aether " + selfupdate.BannerVersion(selfupdate.Running()) }
 
-const (
-	dialTimeout     = 10 * time.Second
-	sshAgentTimeout = 500 * time.Millisecond
-)
-
-// dialAgent connects to the local SSH agent. Platform files supply the
-// transport: a unix socket on POSIX, a named pipe on Windows. It is a var so
-// tests can stand in for the host's agent.
-var dialAgent = platformDialAgent
+const dialTimeout = 10 * time.Second
 
 // Conn is a live SSH connection to an aether-server.
 type Conn struct {
@@ -47,11 +39,10 @@ type Conn struct {
 	endErr error
 }
 
-// Dial connects to cfg.Addr as cfg.User (default aether) with the key
-// ResolveAuth selects, verifying the host against known_hosts (TOFU on
-// first contact). A server that needs no key connects even when no key
-// was found; one that does gets an error saying what was tried. A link
-// with a server id goes through DialLinked instead.
+// Dial connects to the server of cfg: a link with a server id through
+// DialLinked, and a link by address alone with the tailnet login the
+// server reads from the connection, verifying the host against
+// known_hosts (TOFU on first contact).
 func Dial(cfg Config) (*Conn, error) {
 	return DialContext(context.Background(), cfg)
 }
@@ -59,26 +50,8 @@ func Dial(cfg Config) (*Conn, error) {
 // DialContext is Dial ended by ctx: cancelling it closes the connection
 // mid-handshake.
 func DialContext(ctx context.Context, cfg Config) (*Conn, error) {
-	return dial(ctx, cfg, cfg.user(), false)
-}
-
-// DialInvite connects using SSH user invite:<code> (optionally with a
-// display name) so an unknown key can join via a one-time invite.
-func DialInvite(cfg Config, code, display string) (*Conn, error) {
-	return dialInvite(context.Background(), cfg, code, display)
-}
-
-func dialInvite(ctx context.Context, cfg Config, code, display string) (*Conn, error) {
-	user := "invite:" + code
-	if display != "" {
-		user += ":" + display
-	}
-	return dial(ctx, cfg, user, true)
-}
-
-func dial(ctx context.Context, cfg Config, user string, requireAuth bool) (*Conn, error) {
 	if cfg.ServerID != "" {
-		client, err := DialLinked(ctx, cfg, user)
+		client, err := DialLinked(ctx, cfg, cfg.user())
 		if err != nil {
 			return nil, err
 		}
@@ -87,28 +60,25 @@ func dial(ctx context.Context, cfg Config, user string, requireAuth bool) (*Conn
 	if cfg.Addr == "" {
 		return nil, errors.New("cli: server address required")
 	}
-	auth := ResolveAuth(cfg)
-	defer auth.Close()
-	// An agent waiting for the person to confirm a key holds the handshake
-	// until its own connection closes.
-	defer context.AfterFunc(ctx, auth.Close)()
-	if requireAuth && !auth.Offered() {
-		return nil, auth.Missing()
-	}
 	cb, err := hostKeyCallback(cfg.knownHostsPath())
 	if err != nil {
 		return nil, err
 	}
-	var hostKey ssh.PublicKey
+	var (
+		hostKey ssh.PublicKey
+		said    []string
+	)
 	conf := &ssh.ClientConfig{
-		User: user,
-		Auth: auth.Methods(),
+		User: cfg.user(),
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 			hostKey = key
 			return cb(hostname, remote, key)
 		},
-		BannerCallback: auth.Banner,
-		Timeout:        dialTimeout,
+		BannerCallback: func(message string) error {
+			said = append(said, bannerLines(message)...)
+			return nil
+		},
+		Timeout: dialTimeout,
 	}
 	nc, err := (&net.Dialer{Timeout: dialTimeout, Control: dialControl}).DialContext(ctx, "tcp", cfg.Addr)
 	if err != nil {
@@ -117,7 +87,16 @@ func dial(ctx context.Context, cfg Config, user string, requireAuth bool) (*Conn
 	cc, chans, reqs, err := handshake(ctx, nc, cfg.Addr, conf)
 	if err != nil {
 		_ = nc.Close()
-		return nil, auth.Explain(fmt.Errorf("cli: ssh handshake with %s: %w", cfg.Addr, err))
+		err = fmt.Errorf("cli: ssh handshake with %s: %w", cfg.Addr, err)
+		if len(said) > 0 {
+			err = &refusalError{err: err, said: said}
+		}
+		// x/crypto/ssh gives a refused sign-in no type, only this text.
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			name := SelfCommand()
+			err = fmt.Errorf("%w\na link by address signs in with your tailnet login alone; to sign in with GitHub, run %s login, then %s link '<invite link>'", err, name, name)
+		}
+		return nil, err
 	}
 	return &Conn{client: ssh.NewClient(cc, chans, reqs), cfg: cfg, hostKey: hostKey}, nil
 }

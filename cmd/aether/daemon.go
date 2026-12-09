@@ -23,9 +23,9 @@ func init() {
 		name:  "daemon",
 		short: "run or install the local git sync daemon",
 		usage: "cloudfield daemon run [--repo <path>] [--workspace <name>] [--base <branch>] [--remote <name>]\n" +
-			"    [--server <host:port>] [--server-id <id>] [--edge-url <url>] [--key <file>] [--known-hosts <file>] [--user <name>]\n" +
+			"    [--server <host:port>] [--server-id <id>] [--edge-url <url>] [--known-hosts <file>] [--user <name>]\n" +
 			"cloudfield daemon install [--repo <path>] [--workspace <name>] [--base <branch>] [--remote <name>]\n" +
-			"    [--server <host:port>] [--server-id <id>] [--edge-url <url>] [--key <file>] [--known-hosts <file>] [--user <name>]",
+			"    [--server <host:port>] [--server-id <id>] [--edge-url <url>] [--known-hosts <file>] [--user <name>]",
 		example: "cloudfield daemon run --repo ~/src/app --workspace app\n" +
 			"cloudfield daemon install --repo ~/src/app --workspace app",
 		run: daemonCmd,
@@ -53,7 +53,6 @@ func daemonFlags(fs *flag.FlagSet) *syncd.Config {
 	fs.StringVar(&cfg.Server, "server", "", "cloudfield-server SSH address, host:port (default: the linked server)")
 	fs.StringVar(&cfg.ServerID, "server-id", "", "server id of an edge link; pins the host key and authenticates with the device key from cloudfield login")
 	fs.StringVar(&cfg.EdgeURL, "edge-url", "", "edge URL of an edge link, tried after --server when both are set")
-	fs.StringVar(&cfg.KeyPath, "key", "", "SSH private key file (default: ssh-agent, then ~/.ssh/id_ed25519, id_ecdsa, id_rsa)")
 	fs.StringVar(&cfg.KnownHostsPath, "known-hosts", "", "known_hosts file for host key verification (default ~/.ssh/known_hosts)")
 	fs.StringVar(&cfg.User, "user", "", "SSH username (default cloudfield)")
 	fs.StringVar(&cfg.RepoPath, "repo", ".", "local git repository to sync")
@@ -75,7 +74,6 @@ func daemonServer(cfg *syncd.Config) error {
 	if linked.ServerID != "" {
 		cfg.EdgeURL = cmp.Or(cfg.EdgeURL, linked.EdgeURL)
 	}
-	cfg.KeyPath = cmp.Or(cfg.KeyPath, linked.Key)
 	cfg.KnownHostsPath = cmp.Or(cfg.KnownHostsPath, linked.KnownHosts)
 	return nil
 }
