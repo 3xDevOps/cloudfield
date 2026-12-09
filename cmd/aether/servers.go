@@ -23,7 +23,7 @@ func init() {
 
 // identityStaleHint answers an edge list that says signing in again would
 // list more servers.
-const identityStaleHint = "an invitation names the GitHub login or email you had at your last sign-in, over 24 hours ago; sign in again to list its server: cloudfield login"
+const identityStaleHint = "you have an invitation to a server, but your GitHub sign-in is over 24 hours old; sign in again to see it: cloudfield login"
 
 func runServers(args []string) error {
 	fs := newFlagSet("servers")
