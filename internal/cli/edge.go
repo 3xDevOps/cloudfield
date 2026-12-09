@@ -28,8 +28,9 @@ const (
 	// directTimeout is how long a link with an edge waits for its direct
 	// address before it tries the edge.
 	directTimeout = 3 * time.Second
-	// tailnetTimeout is the same for the address the server announced on
-	// its tailnet, which a computer off the tailnet never reaches.
+	// tailnetTimeout bounds the whole attempt, connect and handshake, at the
+	// address the server announced on its tailnet, which a computer off the
+	// tailnet never reaches.
 	tailnetTimeout = 2 * time.Second
 )
 
@@ -56,13 +57,13 @@ func ServerIDFromEdgeHost(host string) (string, bool) {
 // written to known_hosts. The device key authenticates, as
 // protocol.DeviceUser on a direct path, so a tailnet login bound to
 // another member never signs it in, and as the signed-in account through
-// the edge. With an
-// address the server is dialed there first, and with an edge as well the
-// edge is the fallback; when both fail the error carries both causes, and
-// when only the address fails its cause goes to stderr, because a host key
-// that is not the server's there means the address reaches another host.
-// Without an address, the one the server announced on its tailnet is tried
-// first, and the edge after it in silence.
+// the edge. With an address the server is dialed there first, and with an
+// edge as well the edge is the fallback; when both fail the error carries
+// both causes, and when only the address fails its cause goes to stderr,
+// because a host key that is not the server's there means the address
+// reaches another host. Without an address, the one the server announced
+// on its tailnet is tried first, for tailnetTimeout, and the edge after it
+// in silence.
 func DialLinked(ctx context.Context, cfg Config) (*ssh.Client, error) {
 	if !edgeproto.ValidServerID(cfg.ServerID) {
 		return nil, fmt.Errorf("cli: %q is not a server id", cfg.ServerID)
@@ -89,7 +90,10 @@ func DialLinked(ctx context.Context, cfg Config) (*ssh.Client, error) {
 	case cfg.TailnetAddr != "":
 		// Off the tailnet the address the server announced does not answer,
 		// which is no news, so the edge follows without a word.
-		if client, err := dialDirect(ctx, cfg, cfg.TailnetAddr, tailnetTimeout, signer); err == nil {
+		tailnetCtx, cancel := context.WithTimeout(ctx, tailnetTimeout)
+		client, err := dialDirect(tailnetCtx, cfg, cfg.TailnetAddr, tailnetTimeout, signer)
+		cancel()
+		if err == nil {
 			return client, nil
 		}
 	}

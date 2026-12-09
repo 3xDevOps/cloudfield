@@ -235,8 +235,9 @@ func TestDialLinkedTriesAddressBeforeEdge(t *testing.T) {
 
 // A link with no address tries the one its server announced on the
 // tailnet first, as the device user, which a tailnet login bound to
-// another member never signs in; off the tailnet that fails without a word
-// and the edge takes over.
+// another member never signs in; off the tailnet, or where the address
+// accepts and never answers, that fails within tailnetTimeout without a
+// word and the edge takes over.
 func TestDialLinkedTriesTheTailnetAddressBeforeEdge(t *testing.T) {
 	w := newEdgeWorld(t)
 	edge := w.edge(t, "")
@@ -263,6 +264,22 @@ func TestDialLinkedTriesTheTailnetAddressBeforeEdge(t *testing.T) {
 	_ = conn.Close()
 	if n := edge.hits.Load(); n != 1 || out != "" {
 		t.Fatalf("the edge was dialed %d times after the tailnet address failed, want 1, and stderr %q, want none", n, out)
+	}
+
+	// The kernel completes the connect; nothing accepts it or speaks SSH.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	start := time.Now()
+	conn, err = Dial(Config{TailnetAddr: silent.Addr().String(), EdgeURL: edge.URL, ServerID: w.serverID()})
+	if err != nil {
+		t.Fatalf("Dial with a tailnet address that never answers: %v", err)
+	}
+	_ = conn.Close()
+	if took := time.Since(start); took > handshakeTimeout/2 || edge.hits.Load() != 2 {
+		t.Fatalf("reached the edge after %v, %d edge dials; want it within tailnetTimeout (%v)", took, edge.hits.Load(), tailnetTimeout)
 	}
 }
 

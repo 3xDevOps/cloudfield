@@ -66,12 +66,13 @@ signed in with GitHub and are on the tailnet too. It admits nobody new.
 
    `server.info` announces `tailnet_addr`, the server's MagicDNS name and SSH
    port, whenever the SSH listener answers on the tailnet. The link records
-   it, and the client tries it for two seconds before the edge on every
-   connection, as the SSH user `device`: the device key signs in there, never
-   the tailnet login of the computer. Off the tailnet it does not answer, and
-   the edge carries the connection with nothing printed. A computer linked
-   before the server announced it, such as one linked before this release,
-   takes the route after `cfd link <server-id>` once.
+   it, and on every connection the client gives it two seconds, to connect
+   and sign in, before the edge. It signs in there as the SSH user `device`:
+   the device key signs in, never the tailnet login of the computer. Off the
+   tailnet it does not answer, and the edge carries the connection with
+   nothing printed. A computer linked before the server announced it, such
+   as one linked before this release, takes the route after `cfd link
+   <server-id>` once.
 
 > [!WARNING]
 > The server looks for the tailscaled socket once, at startup. Start
