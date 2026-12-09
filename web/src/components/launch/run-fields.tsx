@@ -309,12 +309,12 @@ function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'
       />
       <DictationNotice textarea={textarea} />
       <div className="flex items-start justify-end empty:hidden">
-        {images && (
-          <div className={cn('mr-auto flex flex-wrap items-center gap-2', images.images.length > 0 && 'pt-1.5')}>
-            <span className="-ml-1.5 flex coarse:-ml-3.5"><LaunchImageButton images={images} disabled={Boolean(props.readOnly)} /></span>
+        {images && images.images.length > 0 && (
+          <div className="mr-auto flex flex-wrap items-center gap-2 pt-1.5">
             <LaunchImageThumbs images={images} disabled={Boolean(props.readOnly)} />
           </div>
         )}
+        {images && <LaunchImageButton images={images} disabled={Boolean(props.readOnly)} />}
         <DictationButton textarea={textarea} onInsert={onTask} />
       </div>
       {images?.error && <p role="alert" className="text-ui-xs text-state-failed">{images.error}</p>}
