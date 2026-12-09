@@ -1388,16 +1388,20 @@ is a member.
   reaches the server from every device it signs in on, and no person approves
   a device. Whoever controls a member's GitHub account reaches the server as
   that member, with that member's role, admin powers included. So does
-  whoever controls the edge or its signing key, for every member
+  whoever controls the edge or its signing key, for every member, and it
+  joins through any open invitation that adds a member, with its role
   ([what an attacker can do](edge.md#what-an-attacker-can-do)). Turn on
   two-factor authentication on GitHub.
 - An invitation names a GitHub login or verified email, and whoever holds it
   joins by signing in, with the invited role, until the invitation is used,
   revoked or expires after 7 days. A GitHub login can be renamed and taken by
   someone else, so check the login before you invite, and revoke an invitation
-  nobody used. The server asks for the invitation's link instead only when it
-  has seen that login or email on another GitHub account. Linking an account
-  to an existing member always needs the link.
+  nobody used. Invitations open when a server updates to this release are
+  joinable this way too. The server asks for the invitation's link instead
+  only when a member identity or device on it still records that login or
+  email under another GitHub account; removing that member, or deleting their
+  account at the edge, forgets the record. Linking an account to an existing
+  member always needs the link.
 - A device key the server registered also works on the direct SSH port,
   without the edge, until the device is revoked on the server. Signing out at
   the edge does not stop that.

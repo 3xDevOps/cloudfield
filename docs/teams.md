@@ -103,14 +103,16 @@ revoke <invitation-id>`. When two open invitations name the same account,
 joining takes the newest and leaves the other open. Removing the member,
 unlinking the account from it or deleting the account at the edge deletes
 every open invitation that names the account, so it does not join again by
-signing in. When the server has seen
-the invited login or email on another GitHub account before, joining needs the
-link: a GitHub login can be renamed and taken by someone else
-([edge.md](edge.md#what-an-attacker-can-do)).
+signing in. When a member identity or device on the server still records the
+invited login or email under another GitHub account, joining needs the link: a
+GitHub login can be renamed and taken by someone else
+([edge.md](edge.md#what-an-attacker-can-do)). Removing that member, or deleting
+their account at the edge, forgets the record, so check the login before you
+invite again.
 
 | Error | Meaning |
 | --- | --- |
-| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), or the server has seen the login or email on another account |
+| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), or a member identity or device on the server still records the login or email under another account |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
 | `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
