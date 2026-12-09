@@ -96,7 +96,7 @@ function copyFor({ kind, dead, edge, serverID, retired }: ConnectionErrorProps, 
       eyebrow: 'Edge unreachable',
       title: 'Cannot reach the edge',
       description:
-        'This computer reaches your server through an edge relay, and the edge did not answer, so nothing was asked of the server. The details below name the edge and the error. Check this computer can reach it, then retry.',
+        'This computer reaches your server through the edge, and the edge did not answer, so nothing was asked of the server. The details below name the edge and the error. Check this computer can reach it, then retry.',
       action: 'Retry connection',
     }
   }
@@ -181,7 +181,7 @@ function copyFor({ kind, dead, edge, serverID, retired }: ConnectionErrorProps, 
       description: (
         <>
           The edge holds no valid sign-in for this computer: it signed out, or its sign-in was
-          revoked on the edge&apos;s Devices page. Session{' '}
+          revoked on the edge&apos;s Devices page. Sign in again with{' '}
           <Cmd>{edge ? `${cli} login --edge ${edge}` : `${cli} login`}</Cmd>, then retry.
         </>
       ),
@@ -206,7 +206,7 @@ function copyFor({ kind, dead, edge, serverID, retired }: ConnectionErrorProps, 
       eyebrow: 'Waiting for approval',
       title: 'This computer is waiting for approval',
       description:
-        "Your server runs an older release that still approves each device, and it has not approved this computer's device key. Its admin updates the server, or approves this computer on it with the command under Technical details, in the server's words. Then retry.",
+        "Your server runs an older release in which an admin approves each new device, and nobody has approved this computer yet. Ask its admin to update the server, or to approve this computer with the command under Technical details. Then retry.",
       action: 'Retry connection',
     }
   }

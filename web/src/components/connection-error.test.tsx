@@ -126,7 +126,7 @@ describe('ConnectionError', () => {
       const refusal = 'device "laptop", signed in as github account octo, is waiting for approval: this server is older and still approves each device. ' +
         'Its admin updates it, or approves the device on the server with:\n  sudo aether-server device review'
       render(<ConnectionError kind="device-pending" dead={false} error={refusal} onRetry={vi.fn()} />)
-      expect(screen.getByText(/runs an older release that still approves each device/)).toBeDefined()
+      expect(screen.getByText(/runs an older release in which an admin approves each new device/)).toBeDefined()
       expect(screen.getByText(/sudo aether-server device review/)).toBeDefined()
       expect(screen.queryByText(/Needs you/)).toBeNull()
     })
