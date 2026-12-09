@@ -424,7 +424,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - Above the composer, a bar lists every subagent and workflow the agent
   launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
   with the first one and starts folded. Click it for one row each, running
-  ones first, and click a row to open that subagent or workflow beside the
+  ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
   chat.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent

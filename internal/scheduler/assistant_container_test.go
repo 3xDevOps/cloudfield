@@ -512,3 +512,59 @@ func TestAssistantInstallCancelledDestroysTheContainer(t *testing.T) {
 		t.Fatalf("a cancelled install was recorded: %v", err)
 	}
 }
+
+// TestAssistantVMKeepsCodexDatabasesOnItsOwnDisk plans the assistant on a
+// server that runs VMs: Codex's databases are on a disk of the VM's own,
+// each VM's empty, and a start's sweep keeps the mount point, emptied.
+func TestAssistantVMKeepsCodexDatabasesOnItsOwnDisk(t *testing.T) {
+	t.Parallel()
+	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	e := newTestEnv(t, func(c *Config) {
+		c.ServerBinary = fakeServerBinary(t, "current build")
+		c.AssistantDir = assistantDir
+		c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
+	})
+	withCoordination(t, e)
+	ctx := t.Context()
+	member := e.member.ID
+	hostHome := AssistantHomeDir(assistantDir, member)
+	for _, key := range assistantKeys(member) {
+		disk := assistantVMStateDir(assistantDir, member, key)
+		writeHomeFile(t, disk, "disk.img", "an earlier VM's databases")
+		cid, spec, err := e.sched.createAssistantContainer(ctx, member, key)
+		if err != nil {
+			t.Fatalf("createAssistantContainer %s: %v", key, err)
+		}
+		if _, err = os.Stat(filepath.Join(disk, "disk.img")); !os.IsNotExist(err) {
+			t.Errorf("%s starts on an earlier VM's database disk: %v", key, err)
+		}
+		target := spec.Env["HOME"] + "/.codex/vm-sqlite"
+		if spec.Env["CODEX_SQLITE_HOME"] != target {
+			t.Errorf("%s: CODEX_SQLITE_HOME = %q, want %q", key, spec.Env["CODEX_SQLITE_HOME"], target)
+		}
+		resolved, err := filepath.EvalSymlinks(disk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := runtime.Mount{HostPath: resolved, Subpath: "0", ContainerPath: target, Kind: runtime.MountState}
+		if !slices.Contains(spec.Mounts, want) {
+			t.Errorf("%s mounts %+v, want %+v among them", key, spec.Mounts, want)
+		}
+		if info, statErr := os.Stat(filepath.Join(hostHome, ".codex", "vm-sqlite")); statErr != nil || !info.IsDir() {
+			t.Errorf("%s has no mount point in the home: %v", key, statErr)
+		}
+		if err = e.sched.destroyTerminalContainer(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeHomeFile(t, hostHome, ".codex/auth.json", "{}")
+	writeHomeFile(t, hostHome, ".codex/vm-sqlite/state_5.sqlite", "x")
+	if removed, err := e.sched.prepareAssistantHome(ctx, member); err != nil || len(removed) != 0 {
+		t.Fatalf("prepareAssistantHome = %v, %v", removed, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(hostHome, ".codex", "vm-sqlite"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("the sweep left the mount point with %v, %v; want it empty", entries, err)
+	}
+}

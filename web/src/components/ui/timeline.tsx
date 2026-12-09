@@ -5,6 +5,7 @@ import {
   Bot,
   Brain,
   ChevronRight,
+  ChevronUp,
   FileText,
   Globe,
   ListTodo,
@@ -177,6 +178,7 @@ export function WorkGroup({
   expanded,
   controls,
   wrap,
+  opensUp,
   className,
   onToggle,
 }: {
@@ -185,6 +187,8 @@ export function WorkGroup({
   expanded: boolean
   controls?: string
   wrap?: boolean
+  /** The panel sits above the row, so the row and its arrow stay put as it opens. */
+  opensUp?: boolean
   className?: string
   onToggle: () => void
 }) {
@@ -202,7 +206,9 @@ export function WorkGroup({
         className,
       )}
     >
-      <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />
+      {opensUp
+        ? <ChevronUp className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-180')} />
+        : <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />}
       <span className={cn('min-w-0 flex-1', wrap ? 'break-words' : 'truncate')}>{summary}</span>
       {trailing !== undefined && <span className="shrink-0 tabular-nums">{trailing}</span>}
     </button>
