@@ -96,8 +96,8 @@ func linkEdge(dataDir, edgeURL, configPath string) (string, string, error) {
 // --github does for the caller's own member. An identity is bound by the
 // account's numeric GitHub id, which a login does not give, and a login can
 // be renamed and then taken by someone else; so the account binds only when
-// it signs in through the printed join link and its device is then
-// approved. A new link replaces the member's open one.
+// it signs in through the printed join link. A new link replaces the
+// member's open one.
 func memberLink(ctx context.Context, w io.Writer, db *store.DB, id domain.MemberID, login, edgeOrigin, serverID string) error {
 	m, err := db.GetMember(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -126,8 +126,8 @@ func memberLink(ctx context.Context, w io.Writer, db *store.DB, id domain.Member
 	}
 	_, _ = fmt.Fprintf(w, "join link: %s\n", edgeproto.JoinLink(edgeOrigin, serverID, string(inv.ID), secret))
 	_, _ = fmt.Fprintf(w, "github:%s can link to %s (%s) until %s: the link works once the running server has sent it to the edge, within about a minute; "+
-		"open it on a device signed in with that account, then approve that device from the member's other sign-in, a super admin's, or here: sudo %s device review\n",
-		inv.Login, m.DisplayName, m.ID, inv.ExpiresAt.Format(time.RFC3339), selfupdate.ServerCommand())
+		"open it on a device signed in with that account; signing in binds it to the member\n",
+		inv.Login, m.DisplayName, m.ID, inv.ExpiresAt.Format(time.RFC3339))
 	return nil
 }
 

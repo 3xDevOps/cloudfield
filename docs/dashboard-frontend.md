@@ -2035,8 +2035,8 @@ where a resend is deduped or refused and the eventual result still shows:
 | Device **Revoke** (confirm dialog) | Revoking… | The dialog's **Cancel** turns into **Close**; it and `Esc` close the dialog while the request keeps going. A late success still refreshes the list and toasts; a late failure shows as a toast |
 | Schedule **Unschedule** | Unscheduling… | No |
 | Invite code **Generate code** | Generating… | No: each call mints a new code |
-| Roster **Remove** (confirm dialog) | Removing… | Closes the dialog, as for Device **Approve** |
-| Giving up your own admin role (confirm dialog) | Becoming *role*… | Closes the dialog, as for Device **Approve** |
+| Roster **Remove** (confirm dialog) | Removing… | Closes the dialog, as for Device **Revoke** |
+| Giving up your own admin role (confirm dialog) | Becoming *role*… | Closes the dialog, as for Device **Revoke** |
 | Logins **Automatic** / **Use for shares** switch, **Move up** / **Move down** (Agents) | Saving… / Moving… | No: the control stays locked until the server answers and the list is read again |
 | Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Invite** | Inviting…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |

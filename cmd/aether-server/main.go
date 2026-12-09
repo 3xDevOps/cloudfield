@@ -212,8 +212,7 @@ role sets a member's role in the store; the last super admin is never
 demoted, and a member who owns workspaces stays an admin
 
 link prints a join link that binds the GitHub account <login> to the member
-when it signs in through it; that device is then approved like any other
-(docs/teams.md#link-or-merge-sign-ins)
+when it signs in through it (docs/teams.md#link-or-merge-sign-ins)
 
 example:
   sudo cloudfield-server member role <member-id> super_admin
@@ -323,7 +322,7 @@ commands:
   config   show | path | set <key> <value> | edit
   update   [--version <tag>]: replace the server and CLI binaries and restart the service
   edge     status | claim-code | trust | leave
-  device   approve <code> | review: approve or revoke members' edge devices
+  device   review: list members' edge devices and revoke them
   member   role <member-id> <role> | link <member-id> --github <login>: set a member's role or link a GitHub account
   host     join-code | join <address> | serve | status | list | remove: add a machine that runs session VMs (docs/machines.md)
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)

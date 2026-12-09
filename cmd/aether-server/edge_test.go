@@ -677,7 +677,7 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 		return
 	}
 	for args, want := range map[string]string{
-		"--help":               "usage: cloudfield-server <command>",
+		"--help":               "device   review: list members' edge devices and revoke them",
 		"help":                 "usage: cloudfield-server <command>",
 		"help edge":            "usage: cloudfield-server edge status",
 		"edge --help":          "exits 0\nwhen connected, 3 when not connected yet",

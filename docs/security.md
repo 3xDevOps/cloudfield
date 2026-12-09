@@ -1440,8 +1440,7 @@ A **host** is a machine that runs session VMs for a Cloudfield server, the
   Nobody else, a super admin included, can turn that on for you:
   `host.member.set` names no member.
 - The built-in assistant and every connector are refused all five host
-  methods, `host.list` included. A connection that signed in with an edge
-  device nobody approved is refused the four changes.
+  methods, `host.list` included.
 - Each change through these methods is kept in the
   [audit history](connectors.md#audit-history) with the host's id, whoever
   made it. `cfd-server host remove` on the primary writes the
