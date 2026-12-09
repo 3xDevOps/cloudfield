@@ -732,21 +732,24 @@ machine already uses, else `https://edge.cloudfield.ai`
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)). The device key `edge-device-key` and the token file
 `edge-tokens.json` live in the client's config directory with mode 0600.
 `cfd servers` shows the access policy each server announced to the edge:
-`account` for every server of this release, `approved-devices` for an older
-one that still has a person approve each device. The edge's server list
+`account` for every server of this release, `approved-devices` for an older one
+that still has a person approve each device. The edge's server list
 (`GET /v1/servers`) sets `"invited": true` on a server the account has not
 joined where an open invitation that adds a new member names it: the account
-joins that one by signing in. A server marks those invitations in the
-directory it pushes (`join_by_sign_in`). `cfd servers` shows the mark as `yes`
-under `INVITED` and prints the command that joins the server. An invitation
-that links an account to an existing member, one from a server older than this
-release, and every server on an edge older than this release get no mark: the
-server is listed like any other, and joining it needs the invitation's link.
-An invitation matches only within 24 hours of the account's last GitHub
-sign-in at the edge. When an older sign-in hides a server an invitation would
-list, the list sets `"identity_stale": true`: `cfd servers` and `cfd link
---from-edge` then say to sign in again with `cfd login`, and the app offers
-**Sign in again**.
+joins that one by signing in. A server marks those invitations in the directory
+it pushes (`join_by_sign_in`). `cfd servers` shows the mark as `yes` under
+`INVITED` and prints the command that joins the server. An invitation that
+links an account to an existing member, or one from a server older than this
+release, gets no mark, and joining by it needs the invitation's link. An edge
+older than this release marks no server: the app shows **Open** instead of
+**Join**, and linking the server by its id still joins a server of this
+release, which accepts the invitation itself. No order of edge, server and
+client updates breaks a flow that works now; **Join** appears once the edge and
+the server both run this release. An invitation matches only within 24 hours of
+the account's last GitHub sign-in at the edge. When an older sign-in hides a
+server an invitation would list, the list sets `"identity_stale": true`:
+`cfd servers` and `cfd link --from-edge` then say to sign in again with
+`cfd login`, and the app offers **Sign in again**.
 
 `cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm
