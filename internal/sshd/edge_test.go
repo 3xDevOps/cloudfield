@@ -326,10 +326,10 @@ func TestEdgeInvitationCreatesMemberOnce(t *testing.T) {
 	e.mustRefuseEdge(t, other, newSigner(t), "phone", "github account someone is not a member of this server")
 }
 
-// An invitation is joined only with the secret of its link, by the
-// account it names, and the join is the whole of it. A wrong secret,
-// another invitation's, a closed or expired invitation's, the right one
-// from another account, or none records nothing.
+// An invitation's link joins only the account it names, and the join is
+// the whole of it. A wrong secret, another invitation's, a closed or
+// expired invitation's, or the right one from another account records
+// nothing.
 func TestJoinByLink(t *testing.T) {
 	t.Parallel()
 	someone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7007", Login: "someone", IdentityAt: time.Now()}
@@ -374,8 +374,6 @@ func TestJoinByLink(t *testing.T) {
 				}
 				return joinUser(inv, secret, octo)
 			}},
-		{name: "no link", want: edgeproto.RefusedInvitationNeedsLink,
-			user: func(*testing.T, *testEnv, domain.InvitationID, string) string { return edgeproto.AccountUser(octo) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

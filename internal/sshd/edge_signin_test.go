@@ -1,0 +1,236 @@
+package sshd
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+)
+
+// signInAs dials as account with no join secret, as `cloudfield link
+// <server id>` does, from a new device.
+func (e *testEnv) signInAs(t *testing.T, account edgeproto.Account) (protocol.Member, string, error) {
+	t.Helper()
+	signer := newSigner(t)
+	c, banner, err := e.dialEdge(t, grantFor(account, signer, "laptop"), signer, edgeproto.AccountUser(account))
+	if err != nil {
+		return protocol.Member{}, banner, err
+	}
+	return serverInfoMember(t, controlClientOn(t, c)), banner, nil
+}
+
+// joinedAs is the member account is bound to on e, if any.
+func joinedAs(t *testing.T, e *testEnv, account edgeproto.Account) (*domain.Member, bool) {
+	t.Helper()
+	m, err := identities(t, e).GetMemberByIdentity(context.Background(), account.Provider, account.Subject)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, true
+}
+
+// An account an open invitation names joins by signing in, with no
+// secret: the server creates the member with the invited role and
+// workspaces, uses that one invitation up, and later devices of the
+// account are simply the member's.
+func TestJoinBySigningIn(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	inv := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "OCTO", Role: domain.RoleCollaborator,
+		Workspaces: []domain.WorkspaceID{e.ws.ID}})
+	first, banner, err := e.signInAs(t, octo)
+	if err != nil {
+		t.Fatalf("invited octo signing in: %v (banner %q)", err, banner)
+	}
+	m, ok := joinedAs(t, e, octo)
+	if !ok || m.Role != domain.RoleCollaborator || first.ID != string(m.ID) || first.Role != string(domain.RoleCollaborator) {
+		t.Fatalf("octo joined as %+v, bound to %+v", first, m)
+	}
+	if got, err := e.db.GetMember(context.Background(), m.ID); err != nil || !got.Access.Granted[e.ws.ID] {
+		t.Fatalf("octo's access = %+v, %v; want the invited workspace granted", got, err)
+	}
+	if open, _ := identities(t, e).ListInvitations(context.Background()); len(open) != 0 {
+		t.Fatalf("invitation %s still open after the join: %+v", inv.ID, open)
+	}
+	second, banner, err := e.signInAs(t, octo)
+	if err != nil || second.ID != first.ID {
+		t.Fatalf("octo's second device = %+v, %v (banner %q); want member %s", second, err, banner, first.ID)
+	}
+	if devs, _ := identities(t, e).ListDevices(context.Background(), m.ID); len(devs) != 2 {
+		t.Fatalf("octo's devices = %d, want 2", len(devs))
+	}
+}
+
+// By verified email too, and with an email the server has seen only on
+// this account.
+func TestJoinBySigningInWithEmail(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Email: "Octo@Example.com", Role: domain.RoleViewer})
+	account := octo
+	account.Email = "octo@example.com"
+	if _, banner, err := e.signInAs(t, account); err != nil {
+		t.Fatalf("octo by email: %v (banner %q)", err, banner)
+	}
+	if m, ok := joinedAs(t, e, account); !ok || m.Role != domain.RoleViewer {
+		t.Fatalf("octo by email joined as %+v", m)
+	}
+}
+
+// Of two open invitations an account matches, signing in accepts the
+// newest and uses up only that one.
+func TestJoinBySigningInTakesTheNewestInvitation(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	account := octo
+	account.Email = "octo@example.com"
+	older := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer,
+		CreatedAt: time.Now().Add(-time.Hour)})
+	inviteAccount(t, e, domain.Invitation{Email: "octo@example.com", Role: domain.RoleCollaborator})
+	if _, banner, err := e.signInAs(t, account); err != nil {
+		t.Fatalf("octo: %v (banner %q)", err, banner)
+	}
+	if m, ok := joinedAs(t, e, account); !ok || m.Role != domain.RoleCollaborator {
+		t.Fatalf("octo joined as %+v, want the newest invitation's collaborator", m)
+	}
+	if open, _ := identities(t, e).ListInvitations(context.Background()); len(open) != 1 || open[0].ID != older.ID {
+		t.Fatalf("open invitations = %+v, want only the older %s", open, older.ID)
+	}
+}
+
+// Signing in joins only through an open invitation that names the
+// account now: an expired, revoked or used one, a login not confirmed
+// within a day, or no invitation at all is refused as before, and records
+// nothing.
+func TestJoinBySigningInRefusals(t *testing.T) {
+	t.Parallel()
+	someone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7007", Login: "someone",
+		Email: "octo@example.com", IdentityAt: time.Now()}
+	stale := octo
+	stale.IdentityAt = time.Now().Add(-edgeproto.IdentityMaxAge - time.Minute)
+	for _, tc := range []struct {
+		name    string
+		account edgeproto.Account
+		setup   func(t *testing.T, e *testEnv)
+	}{
+		{name: "expired", setup: func(t *testing.T, e *testEnv) {
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer, ExpiresAt: time.Now().Add(-time.Minute)})
+		}},
+		{name: "revoked", setup: func(t *testing.T, e *testEnv) {
+			inv := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
+			if err := identities(t, e).DeleteInvitation(context.Background(), inv.ID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "used by another account", setup: func(t *testing.T, e *testEnv) {
+			inviteAccount(t, e, domain.Invitation{Email: "octo@example.com", Role: domain.RoleViewer})
+			if _, banner, err := e.signInAs(t, someone); err != nil {
+				t.Fatalf("someone, who held the email first: %v (banner %q)", err, banner)
+			}
+		}},
+		{name: "identity not confirmed within a day", account: stale, setup: func(t *testing.T, e *testEnv) {
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
+		}},
+		{name: "not invited", setup: func(t *testing.T, e *testEnv) {
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "someone-else", Role: domain.RoleViewer})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			tc.setup(t, e)
+			account := octo
+			account.Email = "octo@example.com"
+			if tc.account.Subject != "" {
+				account = tc.account
+			}
+			ctx := context.Background()
+			open, _ := identities(t, e).ListInvitations(ctx)
+			devices, _ := identities(t, e).ListDevices(ctx, "")
+			_, banner, err := e.signInAs(t, account)
+			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedNotMember {
+				t.Fatalf("signing in = %v, banner %q; want %s", err, banner, edgeproto.RefusedNotMember)
+			}
+			if m, ok := joinedAs(t, e, account); ok {
+				t.Fatalf("refused account bound to %+v", m)
+			}
+			if left, _ := identities(t, e).ListInvitations(ctx); len(left) != len(open) {
+				t.Fatalf("invitations after the refusal = %+v; want %+v", left, open)
+			}
+			if after, _ := identities(t, e).ListDevices(ctx, ""); len(after) != len(devices) {
+				t.Fatalf("devices after the refusal = %d; want %d", len(after), len(devices))
+			}
+		})
+	}
+}
+
+// An invitation that binds an account to an existing member, from
+// `cloudfield member link --github`, takes its link's secret: signing in
+// alone binds nothing.
+func TestAccountLinkNeedsItsSecret(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
+	_, banner, err := e.signInAs(t, octo)
+	if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
+		t.Fatalf("signing in for an account link = %v, banner %q; want %s", err, banner, edgeproto.RefusedInvitationNeedsLink)
+	}
+	if m, ok := joinedAs(t, e, octo); ok {
+		t.Fatalf("an account link bound octo to %+v without its secret", m)
+	}
+	e.mustDialEdge(t, octo, newSigner(t), "laptop")
+	if m, ok := joinedAs(t, e, octo); !ok || m.ID != e.member.ID {
+		t.Fatalf("with its secret the link bound octo to %+v, want %s", m, e.member.ID)
+	}
+}
+
+// A login the server has recorded on a GitHub account pins an invitation
+// for that login to the account: here GitHub user 1001 signed in as octo
+// before its account was unlinked from a member. 1001 joins by signing
+// in; another account that holds the login octo now needs the link.
+func TestJoinBySigningInKeepsALoginToTheAccountTheServerKnows(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	ids := identities(t, e)
+	xavier := &domain.Member{DisplayName: "Xavier", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := storetest.GitHubMember(ctx, e.db, xavier, newSigner(t).PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ids.BindIdentity(ctx, &domain.Identity{Member: xavier.ID, Provider: octo.Provider, Subject: octo.Subject, Login: octo.Login}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ids.RegisterDevice(ctx, &domain.Device{Member: xavier.ID, Provider: octo.Provider, Subject: octo.Subject, Login: octo.Login,
+		Label: "old-laptop", Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Status: domain.DeviceRegistered}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ids.UnlinkIdentity(ctx, xavier.ID, octo.Provider, octo.Subject); err != nil {
+		t.Fatal(err)
+	}
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
+
+	renamed := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7007", Login: "octo", IdentityAt: time.Now()}
+	_, banner, err := e.signInAs(t, renamed)
+	if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
+		t.Fatalf("another account named octo = %v, banner %q; want %s", err, banner, edgeproto.RefusedInvitationNeedsLink)
+	}
+	if m, ok := joinedAs(t, e, renamed); ok {
+		t.Fatalf("another account named octo bound to %+v", m)
+	}
+	if _, banner, err = e.signInAs(t, octo); err != nil {
+		t.Fatalf("octo, the account the server knows: %v (banner %q)", err, banner)
+	}
+	if m, ok := joinedAs(t, e, octo); !ok || m.Role != domain.RoleViewer || m.ID == xavier.ID {
+		t.Fatalf("octo joined as %+v, want a new viewer", m)
+	}
+}

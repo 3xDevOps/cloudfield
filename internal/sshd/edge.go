@@ -337,34 +337,23 @@ func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Perm
 
 // edgeInvitee handles an account no member holds. One that presents the
 // secret of an open invitation it matches accepts it: it becomes the new
-// member the invitation adds, or is bound to the member a link names.
-// Without the secret nothing is recorded, so an edge that signs a grant
-// for an invited account cannot create a member, bind an account, record
-// a device or use up the invitation, unless it read the secret through
-// its join page.
+// member the invitation adds, or is bound to the member a link names. One
+// that presents no secret accepts the invitation signedInInvitation picks,
+// which only ever adds a new member.
 func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, invitation, secret string) (*domain.Member, error) {
 	notMember := refusal(fmt.Errorf("sshd: %s: %w", accountName(account), edgeproto.RefusalNotMember),
 		&edgeproto.Refused{Kind: edgeproto.RefusedNotMember, Server: s.cfg.Name, Account: accountName(account)})
+	var (
+		inv *domain.Invitation
+		err error
+	)
 	if invitation == "" {
-		invs, err := matchingInvitations(ctx, ids, account)
-		if err != nil {
-			return nil, err
-		}
-		if len(invs) > 0 {
-			return nil, refusal(fmt.Errorf("sshd: %s is invited and presented no join secret", accountName(account)),
-				&edgeproto.Refused{Kind: edgeproto.RefusedInvitationNeedsLink, Server: s.cfg.Name, Account: accountName(account)})
-		}
-		// Another connection of this account may have accepted its
-		// invitation since admitEdge found no member.
-		m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
-		if errors.Is(lookupErr, store.ErrNotFound) {
-			return nil, notMember
-		}
-		return m, lookupErr
+		inv, err = s.signedInInvitation(ctx, ids, account, notMember)
+	} else {
+		inv, err = s.joinedInvitation(ctx, ids, account, invitation, secret)
 	}
-	inv, err := s.joinedInvitation(ctx, ids, account, invitation, secret)
 	if err != nil {
-		// Another connection of this account may have used the
+		// Another connection of this account may have accepted an
 		// invitation since admitEdge found no member.
 		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); lookupErr == nil {
 			return m, nil
@@ -377,6 +366,68 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 		return nil, notMember
 	}
 	return m, err
+}
+
+// signedInInvitation returns the invitation an account that presents no
+// join secret accepts: of the open invitations it matches now that add a
+// new member, the newest, unless the server has recorded that invitation's
+// login or email on another GitHub account (heldElsewhere). A link to an
+// existing member is never accepted without its secret. It refuses with
+// RefusedInvitationNeedsLink when an invitation matches and none of them
+// qualifies, and with notMember when none matches.
+func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, notMember error) (*domain.Invitation, error) {
+	invs, err := matchingInvitations(ctx, ids, account)
+	if err != nil {
+		return nil, err
+	}
+	if len(invs) == 0 {
+		return nil, notMember
+	}
+	for _, inv := range slices.Backward(invs) {
+		if inv.Member != "" {
+			continue
+		}
+		held, err := heldElsewhere(ctx, ids, inv, account)
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			return inv, nil
+		}
+	}
+	return nil, refusal(fmt.Errorf("sshd: %s is invited and presented no join secret", accountName(account)),
+		&edgeproto.Refused{Kind: edgeproto.RefusedInvitationNeedsLink, Server: s.cfg.Name, Account: accountName(account)})
+}
+
+// heldElsewhere reports whether the server has recorded inv's login or
+// email on a GitHub account other than account, in a member's identity or
+// a device: the login or email has changed hands since, so only the
+// invitation's link tells who the admin meant.
+func heldElsewhere(ctx context.Context, ids store.IdentityStore, inv *domain.Invitation, account edgeproto.Account) (bool, error) {
+	identities, err := ids.ListIdentities(ctx)
+	if err != nil {
+		return false, fmt.Errorf("sshd: match invitation: %w", err)
+	}
+	devices, err := ids.ListDevices(ctx, "")
+	if err != nil {
+		return false, fmt.Errorf("sshd: match invitation: %w", err)
+	}
+	now := time.Now()
+	seen := func(provider, subject, login, email string) bool {
+		return subject != account.Subject && invitationMatches(inv,
+			edgeproto.Account{Provider: provider, Subject: subject, Login: login, Email: email, IdentityAt: now}, now)
+	}
+	for _, id := range identities {
+		if seen(id.Provider, id.Subject, id.Login, id.Email) {
+			return true, nil
+		}
+	}
+	for _, d := range devices {
+		if seen(d.Provider, d.Subject, d.Login, d.Email) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // joinedInvitation returns the open invitation id when secret is its join

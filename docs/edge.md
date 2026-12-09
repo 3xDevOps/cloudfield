@@ -41,7 +41,7 @@ end to end.
 | Device | One client install, with its own device key (not your `~/.ssh` key) and a device token from the edge |
 | Server id | 26 characters derived from the server's SSH host key. Clients check the host key against it on every connection |
 | Owner | The account that claimed the server at the edge |
-| Invitation | A GitHub account that may join with a role. Its join link carries a secret the server checks and the edge never sees |
+| Invitation | A GitHub login or verified email that may join with a role, by signing in or with its join link. The link carries a secret the server checks and the edge never sees |
 
 On the project's edge, `https://auth.cloudfield.ai` serves sign-in and the
 Devices, Servers and Account pages, and `https://edge.cloudfield.ai` is the relay,
@@ -759,6 +759,9 @@ safest first:
 | `cfd link <server id>` | The admin, from Settings → Remote access or `sudo cfd-server edge status` | The admin and the channel. The edge cannot substitute another server |
 | `cfd link --from-edge <server id>` | `cfd servers`, which the edge supplies | The edge. One that lists a false id can send your first link to another server |
 
+On a server your account is invited to, `cfd link <server id>` and `--from-edge`
+join it ([teams.md](teams.md#through-an-edge)).
+
 `--from-edge` shows the server's name, id, host key and policy, then asks `link
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
 /var/lib/aether/ssh/host_ed25519_key` on the server. Without a terminal it needs
@@ -864,8 +867,8 @@ malformed gets a 404 page that says so.
 ### Access policy
 
 A server admits a member's device when the member's GitHub account signs in
-through the edge: an invited account from its first sign-in with the
-invitation's link, then on every device it signs in on, with its role. No
+through the edge: an invited account from the first time it joins, then on
+every device it signs in on, with its role. No
 person approves a device. Every device is listed and revocable, and a member
 who loses every device signs in on a new one.
 
@@ -883,8 +886,8 @@ the policy. Member SSH keys and tailnet logins do not depend on the edge, and
 Upgrading a server that approved each device admits every device a member's
 account left waiting, including one an admin left waiting on purpose: revoke
 those with `sudo cfd-server device review`. A device that waited on an
-invitation is forgotten, and its account registers it again when it signs in
-with the invitation's link. An open invitation whose device an admin denied is
+invitation is forgotten, and its account registers it again when it joins. An
+open invitation whose device an admin denied is
 revoked, so that account needs a new invitation.
 
 #### What an attacker can do
@@ -892,8 +895,8 @@ revoked, so that account needs a new invitation.
 | An attacker with | What they reach |
 | --- | --- |
 | A member's GitHub account | Signs in and lists the member's servers. Reaches every workspace the member reaches, with the member's role, from any device. If the member is a super admin, can invite accounts, change roles and transfer ownership. An admin's account can invite only into the workspaces that admin owns |
-| That account plus the join link sent to it | Completes the join with the invited role |
-| That account without the join link | Refused: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
+| The GitHub account an open invitation names, by login or verified email | Joins with the invited role by signing in, until the invitation is used, revoked or expires after 7 days. Whoever holds that login then joins: someone who took it over after a rename, or the stranger a mistyped login names. The server asks for the join link instead only when it has seen that login or email on another GitHub account |
+| An account an invitation links to an existing member | Refused without the join link: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
 | A compromised edge or its signing key | Forges a grant for any member's account and reaches every server on the edge as that member |
 | A stolen device key | Reaches the direct address like an SSH key until the device is revoked on the server. Through the edge it also needs the token or the edge |
 | A stolen device token | Nothing: the server also requires the device key |
@@ -902,8 +905,13 @@ A compromised edge cannot read SSH, impersonate a server to a linked
 client (the host key must derive the linked id), or take a claim (the code
 travels inside SSH). It can learn who connects to which server and deny service,
 and send a first `--from-edge` link to another server ([Signing in and
-linking](#signing-in-and-linking)). It can serve a join page whose script reads
-an invitation's secret, then accept that one invitation with its role. The
+linking](#signing-in-and-linking)). It can accept any open invitation that adds
+a member, with its role, by signing a grant for the account it names. That
+gives it nothing new, since a grant for an admin already lets it invite and
+join whoever it likes, but it is quieter: the new member comes from an
+invitation a real admin made. It can serve a join page whose script reads an
+invitation's secret, then accept that one invitation, a link to an existing
+member included. The
 regional relay list
 in `ready` is unsigned, so a compromised edge can have every server send
 `GET /v1/relay`, without credentials, to up to 16 hosts of its choice every 10

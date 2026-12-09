@@ -1391,6 +1391,13 @@ is a member.
   whoever controls the edge or its signing key, for every member
   ([what an attacker can do](edge.md#what-an-attacker-can-do)). Turn on
   two-factor authentication on GitHub.
+- An invitation names a GitHub login or verified email, and whoever holds it
+  joins by signing in, with the invited role, until the invitation is used,
+  revoked or expires after 7 days. A GitHub login can be renamed and taken by
+  someone else, so check the login before you invite, and revoke an invitation
+  nobody used. The server asks for the invitation's link instead only when it
+  has seen that login or email on another GitHub account. Linking an account
+  to an existing member always needs the link.
 - A device key the server registered also works on the direct SSH port,
   without the edge, until the device is revoked on the server. Signing out at
   the edge does not stop that.
