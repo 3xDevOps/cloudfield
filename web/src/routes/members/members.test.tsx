@@ -239,8 +239,8 @@ describe('members page', () => {
     expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Access of/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Invite member' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
-    expect(screen.getByText('Waiting for an admin')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Attach a GitHub account to Cara' })).toBeNull()
+    expect(screen.getByText('Waiting for a super admin')).toBeDefined()
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Members without a GitHub account' })).toBeNull()
     // Only their own sign-ins are read.
@@ -264,61 +264,40 @@ describe('members page', () => {
     expect(client.memberInvitationList).not.toHaveBeenCalled()
   })
 
-  it('shows a pending member approved before the server answers, with no second Approve', async () => {
-    let answer: (member: Member) => void = () => {}
-    const client = api({
-      memberList: vi.fn(async () => ({ members: [alice, bob, pendingCara] })),
-      memberApprove: vi.fn(() => new Promise<Member>((resolve) => (answer = resolve))),
-    })
+  const pendingClient = () => api({
+    memberList: vi.fn(async () => ({ members: [alice, bob, pendingCara] })),
+    memberIdentityList: vi.fn(async (id: string) => (id === pendingCara.id ? { tailnet_login: 'cara@example.com', identities: [], devices: [] } : signIns(id))),
+  })
+
+  it('says a pending member waits for a GitHub account, with no Approve, and gives the command that attaches one', async () => {
     seed()
-    render(<MembersRoute params={{}} client={client} />)
+    render(<MembersRoute params={{}} client={pendingClient()} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
-
-    expect(within(screen.getByRole('region', { name: 'People' })).getByText('Cara')).toBeDefined()
+    const waiting = within(await screen.findByRole('region', { name: 'Pending members' }))
+    expect(await waiting.findByText('cara@example.com · joins as Collaborator once a GitHub account is attached')).toBeDefined()
+    expect(waiting.getByRole('heading', { name: 'Waiting for a GitHub account 1' })).toBeDefined()
+    expect(waiting.getByRole('img', { name: 'Needs you' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
-    expect(client.memberApprove).toHaveBeenCalledTimes(1)
-    await act(async () => answer({ ...pendingCara, pending: false }))
-    expect(within(screen.getByRole('region', { name: 'People' })).getByText('Cara')).toBeDefined()
-    expect(client.memberList).toHaveBeenCalledTimes(1)
-  })
-
-  it('takes a refused approval back and renders the server refusal verbatim', async () => {
-    const client = api({
-      memberList: vi.fn(async () => ({ members: [alice, bob, pendingCara] })),
-      memberApprove: vi.fn(async () => {
-        throw new ApiError(403, 'member.approve requires the admin role')
-      }),
-    })
-    seed()
-    render(<MembersRoute params={{}} client={client} />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
-
-    expect(await screen.findByText('member.approve requires the admin role')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDefined()
     expect(within(screen.getByRole('region', { name: 'People' })).queryByText('Cara')).toBeNull()
+
+    fireEvent.click(waiting.getByRole('button', { name: 'Attach a GitHub account to Cara' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Cara' }))
+    fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'cara-d' } })
+    expect(dialog.getByText('cloudfield member link --github cara-d --member mem_cara')).toBeDefined()
   })
 
-  it('says who waits, how they came and the role they get, and declines them by removing the member', async () => {
-    const client = api({
-      memberList: vi.fn(async () => ({ members: [alice, bob, pendingCara] })),
-      memberIdentityList: vi.fn(async (id: string) => (id === pendingCara.id ? { tailnet_login: 'cara@example.com', identities: [], devices: [] } : signIns(id))),
-    })
+  it('declines a pending member by removing the member', async () => {
+    const client = pendingClient()
     seed()
     render(<MembersRoute params={{}} client={client} />)
 
     const waiting = within(await screen.findByRole('region', { name: 'Pending members' }))
-    expect(await waiting.findByText('cara@example.com · from your tailnet · joins as Collaborator')).toBeDefined()
-    expect(waiting.getByRole('heading', { name: 'Waiting for approval 1' })).toBeDefined()
-    expect(waiting.getByRole('img', { name: 'Needs you' })).toBeDefined()
-    fireEvent.click(waiting.getByRole('button', { name: 'Decline' }))
+    fireEvent.click(await waiting.findByRole('button', { name: 'Decline' }))
     const dialog = within(await screen.findByRole('alertdialog', { name: 'Decline Cara?' }))
-    expect(dialog.getByText('Cara is removed. If they connect over your tailnet again, they wait here again.')).toBeDefined()
+    expect(dialog.getByText('Cara is removed, with their tailnet login. To let them in later, invite their GitHub account.')).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Decline' }))
 
     await vi.waitFor(() => expect(client.memberRemove).toHaveBeenCalledWith(pendingCara.id))
-    expect(client.memberApprove).not.toHaveBeenCalled()
   })
 
   it('moves another member to a new role from their row before the server answers', async () => {

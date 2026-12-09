@@ -51,7 +51,7 @@ export function NoGitHubNotice({ client, members, signIns }: { client: Api; memb
 }
 
 /** The dashboard links only your own member; a super admin links another's with the CLI's --member. */
-function AttachDialog({ member, onClose }: { member: Member; onClose: () => void }) {
+export function AttachDialog({ member, onClose }: { member: Member; onClose: () => void }) {
   const [who, setWho] = useState('')
   const login = githubLoginOf(who)
   const returnFocus = useReturnFocus()

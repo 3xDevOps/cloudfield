@@ -139,9 +139,11 @@ console reaches the edge when the running server next reads the database,
 within about a minute; until then the edge refuses it with `not a member of
 this server`. Open it while signed in as `dana`: that sign-in binds the account
 to the member, and admits a member still pending from a release that let a
-tailnet login join. Nothing is bound before it: the server keeps an account by
-its GitHub user id, which the login does not give, and a login can be renamed
-and taken by someone else. Both need the edge on, and the console command refuses
+tailnet login join. **Members** lists such a member under **Waiting for a
+GitHub account**, where a super admin finds **Attach GitHub account** and
+**Decline**, which removes the member. Nothing is bound before the link is
+opened: the server keeps an account by its GitHub user id, which the login
+does not give, and a login can be renamed and taken by someone else. Both need the edge on, and the console command refuses
 while the edge has not recorded the server; claim it first with `sudo
 cfd-server edge claim-code --admin <member-id>`.
 
@@ -707,7 +709,7 @@ cannot read every workspace's access, it reads **Workspaces**.
 Members see each other through workspaces. A super admin sees every member.
 Anyone else sees themselves, the super admins, and every member who owns, was
 granted or has a session in a workspace they reach, or whose account or home
-such a session uses; an admin also sees members waiting for approval. A member you do not see is absent from `cfd member
+such a session uses; an admin also sees pending members. A member you do not see is absent from `cfd member
 list`, device lists and attention. Naming them in `cfd workspace grant`,
 `cfd account share`, `cfd member identities` or `cfd member unlink`
 fails as for an id that never existed. An admin therefore grants only members
