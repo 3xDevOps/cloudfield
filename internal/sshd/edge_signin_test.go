@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -139,7 +140,6 @@ func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer,
 				CreatedAt: time.Now().Add(-time.Hour)})
 			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
-			link := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
 			if _, banner, err := e.signInAs(t, octo); err != nil {
 				t.Fatalf("invited octo: %v (banner %q)", err, banner)
 			}
@@ -147,6 +147,7 @@ func TestNoJoinBySigningInAfterRemoval(t *testing.T) {
 			if !ok {
 				t.Fatal("octo did not join")
 			}
+			link := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Member: e.member.ID})
 			if err := tc.remove(t, e, m.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -329,6 +330,49 @@ func TestAccountLinkNeedsItsSecret(t *testing.T) {
 	e.mustDialEdge(t, octo, newSigner(t), "laptop")
 	if m, ok := joinedAs(t, e, octo); !ok || m.ID != e.member.ID {
 		t.Fatalf("with its secret the link bound octo to %+v, want %s", m, e.member.ID)
+	}
+}
+
+// An open link of an account to a member takes its secret even beside an
+// invitation that adds a member for the same login: signing in alone joins
+// neither, the directory marks neither, and the link's secret binds the
+// account to the member the link names. That holds for a super admin's link
+// to another member and for a link recorded as the member's own, as
+// `cloudfield-server member link` records it.
+func TestAccountLinkNeedsItsSecretBesideAnInvitationThatAddsAMember(t *testing.T) {
+	t.Parallel()
+	for _, own := range []bool{false, true} {
+		t.Run(map[bool]string{false: "link by a super admin", true: "link recorded as the member's own"}[own], func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			e := newTestEnv(t, nil)
+			asSuperAdmin(t, e)
+			_, xavier := addMember(t, e, "Xavier", domain.RoleCollaborator, false)
+			link := domain.Invitation{Provider: "github", Login: "octo", Member: xavier.ID}
+			if own {
+				link.CreatedBy = xavier.ID
+			}
+			inviteAccount(t, e, link)
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "OCTO", Role: domain.RoleViewer})
+			entries, err := e.srv.EdgeDirectory(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(entries, func(en edgeproto.DirectoryEntry) bool { return en.Kind == edgeproto.EntryInvitation && en.JoinBySignIn }) {
+				t.Fatal("the directory marks an invitation joined by signing in beside an open link")
+			}
+			_, banner, err := e.signInAs(t, octo)
+			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
+				t.Fatalf("signing in beside an account link = %v, banner %q; want %s", err, banner, edgeproto.RefusedInvitationNeedsLink)
+			}
+			if m, ok := joinedAs(t, e, octo); ok {
+				t.Fatalf("signing in alone joined octo as %+v", m)
+			}
+			e.mustDialEdge(t, octo, newSigner(t), "laptop")
+			if m, ok := joinedAs(t, e, octo); !ok || m.ID != xavier.ID {
+				t.Fatalf("with its secret the link bound octo to %+v, want %s", m, xavier.ID)
+			}
+		})
 	}
 }
 

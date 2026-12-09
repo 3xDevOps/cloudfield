@@ -61,6 +61,12 @@ shows it with **Copy link**). It names the server, so the teammate skips the
 ID check: they open it and select **Join** in the desktop app, or run `cfd
 link '<invite link>'`.
 
+While an open link to an existing member (`cfd member link`, or `sudo
+cfd-server member link`) names the same login or email, signing in joins
+nobody and the teammate needs the invite link. Any member can link a login or
+email to their own member, so such a link can delay another person's join by
+signing in; it gives nobody access, and the invite link still works.
+
 An invitation expires after 7 days, and an invited login or email matches only
 within 24 hours of the teammate's last GitHub sign-in at the edge. A teammate
 whose last sign-in is older does not see the server yet: the app says

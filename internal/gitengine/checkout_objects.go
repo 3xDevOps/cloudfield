@@ -127,12 +127,14 @@ const (
 // (linkCheckoutObjects), and only then does what it no longer holds leave
 // (pruneReader), so a git reading the reader meanwhile finds every object;
 // when the disk refuses a copy, that leaves too and the update fails. Work
-// done before the deadline stays for the next call. A copy takes free disk
+// done before the deadline stays for the next call: the loose objects
+// checked by then are checked in within another snapshotTimeout, unless the
+// caller cancelled before the deadline. A copy takes free disk
 // (reserveCopy). A pack not yet checked is checked apart from the call
 // (awaitPackCheck), which fails while that runs. A store that borrows a
 // workspace repository's objects already holds the history on its own, so
-// its objects folder is returned instead. The caller holds run's
-// alternates lock.
+// its objects folder is returned instead. The caller holds run's alternates
+// lock.
 func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout string) (string, error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -154,10 +156,18 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	copies := objectCopies{reserve: e.reserveCopy(dst), check: check, locked: holdsEngineLocks(ctx), aside: map[string]bool{}}
 	link := func() error {
 		linkErr := linkCheckoutObjects(ctx, objects, dst, &copies)
-		if linkErr == nil || errors.Is(linkErr, errPacksUnchecked) {
-			linkErr = errors.Join(e.checkAside(ctx, run, dst, &copies), linkErr)
+		if linkErr != nil && !errors.Is(linkErr, errPacksUnchecked) && !errors.Is(linkErr, context.DeadlineExceeded) {
+			return linkErr
 		}
-		return linkErr
+		keepCtx, keepCancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotTimeout)
+		defer keepCancel()
+		stop := context.AfterFunc(ctx, func() {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				keepCancel()
+			}
+		})
+		defer stop()
+		return errors.Join(e.checkAside(keepCtx, run, dst, &copies), linkErr)
 	}
 	if err = os.RemoveAll(filepath.Join(store, linkedReaderDir)); err == nil {
 		err = os.MkdirAll(dst, 0o700)
