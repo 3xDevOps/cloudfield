@@ -408,7 +408,7 @@ func issueClaimCode(w io.Writer, state *edgeagent.State, edgeURL, serverID strin
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
-	code, expires, err = state.IssueClaimCode(serverID, string(admin), now)
+	code, expires, err = state.IssueClaimCode(serverID, string(admin), "", now)
 	if err != nil {
 		return "", "", time.Time{}, err
 	}

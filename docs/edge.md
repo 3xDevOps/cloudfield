@@ -973,6 +973,7 @@ expire, and stay on every server until revoked.
 2. On each server, run `cfd device list` and `cfd device revoke
    <device-id>` for each unknown device. On the machine, `sudo cfd-server
    device review` shows each device with its account and first-seen time.
+   Revoking a device also ends a claim code made on it.
 3. Whatever the role, a sign-in alone lets the attacker link their own GitHub
    account to your member and add connectors that act as you. On each server,
    `cfd member identities <member-id>` (your id is in `cfd member list`) lists

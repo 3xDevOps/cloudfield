@@ -338,8 +338,10 @@ type fakeEdgeOwner struct {
 	// state is what EdgeState returns; empty is an edge that has not
 	// answered.
 	state string
-	// issuedFor is the admin of the last IssueClaimCode.
-	issuedFor domain.MemberID
+	// issuedFor and issuedFrom are the admin and device of the last
+	// IssueClaimCode.
+	issuedFor  domain.MemberID
+	issuedFrom domain.DeviceID
 	// notices and noticesErr are what Notices returns.
 	notices    edgeagent.StoredNotices
 	noticesErr error
@@ -349,10 +351,10 @@ func (f *fakeEdgeOwner) Notices() (edgeagent.StoredNotices, error) { return f.no
 
 func (f *fakeEdgeOwner) ConnectorOrigins() []string { return nil }
 
-func (f *fakeEdgeOwner) IssueClaimCode(admin domain.MemberID) (string, time.Time, error) {
+func (f *fakeEdgeOwner) IssueClaimCode(admin domain.MemberID, device domain.DeviceID) (string, time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.issuedFor = admin
+	f.issuedFor, f.issuedFrom = admin, device
 	return testClaimCode, time.Now().Add(edgeproto.ClaimCodeTTL), nil
 }
 
@@ -455,7 +457,7 @@ func TestOwnerTransferDuringAClaim(t *testing.T) {
 	m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, octo, newSigner(t), "laptop")))
 	key := newSigner(t)
 	e.srv.SetEdgeOwner(lockedEdgeOwner{fakeEdgeOwner: &fakeEdgeOwner{}, claim: func() error {
-		_, err := e.srv.claimServer(context.Background(), claimGrantFor(octo, key), key.PublicKey(), "", func() error { return nil })
+		_, err := e.srv.claimServer(context.Background(), claimGrantFor(octo, key), key.PublicKey(), "", "", func() error { return nil })
 		return err
 	}})
 	if err := controlClient(t, e).Call(protocol.MethodServerOwnerTransfer, protocol.ServerOwnerTransferParams{MemberID: m.ID}, nil); err != nil {
