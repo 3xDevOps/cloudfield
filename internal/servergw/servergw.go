@@ -77,6 +77,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if _, err := g.member(r); errors.As(err, &notMember) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusForbidden)
+			if notMember.Unclaimed {
+				_, _ = io.WriteString(w, notMember.Error()+".\n")
+				return
+			}
 			_, _ = io.WriteString(w, notMember.Error()+".\n\nThis dashboard is for members who joined by Tailscale login, before this server signed people in with GitHub. "+
 				"Everyone else signs in with GitHub, then uses the Cloudfield app or runs: cloudfield link "+
 				edgeproto.ServerID(g.ssh.HostKey().PublicKey())+"\n")

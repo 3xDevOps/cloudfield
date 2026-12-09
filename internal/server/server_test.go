@@ -119,11 +119,24 @@ func TestWarnSignInsNamesTheFixes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	warnSignIns(context.Background(), db, false, true)
+	for _, want := range []string{
+		"server: this server has no members yet, and with edge-url empty nobody can join it",
+		"then=\"sudo cloudfield-server edge claim-code\" and=\"cloudfield login && cloudfield link --claim <code>\"",
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+	logs.Reset()
 	kay := &domain.Member{DisplayName: "Kay", TailnetLogin: "kay@example.com", Role: domain.RoleSuperAdmin}
 	if err = db.CreateMember(context.Background(), kay); err != nil {
 		t.Fatal(err)
 	}
 	warnSignIns(context.Background(), db, false, false)
+	if strings.Contains(logs.String(), "no members yet") {
+		t.Errorf("a server with a member logged:\n%s", logs.String())
+	}
 	for _, want := range []string{
 		"server: nobody can sign in: edge-url is empty",
 		"config set edge-url https://edge.cloudfield.ai && sudo systemctl restart",

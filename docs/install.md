@@ -881,7 +881,11 @@ with a GitHub invitation, which goes through the edge`, or, with tailnet sign-in
 `server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or
 tailscaled was not running at start`; both with the fix `sudo cfd-server
 config set edge-url https://edge.cloudfield.ai && sudo systemctl restart
-cloudfield-server`. It keeps running either way. It also logs, once per
+cloudfield-server`. It keeps running either way. With the edge off and no
+members yet, it adds `server: this server has no members yet, and with
+edge-url empty nobody can join it`, with the same fix, then `sudo cfd-server
+edge claim-code` and `cloudfield login && cloudfield link --claim <code>`.
+It also logs, once per
 member, each member without a GitHub account, with `sudo cfd-server member
 link <member-id> --github <login>` ([teams.md](teams.md#link-or-merge-sign-ins)):
 `server: this member can no longer sign in` for one who signed in by SSH key

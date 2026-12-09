@@ -751,6 +751,14 @@ func warnSignIns(ctx context.Context, db *store.DB, edge, tailnet bool) {
 		slog.Warn("server: edge-url is empty, so nobody new can join, and only tailnet logins and devices that signed in before reach this server, at its address: "+
 			"people join with a GitHub invitation, which goes through the edge", "fix", turnOn)
 	}
+	if !edge {
+		if members, err := db.ListMembers(ctx); err != nil {
+			slog.Warn("server: list members", "error", err)
+		} else if len(members) == 0 {
+			slog.Error("server: this server has no members yet, and with edge-url empty nobody can join it: turn the edge on, restart, "+
+				"then claim the server with a code", "fix", turnOn, "then", "sudo "+command+" edge claim-code", "and", "cloudfield login && cloudfield link --claim <code>")
+		}
+	}
 	gaps, err := sshd.MemberSignInGaps(ctx, db, db, tailnet)
 	if err != nil {
 		slog.Warn("server: list the members without a GitHub account", "error", err)

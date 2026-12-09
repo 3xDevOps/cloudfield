@@ -102,12 +102,28 @@ func captureLogs(t *testing.T) *lockedBuffer {
 
 // A tailnet login no member holds admits nobody, not even the first on a
 // fresh server: the banner names the way in, and nothing is registered.
+// On a server with no members and no edge, the way in is to claim it.
 func TestTailnetUnknownLoginRefused(t *testing.T) {
 	t.Parallel()
-	for name, env := range map[string]func(*testing.T, func(*Config)) *testEnv{"fresh server": newFreshTestEnv, "server with members": newTestEnv} {
+	join := []string{"the tailnet login eve@example.com is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub",
+		"login`, then `", "link '<invite link>'` with the link an admin sends you"}
+	claim := []string{"the tailnet login eve@example.com is not a member of this server, which has no members yet and no edge (edge-url is empty)",
+		"config set edge-url https://edge.cloudfield.ai`", "edge claim-code`", "login` and `", "link --claim <code>`"}
+	for name, tc := range map[string]struct {
+		env  func(*testing.T, func(*Config)) *testEnv
+		edge bool
+		want []string
+	}{
+		"fresh server without an edge": {newFreshTestEnv, false, claim},
+		"fresh server with an edge":    {newFreshTestEnv, true, join},
+		"server with members":          {newTestEnv, false, join},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := env(t, func(c *Config) { c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: "eve@example.com", NodeID: "node-9"}} })
+			e := tc.env(t, func(c *Config) { c.WhoIs = &fakeWhoIs{id: WhoIsIdentity{Login: "eve@example.com", NodeID: "node-9"}} })
+			if tc.edge {
+				e.srv.SetEdgeOwner(&fakeEdgeOwner{})
+			}
 			ctx := context.Background()
 			before, err := e.store.ListMembers(ctx)
 			if err != nil {
@@ -118,8 +134,7 @@ func TestTailnetUnknownLoginRefused(t *testing.T) {
 				_ = c.Close()
 				t.Fatal("an unknown tailnet login signed in")
 			}
-			for _, want := range []string{"the tailnet login eve@example.com is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub",
-				"login`, then `", "link '<invite link>'` with the link an admin sends you"} {
+			for _, want := range tc.want {
 				if !strings.Contains(banner.String(), want) {
 					t.Errorf("banner = %q, want %q", banner.String(), want)
 				}

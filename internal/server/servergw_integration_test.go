@@ -81,38 +81,52 @@ func TestIntegrationServerGateway(t *testing.T) {
 
 	// A tailnet login no member holds is let in by nothing, exactly as over
 	// SSH: a browser opening the dashboard gets a plain page naming the way
-	// in, and every call the refusal.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, web.URL+"/", nil)
-	if err != nil {
-		t.Fatal(err)
+	// in, and every call the refusal. With no members and no edge, the way
+	// in is to claim the server.
+	dashboardPage := func(login string, want ...string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, web.URL+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		ok := resp.StatusCode == http.StatusForbidden && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") &&
+			strings.Contains(string(page), "the tailnet login "+login+" is not a member of this server")
+		for _, w := range want {
+			ok = ok && strings.Contains(string(page), w)
+		}
+		if !ok {
+			t.Fatalf("dashboard page for an unknown login = %d %q: %s", resp.StatusCode, resp.Header.Get("Content-Type"), page)
+		}
+		var notMember webgate.ErrorBody
+		if status := getJSON(t, web.URL+"/api/v1/capabilities", &notMember); status != http.StatusForbidden ||
+			notMember.Error == nil || notMember.Error.Code != protocol.CodeDenied ||
+			!strings.Contains(notMember.Error.Message, "the tailnet login "+login+" is not a member of this server") {
+			t.Fatalf("unknown login: status %d body %+v", status, notMember.Error)
+		}
 	}
-	req.Header.Set("Accept", "text/html,application/xhtml+xml")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	page, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") ||
-		!strings.Contains(string(page), "the tailnet login ada@example.com is not a member of this server") ||
-		!strings.Contains(string(page), "run `cloudfield login`, then `cloudfield link '<invite link>'`") ||
-		!strings.Contains(string(page), "This dashboard is for members who joined by Tailscale login, before this server signed people in with GitHub. "+
-			"Everyone else signs in with GitHub, then uses the Cloudfield app or runs: cloudfield link ") {
-		t.Fatalf("dashboard page for an unknown login = %d %q: %s", resp.StatusCode, resp.Header.Get("Content-Type"), page)
-	}
-	var notMember webgate.ErrorBody
-	if status := getJSON(t, web.URL+"/api/v1/capabilities", &notMember); status != http.StatusForbidden ||
-		notMember.Error == nil || notMember.Error.Code != protocol.CodeDenied ||
-		!strings.Contains(notMember.Error.Message, "a tailnet login alone admits nobody") {
-		t.Fatalf("unknown login: status %d body %+v", status, notMember.Error)
-	}
+	dashboardPage("ada@example.com", "which has no members yet and no edge (edge-url is empty)",
+		"edge claim-code`, then here `cloudfield login` and `cloudfield link --claim <code>`")
 	if members, err := srv.Store().ListMembers(ctx); err != nil || len(members) != 0 {
 		t.Fatalf("members after an unknown login = %d, %v; want none", len(members), err)
 	}
 
 	// Ada set up on the tailnet before GitHub sign-in: her tailnet login
-	// identifies her browser.
+	// identifies her browser. Anyone else's is still refused, now with the
+	// invite link as the way in.
 	addTailnetMember(ctx, t, srv, "Ada", "ada@example.com", domain.RoleSuperAdmin)
+	whois.set(sshd.WhoIsIdentity{Login: "eve@example.com", NodeID: "node-eve"}, nil)
+	dashboardPage("eve@example.com", "a tailnet login alone admits nobody",
+		"run `cloudfield login`, then `cloudfield link '<invite link>'`",
+		"This dashboard is for members who joined by Tailscale login, before this server signed people in with GitHub. "+
+			"Everyone else signs in with GitHub, then uses the Cloudfield app or runs: cloudfield link ")
+	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
 	var caps protocol.GatewayCapabilities
 	if status := getJSON(t, web.URL+"/api/v1/capabilities", &caps); status != http.StatusOK {
 		t.Fatalf("capabilities status = %d", status)
@@ -286,7 +300,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 	tlsClient := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
 	}}
-	resp, err = tlsClient.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/capabilities", port))
+	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/capabilities", port))
 	if err != nil {
 		t.Fatalf("https capabilities: %v", err)
 	}

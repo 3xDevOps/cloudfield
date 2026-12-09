@@ -18,11 +18,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/signing"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -408,6 +410,14 @@ func clientCommand(cm ssh.ConnMetadata) string {
 // joinSteps is how a person joins with GitHub, in cli's commands.
 func joinSteps(cli string) string {
 	return fmt.Sprintf("run `%[1]s login`, then `%[1]s link '<invite link>'` with the link an admin sends you", cli)
+}
+
+// claimSteps names the way in to a server with no members and no edge:
+// its machine's administrator turns the edge on and claims it.
+func claimSteps(cli string) string {
+	server := selfupdate.ServerCommand()
+	return fmt.Sprintf("on the server run `sudo %[2]s config set edge-url %[3]s`, `sudo systemctl restart %[4]s` and `sudo %[2]s edge claim-code`, "+
+		"then here `%[1]s login` and `%[1]s link --claim <code>`", cli, server, edgeclient.DefaultURL, serverunit.RestartName())
 }
 
 // fingerprintOf renders an authorized_keys line as a SHA256 fingerprint
