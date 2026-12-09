@@ -15,6 +15,13 @@ export interface LaunchFollowUp {
   workspace: string
 }
 
+/** A session a launch continues in its own agent: the launch starts from its work and closes it. */
+export interface LaunchContinue {
+  run: string
+  workspace: string
+  title: string
+}
+
 export interface PaletteSlice {
   paletteOpen: boolean
   paletteDialog: PaletteDialog | null
@@ -29,6 +36,8 @@ export interface PaletteSlice {
   paletteLaunchLinear: LinearLink | null
   /** The follow-up Needs you offers with paletteLaunchTask; null for none. */
   paletteLaunchFollowUp: LaunchFollowUp | null
+  /** The session Continue in another agent offers with paletteLaunchTask; null for none. */
+  paletteLaunchContinue: LaunchContinue | null
   launchDraft: LaunchDraft | null
   launchDraftError: string | null
   setLaunchDraft: (draft: LaunchDraft | null, persist?: boolean) => string | null
@@ -51,7 +60,7 @@ export interface PaletteSlice {
   closeChecking: Record<string, true>
   togglePalette: (open?: boolean) => void
   openPaletteDialog: (dialog: PaletteDialog, runID?: string) => void
-  openLaunchWithTask: (task: string, linear?: LinearLink, followUp?: LaunchFollowUp) => void
+  openLaunchWithTask: (task: string, linear?: LinearLink, followUp?: LaunchFollowUp, continues?: LaunchContinue) => void
   openForwardDialog: (target: string) => void
   openWatchDialog: (target: WatchTarget) => void
   closePaletteDialog: () => void
@@ -89,6 +98,7 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
   paletteLaunchTask: '',
   paletteLaunchLinear: null,
   paletteLaunchFollowUp: null,
+  paletteLaunchContinue: null,
   launchDraft: null,
   launchDraftError: null,
   setLaunchDraft: (launchDraft, persist = true) => {
@@ -143,8 +153,9 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
       paletteLaunchTask: '',
       paletteLaunchLinear: null,
       paletteLaunchFollowUp: null,
+      paletteLaunchContinue: null,
     }),
-  openLaunchWithTask: (task, linear, followUp) =>
+  openLaunchWithTask: (task, linear, followUp, continues) =>
     set({
       paletteOpen: false,
       paletteDialog: 'launch',
@@ -154,6 +165,7 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
       paletteLaunchTask: task,
       paletteLaunchLinear: linear ?? null,
       paletteLaunchFollowUp: followUp ?? null,
+      paletteLaunchContinue: continues ?? null,
     }),
   openForwardDialog: (target) =>
     set({
@@ -180,6 +192,7 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
       paletteLaunchTask: '',
       paletteLaunchLinear: null,
       paletteLaunchFollowUp: null,
+      paletteLaunchContinue: null,
     }),
   // A later check's answer never replaces the confirmation on screen, whose
   // Close anyway would then run another session's close.

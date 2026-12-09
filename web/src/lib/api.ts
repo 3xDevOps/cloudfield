@@ -568,6 +568,8 @@ export interface RunLaunchParams {
   limits?: RunLimits
   /** The same launch sent again under the same key is that launch, not a second. */
   idempotency_key?: string
+  /** Starts from that session's work and closes it once this one starts; needs the `continue-run` feature. */
+  continue_run_id?: string
 }
 
 /** What `dictation.stream` takes: one step of one dictation, `seq` 0 opening it. */
@@ -648,7 +650,9 @@ export const api = {
    * no room for is kept, and the answer is `waiting` instead of `run`.
    * `limits_asked` is set when the server lowered `limits` to its own. */
   runLaunchOrWait: (params: RunLaunchParams) =>
-    call<{ run?: Run; waiting?: LaunchWaiting; limits?: RunLimits; limits_asked?: RunLimits }>('run.launch', { ...params, wait: true }),
+    call<{ run?: Run; waiting?: LaunchWaiting; limits?: RunLimits; limits_asked?: RunLimits; continue_error?: string }>('run.launch', { ...params, wait: true }),
+  /** The task a session continuing runID in another agent starts with, built by the server from what it stored. */
+  runContinueBrief: (runID: string) => call<{ task: string }>('run.continue.brief', { run_id: runID }).then((r) => r.task),
   launchWaitingList: (id?: string, signal?: AbortSignal) =>
     call<{ waiting: LaunchWaiting[] }>('launch.waiting.list', id ? { id } : {}, signal).then((r) => r.waiting),
   launchWaitingCancel: (id: string) => call<LaunchWaiting>('launch.waiting.cancel', { id }),

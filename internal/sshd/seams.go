@@ -219,6 +219,11 @@ type RunController interface {
 	SubscriptionChoices(ctx context.Context, run domain.RunID, owner domain.MemberID) ([]scheduler.Subscription, error)
 	SwitchSubscription(ctx context.Context, run domain.RunID, owner domain.MemberID, target domain.Account, admit func(func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode
+	// ContinueBase commits and publishes run's work for a session that
+	// continues it, and answers the commit and branch it starts from.
+	ContinueBase(ctx context.Context, run domain.RunID) (commit, branch string, err error)
+	ContinueBrief(ctx context.Context, run domain.RunID) (string, error)
+	CloseContinued(ctx context.Context, run domain.RunID, actor domain.MemberID, next domain.RunID, agent string) error
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
 	// CloseRunAnyway is CloseRun for a person shown bootError.
 	CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error

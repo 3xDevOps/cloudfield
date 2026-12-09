@@ -642,6 +642,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     runACPHistory: vi.fn(async () => needsOverride('runACPHistory')),
     runACPItem: vi.fn(async () => needsOverride('runACPItem')),
     runSubscriptionList: vi.fn(async () => needsOverride('runSubscriptionList')),
+    runContinueBrief: vi.fn(async () => needsOverride('runContinueBrief')),
     runSubscriptionSwitch: vi.fn(async () => needsOverride('runSubscriptionSwitch')),
     runModeSwitch: vi.fn(async () => needsOverride('runModeSwitch')),
     runClose: vi.fn(async () => run({ status: 'merged' })),

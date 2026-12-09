@@ -947,6 +947,23 @@ it('switches subscriptions from a Standard terminal using its control lease', as
   await waitFor(() => expect(document.activeElement).toBe(more))
 })
 
+it('opens New session on this session\'s work with the handoff the server wrote', async () => {
+  useStore.setState({ info: { ...serverInfo, features: ['continue-run'] } })
+  vi.mocked(api.runContinueBrief).mockResolvedValueOnce('You are continuing Cloudfield session run_1.')
+  open({ mode: 'tui' }, 'terminal')
+  await waitFor(() => expect(StubSocket.last()).toBeDefined())
+
+  const more = screen.getByRole('button', { name: 'More' })
+  more.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /^Continue in another agent…/ }))
+
+  await waitFor(() => expect(useStore.getState().paletteDialog).toBe('launch'))
+  expect(api.runContinueBrief).toHaveBeenCalledWith('run_1')
+  expect(useStore.getState().paletteLaunchTask).toBe('You are continuing Cloudfield session run_1.')
+  expect(useStore.getState().paletteLaunchContinue).toMatchObject({ run: 'run_1' })
+})
+
 it('lists a login the session cannot switch to, disabled, with the reason', async () => {
   useStore.setState({ info: { ...serverInfo, features: ['subscription-switch'] } })
   const refused = { account_member_id: alice.id, login: 'lgn-console', label: 'Alice (console)', refusal: 'the login is billed per use' }

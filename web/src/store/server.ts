@@ -294,6 +294,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
           paletteLaunchTask: '',
           paletteLaunchLinear: null,
           paletteLaunchFollowUp: null,
+          paletteLaunchContinue: null,
           launchDraft: inMemoryDraft ?? restored.draft,
           closedLaunchDrafts: [...inMemoryClosed, ...closed.drafts],
           launchDraftError: inMemoryDraft ? null : storageError

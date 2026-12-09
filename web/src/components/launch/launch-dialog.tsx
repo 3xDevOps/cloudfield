@@ -15,7 +15,7 @@ import { PermissionPromptsControl } from '@/components/launch/permission-prompts
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
-import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
+import { ClosedDrafts, ContinuedSession, LinkedIssue, OfferedContinue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
@@ -66,7 +66,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [reopened, setReopened] = useState(restored?.reopened ?? false)
   const storageFailed = useRef(false)
   const choiceEdited = useRef(false)
-  const [pickedWorkspace, setPickedWorkspace] = useState<string | null>(() => (restored ? restored.workspace ?? null : useStore.getState().paletteLaunchFollowUp?.workspace ?? null))
+  const [pickedWorkspace, setPickedWorkspace] = useState<string | null>(() => (restored ? restored.workspace ?? null : useStore.getState().paletteLaunchFollowUp?.workspace ?? useStore.getState().paletteLaunchContinue?.workspace ?? null))
   const [last] = useState(() => (window.matchMedia(mobileScreen).matches ? lastSession(useStore.getState()) : undefined))
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const workspaces = useStore((s) => s.workspaces)
@@ -143,15 +143,36 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [followUp, setFollowUp] = useState(() => (restored ? restored.followUp ?? null : offeredFollowUp))
   const [answeredOffer, setAnsweredOffer] = useState(() => (restored ? null : offeredFollowUp))
   const closedDrafts = useStore((s) => s.closedLaunchDrafts)
+  const offeredContinue = useStore((s) => s.paletteLaunchContinue)
+  // The session this launch continues, and the last continue offer the person used or kept the draft over.
+  const [continues, setContinues] = useState(() => (restored ? restored.continues ?? null : offeredContinue))
+  const [answeredContinue, setAnsweredContinue] = useState(() => (restored ? null : offeredContinue))
+  const pendingContinue = offeredContinue && offeredContinue !== answeredContinue && offeredContinue.run !== continues?.run ? offeredContinue : null
   const pendingFollowUp = offeredFollowUp && offeredFollowUp !== answeredOffer && (offeredFollowUp.question !== followUp?.question || offeredTask !== task) ? offeredFollowUp : null
   // Text from the Linear page is the member's own pick, not text shared from another app.
-  const [handed, setHanded] = useState(() => (offered || !prefill ? null : { text: prefill, title: offeredFollowUp ? followUpNotice : sharedNotice }))
+  const [handed, setHanded] = useState(() => (offered || !prefill ? null : { text: prefill, title: offeredFollowUp ? followUpNotice : offeredContinue ? continueNotice : sharedNotice }))
   const shared = handed && task === handed.text ? handed.title : undefined
   const closedOffer = closedDrafts.length > 0 && <ClosedDrafts drafts={closedDrafts} onRestore={(id) => restoreClosed(id)} onDiscard={(id) => discardClosed(id)} />
   const linked = (
     <>
       {phone && closedOffer}
       {link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
+      {continues && <ContinuedSession title={continues.title} onRemove={() => setContinues(null)} />}
+      {pendingContinue && (
+        <OfferedContinue
+          title={pendingContinue.title}
+          onUse={() => {
+            setTask(offeredTask)
+            setHanded({ text: offeredTask, title: continueNotice })
+            setPickedWorkspace(pendingContinue.workspace)
+            setLink(null)
+            setFollowUp(null)
+            setContinues(pendingContinue)
+            setAnsweredContinue(pendingContinue)
+          }}
+          onKeep={() => setAnsweredContinue(pendingContinue)}
+        />
+      )}
       {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending); setFollowUp(null) }} />}
       {pendingFollowUp && (
         <OfferedFollowUp
@@ -280,6 +301,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     ...(link ? { linear: link } : {}),
     ...(login ? { login } : {}),
     ...(followUp ? { followUp } : {}),
+    ...(continues ? { continues } : {}),
     ...(reopened ? { reopened } : {}),
   })
 
@@ -289,7 +311,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, reopened, launchDraftError, linkStatus])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, continues, reopened, launchDraftError, linkStatus])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -401,6 +423,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
+      ...(continues ? { continue_run_id: continues.run } : {}),
       ...(sharedAccount ? { account_member_id: account } : {}),
       ...(pickedLogin ? { login: pickedLogin } : {}),
       ...fallbackParams(fallback, accounts, account, ownForm),
@@ -410,7 +433,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     }
     // A server that keeps a launch it has no room for is asked to: the
     // launch then waits, with the server's refusal, instead of failing.
-    const { run, waiting, limits: given, limits_asked: asked } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params) }
+    const { run, waiting, limits: given, limits_asked: asked, continue_error: continueError } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params) }
     if (!signedIn()) return
     rememberChoice(harness, mode, chosenModel)
     if (run) upsertRun(run)
@@ -425,6 +448,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
     else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
     else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
+    if (continueError) toast.error(continueError)
     // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
     if (run && followUp) {
       api.questionDismiss(followUp.question).catch((err: unknown) => toast.error(`Session launched, but question ${followUp.question} stays in Needs you: ${message(err)}`))
@@ -750,6 +774,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
 
 const sharedNotice = 'Shared from another app: review it before launching'
 const followUpNotice = 'Your answer from Needs you: review it before launching'
+const continueNotice = 'Written from the session you continue: review it before launching'
 
 /** Your newest session you started yourself, in a workspace that still exists; subsessions and connector launches do not count. */
 function lastSession(s: RootState): Run | undefined {

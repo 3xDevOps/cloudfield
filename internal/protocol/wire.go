@@ -679,6 +679,11 @@ type RunLaunchParams struct {
 	// https://linear.app/<workspace>/issue/<TEAM>-<number>[/<slug>]. Empty
 	// takes the first such link in Task.
 	LinearIssueURL string `json:"linear_issue_url,omitempty"`
+	// ContinueRunID continues that session in this launch's agent: the
+	// server commits and publishes its work, starts this session from that
+	// commit, and closes it as completed once this one is created. Such a
+	// launch does not wait for room. Needs the feature continue-run.
+	ContinueRunID string `json:"continue_run_id,omitempty"`
 }
 
 // RunLaunchResult is a RunResult; Replayed is true when IdempotencyKey
@@ -699,6 +704,9 @@ type RunLaunchResult struct {
 	// a super admin's launch may exceed the server's session limits.
 	Limits      *RunLimits `json:"limits,omitempty"`
 	LimitsAsked *RunLimits `json:"limits_asked,omitempty"`
+	// ContinueError is why the session ContinueRunID named was not closed
+	// after this one started from its work; empty when it was.
+	ContinueError string `json:"continue_error,omitempty"`
 }
 
 const (

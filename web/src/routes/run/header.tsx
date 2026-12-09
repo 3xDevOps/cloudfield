@@ -35,6 +35,7 @@ import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
+import { useContinueInAnotherAgent } from '@/routes/run/continue-agent'
 import { useSubscriptionSwitch } from '@/routes/run/subscription-switch'
 import { PresenceControls, PresenceErrors, usePresenceSummary, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
@@ -457,6 +458,7 @@ export function RunHeader({
   const primary = usePrimaryAction(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
+  const continueAgent = useContinueInAnotherAgent(run)
   const editor = useOpenInEditor(run)
   const childRunsItems = useChildRunsItems(run)
   const focused = useContext(FrameFocusContext)
@@ -494,6 +496,7 @@ export function RunHeader({
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
     ...(modeSwitch.item ? [modeSwitch.item] : []),
     ...(subscriptionSwitch.item ? [subscriptionSwitch.item] : []),
+    ...(continueAgent ? [continueAgent] : []),
     ...(editor.item ? [editor.item] : []),
     ...childRunsItems,
     ...(run.mode === 'acp' && !shared && agent.localControl ? [{ id: 'release-control', label: 'Release control', Icon: Users, onSelect: agent.session.releaseControl }] : []),

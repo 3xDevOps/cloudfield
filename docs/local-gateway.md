@@ -860,6 +860,15 @@ Session snapshots carry `linear_issue` (`ENG-123`) and `linear_issue_url`
 has no link. The link is fixed at launch. A subsession gets the first Linear
 issue link in its own task, else its parent's link.
 
+`run.launch` takes an optional `continue_run_id`, a session in the same
+workspace whose owner or an admin is the caller, with no extra repositories.
+The server commits and publishes that session's work and starts the new one
+from the published commit, then closes it as completed. The answer's
+`continue_error` says why it was not closed; it is omitted when it was. Such
+a launch ignores `wait`. `run.continue.brief` `{run_id}`, under the same
+rule, answers `{task}`: the handoff task the dashboard offers. `server.info`
+lists the `continue-run` feature when both are served.
+
 Session snapshots, including mutation results, also expose
 `container_retained_until` (RFC 3339), `cleanup_pending`, and `cleanup_error`
 when applicable. These describe the retained runtime, not the lifetime of

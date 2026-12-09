@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronRight, History, Linear } from '@/components/icons'
+import { ArrowRightLeft, ChevronRight, History, Linear } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import type { LaunchDraft } from '@/components/launch/draft'
@@ -84,3 +84,33 @@ export function ClosedDrafts({ drafts, onRestore, onDiscard }: { drafts: LaunchD
 }
 
 const closedAgo = (iso: string) => (Date.now() - new Date(iso).getTime() < 60_000 ? 'Closed just now' : `Closed ${timeAgo(iso)}`)
+
+/** The session the launch continues: it starts from that session's work and closes it once it starts. */
+export function ContinuedSession({ title, onRemove }: { title: string; onRemove: () => void }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2 rounded-control border border-seam bg-chrome py-1 pr-1 pl-2 text-ui-sm text-muted">
+      <ArrowRightLeft aria-hidden className="size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">Continues <span className="text-text">{title}</span> from its work, then closes it</span>
+      <Button type="button" variant="ghost" size="sm" aria-label={`Do not continue ${title}`} onClick={onRemove}>Start fresh</Button>
+    </div>
+  )
+}
+
+/** Continue in another agent chosen while a draft is open: the person uses it or keeps the draft. */
+export function OfferedContinue({ title, onUse, onKeep }: { title: string; onUse: () => void; onKeep: () => void }) {
+  return (
+    <Callout
+      tone="neutral"
+      role="status"
+      title="Your unfinished session draft was kept."
+      actions={(
+        <>
+          <Button type="button" size="sm" variant="secondary" onClick={onUse}>Continue {title} instead</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onKeep}>Keep the draft</Button>
+        </>
+      )}
+    >
+      Continuing replaces the draft's task, repository and linked issue.
+    </Callout>
+  )
+}

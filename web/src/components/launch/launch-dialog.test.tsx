@@ -42,6 +42,7 @@ beforeEach(() => {
     paletteDialog: 'launch',
     paletteLaunchTask: '',
     paletteLaunchLinear: null,
+    paletteLaunchContinue: null,
     launchDraft: null,
     closedLaunchDrafts: [],
     closedLaunchDraftsUnsaved: false,
@@ -2451,5 +2452,34 @@ describe('images', () => {
     fireEvent.click(modeSegment('Background'))
     pasteImage()
     expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts. Enhanced attaches images to the task.')
+  })
+})
+
+describe('continue in another agent', () => {
+  const continues = { run: 'run-old', workspace: workspace.id, title: 'Fix the flaky upload test' }
+  const handoff = 'You are continuing Cloudfield session run-old.\n\nIts task:\nFix the flaky upload test'
+
+  it('launches from the continued session with its handoff and says when that session stayed open', async () => {
+    const error = vi.spyOn(toast, 'error')
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait', 'continue-run'] } })
+    vi.mocked(api.runLaunchOrWait).mockResolvedValue({ run: run({ id: 'run-new' }), continue_error: 'session run-new started from the work of session run-old, which is still open: closing it failed: boom' })
+    useStore.getState().openLaunchWithTask(handoff, undefined, undefined, continues)
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    expect(screen.getByText('Written from the session you continue: review it before launching')).toBeTruthy()
+    expect(screen.getByText('Fix the flaky upload test', { selector: 'span' })).toBeTruthy()
+    fireEvent.click(launchButton())
+
+    await waitFor(() => expect(api.runLaunchOrWait).toHaveBeenCalledWith(expect.objectContaining({ task: handoff, workspace_id: workspace.id, continue_run_id: 'run-old' })))
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('closing it failed: boom')))
+  })
+
+  it('launches a fresh session, continuing nothing, after Start fresh', async () => {
+    useStore.getState().openLaunchWithTask(handoff, undefined, undefined, continues)
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Do not continue Fix the flaky upload test' }))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.runLaunch).mock.calls[0]![0].continue_run_id).toBeUndefined()
   })
 })

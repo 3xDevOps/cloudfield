@@ -2,7 +2,7 @@ import type { Fallback, ChildRunsChoice } from '@/components/launch/launch-optio
 import type { LimitsDraft } from '@/components/launch/run-limits'
 import type { LaunchMode, LinearLink, Permission } from '@/lib/types'
 import { message } from '@/lib/format'
-import type { LaunchFollowUp } from '@/store/palette'
+import type { LaunchContinue, LaunchFollowUp } from '@/store/palette'
 
 export interface LaunchDraft {
   version: 1
@@ -25,6 +25,8 @@ export interface LaunchDraft {
   login?: { id: string; name: string }
   /** The question from Needs you a successful launch settles; absent for none. */
   followUp?: LaunchFollowUp
+  /** The session a successful launch continues and closes; absent for none. */
+  continues?: LaunchContinue
   /** The form was brought back: restored, read after a reload or collapsed with a task. Its Cancel reads Delete draft. */
   reopened?: true
   /** When X closed the form; set only on the closed drafts New session offers to restore. */
@@ -70,6 +72,7 @@ function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
     !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
     !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||
     !(draft.followUp === undefined || (typeof draft.followUp?.question === 'string' && typeof draft.followUp.workspace === 'string')) ||
+    !(draft.continues === undefined || ['run', 'workspace', 'title'].every((key) => typeof draft.continues?.[key as keyof LaunchContinue] === 'string')) ||
     !['tui', 'acp', 'headless'].includes(draft.mode) || !draft.limits ||
     !['cpus', 'memory', 'pids'].every((key) => typeof draft.limits[key as keyof LimitsDraft] === 'string'))
 }

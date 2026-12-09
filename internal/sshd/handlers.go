@@ -46,7 +46,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureContinueRun}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}
@@ -206,6 +206,12 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if err := ValidateExtraWorkspaces(p.WorkspaceID, p.ExtraWorkspaceIDs); err != nil {
 		return nil, invalidParams(err.Error())
 	}
+	var continued *domain.Run
+	if p.ContinueRunID != "" {
+		if continued, perr = s.continuedRun(ctx, member, p); perr != nil {
+			return nil, perr
+		}
+	}
 	policy, err := fallback.Policy(p.FallbackAccountMemberIDs, p.NoFallback)
 	if err != nil {
 		return nil, invalidParams(err.Error())
@@ -270,7 +276,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	// The assistant's launches do not wait: nothing of what asked for one,
 	// a connector or a device behind an assistant turn, would be there to
 	// check again when it starts.
-	wait := p.Wait && !fromAssistant(ctx)
+	// A launch that continues a session does not wait: it closes that
+	// session once it starts, which must not happen long after it was asked.
+	wait := p.Wait && !fromAssistant(ctx) && continued == nil
 	p.Wait = false
 	attempt := attemptOf(ctx)
 	var earlier any
@@ -341,9 +349,16 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		launched := p
 		launched.LinearIssueURL = linkedIssue
 		launched.Limits = &protocol.RunLimits{CPUs: granted.CPUs, MemoryBytes: granted.MemoryBytes, Pids: granted.Pids}
+		var from domain.LaunchBase
+		if continued != nil {
+			var baseErr error
+			if from.Commit, from.Branch, baseErr = s.cfg.Runs.ContinueBase(ctx, continued.ID); baseErr != nil {
+				return nil, rpcError(baseErr)
+			}
+		}
 		var refused error
 		try := func(queue bool) (*domain.Run, *protocol.Error) {
-			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, queue, &refused, func(id domain.RunID) {
+			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, from, queue, &refused, func(id domain.RunID) {
 				if created != nil {
 					created(id)
 				}
@@ -403,6 +418,11 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	}
 	res := protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped}
 	res.Limits, res.LimitsAsked = limitsReceipt(run.Limits, p.Limits)
+	if continued != nil && !replayed {
+		if err := s.cfg.Runs.CloseContinued(ctx, continued.ID, member, run.ID, run.Harness); err != nil {
+			res.ContinueError = fmt.Sprintf("session %s started from the work of session %s, which is still open: closing it failed: %v", run.ID, continued.ID, err)
+		}
+	}
 	return res, nil
 }
 
@@ -410,7 +430,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 // starts, if any; queue sends it behind the launches already waiting; and
 // refused receives the launch's own error when the scheduler refuses it.
 func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, p protocol.RunLaunchParams, mode domain.LaunchMode, policy domain.AccountFallback,
-	attempt *launchAttempt, queue bool, refused *error, created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
+	attempt *launchAttempt, from domain.LaunchBase, queue bool, refused *error, created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
 	ctx = runtime.WithSteps(ctx)
 	workspaces := append([]domain.WorkspaceID{domain.WorkspaceID(p.WorkspaceID)}, workspaceIDs(p.ExtraWorkspaceIDs)...)
 	authorize := func() (LaunchAdmission, *protocol.Error) {
@@ -521,6 +541,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: policy,
 		Admitted: unlockAuthorization, Created: created, Queue: queue,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL,
+		FromCommit: from.Commit, FromBranch: from.Branch,
 	}
 	if attempt != nil {
 		in := attempt.intent

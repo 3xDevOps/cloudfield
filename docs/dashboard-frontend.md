@@ -2011,6 +2011,15 @@ sees it in the desktop and phone session headers when `server.info` lists
 `subscription-switch` and the gateway serves both `run.subscription.*`
 methods.
 
+**More → Continue in another agent…** reads `run.continue.brief` and opens
+**New session** with that task, the session's workspace and a **Continues …**
+chip, kept in the launch draft as `continues`. It shows for the session's
+owner or an admin when `server.info` lists `continue-run`, the gateway serves
+`run.continue.brief` and `run.launch`, and the session has at most one
+repository. The launch sends `continue_run_id`; a `continue_error` in the
+answer is shown as an error toast. Chosen while a draft is open, the form
+keeps the draft and offers **Continue … instead** or **Keep the draft**.
+
 Every action the dashboard sends falls in one of two categories:
 
 - **The client can predict the result**, such as adding a note: the change

@@ -1180,6 +1180,27 @@ agent that ended its turn waits for your next message. Logins you cannot switch
 to stay in the list, greyed out, with the reason. A manual switch works with
 fallback off.
 
+### Continue in another agent
+
+To carry a session on in another agent, such as Codex when Claude Code is
+out of usage, open **More → Continue in another agent…** in the session. Only
+its owner or an admin sees it, and only for a session in one repository.
+Cloudfield writes a handoff task from what the server stored: the session's
+task, its branch, the commit it started from and the last ten messages of its
+conversation, each cut to 1500 characters. A Standard session's handoff has
+no messages. Nothing asks the old agent, so a session stopped on its usage
+limit can be continued. **New session** opens on that task and the session's
+repository with a **Continues …** chip; pick the agent, mode and model, edit
+the task, and launch. **Start fresh** on the chip launches without continuing.
+
+The launch commits the old session's work, uncommitted changes included, and
+publishes its branch. The new session starts from that commit on a branch of
+its own. Once it is created, the old session closes as completed with
+"Continued in session <id> with <agent>" on its timeline; its branch and
+sandbox are kept as for any close. If that close fails, the new session still
+runs and the dashboard shows the error; close the old session yourself. Such a
+launch never waits for room: with none, it is refused and nothing closes.
+
 ### Saved launch choices
 
 The server keeps one set of saved launch choices per member, so every device
