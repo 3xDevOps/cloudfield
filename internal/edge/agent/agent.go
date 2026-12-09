@@ -19,6 +19,7 @@ import (
 
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
 	"golang.org/x/crypto/ssh"
 )
@@ -300,6 +301,6 @@ func (a *Agent) logPolicy() {
 }
 
 func pinMismatch(pinned, offered ed25519.PublicKey) error {
-	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`",
-		edgeproto.EdgeKeyFingerprint(pinned), edgeproto.EdgeKeyFingerprint(offered))
+	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `%s edge trust`",
+		edgeproto.EdgeKeyFingerprint(pinned), edgeproto.EdgeKeyFingerprint(offered), selfupdate.ServerCommand())
 }

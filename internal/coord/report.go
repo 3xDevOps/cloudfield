@@ -363,12 +363,13 @@ func (s *Service) refuseUnreadMail(ctx context.Context, run domain.RunID) *proto
 		senders, err = s.cfg.Mail.UndeliveredRunMessageSenders(ctx, run, 5)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err != nil || unread == 0 || s.mailRefusals[run] {
 		delete(s.mailRefusals, run)
+		s.mu.Unlock()
 		return nil
 	}
 	s.mailRefusals[run] = false
+	s.mu.Unlock()
 	from := make([]string, len(senders))
 	for i, sender := range senders {
 		from[i] = string(sender)
@@ -378,8 +379,8 @@ func (s *Service) refuseUnreadMail(ctx context.Context, run domain.RunID) *proto
 		noun = "message"
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"%s: %d unread %s (from %s). Run aether-internal inbox, handle them, then report again.",
-		protocol.MethodCoordReport, unread, noun, strings.Join(from, ", "))}
+		"%s: %d unread %s (from %s). Run %s inbox, handle them, then report again.",
+		protocol.MethodCoordReport, unread, noun, strings.Join(from, ", "), s.cli(ctx, run))}
 }
 
 func (s *Service) forgetMailRefusal(run domain.RunID) {

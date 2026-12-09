@@ -350,7 +350,7 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 			return err
 		}
 		defer func() { _ = target.Close() }()
-		err = renameCacheEntry(source, path.Base(from), target, path.Base(to))
+		err = rootfs.RenameNoReplace(source, path.Base(from), target, path.Base(to))
 		if errors.Is(err, fs.ErrExist) {
 			return refuse(ErrConfigConflict, "%s already exists", to)
 		}

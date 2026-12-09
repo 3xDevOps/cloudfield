@@ -35,7 +35,7 @@ func hostList(args []string) error {
 
 func hostRemove(args []string) error {
 	if len(args) < 1 {
-		return errors.New(hostRemoveUsage)
+		return errors.New(named(hostRemoveUsage))
 	}
 	db, err := openHostStore("host remove", args[1:], hostRemoveUsage, store.Open)
 	if err != nil {
@@ -54,7 +54,7 @@ func openHostStore(name string, args []string, usage string, open func(string) (
 		return nil, err
 	}
 	if len(rest) != 0 {
-		return nil, errors.New(usage)
+		return nil, errors.New(named(usage))
 	}
 	path := server.StorePath(*o.dataDir)
 	if err := currentSchema(path); err != nil {

@@ -11,6 +11,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -32,7 +34,7 @@ func (s *Server) memberReviewerLink(ctx context.Context, member domain.MemberID,
 	}
 	if !s.cfg.EdgeReviewer {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": edge-reviewer is off, so this server takes no reviewer account; " +
-			"an admin turns it on on the server's host with sudo cloudfield-server config set edge-reviewer true, then sudo systemctl restart aether-server"}
+			"an admin turns it on on the server's host with sudo " + selfupdate.ServerCommand() + " config set edge-reviewer true, then sudo systemctl restart " + serverunit.RestartName()}
 	}
 	ids, perr := s.rpcIdentityStore()
 	if perr != nil {

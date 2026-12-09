@@ -38,7 +38,7 @@ function status(runID: string, minute: number, from: string, to: string, state?:
 
 function input(ctx: StateContext, over: Partial<LanesInput> = {}): LanesInput {
   return {
-    cards: mapRuns({ workspace: workspace.id, mineOnly: false, ctx }).cards,
+    cards: mapRuns({ workspace: workspace.id, owner: '', ctx }).cards,
     ctx,
     changes: new Map(),
     floor: () => -Infinity,

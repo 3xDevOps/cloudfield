@@ -548,6 +548,14 @@ describe('the subagents bar', () => {
     expect(bar.getByRole('button', { name: /^fix-flaky-tests/, hidden: true }).getAttribute('aria-current')).toBe('true')
     expect(bar.getByRole('button', { name: /^Watch CI/, hidden: true }).getAttribute('aria-current')).toBeNull()
   })
+
+  it('leaves the bar out of a finished session once every subagent is done', async () => {
+    open()
+    acpSocket().open({}, [item('turn_start', 1), launch(1, 'a1', 'Find usages', 'completed'), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    expect(await screen.findByRole('region', { name: 'Subagents and workflows' })).toBeDefined()
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, status: 'needs-attention', state: 'finished', reason: 'agent reported success', status_seq: 1 })))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Subagents and workflows' })).toBeNull())
+  })
 })
 
 describe('a workflow', () => {

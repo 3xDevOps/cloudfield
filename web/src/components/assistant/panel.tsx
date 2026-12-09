@@ -22,7 +22,7 @@ import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
-import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
+import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
 import { useDrag } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
@@ -299,9 +299,6 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
   )
 }
 
-/** What a floating assistant leaves uncovered at the left of `main`. */
-const uncoveredWidth = 240
-
 function docks(main: number): boolean {
   return main - minReadableWidth >= minAssistantWidth
 }
@@ -314,11 +311,24 @@ export function useAssistantDocked(): boolean {
   return supported && open && !phone && docks(main)
 }
 
+const floatingWidth = (preferred: number, main: number) => Math.min(preferred, Math.max(minAssistantWidth, main - uncoveredWidth))
+
+/** The assistant's width while it floats over `main`; 0 while it docks or is shut. */
+export function useAssistantFloating(): number {
+  const supported = useAssistantAvailable()
+  const open = useStore((s) => s.assistantOpen)
+  const phone = useIsMobile()
+  const main = useMainWidth()
+  const preferred = useStore((s) => clampAssistantWidth(s.assistantWidth))
+  return supported && open && !phone && !docks(main) ? floatingWidth(preferred, main) : 0
+}
+
 function DesktopAside({ children, main, onClose }: { children: React.ReactNode; main: number; onClose: () => void }) {
   const floating = !docks(main)
+  const session = useStore((s) => s.route.name === 'run')
   const room = main - minReadableWidth
   const preferred = useStore((s) => clampAssistantWidth(s.assistantWidth))
-  const width = Math.min(preferred, floating ? Math.max(minAssistantWidth, main - uncoveredWidth) : room)
+  const width = floating ? floatingWidth(preferred, main) : Math.min(preferred, room)
   const maxWidth = Math.min(maxAssistantWidth, room)
   const setWidth = useStore((s) => s.setAssistantWidth)
   const beginDrag = useDrag()
@@ -351,7 +361,9 @@ function DesktopAside({ children, main, onClose }: { children: React.ReactNode; 
       }}
       className={cn(
         'flex flex-col border-l border-seam bg-canvas pr-[env(safe-area-inset-right)] outline-none',
-        floating ? 'absolute inset-y-0 right-0 z-30 shadow-overlay animate-sheet-right motion-reduce:animate-none' : 'relative h-full min-w-0 shrink-0',
+        floating ? 'absolute right-0 bottom-0 z-30 shadow-overlay animate-sheet-right motion-reduce:animate-none' : 'relative h-full min-w-0 shrink-0',
+        // Below a session's tab strip and header, so the header's switches at its right end stay in reach.
+        floating && (session ? 'top-16 coarse:top-22' : 'top-0'),
       )}
     >
       {children}

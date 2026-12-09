@@ -74,7 +74,7 @@ it('lists the repos with their file counts and reads a repo\'s changes through t
   expect(await screen.findByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
 
   fireEvent.mouseDown(tabs[1]!)
-  expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', repo: docs.id })
+  expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', repo: docs.id, main: 'session' })
   expect(await screen.findByRole('region', { name: 'guide.md' })).toBeTruthy()
   expect(screen.queryByRole('region', { name: 'cmd/main.go' })).toBeNull()
 })
@@ -160,7 +160,7 @@ it('groups every repo\'s changes under All repos and opens a file in its repo', 
   await docsSection.findByText('2 files')
   expect(within(screen.getByRole('region', { name: 'main-repo' })).getByText('1 file')).toBeTruthy()
   fireEvent.click(docsSection.getByRole('button', { name: /guide\.md/ }))
-  expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', file: 'guide.md', repo: docs.id })
+  expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', file: 'guide.md', repo: docs.id, main: 'session' })
 })
 
 it('scrolls a file opened in a cached repo below the toolbar measured after mount', async () => {

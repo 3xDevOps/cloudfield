@@ -37,7 +37,7 @@
             android:name="android.webkit.WebView.EnableSafeBrowsing"
             android:value="false" />
 
-        <!-- singleTask so an aether://run/<id> link reuses the running window
+        <!-- singleTask so a cloudfield://run/<id> link reuses the running window
              instead of stacking another WebView. The config changes are
              handled in place: recreating the Activity would reload the
              dashboard and lose the terminal's scrollback on every rotation

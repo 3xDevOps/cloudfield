@@ -186,17 +186,17 @@ func TestHostJoinCodeRefusals(t *testing.T) {
 			t.Fatalf("wrong try %d banner = %q", i+1, got)
 		}
 	}
-	if got := join(other); got != "this join code has no attempts left: "+newJoinCode {
+	if got := join(other); got != "this join code has no attempts left: "+newJoinCode() {
 		t.Fatalf("the wrong try that spends the last attempt: banner %q", got)
 	}
-	if got := join(user); got != "this join code has no attempts left: "+newJoinCode {
+	if got := join(user); got != "this join code has no attempts left: "+newJoinCode() {
 		t.Fatalf("right code after five wrong ones: banner %q", got)
 	}
 	e.newJoinCode(t, time.Now().Add(-time.Second))
-	if got := join(other); got != "this join code expired: "+newJoinCode {
+	if got := join(other); got != "this join code expired: "+newJoinCode() {
 		t.Fatalf("expired code banner %q", got)
 	}
-	if got := join(other); got != "this server has no join code waiting: "+newJoinCode {
+	if got := join(other); got != "this server has no join code waiting: "+newJoinCode() {
 		t.Fatalf("no code banner %q", got)
 	}
 	// A member's key cannot join as a host.
@@ -377,8 +377,14 @@ func TestRemovedHostIsClosed(t *testing.T) {
 	if err = e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	// The link's watcher reads the host once when the link starts; if that
+	// read sees the removal, it closes the connection before the call is
+	// answered.
 	_, err = pc.Heartbeat(context.Background(), &hostpb.HeartbeatRequest{Seq: 1})
-	if status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != BannerNotAHost {
+	msg := status.Convert(err).Message()
+	refused := status.Code(err) == codes.PermissionDenied && msg == BannerNotAHost
+	closed := status.Code(err) == codes.Unavailable && !strings.HasPrefix(msg, "read this host")
+	if !refused && !closed {
 		t.Fatalf("heartbeat of a removed host = %v", err)
 	}
 	waitClosed(t, client)

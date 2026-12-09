@@ -39,7 +39,7 @@ func runServers(args []string) error {
 		return err
 	}
 	if len(servers) == 0 {
-		fmt.Printf("no servers yet on %s; claim one with: aether link --claim <code>\n", client.Host())
+		fmt.Printf(named("no servers yet on %s; claim one with: cloudfield link --claim <code>\n"), client.Host())
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)

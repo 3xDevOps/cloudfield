@@ -171,7 +171,7 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err != nil {
 		return func() {}, err
 	}
-	repo, err := e.prepareDetach(ctx, run, checkout, store)
+	repo, err := e.prepareDetach(underEngineLocks(ctx), run, checkout, store)
 	unlock()
 	if err != nil {
 		return func() {}, err

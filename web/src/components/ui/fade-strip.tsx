@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 const fade = '22px'
 
 /** A row that scrolls sideways with no scrollbar and fades whichever edge hides more of it. */
-export function FadeStrip({ className, children }: { className?: string; children: React.ReactNode }) {
+export function FadeStrip({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   const ref = React.useRef<HTMLDivElement>(null)
   const [edges, setEdges] = React.useState({ left: false, right: false })
 
@@ -32,6 +32,7 @@ export function FadeStrip({ className, children }: { className?: string; childre
     <div
       ref={ref}
       data-slot="fade-strip"
+      {...props}
       style={edges.left || edges.right ? { maskImage: mask } : undefined}
       className={cn('min-w-0 flex-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
     >

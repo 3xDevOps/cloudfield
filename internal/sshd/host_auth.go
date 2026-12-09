@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -51,7 +52,7 @@ func addressHost(addr string) string {
 func (s *Server) authenticateHost(ctx context.Context, cm ssh.ConnMetadata, key ssh.PublicKey, kind hostproto.UserKind) (*ssh.Permissions, error) {
 	if kind == hostproto.UserHostInvalid {
 		return nil, hostRefusal(errors.New("sshd: host join without a well-formed code"),
-			"not a join code: a join code looks like <server id>-<secret>, as `cloudfield-server host join-code` printed it")
+			"not a join code: a join code looks like <server id>-<secret>, as `"+selfupdate.ServerCommand()+" host join-code` printed it")
 	}
 	if kind == hostproto.UserHostJoin {
 		if err := s.checkHostTailnet(ctx, cm); err != nil {
@@ -143,16 +144,18 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 	return &ssh.Permissions{Extensions: map[string]string{hostIDExtension: string(h.ID), hostJoinExtension: "1"}}, nil
 }
 
-const newJoinCode = "run `sudo cloudfield-server host join-code` on the server for a new one"
+func newJoinCode() string {
+	return "run `sudo " + selfupdate.ServerCommand() + " host join-code` on the server for a new one"
+}
 
 func joinRefusal(err error) string {
 	switch {
 	case errors.Is(err, store.ErrNoJoinCode):
-		return "this server has no join code waiting: " + newJoinCode
+		return "this server has no join code waiting: " + newJoinCode()
 	case errors.Is(err, store.ErrJoinCodeExpired):
-		return "this join code expired: " + newJoinCode
+		return "this join code expired: " + newJoinCode()
 	case errors.Is(err, store.ErrJoinCodeExhausted):
-		return "this join code has no attempts left: " + newJoinCode
+		return "this join code has no attempts left: " + newJoinCode()
 	case errors.Is(err, store.ErrJoinCodeWrong):
 		return "wrong join code"
 	case errors.Is(err, store.ErrKeyHeld):

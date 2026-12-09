@@ -156,7 +156,7 @@ function main() {
     const bin = locateAether()
     if (!bin) {
       fatal(
-        'aether CLI not found',
+        'cloudfield CLI not found',
         installedBy && !explicitBin
           ? `The CLI that installed this app is no longer executable at ${installedBy}.\n\n` +
             'Restore it or set CLOUDFIELD_BIN to the intended binary.'

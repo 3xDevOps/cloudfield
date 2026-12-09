@@ -158,7 +158,7 @@ type Store interface {
 	ListSpareRuns(ctx context.Context) ([]*domain.Run, error)
 	ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, kept []domain.RunID) ([]*domain.Run, error)
 	ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time) ([]*domain.Run, error)
-	ListFinishedRuns(ctx context.Context, f RunFilter, mine domain.MemberID, archived bool, before *RunCursor, limit int) (*FinishedRuns, error)
+	ListFinishedRuns(ctx context.Context, f RunFilter, archived bool, before *RunCursor, limit int) (*FinishedRuns, error)
 	ListSubsessions(ctx context.Context, parents []domain.RunID, reach []domain.WorkspaceID, before *RunCursor, limit int) ([]*domain.Run, *RunCursor, error)
 	CountSubsessions(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) (map[domain.RunID]SubsessionCounts, error)
 	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
@@ -186,6 +186,9 @@ type Store interface {
 	// FinishRunByMember is UpdateRunStatus that also clears finish_unopened
 	// in the same write, for the close or kill a member asked for.
 	FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
+	// FinishRunForParent is FinishRunByMember for a child still attached to
+	// its parent; for a detached one, or a missing run, it is ErrConflict.
+	FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
@@ -244,6 +247,9 @@ type Store interface {
 	// SetRunReview moves the run's review to review when it is one of
 	// from, and reports whether this call changed it.
 	SetRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error)
+	// SetAttachedRunReview is SetRunReview that changes nothing for a child
+	// detached from its parent.
+	SetAttachedRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error)
 	DeleteRun(ctx context.Context, id domain.RunID) error
 	// AddRunSteerer records a member other than the run's owner steering
 	// it, and reports whether this call was the one that added them.

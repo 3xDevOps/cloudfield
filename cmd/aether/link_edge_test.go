@@ -157,6 +157,7 @@ func TestParseLinkArgsClaimLink(t *testing.T) {
 	for _, args := range [][]string{
 		{"--claim", link},
 		{"--claim", link, "--edge", "https://EDGE.example/"},
+		{"--claim", "cloudfield" + strings.TrimPrefix(link, "aether")},
 	} {
 		opts, err := parseLinkArgs(args)
 		if err != nil || opts.claim != code || opts.edge != "https://edge.example" {
@@ -168,8 +169,9 @@ func TestParseLinkArgsClaimLink(t *testing.T) {
 		want string
 	}{
 		{[]string{"--claim", link, "--edge", "https://other.example"}, "the claim link names the edge https://edge.example; drop --edge"},
-		{[]string{"--claim", "aether://claim?server=" + testServerID + "#abcdefghijklmnop"}, "a claim link looks like aether://claim?edge="},
+		{[]string{"--claim", "aether://claim?server=" + testServerID + "#abcdefghijklmnop"}, "a claim link looks like cloudfield://claim?edge="},
 		{[]string{link}, "a claim link goes after --claim: aether link --claim '<claim link>'"},
+		{[]string{"cloudfield" + strings.TrimPrefix(link, "aether")}, "a claim link goes after --claim: aether link --claim '<claim link>'"},
 		{[]string{code}, "that is a claim code, which goes after --claim: aether link --claim <code>"},
 		{[]string{"https://edge.example/join/" + testServerID}, "a join link looks like https://<edge host>/join/"},
 		{[]string{"aether://nothing"}, "an address looks like host[:port], and a claim link goes after --claim"},

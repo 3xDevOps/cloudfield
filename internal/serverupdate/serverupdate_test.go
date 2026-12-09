@@ -20,9 +20,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
+
+func TestMain(m *testing.M) {
+	serverunit.AliasResolves = func() bool { return false }
+	os.Exit(m.Run())
+}
 
 // env is one service under test with everything the real one talks to
 // stubbed: a release server on localhost, two throwaway binaries in a temp
@@ -543,7 +549,7 @@ func TestUpdateWithNoVersionNeverGoesBackwards(t *testing.T) {
 	setVersion(t, "v0.3.0")
 	e := newEnv(t, false)
 	_, _, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{When: protocol.ServerUpdateNow})
-	if !errors.Is(err, ErrUpToDate) || !strings.Contains(err.Error(), "aether-server v0.3.0 is not older than the latest release v0.2.0") {
+	if !errors.Is(err, ErrUpToDate) || !strings.Contains(err.Error(), "cloudfield-server v0.3.0 is not older than the latest release v0.2.0") {
 		t.Fatalf("err = %v, want no update", err)
 	}
 	e.untouched(t)

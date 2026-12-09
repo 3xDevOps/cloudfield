@@ -48,7 +48,7 @@ func (s *Service) deviceByToken(ctx context.Context, token string) (Client, int6
 	if err != nil {
 		return Client{}, 0, err
 	}
-	if err := unsupported(d.Account.Account); err != nil {
+	if err := s.unsupported(d.Account.Account); err != nil {
 		return Client{}, 0, err
 	}
 	return Client{
@@ -60,10 +60,10 @@ func (s *Service) deviceByToken(ctx context.Context, token string) (Client, int6
 // unsupported refuses a when its provider is not GitHub: an account a build
 // from the v0.5.2-alpha.3 tag signed in with Google can no longer sign in or
 // connect, and only the edge's operator removes it.
-func unsupported(a edgeproto.Account) error {
+func (s *Service) unsupported(a edgeproto.Account) error {
 	if err := edgeproto.CheckProvider(a.Provider); err != nil {
-		return edgeproto.Refusal(fmt.Sprintf("%v; this edge's operator removes the account with: aether-edge accounts delete %s",
-			err, edgeproto.AccountUser(a)))
+		return edgeproto.Refusal(fmt.Sprintf("%v; this edge's operator removes the account with: %s accounts delete %s",
+			err, s.command, edgeproto.AccountUser(a)))
 	}
 	return nil
 }

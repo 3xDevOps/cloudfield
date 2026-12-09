@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { useStore } from '@/store'
-import { useNeedsYouByWorkspace } from '@/store/hooks'
+import { ownerFilterOf, useNeedsYouByWorkspace } from '@/store/hooks'
 import { toRecord } from '@/store/runs'
 import { alice, bob, otherWorkspace, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 
@@ -11,6 +11,20 @@ function Probe({ workspace }: { workspace?: string }) {
 }
 
 const count = () => screen.getByLabelText('needs you count').textContent
+
+describe('ownerFilterOf', () => {
+  const state = (ownerFilter: string, hydrated: boolean) => ({
+    ...useStore.getState(), ownerFilter, hydrated, members: { [alice.id]: alice, [bob.id]: bob }, mergedInto: { mem_bob_old: bob.id },
+  })
+
+  it('keeps the chosen member, follows a merge, and falls back to everyone once hydrated members name none', () => {
+    expect(ownerFilterOf(state(bob.id, true))).toBe(bob.id)
+    expect(ownerFilterOf(state('mem_bob_old', true))).toBe(bob.id)
+    expect(ownerFilterOf(state('mem_gone', false))).toBe('mem_gone')
+    expect(ownerFilterOf(state('mem_gone', true))).toBe('')
+    expect(ownerFilterOf(state('', true))).toBe('')
+  })
+})
 
 describe('useNeedsYouByWorkspace', () => {
   beforeEach(() => {

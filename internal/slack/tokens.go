@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 const (
@@ -30,7 +32,7 @@ func ReadTokens(dir string) (app, bot string, err error) {
 		return "", "", ErrNotSetUp
 	}
 	if err := errors.Join(appErr, botErr); err != nil {
-		return "", "", fmt.Errorf("%w; run sudo cloudfield-server slack setup again", err)
+		return "", "", fmt.Errorf("%w; run sudo %s slack setup again", err, selfupdate.ServerCommand())
 	}
 	return app, bot, nil
 }
