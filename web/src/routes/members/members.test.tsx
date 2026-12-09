@@ -676,8 +676,10 @@ describe('members who cannot sign in', () => {
     memberIdentityList: vi.fn(async (id: string) => reads[id] ?? signIns(id)),
   })
 
-  it('tells a super admin which members have no GitHub account, leaving out tailnet members', async () => {
-    seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess } })
+  const tailnetOn = { ...serverInfo, tailnet_identity_auth: true }
+
+  it('tells a super admin which members have no GitHub account, leaving out tailnet members where tailnet sign-in is on', async () => {
+    seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess }, info: tailnetOn })
     render(<MembersRoute params={{}} client={client()} />)
 
     const notice = within(await screen.findByRole('region', { name: 'Members without a GitHub account' }))
@@ -687,8 +689,18 @@ describe('members who cannot sign in', () => {
     expect(within(row('Erin')).queryByText(/^@/)).toBeNull()
   })
 
-  it("marks the row of a member who cannot sign in, and takes the super admin to its Attach button", async () => {
+  it('counts a tailnet member who has no GitHub account where tailnet sign-in is off', async () => {
     seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess } })
+    render(<MembersRoute params={{}} client={client()} />)
+
+    const notice = within(await screen.findByRole('region', { name: 'Members without a GitHub account' }))
+    expect(notice.getByText("2 members can't sign in")).toBeDefined()
+    expect(notice.getByText('Tess')).toBeDefined()
+    expect(await within(row('Tess')).findByRole('button', { name: "Can't sign in" })).toBeDefined()
+  })
+
+  it("marks the row of a member who cannot sign in, and takes the super admin to its Attach button", async () => {
+    seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess }, info: tailnetOn })
     render(<MembersRoute params={{}} client={client()} />)
 
     fireEvent.click(await within(row('Erin')).findByRole('button', { name: "Can't sign in" }))
