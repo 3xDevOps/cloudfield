@@ -6,14 +6,19 @@ package storetest
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -60,6 +65,32 @@ func Open(path string) (*store.DB, error) {
 		return nil, fmt.Errorf("storetest: write %s: %w", path, joined)
 	}
 	return store.Open(path)
+}
+
+// DeviceLabel labels the device GitHubMember approves.
+const DeviceLabel = "test device"
+
+// GitHubMember creates m as a member who signs in with GitHub: the member,
+// a GitHub identity of it, and key as its approved edge device, which the
+// server's direct listener admits.
+func GitHubMember(ctx context.Context, db *store.DB, m *domain.Member, key ssh.PublicKey) error {
+	// CreateMember wants a key or a tailnet login, and the server creates a
+	// GitHub member only through a claim or an invitation, so a placeholder
+	// login stands in until the identity is bound.
+	m.TailnetLogin = "storetest-" + rand.Text()
+	if err := db.CreateMember(ctx, m); err != nil {
+		return err
+	}
+	login := strings.ToLower(strings.Join(strings.Fields(m.DisplayName), "-"))
+	if err := db.BindIdentity(ctx, &domain.Identity{Member: m.ID, Provider: edgeproto.ProviderGitHub, Subject: string(m.ID), Login: login}); err != nil {
+		return err
+	}
+	if err := db.RegisterDevice(ctx, &domain.Device{Member: m.ID, Provider: edgeproto.ProviderGitHub, Subject: string(m.ID), Login: login,
+		Label: DeviceLabel, Credential: edgeproto.DeviceKeyLine(key), Status: domain.DeviceApproved, ApprovedBy: m.ID}); err != nil {
+		return err
+	}
+	m.TailnetLogin = ""
+	return db.UpdateMember(ctx, m)
 }
 
 // Unscoped is db as it behaved before workspace-scoped access: every

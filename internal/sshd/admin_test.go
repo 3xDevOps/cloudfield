@@ -17,18 +17,28 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/signing"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func addMember(t *testing.T, e *testEnv, name string, role domain.Role, pending bool) (ssh.Signer, *domain.Member) {
 	t.Helper()
 	signer := newSigner(t)
-	m := &domain.Member{
-		DisplayName: name,
-		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
-		Color:       "#3cb44b",
-		Role:        role,
-		Pending:     pending,
+	m := &domain.Member{DisplayName: name, Color: "#3cb44b", Role: role, Pending: pending}
+	if err := storetest.GitHubMember(context.Background(), e.db, m, signer.PublicKey()); err != nil {
+		t.Fatalf("create member: %v", err)
 	}
+	return signer, m
+}
+
+// addKeyMember adds a member who signs in with an SSH key and has no GitHub
+// identity, for tests of such members and of how a connection's own checks
+// meet a revoked member: on a device's connection watchDevice reads the
+// member too, and aborts the connection once the member is gone, racing
+// their exit status.
+func addKeyMember(t *testing.T, e *testEnv, name string, role domain.Role, pending bool) (ssh.Signer, *domain.Member) {
+	t.Helper()
+	signer := newSigner(t)
+	m := &domain.Member{DisplayName: name, PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#3cb44b", Role: role, Pending: pending}
 	if err := e.store.CreateMember(context.Background(), m); err != nil {
 		t.Fatalf("create member: %v", err)
 	}
@@ -411,8 +421,8 @@ func TestMemberRemoveAllowsRoomOnlyParticipant(t *testing.T) {
 		protocol.MemberRemoveParams{MemberID: string(target.ID)}, nil); err != nil {
 		t.Fatalf("member.remove with room-only history: %v", err)
 	}
-	if _, err := e.store.GetMemberByPublicKey(context.Background(), target.PublicKey); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("public-key lookup after member.remove: %v, want ErrNotFound", err)
+	if _, err := e.store.GetMember(context.Background(), target.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("member lookup after member.remove: %v, want ErrNotFound", err)
 	}
 	got, err := roomDB.GetRoomMessage(context.Background(), message.ID)
 	if err != nil {

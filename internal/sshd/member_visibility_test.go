@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 const noMember = "mem-doesnotexist"
@@ -89,7 +90,9 @@ func TestMemberVisibilityFollowsWorkspaceAccess(t *testing.T) {
 		}
 		var got []string
 		for _, d := range res.Devices {
-			got = append(got, d.Label)
+			if d.Label != storetest.DeviceLabel {
+				got = append(got, d.Label)
+			}
 		}
 		slices.Sort(got)
 		if !slices.Equal(got, want) {

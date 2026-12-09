@@ -85,6 +85,11 @@ When you write a test:
   In `internal/server`, every server a test starts with `New` opens its
   database this way. `TestIntegrationEndToEnd` alone starts one on an empty
   data directory and builds the schema.
+- Create a member who connects with `storetest.GitHubMember`: a member, a
+  GitHub identity and an approved device whose key signs in on the direct
+  listener, as a member signed in through the relay does. Use an SSH key,
+  an invite code or a tailnet login only in a test of that sign-in or of a
+  member without GitHub.
 - Call `testhome.Isolate(t)` (`internal/testhome`) in any test that reads or
   writes the CLI's link config through `cli.Load`, `cli.Save` or a gateway
   handler. It sets `AETHER_CONFIG_DIR` and the platform home and config

@@ -126,6 +126,7 @@ func TestWaitingDevicesAreBounded(t *testing.T) {
 	}
 	e.mustRefuseEdge(t, octo, newSigner(t), "one-more", "devices of github account octo are waiting for approval on this server already")
 	devs, err := identities(t, e).ListDevices(context.Background(), "")
+	devs = withoutTestDevices(devs)
 	if err != nil || len(devs) != store.MaxWaitingDevices+1 {
 		t.Fatalf("devices = %d, %v; want the approved one and %d pending", len(devs), err, store.MaxWaitingDevices)
 	}
@@ -289,7 +290,16 @@ func TestApprovalShowsWhomTheCodeAdmits(t *testing.T) {
 func TestApprovalCodeOnlyWithoutAnInAppApprover(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	asSuperAdmin(t, e)
+	// Ana, the only super admin, signs in with no approved device: hers is
+	// revoked, and she links another GitHub account.
+	anaKey, ana := addMember(t, e, "Ana", domain.RoleSuperAdmin, false)
+	dev, err := identities(t, e).GetDeviceByCredential(t.Context(), edgeproto.DeviceKeyLine(anaKey.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = identities(t, e).RevokeDevice(t.Context(), dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	refused := func(account edgeproto.Account, label string) *edgeproto.Refused {
 		t.Helper()
 		signer := newSigner(t)
@@ -301,7 +311,7 @@ func TestApprovalCodeOnlyWithoutAnInAppApprover(t *testing.T) {
 		return r
 	}
 	ada := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "3003", Login: "ada", Name: "Ada", IdentityAt: time.Now()}
-	e.invite(t, controlClient(t, e), protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "ada"})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "ada", Member: ana.ID, CreatedBy: ana.ID})
 	if r := refused(ada, "laptop"); r.ApprovalCode == "" {
 		t.Fatalf("the only admin's own device = %+v, want its code", r)
 	}
@@ -424,9 +434,10 @@ func TestConnectorCodeURLAndEdgeSignIn(t *testing.T) {
 	e := newTestEnv(t, nil)
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	ctx := context.Background()
+	_, lee := addKeyMember(t, e, "Lee", domain.RoleCollaborator, false)
 	code := func() protocol.ConnectorCodeResult {
 		t.Helper()
-		raw, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodConnectorCode, json.RawMessage(`{}`))
+		raw, perr := e.srv.dispatch(ctx, lee.ID, protocol.MethodConnectorCode, json.RawMessage(`{}`))
 		if perr != nil {
 			t.Fatal(perr)
 		}
@@ -439,7 +450,7 @@ func TestConnectorCodeURLAndEdgeSignIn(t *testing.T) {
 	if got, want := code().URL, "https://edge.example"+edgeproto.MCPPath(edgeproto.ServerID(e.srv.hostKey.PublicKey())); got != want {
 		t.Fatalf("connector.code url for a member with no GitHub account = %s, want %s", got, want)
 	}
-	if err := identities(t, e).BindIdentity(ctx, &domain.Identity{Member: e.member.ID, Provider: octo.Provider, Subject: octo.Subject, Login: octo.Login}); err != nil {
+	if err := identities(t, e).BindIdentity(ctx, &domain.Identity{Member: lee.ID, Provider: octo.Provider, Subject: octo.Subject, Login: octo.Login}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := code().URL, "https://edge.example"+edgeproto.PathUniversalMCP; got != want {
@@ -631,7 +642,8 @@ func TestServerOwnerTransfer(t *testing.T) {
 	if got, _ := e.store.GetMember(context.Background(), domain.MemberID(m.ID)); got.Role != domain.RoleCollaborator {
 		t.Fatalf("a refused transfer changed the role to %s", got.Role)
 	}
-	if err := transfer(string(e.member.ID)); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState {
+	_, lee := addKeyMember(t, e, "Lee", domain.RoleAdmin, false)
+	if err := transfer(string(lee.ID)); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState {
 		t.Fatalf("transfer to an admin without an edge identity = %v, want CodeInvalidState", err)
 	}
 	if err := admin.Call(protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: m.ID, Role: "admin"}, nil); err != nil {

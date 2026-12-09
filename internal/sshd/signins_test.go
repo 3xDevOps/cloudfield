@@ -364,6 +364,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 type auditFails struct {
 	store.Store
 	store.HandoffOutboxStore
+	store.IdentityStore
 }
 
 func (auditFails) AddAudit(context.Context, *store.AuditEntry) error {
@@ -384,7 +385,7 @@ func TestMemberSignInsExportNeedsItsAuditEntry(t *testing.T) {
 	}
 	e := newTestEnv(t, func(c *Config) {
 		c.Homes = homes
-		c.Store = auditFails{Store: c.Store, HandoffOutboxStore: c.Store.(store.HandoffOutboxStore)}
+		c.Store = auditFails{Store: c.Store, HandoffOutboxStore: c.Store.(store.HandoffOutboxStore), IdentityStore: c.Store.(store.IdentityStore)}
 	})
 	key, alice := addMember(t, e, "Alice", domain.RoleCollaborator, false)
 	home, err := homes.Path(alice.ID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -123,7 +124,7 @@ func TestMemberIdentityListAndRemove(t *testing.T) {
 		list.PublicKeyFingerprint != "" || list.TailnetLogin != "" {
 		t.Fatalf("identity list = %+v", list)
 	}
-	bob, bobMember := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	bob, bobMember := addKeyMember(t, e, "Bob", domain.RoleCollaborator, false)
 	other := controlAs(t, e, bob)
 	var own protocol.MemberIdentityListResult
 	if err := other.Call(protocol.MethodMemberIdentityList, protocol.MemberIdentityListParams{MemberID: string(bobMember.ID)}, &own); err != nil ||
@@ -333,7 +334,7 @@ func TestGoogleIdentityFromAnEarlierVersion(t *testing.T) {
 	ids := identities(t, e)
 	admin := controlClient(t, e)
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
-	_, bob := addMember(t, e, "Bob", domain.RoleAdmin, false)
+	_, bob := addKeyMember(t, e, "Bob", domain.RoleAdmin, false)
 	if err := ids.BindIdentity(ctx, &domain.Identity{Member: bob.ID, Provider: "google", Subject: "g-1", Email: "bob@example.com"}); err != nil {
 		t.Fatal(err)
 	}
@@ -380,8 +381,8 @@ func TestGoogleIdentityFromAnEarlierVersion(t *testing.T) {
 	if err = admin.Call(protocol.MethodMemberInvitationRevoke, protocol.MemberInvitationRevokeParams{InvitationID: string(inv.ID)}, nil); err != nil {
 		t.Fatalf("revoke the Google invitation: %v", err)
 	}
-	if all, _ := ids.ListIdentities(ctx); len(all) != 0 {
-		t.Fatalf("identities left: %+v", all)
+	if all, _ := ids.ListIdentities(ctx); slices.ContainsFunc(all, func(i *domain.Identity) bool { return i.Member == bob.ID }) {
+		t.Fatalf("identities of %s left: %+v", bob.ID, all)
 	}
 	if left, _ := ids.ListInvitations(ctx); len(left) != 0 {
 		t.Fatalf("invitations left: %+v", left)

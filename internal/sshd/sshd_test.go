@@ -1326,16 +1326,11 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 	}
 
 	if seed {
-		e.member = &domain.Member{
-			DisplayName: "Ada",
-			PublicKey:   string(ssh.MarshalAuthorizedKey(e.signer.PublicKey())),
-			Color:       "#e6194b",
-			Role:        domain.RoleAdmin,
-		}
+		e.member = &domain.Member{DisplayName: "Ada", Color: "#e6194b", Role: domain.RoleAdmin}
 		if scoped {
 			e.member.Role = domain.RoleSuperAdmin
 		}
-		if cerr := db.CreateMember(ctx, e.member); cerr != nil {
+		if cerr := storetest.GitHubMember(ctx, db, e.member, e.signer.PublicKey()); cerr != nil {
 			t.Fatalf("create member: %v", cerr)
 		}
 		e.ws = &domain.Workspace{Name: "proj", BaseBranch: "main", Environment: domain.WorkspaceEnvironment{}}

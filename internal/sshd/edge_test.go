@@ -20,6 +20,7 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // relayedConn stands in for a WebSocket-backed conn: its RemoteAddr is not
@@ -573,6 +574,7 @@ func TestEdgeFirstDevicePendingUntilApproved(t *testing.T) {
 	if err := admin.Call(protocol.MethodMemberDeviceList, struct{}{}, &list); err != nil {
 		t.Fatalf("device list: %v", err)
 	}
+	list.Devices = slices.DeleteFunc(list.Devices, func(d protocol.Device) bool { return d.Label == storetest.DeviceLabel })
 	if len(list.Devices) != 1 || list.Devices[0].Label != "laptop" || list.Devices[0].InvitationID != string(inv.ID) ||
 		list.Devices[0].Account != "octo" || strings.Contains(fmt.Sprint(list), code) {
 		t.Fatalf("device list %+v: want the laptop waiting on the invitation, as octo, without its approval code", list)
@@ -950,7 +952,7 @@ func TestRelayedConnectionThroughAnEdgeThatSubstitutesTheAccount(t *testing.T) {
 	if err == nil || !strings.Contains(banner, "nothing was recorded") {
 		t.Fatalf("relayed connection with a grant for a member's account = %v, banner %q", err, banner)
 	}
-	if devs, _ := identities(t, e).ListDevices(context.Background(), ""); len(devs) != 1 {
+	if devs, _ := identities(t, e).ListDevices(context.Background(), ""); len(withoutTestDevices(devs)) != 1 {
 		t.Fatalf("devices = %+v, want only the approved laptop", devs)
 	}
 }
@@ -1004,8 +1006,8 @@ func TestDemotedAdminsInvitationsAreRevoked(t *testing.T) {
 		protocol.MemberRoleParams{MemberID: string(carol.ID), Role: string(domain.RoleViewer)}, nil); err != nil {
 		t.Fatalf("member.role: %v", err)
 	}
-	if entries, err := e.srv.EdgeDirectory(context.Background()); err != nil || len(entries) != 0 {
-		t.Fatalf("directory after demotion = %+v, %v; want no invitation", entries, err)
+	if invs := directoryInvitations(t, e); len(invs) != 0 {
+		t.Fatalf("directory after demotion = %+v; want no invitation", invs)
 	}
 	e.mustRefuseEdge(t, octo, newSigner(t), "laptop", "github account octo is not a member of this server")
 }
@@ -1016,7 +1018,8 @@ func TestInvitationBeyondTheEdgeDirectoryIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
-	for i := range edgeproto.MaxDirectoryEntries {
+	// The seeded member's GitHub account is the directory's first entry.
+	for i := range edgeproto.MaxDirectoryEntries - 1 {
 		inviteAccount(t, e, domain.Invitation{Email: fmt.Sprintf("person%d@example.com", i), Role: domain.RoleViewer})
 	}
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
@@ -1029,6 +1032,22 @@ func TestInvitationBeyondTheEdgeDirectoryIsRefused(t *testing.T) {
 	if entries, err := e.srv.EdgeDirectory(context.Background()); err != nil || len(entries) != edgeproto.MaxDirectoryEntries {
 		t.Fatalf("directory = %d entries, %v; want the full directory", len(entries), err)
 	}
+}
+
+// withoutTestDevices leaves out the devices the test members sign in with.
+func withoutTestDevices(devs []*domain.Device) []*domain.Device {
+	return slices.DeleteFunc(devs, func(d *domain.Device) bool { return d.Label == storetest.DeviceLabel })
+}
+
+// directoryInvitations is the invitations in the edge directory, whose
+// other entries are the test members' GitHub accounts.
+func directoryInvitations(t *testing.T, e *testEnv) []edgeproto.DirectoryEntry {
+	t.Helper()
+	entries, err := e.srv.EdgeDirectory(context.Background())
+	if err != nil {
+		t.Fatalf("edge directory: %v", err)
+	}
+	return slices.DeleteFunc(entries, func(en edgeproto.DirectoryEntry) bool { return en.Kind != edgeproto.EntryInvitation })
 }
 
 func TestEdgeInvitationRPCs(t *testing.T) {
@@ -1072,10 +1091,8 @@ func TestEdgeInvitationRPCs(t *testing.T) {
 	if err := admin.Call(protocol.MethodMemberInvitationList, struct{}{}, &raw); err != nil || strings.Contains(string(raw), secret) {
 		t.Fatalf("invitation.list = %s, %v; want no secret", raw, err)
 	}
-	entries, err := e.srv.EdgeDirectory(context.Background())
-	if err != nil || len(entries) != 1 || entries[0].Kind != edgeproto.EntryInvitation ||
-		entries[0].Login != "octo" || entries[0].Role != "collaborator" {
-		t.Fatalf("directory = %+v, %v", entries, err)
+	if invs := directoryInvitations(t, e); len(invs) != 1 || invs[0].Login != "octo" || invs[0].Role != "collaborator" {
+		t.Fatalf("directory invitations = %+v", invs)
 	}
 	if err := bob.Call(protocol.MethodMemberInvitationRevoke,
 		protocol.MemberInvitationRevokeParams{InvitationID: created.Invitation.ID}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeNotFound {
@@ -1089,8 +1106,8 @@ func TestEdgeInvitationRPCs(t *testing.T) {
 		protocol.MemberInvitationRevokeParams{InvitationID: created.Invitation.ID}, nil); err != nil {
 		t.Fatalf("invitation.revoke: %v", err)
 	}
-	if entries, _ := e.srv.EdgeDirectory(context.Background()); len(entries) != 0 {
-		t.Fatalf("directory after revoke = %+v", entries)
+	if invs := directoryInvitations(t, e); len(invs) != 0 {
+		t.Fatalf("directory invitations after revoke = %+v", invs)
 	}
 	e.mustRefuseEdge(t, octo, newSigner(t), "laptop", "not a member")
 }
