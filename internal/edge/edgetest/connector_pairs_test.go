@@ -34,7 +34,7 @@ func TestConnectorAtEveryRelayOrigin(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	s := h.newConnectorServer(edgeproto.PolicyApprovedDevices, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	relayA := h.relayURL
@@ -141,7 +141,7 @@ func TestConnectorAtEveryRelayOrigin(t *testing.T) {
 	}
 	mustCall(t, baseA, rotated.AccessToken)
 
-	s.restart(edgeproto.PolicyApprovedDevices)
+	s.restart()
 	mustCall(t, baseA, rotated.AccessToken)
 	mustCall(t, baseB, atB.AccessToken)
 	mustCall(t, relayB+edgeproto.PathUniversalMCP, universalB.AccessToken)
@@ -320,7 +320,7 @@ func TestConnectorAtEdgeProtocol5(t *testing.T) {
 		return e.msg, true
 	})
 	client := newConnectorClient(t)
-	s := h.newConnectorServer(edgeproto.PolicyApprovedDevices, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	baseA := h.relayURL + edgeproto.MCPPath(s.id)

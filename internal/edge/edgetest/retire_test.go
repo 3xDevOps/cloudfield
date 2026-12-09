@@ -39,7 +39,7 @@ func TestRetiringPair(t *testing.T) {
 	want := edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: relayA, Replacement: relayB, Date: "2027-03-01"}
 
 	from := h.proxy.mark()
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	if got := h.readyTo(t, a, from).Notices.Sent; !slices.Equal(got, []edgeproto.Notice{want}) {
 		t.Fatalf("ready to the server at A carries notices %+v, want %+v", got, want)
 	}
@@ -64,7 +64,7 @@ func TestRetiringPair(t *testing.T) {
 
 	h.signinURL, h.relayURL = signinB, relayB
 	from = h.proxy.mark()
-	b := h.newServer(edgeproto.PolicyAccount)
+	b := h.newServer()
 	if got := h.readyTo(t, b, from).Notices.Sent; !slices.Equal(got, []edgeproto.Notice{want}) {
 		t.Fatalf("ready to the server at B carries notices %+v, want the one for A", got)
 	}

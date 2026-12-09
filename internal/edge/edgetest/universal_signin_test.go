@@ -51,7 +51,7 @@ func TestUniversalSignInBoundToBrowser(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	s1 := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	s1 := h.newConnectorServer(client, sshd.Services{})
 	h.claimServer(h.login(alice)[0], s1)
 	aliceBrowser, err := h.signIn(alice)
 	if err != nil {
@@ -123,7 +123,7 @@ func TestUniversalGuardsServerAnswers(t *testing.T) {
 	h := newHarness(t)
 	client := newConnectorClient(t)
 	seen := make(chan string, 8)
-	s := h.newMCPServer(edgeproto.PolicyAccount, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s := h.newMCPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Header.Get(edgeproto.HeaderBrowser)
 		http.SetCookie(w, &http.Cookie{Name: "__Host-aether_edge_browser", Value: "fixed", Path: "/"})
 		if to := r.URL.Query()["to"]; len(to) > 0 {
@@ -219,7 +219,7 @@ func TestUniversalSignInAcrossVersions(t *testing.T) {
 		return e.msg, true
 	})
 	client := newConnectorClient(t)
-	s := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	if v := s.agent.EdgeVersion(); v != edgeproto.VersionUniversalMCP {
 		t.Fatalf("EdgeVersion = %d, want %d", v, edgeproto.VersionUniversalMCP)
 	}
@@ -283,7 +283,7 @@ func TestUniversalLoopbackClient(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newClient(t, true)
-	s := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	h.claimServer(h.login(alice)[0], s)
 	b, err := h.signIn(alice)
 	if err != nil {
@@ -303,7 +303,7 @@ func TestUniversalLoopbackClient(t *testing.T) {
 
 	other := newClient(t, true)
 	other.loopback = nil
-	s2 := h.newConnectorServer(edgeproto.PolicyAccount, other, sshd.Services{})
+	s2 := h.newConnectorServer(other, sshd.Services{})
 	h.claimServer(h.login(alice)[0], s2)
 	request.Set("client_id", other.id)
 	resp, page := b.get(t, h.relayURL+edgeproto.MCPPath(s2.id)+"/authorize?"+request.Encode())

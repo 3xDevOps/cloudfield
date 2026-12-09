@@ -51,7 +51,7 @@ func TestRefusedPromptsNameTheCommands(t *testing.T) {
 		{Refused{Kind: RefusedDevicePending, Device: "laptop", Account: "github account octo", ApprovalCode: "ABCD-EFGH"},
 			[]string{"this server is older", "\n  sudo aether-server device approve ABCD-EFGH"}},
 		{Refused{Kind: RefusedTooManyWaiting, Account: "github account octo", Waiting: 8},
-			[]string{"\n  cloudfield device list\n", "\n  sudo aether-server device review"}},
+			[]string{"this server is older", "\n  sudo aether-server device review"}},
 	} {
 		got := tt.r.Error()
 		for _, want := range tt.want {

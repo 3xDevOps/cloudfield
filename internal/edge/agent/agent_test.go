@@ -1200,22 +1200,16 @@ func TestFetchEdgeInfoRefusesAnInconsistentAnswer(t *testing.T) {
 	}
 }
 
-// The hello announces account, the way this server admits devices, unless
-// a test plays an older server.
+// The hello announces account, the way this server admits devices.
 func TestHelloAnnouncesThePolicy(t *testing.T) {
-	for configured, want := range map[edgeproto.AccessPolicy]edgeproto.AccessPolicy{
-		"":                              edgeproto.PolicyAccount,
-		edgeproto.PolicyApprovedDevices: edgeproto.PolicyApprovedDevices,
-	} {
-		edge := newFakeEdge(t)
-		a := newAgentWith(t, Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH(), AccessPolicy: configured})
-		stop, _ := run(t, a)
-		edge.nextControl(t)
-		if got := nextHello(t, edge); got.AccessPolicy != want {
-			t.Errorf("configured %q: hello announced %q, want %q", configured, got.AccessPolicy, want)
-		}
-		stop()
+	edge := newFakeEdge(t)
+	a := newAgentWith(t, Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH()})
+	stop, _ := run(t, a)
+	edge.nextControl(t)
+	if got := nextHello(t, edge); got.AccessPolicy != edgeproto.PolicyAccount {
+		t.Errorf("hello announced %q, want %q", got.AccessPolicy, edgeproto.PolicyAccount)
 	}
+	stop()
 }
 
 func nextHello(t *testing.T, e *fakeEdge) edgeproto.Hello {

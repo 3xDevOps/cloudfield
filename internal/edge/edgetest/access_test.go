@@ -45,7 +45,7 @@ func deniedCall(t *testing.T, ctl *protocol.Client, method string, params any, w
 func TestAccountAccess(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	cs := h.login(alice, bob, bob)
 	al, bo, bo2 := cs[0], cs[1], cs[2]
 	h.claimServer(al, a)
@@ -75,7 +75,8 @@ func TestAccountAccess(t *testing.T) {
 func TestAnOlderServersPolicyIsOnlyReported(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	h.announceOlder(t)
+	a := h.newServer()
 	cs := h.login(alice, alice, bob)
 	al, al2, bo := cs[0], cs[1], cs[2]
 	h.claimServer(al, a)

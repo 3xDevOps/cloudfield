@@ -480,7 +480,7 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 		Signature:    sig,
 		AgentVersion: version.Version,
 		Name:         a.name,
-		AccessPolicy: a.policy,
+		AccessPolicy: edgeproto.PolicyAccount,
 		NoticeNonce:  noticeNonce,
 		SignFrames:   true,
 	})

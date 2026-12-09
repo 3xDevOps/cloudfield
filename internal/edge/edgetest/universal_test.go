@@ -117,9 +117,8 @@ type signInFlow struct {
 // universal URL: the edge sends it to choose a server, which it always
 // asks, even of an account that can reach only one (pick, when set, names
 // the one to pick), then posts the choice to that server's consent page,
-// which names the member and asks no code, whatever policy the server
-// announces. No URL on the way carries the assertion. It returns the
-// authorization result and the forms.
+// which names the member and asks no code. No URL on the way carries the
+// assertion. It returns the authorization result and the forms.
 func universalConsent(t *testing.T, b *browser, authURL, pick, member string, scopes ...string) (*auth.AuthorizationResult, signInFlow) {
 	t.Helper()
 	resp, page, at := b.visit(t, authURL)
@@ -158,244 +157,233 @@ func universalConsent(t *testing.T, b *browser, authURL, pick, member string, sc
 // TestUniversalConnectorThroughTheEdge adds connectors at the one URL
 // every server shares, <relay origin>/mcp, the way ChatGPT does, with
 // go-sdk's MCP and OAuth client, through a real edge to two servers
-// serving the real connector handler, under both policies. The edge
-// serves the metadata and a 401 naming it; the browser signed in at the
-// edge chooses a server, even the only one the account can reach, and
-// posts the choice to its consent page, which names the member and asks
-// no code whatever policy the server announces. The token exchange,
+// serving the real connector handler. The edge serves the metadata and a
+// 401 naming it; the browser signed in at the edge chooses a server, even
+// the only one the account can reach, and posts the choice to its consent
+// page, which names the member and asks no code. The token exchange,
 // tools/list, with or without ChatGPT's or Claude's Origin, a refresh and
 // connector.revoke work through the edge, routed by the tokens' server
 // prefix; a token presented with another server's prefix, a replayed
-// consent form or assertion, and a forged assertion are refused. The
-// account run also checks that unbinding the member's GitHub account cuts
-// off a connector authorized without a code, that a restart announcing
-// another policy does not, and that such a connector is refused what
-// needs a device; the other run revokes the connector instead.
+// consent form or assertion, and a forged assertion are refused.
+// Unbinding the member's GitHub account cuts off a connector authorized
+// without a code, a restart announcing another policy does not, and such
+// a connector is refused what needs a device.
 func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			// The connector is the same at an edge with regional relays.
-			if policy == edgeproto.PolicyAccount {
-				h.listRegionals(1)
+	h := newHarness(t)
+	// The connector is the same at an edge with regional relays.
+	h.listRegionals(1)
+	client := newConnectorClient(t)
+	s1 := h.newConnectorServer(client, sshd.Services{})
+	s2 := h.newConnectorServer(client, sshd.Services{})
+	clients := h.login(alice, bob)
+	al, bo := clients[0], clients[1]
+	h.claimServer(al, s1)
+	h.claimServer(al, s2)
+	h.join(h.control(al, s1), bo, s1, string(domain.RoleCollaborator))
+	eventually(t, "the edge to list bob as a member of server 1", func() error {
+		acc, err := h.edgeStore().ServerAccess(t.Context(), s1.id, bob.account())
+		if err != nil {
+			return err
+		}
+		for _, e := range acc.Entries {
+			if e.Kind == edgeproto.EntryMember && e.Matches(bob.account(), h.now()) {
+				return nil
 			}
-			client := newConnectorClient(t)
-			s1 := h.newConnectorServer(policy, client, sshd.Services{})
-			s2 := h.newConnectorServer(policy, client, sshd.Services{})
-			clients := h.login(alice, bob)
-			al, bo := clients[0], clients[1]
-			h.claimServer(al, s1)
-			h.claimServer(al, s2)
-			h.join(h.control(al, s1), bo, s1, string(domain.RoleCollaborator))
-			eventually(t, "the edge to list bob as a member of server 1", func() error {
-				acc, err := h.edgeStore().ServerAccess(t.Context(), s1.id, bob.account())
-				if err != nil {
-					return err
-				}
-				for _, e := range acc.Entries {
-					if e.Kind == edgeproto.EntryMember && e.Matches(bob.account(), h.now()) {
-						return nil
-					}
-				}
-				return fmt.Errorf("entries %+v", acc.Entries)
-			})
-			base := h.relayURL + edgeproto.PathUniversalMCP
-			bearer := func(token string) (*http.Response, string) {
-				header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
-				if token != "" {
-					header.Set("Authorization", "Bearer "+token)
-				}
-				return mcpRequest(t, http.MethodPost, base, header, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-			}
+		}
+		return fmt.Errorf("entries %+v", acc.Entries)
+	})
+	base := h.relayURL + edgeproto.PathUniversalMCP
+	bearer := func(token string) (*http.Response, string) {
+		header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
+		if token != "" {
+			header.Set("Authorization", "Bearer "+token)
+		}
+		return mcpRequest(t, http.MethodPost, base, header, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	}
 
-			resp, body := bearer("")
-			metadata := h.relayURL + edgeproto.PathUniversalResourceMetadata
-			if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="`+metadata+`"` {
-				t.Fatalf("tokenless call: %s %v %q, want 401 naming %s", resp.Status, resp.Header, body, metadata)
-			}
-			var prm, asm map[string]any
-			if resp, body = mcpRequest(t, http.MethodGet, metadata, nil, nil); resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &prm) != nil ||
-				prm["resource"] != base || fmt.Sprint(prm["authorization_servers"]) != "["+base+"]" ||
-				fmt.Sprint(prm["scopes_supported"]) != "[offline_access]" {
-				t.Fatalf("protected resource metadata: %s %s", resp.Status, body)
-			}
-			if resp, body = mcpRequest(t, http.MethodGet, h.relayURL+edgeproto.PathUniversalAuthServerMetadata, nil, nil); resp.StatusCode != http.StatusOK ||
-				json.Unmarshal([]byte(body), &asm) != nil || asm["issuer"] != base || asm["authorization_endpoint"] != base+"/authorize" ||
-				asm["token_endpoint"] != base+"/token" || asm["client_id_metadata_document_supported"] != true || asm["registration_endpoint"] != nil ||
-				fmt.Sprint(asm["code_challenge_methods_supported"]) != "[S256]" || asm["authorization_response_iss_parameter_supported"] != true {
-				t.Fatalf("authorization server metadata: %s %s", resp.Status, body)
-			}
-			if resp, body = mcpRequest(t, http.MethodGet, h.relayURL+edgeproto.PathOpenAIChallenge, nil, nil); resp.StatusCode != http.StatusNotFound {
-				t.Fatalf("domain verification without a token: %s %s, want 404", resp.Status, body)
-			}
+	resp, body := bearer("")
+	metadata := h.relayURL + edgeproto.PathUniversalResourceMetadata
+	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="`+metadata+`"` {
+		t.Fatalf("tokenless call: %s %v %q, want 401 naming %s", resp.Status, resp.Header, body, metadata)
+	}
+	var prm, asm map[string]any
+	if resp, body = mcpRequest(t, http.MethodGet, metadata, nil, nil); resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &prm) != nil ||
+		prm["resource"] != base || fmt.Sprint(prm["authorization_servers"]) != "["+base+"]" ||
+		fmt.Sprint(prm["scopes_supported"]) != "[offline_access]" {
+		t.Fatalf("protected resource metadata: %s %s", resp.Status, body)
+	}
+	if resp, body = mcpRequest(t, http.MethodGet, h.relayURL+edgeproto.PathUniversalAuthServerMetadata, nil, nil); resp.StatusCode != http.StatusOK ||
+		json.Unmarshal([]byte(body), &asm) != nil || asm["issuer"] != base || asm["authorization_endpoint"] != base+"/authorize" ||
+		asm["token_endpoint"] != base+"/token" || asm["client_id_metadata_document_supported"] != true || asm["registration_endpoint"] != nil ||
+		fmt.Sprint(asm["code_challenge_methods_supported"]) != "[S256]" || asm["authorization_response_iss_parameter_supported"] != true {
+		t.Fatalf("authorization server metadata: %s %s", resp.Status, body)
+	}
+	if resp, body = mcpRequest(t, http.MethodGet, h.relayURL+edgeproto.PathOpenAIChallenge, nil, nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("domain verification without a token: %s %s, want 404", resp.Status, body)
+	}
 
-			bctl := h.control(bo, s1)
-			code := call[protocol.ConnectorCodeResult](t, bctl, protocol.MethodConnectorCode, struct{}{})
-			if code.URL != base {
-				t.Fatalf("connector.code url = %s, want %s", code.URL, base)
-			}
-			bobBrowser, err := h.signIn(bob)
-			if err != nil {
-				t.Fatal(err)
-			}
-			bobName := s1.memberOf(t, bob).DisplayName
-			var token *oauth2.Token
-			var flow signInFlow
-			handler, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
-				ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: client.id},
-				RedirectURL:                    client.redirect,
-				AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-					var res *auth.AuthorizationResult
-					res, flow = universalConsent(t, bobBrowser, args.URL, "", bobName, "write")
-					return res, nil
-				},
-				RequestRefreshToken: true,
-				NewTokenSource: func(_ context.Context, _ *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
-					token = tok
-					return oauth2.StaticTokenSource(tok), nil
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			session := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base, OAuthHandler: handler})
-			if !strings.HasPrefix(token.AccessToken, s1.id+".") || !strings.HasPrefix(token.RefreshToken, s1.id+".") {
-				t.Fatalf("tokens %q, %q do not start with %s.", token.AccessToken, token.RefreshToken, s1.id)
-			}
-			var names []string
-			for tool, err := range session.Tools(t.Context(), nil) {
-				if err != nil {
-					t.Fatal(err)
-				}
-				names = append(names, tool.Name)
-			}
-			if len(names) != 29 {
-				t.Fatalf("tools with read and write = %v, want 29", names)
-			}
-			t.Logf("tools/list on %s as %s: %d tools: %s", base, bobName, len(names), strings.Join(names, " "))
-			list := call[protocol.ConnectorListResult](t, bctl, protocol.MethodConnectorList, struct{}{})
-			if len(list.Connectors) != 1 || list.Connectors[0].LastUsedAt == "" || list.Connectors[0].Resource != base ||
-				list.URL != base || list.UniversalURL != base || !list.SignIn {
-				t.Fatalf("connector.list = %+v, want one used connector on %s, and signing in to replace the code", list, base)
-			}
+	bctl := h.control(bo, s1)
+	code := call[protocol.ConnectorCodeResult](t, bctl, protocol.MethodConnectorCode, struct{}{})
+	if code.URL != base {
+		t.Fatalf("connector.code url = %s, want %s", code.URL, base)
+	}
+	bobBrowser, err := h.signIn(bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobName := s1.memberOf(t, bob).DisplayName
+	var token *oauth2.Token
+	var flow signInFlow
+	handler, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
+		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: client.id},
+		RedirectURL:                    client.redirect,
+		AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+			var res *auth.AuthorizationResult
+			res, flow = universalConsent(t, bobBrowser, args.URL, "", bobName, "write")
+			return res, nil
+		},
+		RequestRefreshToken: true,
+		NewTokenSource: func(_ context.Context, _ *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
+			token = tok
+			return oauth2.StaticTokenSource(tok), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base, OAuthHandler: handler})
+	if !strings.HasPrefix(token.AccessToken, s1.id+".") || !strings.HasPrefix(token.RefreshToken, s1.id+".") {
+		t.Fatalf("tokens %q, %q do not start with %s.", token.AccessToken, token.RefreshToken, s1.id)
+	}
+	var names []string
+	for tool, err := range session.Tools(t.Context(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, tool.Name)
+	}
+	if len(names) != 29 {
+		t.Fatalf("tools with read and write = %v, want 29", names)
+	}
+	t.Logf("tools/list on %s as %s: %d tools: %s", base, bobName, len(names), strings.Join(names, " "))
+	list := call[protocol.ConnectorListResult](t, bctl, protocol.MethodConnectorList, struct{}{})
+	if len(list.Connectors) != 1 || list.Connectors[0].LastUsedAt == "" || list.Connectors[0].Resource != base ||
+		list.URL != base || list.UniversalURL != base || !list.SignIn {
+		t.Fatalf("connector.list = %+v, want one used connector on %s, and signing in to replace the code", list, base)
+	}
 
-			for _, tt := range []struct {
-				what string
-				form url.Values
-				want string
-			}{
-				{"the consent form posted again", flow.consent, "the edge&#39;s sign-in for it was already used"},
-				{"the spent assertion again", flow.choose, "the edge&#39;s sign-in for it was already used"},
-				{"an assertion signed by another key", forgeAssertion(t, flow.choose, nil), "grant signature is not from the pinned edge key"},
-				{"an edge-signed assertion for another request", forgeAssertion(t, flow.choose, h.edgeKey()),
-					"edge assertion is for another edge, server or authorization request"},
-			} {
-				r, page := bobBrowser.send(t, http.MethodPost, flow.action, tt.form)
-				if r.StatusCode != http.StatusBadRequest || !strings.Contains(page, tt.want) {
-					t.Fatalf("%s: %s, want 400 %q\n%s", tt.what, r.Status, tt.want, page)
-				}
-			}
+	for _, tt := range []struct {
+		what string
+		form url.Values
+		want string
+	}{
+		{"the consent form posted again", flow.consent, "the edge&#39;s sign-in for it was already used"},
+		{"the spent assertion again", flow.choose, "the edge&#39;s sign-in for it was already used"},
+		{"an assertion signed by another key", forgeAssertion(t, flow.choose, nil), "grant signature is not from the pinned edge key"},
+		{"an edge-signed assertion for another request", forgeAssertion(t, flow.choose, h.edgeKey()),
+			"edge assertion is for another edge, server or authorization request"},
+	} {
+		r, page := bobBrowser.send(t, http.MethodPost, flow.action, tt.form)
+		if r.StatusCode != http.StatusBadRequest || !strings.Contains(page, tt.want) {
+			t.Fatalf("%s: %s, want 400 %q\n%s", tt.what, r.Status, tt.want, page)
+		}
+	}
 
-			tokenForm := func(refresh string) url.Values {
-				return url.Values{"grant_type": {"refresh_token"}, "client_id": {client.id}, "refresh_token": {refresh}, "resource": {base}}
-			}
-			form := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
-			resp, body = mcpRequest(t, http.MethodPost, base+"/token", form, strings.NewReader(tokenForm(token.RefreshToken).Encode()))
-			var rotated tokenAnswer
-			if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &rotated) != nil || !strings.HasPrefix(rotated.RefreshToken, s1.id+".") ||
-				rotated.RefreshToken == token.RefreshToken || rotated.AccessToken == token.AccessToken {
-				t.Fatalf("refresh: %s %s, want both tokens rotated", resp.Status, body)
-			}
-			if resp, body = bearer(token.AccessToken); resp.StatusCode != http.StatusUnauthorized {
-				t.Fatalf("the access token the refresh replaced: %s %s", resp.Status, body)
-			}
-			other := s2.id + strings.TrimPrefix(rotated.AccessToken, s1.id)
-			if resp, body = bearer(other); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "no connector holds this access token") {
-				t.Fatalf("server 1's token with server 2's prefix: %s %s", resp.Status, body)
-			}
-			resp, body = mcpRequest(t, http.MethodPost, base+"/token", form,
-				strings.NewReader(tokenForm(s2.id+strings.TrimPrefix(rotated.RefreshToken, s1.id)).Encode()))
-			if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "no connector holds this refresh token") {
-				t.Fatalf("server 1's refresh token with server 2's prefix: %s %s", resp.Status, body)
-			}
-			live := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base,
-				HTTPClient: &http.Client{Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: rotated.AccessToken})}}})
-			callTool(t, live, "aether_list_workspaces", nil)
-			for _, origin := range []string{"https://chatgpt.com", "https://claude.ai"} {
-				header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"},
-					"Authorization": {"Bearer " + rotated.AccessToken}, "Origin": {origin}}
-				if resp, body = mcpRequest(t, http.MethodPost, base, header,
-					strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)); resp.StatusCode != http.StatusOK {
-					t.Fatalf("tools/list with Origin %s: %s %s", origin, resp.Status, body)
-				}
-			}
+	tokenForm := func(refresh string) url.Values {
+		return url.Values{"grant_type": {"refresh_token"}, "client_id": {client.id}, "refresh_token": {refresh}, "resource": {base}}
+	}
+	form := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
+	resp, body = mcpRequest(t, http.MethodPost, base+"/token", form, strings.NewReader(tokenForm(token.RefreshToken).Encode()))
+	var rotated tokenAnswer
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &rotated) != nil || !strings.HasPrefix(rotated.RefreshToken, s1.id+".") ||
+		rotated.RefreshToken == token.RefreshToken || rotated.AccessToken == token.AccessToken {
+		t.Fatalf("refresh: %s %s, want both tokens rotated", resp.Status, body)
+	}
+	if resp, body = bearer(token.AccessToken); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the access token the refresh replaced: %s %s", resp.Status, body)
+	}
+	other := s2.id + strings.TrimPrefix(rotated.AccessToken, s1.id)
+	if resp, body = bearer(other); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "no connector holds this access token") {
+		t.Fatalf("server 1's token with server 2's prefix: %s %s", resp.Status, body)
+	}
+	resp, body = mcpRequest(t, http.MethodPost, base+"/token", form,
+		strings.NewReader(tokenForm(s2.id+strings.TrimPrefix(rotated.RefreshToken, s1.id)).Encode()))
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "no connector holds this refresh token") {
+		t.Fatalf("server 1's refresh token with server 2's prefix: %s %s", resp.Status, body)
+	}
+	live := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base,
+		HTTPClient: &http.Client{Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: rotated.AccessToken})}}})
+	callTool(t, live, "aether_list_workspaces", nil)
+	for _, origin := range []string{"https://chatgpt.com", "https://claude.ai"} {
+		header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"},
+			"Authorization": {"Bearer " + rotated.AccessToken}, "Origin": {origin}}
+		if resp, body = mcpRequest(t, http.MethodPost, base, header,
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)); resp.StatusCode != http.StatusOK {
+			t.Fatalf("tools/list with Origin %s: %s %s", origin, resp.Status, body)
+		}
+	}
 
-			alBrowser, err := h.signIn(alice)
-			if err != nil {
-				t.Fatal(err)
-			}
-			verifier := oauth2.GenerateVerifier()
-			authURL := base + "/authorize?" + url.Values{"response_type": {"code"}, "client_id": {client.id}, "redirect_uri": {client.redirect},
-				"code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"},
-				"resource": {base}, "state": {"s"}}.Encode()
-			res, _ := universalConsent(t, alBrowser, authURL, s2.id, s2.memberOf(t, alice).DisplayName)
-			if !strings.HasPrefix(res.Code, s2.id+".") || res.Iss != base || res.State != "s" {
-				t.Fatalf("alice's authorization on server 2 = %+v, want a code for %s, iss %s", res, s2.id, base)
-			}
-			resp, body = mcpRequest(t, http.MethodPost, base+"/token", form, strings.NewReader(url.Values{"grant_type": {"authorization_code"},
-				"client_id": {client.id}, "code": {res.Code}, "code_verifier": {verifier}, "redirect_uri": {client.redirect}, "resource": {base}}.Encode()))
-			var alices tokenAnswer
-			if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &alices) != nil || !strings.HasPrefix(alices.AccessToken, s2.id+".") {
-				t.Fatalf("alice's token exchange on server 2: %s %s", resp.Status, body)
-			}
-			if resp, body = bearer(alices.AccessToken); resp.StatusCode != http.StatusOK {
-				t.Fatalf("alice's connector on server 2: %s %s", resp.Status, body)
-			}
+	alBrowser, err := h.signIn(alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := oauth2.GenerateVerifier()
+	authURL := base + "/authorize?" + url.Values{"response_type": {"code"}, "client_id": {client.id}, "redirect_uri": {client.redirect},
+		"code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"},
+		"resource": {base}, "state": {"s"}}.Encode()
+	res, _ := universalConsent(t, alBrowser, authURL, s2.id, s2.memberOf(t, alice).DisplayName)
+	if !strings.HasPrefix(res.Code, s2.id+".") || res.Iss != base || res.State != "s" {
+		t.Fatalf("alice's authorization on server 2 = %+v, want a code for %s, iss %s", res, s2.id, base)
+	}
+	resp, body = mcpRequest(t, http.MethodPost, base+"/token", form, strings.NewReader(url.Values{"grant_type": {"authorization_code"},
+		"client_id": {client.id}, "code": {res.Code}, "code_verifier": {verifier}, "redirect_uri": {client.redirect}, "resource": {base}}.Encode()))
+	var alices tokenAnswer
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &alices) != nil || !strings.HasPrefix(alices.AccessToken, s2.id+".") {
+		t.Fatalf("alice's token exchange on server 2: %s %s", resp.Status, body)
+	}
+	if resp, body = bearer(alices.AccessToken); resp.StatusCode != http.StatusOK {
+		t.Fatalf("alice's connector on server 2: %s %s", resp.Status, body)
+	}
 
-			if policy == edgeproto.PolicyAccount {
-				conns, err := s2.db.ListConnectors(t.Context(), s2.memberOf(t, alice).ID, time.Now())
-				if err != nil || len(conns) != 1 || conns[0].Subject != alice.account().Subject || conns[0].Device != "" {
-					t.Fatalf("alice's connectors on server 2 = %+v %v, want one bound to her GitHub account and no device", conns, err)
-				}
-				grant := sshd.ConnectorGrant{Member: conns[0].Member, Provider: conns[0].Provider, Subject: conns[0].Subject}
-				_, perr := s2.ssh.ConnectorLocal(grant, conns[0].ID, "Test client", conns[0].Scopes).Call(t.Context(), protocol.MethodMemberInvite, json.RawMessage(`{}`))
-				if want := "member.invite: Test client connector " + conns[0].ID +
-					" cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI"; perr == nil || perr.Message != want {
-					t.Fatalf("member.invite through alice's connector = %v, want %q", perr, want)
-				}
-				bobID := s1.memberOf(t, bob).ID
-				call[protocol.MemberIdentityRemoveResult](t, h.control(al, s1), protocol.MethodMemberIdentityRemove, protocol.MemberIdentityRemoveParams{
-					MemberID: string(bobID), Provider: edgeproto.ProviderGitHub, Subject: bob.account().Subject})
-				if resp, body = bearer(rotated.AccessToken); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "no connector holds this access token") {
-					t.Fatalf("bob's connector once his GitHub account is unbound: %s %s", resp.Status, body)
-				}
-				s1.restart(edgeproto.PolicyAccount)
-				eventually(t, "server 1 to refuse, after restarting, the consent form it issued before", func() error {
-					if r, page := bobBrowser.send(t, http.MethodPost, flow.action, flow.consent); r.StatusCode != http.StatusBadRequest ||
-						!strings.Contains(page, "this server takes only sign-ins issued from") {
-						return fmt.Errorf("%s %s", r.Status, page)
-					}
-					return nil
-				})
-				s2.restart(edgeproto.PolicyApprovedDevices)
-				eventually(t, "server 2, announcing approved-devices, to serve the connector authorized without a code", func() error {
-					if r, b := bearer(alices.AccessToken); r.StatusCode != http.StatusOK {
-						return fmt.Errorf("%s %s", r.Status, b)
-					}
-					return nil
-				})
-				return
-			}
-			revoked := call[protocol.ConnectorRevokeResult](t, bctl, protocol.MethodConnectorRevoke, protocol.ConnectorRevokeParams{ConnectorID: list.Connectors[0].ID})
-			if revoked.Connector.ID != list.Connectors[0].ID {
-				t.Fatalf("connector.revoke = %+v", revoked)
-			}
-			if resp, body = bearer(rotated.AccessToken); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "no connector holds this access token") {
-				t.Fatalf("a revoked connector's call: %s %s", resp.Status, body)
-			}
-		})
+	conns, err := s2.db.ListConnectors(t.Context(), s2.memberOf(t, alice).ID, time.Now())
+	if err != nil || len(conns) != 1 || conns[0].Subject != alice.account().Subject || conns[0].Device != "" {
+		t.Fatalf("alice's connectors on server 2 = %+v %v, want one bound to her GitHub account and no device", conns, err)
+	}
+	grant := sshd.ConnectorGrant{Member: conns[0].Member, Provider: conns[0].Provider, Subject: conns[0].Subject}
+	_, perr := s2.ssh.ConnectorLocal(grant, conns[0].ID, "Test client", conns[0].Scopes).Call(t.Context(), protocol.MethodMemberInvite, json.RawMessage(`{}`))
+	if want := "member.invite: Test client connector " + conns[0].ID +
+		" cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI"; perr == nil || perr.Message != want {
+		t.Fatalf("member.invite through alice's connector = %v, want %q", perr, want)
+	}
+	bobID := s1.memberOf(t, bob).ID
+	call[protocol.MemberIdentityRemoveResult](t, h.control(al, s1), protocol.MethodMemberIdentityRemove, protocol.MemberIdentityRemoveParams{
+		MemberID: string(bobID), Provider: edgeproto.ProviderGitHub, Subject: bob.account().Subject})
+	if resp, body = bearer(rotated.AccessToken); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "no connector holds this access token") {
+		t.Fatalf("bob's connector once his GitHub account is unbound: %s %s", resp.Status, body)
+	}
+	s1.restart()
+	eventually(t, "server 1 to refuse, after restarting, the consent form it issued before", func() error {
+		if r, page := bobBrowser.send(t, http.MethodPost, flow.action, flow.consent); r.StatusCode != http.StatusBadRequest ||
+			!strings.Contains(page, "this server takes only sign-ins issued from") {
+			return fmt.Errorf("%s %s", r.Status, page)
+		}
+		return nil
+	})
+	h.announceOlder(t)
+	s2.restart()
+	eventually(t, "server 2, announcing approved-devices, to serve the connector authorized without a code", func() error {
+		if r, b := bearer(alices.AccessToken); r.StatusCode != http.StatusOK {
+			return fmt.Errorf("%s %s", r.Status, b)
+		}
+		return nil
+	})
+	revoked := call[protocol.ConnectorRevokeResult](t, h.control(al, s2), protocol.MethodConnectorRevoke, protocol.ConnectorRevokeParams{ConnectorID: conns[0].ID})
+	if revoked.Connector.ID != conns[0].ID {
+		t.Fatalf("connector.revoke = %+v", revoked)
+	}
+	if resp, body = bearer(alices.AccessToken); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "no connector holds this access token") {
+		t.Fatalf("a revoked connector's call: %s %s", resp.Status, body)
 	}
 }
 

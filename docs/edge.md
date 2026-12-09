@@ -358,8 +358,8 @@ and without `--admin` while it has members.
    takes the bare code and claims through `--edge`, else the one edge you are
    signed in to.
 
-The claiming account becomes the owner and the super admin, and its device is approved
-under either policy, because the code came from the machine's console. A claim
+The claiming account becomes the owner and the super admin, and its device is
+approved, because the code came from the machine's console. A claim
 from a device signed in as another account is refused with `this device claims
 as github account <subject>, but the edge signed the connection in as github
 account <login>; the claim was not attempted`.
@@ -1186,9 +1186,8 @@ server as too old and signs it none.
 TLS ends at the edge, because ChatGPT and Claude connect only to a host with a
 public certificate. A compromised edge, while it runs, can read and alter every
 connector request and answer, including tokens and the pairing code typed on the
-consent page, and act as that connector's member under either policy. Under
-`account`, its key can also sign an assertion for any member, as it can sign a
-grant.
+consent page, and act as that connector's member. Its key can also sign an
+assertion for any member, as it can sign a grant.
 
 The edge answers `404 unknown server`, `503 server is not connected to the edge`,
 `409 server is connected to the edge but not claimed` (retry), `501 server <name>

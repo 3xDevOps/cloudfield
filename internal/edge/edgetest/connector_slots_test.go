@@ -54,7 +54,7 @@ func TestConnectorListenHoldsNoConnection(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	s := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	base := h.relayURL + edgeproto.MCPPath(s.id)
@@ -86,7 +86,7 @@ func TestConnectorLongCallsLeaveConnections(t *testing.T) {
 	h := newHarness(t)
 	client := newConnectorClient(t)
 	started, release := make(chan struct{}, edgeproto.MaxHTTPConnsPerServer), make(chan struct{})
-	s := &serverNode{h: h, dir: t.TempDir(), policy: edgeproto.PolicyAccount, client: client,
+	s := &serverNode{h: h, dir: t.TempDir(), client: client,
 		launchStarted: started, launchRelease: release}
 	s.start()
 	t.Cleanup(func() { s.stop() })

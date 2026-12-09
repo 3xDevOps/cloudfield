@@ -317,7 +317,7 @@ universal URL, then run `cfd mcp revoke <old id>`.
 
 The universal URL is `https://<relay host>/mcp` of whichever edge the server
 uses, so an operator's own edge has its own. `<edge>/mcp/<server id>` with a
-pairing code works on every edge from protocol 2 and under either policy.
+pairing code works on every edge from protocol 2.
 
 An edge with more than one relay host serves a connector at each of them once
 the edge and the server both speak edge protocol 6. A connector keeps working

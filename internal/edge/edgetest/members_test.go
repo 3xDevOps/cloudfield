@@ -21,7 +21,7 @@ import (
 func TestInvitations(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	cs := h.login(alice, bob, carol, dave, erin)
 	al, bo, ca, da, er := cs[0], cs[1], cs[2], cs[3], cs[4]
 	h.claimServer(al, a)
@@ -123,7 +123,7 @@ func TestInvitations(t *testing.T) {
 func TestRoleChange(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, a)
@@ -147,7 +147,7 @@ func TestRoleChange(t *testing.T) {
 func TestCrossServerIsolation(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a, b := h.newServer(edgeproto.PolicyAccount), h.newServer(edgeproto.PolicyAccount)
+	a, b := h.newServer(), h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, a)
@@ -188,88 +188,83 @@ func TestCrossServerIsolation(t *testing.T) {
 // each took.
 func TestRevocationClosesLiveConnections(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			a := h.newServer(policy)
-			cs := h.login(alice, bob, carol, dave, erin, mallory)
-			al, bo, ca, da, er, ma := cs[0], cs[1], cs[2], cs[3], cs[4], cs[5]
-			h.claimServer(al, a)
-			ctl := h.control(al, a)
-			live := map[*client]*ssh.Client{}
-			for _, c := range []*client{bo, ca, da, er, ma} {
-				h.join(ctl, c, a, "collaborator")
-				live[c] = h.mustDial(c, a)
-			}
+	h := newHarness(t)
+	a := h.newServer()
+	cs := h.login(alice, bob, carol, dave, erin, mallory)
+	al, bo, ca, da, er, ma := cs[0], cs[1], cs[2], cs[3], cs[4], cs[5]
+	h.claimServer(al, a)
+	ctl := h.control(al, a)
+	live := map[*client]*ssh.Client{}
+	for _, c := range []*client{bo, ca, da, er, ma} {
+		h.join(ctl, c, a, "collaborator")
+		live[c] = h.mustDial(c, a)
+	}
 
-			start := time.Now()
-			call[struct{}](t, ctl, protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(a.memberOf(t, bob).ID)})
-			closedWithin(t, "member.remove", live[bo], start, 2*time.Second)
-			waitRole(t, bo, a.id, "")
-			_, err := h.dial(bo, h.link(a))
-			wantRefusal(t, "removed member", err, edgeproto.RefusalNotMember)
+	start := time.Now()
+	call[struct{}](t, ctl, protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(a.memberOf(t, bob).ID)})
+	closedWithin(t, "member.remove", live[bo], start, 2*time.Second)
+	waitRole(t, bo, a.id, "")
+	_, err := h.dial(bo, h.link(a))
+	wantRefusal(t, "removed member", err, edgeproto.RefusalNotMember)
 
-			start = time.Now()
-			call[protocol.MemberDeviceResult](t, ctl, protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(a.deviceIDOf(t, ca))})
-			closedWithin(t, "member.device.revoke", live[ca], start, 2*time.Second)
-			if _, err = h.dial(ca, h.link(a)); err == nil || !strings.Contains(err.Error(), "was revoked on this server") {
-				t.Fatalf("revoked device: %v", err)
-			}
+	start = time.Now()
+	call[protocol.MemberDeviceResult](t, ctl, protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: string(a.deviceIDOf(t, ca))})
+	closedWithin(t, "member.device.revoke", live[ca], start, 2*time.Second)
+	if _, err = h.dial(ca, h.link(a)); err == nil || !strings.Contains(err.Error(), "was revoked on this server") {
+		t.Fatalf("revoked device: %v", err)
+	}
 
-			// `aether-server device review` revokes from another process,
-			// which the running server notices at its next revalidation.
-			start = time.Now()
-			if err = a.console(t).RevokeDevice(context.Background(), a.deviceIDOf(t, ma), ""); err != nil {
-				t.Fatal(err)
-			}
-			closedWithin(t, "device revoked on the console", live[ma], start, 5*time.Second)
+	// `aether-server device review` revokes from another process,
+	// which the running server notices at its next revalidation.
+	start = time.Now()
+	if err = a.console(t).RevokeDevice(context.Background(), a.deviceIDOf(t, ma), ""); err != nil {
+		t.Fatal(err)
+	}
+	closedWithin(t, "device revoked on the console", live[ma], start, 5*time.Second)
 
-			// A device token revoked at the edge, by aether logout, closes
-			// the device's relayed connections. Its device key stays
-			// registered on the server, so a direct connection stays open
-			// and a new one is admitted.
-			direct, err := h.dial(da, directLink(a))
-			if err != nil {
-				t.Fatalf("direct connection: %v", err)
-			}
-			tokens := filepath.Join(da.dir, edgeclient.TokensFile)
-			saved, err := os.ReadFile(tokens)
-			if err != nil {
-				t.Fatal(err)
-			}
-			start = time.Now()
-			if _, err = da.edge.Logout(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			closedWithin(t, "aether logout", live[da], start, 2*time.Second)
-			if info := call[protocol.ServerInfoResult](t, controlOver(t, direct), protocol.MethodServerInfo, struct{}{}); info.Member.ID == "" {
-				t.Fatal("the direct connection lost its member")
-			}
-			if err = os.WriteFile(tokens, saved, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			_, err = h.dial(da, h.link(a))
-			wantRefusal(t, "revoked device token", err, edgeproto.RefusalTokenRevoked)
-			sc, err := h.dial(da, directLink(a))
-			if err != nil {
-				t.Fatalf("direct connection after logout: %v", err)
-			}
-			_ = sc.Close()
+	// A device token revoked at the edge, by aether logout, closes
+	// the device's relayed connections. Its device key stays
+	// registered on the server, so a direct connection stays open
+	// and a new one is admitted.
+	direct, err := h.dial(da, directLink(a))
+	if err != nil {
+		t.Fatalf("direct connection: %v", err)
+	}
+	tokens := filepath.Join(da.dir, edgeclient.TokensFile)
+	saved, err := os.ReadFile(tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start = time.Now()
+	if _, err = da.edge.Logout(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	closedWithin(t, "aether logout", live[da], start, 2*time.Second)
+	if info := call[protocol.ServerInfoResult](t, controlOver(t, direct), protocol.MethodServerInfo, struct{}{}); info.Member.ID == "" {
+		t.Fatal("the direct connection lost its member")
+	}
+	if err = os.WriteFile(tokens, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.dial(da, h.link(a))
+	wantRefusal(t, "revoked device token", err, edgeproto.RefusalTokenRevoked)
+	sc, err := h.dial(da, directLink(a))
+	if err != nil {
+		t.Fatalf("direct connection after logout: %v", err)
+	}
+	_ = sc.Close()
 
-			// An account deleted at the edge.
-			direct, err = h.dial(er, directLink(a))
-			if err != nil {
-				t.Fatalf("direct connection: %v", err)
-			}
-			start = time.Now()
-			h.deleteAccount(er)
-			closedWithin(t, "account deletion (relayed)", live[er], start, 3*time.Second)
-			closedWithin(t, "account deletion (direct)", direct, start, 3*time.Second)
-			if _, err = h.dial(er, directLink(a)); err == nil {
-				t.Fatal("a deleted account's device key still connects directly")
-			}
-		})
+	// An account deleted at the edge.
+	direct, err = h.dial(er, directLink(a))
+	if err != nil {
+		t.Fatalf("direct connection: %v", err)
+	}
+	start = time.Now()
+	h.deleteAccount(er)
+	closedWithin(t, "account deletion (relayed)", live[er], start, 3*time.Second)
+	closedWithin(t, "account deletion (direct)", direct, start, 3*time.Second)
+	if _, err = h.dial(er, directLink(a)); err == nil {
+		t.Fatal("a deleted account's device key still connects directly")
 	}
 }
 
@@ -278,7 +273,7 @@ func TestRevocationClosesLiveConnections(t *testing.T) {
 func TestRevocationWhileTheEdgeIsDown(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob, carol)
 	al, bo, ca := cs[0], cs[1], cs[2]
 	h.claimServer(al, a)

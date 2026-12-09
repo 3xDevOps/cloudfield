@@ -53,7 +53,7 @@ func reviewerEdge(t *testing.T) (*harness, string, string) {
 // bob joins as a collaborator. reviewer is its edge-reviewer option.
 func (h *harness) reviewerServer(dir string, client *connectorClient, reviewer bool) (*serverNode, domain.MemberID, domain.MemberID) {
 	h.t.Helper()
-	s := &serverNode{h: h, dir: dir, policy: edgeproto.PolicyAccount, client: client, reviewer: reviewer}
+	s := &serverNode{h: h, dir: dir, client: client, reviewer: reviewer}
 	s.start()
 	h.t.Cleanup(func() { s.stop() })
 	clients := h.login(alice, bob)
@@ -129,7 +129,7 @@ func TestReviewerSignIn(t *testing.T) {
 	h, dir, id := reviewerEdge(t)
 	client := newConnectorClient(t)
 	s, aliceID, bobID := h.reviewerServer(dir, client, true)
-	other := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	other := h.newConnectorServer(client, sshd.Services{})
 	h.claimServer(h.login(alice)[0], other)
 	if s.id != id {
 		t.Fatalf("server id %s, want the account file's %s", s.id, id)

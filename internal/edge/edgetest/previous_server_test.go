@@ -8,8 +8,6 @@ import (
 	"os"
 	"testing"
 	"time"
-
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // TestPreviousServer runs in a worktree of the previous release, built by
@@ -23,7 +21,7 @@ func TestPreviousServer(t *testing.T) {
 		t.Skip("TestEdgeUpgrade runs this in the previous release's worktree")
 	}
 	h := &harness{t: t, relayURL: relay}
-	s := h.newServer(edgeproto.PolicyApprovedDevices)
+	s := h.newServer()
 	fmt.Printf("qualify-peer: %s %s\n", s.id, s.claimCode(t, time.Now()))
 	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 		t.Fatal(err)

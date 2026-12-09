@@ -2950,7 +2950,7 @@ the dashboard calls them through `POST /api/v1/<method>` like any other:
   code bound to the caller's own member, for the dashboard to pass straight
   to `edge.claim`.
 
-A device recorded, approved or revoked is published as the
+A device registered, revoked or moved by a merge is published as the
 `member.device` event, `{"device_id":"...","status":"...","member_id":"..."}`,
 and a merge as `member.merged`, `{"merge_id":"...","survivor_id":"...","absorbed_id":"..."}`,
 under the workspace id `server`, which names no workspace, so a server without
