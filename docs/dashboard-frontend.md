@@ -518,9 +518,8 @@ top to bottom:
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
 with the colour of the session's owner (`member_id`, not the agent account and
-not the controller), which on a row with subsessions is their fold control and
-points down while they are open; the title; the row's age; the agent's
-monochrome glyph; and the avatars of whoever is on the session. The age is the compact form
+not the controller); the title; the row's age; the agent's monochrome glyph;
+and the avatars of whoever is on the session. The age is the compact form
 ("15m", "3h", "2d") of the time the explorer sorts by: when a queued message
 or a teammate's question was sent, once the session's room is loaded in this
 tab, else the session's last status change
@@ -550,8 +549,9 @@ right edge and the age and the glyph move left to make
 room; a session nobody is on reserves none. A root with subsessions shows a
 `Network` glyph and their count before the agent glyph, and its name adds
 "2 subsessions · 1 working"; its subsessions list under it. Its owner mark
-folds the subsessions for this browser session only; they start open, and the
-first child to arrive opens with the mark's turn animation. Folding keeps
+folds the subsessions for this browser session only and points down while
+they show; they start open, and the first child to arrive opens with the
+mark's turn animation. Folding keeps
 subsessions that need you visible. The first avatar sits whole at the edge and
 each one after shows from behind it, to its left. First is the
 session's controller. While nobody holds control it is the last controller, if
