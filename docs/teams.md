@@ -97,7 +97,10 @@ within 24 hours of the teammate's last GitHub sign-in at the edge. If you see
 `open this edge in a browser to confirm them`, open any edge page to sign in
 again. List and revoke invitations with `cfd invite list` and `cfd invite
 revoke <invitation-id>`. When two open invitations name the same account,
-joining takes the newest and leaves the other open. When the server has seen
+joining takes the newest and leaves the other open. Removing the member,
+unlinking the account from it or deleting the account at the edge deletes
+every open invitation that names the account, so it does not join again by
+signing in. When the server has seen
 the invited login or email on another GitHub account before, joining needs the
 link: a GitHub login can be renamed and taken by someone else
 ([edge.md](edge.md#what-an-attacker-can-do)).
@@ -201,11 +204,11 @@ A GitHub account is the whole of an edge member's access, so take access away
 on the server, which checks it on every connection:
 
 - `cfd member remove <id>` deletes a member, their environment, their added
-  Claude Code logins and their private signing key, and closes their
-  connections.
+  Claude Code logins, their private signing key and the open invitations
+  that name their GitHub accounts, and closes their connections.
 - `cfd member unlink <member-id> github:<user id>` unbinds one GitHub account,
   revokes the devices that signed in with it and deletes the connectors its
-  sign-in authorized. The member stays.
+  sign-in authorized and the open invitations that name it. The member stays.
 - `cfd device revoke <id>`, or `sudo cfd-server device review` on the machine,
   refuses one device key everywhere. The account can sign in again on another
   device.

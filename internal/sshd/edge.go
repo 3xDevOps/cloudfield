@@ -372,9 +372,7 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 // join secret accepts: of the open invitations it matches now that add a
 // new member, the newest, unless the server has recorded that invitation's
 // login or email on another GitHub account (heldElsewhere). A link to an
-// existing member is never accepted without its secret. It refuses with
-// RefusedInvitationNeedsLink when an invitation matches and none of them
-// qualifies, and with notMember when none matches.
+// existing member is never accepted without its secret.
 func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, notMember error) (*domain.Invitation, error) {
 	invs, err := matchingInvitations(ctx, ids, account)
 	if err != nil {
@@ -404,30 +402,62 @@ func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore
 // a device: the login or email has changed hands since, so only the
 // invitation's link tells who the admin meant.
 func heldElsewhere(ctx context.Context, ids store.IdentityStore, inv *domain.Invitation, account edgeproto.Account) (bool, error) {
+	others, err := recordedAccounts(ctx, ids, func(_ domain.MemberID, _, subject string) bool { return subject != account.Subject })
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	return slices.ContainsFunc(others, func(a edgeproto.Account) bool { return invitationMatches(inv, a, now) }), nil
+}
+
+// recordedAccounts returns the GitHub accounts, as their logins and emails
+// were when recorded, of the member identities and devices keep picks.
+// Each counts as confirmed now, for invitationMatches.
+func recordedAccounts(ctx context.Context, ids store.IdentityStore, keep func(member domain.MemberID, provider, subject string) bool) ([]edgeproto.Account, error) {
 	identities, err := ids.ListIdentities(ctx)
 	if err != nil {
-		return false, fmt.Errorf("sshd: match invitation: %w", err)
+		return nil, fmt.Errorf("sshd: recorded accounts: %w", err)
 	}
 	devices, err := ids.ListDevices(ctx, "")
 	if err != nil {
-		return false, fmt.Errorf("sshd: match invitation: %w", err)
+		return nil, fmt.Errorf("sshd: recorded accounts: %w", err)
 	}
 	now := time.Now()
-	seen := func(provider, subject, login, email string) bool {
-		return subject != account.Subject && invitationMatches(inv,
-			edgeproto.Account{Provider: provider, Subject: subject, Login: login, Email: email, IdentityAt: now}, now)
+	var out []edgeproto.Account
+	add := func(member domain.MemberID, provider, subject, login, email string) {
+		if keep(member, provider, subject) {
+			out = append(out, edgeproto.Account{Provider: provider, Subject: subject, Login: login, Email: email, IdentityAt: now})
+		}
 	}
 	for _, id := range identities {
-		if seen(id.Provider, id.Subject, id.Login, id.Email) {
-			return true, nil
-		}
+		add(id.Member, id.Provider, id.Subject, id.Login, id.Email)
 	}
 	for _, d := range devices {
-		if seen(d.Provider, d.Subject, d.Login, d.Email) {
-			return true, nil
+		add(d.Member, d.Provider, d.Subject, d.Login, d.Email)
+	}
+	return out, nil
+}
+
+// dropInvitations deletes the open invitations that add a new member and
+// that one of accounts matches: left open, one would let an account that is
+// no longer a member's join again by signing in, with no one's say. Call it
+// before the accounts are unbound, or after under registerMu, which
+// acceptInvitation holds.
+func dropInvitations(ctx context.Context, ids store.IdentityStore, accounts []edgeproto.Account) error {
+	invs, err := ids.ListInvitations(ctx)
+	if err != nil {
+		return fmt.Errorf("sshd: drop invitations: %w", err)
+	}
+	now := time.Now()
+	for _, inv := range invs {
+		if inv.Member != "" || !slices.ContainsFunc(accounts, func(a edgeproto.Account) bool { return invitationMatches(inv, a, now) }) {
+			continue
+		}
+		if err := ids.DeleteInvitation(ctx, inv.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("sshd: drop invitation %s: %w", inv.ID, err)
 		}
 	}
-	return false, nil
+	return nil
 }
 
 // joinedInvitation returns the open invitation id when secret is its join
@@ -732,8 +762,9 @@ func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, membe
 
 // EdgeAccountDeleted handles the edge's notice that the account provider,
 // subject was deleted there: it removes that identity, the devices
-// registered through it and the connectors its sign-in authorized, and
-// closes the devices' connections. The notice is the
+// registered through it, the connectors its sign-in authorized and the
+// invitations it would join through again, and closes the devices'
+// connections. The notice is the
 // edge's assertion, so it may only take access away: it removes no
 // member, changes no role, deletes no data, and leaves the member's SSH
 // keys, tailnet identity and other identities working.
@@ -759,6 +790,13 @@ func (s *Server) EdgeAccountDeleted(ctx context.Context, provider, subject strin
 			"the edge"); serr != nil {
 			slog.Warn("sshd: edge account deleted", "member", owner.ID, "error", serr)
 		}
+	}
+	accounts, err := recordedAccounts(ctx, ids, func(_ domain.MemberID, p, sub string) bool { return p == provider && sub == subject })
+	if err != nil {
+		return fmt.Errorf("sshd: edge account deleted: %w", err)
+	}
+	if err = dropInvitations(ctx, ids, accounts); err != nil {
+		return fmt.Errorf("sshd: edge account deleted: %w", err)
 	}
 	member, devices, err := ids.RemoveIdentity(ctx, provider, subject)
 	if errors.Is(err, store.ErrNotFound) {
