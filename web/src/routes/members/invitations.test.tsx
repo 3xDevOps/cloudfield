@@ -136,7 +136,9 @@ describe('invitations', () => {
 
     const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator' })
-    expect(done.getByText('@octocat can now sign in to Cloudfield with GitHub and join. You can also send them this link.')).toBeDefined()
+    expect(
+      done.getByText('Tell @octocat to sign in to Cloudfield with GitHub and select Join. Or send them this link: it opens this server directly, with no ID to check.'),
+    ).toBeDefined()
     expect((done.getByLabelText('Invite link') as HTMLInputElement).value).toBe(joinLink)
     expect(done.getByText('Collaborator')).toBeDefined()
     expect(done.getByText('The invitation expires in 7 days. It stays under Invitations until they join.')).toBeDefined()

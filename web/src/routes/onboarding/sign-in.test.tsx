@@ -246,8 +246,11 @@ describe('the servers an account reaches', () => {
     fireEvent.click(openButton)
     const check = within(screen.getByRole('region', { name: 'Check build-box' }))
     expect(
-      check.getByText('Make sure this is really build-box: ask the person who runs it to compare this ID with the one their server shows.'),
+      check.getByText(
+        'Anyone can name a server build-box; its ID proves which one it is. Ask the person who runs it to read you the ID their server shows, and open it only if it matches:',
+      ),
     ).toBeDefined()
+    expect(check.queryByText(/Have an invite link/)).toBeNull()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
     // A server older than v0.8.7 has only aether-server, and this client still reaches it.
@@ -279,11 +282,18 @@ describe('the servers an account reaches', () => {
     render(<SignInScreen client={client} />)
 
     const item = within(await row('team-box'))
-    expect(item.getByText('Viewer · Invited')).toBeDefined()
+    expect(item.getByText('Invited as viewer')).toBeDefined()
     expect(within(await row('build-box')).getByText('Admin · Online')).toBeDefined()
+    // The invitation comes first, before the servers the account already reaches.
+    expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByRole('listitem')[0]).toBe(await row('team-box'))
     fireEvent.click(item.getByRole('button', { name: 'Join team-box' }))
     const check = within(screen.getByRole('region', { name: 'Check team-box' }))
-    expect(check.getByText('Make sure this is really team-box: ask the person who runs it to compare this ID with the one their server shows.')).toBeDefined()
+    expect(
+      check.getByText(
+        'Anyone can name a server team-box; its ID proves which one it is. Ask the person who runs it to read you the ID their server shows, and join only if it matches:',
+      ),
+    ).toBeDefined()
+    expect(check.getByText('Have an invite link from them? Paste it below instead; it skips this check.')).toBeDefined()
     expect(check.getByText(invited.id)).toBeDefined()
     expect(client.localEdgeLink).not.toHaveBeenCalled()
     fireEvent.click(check.getByRole('button', { name: 'Trust and join' }))
@@ -361,9 +371,11 @@ describe('the servers an account reaches', () => {
     render(<SignInScreen client={client} />)
 
     expect(
-      await screen.findByText('An invitation names your GitHub login or email, which GitHub last confirmed over 24 hours ago. Sign in again to see its server.'),
+      await screen.findByText('You have an invitation to a server. Your GitHub sign-in is over 24 hours old, so sign in again to see it.'),
     ).toBeDefined()
     expect(screen.queryByText(/No servers yet/)).toBeNull()
+    // Signing in again is the way forward, so the setup steps stay folded.
+    expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
     await vi.waitFor(() => expect(client.localEdgeLogin).toHaveBeenCalled())
   })

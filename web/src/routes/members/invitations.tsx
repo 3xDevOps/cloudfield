@@ -494,20 +494,20 @@ function Invited({ created, onClose, onAnother }: { created: InvitationResult; o
         <DialogTitle>{who} is invited</DialogTitle>
         {granted && <p className="text-ui-sm text-muted">{granted}</p>}
         <DialogDescription className="text-text">
-          {who} can now sign in to Cloudfield with GitHub and join. You can also send them this link.
+          Tell {who} to sign in to Cloudfield with GitHub and select Join. Or send them this link: it opens this server directly, with no ID to check.
         </DialogDescription>
       </DialogHeader>
       <div className="flex min-w-0 flex-col gap-1">
         <label htmlFor={linkID} className="sr-only">Invite link</label>
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
           <Input id={linkID} readOnly value={created.link} className="min-w-0 font-code text-ui-sm sm:flex-1" onFocus={(e) => e.currentTarget.select()} />
-          <CopyLink text={created.link} />
+          <CopyLink text={created.link} variant="secondary" />
         </div>
         <p className="text-ui-sm text-muted">The invitation expires {expiresIn(invitation.expires_at)}. It stays under Invitations until they join.</p>
       </div>
       <DialogFooter>
         <Button variant="secondary" onClick={onAnother}>Invite another</Button>
-        <Button variant="secondary" onClick={onClose}>Done</Button>
+        <Button onClick={onClose}>Done</Button>
       </DialogFooter>
     </>
   )

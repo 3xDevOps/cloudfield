@@ -71,8 +71,9 @@ member** at the top of **Members** takes the GitHub username (or a pasted
 profile link), a role and the workspaces.
 
 The teammate then joins by signing in: in the desktop app they click **Sign in
-with GitHub**, and the server shows under **Your servers** with their role,
-**Invited** and **Join**. In a terminal:
+with GitHub**, and the server shows first under **Your servers**, `Invited as
+<role>`, with **Join**. Nothing notifies the teammate, so tell them. In a
+terminal:
 
 ```sh
 cfd login            # or cfd login --json, for a script or coding agent
@@ -95,9 +96,9 @@ a link at its `&`).
 An invitation expires after 7 days, and an invited login or email matches only
 within 24 hours of the teammate's last GitHub sign-in at the edge. A teammate
 whose last sign-in is older does not see the server yet: the app says
-`An invitation names your GitHub login or email, which GitHub last confirmed
-over 24 hours ago` with **Sign in again**, and `cfd servers` says to sign in
-again with `cfd login`. If you see
+`You have an invitation to a server. Your GitHub sign-in is over 24 hours old,
+so sign in again to see it.` with **Sign in again**, and `cfd servers` says to
+sign in again with `cfd login`. If you see
 `open this edge in a browser to confirm them`, open any edge page to sign in
 again. List and revoke invitations with `cfd invite list`
 and `cfd invite revoke <invitation-id>`. When two open invitations name the
