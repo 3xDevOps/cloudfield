@@ -72,28 +72,32 @@ function enterCode() {
 const discarded = () => within(screen.getByRole('list', { name: 'Discarded settings' })).getAllByRole('listitem').map((li) => li.textContent)
 
 describe('sign-ins', () => {
-  it('lists the tailnet login, SSH key, GitHub accounts and devices', async () => {
+  it('lists the tailnet login, GitHub accounts and signed-in devices, each device with Revoke', async () => {
     seed()
+    const laptop = { id: 'dev_1', member_id: alice.id, provider: 'github', account: 'alice-gh', label: 'alice-laptop', status: 'registered' as const, fingerprint: 'SHA256:dev', created_at: '2026-10-01T00:00:00Z' }
     const client = fakeApi({
       memberIdentityList: vi.fn(async () => ({
         tailnet_login: 'alice@example.github',
         public_key_fingerprint: 'SHA256:alicekey',
         identities: [{ provider: 'github', subject: '42', login: 'alice-gh', created_at: '2026-10-01T00:00:00Z' }],
-        devices: [{ id: 'dev_1', member_id: alice.id, provider: 'github', account: 'alice-gh', label: 'alice-laptop', status: 'registered' as const, fingerprint: 'SHA256:dev', created_at: '2026-10-01T00:00:00Z' }],
+        devices: [laptop, { ...laptop, id: 'dev_2', label: 'old-phone', status: 'revoked' as const }],
       })),
+      memberDeviceRevoke: vi.fn(async () => ({ device: { ...laptop, status: 'revoked' as const } })),
     })
     render(<SignInsSection client={client} self={alice} />)
 
     const list = within(await screen.findByRole('list', { name: 'Your sign-ins' }))
     expect(list.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Tailnet loginalice@example.github',
-      'SSH keySHA256:alicekey',
       'GitHub accountalice-gh',
     ])
-    const devices = within(screen.getByRole('list', { name: 'Your devices' }))
-    expect(devices.getByText('alice-laptop')).toBeDefined()
-    expect(devices.getByText('Signed in')).toBeDefined()
-    expect(client.memberIdentityList).toHaveBeenCalledWith(alice.id)
+    expect(screen.queryByText(/SSH key/)).toBeNull()
+    const devices = within(screen.getByRole('list', { name: 'Your signed-in devices' }))
+    expect(devices.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['alice-laptopNever seenRevoke'])
+    fireEvent.click(devices.getByRole('button', { name: 'Revoke alice-laptop' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Revoke alice-laptop?' })).getByRole('button', { name: 'Revoke' }))
+    await vi.waitFor(() => expect(client.memberDeviceRevoke).toHaveBeenCalledWith('dev_1'))
+    await vi.waitFor(() => expect(client.memberIdentityList).toHaveBeenCalledTimes(2))
   })
 
   it('shows the join link and the next step for a linked GitHub account', async () => {
@@ -382,17 +386,17 @@ describe('accept a merge', () => {
 
   it('ignores a sign-ins answer older than the latest read', async () => {
     seed()
-    let older!: (value: { identities: never[]; devices: never[]; public_key_fingerprint: string }) => void
+    let older!: (value: { identities: never[]; devices: never[]; tailnet_login: string }) => void
     const client = fakeApi({
       memberIdentityList: vi.fn()
         .mockImplementationOnce(() => new Promise((resolve) => { older = resolve }))
-        .mockResolvedValue({ identities: [], devices: [], public_key_fingerprint: 'SHA256:new' }),
+        .mockResolvedValue({ identities: [], devices: [], tailnet_login: 'new@example.com' }),
     })
     render(<SignInsSection client={client} self={alice} />)
     act(() => useStore.getState().setDevices([], null))
-    expect(await screen.findByText('SHA256:new')).toBeDefined()
-    await act(async () => older({ identities: [], devices: [], public_key_fingerprint: 'SHA256:old' }))
-    expect(screen.queryByText('SHA256:old')).toBeNull()
+    expect(await screen.findByText('new@example.com')).toBeDefined()
+    await act(async () => older({ identities: [], devices: [], tailnet_login: 'old@example.com' }))
+    expect(screen.queryByText('old@example.com')).toBeNull()
   })
 
   it('shows a link refused after its dialog closed as a toast', async () => {

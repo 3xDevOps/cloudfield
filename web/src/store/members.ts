@@ -6,8 +6,9 @@ import { byCreated } from '@/store/collaboration'
 import { capability } from '@/lib/capability'
 import type { SliceCreator } from '@/store/slice'
 
-/** A provisional invitation is one the dashboard shows before the server has assigned it an id. */
-export type ListedInvitation = Invitation & { provisional?: boolean }
+/** A provisional invitation is one the dashboard shows before the server has assigned it an id.
+ * `link` is held only for one this tab created: the server returns it once. */
+export type ListedInvitation = Invitation & { provisional?: boolean; link?: string }
 
 /** One pending change made by `patchMember`; pass it back to `confirmMember` or `revertMember`. */
 export interface MemberPatch {
@@ -177,7 +178,10 @@ export const createMembersSlice: SliceCreator<MembersSlice> = (set, get) => ({
       const now = s.invitations ?? []
       const added = now.filter((i) => i.provisional || !was.has(i.id))
       const gone = new Set([...was].filter((id) => !now.some((i) => i.id === id)))
-      const read = invitations.filter((i) => !gone.has(i.id) && !s.revokingInvitations.includes(i.id) && !added.some((a) => a.id === i.id))
+      const links = new Map(now.map((i) => [i.id, i.link]))
+      const read = invitations
+        .filter((i) => !gone.has(i.id) && !s.revokingInvitations.includes(i.id) && !added.some((a) => a.id === i.id))
+        .map((i): ListedInvitation => (links.get(i.id) ? { ...i, link: links.get(i.id) } : i))
       return { invitations: byCreated([...read, ...added]) }
     }),
   readInvitations: async (read) => {

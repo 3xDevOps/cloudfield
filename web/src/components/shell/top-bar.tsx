@@ -193,7 +193,7 @@ function HeaderNavigation() {
 }
 
 // Pages that span every workspace name none.
-const serverWide = new Set(['members', 'devices', 'workspaces', 'settings'])
+const serverWide = new Set(['members', 'workspaces', 'settings'])
 
 function PhoneToolbar() {
   const cap = useCapability()

@@ -65,9 +65,10 @@ admin, `super_admin`. An admin may invite only a collaborator or viewer, into
 at least one workspace they own and only into workspaces they own; a super admin
 may invite any role into any workspaces, or none. The command prints
 an invite link of the form `https://<edge host>/join/<server id>/<invitation
-id>#<secret>`. It is shown once. In the dashboard, **Members → Invite…** shows it
-with **Copy link**. Send it to the teammate, who opens it and selects **Join** in
-the desktop app, or in a terminal runs:
+id>#<secret>`. It is shown once. In the dashboard, **Invite member** at the top
+of **Members** takes the GitHub username (or a pasted profile link), a role and
+the workspaces, and shows the link with **Copy link**. Send it to the teammate,
+who opens it and selects **Join** in the desktop app, or in a terminal runs:
 
 ```sh
 cfd login            # or cfd login --json, for a script or coding agent
@@ -98,7 +99,8 @@ workspaces sees none until someone grants them one.
 
 Each client install is a **device** with its own key, registered the first
 time its GitHub account signs in through the edge. The dashboard lists a
-member's devices under **Members → Devices**, each with **Revoke**, or:
+member's signed-in devices under their row on **Members**, and your own under
+**Profile → Sign-ins**, each with **Revoke**, or:
 
 ```sh
 cfd device list                         # yours; a super admin sees everyone's
@@ -251,7 +253,8 @@ otherwise, so teammates can message and stop each other's agents in a shared
 workspace with no setup. Every such act is recorded in the workspace timeline
 with who did it.
 
-Only a super admin changes a role or removes a member. An admin may approve or
+Only a super admin changes a role or removes a member, with the role select
+and the trash button on the member's row in **Members**. An admin may approve or
 deny a pending member only when it admits a member below admin, may revoke a
 device of a member below admin, and may list the sign-ins of a member below
 admin. Renaming, recoloring or setting the git identity of another member,
@@ -705,7 +708,8 @@ Invitations and invite codes carry `--workspace` grants
 ([Join the server](#join-the-server)). The dashboard's **Manage workspaces**,
 in the sidebar above **Members**, shows each workspace's owner, and each row's
 **Access** button opens a searchable list of members to tick or untick; a super
-admin changes the owner there too.
+admin changes the owner there too. On **Members**, a member's **Access** button
+lists the workspaces you administer to tick or untick for that member.
 
 Members see each other through workspaces. A super admin sees every member.
 Anyone else sees themselves, the super admins, and every member who owns, was

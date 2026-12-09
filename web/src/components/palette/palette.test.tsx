@@ -863,7 +863,7 @@ describe('command palette', () => {
 
     expect(screen.queryByText('Approvals')).toBeNull()
     expect(screen.queryByText('Onboarding')).toBeNull()
-    expect(screen.getByText('Members › Devices')).toBeDefined()
+    expect(screen.queryByText('Members › Devices')).toBeNull()
     for (const [label, route] of [
       ['Activity', 'timeline'],
       ['Files', 'files'],

@@ -48,7 +48,7 @@ describe('agent account sharing on Members', () => {
       return <><Toaster />{shown && <MembersRoute params={{}} client={client} />}</>
     }
     render(<Host />)
-    const share = await within(await screen.findByRole('region', { name: 'Roster' })).findByRole('switch', { name: 'Share my account with Bob' })
+    const share = await within(await screen.findByRole('region', { name: 'People' })).findByRole('switch', { name: 'Share my account with Bob' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       fireEvent.click(share)
@@ -79,7 +79,7 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
 
     fireEvent.click(await sharing.findByRole('switch', { name: 'Share my account with Bob' }))
     expect(sharing.getByRole('switch', { name: 'Share my account with Bob', checked: true })).toBeDefined()
@@ -100,7 +100,7 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
 
     fireEvent.click(await sharing.findByRole('switch', { name: 'Share my account with Bob' }))
     await sharing.findByRole('switch', { name: 'Share my account with Bob', checked: true })
@@ -116,7 +116,7 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
     const button = await sharing.findByRole('switch', { name: 'Share my account with Bob' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -141,7 +141,7 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
     const button = await sharing.findByRole('switch', { name: 'Share my account with Bob' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -165,7 +165,7 @@ describe('agent account sharing on Members', () => {
     })
     seed()
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
 
     fireEvent.click(await sharing.findByRole('switch', { name: 'Share my account with Bob' }))
     expect((await sharing.findByRole('alert')).textContent).toBe('cannot share an account with a member pending admin approval')
@@ -182,7 +182,7 @@ describe('agent account sharing on Members', () => {
     })
     seed({ members: { [alice.id]: alice, [bob.id]: bob, [vera.id]: vera } })
     render(<MembersRoute params={{}} client={client} />)
-    const sharing = within(await screen.findByRole('region', { name: 'Roster' }))
+    const sharing = within(await screen.findByRole('region', { name: 'People' }))
     const [shareBob, shareVera] = await sharing.findAllByRole('switch', { name: /^Share my account with/ })
 
     fireEvent.click(shareBob)

@@ -1,0 +1,72 @@
+import { useState } from 'react'
+import { CopyableCommand } from '@/components/copyable-command'
+import { GitHub } from '@/components/icons'
+import { Avatar } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FormField } from '@/components/ui/form-field'
+import { Input } from '@/components/ui/input'
+import type { Api } from '@/lib/api'
+import { useReturnFocus } from '@/lib/hooks'
+import type { Member, MemberIdentities } from '@/lib/types'
+import { githubLoginOf } from '@/routes/members/invitations'
+import { LinkDialog } from '@/routes/members/sign-ins'
+import { useStore } from '@/store'
+
+/** Members with neither a GitHub account nor a tailnet login among their sign-ins: GitHub is how members sign in. */
+export function NoGitHubNotice({ client, members, signIns }: { client: Api; members: Member[]; signIns: Record<string, MemberIdentities> }) {
+  const self = useStore((s) => s.info?.member)
+  const [attaching, setAttaching] = useState<Member | null>(null)
+  const stranded = members.filter((m) => !signIns[m.id].tailnet_login && !signIns[m.id].identities.some((i) => i.provider === 'github'))
+  if (stranded.length === 0) return null
+  return (
+    <Callout
+      tone="needs-you"
+      role="region"
+      aria-label="Members without a GitHub account"
+      title={stranded.length === 1 ? `${stranded[0].display_name} cannot sign in` : `${stranded.length} members cannot sign in`}
+    >
+      <p className="text-muted">Members sign in with GitHub, and {stranded.length === 1 ? 'this member has' : 'these members have'} no GitHub account yet.</p>
+      <ul className="mt-2 flex min-w-0 flex-col gap-1.5">
+        {stranded.map((member) => (
+          <li key={member.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <Avatar name={member.display_name} color={member.color} size="header" />
+            <span className="min-w-0 flex-1 truncate">{member.display_name}{member.id === self?.id && <span className="text-muted"> (you)</span>}</span>
+            <Button size="sm" variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
+              <GitHub aria-hidden />
+              Attach GitHub account
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {attaching && (attaching.id === self?.id
+        ? <LinkDialog client={client} self={attaching} onClose={() => setAttaching(null)} />
+        : <AttachDialog member={attaching} onClose={() => setAttaching(null)} />)}
+    </Callout>
+  )
+}
+
+/** member.identity.link links only the caller's own member; for anyone else the server console does it. */
+function AttachDialog({ member, onClose }: { member: Member; onClose: () => void }) {
+  const [who, setWho] = useState('')
+  const login = githubLoginOf(who)
+  const returnFocus = useReturnFocus()
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-md" {...returnFocus}>
+        <DialogHeader>
+          <DialogTitle>Attach a GitHub account to {member.display_name}</DialogTitle>
+          <DialogDescription>Run the command on the server. It prints a link; {member.display_name} opens it signed in to GitHub with that account.</DialogDescription>
+        </DialogHeader>
+        <FormField label="Their GitHub username" error={who.trim() && !login ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : undefined}>
+          <Input autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="octocat" value={who} onChange={(e) => setWho(e.target.value)} />
+        </FormField>
+        {login && <CopyableCommand command={`sudo cloudfield-server member link ${member.id} --github ${login}`} wrap />}
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

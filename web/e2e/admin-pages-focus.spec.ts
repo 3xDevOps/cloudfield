@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
-import { seedWorkspace } from './harness/setup'
+import { join, seedWorkspace } from './harness/setup'
 
 async function openFromPalette(page: Page, label: string) {
   await page.getByRole('button', { name: 'Search', exact: true }).click()
@@ -9,22 +9,23 @@ async function openFromPalette(page: Page, label: string) {
   await dialog.getByRole('option', { name: label, exact: true }).click()
 }
 
-test('keyboard focus survives the members tabs, the invite dialog and the workspace row buttons', async ({ page, aether }) => {
+test('keyboard focus survives a member row, the invite dialog and the workspace row buttons', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  // A second member, so Members lists people rather than the team-of-one invitation.
+  await join(alice, await aether.member('bob'), aether.server)
   await page.goto(alice.url)
 
   await openFromPalette(page, 'Members')
-  const devices = page.getByRole('tab', { name: 'Devices' })
+  const devices = page.getByRole('button', { name: 'Signed-in devices of admin' })
   await devices.focus()
   await page.keyboard.press('Space')
-  await expect(page.getByRole('region', { name: 'Device list' })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Your signed-in devices' })).toBeVisible()
   await expect(devices).toBeFocused()
-  await page.getByRole('tab', { name: 'Members' }).click()
-  await expect(page.getByRole('tab', { name: 'Members' })).toBeFocused()
 
-  const invite = page.getByRole('button', { name: 'Invite…' })
-  await invite.click()
+  const invite = page.getByRole('button', { name: 'Invite member' })
+  await invite.focus()
+  await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: 'Invite a member' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(invite).toBeFocused()

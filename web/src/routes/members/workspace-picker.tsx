@@ -1,6 +1,6 @@
 import { useId } from 'react'
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Label } from '@/components/ui/label'
 import { isAdminRole } from '@/lib/permissions'
 import type { Member, Workspace } from '@/lib/types'
 
@@ -30,25 +30,42 @@ export function WorkspacePicker({ workspaces, picked, required, onChange }: {
   onChange: (picked: string[]) => void
 }) {
   const id = useId()
+  const all = workspaces.length > 0 && workspaces.every((w) => picked.includes(w.id))
   return (
-    <fieldset className="flex min-w-0 flex-col gap-1.5">
-      <legend className="mb-1 text-ui-sm font-medium text-text">Workspaces</legend>
-      <p className="text-ui-sm text-muted">
-        {required ? 'The member reaches only the workspaces you pick. Pick at least one.' : 'Leave all unchecked to grant workspaces later from Manage workspaces.'}
-      </p>
-      {workspaces.length === 0 && <p className="text-ui-sm text-muted">You can invite once you own a workspace. Ask a super admin.</p>}
-      <div className="flex max-h-40 min-w-0 flex-col gap-1.5 overflow-y-auto">
-        {workspaces.map((workspace) => (
-          <div key={workspace.id} className="flex min-w-0 items-center gap-2">
-            <Checkbox
-              id={`${id}-${workspace.id}`}
-              checked={picked.includes(workspace.id)}
-              onCheckedChange={(checked) => onChange(checked === true ? [...picked, workspace.id] : picked.filter((p) => p !== workspace.id))}
-            />
-            <Label htmlFor={`${id}-${workspace.id}`} className="min-w-0 truncate font-normal">{workspace.name}</Label>
-          </div>
-        ))}
+    <div role="group" aria-labelledby={`${id}-label`} aria-describedby={`${id}-why`} className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-h-5 items-center justify-between gap-2">
+        <span id={`${id}-label`} className="text-ui font-medium text-text">Workspaces</span>
+        {workspaces.length > 1 && (
+          <Button type="button" variant="link" className="text-ui-sm" onClick={() => onChange(all ? [] : workspaces.map((w) => w.id))}>
+            {all ? 'Clear all' : 'Select all'}
+          </Button>
+        )}
       </div>
-    </fieldset>
+      <p id={`${id}-why`} className="text-ui-sm text-muted">
+        {workspaces.length === 0
+          ? 'You can invite once you own a workspace. Ask a super admin.'
+          : required
+            ? 'Pick at least one: you invite people into workspaces you own.'
+            : 'They reach only the workspaces you pick. Leave all unchecked to grant some later.'}
+      </p>
+      {workspaces.length > 0 && (
+        <div className="mt-1 flex max-h-44 min-w-0 flex-col overflow-y-auto rounded-control border border-seam py-1">
+          {workspaces.map((workspace) => (
+            <label
+              key={workspace.id}
+              htmlFor={`${id}-${workspace.id}`}
+              className="flex min-h-8 min-w-0 cursor-pointer items-center gap-2.5 px-2.5 text-ui text-text transition-colors hover:bg-hover motion-reduce:transition-none coarse:min-h-11"
+            >
+              <Checkbox
+                id={`${id}-${workspace.id}`}
+                checked={picked.includes(workspace.id)}
+                onCheckedChange={(checked) => onChange(checked === true ? [...picked, workspace.id] : picked.filter((p) => p !== workspace.id))}
+              />
+              <span className="min-w-0 truncate">{workspace.name}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
