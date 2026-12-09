@@ -1,14 +1,12 @@
 import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
+import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
-import { toneClasses } from '@/components/ui/status-dot'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, errorSentence } from '@/lib/format'
 import { allowed } from '@/lib/permissions'
-import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
@@ -59,24 +57,10 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   )
   if (failed) {
     return (
-      <Callout tone="failed" className="rounded-control border border-transparent px-2 py-0 coarse:py-1">
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <WorkGroup
-              summary={<span className="line-clamp-2"><span className={cn('font-medium', toneClasses('failed').text)}>Wake failed</span>{!open && <> · {failure}</>}</span>}
-              expanded={open}
-              controls={aboutID}
-              wrap
-              onToggle={() => setOpen(!open)}
-            />
-          </div>
-          {wakeButton('secondary')}
-        </div>
-        <div id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm">
-          <p>{failure}</p>
-          <p className="mt-1 text-muted">Asleep since {at}. {about}</p>
-        </div>
-      </Callout>
+      <CalloutRow tone="failed" title="Wake failed" inline={failure} actions={wakeButton('secondary')} opensUp={opensUp}>
+        <p>{failure}</p>
+        <p className="mt-1 text-muted">Asleep since {at}. {about}</p>
+      </CalloutRow>
     )
   }
   return (

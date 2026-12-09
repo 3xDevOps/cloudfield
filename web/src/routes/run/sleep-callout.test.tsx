@@ -42,6 +42,24 @@ describe('SleepCallout', () => {
     expect(row.textContent).toBe('Wake failed')
   })
 
+  it('opens a failed wake downward at the top of the Terminal view and upward above the composer', () => {
+    const failed = record({ asleep_since: since, wake_error: 'scheduler: disk full' })
+    const view = render(<SleepCallout run={failed} />)
+    let row = screen.getByRole('button', { name: /Wake failed/ })
+    expect(row.compareDocumentPosition(document.getElementById(row.getAttribute('aria-controls')!)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    view.unmount()
+    render(<SleepCallout run={failed} opensUp />)
+    row = screen.getByRole('button', { name: /Wake failed/ })
+    expect(row.compareDocumentPosition(document.getElementById(row.getAttribute('aria-controls')!)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+
+  it('leaves no empty strip for the Wake a member who cannot steer is not offered', () => {
+    useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
+    const { container } = render(<SleepCallout run={record({ asleep_since: since, wake_error: 'scheduler: disk full' })} />)
+    expect(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })).toBeDefined()
+    expect(container.querySelector('div:empty')).toBeNull()
+  })
+
   it('offers no Wake to a member who cannot steer, nor for a closed session', () => {
     useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
     render(<SleepCallout run={record({ asleep_since: since })} />)
