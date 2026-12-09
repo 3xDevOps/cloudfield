@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { CircleAlert, CloudOff, Hourglass, KeyRound, LoaderCircle, LogIn, RefreshCw, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
+import { CircleAlert, CloudOff, Hourglass, KeyRound, LoaderCircle, LogIn, Plus, RefreshCw, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -310,13 +310,15 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
   const cli = useCommandName()
   const caps = useCapability()
   const link = useStore((s) => s.linkStatus)
+  const navigate = useStore((s) => s.navigate)
   const [switching, setSwitching] = useState<string | null>(null)
   const [switchError, setSwitchError] = useState<string | null>(null)
-  // Switching goes through the local gateway, which a dead token or a stopped gateway cannot reach.
+  // Switching and linking go through the local gateway, which a dead token or a stopped gateway cannot reach.
   const local = !dead && kind !== 'gateway'
   const servers = local && caps.hasLocal('link.switch') ? savedServers(link) : []
   const current = servers.find((server) => server.active)
   const others = servers.filter((server) => !server.active)
+  const canLink = local && caps.hasLocal('edge.link')
 
   const switchTo = async (name: string) => {
     setSwitchError(null)
@@ -368,30 +370,38 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
             </div>
           )}
 
-          {others.length > 0 && (
+          {(others.length > 0 || canLink) && (
             <div className="min-w-0 border-t border-seam pt-3">
               <h2 className="text-ui font-medium">Use another server</h2>
-              <ul aria-label="Other saved servers" className="flex min-w-0 flex-col">
-                {others.map((server) => (
-                  <li key={server.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
-                    <span className="shrink-0">{server.label}</span>
-                    <span className="min-w-0 flex-1 truncate text-muted">{server.addr}</span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      className="shrink-0"
-                      aria-label={`Switch to ${server.label}`}
-                      disabled={switching !== null}
-                      onClick={() => void switchTo(server.name)}
-                    >
-                      {switching === server.name && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
-                      {switching === server.name ? 'Switching…' : 'Switch'}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
+              {others.length > 0 && (
+                <ul aria-label="Other saved servers" className="flex min-w-0 flex-col">
+                  {others.map((server) => (
+                    <li key={server.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
+                      <span className="shrink-0">{server.label}</span>
+                      <span className="min-w-0 flex-1 truncate text-muted">{server.addr}</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="shrink-0"
+                        aria-label={`Switch to ${server.label}`}
+                        disabled={switching !== null}
+                        onClick={() => void switchTo(server.name)}
+                      >
+                        {switching === server.name && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
+                        {switching === server.name ? 'Switching…' : 'Switch'}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {switchError && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed select-text">{switchError}</p>}
+              {canLink && (
+                <Button type="button" size="sm" variant={others.length > 0 ? 'ghost' : 'secondary'} className={others.length > 0 ? '-ml-2' : 'mt-2'} disabled={switching !== null} onClick={() => navigate('onboarding', { link: 'another' })}>
+                  <Plus aria-hidden />
+                  Link another server
+                </Button>
+              )}
             </div>
           )}
 

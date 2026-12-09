@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { preloadChunks } from '@/components/lazy-chunk'
 import { FilesRoute } from '@/routes/files'
 import { useStore } from '@/store'
@@ -17,75 +18,123 @@ function seed(methods = ['files.tree', 'home.tree']) {
     workspaces: {},
     runs: {},
     identityKey: null,
+    filesScope: null,
+    activeWorkspace: workspace.id,
   })
   useStore.getState().setWorkspaces([workspace])
   useStore.getState().setRuns([run()])
 }
 
-function tree() {
-  return within(screen.getByRole('complementary', { name: 'Files' }))
-}
+const tree = () => within(screen.getByRole('tree'))
+const picker = () => screen.getByRole('combobox', { name: 'Location' })
 
 beforeAll(() => preloadChunks())
 
-describe('Files tree', () => {
+describe('Files page', () => {
   beforeEach(() => seed())
 
-  it('opens on the base branch with run checkouts and Home folded away', async () => {
+  it('opens on the active workspace’s base branch, and the picker lists My files first, then base branches and live sessions', async () => {
     const client = fakeApi({
       filesTree: vi.fn(async (params) => (params.run_id ? { entries: [file('run.txt')] } : { entries: [file('README.md')] })),
     })
     render(<FilesRoute params={{}} client={client} />)
 
-    expect(await tree().findByRole('button', { name: 'README.md' })).toBeDefined()
-    const checkouts = tree().getByRole('button', { name: /^Session checkouts/ })
-    const home = tree().getByRole('button', { name: /^Home ?~$/ })
-    expect(checkouts.getAttribute('aria-expanded')).toBe('false')
-    expect(home.getAttribute('aria-expanded')).toBe('false')
+    expect(await tree().findByRole('treeitem', { name: 'README.md' })).toBeDefined()
+    expect(screen.getByRole('tree', { name: 'main (base branch)' })).toBeDefined()
     expect(client.filesTree).not.toHaveBeenCalledWith(expect.objectContaining({ run_id: 'run_1' }))
     expect(client.homeTree).not.toHaveBeenCalled()
 
-    fireEvent.click(checkouts)
-    fireEvent.click(tree().getByRole('button', { name: 'rewrite the checkout flow' }))
-    expect(await tree().findByRole('button', { name: 'run.txt' })).toBeDefined()
+    await userEvent.click(picker())
+    const options = await screen.findAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      'My filesPrivate to you, shared by all your sessions',
+      'main (base branch)Saving makes a commit on main',
+      expect.stringMatching(/^rewrite the checkout flowWorking · \d+\w+$/),
+    ])
+    expect(options[2]!.getAttribute('title')).toBe('aether/run-1-checkout')
+    expect([...document.querySelectorAll('[cmdk-group-heading]')].map((heading) => heading.textContent)).toEqual(['Personal', 'main-repo'])
+    await userEvent.click(options[2]!)
+    expect(await tree().findByRole('treeitem', { name: 'run.txt' })).toBeDefined()
+    expect(useStore.getState().filesScope).toBe('run:run_1')
   })
 
-  it('opens with Home unfolded when a link asks for it', async () => {
-    seed(['home.tree'])
+  it('shows the actions that add files disabled on a base branch, saying where they work', async () => {
+    render(<FilesRoute params={{}} client={fakeApi({ filesTree: vi.fn(async () => ({ entries: [file('README.md')] })) })} />)
+    await tree().findByRole('treeitem', { name: 'README.md' })
+    const toolbar = within(screen.getByRole('toolbar', { name: 'File actions' }))
+    for (const name of ['Upload', 'New file', 'New folder']) expect(toolbar.getByRole('button', { name }).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(toolbar.getByRole('button', { name: 'New file' }))
+    expect(tree().queryByRole('textbox')).toBeNull()
+    await userEvent.hover(toolbar.getByRole('button', { name: 'Upload' }))
+    expect((await screen.findByRole('tooltip')).textContent).toBe('The base branch is view and edit only. Add files in My files or a session.')
+    expect(screen.getByText('Select a file to view it')).toBeDefined()
+  })
+
+  it('shows nothing of the location it left while the new one is read', async () => {
+    const read = Promise.withResolvers<Entries>()
+    const client = fakeApi({ filesTree: vi.fn(async (params) => (params.run_id ? read.promise : { entries: [file('README.md')] })) })
+    render(<FilesRoute params={{}} client={client} />)
+    await tree().findByRole('treeitem', { name: 'README.md' })
+
+    await userEvent.click(picker())
+    await userEvent.click((await screen.findAllByRole('option'))[2]!)
+    await waitFor(() => expect(screen.getByRole('tree', { name: 'aether/run-1-checkout' })).toBeDefined())
+    expect(tree().queryAllByRole('treeitem')).toEqual([])
+    expect(tree().getByText('Loading files…')).toBeDefined()
+
+    read.resolve({ entries: [file('run.txt')] })
+    expect(await tree().findByRole('treeitem', { name: 'run.txt' })).toBeDefined()
+  })
+
+  it('opens My files when a link asks for it', async () => {
     const client = fakeApi({ homeTree: vi.fn(async () => ({ entries: [{ name: '.claude', kind: 'dir' as const, size: 0 }] })) })
     render(<FilesRoute params={{ home: 'open' }} client={client} />)
 
-    expect(await tree().findByRole('button', { name: '.claude' })).toBeDefined()
-    expect(tree().getByRole('button', { name: /^Home ?~$/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(await tree().findByRole('treeitem', { name: '.claude' })).toBeDefined()
+    expect(picker().textContent).toBe('My files')
+    await waitFor(() => expect(useStore.getState().filesScope).toBe('home'))
   })
 
-  it('does not strand a pending Home listing when another run invalidates', async () => {
+  it('leaves My files for the scope of a tab picked after a link asked for the home', async () => {
+    const client = fakeApi({
+      filesTree: vi.fn(async () => ({ entries: [file('README.md')] })),
+      homeTree: vi.fn(async () => ({ entries: [file('notes.md')] })),
+    })
+    const Routed = () => <FilesRoute params={useStore((s) => s.route.params)} client={client} />
+    act(() => useStore.getState().navigate('files'))
+    render(<Routed />)
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
+    await screen.findByRole('tab', { name: /README\.md/ })
+
+    act(() => useStore.getState().navigate('files', { home: 'open' }))
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'notes.md' }))
+    await screen.findByRole('tab', { name: /notes\.md/ })
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /README\.md/ }))
+    await waitFor(() => expect(picker().textContent).toBe('main (base branch)'))
+  })
+
+  it('does not strand a pending My files listing when another run invalidates', async () => {
     seed(['home.tree'])
     const pending = Promise.withResolvers<Entries>()
     const client = fakeApi({ homeTree: vi.fn(() => pending.promise) })
     render(<FilesRoute params={{}} client={client} />)
-    fireEvent.click(await tree().findByRole('button', { name: /^Home ?~$/ }))
 
     await waitFor(() => expect(client.homeTree).toHaveBeenCalledWith(''))
     act(() => useStore.getState().invalidateRun('unrelated-run'))
 
     pending.resolve({ entries: [file('settings.json')] })
-    expect(await tree().findByRole('button', { name: 'settings.json' })).toBeDefined()
+    expect(await tree().findByRole('treeitem', { name: 'settings.json' })).toBeDefined()
   })
 
   it('does not restore an invalidated run tree after its view unmounts', async () => {
     seed(['files.tree'])
+    useStore.getState().setFilesScope('run:run_1')
     const pending = Promise.withResolvers<Entries>()
     const runTree = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ entries: [file('current.txt')] })
     const client = fakeApi({
       filesTree: vi.fn((params) => (params.run_id ? runTree() : Promise.resolve({ entries: [] }))),
     })
-    const openCheckout = async () => {
-      fireEvent.click(await tree().findByRole('button', { name: /^Session checkouts/ }))
-      fireEvent.click(tree().getByRole('button', { name: 'rewrite the checkout flow' }))
-    }
     const view = render(<FilesRoute params={{}} client={client} />)
-    await openCheckout()
     await waitFor(() => expect(runTree).toHaveBeenCalledTimes(1))
     view.unmount()
     act(() => useStore.getState().invalidateRun('run_1'))
@@ -94,9 +143,26 @@ describe('Files tree', () => {
       await pending.promise
     })
     render(<FilesRoute params={{}} client={client} />)
-    await openCheckout()
-    expect(await tree().findByRole('button', { name: 'current.txt' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'stale.txt' })).toBeNull()
+    expect(await tree().findByRole('treeitem', { name: 'current.txt' })).toBeDefined()
+    expect(screen.queryByRole('treeitem', { name: 'stale.txt' })).toBeNull()
+  })
+
+  it('switches the picker to the scope of a tab opened from another one', async () => {
+    seed(['files.tree', 'home.tree'])
+    const client = fakeApi({
+      filesTree: vi.fn(async () => ({ entries: [file('README.md')] })),
+      homeTree: vi.fn(async () => ({ entries: [file('notes.md')] })),
+    })
+    render(<FilesRoute params={{}} client={client} />)
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
+    await userEvent.click(picker())
+    await userEvent.click((await screen.findAllByRole('option'))[0]!)
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'notes.md' }))
+    await screen.findByRole('tab', { name: /notes\.md/ })
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /README\.md/ }))
+    await waitFor(() => expect(picker().textContent).toBe('main (base branch)'))
+    expect(tree().getByRole('treeitem', { name: 'README.md' }).getAttribute('aria-current')).toBe('true')
   })
 })
 
@@ -111,15 +177,9 @@ describe('Files editor', () => {
   }
 
   async function openAndEdit(client: ReturnType<typeof readmeApi>, runID = '') {
+    if (runID) useStore.getState().setFilesScope(`run:${runID}`)
     render(<FilesRoute params={{}} client={client} />)
-    if (runID) {
-      fireEvent.click(await tree().findByRole('button', { name: /^Session checkouts/ }))
-      fireEvent.click(tree().getByRole('button', { name: 'rewrite the checkout flow' }))
-      await waitFor(() => expect(tree().getAllByRole('button', { name: 'README.md' })).toHaveLength(2))
-      fireEvent.click(tree().getAllByRole('button', { name: 'README.md' })[1])
-    } else {
-      fireEvent.click(await tree().findByRole('button', { name: 'README.md' }))
-    }
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
     const key = filesKey(workspace.id, runID, 'README.md')
     await waitFor(() => expect(useStore.getState().documents[key]?.loading).toBe(false))
     act(() => useStore.getState().updateDraft(key, '# project\nedited\n'))
@@ -129,7 +189,7 @@ describe('Files editor', () => {
     const client = readmeApi()
     await openAndEdit(client)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Commit to main…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Commit…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Commit to main' }))
     expect(dialog.getByText(/it does not push upstream/)).toBeDefined()
     expect(client.filesWrite).not.toHaveBeenCalled()
@@ -151,7 +211,7 @@ describe('Files editor', () => {
     vi.mocked(client.filesWrite).mockRejectedValue(new Error('files.write: stale revision'))
     await openAndEdit(client)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Commit to main…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Commit…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Commit to main' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Commit' }))
     expect(await dialog.findByText('files.write: stale revision')).toBeDefined()
@@ -161,7 +221,7 @@ describe('Files editor', () => {
   it('closes an open file from its tab with Delete, and the tab list holds only tabs', async () => {
     const client = readmeApi()
     render(<FilesRoute params={{}} client={client} />)
-    fireEvent.click(await tree().findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
     const tabs = await screen.findByRole('tablist', { name: 'Open files' })
     expect(within(tabs).queryAllByRole('button')).toHaveLength(0)
 
@@ -178,39 +238,26 @@ describe('Files editor', () => {
       expect(client.filesWrite).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'run_1', path: 'README.md' })),
     )
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Changes vs base' })).toBeDefined()
-  })
-
-  it('offers reload and discard when the server refuses a stale revision', async () => {
-    const client = readmeApi()
-    vi.mocked(client.filesWrite).mockRejectedValue(new Error('files.write: stale revision'))
-    await openAndEdit(client, 'run_1')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    const alert = within(await screen.findByRole('alert'))
-    expect(alert.getByText('files.write: stale revision')).toBeDefined()
-    expect(alert.getByRole('button', { name: 'Reload from server' })).toBeDefined()
-    expect(alert.getByRole('button', { name: 'Discard edits' })).toBeDefined()
+    expect(screen.getByRole('tab', { name: 'Changes' })).toBeDefined()
   })
 })
 
 describe('Files on a phone', () => {
   beforeEach(() => seed(['files.tree']))
 
-  it('shows the tree until a file opens, then keeps it in a side sheet', async () => {
+  it('shows the tree until a file opens, then swaps to the editor, whose Files button swaps back', async () => {
     atViewport(412, { pointer: 'coarse' })
     const client = fakeApi({ filesTree: vi.fn(async () => ({ entries: [file('README.md'), file('agent.sh')] })) })
     render(<FilesRoute params={{}} client={client} />)
 
-    fireEvent.click(await tree().findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
     const viewer = await screen.findByRole('article')
-    expect(within(viewer).getByText('README.md', { selector: 'p' })).toBeDefined()
+    expect(within(viewer).getByTitle('README.md').textContent).toBe('README.md')
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
 
-    fireEvent.click(within(viewer).getByRole('button', { name: 'Browse' }))
-    const sheet = within(await screen.findByRole('dialog', { name: 'Files' }))
-    fireEvent.click(sheet.getByRole('button', { name: 'agent.sh' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Files' })).toBeNull())
-    expect(within(screen.getByRole('article')).getByText('agent.sh', { selector: 'p' })).toBeDefined()
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Files' }))
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Files' })).getByRole('treeitem', { name: 'agent.sh' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull())
+    expect(within(screen.getByRole('article')).getByTitle('agent.sh').textContent).toBe('agent.sh')
   })
 })

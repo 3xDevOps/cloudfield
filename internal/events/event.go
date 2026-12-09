@@ -388,7 +388,8 @@ type RunDiffPayload struct {
 	// NotCurrent is set, by the server's watch alone, when a snapshot
 	// failed: the event carries no stats or trees, and the previous
 	// snapshot no longer shows the checkout. The next snapshot that
-	// succeeds publishes without it.
+	// succeeds publishes without it. A VM's failed snapshot sends its
+	// error here; the server takes nothing else from it.
 	NotCurrent *DiffNotCurrent `json:"not_current,omitempty"`
 }
 
@@ -397,6 +398,9 @@ type RunDiffPayload struct {
 type DiffNotCurrent struct {
 	Since time.Time `json:"since"`
 	Error string    `json:"error"`
+	// Reported is the error a session's VM reported for its failed
+	// snapshot, as plain text, shown as the session's own words.
+	Reported string `json:"reported,omitempty"`
 }
 
 func (RunDiffPayload) EventType() Type { return TypeRunDiff }

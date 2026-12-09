@@ -15,6 +15,7 @@ import type {
   LinearTeam,
   AttentionItem,
   QuestionAnswerResult,
+  QuestionHistoryItem,
   BudgetReport,
   ChildLimits,
   ChildSettings,
@@ -75,6 +76,7 @@ import type {
   MergeProposal,
   Overlap,
   PresenceEntry,
+  PublishRefusal,
   PullResult,
   PullSwitchResult,
   RecordedPullRequest,
@@ -127,7 +129,10 @@ import type {
   WorkspaceMirrorAuth,
   WorkspaceMirrorResult,
   FileDiff,
+  FileDownload,
   FileRead,
+  FilesFindResult,
+  FilesSearchResult,
   FilesTreeResult,
   Permission,
   CloseOutcome,
@@ -795,6 +800,8 @@ export const api = {
   questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
   questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
+  /** `before` is the `next` of the page before. */
+  questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
   assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
@@ -1181,6 +1188,9 @@ export const api = {
     call<{ run: Run }>('run.archive', { run_id: runID, archived }).then((r) => r.run),
   runRelaunch: (runID: string) =>
     call<{ run: Run }>('run.relaunch', { run_id: runID }).then((r) => r.run),
+  /** Publishes an ended session's unpublished branches again now; answers those still unpublished. */
+  runRepublish: (runID: string) =>
+    call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),
   runSeen: (runID: string) =>
     call<{ run: Run }>('run.seen', { run_id: runID }).then((r) => r.run),
   /** The server's push key, and whether the browser behind `endpoint` is subscribed. */
@@ -1222,12 +1232,22 @@ export const api = {
     ),
   filesTree: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
     call<FilesTreeResult>('files.tree', params),
+  filesFind: (params: { workspace_id: string; run_id?: string; repo?: string }) =>
+    call<FilesFindResult>('files.find', params),
+  filesSearch: (params: { workspace_id: string; run_id?: string; repo?: string; query: string; regex?: boolean; case_sensitive?: boolean }, signal?: AbortSignal) =>
+    call<FilesSearchResult>('files.search', params, signal),
   filesRead: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
     call<FileRead>('files.read', params),
   filesWrite: (params: { workspace_id: string; run_id?: string; repo?: string; path: string; content: string; revision: string }) =>
     call<FileRead>('files.write', params),
-  filesUpload: (params: { workspace_id: string; run_id: string; repo?: string; path: string; content_base64: string }) =>
-    call<unknown>('files.upload', params),
+  filesUpload: (params: { workspace_id: string; run_id: string; repo?: string; path: string; content_base64: string; overwrite?: boolean }, signal?: AbortSignal) =>
+    call<unknown>('files.upload', params, signal),
+  filesDownload: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
+    call<FileDownload>('files.download', params),
+  filesRename: (params: { workspace_id: string; run_id: string; repo?: string; from: string; to: string }) =>
+    call<unknown>('files.rename', params),
+  filesRemove: (params: { workspace_id: string; run_id: string; repo?: string; path: string }) =>
+    call<unknown>('files.remove', params),
   homeTree: (path: string) => call<FilesTreeResult>('home.tree', { path }),
   homeRead: (path: string) => call<FileRead>('home.read', { path }),
   homeWrite: (params: { path: string; content: string; revision: string }) =>
@@ -1235,10 +1255,9 @@ export const api = {
   homeMkdir: (path: string) => call<unknown>('home.mkdir', { path }),
   homeRename: (from: string, to: string) => call<unknown>('home.rename', { from, to }),
   homeRemove: (path: string) => call<unknown>('home.remove', { path }),
-  homeUpload: (path: string, contentBase64: string, overwrite: boolean) =>
-    call<unknown>('home.upload', { path, content_base64: contentBase64, overwrite }),
-  homeDownload: (path: string) =>
-    call<{ content_base64: string; size: number }>('home.download', { path }),
+  homeUpload: (path: string, contentBase64: string, overwrite: boolean, signal?: AbortSignal) =>
+    call<unknown>('home.upload', { path, content_base64: contentBase64, overwrite }, signal),
+  homeDownload: (path: string) => call<FileDownload>('home.download', { path }),
   filesDiff: (runID: string, path: string, repo?: string) =>
     call<FileDiff>('files.diff', { run_id: runID, path, ...(repo ? { repo } : {}) }),
   disk: (signal?: AbortSignal) => get<DiskUsage>('/disk', signal),

@@ -321,12 +321,8 @@ func parseLeadingArg(fs *flag.FlagSet, args []string) (string, error) {
 func printHelp(w io.Writer) {
 	name := cli.SelfCommand()
 	_, _ = fmt.Fprintf(w, "usage: %s <command> [args]\n", name)
-	if name == "cfd" {
-		if cli.SelfRunsAs("cloudfield") {
-			_, _ = fmt.Fprintln(w, "aether and cloudfield still work in place of cfd")
-		} else {
-			_, _ = fmt.Fprintln(w, "aether still works in place of cfd")
-		}
+	if name == "cfd" && cli.SelfRunsAs("cloudfield") {
+		_, _ = fmt.Fprintln(w, "cloudfield still works in place of cfd")
 	}
 	var b strings.Builder
 	b.WriteString("\ncommands:\n")

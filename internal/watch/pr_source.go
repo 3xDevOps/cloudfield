@@ -224,7 +224,7 @@ func (p *PRs) snapshot(ctx context.Context, member domain.MemberID, repo string,
 		var s github.Snapshot
 		if json.Unmarshal(saved.Snapshot, &s) == nil {
 			if recent = !fresh && p.now().Sub(saved.CheckedAt) < prReuse; recent && (!ci || s.RequiredRead) {
-				s.Reused = true
+				s.Reused, s.ReadAt = true, saved.CheckedAt
 				return s, false, nil
 			}
 			prev = &s
@@ -245,7 +245,7 @@ func (p *PRs) snapshot(ctx context.Context, member domain.MemberID, repo string,
 		return github.Snapshot{}, false, err
 	}
 	// A recent snapshot is read again only for the required checks.
-	snap.Reused = recent
+	snap.Reused, snap.ReadAt = recent, checkedAt
 	snap.HeadSince = p.now()
 	if prev != nil && prev.HeadSHA == snap.HeadSHA && !prev.HeadSince.IsZero() {
 		snap.HeadSince = prev.HeadSince
@@ -501,7 +501,8 @@ func (p *PRs) refreshRun(ctx context.Context, t prTarget, snap github.Snapshot) 
 		return fmt.Errorf("record session %s pull request: %w", t.run, err)
 	}
 	if err := p.store.ObserveRunPullRequest(ctx, &store.RunPullRequest{
-		RunID: t.run, Repository: t.repo, Number: t.number, URL: snap.URL, State: snap.State, MergedAt: snap.MergedAt, ObservedAt: p.now().UTC(),
+		RunID: t.run, Repository: t.repo, Number: t.number, URL: snap.URL, State: snap.State, Title: snap.Title, HeadBranch: snap.HeadRef, BaseBranch: snap.BaseRef,
+		Draft: &snap.Draft, MergedAt: snap.MergedAt, ObservedAt: p.now().UTC(),
 	}); err != nil {
 		return fmt.Errorf("record session %s pull request: %w", t.run, err)
 	}
@@ -521,7 +522,13 @@ func (p *PRs) refreshRun(ctx context.Context, t prTarget, snap github.Snapshot) 
 }
 
 // prChanged is sshd's rule for recording a run's pull request: a merge is
-// final, and anything else that differs is news.
+// final, and anything else that differs is news. A reused read older than
+// the record, which sshd may have just written, counts only for a merge.
 func prChanged(recorded *store.RunPullRequest, snap github.Snapshot) bool {
-	return recorded.State != "merged" && recorded.State != snap.State || recorded.MergedAt == nil && snap.MergedAt != nil
+	if snap.Reused && !snap.ReadAt.After(recorded.ObservedAt) {
+		return recorded.MergedAt == nil && snap.MergedAt != nil
+	}
+	return recorded.State != "merged" && recorded.State != snap.State || recorded.MergedAt == nil && snap.MergedAt != nil ||
+		snap.Title != "" && snap.Title != recorded.Title || snap.Draft != (recorded.Draft != nil && *recorded.Draft) ||
+		snap.HeadRef != "" && snap.HeadRef != recorded.HeadBranch || snap.BaseRef != "" && snap.BaseRef != recorded.BaseBranch
 }

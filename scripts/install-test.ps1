@@ -554,8 +554,8 @@ func main() {
             'fixture stdout progress',
             ('      installed {0}' -f $freshDesktop),
             '  open Cloudfield from the Start menu, or link from a new terminal:',
-            'aether link <server-host>      # on a tailnet: the server''s tailnet name',
-            'aether link --claim <code>     # with the claim link server setup printed',
+            'cfd link <server-host>         # on a tailnet: the server''s tailnet name',
+            'cfd link --claim <code>        # with the claim code server setup printed',
             ('done: Cloudfield {0} installed in ' -f $version))) {
         Assert-AetherTest ($result.Stdout.Contains($expected)) ("fresh install output lacks [{0}]: {1}" -f $expected, $result.Output)
     }
@@ -666,7 +666,7 @@ func main() {
     Assert-AetherTest (Test-Path -LiteralPath $launched) 'the shortcut did not start its target'
     $missingFailure = Open-AetherDesktop (Join-Path $launchCase 'missing.lnk')
     Assert-AetherTest (-not [string]::IsNullOrWhiteSpace($missingFailure)) 'a missing shortcut was reported as started'
-    Assert-AetherEqual '`aether gui build` printed no launcher' (Open-AetherDesktop $null) 'no launcher was not reported'
+    Assert-AetherEqual 'the desktop app build printed no launcher' (Open-AetherDesktop $null) 'no launcher was not reported'
 
     Assert-AetherTest ($result.Stderr.Contains('fixture stderr progress')) ("desktop build stderr did not reach the console: " + $result.Output)
     Assert-AetherTest (-not $result.Stderr.Contains('NativeCommandError')) ("desktop build stderr became an error record: " + $result.Stderr)
@@ -812,8 +812,8 @@ catch {
             AETHER_GUI_FAIL = '1'
         }
         Assert-AetherEqual 0 $result.ExitCode ("wrapper under {0} failed: {1}" -f $operator, $result.Output)
-        Assert-AetherTest ($result.Stdout.Contains('caller caught: aether gui build exited with code 23. The CLI is installed; rerun: ')) ("installer under {0} did not throw to its caller: {1}" -f $operator, $result.Output)
-        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: aether gui build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
+        Assert-AetherTest ($result.Stdout.Contains('caller caught: the desktop app build exited with code 23. The CLI is installed; rerun: ')) ("installer under {0} did not throw to its caller: {1}" -f $operator, $result.Output)
+        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: the desktop app build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
         Assert-AetherTest ($result.Stderr.Contains('fixture desktop failure')) ("desktop failure output did not reach the console: " + $result.Output)
         Assert-AetherEqual 1 ([regex]::Matches($result.Stderr, 'exited with code 23').Count) ("desktop failure under {0} printed the error more than once: {1}" -f $operator, $result.Stderr)
         Assert-AetherTest (Test-Path -LiteralPath (Join-Path $failureBin 'aether.exe') -PathType Leaf) 'desktop failure lost the installed CLI'

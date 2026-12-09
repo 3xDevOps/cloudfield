@@ -238,7 +238,7 @@ func TestCommitAllFailsFastOnAPassphraseProtectedKey(t *testing.T) {
 // server's temp directory, so a test can see one is not left behind.
 func tempSigningKeyFiles(t *testing.T) []string {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(os.TempDir(), "aether-signing-*"))
+	matches, err := filepath.Glob(filepath.Join(os.TempDir(), "cloudfield-signing-*"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,10 @@ func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 		t.Fatalf("checkout HEAD = %q, want captured commit %q", got, first)
 	}
 	if got, _ := e.git(ctx, checkout, "config", cfgBase); got != first {
-		t.Fatalf("aether.base = %q, want captured commit %q", got, first)
+		t.Fatalf("%s = %q, want captured commit %q", cfgBase, got, first)
+	}
+	if old, oldErr := e.git(ctx, checkout, "config", "--get-regexp", `^aether\.`); oldErr == nil {
+		t.Errorf("a new checkout carries the keys of earlier releases: %s", old)
 	}
 	meta, err := e.readRunMeta("run-at")
 	if err != nil {

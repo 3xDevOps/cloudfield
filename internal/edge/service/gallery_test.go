@@ -99,7 +99,7 @@ func galleryStates(t *testing.T) []galleryState {
 	join := struct {
 		App  template.URL
 		Link string
-	}{template.URL("aether://join?edge=https%3A%2F%2Frelay.example.test&server=" + moss.ID + "&invitation=inv-abcdefghjk"),
+	}{template.URL("cloudfield://join?edge=https%3A%2F%2Frelay.example.test&server=" + moss.ID + "&invitation=inv-abcdefghjk"),
 		"https://relay.example.test/join/" + moss.ID + "/inv-abcdefghjk"}
 
 	return []galleryState{

@@ -47,7 +47,7 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 	checkouts := []runtime.Mount{{HostPath: checkout, ContainerPath: "/workspace"}}
 	mounts := []runtime.Mount{
 		{HostPath: memberHome, ContainerPath: "/root", Overlay: filepath.Join(dir, "overlay")},
-		{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"},
+		{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json", Kind: runtime.MountPinned},
 		{HostPath: bin, ContainerPath: "/opt/aether/aether-server", ReadOnly: true, Kind: runtime.MountServerBinary},
 		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
 		{HostPath: signing, ContainerPath: "/run/aether-signing", ReadOnly: true},
@@ -71,7 +71,7 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 	wantMounts := []guest.Mount{
 		{Volume: guest.VolumeShare, Source: "0", Target: "/workspace"},
 		{Volume: guest.VolumeHome, Source: "0", Target: "/root", Overlay: true},
-		{Volume: guest.VolumeHome, Source: "1", Target: "/root/.claude/.credentials.json"},
+		{Volume: guest.VolumeHome, Source: "1", Target: "/root/.claude/.credentials.json", Pinned: true},
 		{Volume: guest.VolumeHelper, Source: ".", Target: "/opt/aether/aether-server", ReadOnly: true},
 		{Volume: guest.VolumeHome, Source: "2", Target: "/run/aether", ReadOnly: true},
 		{Volume: guest.VolumeCache, Source: ".", Target: "/aether-cache"},

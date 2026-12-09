@@ -239,6 +239,9 @@ type RunController interface {
 	// PublishRefusals says which branches of an ended session Cloudfield
 	// has not published.
 	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
+	// RetryPublish publishes the unpublished branches of run, which has
+	// ended on this server, again now and answers those still unpublished.
+	RetryPublish(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error)
 	// RefreshMemberCoAuthors rewrites the co-author list of every live run
 	// that credits member, after their git identity changed.
 	RefreshMemberCoAuthors(ctx context.Context, member domain.MemberID)

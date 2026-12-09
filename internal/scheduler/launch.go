@@ -483,6 +483,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		entry.killRequested = true
 		entry.killActor = pending.killActor
 		entry.killBy = pending.killBy
+		entry.killAllowed = pending.killAllowed
 	}
 	err := s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunQueued, domain.RunProvisioning, "", actor.ID)
 	if err == nil {
@@ -626,7 +627,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		return s.failContainer(ctx, entry, cid, "start diff watch", derr)
 	}
 	s.mu.Lock()
-	if entry.killRequested {
+	if entry.killStandsLocked() {
 		err = errKillRequested
 	} else {
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
@@ -810,8 +811,15 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
 	}
-	killed := entry.killRequested
+	killed, killActor := entry.killStandsLocked(), entry.killActor
+	unshown := killed && !entry.killShown
+	if killed {
+		entry.killShown = true
+	}
 	s.mu.Unlock()
+	if unshown {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
+	}
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
@@ -907,25 +915,27 @@ func (s *Scheduler) lockRunCaches(home, account domain.MemberID) func() {
 // a consistent state.
 func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cause error) {
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	s.mu.Lock()
 	entry := s.runs[run.ID]
-	killed := entry != nil && entry.killRequested
+	// A stop that already ended the launch is not asked again.
+	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
 	var killBy domain.RunID
+	unshown := false
 	if killed {
 		killActor, killBy = entry.killActor, entry.killBy
+		unshown = !entry.killShown
+		entry.killShown = true
 	}
 	s.mu.Unlock()
-	if killed && run.Worktree != "" {
-		if _, cerr := s.commitAll(ctx, run.ID, "wip: "+taskLine(run.Task)); cerr != nil {
-			slog.Warn("scheduler: wip commit on kill", "run", run.ID, "error", cerr)
-		}
-		if _, perr := s.cfg.Git.PublishRunBranch(ctx, run.ID); perr != nil {
-			slog.Warn("scheduler: publish branch on kill", "run", run.ID, "error", perr)
-		}
+	if unshown {
+		s.publishTimeline(context.Background(), run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
 	}
+	if killed && run.Worktree != "" {
+		s.finalCommitPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	s.mu.Lock()
 	var err error
 	if killed {

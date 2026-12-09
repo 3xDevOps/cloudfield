@@ -9,6 +9,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 interface Frame {
   list: number
@@ -66,7 +67,7 @@ test('a Chat returned to paints its first frame at the scroll position it settle
   const rows = titles.map((title) => page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' }).getByRole('button', { name: new RegExp(title) }))
   for (const [n, row] of rows.entries()) {
     await row.click()
-    await page.getByRole('tab', { name: 'Chat' }).click()
+    await new SessionViews(page).show('Chat')
     await expect(log.getByText(`run-chat-${n} ask 39 line 0`)).toBeVisible()
   }
 

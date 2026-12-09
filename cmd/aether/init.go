@@ -34,7 +34,7 @@ func runInit(args []string) error {
 	if runtime.GOOS == "windows" {
 		// The server is Linux-only, so there is nothing to prepare here
 		// and the default data directory would land on the current drive.
-		return errors.New("aether init prepares a Linux server data directory; run it on the server box")
+		return errors.New(named("cloudfield init prepares a Linux server data directory; run it on the server box"))
 	}
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
@@ -68,8 +68,8 @@ func runInit(args []string) error {
 	fmt.Printf("  cloudfield-server serve --data-dir %s --addr :2222\n", abs)
 	fmt.Println()
 	fmt.Println("then from a client:")
-	fmt.Println("  aether link <host>:2222")
-	fmt.Println("  aether link <host>:2222 --invite <code>   # non-tailnet join")
+	fmt.Println("  cloudfield link <host>:2222")
+	fmt.Println("  cloudfield link <host>:2222 --invite <code>   # non-tailnet join")
 	return nil
 }
 

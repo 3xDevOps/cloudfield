@@ -15,7 +15,7 @@ import {
 import { AskAssistantButton } from '@/components/assistant/ask'
 import { CloseWarnings, useCloseCheck, warningScroll } from '@/components/close-warnings'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
+import { CalloutRow } from '@/components/ui/callout'
 import { api, ApiError } from '@/lib/api'
 import { closeWarned } from '@/lib/close-check'
 import { errorSentence } from '@/lib/format'
@@ -216,12 +216,15 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     const label = session?.state?.auth?.authStatus?.label
     const methods = session?.state?.auth_methods ?? []
     return (
-      <Callout
+      <CalloutRow
         tone="needs-you"
         title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
+        inline={failure.detail || (signedOut?.login_blocks_launch && signedOut.login_problem) || addedRefused || label}
+        // Signing in again does not fix a session on an added login; only its steps say so.
+        defaultOpen={!!added && signIn}
         actions={
           <>
-            {signIn && <Button size="sm" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
+            {signIn && <Button size="sm" hint={addedName ? undefined : `Opens the sign-in dialog; ${then}`} onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
             <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
             {stopped && retryButton('secondary')}
             <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
@@ -250,14 +253,15 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
             {methods.map((method) => <li key={method.id}>{method.name}{method.description ? `: ${method.description}` : ''}</li>)}
           </ul>
         )}
-        {failure.detail && <pre className="mt-1 font-code text-ui-sm break-words whitespace-pre-wrap text-muted">{failure.detail}</pre>}
-      </Callout>
+        {failure.detail && <pre className="mt-1 max-h-40 overflow-y-auto font-code text-ui-sm break-words whitespace-pre-wrap text-muted">{failure.detail}</pre>}
+      </CalloutRow>
     )
   }
   return (
-    <Callout
+    <CalloutRow
       tone="failed"
       title={failure.title}
+      inline={failure.detail?.match(/^\w*Error: .*/m)?.[0] ?? failure.detail}
       actions={
         <>
           {retryButton()}
@@ -267,6 +271,6 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       }
     >
       {failure.detail && <pre className="max-h-40 overflow-y-auto font-code text-ui-sm break-words whitespace-pre-wrap">{failure.detail}</pre>}
-    </Callout>
+    </CalloutRow>
   )
 }

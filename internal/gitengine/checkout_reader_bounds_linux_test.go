@@ -2,8 +2,11 @@ package gitengine
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/rand"
+	"crypto/sha1" //nolint:gosec // git names sha1 objects by their SHA-1.
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -44,17 +47,12 @@ func refreshReader(ctx context.Context, e *Engine, checkout string) (string, err
 	return e.checkoutReader(ctx, readerRun, checkout)
 }
 
-// readerBytes is the size of the distinct files under the run's checkout
-// reader.
-func readerBytes(t *testing.T, e *Engine) int64 {
+// treeBytes is the size of the distinct files under dir.
+func treeBytes(t *testing.T, dir string) int64 {
 	t.Helper()
-	store, err := e.snapshotStorePath(readerRun)
-	if err != nil {
-		t.Fatal(err)
-	}
 	seen := map[uint64]bool{}
 	var total int64
-	err = filepath.WalkDir(filepath.Join(store, checkoutReaderDir), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -174,11 +172,24 @@ func TestServerStartsPastAStoreItCannotPointAtTheReader(t *testing.T) {
 	}
 }
 
-// TestCheckoutReaderCopiesAFileOnceWhateverItsNames gives one file ten pack
-// names, each with its own index, and then an eleventh.
-func TestCheckoutReaderCopiesAFileOnceWhateverItsNames(t *testing.T) {
+// linkScratch links the checkout's objects into a new scratch folder, as a
+// fetch or a commit does, and returns the folder.
+func linkScratch(t *testing.T, checkout string) (string, error) {
+	t.Helper()
+	objects, err := os.OpenRoot(filepath.Join(checkout, ".git", "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = objects.Close() }()
+	scratch := t.TempDir()
+	return scratch, linkCheckoutObjects(t.Context(), objects, filepath.Join(scratch, "objects"), &objectCopies{dir: filepath.Join(scratch, "copies")})
+}
+
+// TestLinkingObjectsCopiesAFileOnceWhateverItsNames gives one file ten pack
+// names, each with its own index.
+func TestLinkingObjectsCopiesAFileOnceWhateverItsNames(t *testing.T) {
 	const size = 8 << 20
-	e, checkout := writeCheckout(t, readerWS, readerRun)
+	_, checkout := writeCheckout(t, readerWS, readerRun)
 	runCheckoutGit(t, checkout, "repack", "-adq")
 	_, idx, dir := readerPack(t, checkout)
 	randomFile(t, filepath.Join(dir, "pack-a0.pack"), size)
@@ -194,33 +205,29 @@ func TestCheckoutReaderCopiesAFileOnceWhateverItsNames(t *testing.T) {
 		name(i)
 	}
 	refuseCheckoutLinks(t, syscall.EPERM)
-	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
-		t.Fatalf("refresh: %v", err)
+	maxObjectCopyBytes = 2 * size
+	scratch, err := linkScratch(t, checkout)
+	if err != nil {
+		t.Fatalf("link: %v", err)
 	}
-	if got := readerBytes(t, e); got > 2*size {
-		t.Fatalf("the reader holds %d bytes for one %d-byte file", got, size)
-	}
-	name(10)
-	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
-		t.Fatalf("refresh: %v", err)
-	}
-	if got := readerBytes(t, e); got > 2*size {
-		t.Fatalf("the reader holds %d bytes for one %d-byte file after another name", got, size)
+	if got := treeBytes(t, scratch); got > 2*size {
+		t.Fatalf("the scratch folder holds %d bytes for one %d-byte file", got, size)
 	}
 }
 
-func TestCheckoutReaderRefusesAFileAtTheLinkLimit(t *testing.T) {
+func TestLinkingObjectsRefusesAFileAtTheLinkLimit(t *testing.T) {
 	const size = 8 << 20
-	e, checkout := writeCheckout(t, readerWS, readerRun)
+	_, checkout := writeCheckout(t, readerWS, readerRun)
 	runCheckoutGit(t, checkout, "repack", "-adq")
 	_, idx, dir := readerPack(t, checkout)
 	randomFile(t, filepath.Join(dir, "pack-a0.pack"), size)
 	readerCopy(t, idx, filepath.Join(dir, "pack-a0.idx"))
 	refuseCheckoutLinks(t, syscall.EMLINK)
-	if _, err := refreshReader(t.Context(), e, checkout); !errors.Is(err, syscall.EMLINK) {
-		t.Fatalf("refresh = %v, want %v", err, syscall.EMLINK)
+	scratch, err := linkScratch(t, checkout)
+	if !errors.Is(err, syscall.EMLINK) {
+		t.Fatalf("link = %v, want %v", err, syscall.EMLINK)
 	}
-	if got := readerBytes(t, e); got >= size {
+	if got := treeBytes(t, scratch); got >= size {
 		t.Fatalf("the reader copied %d bytes of a file it may not link", got)
 	}
 }
@@ -244,12 +251,31 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 			}
 		}
 	}
+	// loose writes files distinct blobs as loose objects under objects.
+	loose := func(t *testing.T, objects string, files int) {
+		t.Helper()
+		for i := range files {
+			body := fmt.Sprintf("made-up blob %d\n", i)
+			var data bytes.Buffer
+			z := zlib.NewWriter(&data)
+			_, _ = fmt.Fprintf(z, "blob %d\x00%s", len(body), body)
+			_ = z.Close()
+			sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(body), body))) //nolint:gosec // git's object id.
+			id := hex.EncodeToString(sum[:])
+			if err := os.MkdirAll(filepath.Join(objects, id[:2]), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(objects, id[:2], id[2:]), data.Bytes(), 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, c := range []struct {
 		name  string
 		plant func(t *testing.T, e *Engine, checkout string)
 	}{
 		{"loose objects", func(t *testing.T, _ *Engine, checkout string) {
-			plant(t, filepath.Join(checkout, ".git", "objects", "ee"), files/6)
+			loose(t, filepath.Join(checkout, ".git", "objects"), files/6)
 		}},
 		{"entries beside the object folders", func(t *testing.T, _ *Engine, checkout string) {
 			plant(t, filepath.Join(checkout, ".git", "objects"), files)
@@ -318,7 +344,6 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 func TestCheckoutReaderFreesWhatItNoLongerNeedsFirst(t *testing.T) {
 	e, checkout := writeCheckout(t, readerWS, readerRun)
 	runCheckoutGit(t, checkout, "repack", "-adq")
-	refuseCheckoutLinks(t, syscall.EPERM)
 	dst, err := refreshReader(t.Context(), e, checkout)
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
@@ -327,10 +352,7 @@ func TestCheckoutReaderFreesWhatItNoLongerNeedsFirst(t *testing.T) {
 	if err != nil || len(old) != 1 {
 		t.Fatalf("the reader holds packs %v, %v", old, err)
 	}
-	crashed := []string{
-		filepath.Join(dst, "pack", ".copy-123"),
-		filepath.Join(filepath.Dir(dst), "copies", "pack.pack-x.pack.1-2-3-4.part"),
-	}
+	crashed := []string{filepath.Join(dst, "pack", ".copy-123")}
 	for _, path := range crashed {
 		putFile(t, path, "left by a crash\n")
 	}
@@ -351,52 +373,6 @@ func TestCheckoutReaderFreesWhatItNoLongerNeedsFirst(t *testing.T) {
 			t.Errorf("%s is still in the reader: %v", path, statErr)
 		}
 	}
-}
-
-// TestCheckoutReaderFinishesACopyLongerThanItsDeadline gives each refresh
-// a deadline shorter than one copy of a large pack.
-func TestCheckoutReaderFinishesACopyLongerThanItsDeadline(t *testing.T) {
-	const size, deadline, attempts = 256 << 20, 20 * time.Millisecond, 200
-	e, checkout := writeCheckout(t, readerWS, readerRun)
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	_, idx, dir := readerPack(t, checkout)
-	randomFile(t, filepath.Join(dir, "pack-big.pack"), size)
-	readerCopy(t, idx, filepath.Join(dir, "pack-big.idx"))
-	refuseCheckoutLinks(t, syscall.EPERM)
-	for i := range attempts {
-		ctx, cancel := context.WithTimeout(t.Context(), deadline)
-		dst, err := refreshReader(ctx, e, checkout)
-		cancel()
-		if err == nil {
-			if i == 0 {
-				t.Fatalf("one refresh copied %d bytes within %s", size, deadline)
-			}
-			packs, globErr := filepath.Glob(filepath.Join(dst, "pack", "*.pack"))
-			for _, pack := range packs {
-				if info, statErr := os.Stat(pack); globErr != nil || statErr != nil || info.Size() == size && !sameBytes(t, pack, filepath.Join(dir, "pack-big.pack")) {
-					t.Fatalf("%s is not a copy of the checkout's pack: %v, %v", pack, globErr, statErr)
-				}
-			}
-			return
-		}
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("refresh: %v", err)
-		}
-	}
-	t.Fatalf("%d refreshes with a %s deadline never finished copying %d bytes", attempts, deadline, size)
-}
-
-func sameBytes(t *testing.T, a, b string) bool {
-	t.Helper()
-	x, err := os.ReadFile(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	y, err := os.ReadFile(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return bytes.Equal(x, y)
 }
 
 func TestOwnershipCheckLinksFromTheCheckoutReader(t *testing.T) {

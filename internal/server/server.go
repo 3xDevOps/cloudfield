@@ -45,6 +45,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/servergw"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
@@ -338,7 +339,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.GitView {
 		if s.gitView, err = gitengine.NewView("git", filepath.Join(cfg.DataDir, "checkouts")); err != nil {
 			if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
-				err = fmt.Errorf("%w; to run git without a view, set git-view false: cloudfield-server config set git-view false", err)
+				err = fmt.Errorf("%w; to run git without a view, set git-view false: %s config set git-view false", err, selfupdate.ServerCommand())
 			}
 			return nil, err
 		}

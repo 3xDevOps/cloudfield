@@ -3,7 +3,7 @@ import { CloseConfirmation, CloseWarnings } from '@/components/close-warnings'
 import { Check } from '@/components/icons'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
-import { runCommands, useCommandRunner } from '@/lib/commands'
+import { closeCommand, runCommands, useCommandRunner } from '@/lib/commands'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo } from '@/test/fixtures'
@@ -190,5 +190,13 @@ describe('CloseWarnings', () => {
     const check = { run_id: 'run_1', warnings: [{ kind: 'cleanup_pending' as const, detail: loadError, boot_error: loadError }] }
     render(<CloseWarnings run={useStore.getState().runs.run_1!} onLeave={() => {}} check={check} acknowledges />)
     expect(screen.getByRole('list', { name: 'What closing affects' }).textContent).toBe(`${loadError}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`)
+  })
+  it('a merged close\'s confirmation says it discards the saved session\'s boot error', async () => {
+    const loadError = 'the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: restore: monitor exited'
+    const check = { run_id: 'run_1', warnings: [{ kind: 'cleanup_pending' as const, detail: loadError, boot_error: loadError }] }
+    render(<CloseConfirmation />)
+    act(() => useStore.getState().openCloseConfirmation({ check, asked: '', outcome: 'merged', command: closeCommand('run_1', 'merged', loadError) }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })
+    expect(dialog.textContent).toContain(`${loadError}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`)
   })
 })

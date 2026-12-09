@@ -6,6 +6,7 @@ import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 const requestedAliceName = 'Alice'
@@ -182,7 +183,8 @@ test('two members share notes, moderated messages, and explicit control transfer
 
     // Bob does not control the run: his message waits 45 seconds unless
     // Alice, who does, delivers or denies it first.
-    await bobPage.getByRole('tab', { name: 'Chat', exact: true }).click()
+    const bobViews = new SessionViews(bobPage)
+    await bobViews.show('Chat')
     const bobComposer = bobPage.getByRole('textbox', { name: 'Message the agent' })
     await bobComposer.fill(deniedSteer)
     await bobPage.getByRole('button', { name: 'Send', exact: true }).hover()
@@ -204,40 +206,30 @@ test('two members share notes, moderated messages, and explicit control transfer
     const approvedCard = needsAlice.locator('[data-slot=request-card]').filter({ hasText: approvedSteer })
     await approvedCard.getByRole('button', { name: 'Approve', exact: true }).click()
     await expect(bobLog.getByRole('article').filter({ hasText: approvedSteer })).toContainText('Sent')
-    await bobPage.getByRole('tab', { name: 'Terminal', exact: true }).click()
+    await bobViews.show('Terminal')
 
-    // A short occupied click reports the conflict without displacing Alice.
-    const takeControl = bobPresence.getByRole('button', { name: 'Take control', exact: true })
-    await takeControl.click()
-    await expect(bobPage.getByText('session control is held by another client', { exact: true })).toBeVisible()
-    await expect(bobPage.getByRole('alertdialog')).toBeHidden()
-    await expect(bobPresence.getByRole('button', { name: 'Release', exact: true })).toBeHidden()
-    await expect(alicePresence.getByRole('button', { name: 'Release', exact: true })).toBeVisible()
-
-    // Hold through the server's three-second threshold; only the holder decides.
-    await takeControl.focus()
-    await bobPage.keyboard.down('Space')
-    const takeover = page.getByRole('alertdialog', { name: 'Session control requested' })
+    // A click on an occupied session asks Alice; only the holder decides.
+    const requestControl = bobPresence.getByRole('button', { name: 'Request control', exact: true })
+    await requestControl.click()
+    const takeover = page.getByRole('alertdialog', { name: `${bobDisplayName} asks for control` })
     await expect(takeover).toBeVisible()
-    await bobPage.keyboard.up('Space')
-    await expect(takeover).toContainText(bobDisplayName)
+    await expect(bobPresence.getByRole('button', { name: 'Release', exact: true })).toBeHidden()
     await takeover.getByRole('button', { name: 'Deny', exact: true }).click()
     await expect(takeover).toBeHidden()
+    await expect(bobPage.getByText('Your request for control was denied.', { exact: true })).toBeVisible()
     await expect(alicePresence.getByRole('button', { name: 'Release', exact: true })).toBeVisible()
     await expect(bobPresence.getByText(`${aliceDisplayName} controls`, { exact: true })).toBeVisible()
-    await expect(takeControl).toHaveAttribute('aria-disabled', 'false')
+    await expect(requestControl).toHaveAttribute('aria-disabled', 'false')
 
-    await takeControl.focus()
-    await bobPage.keyboard.down('Space')
+    await requestControl.click()
     await expect(takeover).toBeVisible()
-    await bobPage.keyboard.up('Space')
     await takeover.getByRole('button', { name: 'Accept', exact: true }).click()
 
     await expect(bobPresence.getByRole('button', { name: 'Release', exact: true })).toBeVisible()
     await expect(alicePresence.getByText(`${bobDisplayName} controls`, { exact: true })).toBeVisible()
     // Alice remains an observer after the server fences her stale writable
     // attach; she must not retain a second input path.
-    await expect(alicePresence.getByRole('button', { name: 'Take control', exact: true })).toBeVisible()
+    await expect(alicePresence.getByRole('button', { name: 'Request control', exact: true })).toBeVisible()
 
     // Bob's lease ends only through an explicit release, and both browsers
     // observe the server's post-release controller state in place.

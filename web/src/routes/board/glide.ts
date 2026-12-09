@@ -12,7 +12,7 @@ const glide: Motion = { duration: '--duration-glide', easing: '--ease-glide' }
 export const glideLimit = 8
 
 export interface Placement {
-  /** Workspace, Mine, archive and layout: a change of any is a new board, not a move. */
+  /** Workspace, owner filter, archive and layout: a change of any is a new board, not a move. */
   scope: string
   /** `runSnapshots`: hydration and a reconnect re-read every run, however few move. */
   snapshot: number

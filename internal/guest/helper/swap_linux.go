@@ -50,7 +50,7 @@ func enableSwap(size uint64) error {
 	if _, err := os.Stat("/proc/swaps"); err != nil {
 		return fmt.Errorf("the kernel has no swap: %w", err)
 	}
-	if err := mountVolume(guest.VolumeData, dataRoot); err != nil {
+	if err := mountVolume(guest.VolumeData, dataRoot, nil); err != nil {
 		return fmt.Errorf("mount the data volume: %w", err)
 	}
 	if err := writeSwapFile(swapFile, size); err != nil {

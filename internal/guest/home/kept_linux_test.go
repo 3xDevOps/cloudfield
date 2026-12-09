@@ -38,12 +38,14 @@ type keptCall struct {
 	enter func()
 }
 
-// lockRelease, getlk and fsync send their request to LockRelease, Getlk
-// and Fsync rather than Lock and Release.
+// lockRelease, getlk, fsync and writeCut send their request to
+// LockRelease, Getlk, Fsync and WriteCut rather than Lock, Release and
+// Write.
 type (
 	lockRelease struct{ *guestpb.HomeLockRequest }
 	getlk       struct{ *guestpb.HomeLockRequest }
 	fsync       struct{ *guestpb.HomeHandleRequest }
+	writeCut    struct{ *guestpb.HomeWriteRequest }
 )
 
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
@@ -69,6 +71,9 @@ func (c *keptCall) doIn(ctx context.Context, conn uint64, boot string, n, below 
 		method, handler = "Open", func(ctx context.Context, _ any) (any, error) { return c.s.Open(ctx, r) }
 	case *guestpb.HomeWriteRequest:
 		method, handler = "Write", func(ctx context.Context, _ any) (any, error) { return c.s.Write(ctx, r) }
+	case writeCut:
+		req = r.HomeWriteRequest
+		method, handler = "WriteCut", func(ctx context.Context, _ any) (any, error) { return c.s.WriteCut(ctx, r.HomeWriteRequest) }
 	case *guestpb.HomeReadRequest:
 		method, handler = "Read", func(ctx context.Context, _ any) (any, error) { return c.s.Read(ctx, r) }
 	case *guestpb.HomeLockRenewRequest:

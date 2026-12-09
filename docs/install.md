@@ -25,7 +25,9 @@ Android app all connect to that server.
 
 The guides type the CLI as `cfd`. Where `cfd` is not found or is another
 program, type `cloudfield` or the name the installer printed
-([Old names](#old-names)).
+([Old names](#old-names)). On the server they type `cfd-server`; where it
+is not found or is another program, type `cloudfield-server`, the same
+command.
 
 Clients reach the server over SSH, port 2222 by default. Without a direct or
 Tailscale route they go through the edge, a relay at `https://edge.cloudfield.ai`
@@ -33,7 +35,7 @@ that both sides dial out to after a GitHub sign-in ([edge.md](edge.md)).
 
 ```mermaid
 flowchart LR
-  laptop["Your machine<br/>CLI, desktop app"] -- "SSH, direct or over Tailscale" --> server["Linux server<br/>aether-server"]
+  laptop["Your machine<br/>CLI, desktop app"] -- "SSH, direct or over Tailscale" --> server["Linux server<br/>cloudfield-server"]
   phone["Phone<br/>Android app"] -- "HTTPS over Tailscale" --> server
   laptop & phone -- "GitHub sign-in" --> edge["Edge relay"]
   edge -- "relays SSH" --> server
@@ -45,8 +47,9 @@ flowchart LR
 | Old name | New name | Note |
 | --- | --- | --- |
 | `aether` | `cloudfield` | The CLI. `cloudfield` is a symlink to `aether` in the same directory; the file keeps the old name. |
-| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. Help, usage, `version`, the error prefix, and the CLI's errors and next steps say `cfd` only where the `cfd` that PATH finds is this link; otherwise they say `cloudfield` by the same check, else `aether`. A command they hand to someone else, such as an admin, the human at another terminal or your other sign-in, says `cloudfield`; a next step whose argument can be an `aether://` link, or that repeats a launch with your task in it, says `aether`, but help examples such as `cfd link --claim <claim-link>` do not, so on Windows type `aether` for a link as the `cfd.cmd` row says; text the server sends stays as the server wrote it. |
+| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. Help, usage, `version`, the error prefix, and the CLI's errors and next steps say `cfd` only where the `cfd` that PATH finds is this link; otherwise they say `cloudfield` by the same check, else `aether`. A command they hand to someone else, such as an admin, the human at another terminal or your other sign-in, says `cloudfield`; on Windows a next step whose argument can be an `aether://` link, or that repeats a launch with your task in it, says `aether`, but help examples such as `cfd link --claim <claim-link>` do not, so there type `aether` for a link as the `cfd.cmd` row says; text the server sends stays as the server wrote it. |
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
+| `aether-server` | `cfd-server` | The server's short name, linked like `cfd` on Linux. A `cfd-server` that is not Cloudfield's is left as it is, and the installer says so. Help, usage, `version`, the error prefix and the server's own output say `cfd-server` only where the `cfd-server` that PATH finds is this link, else `cloudfield-server`; under `cfd-server`, help adds that `cloudfield-server` and `aether-server` still work. A release that does not know `cfd-server`, such as v0.10.0, says `cloudfield-server` in its usage and `aether-server` in its `version` line, error prefix, `update` progress and some hints. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether.exe` | `cfd.cmd` | Windows, the same text as `cloudfield.cmd`, with the same limit. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
@@ -81,7 +84,7 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
   newer. On an older kernel the server does not start, and its error ends:
   "the view staging git runs in needs Linux 5.14 or newer; this host runs
   Linux <release>. Update the kernel to Linux 5.14 or newer, or turn the
-  view off with `sudo cloudfield-server config set git-view false`; the
+  view off with `sudo cfd-server config set git-view false`; the
   server then runs staging git without a view." The release comes from
   `/proc/sys/kernel/osrelease`. Without a view, staging git is no longer
   limited to the checkout's own objects.
@@ -106,7 +109,7 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
   or more: it also keeps free the room to save its sessions' memory, the
   host's RAM, at most a tenth of the filesystem and at least 4 GiB
   ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
-  `cloudfield-server install` warns below this.
+  `cfd-server install` warns below this.
   With `session-runtime vm`, the server keeps each member who launches
   Enhanced sessions
   [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
@@ -124,7 +127,7 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
   edge ([networking.md](networking.md)).
 - Optional: dictation, which transcribes speech on the server in a Docker
   container, needs 690 MB of disk plus a 100 MB image, and 2 GiB of available
-  memory while it runs; install it with `sudo cloudfield-server dictation install`
+  memory while it runs; install it with `sudo cfd-server dictation install`
   ([dictation.md](dictation.md)).
 
 ## Hosts for VM sessions
@@ -235,8 +238,8 @@ describes the move for a server installed on another filesystem.
 Install a server for it with:
 
 ```sh
-sudo cloudfield-server install --session-runtime vm   # a new server
-sudo cloudfield-server vm install                     # a server already installed
+sudo cfd-server install --session-runtime vm   # a new server
+sudo cfd-server vm install                     # a server already installed
 ```
 
 Both first open `/dev/kvm` and ask it for `KVM_CAP_USER_MEMORY2`, then check
@@ -323,7 +326,7 @@ its branch published, and cannot be reopened
 2. Stop the server and what still runs:
 
    ```sh
-   sudo systemctl stop aether-server
+   sudo systemctl stop cloudfield-server
    sudo systemctl stop 'aether-vm-*'
    ```
 
@@ -331,8 +334,8 @@ its branch published, and cannot be reopened
 
    ```sh
    sudo mkfs.xfs -m reflink=1 /dev/<device>
-   sudo mkdir /mnt/aether-xfs
-   sudo mount /dev/<device> /mnt/aether-xfs
+   sudo mkdir /mnt/cloudfield-xfs
+   sudo mount /dev/<device> /mnt/cloudfield-xfs
    ```
 
 4. Copy the whole data directory in one pass. `-H` keeps the hard links
@@ -344,7 +347,7 @@ its branch published, and cannot be reopened
    record holds.
 
    ```sh
-   sudo rsync -aHAXS /var/lib/aether/ /mnt/aether-xfs/
+   sudo rsync -aHAXS /var/lib/aether/ /mnt/cloudfield-xfs/
    ```
 
 5. Mount the new filesystem at the same absolute path, with the old copy
@@ -357,7 +360,7 @@ its branch published, and cannot be reopened
    A directory of a larger filesystem:
 
    ```sh
-   sudo umount /mnt/aether-xfs
+   sudo umount /mnt/cloudfield-xfs
    sudo mv /var/lib/aether /var/lib/aether.old
    sudo mkdir /var/lib/aether
    sudo mount /dev/<device> /var/lib/aether
@@ -367,7 +370,7 @@ its branch published, and cannot be reopened
    unmount the old filesystem and leave it on its device as the old copy.
 
    ```sh
-   sudo umount /mnt/aether-xfs
+   sudo umount /mnt/cloudfield-xfs
    sudo umount /var/lib/aether
    sudo mount /dev/<device> /var/lib/aether
    ```
@@ -380,8 +383,8 @@ its branch published, and cannot be reopened
    ```sh
    findmnt -no FSTYPE,TARGET -T /var/lib/aether        # xfs /var/lib/aether
    xfs_info /var/lib/aether | grep -o 'reflink=[01]'   # reflink=1
-   sudo cloudfield-server vm install
-   sudo systemctl start aether-server
+   sudo cfd-server vm install
+   sudo systemctl start cloudfield-server
    ```
 
 7. Wake a session that slept through the move. Once it answers, remove
@@ -391,7 +394,7 @@ its branch published, and cannot be reopened
    ([Automatic updates](#automatic-updates)):
 
    ```sh
-   sudo cloudfield-server update
+   sudo cfd-server update
    ```
 
    Set automatic updates back if you turned them off for the move, for
@@ -401,8 +404,8 @@ its branch published, and cannot be reopened
 
 A server can take more machines, each a host that will run session VMs for
 it ([machines.md](machines.md)). A host installs the same `cloudfield-server`
-binary and joins with `sudo cloudfield-server host join <server host:port>`
-and a code from `sudo cloudfield-server host join-code` on the server. It runs
+binary and joins with `sudo cfd-server host join <server host:port>`
+and a code from `sudo cfd-server host join-code` on the server. It runs
 `aether-host.service`, not `aether-server.service`, and needs neither Docker
 nor a database. Its data directory holds only `ssh/` (its key) and `host/`
 (the link and its status). In this release a host runs no session yet.
@@ -421,7 +424,7 @@ asks `What is this machine?`:
 
 | Answer | Installs | Into | Then runs |
 | --- | --- | --- | --- |
-| `server` | `cloudfield-server` and `cloudfield` | `/usr/local/bin`, using `sudo`; `~/.local/bin` on a machine without `sudo` | `sudo cloudfield-server setup` ([First boot](#first-boot)) |
+| `server` | `cloudfield-server` and `cloudfield` | `/usr/local/bin`, using `sudo`; `~/.local/bin` on a machine without `sudo` | `sudo cfd-server setup` ([First boot](#first-boot)) |
 | `client` | `cloudfield` | `~/.local/bin` | `cfd gui build` ([Desktop app](#desktop-app)) |
 | `none` | The same as `server` | `/usr/local/bin` | Nothing |
 
@@ -435,7 +438,7 @@ in `/usr/local/bin` that would run first.
 
 Beside `aether` and `aether-server` the script adds `cloudfield` and
 `cloudfield-server`, relative symlinks to them; the files keep the `aether`
-names. On Linux it adds `cfd` the same way. On macOS it makes no `cfd` and
+names. On Linux it adds `cfd` and `cfd-server` the same way. On macOS it makes no `cfd` and
 prints `cloudfield`: a release that knows `cfd` makes the link when it
 starts, and an older release, which started as `cfd` would save that path
 into a launchd unit and git's `core.sshCommand`, makes none. A name that
@@ -452,7 +455,7 @@ name, link or file, runs the CLI just installed and `PATH` finds it there.
 - `--role server` with no terminal installs the binaries, then exits 1 with
   the command that sets the server up from flags
   ([First boot](#first-boot)):
-  `sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>`.
+  `sudo cfd-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>`.
 - When `sudo` fails, for example because it needs a password and there is no
   terminal, the script exits 1. If it was installing `cloudfield` alone, as on
   macOS or with `--client`, it names the install that needs no `sudo`:
@@ -461,13 +464,13 @@ name, link or file, runs the CLI just installed and `PATH` finds it there.
   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
   ```
 
-  Otherwise it says that installing `aether-server` needs root, passwordless
-  `sudo`, or a terminal where `sudo` can ask for the password, such as
-  `ssh -t <user>@<host> '<install command>'`.
+  Otherwise it says that installing the server needs root, passwordless
+  `sudo`, or a terminal where `sudo` can ask for the password, and to rerun
+  as root or over `ssh -t`, such as `ssh -t <user>@<host> '<install command>'`.
 
-- When setup does not run on a host whose `aether-server` unit already exists,
-  `next:` says `sudo cloudfield-server update`, which restarts the running server
-  onto the new binary.
+- When setup does not run on a host whose server unit already exists,
+  `next:` says `sudo cfd-server update --version <tag>`, which restarts the
+  running server onto the new binary.
 - When the desktop build fails, the script still exits 0 and its last line says
   the CLI is installed and the app is not, with the exit status of
   `cfd gui build`.
@@ -572,7 +575,7 @@ uses the keys in `%USERPROFILE%\.ssh\`. Differences from Linux and macOS:
   it on the Linux server.
 - `scripts/install.sh` does not run on Windows. Use `install.ps1`.
 - `cfd update` works, but Windows cannot overwrite a running `aether.exe`:
-  the update renames it to `aether.exe.old`, and the next `aether` command
+  the update renames it to `aether.exe.old`, and the next `cfd` command
   deletes that copy. If Smart App Control, AppLocker or an antivirus blocks
   the new build, the update restores the old one and fails with
   `replace <path>: the new build does not start, so the previous build was
@@ -614,7 +617,7 @@ and `aether-android.aab`. `aether-edge` also ships as the image
 On Linux or macOS, download the binary and `checksums.txt`, check it, and put
 it on your `PATH`, then add the new names as symlinks beside it. Install a
 server binary as `/usr/local/bin/aether-server`, the path the systemd unit
-runs, and link `cloudfield-server` to it the same way.
+runs, and link `cloudfield-server` and `cfd-server` to it the same way.
 
 ```sh
 grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
@@ -651,9 +654,10 @@ To build from source, see [CONTRIBUTING.md](../CONTRIBUTING.md#build-from-source
 
 The desktop app is a window around the dashboard. It starts `cfd gui`, the
 dashboard server built into the CLI, with the same access the CLI has. While
-open, it notifies you when a session needs attention and opens `aether://run/<id>`
-and edge join and claim links ([edge.md](edge.md#the-dashboard)). Both install
-scripts can install it; to install or rebuild it yourself:
+open, it notifies you when a session needs attention and opens
+`cloudfield://run/<id>` and edge join and claim links
+([edge.md](edge.md#the-dashboard)); links spelled `aether://` open the same
+way. Both install scripts can install it; to install or rebuild it yourself:
 
 ```sh
 cfd gui build
@@ -674,6 +678,18 @@ and `--json` prints one JSON line per build phase.
 | macOS | `/Applications/Cloudfield.app`, or `~/Applications/Cloudfield.app` without administrator rights | Applications folder and Spotlight |
 | Windows | `%LOCALAPPDATA%\Programs\Cloudfield Desktop\` | Start Menu → **Cloudfield** |
 
+The app does not contain the CLI: `gui build` records the path of the CLI
+that ran it, and the app starts that one (`CLOUDFIELD_BIN` overrides it). If that
+CLI is moved or deleted, the app's error names the path; restore it, set
+`CLOUDFIELD_BIN`, or rerun `gui build`. The dashboard ships inside the CLI, and
+`cfd update` rebuilds the app ([Upgrading](#upgrading)). On Windows, close
+Cloudfield before rebuilding by hand.
+
+On Windows the app runs its dashboard server without opening a console window.
+To diagnose startup failures, run `cfd gui` in a terminal.
+
+### Desktop app installed before the rename
+
 Before the rename the app was named Aether: `~/.local/share/aether/desktop/`,
 `Aether.app`, `%LOCALAPPDATA%\Programs\Aether Desktop\` and the Start Menu
 entry `Aether.lnk`. An update installs Cloudfield beside it. The first start of
@@ -691,16 +707,6 @@ Going back to a release from before the rename, such as v0.8.7, installs
 Aether beside Cloudfield, because that release knows only the old name; it
 leaves Cloudfield and the shared settings in place. Updating forward again
 replaces Cloudfield, and its next start removes Aether.
-
-The app does not contain the CLI: `gui build` records the path of the CLI
-that ran it, and the app starts that one (`CLOUDFIELD_BIN` overrides it). If that
-CLI is moved or deleted, the app's error names the path; restore it, set
-`CLOUDFIELD_BIN`, or rerun `gui build`. The dashboard ships inside the CLI, and
-`cfd update` rebuilds the app ([Upgrading](#upgrading)). On Windows, close
-Cloudfield before rebuilding by hand.
-
-On Windows the app runs its dashboard server without opening a console window.
-To diagnose startup failures, run `cfd gui` in a terminal.
 
 ## Android app
 
@@ -793,11 +799,11 @@ certificate SHA-256, as `apksigner verify --print-certs` prints it, is
 
 ## First boot
 
-`cloudfield-server setup` sets the server up as a systemd service. The install
+`cfd-server setup` sets the server up as a systemd service. The install
 script runs it when you answer `server`; to run it yourself:
 
 ```sh
-sudo cloudfield-server setup
+sudo cfd-server setup
 ```
 
 It asks these questions in order, and shows `/etc/aether/server.conf` for you
@@ -819,7 +825,7 @@ nothing written.
 | `Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)` | yes | Skipped when Docker already has Sysbox or does not answer. |
 
 With the edge on and no owner yet, setup prints a claim link holding a code
-valid for 30 minutes (`sudo cloudfield-server edge claim-code` prints a new one).
+valid for 30 minutes (`sudo cfd-server edge claim-code` prints a new one).
 Setup starts nothing; it ends on `next:`: start the service, then on your
 machine link it. On a tailnet that is `cfd link <MagicDNS name>`, or
 **Tailscale** in the app's Connect step; through the edge, `cfd login` and
@@ -841,7 +847,7 @@ of whoever runs `cfd link` first, or the account that uses the claim code.
 With the edge on, a first SSH key must come from the server itself or an SSH
 tunnel ([networking.md](networking.md#the-first-admin)).
 
-For automation, `cloudfield-server install` writes the same files from flags,
+For automation, `cfd-server install` writes the same files from flags,
 such as `--edge-url https://edge.cloudfield.ai --edge-access approved-devices`.
 It installs Sysbox unless you pass `--sysbox=false` or
 `--session-runtime vm`, turns the edge on only with `--edge-url`, and issues
@@ -850,16 +856,16 @@ super admin unless you pass `--tailnet-require-key`.
 With the edge on, install also prints the edge, policy and server id. It
 prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-`next:` with `sudo cloudfield-server edge claim-code`, then `aether login` and
-`aether link --claim <code>` on your computer.
+`next:` with `sudo cfd-server edge claim-code`, then `cloudfield login` and
+`cloudfield link --claim <code>` on your computer.
 
 A rerun that names an option the kept config file sets differently exits 1,
-writes nothing, and prints `cloudfield-server config set <key> <value>` for each
+writes nothing, and prints `cfd-server config set <key> <value>` for each
 such option (with `--config <file>` when not the default):
 
 ```
-cloudfield-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
-  sudo cloudfield-server config set edge-access approved-devices
+cfd-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
+  sudo cfd-server config set edge-access approved-devices
 or rewrite the file from these flags alone by adding --force
 ```
 
@@ -873,10 +879,10 @@ exist, pass that `--config` to a command to act on the options the unit's
 server uses. Updates never rewrite it, and a
 rerun of `setup` keeps it unless you pass `--force`, and a rerun of `install`
 that names a different value fails as shown above.
-`cloudfield-server config show` prints each option's value and source, and
-`cloudfield-server serve -h` describes them. Change one with
-`sudo cloudfield-server config set <key> <value>` (or `config edit`), then
-`sudo systemctl restart aether-server`. `--config <file>` may go before or
+`cfd-server config show` prints each option's value and source, and
+`cfd-server serve -h` describes them. Change one with
+`sudo cfd-server config set <key> <value>` (or `config edit`), then
+`sudo systemctl restart cloudfield-server`. `--config <file>` may go before or
 after the key and value of `config set`.
 
 | Option | Default | What it does |
@@ -894,7 +900,7 @@ after the key and value of `config set`.
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
-| `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cloudfield-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cloudfield-server config path)"`. |
+| `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cfd-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cfd-server config path)"`. |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
 unit loads. A member's agent logins live in their home
@@ -913,19 +919,19 @@ cgroup driver, the default on current Ubuntu and Debian, and `/aether` with the
 `cgroupfs` driver. `docker info --format '{{.CgroupDriver}}'` prints the
 driver. This parent overrides `cgroup-parent` in `/etc/docker/daemon.json`.
 The server reads the driver once, so after changing Docker's cgroup driver,
-restart it: `sudo systemctl restart aether-server`. All sessions together
+restart it: `sudo systemctl restart cloudfield-server`. All sessions together
 then compete as one group with `system.slice`, which holds `cloudfield-server`,
 `docker`, `containerd`, `ssh` and `tailscaled`, and with `user.slice`, which
 holds login shells.
 
-`cloudfield-server install` and `setup` also link
+`cfd-server install` and `setup` also link
 `/etc/systemd/system/cloudfield-server.service` to `aether-server.service`
 when nothing holds that name. `systemctl` takes either name for `start`,
 `stop`, `restart` and `status`; `enable` refuses the link, so enable
-`aether-server`. Restart lines the dashboard and `cfd update` print
-use `cloudfield-server` only where systemd resolves it.
+`aether-server`. Restart lines the server, the dashboard and `cfd update`
+print use `cloudfield-server` only where systemd resolves it.
 
-`cloudfield-server install` and `setup` write `/etc/systemd/system/aether.slice`
+`cfd-server install` and `setup` write `/etc/systemd/system/aether.slice`
 beside the unit, with `CPUWeight=50` and `IOWeight=50`. `system.slice` and
 `user.slice` keep the default 100, so while all three want more than the host
 has, sessions get a fifth of CPU and disk and `system.slice` two fifths;
@@ -958,7 +964,7 @@ To add the slice to an existing install, without restarting the server or any
 session:
 
 ```sh
-sudo cloudfield-server install --sysbox=false
+sudo cfd-server install --sysbox=false
 sudo systemctl daemon-reload
 ```
 
@@ -997,7 +1003,7 @@ file has one line per controller, each ending in the same path.
 
 If new sessions fail to start with `cgroup-parent for systemd cgroup should be
 a valid slice named as "xxx.slice"`, Docker's cgroup driver changed after the
-server started: `sudo systemctl restart aether-server`. To give the session
+server started: `sudo systemctl restart cloudfield-server`. To give the session
 group the default weight again, remove any `systemctl edit` drop-in and run
 `sudo systemctl set-property aether.slice CPUWeight=100 IOWeight=100`.
 
@@ -1111,7 +1117,7 @@ and root can update on the server host:
 
 ```sh
 cfd server update [--version <tag>]        # from any client, as a super admin
-sudo cloudfield-server update [--version <tag>]   # on the server host
+sudo cfd-server update [--version <tag>]   # on the server host
 ```
 
 Both check the signature, replace `aether-server` and the `aether` beside
@@ -1126,7 +1132,7 @@ An update from a client or the dashboard admits no launch, wake or reopen
 from the moment it commits until the new server is up
 ([Automatic updates](#automatic-updates) has the refusal), and waits up to
 2 minutes for the ones already starting before it restarts; one still
-starting then is cut. `sudo cloudfield-server update` restarts the service
+starting then is cut. `sudo cfd-server update` restarts the service
 without that: a launch in flight ends `failed`.
 
 When a rollback puts the database copy back, the error it records says so:
@@ -1167,7 +1173,7 @@ that find no session starting. Refused a third time, it records the refusal
 as the reason it failed, and the server tries the release again only when
 you ask it to.
 
-`sudo cloudfield-server update` runs outside the server and sees none of
+`sudo cfd-server update` runs outside the server and sees none of
 its bookings: its first check reads `0 bytes booked by writes under way`
 whatever the server is writing. So it checks the room again once the server
 has stopped, against the free space those writes left. A save of a session
@@ -1180,25 +1186,25 @@ server is started again:
 v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
-`sudo cloudfield-server update` prints each step as it runs, with how long it
+`sudo cfd-server update` prints each step as it runs, with how long it
 took. The database copy appears only when the release changes the schema, and
 the wait at the end lasts until the new server has reconnected every open
 session:
 
 ```
-aether-server v0.8.7-beta.12 -> v0.8.7-beta.13
+cfd-server v0.8.7-beta.12 -> v0.8.7-beta.13
 https://github.com/3xDevOps/cloudfield/releases/tag/v0.8.7-beta.13
 checking and downloading the release ... done in 4.12s
-stopping aether-server; sessions keep running ... done in 2.31s
+stopping cfd-server; sessions keep running ... done in 2.31s
 copying the 9.1 GB database to /var/lib/aether/server-update/cloudfield.db.pre-update so a failed start can roll back ... done in 21.43s
-starting aether-server ... done in 120ms
-waiting for aether-server v0.8.7-beta.13 to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session
-aether-server  v0.8.7-beta.12 -> v0.8.7-beta.13  restarted in 1m12s (pid 1234 -> 5678)
-aether         /usr/local/bin/aether  v0.8.7-beta.13
+starting cfd-server ... done in 120ms
+waiting for cfd-server v0.8.7-beta.13 to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session
+cfd-server         v0.8.7-beta.12 -> v0.8.7-beta.13  restarted in 1m12s (pid 1234 -> 5678)
+aether             /usr/local/bin/aether  v0.8.7-beta.13
 ```
 
-With `session-runtime vm`, `sudo cloudfield-server update` has the new binary run
-`cloudfield-server vm install` before the restart, and prints its steps, so new VMs
+With `session-runtime vm`, `sudo cfd-server update` has the new binary run
+`cfd-server vm install` before the restart, and prints its steps, so new VMs
 boot the release's Cloud Hypervisor and guest kernel; Ctrl-C during that step
 undoes the update. Running VMs keep theirs,
 and their helper disk, until they stop. A VM saved to disk wakes on the Cloud
@@ -1264,7 +1270,7 @@ A VM whose memory is unknown gets the second line only. When the data disk
 cannot be measured, the first line's error ends `disk: measure Cloudfield
 data filesystem: <error>`.
 
-`sudo cloudfield-server status` counts it under `asleep in memory`
+`sudo cfd-server status` counts it under `asleep in memory`
 ([failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)).
 The dashboard and `cfd sessions <session-id>` word it as saved to
 disk with every process, as they do a saved VM, until the memory guard
@@ -1285,7 +1291,7 @@ confirmation, and `--status`, which any member can run, shows the versions,
 any pending update and the last update's outcome and error.
 
 The server refuses a release missing any client binary or the Android app,
-and names the asset. `sudo cloudfield-server update` needs an `aether-server`
+and names the asset. `sudo cfd-server update` needs an `aether-server`
 systemd unit that runs as root, and `cfd server update` refuses when the
 server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
@@ -1399,7 +1405,7 @@ Cloudfield. A promotion rebuilds the same commit under the new tag and keeps its
 build number, so a nightly and the beta promoted from it are the same code.
 
 A server follows one channel, the `release_channel` setting. Its release
-check, `cfd server update` and `sudo cloudfield-server update` with no
+check, `cfd server update` and `sudo cfd-server update` with no
 `--version` take the newest release on that channel, read from the
 channel's signed pointer ([Verified releases](#verified-releases)). A server
 that existed before channels follows `beta`. A new server chooses at its
@@ -1415,18 +1421,18 @@ admin changes it, in the dashboard's **Settings → Server → Release channel**
 host:
 
 ```sh
-sudo cloudfield-server update --channel beta          # prints what changes
-sudo cloudfield-server update --channel beta --yes    # saves it
+sudo cfd-server update --channel beta          # prints what changes
+sudo cfd-server update --channel beta --yes    # saves it
 ```
 
 Without `--yes` it prints the confirmation and changes nothing. A plain
-`sudo cloudfield-server update` only reads the channel, following `beta` while
+`sudo cfd-server update` only reads the channel, following `beta` while
 the server has not chosen. Saving installs nothing: the server checks the
-new channel at its next release check, and `sudo cloudfield-server update`
+new channel at its next release check, and `sudo cfd-server update`
 installs what it finds.
 
 A server never installs a lower build because its channel changed. Moving
-to nightly asks first (`cloudfield-server update --channel nightly` prints the
+to nightly asks first (`cfd-server update --channel nightly` prints the
 same text):
 
 ```
@@ -1451,8 +1457,8 @@ This server runs v0.9.0-nightly.12 (build 412). Beta is at v0.9.0-beta.1 (build 
 ```
 
 Meanwhile `server.update_status` reports `channel_wait`, and `sudo
-cloudfield-server update` prints
-`aether-server v0.9.0-nightly.12 (build 412) stays on its build until beta reaches it: beta is at v0.9.0-beta.1 (build 380)`.
+cfd-server update` prints
+`cfd-server v0.9.0-nightly.12 (build 412) stays on its build until beta reaches it: beta is at v0.9.0-beta.1 (build 380)`.
 The same build under the lower channel's tag installs. Each channel keeps
 its own pointer mark in `server-update/check.json`, so switching away and
 back never lets an older pointer in.
@@ -1602,7 +1608,7 @@ The server schedules nothing, and prompts for nothing, when:
   past a tag, or dirty), or it runs a release from before channels, which has
   no signed build. `server.update_status` still offers the release; a server
   on `v0.8.7-beta.N` shows the update and stays until a super admin runs
-  `cfd server update` or `sudo cloudfield-server update`. Self-applying starts
+  `cfd server update` or `sudo cfd-server update`. Self-applying starts
   once it runs `v0.8.7`, build 1.
 - The release is from before channels, has no signed build, or fails the
   update preflight. `schedule_error` in `server.update_status` says why the
@@ -1694,11 +1700,11 @@ cloudfield: update the server first: cloudfield server update (the server runs v
 
 It never asks for privileges. A CLI in a directory you cannot write, such as
 `/usr/local/bin`, fails before anything downloads with
-``/usr/local/bin is not writable by this user; re-run as `sudo aether update` ``.
-`sudo` resets `HOME`, so `sudo aether update` cannot see your link; pass the
+``/usr/local/bin is not writable by this user; re-run as `sudo cfd update` ``.
+`sudo` resets `HOME`, so `sudo cfd update` cannot see your link; pass the
 server's version (from `cfd server update --status`) with `--version`. On a
 server host it also replaces `aether-server` and prints the restart to run;
-with a root unit, `sudo cfd update` runs `sudo cloudfield-server update`.
+with a root unit, `sudo cfd update` runs `sudo cfd-server update`.
 
 The dashboard's **Update now** runs the same update and relaunches the app.
 For a CLI in a directory you cannot write, macOS asks once for an administrator
@@ -1725,11 +1731,11 @@ pointer mark is in `update.json` beside `config.json`.
   ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
-  `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
+  `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart cloudfield-server`.
   When only `aether.slice` is missing or differs, and a local Docker uses the
   systemd cgroup driver, the warning leaves out the restart ([Keep the server reachable under load](#keep-the-server-reachable-under-load)).
   Keep your own changes in a drop-in (`sudo systemctl edit aether-server`).
-- Sysbox's settings: rerun `sudo cloudfield-server sysbox install`. With
+- Sysbox's settings: rerun `sudo cfd-server sysbox install`. With
   containers running, it prints `sudo systemctl restart sysbox` for later.
 - An open member environment, which keeps its image until it is stopped and
   reopened ([environments.md](environments.md#the-standard-image)).
@@ -1741,14 +1747,16 @@ pointer mark is in `update.json` beside `config.json`.
 A server refuses any client older than itself. The CLI prints this and exits 1:
 
 ```
-aether: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
+aether: rpc error -32005: this client is v0.7.0-alpha.11 and the server runs <version>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
 
 For a client from v0.8.7-beta.15 on, the refusal names `cloudfield update`,
 then `aether update` if `cloudfield` is not found: an older updater, or
 `install.sh` before v0.9.0-beta.3, leaves such a client with only `aether`.
 An older client, which has no `cloudfield` command, is told `aether update`
-alone. `cfd link` and `cfd status` find the refusal themselves and name
+alone. A server from before this wording, such as v0.10.0, says
+`this aether is` in place of `this client is`. `cfd link` and `cfd status`
+find the refusal themselves and name
 the update command by the CLI's own name, as the table above says. Run the command, or **Update now** on the dashboard's update screen,
 then retry; both install the server's release. Updating and git fetch and push keep
 working meanwhile. Rerun a refused `cfd link --repo` afterwards to set the
@@ -1767,7 +1775,7 @@ The manifest also signs the release's `channel` (`nightly`, `beta` or
 `stable`), which must match the tag's form (`-nightly.N`, `-beta.N`, none),
 and its `build` and `hotfix` numbers. Releases from before channels carry
 none of the three and count as build 0. Release checks, `cfd server
-update` and `sudo cloudfield-server update` order a release by its `(build,
+update` and `sudo cfd-server update` order a release by its `(build,
 hotfix)`, whatever the tags say: `v0.9.0-beta.2` at build 412 is newer than
 `v0.9.0-nightly.10` at build 400. Between two build-0 releases, the version
 decides. The server refuses a lower build, or the same build on the same
@@ -1791,31 +1799,31 @@ the same release's `aether-release.json` and `aether-release.json.sig`, for a
 beta or stable release:
 
 ```sh
-cat > aether-release.pub <<'EOF'
+cat > cloudfield-release.pub <<'EOF'
 -----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAJ+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8=
 -----END PUBLIC KEY-----
 EOF
-base64 -d aether-release.json.sig > aether-release.sig.bin
-openssl pkeyutl -verify -pubin -inkey aether-release.pub -rawin \
-  -in aether-release.json -sigfile aether-release.sig.bin
+base64 -d aether-release.json.sig > cloudfield-release.sig.bin
+openssl pkeyutl -verify -pubin -inkey cloudfield-release.pub -rawin \
+  -in aether-release.json -sigfile cloudfield-release.sig.bin
 jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
 sha256sum aether-linux-amd64
 ```
 
 For a nightly, write the nightly key, `Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=`,
-into `aether-release.pub` instead, and check that the signed manifest is the
+into `cloudfield-release.pub` instead, and check that the signed manifest is the
 nightly you chose (`jq -e` exits non-zero if it is not):
 
 ```sh
-cat > aether-release.pub <<'EOF'
+cat > cloudfield-release.pub <<'EOF'
 -----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAYh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=
 -----END PUBLIC KEY-----
 EOF
-base64 -d aether-release.json.sig > aether-release.sig.bin
-openssl pkeyutl -verify -pubin -inkey aether-release.pub -rawin \
-  -in aether-release.json -sigfile aether-release.sig.bin
+base64 -d aether-release.json.sig > cloudfield-release.sig.bin
+openssl pkeyutl -verify -pubin -inkey cloudfield-release.pub -rawin \
+  -in aether-release.json -sigfile cloudfield-release.sig.bin
 jq -e --arg tag v0.11.0-nightly.5 \
   '.channel == "nightly" and .version == $tag' aether-release.json
 jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
@@ -1856,7 +1864,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `server-update/` | Update state, and the database copy taken before an update that changes its schema. |
 | `home-caches/`, `scratch/` | Package caches and each container's `/tmp`. Rebuildable; no backup needed. |
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
-| `dictation/` | The speech-to-text engine and model `cloudfield-server dictation install` downloaded. Reinstallable; no backup needed. |
+| `dictation/` | The speech-to-text engine and model `cfd-server dictation install` downloaded. Reinstallable; no backup needed. |
 
 To recover a server, back up the database file (`aether.db`, or
 `cloudfield.db` where that name holds the file, with any link from the
@@ -1864,12 +1872,12 @@ other name), `preference-tombstones`, `ssh/`,
 `edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
 `homes/`, `logins/`, `signing-keys/`, `linear/`, `mirrors/`,
 `workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Stop the server
-first (`sudo systemctl stop aether-server`): the database runs in WAL mode, so
+first (`sudo systemctl stop cloudfield-server`): the database runs in WAL mode, so
 a copy of the database taken while it runs can miss committed transactions.
 Each `<run-id>.diffsnap/` of an ended session reads its fork point from
 `repos/`, so back up and restore the two together. While a session's
 checkout still exists, its `.diffsnap/` reads objects from
-`checkout-reader/`, which the server keeps level with the object files of
+`checked-objects/`, which the server keeps level with the object files of
 `checkouts/<run-id>/.git`, so back up that checkout with it. With `session-runtime vm`, also back
 up `vm/images/tags.json` and `vm/images/bases/local-*/`, the environments
 members saved; they are sparse disks, so copy them with `tar --sparse` or
@@ -1918,12 +1926,12 @@ What you leave out is recreated on start, with these effects:
   ([edge.md](edge.md#server-id-and-claiming)).
 - `edge/`: the server pins the key its edge presents on the next connection
   and has no owner until a super admin uses **Connect my GitHub account**, or
-  you run `sudo cloudfield-server edge claim-code --admin <member id>` and
+  you run `sudo cfd-server edge claim-code --admin <member id>` and
   that member opens the claim link it prints
   ([edge.md](edge.md#checking-the-connection)).
 - `push/`: the server makes a new push key. Each device turns notifications
   off and on again to subscribe with it.
-- `slack/`: the Slack bot stays off until `sudo cloudfield-server slack setup`
+- `slack/`: the Slack bot stays off until `sudo cfd-server slack setup`
   runs again and the server restarts.
 - `invites/`: an invite code issued before the move is refused with `no
   Cloudfield member for this key`; mint a new one.
@@ -1932,7 +1940,7 @@ What you leave out is recreated on start, with these effects:
   or Claude.`
 - `scheduler/`, `coord/`, `sign/`, `runtime/` and `omp-broker/` describe
   sessions and sockets of the old host. `home-caches/` and `scratch/` are
-  rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
+  rebuilt; reinstall dictation with `sudo cfd-server dictation install`,
   adding `--gpu` if you installed it that way.
 
 Where `/var/lib/aether` is a link, as on a host whose data directory is on
@@ -1944,7 +1952,7 @@ key, which every member's client sees as a host key change. The refusal
 names the link, the directory it resolves to, the missing database and
 `findmnt` on that directory. Where that directory is not
 `/var/lib/cloudfield`, it also names the way to start a new server there
-on purpose: `sudo cloudfield-server config set data-dir <directory>
+on purpose: `sudo cfd-server config set data-dir <directory>
 --config <file>`, with the config file the command read; a `data-dir`
 other than the two paths above is not checked. A lookup that fails for
 another reason than a missing file is printed instead. `serve` runs the
@@ -2105,7 +2113,7 @@ and git history. Follow the steps in order.
 
 ```sh
 # 0. With the edge on: unenroll, so the edge stops listing the server.
-sudo cloudfield-server edge leave
+sudo cfd-server edge leave
 # 1. Stop the service.
 sudo systemctl disable --now aether-server
 sudo rm -f /etc/systemd/system/aether-server.service /etc/systemd/system/aether.slice
@@ -2125,9 +2133,10 @@ sudo docker volume rm $(sudo docker volume ls -q --filter label=aether.managed=t
 sudo rm -rf /var/lib/aether /etc/aether
 sudo rm -f /usr/local/bin/aether-server
 if [ "$(readlink /usr/local/bin/cloudfield-server)" = aether-server ]; then sudo rm /usr/local/bin/cloudfield-server; fi
+if [ "$(readlink /usr/local/bin/cfd-server)" = aether-server ]; then sudo rm /usr/local/bin/cfd-server; fi
 sudo rm -rf /usr/local/bin/cloud-hypervisor /usr/local/lib/aether   # with session-runtime vm
 # The VM firewall rules and IP forwarding stay until the next reboot.
-sudo rm -rf /tmp/aether-patch-*
+sudo rm -rf /tmp/cloudfield-patch-* /tmp/aether-patch-*
 ```
 
 Step 2 is the one people miss: containers outlive the service so a restarted
@@ -2182,7 +2191,7 @@ schtasks /Delete /TN aether-daemon /F
 Remove-Item "$env:USERPROFILE\aether-daemon.xml"
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\Cloudfield Desktop", "$env:LOCALAPPDATA\Programs\Aether Desktop", "$env:LOCALAPPDATA\Programs\.aether-*"
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'Cloudfield.lnk'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Aether.lnk')
-Remove-Item -Recurse HKCU:\Software\Classes\aether
+Remove-Item -Recurse HKCU:\Software\Classes\cloudfield, HKCU:\Software\Classes\aether
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\Aether"
 Remove-Item -Recurse -Force "$env:APPDATA\aether", "$env:APPDATA\aether-desktop"
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\aether"
@@ -2198,7 +2207,8 @@ rundll32 'sysdm.cpl,EditEnvironmentVariables'
 - `.aether-*` are app copies an update or that removal set aside.
 - `Cloudfield.lnk` is the Start Menu entry. Folder redirection can move the
   Programs folder, so `GetFolderPath('Programs')` finds it.
-- `HKCU:\Software\Classes\aether` is the `aether://` link handler.
+- `HKCU:\Software\Classes\cloudfield` and `HKCU:\Software\Classes\aether` are
+  the `cloudfield://` and `aether://` link handlers.
 - `%LOCALAPPDATA%\Programs\Aether` is the default CLI directory, with the
   `aether.exe.old*` copies updates leave. With a custom `-BinDir`, delete
   `aether.exe` and `aether.exe.old*` there, and `cloudfield.cmd` and
