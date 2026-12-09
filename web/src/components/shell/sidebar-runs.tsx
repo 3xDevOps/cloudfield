@@ -403,6 +403,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const unopened = run.finish_unopened === true && (state === 'ready' || groupOf({ state }) === 'finished')
   const active = state === 'working' || state === 'waiting-agents' || state === 'waiting-ci' || state === 'waiting-tools'
   const recedes = !waiting && !unopened && (!active || run.member_id !== self)
+  const quiet = recedes && !selected && !lifted
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)
   const people = useRunPeople(run)
@@ -428,7 +429,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     watching.length > 0 && `${names.format(watching)} watching`,
   ].filter(Boolean).join(' · ')
   const indicators = (
-    <span className={cn('flex items-center gap-2 text-ui-sm tabular-nums', selected ? 'text-text' : 'text-muted')}>
+    <span className={cn('flex items-center gap-2 text-ui-sm tabular-nums', selected ? 'text-text' : quiet ? 'text-recede' : 'text-muted')}>
       {run.protected && <ProtectedMark />}
       <RelativeTime at={since} compact title={undefined} />
       {childCount !== undefined && (
@@ -504,8 +505,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
           </>
         )}
       >
-        {workspaceName && <span className="text-muted">{workspaceName} · </span>}
-        <span className={cn((lifted || (recedes && !selected)) && 'text-muted')}>{title}</span>
+        {workspaceName && <span className={quiet ? 'text-recede' : 'text-muted'}>{workspaceName} · </span>}
+        <span className={cn(!recedes && 'font-medium', quiet ? 'text-recede' : lifted ? 'text-muted' : !recedes && !selected && 'text-unread')}>{title}</span>
         <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>
       </ListRow>
     </RunDetails>

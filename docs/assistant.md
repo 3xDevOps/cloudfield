@@ -48,6 +48,17 @@ instructions, MCP servers, skills, memories and Codex's `session_index.jsonl`
 and `state_*.sqlite` files are deleted, and `~/.claude.json` is written again
 with only the onboarding flag.
 
+With `session-runtime vm`, Codex keeps its SQLite databases on a 1 GiB disk
+of the VM's own, as in a session VM
+([harnesses.md](harnesses.md#agents-in-session-vms)): a WAL database works
+only on a disk of the VM's, not over the file service that serves the home.
+`CODEX_SQLITE_HOME` points at `~/.codex/vm-sqlite`, where the disk is
+mounted. Each VM gets an empty disk,
+`<data>/assistant/<member>/vm-databases/assistant-<member>/disk.img` or
+`assistant-next-<member>/disk.img` beside it, which the next VM under that
+name replaces; removing the assistant removes it. Conversations still
+resume, from `~/.codex/sessions`.
+
 The assistant starts again after every turn. When a turn ends, the server
 stops the adapter and everything the turn started, including commands left
 running in the assistant's shell and the agent's own timers, then starts the

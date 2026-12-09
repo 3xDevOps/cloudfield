@@ -244,12 +244,20 @@ export async function copySelection(term: Terminal): Promise<boolean> {
  */
 export async function copyScreen(term: Terminal): Promise<boolean> {
   const buffer = term.buffer.active
-  const rows: string[] = []
+  const lines: string[] = []
   for (let row = 0; row < term.rows; row++) {
-    rows.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '')
+    const y = buffer.viewportY + row
+    const line = buffer.getLine(y)
+    const next = row + 1 < term.rows ? buffer.getLine(y + 1) : undefined
+    const wrapsOn = next?.isWrapped
+    // A wide character that did not fit leaves a blank cell before the wrap, which xterm's own copy drops too.
+    const pushedOn = wrapsOn && next?.getCell(0)?.getWidth() === 2 && line?.getCell(term.cols - 1)?.getChars() === ''
+    const text = line?.translateToString(!wrapsOn, 0, pushedOn ? term.cols - 1 : undefined) ?? ''
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += text
+    else lines.push(text)
   }
-  while (rows.length > 0 && rows[rows.length - 1] === '') rows.pop()
-  const text = rows.join('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  const text = lines.join('\n')
   if (!text) {
     toast.error('Nothing to copy: this screen is empty')
     return false
@@ -311,13 +319,16 @@ async function filesFromItems(items: readonly ClipboardItemLike[]): Promise<File
 
 /**
  * Paste from the toolbar (or another explicit UI action). Images are read
- * first when the image-capable API exists; text is the fallback. The optional
+ * first when the image-capable API exists; text is the fallback. `preferText`
+ * reverses that for a terminal that cannot take images, since an Office copy
+ * carries a picture of its text too. The optional
  * handler is useful while a UI is transitioning between targets, while a
  * registered handler is used by default.
  */
 export async function pasteClipboard(
   term: Terminal,
   imageHandler?: ClipboardImageHandler,
+  { preferText = false } = {},
 ): Promise<void> {
   const handler = imageHandler ?? registrations.get(term)?.handler
   const registration = registrations.get(term)
@@ -331,7 +342,14 @@ export async function pasteClipboard(
   let imageReadError: unknown = null
   if (clipboard.read) {
     try {
-      const files = await filesFromItems(await clipboard.read())
+      const items = await clipboard.read()
+      const textItem = preferText ? items.find((item) => item.types.includes('text/plain')) : undefined
+      if (textItem) {
+        term.paste(await (await textItem.getType('text/plain')).text())
+        term.focus()
+        return
+      }
+      const files = await filesFromItems(items)
       if (files.length) {
         if (!handler) {
           reportPasteFailure('no image handler is registered for this terminal')

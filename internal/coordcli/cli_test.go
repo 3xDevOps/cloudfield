@@ -235,8 +235,9 @@ func TestCLIHelpIsSocketIndependent(t *testing.T) {
 }
 
 // ask and report help is today's unless coord.status lists the capability
-// for the opt-in part: report questions alone adds --questions-file, ask
-// to owner adds --owner, and no status at all leaves today's text.
+// for the opt-in part: report questions alone adds --questions-file and
+// ask --withdraw, ask to owner adds --owner, and no status at all leaves
+// today's text.
 func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
 	help := func(socket, command string) string {
 		t.Helper()
@@ -267,7 +268,8 @@ func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
 		s := newCLISocket(t, func(protocol.Request) protocol.Response { return protocol.Response{Result: status} })
 		ask, report := help(s.path, "ask"), help(s.path, "report")
 		if !strings.HasPrefix(ask, baseAsk) || !strings.HasPrefix(report, baseReport) ||
-			strings.Contains(ask, "ask --owner") != tc.owner || strings.Contains(report, "--questions-file") != tc.file {
+			strings.Contains(ask, "ask --owner") != tc.owner || strings.Contains(report, "--questions-file") != tc.file ||
+			strings.Contains(report, "ask --withdraw <question-id>") != tc.file {
 			t.Fatalf("capabilities %v: ask help %q, report help %q", tc.capabilities, ask, report)
 		}
 	}
@@ -600,5 +602,39 @@ func TestCLISkillForAntigravityReportsNoPackagedHooks(t *testing.T) {
 	}
 	if raw := out.String(); !strings.Contains(raw, "Inbox hooks: no packaged integration for harness antigravity;") {
 		t.Fatalf("skill hook summary = %s", raw)
+	}
+}
+
+// ask --withdraw sends coord.withdraw with the question id alone, and
+// refuses any other flag, a body, a repeat or a missing id before the
+// socket; a body that reads --withdraw=… is still a question.
+func TestCLIAskWithdraw(t *testing.T) {
+	var got []protocol.Request
+	s := newCLISocket(t, func(req protocol.Request) protocol.Response {
+		got = append(got, req)
+		return protocol.Response{Result: json.RawMessage(`{"question_id":"q-1","state":"withdrawn"}`)}
+	})
+	for _, args := range [][]string{{"ask", "--withdraw", "q-1"}, {"ask", "--withdraw=q-1"}} {
+		code, raw := runCLI(t, s.path, args, "")
+		if code != ExitOK || !strings.Contains(raw, `"state":"withdrawn"`) {
+			t.Fatalf("%v = code %d, %s", args, code, raw)
+		}
+	}
+	for _, args := range [][]string{{"ask", "--withdraw", ""}, {"ask", "--withdraw", "q-1", "extra"}, {"ask", "--owner", "--withdraw", "q-1"},
+		{"ask", "--withdraw", "--owner"}, {"ask", "--withdraw", "q-1", "--withdraw", "q-2"}} {
+		if code, raw := runCLI(t, s.path, args, ""); code == ExitOK {
+			t.Fatalf("%v = ok, %s; want a usage error", args, raw)
+		}
+	}
+	if code, raw := runCLI(t, s.path, []string{"ask", "--to", "run-2", "--body", "--withdraw=q-1", "--idempotency-key", "k"}, ""); code != ExitOK ||
+		len(got) != 3 || got[2].Method != protocol.MethodCoordAsk {
+		t.Fatalf("ask with a --withdraw= body = code %d, %s; want coord.ask", code, raw)
+	}
+	got = got[:2]
+	for _, req := range got {
+		var p protocol.CoordWithdrawParams
+		if req.Method != protocol.MethodCoordWithdraw || json.Unmarshal(req.Params, &p) != nil || p.QuestionID != "q-1" {
+			t.Fatalf("call = %s %s, want coord.withdraw for q-1", req.Method, req.Params)
+		}
 	}
 }

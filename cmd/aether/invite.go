@@ -8,6 +8,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -69,10 +70,10 @@ func runInvite(args []string) error {
 			return err
 		}
 		inv := res.Invitation
-		printInvitationLink(res)
-		fmt.Println("send them the link; they open it, sign in with GitHub and join")
-		fmt.Println("Under edge-access approved-devices, the default, their device waits until an admin approves it from the dashboard's Needs you card")
-		fmt.Printf("invited %s as %s until %s (invitation %s)\n", inviteeOf(inv), inv.Role, inv.ExpiresAt, inv.ID)
+		colors := attribution.ColorsFor(os.Stdout)
+		fmt.Printf("%s %s as %s until %s (invitation %s, server %s).\n", colors.Done("Invited"), inviteeOf(inv), inv.Role, inv.ExpiresAt, inv.ID, res.ServerID)
+		fmt.Printf("Send them this link. They open it and sign in with GitHub, or run %s then %s:\n  %s\n",
+			colors.Cmd("cloudfield login"), colors.Cmd("cloudfield link '<link>'"), colors.Cmd(res.Link))
 		return nil
 	})
 }

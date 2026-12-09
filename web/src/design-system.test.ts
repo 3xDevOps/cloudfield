@@ -77,7 +77,7 @@ const rules: Rule[] = [
   },
   {
     name: 'no opacity on rows',
-    why: 'A receding row switches its text to text-muted; opacity drops contrast below 4.5:1.',
+    why: 'A receding row switches its title to text-recede; opacity drops contrast below 4.5:1.',
     pattern: /\bopacity-\d/,
     applies: (file) => file.startsWith('components/shell/') || file.startsWith('routes/board/'),
     legacy: [],
@@ -159,6 +159,7 @@ const pairs: [fg: string, bg: string, min: number][] = [
     ['canvas', 'chrome', 'raised', 'hover', 'hover-chrome'].map((bg): [string, string, number] => [fg, bg, 4.5]),
   ),
   ['text', 'selection', 4.5],
+  ...['chrome', 'hover-chrome'].flatMap((bg): [string, string, number][] => [['text-recede', bg, 4.5], ['text-unread', bg, 4.5]]),
   ['text-muted', 'selection', 4.5],
   ['accent-text', 'canvas', 4.5],
   ['accent-text', 'chrome', 4.5],
@@ -197,6 +198,9 @@ describe.each([
   })
   it('text stands apart from muted text', () => {
     expect(contrast(colours.text, colours['text-muted'])).toBeGreaterThanOrEqual(1.5)
+  })
+  it('an unread sidebar title stands apart from a receding one', () => {
+    expect(contrast(colours['text-unread'], colours['text-recede'])).toBeGreaterThanOrEqual(2)
   })
   it.each(
     [...states.map((state) => [state, state]), ['accent-text', 'accent-mark']].flatMap(([fg, fill]) =>

@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { setDictationState } from '@/components/dictation/state'
-import { readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
+import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
+import { takeLaunchImages } from '@/components/launch/launch-images'
 import { useIsMobile } from '@/lib/breakpoints'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { PaletteDialogs } from '@/components/palette/dialogs'
@@ -17,9 +18,10 @@ import { agentInfo, alice, bob, otherWorkspace, run, runRecords, serverInfo, ver
 import { chooseModel, pickModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
 
-vi.mock('@/lib/api', async () => {
+vi.mock('@/lib/api', async (importOriginal) => {
   const { fakeApi } = await import('@/test/fixtures')
-  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error, codeUnavailable: -32004 }
+  const { MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType } = await importOriginal<typeof import('@/lib/api')>()
+  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error, codeUnavailable: -32004, MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType }
 })
 
 const claude = (over: Parameters<typeof agentInfo>[0] = {}) =>
@@ -41,6 +43,8 @@ beforeEach(() => {
     paletteLaunchTask: '',
     paletteLaunchLinear: null,
     launchDraft: null,
+    closedLaunchDrafts: [],
+    closedLaunchDraftsUnsaved: false,
     launchDraftError: null,
     linkStatus: null,
     identityKey: null,
@@ -204,13 +208,13 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
   })
 
-  it.each(['Close', 'Cancel'])('discards the recovery copy with %s', async (name) => {
+  it('deletes a fresh form with Cancel', async () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
     render(<PaletteDialogs />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('discard me')
-    await userEvent.click(screen.getByRole('button', { name }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     expect(screen.queryByRole('button', { name: 'Resume new session draft' })).toBeNull()
     act(() => {
@@ -219,6 +223,146 @@ describe('saved launch draft', () => {
       useStore.getState().openPaletteDialog('launch')
     })
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
+  })
+
+  it('keeps a form closed with X, offers it after a reload, and restores it in place of the new form', async () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('closed with x')
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Resume new session draft' })).toBeNull()
+    act(() => {
+      useStore.getState().setIdentityKey('server/bob')
+      useStore.getState().setIdentityKey('server/alice')
+      useStore.getState().openPaletteDialog('launch')
+    })
+    expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
+    expect(screen.getByText('closed with x')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    setTask('typed before restoring')
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('closed with x'))
+    expect(screen.getByRole('button', { name: 'Delete draft' })).toBeTruthy()
+    // The form the restore replaced is the one now offered.
+    expect(screen.getByText('typed before restoring')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete draft' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(useStore.getState().launchDraft).toBeNull()
+    expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['typed before restoring'])
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
+    expect(readClosedLaunchDrafts('server/alice').drafts).toEqual([])
+    expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
+  })
+
+  it('keeps every form closed with X, newest first, until each is restored or discarded', async () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('first closed')
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    setTask('second closed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['second closed', 'first closed'])
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    expect(await screen.findAllByRole('button', { name: 'Restore' })).toHaveLength(1)
+    expect(screen.getByText('second closed')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: '1 more closed draft' }))
+    expect(screen.getAllByRole('button', { name: 'Restore' })).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Show fewer', expanded: true }))
+    expect(screen.getAllByRole('button', { name: 'Restore' })).toHaveLength(1)
+  })
+
+  it('keeps the typed form when a restore cannot be saved', async () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    useStore.getState().closeLaunchDraft(draft({ id: 'closed-a', task: 'closed A' }))
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('typed B')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
+      if (key.startsWith('aether.launch-draft.v1:')) throw new Error('quota exceeded')
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    setItem.mockRestore()
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('closed A'))
+    expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['typed B'])
+  })
+
+  it('stores a draft closed while saved draft data is unreadable', async () => {
+    allowDraftStorage()
+    localStorage.setItem('aether.launch-draft.v1:server%2Falice', '{')
+    useStore.getState().setIdentityKey('server/alice')
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    expect(useStore.getState().launchDraftError).toContain('Could not read saved launch draft')
+    setTask('closed during a read error')
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed during a read error'])
+  })
+
+  it('stores a draft closed before the local link status was known', () => {
+    useStore.setState({ paletteDialog: null, capabilities: { gateway: 'local', methods: [], ws: [], local: ['link.status'] } })
+    useStore.getState().setIdentityKey('server/alice')
+    useStore.getState().closeLaunchDraft(draft({ task: 'closed while pending' }))
+    expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
+    useStore.getState().setLinkStatus({ linked: false } as never)
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed while pending'])
+  })
+
+  it('keeps the closed drafts another tab stored or removed', () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    const key = 'aether.launch-drafts.closed.v1:server%2Falice'
+    localStorage.setItem(key, JSON.stringify([draft({ id: 'other-tab', task: 'closed in another tab', closedAt: '2026-12-01T10:00:00Z' })]))
+    useStore.getState().closeLaunchDraft(draft({ id: 'this-tab', task: 'closed here' }))
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed here', 'closed in another tab'])
+    localStorage.removeItem(key)
+    allowDraftStorage()
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+  })
+
+  it('keeps a reopened draft on X and deletes it with Delete draft', async () => {
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('collapsed first')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    expect(await screen.findByRole('button', { name: 'Delete draft' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['collapsed first']))
+    expect(useStore.getState().launchDraft).toBeNull()
+  })
+
+  it('drops the closed draft of a form closed with X during its launch once the launch succeeds', async () => {
+    let finish!: (value: ReturnType<typeof run>) => void
+    vi.mocked(api.runLaunch).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('launched, then closed')
+    fireEvent.click(launchButton())
+    expect(api.runLaunch).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['launched, then closed']))
+    await act(async () => finish(run()))
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+  })
+
+  it('reports saved closed drafts that are not a list', () => {
+    localStorage.setItem('aether.launch-drafts.closed.v1:server%2Falice', JSON.stringify(draft({ closedAt: '2026-12-01T10:00:00Z' })))
+    expect(readClosedLaunchDrafts('server/alice')).toEqual({ drafts: [], error: 'A saved closed launch draft has an invalid format.' })
   })
 
   it('keeps a pending blank-task launch on an outside click and clears the draft on success', async () => {
@@ -370,7 +514,7 @@ describe('saved launch draft', () => {
 
     useStore.getState().setLinkStatus({ linked: false } as never)
 
-    expect(useStore.getState().launchDraft).toEqual(saved)
+    expect(useStore.getState().launchDraft).toEqual({ ...saved, reopened: true })
     expect(useStore.getState().launchDraftError).toBeNull()
   })
 
@@ -540,6 +684,17 @@ describe('child runs switch', () => {
 describe('new run', () => {
   beforeEach(() => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
+  })
+
+  it('says a pasted image waits for the message box, which a Background session never has', async () => {
+    const info = vi.spyOn(toast, 'info')
+    await open()
+    const pasteImage = () => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], items: [], getData: () => '' } })
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith("The task takes text only. Paste images into the session's message box once it starts.")
+    fireEvent.click(modeSegment('Background'))
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts.')
   })
 
   it('returns focus to what had it before the dialog opened', async () => {
@@ -1193,6 +1348,30 @@ describe('new run', () => {
     expect(alert.textContent).toContain('gitengine: mirror no-candidate')
     expect(alert.textContent).not.toContain('Adopt candidate')
     expect(within(alert).queryByRole('button')).toBeNull()
+  })
+
+  it('launches from the focused task with Ctrl+Enter when Launch is enabled', async () => {
+    const user = userEvent.setup()
+    await open()
+    await user.click(modeSegment('Background'))
+    expect(launchButton().querySelector('kbd')?.textContent).toBe('Ctrl+Enter')
+    const task = screen.getByLabelText<HTMLTextAreaElement>('Task')
+    task.focus()
+
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(api.runLaunch).not.toHaveBeenCalled()
+
+    await user.keyboard('write the changelog{Enter}')
+    expect(task.value).toBe('write the changelog\n')
+    expect(api.runLaunch).not.toHaveBeenCalled()
+    fireEvent.keyDown(task, { key: 'Enter', ctrlKey: true, isComposing: true })
+    fireEvent.keyDown(task, { key: 'Enter', ctrlKey: true, repeat: true })
+    expect(api.runLaunch).not.toHaveBeenCalled()
+
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith({
+      workspace_id: workspace.id, harness: 'claude', task: 'write the changelog', mode: 'headless',
+    })
   })
 
   it('needs a task for Background and says so', async () => {
@@ -2174,5 +2353,103 @@ describe('login', () => {
       expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
       expect(useStore.getState().paletteDialog).toBe('launch')
     })
+  })
+})
+
+describe('images', () => {
+  const png = (name: string) => new File(['png'], name, { type: 'image/png' })
+  const offerImages = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list', 'terminal.image', 'run.inject'], ws: [] })
+
+  beforeEach(() => {
+    URL.createObjectURL = vi.fn(() => 'blob:preview')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  it('hides the attach button from a server that cannot take images', async () => {
+    await open()
+    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+  })
+
+  it('attaches picked and pasted images, refuses other files, and hands them to the launched session', async () => {
+    offerImages()
+    await open()
+    const user = userEvent.setup({ applyAccept: false })
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png'), new File(['x'], 'notes.txt', { type: 'text/plain' })])
+    expect(screen.getByRole('alert').textContent).toBe('Only PNG, JPEG, GIF and WebP images can be attached.')
+    fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('two.png')], items: [], getData: () => '' } })
+    const strip = screen.getByRole('list', { name: 'Attached images' })
+    expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(['one.png', 'two.png'])
+
+    await user.click(screen.getByRole('button', { name: 'Remove image 1: one.png' }))
+    expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(['two.png'])
+
+    setTask('fix the layout in this screenshot')
+    await user.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('images')
+    expect(takeLaunchImages(run().id).map((file) => file.name)).toEqual(['two.png'])
+  })
+
+  it('pastes the text that comes with an image, but not whitespace alone', async () => {
+    offerImages()
+    await open()
+    const paste = (plain: string) => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('shot.png')], items: [], getData: (type: string) => (type === 'text/plain' ? plain : '') } })
+    expect(paste('see this')).toBe(true)
+    expect(paste(' \n')).toBe(false)
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(2)
+  })
+
+  it('keeps a blank-task draft with images on an outside click', async () => {
+    offerImages()
+    render(<><button>Main chat</button><PaletteDialogs /></>)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    const user = userEvent.setup()
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
+    await user.click(screen.getByRole('button', { name: 'Main chat' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume new session draft' })).toBeTruthy())
+  })
+
+  it('collapses a form with images on X, since a closed draft cannot keep them', async () => {
+    offerImages()
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    const user = userEvent.setup()
+    setTask('match this screenshot')
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(await screen.findByRole('button', { name: 'Resume new session draft' }))
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Task').value).toBe('match this screenshot')
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(1)
+  })
+
+  it('offers images only in Enhanced mode and hands none to a launch in another mode', async () => {
+    offerImages()
+    await open()
+    const user = userEvent.setup()
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
+    fireEvent.click(modeSegment('Background'))
+    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+    fireEvent.click(modeSegment('Standard'))
+    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+    await user.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    expect(takeLaunchImages(run().id)).toEqual([])
+  })
+
+  it('attaches a pasted image in Enhanced mode and points the other modes to Enhanced', async () => {
+    const info = vi.spyOn(toast, 'info')
+    offerImages()
+    await open()
+    const pasteImage = () => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('shot.png')], items: [], getData: () => '' } })
+    pasteImage()
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(1)
+    expect(info).not.toHaveBeenCalled()
+    fireEvent.click(modeSegment('Standard'))
+    pasteImage()
+    expect(info).toHaveBeenCalledExactlyOnceWith("Enhanced attaches images to the task. In Standard, paste them into the session's message box once it starts.")
+    fireEvent.click(modeSegment('Background'))
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts. Enhanced attaches images to the task.')
   })
 })

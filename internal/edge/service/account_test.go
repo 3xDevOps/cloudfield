@@ -174,7 +174,7 @@ func TestAccountPageDeletes(t *testing.T) {
 		t.Errorf("stale sign-in: account page offers deletion:\n%s", page)
 	}
 	if resp, page = f.b.post(t, "/account/delete", url.Values{"confirm": {"owner"}}); resp.StatusCode != http.StatusForbidden ||
-		!strings.Contains(page, "deleting an account needs a sign-in in this browser from the last 5m0s") {
+		!strings.Contains(page, "Deleting an account needs a sign-in in this browser from the last 5m0s") {
 		t.Fatalf("delete with a stale sign-in: %s\n%s", resp.Status, page)
 	}
 	// The account signing in elsewhere, as its person does every day,
@@ -187,7 +187,7 @@ func TestAccountPageDeletes(t *testing.T) {
 	f.b.signIn(t)
 	for _, typed := range []string{"", "other", "owner@example.test.evil", f.tok.Account.Subject} {
 		if resp, page = f.b.post(t, "/account/delete", url.Values{"confirm": {typed}}); resp.StatusCode != http.StatusBadRequest ||
-			!strings.Contains(page, "the confirmation does not name this account: type owner") {
+			!strings.Contains(page, `<p class="field-error" role="alert" id="delete-error">The confirmation does not name this account: type owner</p>`) {
 			t.Fatalf("delete confirmed with %q: %s\n%s", typed, resp.Status, page)
 		}
 	}
@@ -199,7 +199,7 @@ func TestAccountPageDeletes(t *testing.T) {
 	}
 
 	resp, page = f.b.post(t, "/account/delete", url.Values{"confirm": {" OWNER@example.test "}})
-	if resp.StatusCode != http.StatusOK || !strings.Contains(page, "The account is deleted. 1 server(s) you owned now have no owner.") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(page, "The account is deleted. 1 server you owned now has no owner.") {
 		t.Fatalf("delete: %s\n%s", resp.Status, page)
 	}
 	checkDeleted(t, h, f)

@@ -14,6 +14,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
+import { noteTextOnlyPaste } from '@/lib/clipboard'
 import { runLabel } from '@/lib/status'
 import { useReturnFocus } from '@/lib/hooks'
 import { useStore } from '@/store'
@@ -102,6 +103,7 @@ export function InjectDialog() {
             aria-describedby="inject-help"
             placeholder="Message the agent…"
             value={text}
+            onPaste={(event) => noteTextOnlyPaste(event, "This message takes text only. Paste images into the session's message box.")}
             onChange={(e) => {
               const nextText = e.target.value
               setText(nextText)

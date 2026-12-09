@@ -60,6 +60,8 @@ function outcome(item: QuestionHistoryItem, who: string | undefined): { tone: To
       return { tone: 'closed', text: who ? `${who} dismissed it` : 'Dismissed' }
     case 'superseded':
       return { tone: 'closed', text: 'Not answered here: the session got a prompt or reported again' }
+    case 'withdrawn':
+      return { tone: 'closed', text: 'The session withdrew it' }
   }
   return { tone: 'neutral', text: q.state }
 }

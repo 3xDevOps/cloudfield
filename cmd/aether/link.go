@@ -227,23 +227,16 @@ func runLink(args []string) error {
 		return err
 	}
 	member := result.Info.Member
-	who := member.DisplayName
-	if term.IsTerminal(int(os.Stdout.Fd())) {
-		who = attribution.Sprint(member.Color, who)
-	}
+	colors := attribution.ColorsFor(os.Stdout)
+	who := colors.Member(member.Color, member.DisplayName)
 	if result.KeyGenerated != "" {
 		fmt.Printf("created %s\n", result.KeyGenerated)
 	}
-	switch {
-	case opts.claim != "":
-		fmt.Printf("claimed server %s\n", cfg.ServerID)
-	case opts.join != "":
-		fmt.Printf("joined server %s as %s (%s)\n", cfg.ServerID, who, member.Role)
-	}
 	if member.Pending {
-		fmt.Printf("linked to %s as %s (%s, pending); an admin runs: cloudfield member approve %s\n", linkTarget(cfg), who, member.Role, member.ID)
+		fmt.Printf("%s to %s as %s (%s, pending).\nNext: an admin runs %s\n",
+			colors.Done("Connected"), linkTarget(cfg), who, member.Role, colors.Cmd("cloudfield member approve "+member.ID))
 	} else {
-		fmt.Printf("linked to %s as %s (%s)\n", linkTarget(cfg), who, member.Role)
+		fmt.Printf("%s to %s as %s (%s).\n", colors.Done("Connected"), linkTarget(cfg), who, member.Role)
 	}
 	if perr := cli.UpgradeRequired(result.Info); perr != nil {
 		if opts.repo != "" {
@@ -253,6 +246,9 @@ func runLink(args []string) error {
 	}
 
 	if opts.repo == "" {
+		if !member.Pending {
+			fmt.Printf("Next: %s %s\n", colors.Cmd(cli.SelfCommand()+" status"), colors.Dim("shows the next setup step"))
+		}
 		return nil
 	}
 	c, err := result.Conn.Control()

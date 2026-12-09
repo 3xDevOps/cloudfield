@@ -104,6 +104,51 @@ describe('adding files', () => {
   })
 })
 
+describe('pasting a copied selection', () => {
+  const paste = (html: string, plain: string) => {
+    const event = {
+      clipboardData: { files: [], items: [], getData: (type: string) => (type === 'text/html' ? html : type === 'text/plain' ? plain : '') },
+      preventDefault: vi.fn(),
+    }
+    return event as unknown as React.ClipboardEvent<HTMLTextAreaElement> & { preventDefault: ReturnType<typeof vi.fn> }
+  }
+
+  it('attaches the stored images of a copied message and leaves its text to the browser', async () => {
+    vi.mocked(api.roomImage).mockResolvedValue(new Blob([new Uint8Array(4)], { type: 'image/png' }))
+    const { result } = renderHook(() => useComposerImages(runID, true))
+    const event = paste(
+      '<p>too similar</p><img alt="" data-message-image=\'["run_1","m1",3]\' src="blob:http://localhost/gone"><img src="data:image/gif;base64,R0lGOD">',
+      'too similar\n\n',
+    )
+
+    act(() => result.current.onPaste(event))
+
+    await waitFor(() => expect(api.uploadTerminalImage).toHaveBeenCalledTimes(1))
+    expect(api.roomImage).toHaveBeenCalledExactlyOnceWith('run_1', 'm1', 3)
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    expect(result.current.previews.map((p) => p.file.type)).toEqual(['image/png'])
+  })
+
+  it('leaves the images of a page copied from elsewhere alone', () => {
+    const { result } = renderHook(() => useComposerImages(runID, true))
+    act(() => result.current.onPaste(paste('<p>docs</p><img src="data:image/gif;base64,R0lGOD"><img src="blob:https://example.com/1">', 'docs')))
+    expect(result.current.previews).toEqual([])
+    expect(api.roomImage).not.toHaveBeenCalled()
+  })
+
+  it('names why a copied image could not be fetched again', async () => {
+    vi.mocked(api.roomImage).mockRejectedValue(new Error('404 Not Found'))
+    const { result } = renderHook(() => useComposerImages(runID, true))
+    const event = paste('<img alt="" data-message-image=\'["run_1","m1",0]\' src="blob:http://localhost/gone">', '\n')
+
+    act(() => result.current.onPaste(event))
+
+    await waitFor(() => expect(result.current.uploadError).toBe('Could not paste the copied image: 404 Not Found'))
+    expect(event.preventDefault).toHaveBeenCalled()
+    expect(result.current.previews).toEqual([])
+  })
+})
+
 describe('the attach control', () => {
   it('opens the drop zone from the plus button and lists the files as they upload', async () => {
     let release = (_: { path: string }) => {}
@@ -301,5 +346,10 @@ describe('the drop overlay', () => {
     expect(screen.getByRole('status').textContent).toBe('At most 2 files fit')
     rerender(<DropOverlay count={1} refused={false} blocked="Uploading…" limit={0} />)
     expect(screen.getByRole('status').textContent).toBe('Uploading…')
+  })
+
+  it('keeps its label on a solid card so the chat behind never runs through it', () => {
+    render(<DropOverlay count={1} refused={false} limit={8} />)
+    expect(screen.getByRole('status').parentElement!.classList.contains('bg-raised')).toBe(true)
   })
 })

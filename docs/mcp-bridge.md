@@ -1,7 +1,8 @@
 # The MCP bridge
 
 Cloudfield's MCP bridge is an in-container MCP server for six coordination
-tools and two team memory tools, registered automatically for Enhanced sessions
+tools, a seventh (`aether_withdraw`) where the workspace has questions on, and
+two team memory tools, registered automatically for Enhanced sessions
 and manually elsewhere. The canonical agent interface is the
 `cloudfield-internal` CLI (`aether-internal` in containers created before the
 rename and in micro VM sessions), which is available in every managed
@@ -100,7 +101,8 @@ identity claim.
 
 ## The tool surface
 
-The bridge exposes eight tools, and four subsession tools on servers that
+The bridge exposes eight tools, nine where the workspace has questions on,
+and four subsession tools on servers that
 offer [subsessions](coordination.md#subsessions). Their parameters, receipts,
 authorization rules, limits, idempotency behavior, and durable storage map to
 the established v3 session socket methods. This is the bridge's complete
@@ -113,6 +115,7 @@ surface.
 | `aether_inbox` | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` (acknowledge without reading the next batch) | `messages`, `ack_token` |
 | `aether_ask` | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"` with `options`, `default` and optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person` | `question_id`; `recipient_status` for a peer |
 | `aether_reply` | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
+| `aether_withdraw` | `coord.withdraw` | `question_id`; only where the workspace has questions on | `question_id`, `state` |
 | `aether_report` | `coord.report` | `outcome`, `summary`, optional `evidence_refs`, optional `waiting_for`, optional `until`, optional `questions` (at most 3), `idempotency_key` | durable `report_id`, outcome, summary, next action, evidence references, automatic `evidence_ref`, `question_ids`, `hint` |
 | `aether_memory_search` | `memory.search`, or `memory.show` with `id` | optional `query`, `id`, `kind`, `file`, `all` | up to 10 `items`, best first; with `id`, that note as the one item and its supersede `chain` |
 | `aether_memory_add` | `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` | the stored `item`, `duplicate`, up to 3 `similar` live notes, `warnings` naming what failed after the note was stored |
