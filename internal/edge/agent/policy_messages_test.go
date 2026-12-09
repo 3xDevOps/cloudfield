@@ -61,7 +61,7 @@ func TestNoEdgeMessageChangesThePolicy(t *testing.T) {
 		ec := edge.nextControl(t)
 		ec.send(messages[name])
 		_ = ec.c.CloseNow()
-		if hello := nextHello(t, edge); hello.AccessPolicy != edgeproto.PolicyApprovedDevices {
+		if hello := nextHello(t, edge); hello.AccessPolicy != edgeproto.PolicyAccount {
 			t.Fatalf("after %s the agent announced %q", name, hello.AccessPolicy)
 		}
 	}

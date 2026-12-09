@@ -394,7 +394,7 @@ describe('members page', () => {
     render(<MembersRoute params={{}} client={fakeApi()} />)
 
     expect(screen.getByRole('tab', { name: 'Devices', selected: true })).toBeDefined()
-    expect(await screen.findByRole('form', { name: 'Approve a device' })).toBeDefined()
+    expect(await screen.findByRole('region', { name: 'Device list' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Invite…' })).toBeNull()
   })
 

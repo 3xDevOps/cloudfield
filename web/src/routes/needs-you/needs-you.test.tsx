@@ -192,7 +192,7 @@ describe('Needs you cards', () => {
 
 describe('a retiring edge address', () => {
   const edge = {
-    edge_url: 'https://edge-old.example.test', server_id: 'wqc4lsjvzdzrwq3k5dabdtajwj', access_policy: 'approved-devices' as const,
+    edge_url: 'https://edge-old.example.test', server_id: 'wqc4lsjvzdzrwq3k5dabdtajwj',
     owner: null, connected: true, claimed: true,
   }
   const replacement = 'https://edge-new.example.test'

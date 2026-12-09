@@ -17,21 +17,23 @@ type Identity struct {
 // DeviceID identifies a Device.
 type DeviceID string
 
-// DeviceStatus is where a device stands in approval.
+// DeviceStatus is where a device stands: every status but revoked admits
+// it.
 type DeviceStatus string
 
 const (
-	// DeviceRegistered is a device admitted under account access on first
-	// connection. No person approved it, so under approved-devices access
-	// it is refused like a pending one.
+	// DeviceRegistered is a device admitted on its account's first
+	// connection with it.
 	DeviceRegistered DeviceStatus = "registered"
 	DevicePending    DeviceStatus = "pending"
-	DeviceApproved   DeviceStatus = "approved"
-	DeviceRevoked    DeviceStatus = "revoked"
+	// DeviceApproved is a device that claimed the server, or one a person
+	// approved.
+	DeviceApproved DeviceStatus = "approved"
+	DeviceRevoked  DeviceStatus = "revoked"
 )
 
-// AwaitsApproval reports whether a person may still approve a device with
-// status s.
+// AwaitsApproval reports whether no person approved a device with status
+// s.
 func (s DeviceStatus) AwaitsApproval() bool {
 	return s == DevicePending || s == DeviceRegistered
 }
@@ -43,13 +45,9 @@ func (s DeviceStatus) AwaitsApproval() bool {
 // Email, Login and Name are what the edge reported for that account when
 // the device registered. ApprovalCode is set only while the device awaits
 // approval.
-//
-// A device waiting on an invitation has Invitation set and no Member:
-// approving it accepts the invitation for its account.
 type Device struct {
 	ID           DeviceID
 	Member       MemberID
-	Invitation   InvitationID
 	Provider     string
 	Subject      string
 	Email        string

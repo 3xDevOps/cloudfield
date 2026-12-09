@@ -30,7 +30,6 @@ import type {
   DaemonInstallResult,
   DaemonStatusResult,
   Device,
-  DeviceLookup,
   DiskUsage,
   EdgeHostKey,
   EdgeLinkResult,
@@ -993,13 +992,6 @@ export const api = {
     ),
   memberDeviceList: () =>
     call<{ devices: Device[] }>('member.device.list').then((r) => r.devices),
-  memberDeviceLookup: (code: string) => call<DeviceLookup>('member.device.lookup', { code }),
-  /** Approves the device by id. With a code, the server refuses it unless
-   * the code still names that device. */
-  memberDeviceApprove: (deviceID: string, code?: string) =>
-    call<{ device: Device }>('member.device.approve', { device_id: deviceID, code }).then(
-      (r) => r.device,
-    ),
   memberDeviceRevoke: (deviceID: string) => call<MemberDeviceResult>('member.device.revoke', { device_id: deviceID }),
   memberIdentityList: (memberID: string) => call<MemberIdentities>('member.identity.list', { member_id: memberID }),
   /** Names an account the caller links to their own member; the link is shown only here. */

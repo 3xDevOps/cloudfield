@@ -568,7 +568,7 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
 printed "did not set up the server: cfd-server setup asks questions and there is no terminal"
-printed "sudo cfd-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
+printed "sudo cfd-server install --edge-url https://edge.cloudfield.ai"
 not_printed "This machine is your server"
 
 # --- --role client: aether gui build runs --------------------------------
@@ -809,7 +809,7 @@ status=0
 $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1 || status=$?
 [ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
 printed "did not set up the server: aether-server setup asks questions and there is no terminal"
-printed "sudo aether-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
+printed "sudo aether-server install --edge-url https://edge.cloudfield.ai"
 
 reset "another program at cfd is left alone, said once, and cloudfield is printed"
 printf 'not ours' >"$bindir/cfd"

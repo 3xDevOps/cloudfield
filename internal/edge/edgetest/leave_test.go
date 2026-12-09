@@ -66,7 +66,7 @@ func (h *harness) helloAs(s stormServer) *rawAgent {
 func TestLeaveNeedsSignedMessages(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	s := h.newServer(edgeproto.PolicyAccount)
+	s := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	es := h.edgeStore()
@@ -81,7 +81,7 @@ func TestLeaveNeedsSignedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaver, err := edgeagent.New(edgeagent.Config{EdgeURL: h.relayURL, DataDir: s.dir, HostKey: hostKey, AccessPolicy: s.policy})
+	leaver, err := edgeagent.New(edgeagent.Config{EdgeURL: h.relayURL, DataDir: s.dir, HostKey: hostKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestLeaveDuringAReconnect(t *testing.T) {
 	if _, _, err := state.IssueClaimCode(s.id, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	leaver, err := edgeagent.New(edgeagent.Config{EdgeURL: h.relayURL, DataDir: dir, HostKey: s.signer, AccessPolicy: edgeproto.PolicyAccount})
+	leaver, err := edgeagent.New(edgeagent.Config{EdgeURL: h.relayURL, DataDir: dir, HostKey: s.signer})
 	if err != nil {
 		t.Fatal(err)
 	}

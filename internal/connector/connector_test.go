@@ -632,7 +632,7 @@ func newEnv(t *testing.T) *env {
 
 	runs := &fakeRuns{}
 	srv, err := sshd.New(sshd.Config{Addr: "127.0.0.1:0", HostKeyPath: filepath.Join(dir, "ssh", "host_ed25519_key"),
-		Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: runs, Name: "devbox", EdgeAccess: edgeproto.PolicyApprovedDevices})
+		Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: runs, Name: "devbox"})
 	if err != nil {
 		t.Fatal(err)
 	}

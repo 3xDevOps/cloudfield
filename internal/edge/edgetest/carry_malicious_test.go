@@ -160,7 +160,7 @@ func evil(t *testing.T) (*harness, *evilRelay, *regionalRelay) {
 func TestMaliciousRelayCrossWires(t *testing.T) {
 	t.Parallel()
 	h, e, _ := evil(t)
-	s1, s2 := h.serverAt(e.origin, edgeproto.PolicyAccount, 1), h.serverAt(e.origin, edgeproto.PolicyAccount, 2)
+	s1, s2 := h.serverAt(e.origin, 1), h.serverAt(e.origin, 2)
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, s1)
@@ -217,7 +217,7 @@ func TestMaliciousRelayHoldsSockets(t *testing.T) {
 	t.Parallel()
 	h, e, _ := evil(t)
 	e.holding.Store(true)
-	s := h.serverAt(e.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(e.origin, 1)
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, s)
@@ -266,7 +266,7 @@ func TestMaliciousRelayHoldsSockets(t *testing.T) {
 func TestRegionalPassesAreRefusedElsewhere(t *testing.T) {
 	t.Parallel()
 	h, e, good := evil(t)
-	s := h.serverAt(e.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(e.origin, 1)
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	e.intercept.Store(true)
@@ -314,7 +314,7 @@ func TestRegionalPassesAreRefusedElsewhere(t *testing.T) {
 func TestReplayedPassFindsNoServer(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	al := h.login(alice)[0]
 	res, err := h.claim(al, s.claimCode(t, time.Now()))
 	if err != nil {
@@ -362,7 +362,7 @@ func TestRegionalRelayWithOriginPairs(t *testing.T) {
 	h.pairB = true
 	g := h.listRegionals(1)[0]
 	h.signinURL, h.relayURL = h.signinB, h.relayB
-	s := h.serverAt(g.origin, edgeproto.PolicyAccount, 1)
+	s := h.serverAt(g.origin, 1)
 	alB := h.login(alice)[0]
 	h.claimServer(alB, s)
 	alive(t, "through the pair the server enrolled at", h.dialThrough(alB, s, g))
@@ -385,7 +385,7 @@ func TestRegionalRelayWithOriginPairs(t *testing.T) {
 func TestMCPWithRegionalRelays(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
-	s := h.newMCPServer(edgeproto.PolicyAccount, newStubConnector())
+	s := h.newMCPServer(newStubConnector())
 	h.chosen(s, g.origin, 1)
 	h.claimServer(h.login(alice)[0], s)
 

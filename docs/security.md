@@ -40,8 +40,8 @@ credentials out of the report.
 | [Agent configuration and Files](#agent-configuration-and-files) | `cfd config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
 | [SSH into a session and port forwarding](#ssh-into-a-session) | Same admission as a session shell. Forwards reach only the session's own loopback. | Sessions are not recorded. Attaching an editor lets the session's agent reach your computer through the editor. |
 | [Hosts](#hosts) | A machine joins only with a single-use code printed by root on the server, after proving its key. It pins the server's key, signs in as a reserved user no member can use, and reaches only its heartbeat and report calls. | Whoever is root on a host holds its key. Compare its fingerprint before turning it on. |
-| [Edge](#edge-remote-access) | SSH stays end to end. The server decides membership. By default a person approves every new device. | Under `edge-access account`, a taken-over GitHub account or edge admits a device. The edge sees connection metadata. |
-| [Connectors](#chatgpt-and-claude-connectors) | A connector acts as one member through the tools of the scopes they granted, with that member's permissions. | TLS ends at the edge, so a compromised edge sees connector traffic and tokens. Under `edge-access account` a GitHub sign-in at the edge authorizes one without a code. |
+| [Edge](#edge-remote-access) | SSH stays end to end. The server decides membership: only an invited GitHub account becomes a member. | A taken-over GitHub account or edge reaches the server as that member. The edge sees connection metadata. |
+| [Connectors](#chatgpt-and-claude-connectors) | A connector acts as one member through the tools of the scopes they granted, with that member's permissions. | TLS ends at the edge, so a compromised edge sees connector traffic and tokens. A GitHub sign-in at the edge authorizes one without a code. |
 | [Linear](#linear) | Each member's personal Linear API key stays in a `0600` file on the server, outside the database, and never reaches a container or an agent. Each member's methods use only their own key. No call returns it but a [sign-ins export](privacy.md#sign-ins) you make, encrypted. | The key has the access you gave it in Linear, usually your whole Linear workspace, and the server administrator can read it. Removing a member deletes the file but does not revoke the key in Linear. |
 | [Slack](#slack) | The bot connects out to Slack and acts as one linked member: it messages runs and answers requests once, with that member's permissions. | Whoever controls the linked Slack account acts as you on your sessions. Slack keeps the messages it was sent. |
 | [Coordination](#coordination-between-sessions) | Sessions message only allowed peers in their workspace. A message grants no control. | Sessions in one workspace share a repository and can influence each other through files. |
@@ -532,8 +532,8 @@ What it does not protect:
   sign-ins. Tag a machine you share
   ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)), or do
   not share the device you sign in from.
-- A device admitted as you through an edge under `edge-access account` is
-  you too, and can export your sign-ins, your Linear key included. After
+- A device admitted as you through an edge is you too, and can export your
+  sign-ins, your Linear key included. After
   losing a device, revoke it on the server and the edge
   ([edge.md](edge.md#revoking-access)), then rotate your Linear key and the
   API keys and GitHub token an export carries.
@@ -1384,22 +1384,36 @@ is a member.
 - SSH is encrypted end to end. The edge cannot read it or pose as your server.
 - The server pins the edge's signing key. A different key is refused until you
   compare fingerprints and run `sudo cfd-server edge trust`.
-- `edge-access`, set only on the server host, decides what a GitHub sign-in
-  is worth. Under `approved-devices` (the default) a person must also approve
-  each new device. Under `account` a member's GitHub sign-in is enough, so a
-  taken-over GitHub account or a compromised edge gets in
-  ([what an attacker can do](edge.md#what-an-attacker-can-do)).
-- Approve only a code read from a device you are holding. `cfd device
-  approve` first shows the device, the GitHub account, and the member and role
-  it would join as. Refuse a code that would admit someone as you, an admin or
-  a super admin.
-  An approved device key also works on the direct SSH port, without the edge.
+- A member's GitHub sign-in is the whole of their access: an invited account
+  reaches the server from every device it signs in on, and no person approves
+  a device. Whoever controls a member's GitHub account reaches the server as
+  that member, with that member's role, admin powers included. So does
+  whoever controls the edge or its signing key, for every member
+  ([what an attacker can do](edge.md#what-an-attacker-can-do)). Turn on
+  two-factor authentication on GitHub.
+- A device key the server registered also works on the direct SSH port,
+  without the edge, until the device is revoked on the server. Signing out at
+  the edge does not stop that.
+- To take access away, use what the server checks for itself on every
+  connection ([edge.md](edge.md#revoking-access)): remove the member
+  (`cfd member remove <id>`), unlink the GitHub account (`cfd member unlink
+  <member-id> github:<user id>`), which revokes every device it signed in, or
+  revoke one device (`cfd device revoke <id>`, or `sudo cfd-server device
+  review` on the machine). Revoking one device blocks only that key: the same
+  account signs in again with a new one. Signing out or revoking a device at
+  the edge closes its relayed connections.
 - Device tokens do not expire. After you recover a taken-over GitHub account,
-  revoke the devices it signed in
+  revoke the devices it signed in. Whatever your role, also unlink any GitHub
+  account it linked to your member and revoke any connector it added
   ([edge.md](edge.md#recovering-a-github-account)).
-- Linking a second GitHub account to a member, or merging two members, needs
-  proof from both sign-ins and a person's approval. A merged member keeps the
-  lower role. Do not enter a merge code you did not ask for.
+- Linking a second GitHub account to a member needs a link the member made
+  from a connection they already have, opened by that account; the account
+  is bound on its first sign-in. Merging two members needs proof from both
+  sign-ins and a person's approval. A merged member keeps the lower role. Do
+  not enter a merge code you did not ask for.
+- A link binds the account that opens it to the member who made it, with no
+  confirmation: open only a link you made yourself, and never send your own
+  link to someone else as an invitation.
 - `sudo cfd-server edge claim-code --admin <member-id>` recovers access for
   an existing admin or super admin and nothing else; it raises no role.
 - The first link pins the server's identity. A server id from `cfd servers`
@@ -1430,8 +1444,7 @@ A **host** is a machine that runs session VMs for a Cloudfield server, the
   Nobody else, a super admin included, can turn that on for you:
   `host.member.set` names no member.
 - The built-in assistant and every connector are refused all five host
-  methods, `host.list` included. A connection that signed in with an edge
-  device nobody approved is refused the four changes.
+  methods, `host.list` included.
 - Each change through these methods is kept in the
   [audit history](connectors.md#audit-history) with the host's id, whoever
   made it. `cfd-server host remove` on the primary writes the
@@ -1457,9 +1470,8 @@ the tools of the scopes they granted. Calls get that member's role checks;
 there is no terminal, file, settings or git-writing tool.
 
 - Identity: a connector's calls carry the device its pairing code was minted
-  on, so a method that needs an approved device refuses a connector minted on
-  a registered or pending one, under either `edge-access` policy. Audit
-  records name the connector, such as `ChatGPT connector con-7k2m9q4xbd`.
+  on, and stop when that device is revoked. Audit records name the connector,
+  such as `ChatGPT connector con-7k2m9q4xbd`.
 - Scopes: the member picks them on the consent page, not the client. `read` is
   always granted, and a connector reads every session whose workspace, and
   every extra repository's workspace, its member reaches
@@ -1511,8 +1523,8 @@ there is no terminal, file, settings or git-writing tool.
   you already use. Wrong codes are limited to 10 a minute per client address
   (IPv6 /64), so one address cannot lock other members out of pairing, and to
   300 a minute server-wide, which someone guessing from many addresses can
-  reach to pause pairing for everyone while they guess. Revoking that device,
-  removing the member or tightening `edge-access` cuts off their connectors.
+  reach to pause pairing for everyone while they guess. Revoking that device
+  or removing the member cuts off their connectors.
   Only clients on `chatgpt.com` and `claude.ai` can connect. Claude Code's
   client id alone may return to `http://localhost` or `http://127.0.0.1` on
   any port; PKCE keeps a code another local program catches unusable.
@@ -1533,30 +1545,27 @@ there is no terminal, file, settings or git-writing tool.
   ([edge.md](edge.md#mcp-connectors)). On the universal paths the edge
   forwards a server's redirects and forms only to itself, `chatgpt.com`,
   `claude.ai` and Claude Code's loopback callback, `/callback` on
-  `http://localhost` or `http://127.0.0.1` at any port. Under
-  `edge-access account` it replaces the pairing code: the trust is the same as
-  a GitHub sign-in admitting a new device, so a taken-over GitHub account or a
-  compromised edge (or its key) can authorize a connector as that member.
-  Under `approved-devices` the server ignores it and requires the code. A
-  connector authorized this way is cut off when `edge-access` becomes
-  `approved-devices`, its GitHub account is unbound from the member
-  (`member.identity.remove`, or deleting the account at the edge), or the
-  member is removed. It has no device and is judged as an edge device no
-  person approved: a method that needs an approved device refuses it, and it
-  cannot mint a pairing code or a Slack link code that would outlive these
-  cut-offs.
+  `http://localhost` or `http://127.0.0.1` at any port. It replaces the
+  pairing code: the trust is the same as a GitHub sign-in admitting a new
+  device, so a taken-over GitHub account or a compromised edge (or its key)
+  can authorize a connector as that member. A connector authorized this way
+  is cut off when its GitHub account is unbound from the member
+  (`member.identity.remove`, or deleting the account at the edge) or the
+  member is removed. It has no device, so it cannot mint a pairing code, a
+  Slack link code, an invite code or a claim code, link an account, change a
+  host or take a merge step: each would outlive these cut-offs.
 - An edge given `--reviewer-account-file` offers one password sign-in, the
   [reviewer account](edge.md#reviewer-account), for an app directory's
   review. Anyone holding its password authorizes a connector as the member it
-  is bound to, so a server takes it only with `edge-reviewer` on, under
-  `edge-access account`, and only for a member who is no admin; it gets no
+  is bound to, so a server takes it only with `edge-reviewer` on, and only
+  for a member who is no admin; it gets no
   edge session. Ten wrong passwords in a row for its login lock it for 15
   minutes, which also lets anyone who knows the login keep it locked, and
   the `429` confirms a guessed login, so keep the login as private as the
   password. A new password stops only new sign-ins; unlinking the login
   deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review, and
   grant that member only the workspaces the review needs.
-- Under `edge-access account` the consent page has no code, so an
+- The consent page has no code, so an
   authorization link someone started in their own ChatGPT or Claude, opened
   by a member signed in at the edge, is one **Allow** away from connecting
   that person's assistant as the member. The page says to allow only a

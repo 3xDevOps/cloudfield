@@ -24,7 +24,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
@@ -161,7 +160,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// An installation from main has no edge-url or edge-access in its
+// An installation from main has no edge-url in its
 // configuration and a database at main's schema version. This build
 // starts on both as that installation did: it opens no connection to any
 // edge and writes no edge state, keeps every row through the edge
@@ -182,7 +181,7 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	// What `aether-server serve` passes for a configuration without the
 	// edge keys (TestEdgeIsOffUnlessConfigured in cmd/aether-server).
 	srv, err := New(ctx, Config{DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: newE2ERuntime(), WhoIs: whois,
-		EdgeURL: "", EdgeAccess: edgeproto.PolicyApprovedDevices})
+		EdgeURL: ""})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}

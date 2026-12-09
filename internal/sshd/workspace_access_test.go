@@ -13,7 +13,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -471,26 +470,14 @@ func TestEdgeInvitationScopes(t *testing.T) {
 	}
 }
 
-// An admin approves the device of a new member only on an invitation they
-// made: approving grants the invitation's workspaces. Another's waiting
-// device, a super admin's invitation included, is not found for them.
-func TestAdminApprovesDevicesOnlyBelowAdmin(t *testing.T) {
+// Signing in with an invitation grants the new member the workspaces the
+// invitation names.
+func TestInvitationGrantsItsWorkspacesOnSignIn(t *testing.T) {
 	t.Parallel()
 	e := newAccessEnv(t, nil)
-	a := controlAs(t, e.testEnv, e.aKey)
-	dana := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "4004", Login: "dana", IdentityAt: time.Now()}
-	inviteAccount(t, e.testEnv, domain.Invitation{Provider: "github", Login: mallory().Login, Role: domain.RoleSuperAdmin})
-	_ = wantErrCode(t, approveByCode(a, e.refusedForApproval(t, mallory(), newSigner(t), "mallory-laptop"), nil),
-		protocol.CodeNotFound, "A approves a device admitting as a super admin")
-	inviteAccount(t, e.testEnv, domain.Invitation{Provider: "github", Login: dana.Login, Role: domain.RoleCollaborator,
-		Workspaces: []domain.WorkspaceID{e.wsB.ID}, CreatedBy: e.b.ID})
-	_ = wantErrCode(t, approveByCode(a, e.refusedForApproval(t, dana, newSigner(t), "dana-laptop"), nil),
-		protocol.CodeNotFound, "A approves a device waiting on B's invitation into wsB")
 	inviteAccount(t, e.testEnv, domain.Invitation{Provider: "github", Login: octo.Login, Role: domain.RoleCollaborator,
 		Workspaces: []domain.WorkspaceID{e.wsA.ID}, CreatedBy: e.a.ID})
-	if err := approveByCode(a, e.refusedForApproval(t, octo, newSigner(t), "octo-laptop"), nil); err != nil {
-		t.Fatalf("A approves a device admitting as a collaborator: %v", err)
-	}
+	e.mustDialEdge(t, octo, newSigner(t), "octo-laptop")
 	m, err := identities(t, e.testEnv).GetMemberByIdentity(context.Background(), octo.Provider, octo.Subject)
 	if err != nil {
 		t.Fatal(err)

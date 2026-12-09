@@ -215,7 +215,7 @@ func TestServeHandsConnectionsToRelayProcesses(t *testing.T) {
 	// origin and the edge holds that choice, and returns what stops it.
 	enrollUntil := func(origin string) (stop func()) {
 		for range 40 {
-			agent, aerr := edgeagent.New(edgeagent.Config{EdgeURL: relayOrigin, DataDir: serverDir, HostKey: hostKey, SSH: echoSSH{account}, AccessPolicy: edgeproto.PolicyAccount})
+			agent, aerr := edgeagent.New(edgeagent.Config{EdgeURL: relayOrigin, DataDir: serverDir, HostKey: hostKey, SSH: echoSSH{account}})
 			if aerr != nil {
 				t.Fatal(aerr)
 			}

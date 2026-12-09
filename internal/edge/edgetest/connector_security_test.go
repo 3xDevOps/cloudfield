@@ -46,7 +46,7 @@ func TestConnectorProtocolThroughTheEdge(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	s := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	base := h.relayURL + edgeproto.MCPPath(s.id)
@@ -103,8 +103,8 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 	h := newHarness(t)
 	client := newConnectorClient(t)
 	rooms := &fakeRooms{}
-	s := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{Rooms: rooms})
-	other := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{Rooms: rooms})
+	other := h.newConnectorServer(client, sshd.Services{})
 	clients := h.login(alice, bob)
 	al, bo := clients[0], clients[1]
 	h.claimServer(al, s)

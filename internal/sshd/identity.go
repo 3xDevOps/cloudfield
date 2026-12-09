@@ -11,19 +11,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
 	registerMethod(protocol.MethodMemberDeviceList, (*Server).memberDeviceList)
-	registerMethod(protocol.MethodMemberDeviceLookup, (*Server).memberDeviceLookup)
-	registerMethod(protocol.MethodMemberDeviceApprove, (*Server).memberDeviceApprove)
 	registerMethod(protocol.MethodMemberDeviceRevoke, (*Server).memberDeviceRevoke)
 	registerMethod(protocol.MethodMemberInvitationCreate, (*Server).memberInvitationCreate)
 	registerMethod(protocol.MethodMemberInvitationList, (*Server).memberInvitationList)
@@ -41,17 +37,11 @@ func (s *Server) rpcIdentityStore() (store.IdentityStore, *protocol.Error) {
 	return ids, nil
 }
 
-// actingOn allows an approval on owner's member: approving it, a device or
-// a sign-in, or reading what it signs in with. Its own member and super
-// admins may, and an admin may for a member below admin. A member the
-// caller does not see reads as one that does not exist.
+// actingOn allows acting on owner's member: approving the member, revoking
+// a device no person approved, or reading what it signs in with. Its own
+// member and super admins may, and an admin may for a member below admin.
+// A member the caller does not see reads as one that does not exist.
 func (s *Server) actingOn(ctx context.Context, caller, owner domain.MemberID, method string) *protocol.Error {
-	return s.actingAs(ctx, caller, owner, "", method)
-}
-
-// actingAs is actingOn for owner, or, when owner is empty, for the new
-// member with role an invitation adds.
-func (s *Server) actingAs(ctx context.Context, caller, owner domain.MemberID, role domain.Role, method string) *protocol.Error {
 	m, err := s.cfg.Store.GetMember(ctx, caller)
 	if err != nil {
 		return rpcError(err)
@@ -59,14 +49,11 @@ func (s *Server) actingAs(ctx context.Context, caller, owner domain.MemberID, ro
 	if caller == owner || m.Role == domain.RoleSuperAdmin {
 		return nil
 	}
-	if owner != "" {
-		target, err := s.visibleMember(ctx, caller, owner)
-		if err != nil {
-			return rpcError(err)
-		}
-		role = target.Role
+	target, err := s.visibleMember(ctx, caller, owner)
+	if err != nil {
+		return rpcError(err)
 	}
-	if m.Role == domain.RoleAdmin && !role.Admin() {
+	if m.Role == domain.RoleAdmin && !target.Role.Admin() {
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeDenied,
@@ -86,37 +73,9 @@ func (s *Server) editing(ctx context.Context, caller, owner domain.MemberID, met
 	return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only the member themself or a super admin may do this"}
 }
 
-// actingOnDevice is actingOn for dev's member. A device waiting on an
-// invitation acts for the member a link invitation names, and otherwise
-// for the new member the invitation adds.
-func (s *Server) actingOnDevice(ctx context.Context, ids store.IdentityStore, caller domain.MemberID, dev *domain.Device, method string) *protocol.Error {
-	owner, role := dev.Member, domain.Role("")
-	if dev.Invitation != "" {
-		inv, err := ids.GetInvitation(ctx, dev.Invitation)
-		if err != nil {
-			return rpcError(err)
-		}
-		owner, role = inv.Member, inv.Role
-		// A device on an invitation that adds a member is its creator's to
-		// approve: approving it grants the creator's workspaces. Anyone
-		// else but a super admin is answered as the device list answers
-		// them, which leaves it out.
-		if inv.Member == "" && caller != inv.CreatedBy {
-			m, err := s.cfg.Store.GetMember(ctx, caller)
-			if err != nil {
-				return rpcError(err)
-			}
-			if m.Role != domain.RoleSuperAdmin {
-				return rpcError(store.ErrNotFound)
-			}
-		}
-	}
-	return s.actingAs(ctx, caller, owner, role, method)
-}
-
 func deviceToWire(d *domain.Device) protocol.Device {
 	out := protocol.Device{
-		ID: string(d.ID), MemberID: string(d.Member), InvitationID: string(d.Invitation), Label: d.Label,
+		ID: string(d.ID), MemberID: string(d.Member), Label: d.Label,
 		Status: string(d.Status), Fingerprint: fingerprintOf(d.Credential),
 		Provider: d.Provider, Account: cmp.Or(d.Login, d.Email, d.Subject),
 		ApprovedBy: string(d.ApprovedBy), CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
@@ -159,274 +118,24 @@ func (s *Server) memberDeviceList(ctx context.Context, member domain.MemberID, _
 	}
 	out := make([]protocol.Device, 0, len(devs))
 	for _, d := range devs {
-		mine := caller.Role == domain.RoleSuperAdmin || d.Member == member
-		if !mine {
-			if mine, err = linksTo(ctx, ids, d, member); err != nil {
-				return nil, rpcError(err)
+		if caller.Role != domain.RoleSuperAdmin && d.Member != member {
+			if caller.Role != domain.RoleAdmin || !sees(d.Member) {
+				continue
 			}
-		}
-		if !mine && caller.Role != domain.RoleAdmin {
-			continue
-		}
-		if !mine && d.Invitation == "" && !sees(d.Member) {
-			continue
-		}
-		if !mine && d.Invitation != "" {
-			inv, err := ids.GetInvitation(ctx, d.Invitation)
+			m, err := s.cfg.Store.GetMember(ctx, d.Member)
 			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}
 			if err != nil {
 				return nil, rpcError(err)
 			}
-			if inv.CreatedBy != member {
+			if m.Role.Admin() {
 				continue
 			}
 		}
-		w := deviceToWire(d)
-		if d.Status.AwaitsApproval() || !mine {
-			_, name, role, err := s.admitsAs(ctx, ids, d)
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return nil, rpcError(err)
-			}
-			if !mine && role.Admin() {
-				continue
-			}
-			if d.Status.AwaitsApproval() {
-				w.DisplayName, w.Role = name, string(role)
-			}
-		}
-		out = append(out, w)
+		out = append(out, deviceToWire(d))
 	}
 	return protocol.MemberDeviceListResult{Devices: out}, nil
-}
-
-// linksTo reports whether dev waits on a link to member, which member
-// approves.
-func linksTo(ctx context.Context, ids store.IdentityStore, dev *domain.Device, member domain.MemberID) (bool, error) {
-	if dev.Invitation == "" {
-		return false, nil
-	}
-	inv, err := ids.GetInvitation(ctx, dev.Invitation)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return inv.Member == member, nil
-}
-
-// admitsAs returns whom approving dev admits it as: its own member or the
-// member a link invitation names, with that member's role. For an
-// invitation that adds a new member, the id and name are empty and the
-// role is the invited one.
-func (s *Server) admitsAs(ctx context.Context, ids store.IdentityStore, dev *domain.Device) (domain.MemberID, string, domain.Role, error) {
-	admits := dev.Member
-	var role domain.Role
-	if dev.Invitation != "" {
-		inv, err := ids.GetInvitation(ctx, dev.Invitation)
-		if err != nil {
-			return "", "", "", err
-		}
-		admits, role = inv.Member, inv.Role
-	}
-	if admits == "" {
-		return "", "", role, nil
-	}
-	m, err := s.cfg.Store.GetMember(ctx, admits)
-	if err != nil {
-		return "", "", "", err
-	}
-	return m.ID, m.DisplayName, m.Role, nil
-}
-
-// deviceByCode returns the device awaiting approval with code.
-func deviceByCode(ctx context.Context, ids store.IdentityStore, code string) (*domain.Device, *protocol.Error) {
-	dev, err := ids.GetDeviceByApprovalCode(ctx, code)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return nil, noDeviceWithCode(code)
-	case errors.Is(err, store.ErrConflict):
-		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"approval code %q names more than one waiting device, so it approves none; approve the right one on the server with `sudo %s device review`", code, selfupdate.ServerCommand())}
-	case err != nil:
-		return nil, rpcError(err)
-	}
-	return dev, nil
-}
-
-func noDeviceWithCode(code string) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("no device is waiting for approval with code %q", code)}
-}
-
-func awaitingApproval(dev *domain.Device) *protocol.Error {
-	if dev.Status.AwaitsApproval() {
-		return nil
-	}
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"device %s is %s, not waiting for approval", dev.ID, dev.Status)}
-}
-
-// memberDeviceLookup shows the approver of a code or a device id which
-// device it names and which member and role approving admits it as. The
-// member is chosen by the account the device signed in as, which the
-// edge vouches for, so the approver checks it before member.device.approve
-// commits.
-func (s *Server) memberDeviceLookup(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberDeviceLookup, true); perr != nil {
-		return nil, perr
-	}
-	ids, perr := s.rpcIdentityStore()
-	if perr != nil {
-		return nil, perr
-	}
-	p, perr := decodeParams[protocol.MemberDeviceLookupParams](params)
-	if perr != nil {
-		return nil, perr
-	}
-	var dev *domain.Device
-	if p.DeviceID != "" {
-		var err error
-		if dev, err = ids.GetDevice(ctx, domain.DeviceID(p.DeviceID)); err != nil {
-			return nil, rpcError(err)
-		}
-	} else if dev, perr = deviceByCode(ctx, ids, p.Code); perr != nil {
-		return nil, perr
-	}
-	// The status is checked only once the caller may act on the device, so
-	// it is not revealed for another member's device, and a code is not
-	// told apart from an unknown one.
-	if perr := s.actingOnDevice(ctx, ids, member, dev, protocol.MethodMemberDeviceLookup); perr != nil {
-		if p.DeviceID == "" {
-			return nil, noDeviceWithCode(p.Code)
-		}
-		return nil, perr
-	}
-	if perr := awaitingApproval(dev); perr != nil {
-		return nil, perr
-	}
-	id, name, role, err := s.admitsAs(ctx, ids, dev)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return protocol.MemberDeviceLookupResult{Device: deviceToWire(dev), MemberID: string(id), DisplayName: name, Role: string(role)}, nil
-}
-
-// memberDeviceApprove approves a device awaiting approval, named by id,
-// for its own member or an admin. A code, when given, must name the same
-// device. A device waiting on an invitation belongs to no member yet: an
-// admin approves it, or the member a link invitation names.
-// The dispatcher already refused pending members, and
-// requireApprovedCaller refuses a connection that signed in with a device
-// awaiting approval, so a device never approves itself.
-func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberDeviceApprove, true); perr != nil {
-		return nil, perr
-	}
-	ids, perr := s.rpcIdentityStore()
-	if perr != nil {
-		return nil, perr
-	}
-	p, perr := decodeParams[protocol.MemberDeviceApproveParams](params)
-	if perr != nil {
-		return nil, perr
-	}
-	if p.DeviceID == "" {
-		return nil, invalidParams("device_id is required")
-	}
-	var dev *domain.Device
-	if p.Code != "" {
-		if dev, perr = deviceByCode(ctx, ids, p.Code); perr != nil {
-			return nil, perr
-		}
-	} else {
-		var err error
-		if dev, err = ids.GetDevice(ctx, domain.DeviceID(p.DeviceID)); err != nil {
-			return nil, rpcError(err)
-		}
-	}
-	invitation := dev.Invitation
-	if invitation != "" {
-		// Accepting the invitation creates a member and binds an account,
-		// so the caller's role is checked under the lock member.role holds.
-		s.registerMu.Lock()
-		defer s.registerMu.Unlock()
-	}
-	if perr := s.actingOnDevice(ctx, ids, member, dev, protocol.MethodMemberDeviceApprove); perr != nil {
-		if p.Code != "" {
-			return nil, noDeviceWithCode(p.Code)
-		}
-		// Only a refusal that admits the device exists names it in the
-		// caller's audit entry.
-		if perr.Code == protocol.CodeDenied {
-			noteDevice(ctx, dev.ID)
-		}
-		return nil, perr
-	}
-	noteDevice(ctx, dev.ID)
-	if perr := awaitingApproval(dev); perr != nil {
-		return nil, perr
-	}
-	if string(dev.ID) != p.DeviceID {
-		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"approval code %q names device %s, not %q; nothing was approved: look the code up with %s and approve the device it names",
-			p.Code, dev.ID, p.DeviceID, protocol.MethodMemberDeviceLookup)}
-	}
-	var err error
-	if dev, err = ApproveDevice(ctx, ids, s.cfg.Store, dev, member); err != nil {
-		return nil, rpcError(err)
-	}
-	if invitation != "" {
-		s.accessChanged()
-		s.notifyDirectory()
-	}
-	s.publishDevice(ctx, member, dev.ID, dev.Status)
-	slog.Info("sshd: device approved", "actor", member, "member", dev.Member, "device", dev.ID, "invitation", invitation)
-	return protocol.MemberDeviceResult{Device: deviceToWire(dev)}, nil
-}
-
-// ApproveDevice approves dev, which awaits approval, as approver, empty
-// for the machine's administrator, and returns it as it now stands. A
-// device waiting on an invitation is approved by accepting that invitation
-// for the account the device signed in as: it creates the invited member,
-// or binds the account to the member a link names, and uses the
-// invitation up. A device that joined with another invitation's link since
-// dev was read has a new id, so dev is not found and nothing is approved.
-// The call behind ctx is marked as a change once the approval is written,
-// even if reading the device back then fails.
-func ApproveDevice(ctx context.Context, ids store.IdentityStore, members MemberLister, dev *domain.Device, approver domain.MemberID) (*domain.Device, error) {
-	if dev.Invitation == "" {
-		if err := ids.ApproveDevice(ctx, dev.ID, approver); err != nil {
-			return nil, notApproved(dev, err)
-		}
-		noteChange(ctx)
-		return ids.GetDevice(ctx, dev.ID)
-	}
-	all, err := members.ListMembers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	account := edgeproto.Account{Provider: dev.Provider, Subject: dev.Subject, Email: dev.Email, Login: dev.Login, Name: dev.Name}
-	fresh := &domain.Member{DisplayName: displayNameOf(account), Color: attribution.NextColor(memberColorsOf(all))}
-	m, err := ids.AcceptInvitationDevice(ctx, dev.ID, approver, fresh, time.Now())
-	if err != nil {
-		return nil, notApproved(dev, err)
-	}
-	noteChange(ctx)
-	slog.Info("sshd: invitation accepted by approving its device", "invitation", dev.Invitation, "member", m.ID,
-		"role", m.Role, "device", dev.ID, "approver", approver, "provider", dev.Provider, "subject", dev.Subject)
-	return ids.GetDevice(ctx, dev.ID)
-}
-
-func notApproved(dev *domain.Device, err error) error {
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("device %s no longer waits for approval as it was shown; nothing was approved: %w", dev.ID, err)
-	}
-	return err
 }
 
 // MemberLister lists members; store.Store is one.
@@ -452,7 +161,7 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 	}
 	allowed := s.editing(ctx, member, dev.Member, protocol.MethodMemberDeviceRevoke)
 	if dev.Status.AwaitsApproval() {
-		allowed = s.actingOnDevice(ctx, ids, member, dev, protocol.MethodMemberDeviceRevoke)
+		allowed = s.actingOn(ctx, member, dev.Member, protocol.MethodMemberDeviceRevoke)
 	}
 	if allowed != nil {
 		return nil, allowed
@@ -462,8 +171,7 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 	}
 	slackErr := s.endSlackLink(ctx, dev.Member, []domain.DeviceID{dev.ID},
 		fmt.Sprintf("the device it was linked from, %s, was revoked", dev.ID), s.callerText(ctx))
-	// Only while its status is the one the check above was made on: a
-	// device approved meanwhile is no longer an admin's to deny.
+	// Only while its status is the one the check above was made on.
 	if err = ids.RevokeDevice(ctx, dev.ID, dev.Status); errors.Is(err, store.ErrNotFound) {
 		return nil, rpcError(fmt.Errorf("device %s is no longer %s as it was read; nothing was revoked: %w", dev.ID, dev.Status, err))
 	}
@@ -502,9 +210,6 @@ func newInvitation(login, email string, role domain.Role, creator domain.MemberI
 
 func (s *Server) memberInvitationCreate(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	if perr := s.requireAdmin(ctx, member, protocol.MethodMemberInvitationCreate); perr != nil {
-		return nil, perr
-	}
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberInvitationCreate, false); perr != nil {
 		return nil, perr
 	}
 	if perr := s.requireEdgeClaimed(protocol.MethodMemberInvitationCreate); perr != nil {
@@ -554,11 +259,11 @@ func (s *Server) checkInvitation(ctx context.Context, inv *domain.Invitation, me
 
 // memberIdentityLink names an edge account to bind to the caller's own
 // member, never another's. Naming it proves nothing: the account is bound
-// only when the join link is opened while signed in with it and, under
-// either policy, the member then approves that device. A new link
-// replaces the member's open one, so no member fills the edge directory.
+// only when the join link, which only the member holds, is opened while
+// signed in with it. A new link replaces the member's open one, so no
+// member fills the edge directory.
 func (s *Server) memberIdentityLink(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberIdentityLink, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, protocol.MethodMemberIdentityLink); perr != nil {
 		return nil, perr
 	}
 	if perr := s.requireEdgeClaimed(protocol.MethodMemberIdentityLink); perr != nil {
@@ -650,9 +355,6 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 	if perr := s.editing(ctx, member, target, method); perr != nil {
 		return nil, perr
 	}
-	if perr := s.requireApprovedCaller(ctx, method, false); perr != nil {
-		return nil, perr
-	}
 	devs, err := ids.ListDevices(ctx, target)
 	if err != nil {
 		return nil, rpcError(err)
@@ -708,19 +410,12 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 	inv.SecretHash = edgeproto.HashToken(secret)
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
-	var replaced []*domain.Device
 	if inv.Member == "" {
 		if perr := s.checkInvitation(ctx, inv, method); perr != nil {
 			return nil, perr
 		}
-	} else {
-		if m, err := s.memberFor(ctx, inv.CreatedBy); err != nil || m.Pending || inv.Member != inv.CreatedBy {
-			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a link is to its creator's own member, which must be approved"}
-		}
-		var err error
-		if replaced, err = ids.ListDevices(ctx, ""); err != nil {
-			return nil, rpcError(err)
-		}
+	} else if m, err := s.memberFor(ctx, inv.CreatedBy); err != nil || m.Pending || inv.Member != inv.CreatedBy {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a link is to its creator's own member, which must be approved"}
 	}
 	if err := DirectoryRoom(ctx, ids, s.cfg.Store, inv.Member); err != nil {
 		if errors.Is(err, errDirectoryFull) {
@@ -732,9 +427,6 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 		return nil, rpcError(err)
 	}
 	s.notifyDirectory()
-	if replaced != nil {
-		s.publishDroppedDevices(ctx, inv.CreatedBy, ids, replaced)
-	}
 	slog.Info("sshd: invitation created", "actor", inv.CreatedBy, "invitation", inv.ID,
 		"provider", inv.Provider, "login", inv.Login, "email", inv.Email, "role", inv.Role, "link", inv.Member)
 	serverID := edgeproto.ServerID(s.hostKey.PublicKey())
@@ -783,20 +475,10 @@ func (s *Server) memberInvitationRevoke(ctx context.Context, member domain.Membe
 	if inv.CreatedBy != member && !s.superAdmin(ctx, member) {
 		return nil, rpcError(store.ErrNotFound)
 	}
-	devs, err := ids.ListDevices(ctx, "")
-	if err != nil {
-		return nil, rpcError(err)
-	}
 	if err := ids.DeleteInvitation(ctx, inv.ID); err != nil {
 		return nil, rpcError(err)
 	}
 	s.notifyDirectory()
-	for _, d := range devs {
-		if d.Invitation == inv.ID {
-			d.Status = domain.DeviceRevoked
-			s.publishDevice(ctx, member, d.ID, d.Status)
-		}
-	}
 	slog.Info("sshd: invitation revoked", "actor", member, "invitation", inv.ID)
 	return struct{}{}, nil
 }

@@ -77,9 +77,9 @@ func newClient(t *testing.T, loopback bool) *connectorClient {
 // newConnectorServer is newServer with the real connector handler serving
 // its MCP connector requests, trusting client, and services serving the
 // team features.
-func (h *harness) newConnectorServer(policy edgeproto.AccessPolicy, client *connectorClient, services sshd.Services) *serverNode {
+func (h *harness) newConnectorServer(client *connectorClient, services sshd.Services) *serverNode {
 	h.t.Helper()
-	s := &serverNode{h: h, dir: h.t.TempDir(), policy: policy, client: client, services: services}
+	s := &serverNode{h: h, dir: h.t.TempDir(), client: client, services: services}
 	s.start()
 	h.t.Cleanup(func() { s.stop() })
 	return s
@@ -225,151 +225,140 @@ type tokenAnswer struct {
 
 // TestConnectorThroughTheEdge adds a server as a custom connector at its
 // own URL, <edge>/mcp/<server id>, the way ChatGPT does, over HTTP with go-sdk's MCP and OAuth client, through a
-// real edge to a server serving the real connector handler, under both
-// policies. A tokenless call gets a 401 naming the metadata, which the
+// real edge to a server serving the real connector handler. A tokenless
+// call gets a 401 naming the metadata, which the
 // edge relays; the client registers by a metadata document served over
 // HTTPS; a member mints a pairing code over their relayed SSH connection
 // and pastes a wrong code, then it, on the sandboxed consent page; the
 // token exchange, the tool list, aether_list_sessions and aether_launch_session,
 // a refresh rotation and aether mcp revoke work through the edge, and the
-// revoked connector's next call is refused. Under approved-devices a
-// device waiting for approval mints no code.
+// revoked connector's next call is refused. Bob's new device mints a code
+// at once.
 func TestConnectorThroughTheEdge(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			// The connector is the same at an edge with regional relays.
-			if policy == edgeproto.PolicyAccount {
-				h.listRegionals(1)
-			}
-			client := newConnectorClient(t)
-			s := h.newConnectorServer(policy, client, sshd.Services{})
-			clients := h.login(alice, bob, bob)
-			al, bo, bobNew := clients[0], clients[1], clients[2]
-			h.claimServer(al, s)
-			h.join(h.control(al, s), bo, s, string(domain.RoleCollaborator))
-			ws := &domain.Workspace{Name: "api", BaseBranch: "main"}
-			if err := s.db.CreateWorkspace(t.Context(), ws); err != nil {
-				t.Fatal(err)
-			}
-			grantEveryone(t, s.db, ws.ID)
-			base := h.relayURL + edgeproto.MCPPath(s.id)
-			bearer := func(token string) (*http.Response, string) {
-				header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
-				if token != "" {
-					header.Set("Authorization", "Bearer "+token)
-				}
-				return mcpRequest(t, http.MethodPost, base, header, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-			}
-
-			resp, body := bearer("")
-			metadata := h.relayURL + "/.well-known/oauth-protected-resource" + edgeproto.MCPPath(s.id)
-			if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `resource_metadata="`+metadata+`"`) {
-				t.Fatalf("tokenless call: %s %v %q, want 401 naming %s", resp.Status, resp.Header, body, metadata)
-			}
-			var prm, asm map[string]any
-			if resp, body = mcpRequest(t, http.MethodGet, metadata, nil, nil); resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &prm) != nil ||
-				prm["resource"] != base || fmt.Sprint(prm["authorization_servers"]) != "["+base+"]" ||
-				fmt.Sprint(prm["scopes_supported"]) != "[offline_access]" {
-				t.Fatalf("protected resource metadata: %s %s", resp.Status, body)
-			}
-			if resp, body = mcpRequest(t, http.MethodGet, h.relayURL+"/.well-known/oauth-authorization-server"+edgeproto.MCPPath(s.id), nil, nil); resp.StatusCode != http.StatusOK ||
-				json.Unmarshal([]byte(body), &asm) != nil || asm["issuer"] != base || asm["authorization_endpoint"] != base+"/authorize" ||
-				asm["token_endpoint"] != base+"/token" || asm["client_id_metadata_document_supported"] != true || asm["registration_endpoint"] != nil ||
-				fmt.Sprint(asm["scopes_supported"]) != "[offline_access]" {
-				t.Fatalf("authorization server metadata: %s %s", resp.Status, body)
-			}
-
-			bctl := h.control(bo, s)
-			code := call[protocol.ConnectorCodeResult](t, bctl, protocol.MethodConnectorCode, struct{}{})
-			if want := h.relayURL + edgeproto.PathUniversalMCP; code.URL != want {
-				t.Fatalf("connector.code url = %s, want the universal %s", code.URL, want)
-			}
-			var token *oauth2.Token
-			handler, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
-				ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: client.id},
-				RedirectURL:                    client.redirect,
-				AuthorizationCodeFetcher: func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-					return client.consent(ctx, args.URL, code.Code, "write", "control")
-				},
-				RequestRefreshToken: true,
-				NewTokenSource: func(_ context.Context, _ *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
-					token = tok
-					return oauth2.StaticTokenSource(tok), nil
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			session := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base, OAuthHandler: handler})
-
-			var names []string
-			for tool, err := range session.Tools(t.Context(), nil) {
-				if err != nil {
-					t.Fatal(err)
-				}
-				names = append(names, tool.Name)
-			}
-			if len(names) != 35 {
-				t.Fatalf("tools = %v, want all 35", names)
-			}
-			const task = "fix the flaky login test"
-			if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); strings.Contains(out, task) {
-				t.Fatalf("aether_list_sessions before the launch = %s", out)
-			}
-			callTool(t, session, "aether_launch_session", map[string]any{"workspace_id": ws.ID, "harness": "claude", "task": task})
-			if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); !strings.Contains(out, task) {
-				t.Fatalf("aether_list_sessions after the launch = %s", out)
-			}
-			runs, err := s.db.ListRunsByMember(t.Context(), s.memberOf(t, bob).ID)
-			if err != nil || len(runs) != 1 || runs[0].Task != task || runs[0].WorkspaceID != ws.ID {
-				t.Fatalf("bob's sessions = %+v %v, want the one launched through the connector", runs, err)
-			}
-			list := call[protocol.ConnectorListResult](t, bctl, protocol.MethodConnectorList, struct{}{})
-			if len(list.Connectors) != 1 || list.Connectors[0].DeviceID != string(s.deviceIDOf(t, bo)) || list.Connectors[0].RedirectHost != client.host ||
-				list.Connectors[0].LastUsedAt == "" {
-				t.Fatalf("connector.list = %+v, want one connector bound to bob's device", list)
-			}
-
-			resp, body = mcpRequest(t, http.MethodPost, base+"/token", http.Header{"Content-Type": {"application/x-www-form-urlencoded"}},
-				strings.NewReader(url.Values{"grant_type": {"refresh_token"}, "client_id": {client.id}, "refresh_token": {token.RefreshToken}, "resource": {base}}.Encode()))
-			var rotated tokenAnswer
-			if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &rotated) != nil || rotated.RefreshToken == "" ||
-				rotated.RefreshToken == token.RefreshToken || rotated.AccessToken == token.AccessToken {
-				t.Fatalf("refresh: %s %s, want both tokens rotated", resp.Status, body)
-			}
-			if resp, body = bearer(token.AccessToken); resp.StatusCode != http.StatusUnauthorized {
-				t.Fatalf("the access token the refresh replaced: %s %s", resp.Status, body)
-			}
-			live := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base,
-				HTTPClient: &http.Client{Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: rotated.AccessToken})}}})
-			callTool(t, live, "aether_list_workspaces", nil)
-
-			revoked := call[protocol.ConnectorRevokeResult](t, bctl, protocol.MethodConnectorRevoke, protocol.ConnectorRevokeParams{ConnectorID: list.Connectors[0].ID})
-			if revoked.Connector.ID != list.Connectors[0].ID {
-				t.Fatalf("connector.revoke = %+v", revoked)
-			}
-			if _, err = live.ListTools(t.Context(), nil); err == nil {
-				t.Fatal("a revoked connector still lists tools")
-			}
-			if resp, body = bearer(rotated.AccessToken); resp.StatusCode != http.StatusUnauthorized ||
-				!strings.Contains(body, "no connector holds this access token") {
-				t.Fatalf("a revoked connector's call: %s %s", resp.Status, body)
-			}
-
-			ctl, err := h.tryControl(bobNew, s)
-			if policy == edgeproto.PolicyApprovedDevices {
-				s.waitingCode(t, "bob's new device minting a pairing code", err)
-				return
-			}
-			if err != nil {
-				t.Fatalf("bob's new device under account: %v", err)
-			}
-			call[protocol.ConnectorCodeResult](t, ctl, protocol.MethodConnectorCode, struct{}{})
-		})
+	h := newHarness(t)
+	// The connector is the same at an edge with regional relays.
+	h.listRegionals(1)
+	client := newConnectorClient(t)
+	s := h.newConnectorServer(client, sshd.Services{})
+	clients := h.login(alice, bob, bob)
+	al, bo, bobNew := clients[0], clients[1], clients[2]
+	h.claimServer(al, s)
+	h.join(h.control(al, s), bo, s, string(domain.RoleCollaborator))
+	ws := &domain.Workspace{Name: "api", BaseBranch: "main"}
+	if err := s.db.CreateWorkspace(t.Context(), ws); err != nil {
+		t.Fatal(err)
 	}
+	grantEveryone(t, s.db, ws.ID)
+	base := h.relayURL + edgeproto.MCPPath(s.id)
+	bearer := func(token string) (*http.Response, string) {
+		header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
+		if token != "" {
+			header.Set("Authorization", "Bearer "+token)
+		}
+		return mcpRequest(t, http.MethodPost, base, header, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	}
+
+	resp, body := bearer("")
+	metadata := h.relayURL + "/.well-known/oauth-protected-resource" + edgeproto.MCPPath(s.id)
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `resource_metadata="`+metadata+`"`) {
+		t.Fatalf("tokenless call: %s %v %q, want 401 naming %s", resp.Status, resp.Header, body, metadata)
+	}
+	var prm, asm map[string]any
+	if resp, body = mcpRequest(t, http.MethodGet, metadata, nil, nil); resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &prm) != nil ||
+		prm["resource"] != base || fmt.Sprint(prm["authorization_servers"]) != "["+base+"]" ||
+		fmt.Sprint(prm["scopes_supported"]) != "[offline_access]" {
+		t.Fatalf("protected resource metadata: %s %s", resp.Status, body)
+	}
+	if resp, body = mcpRequest(t, http.MethodGet, h.relayURL+"/.well-known/oauth-authorization-server"+edgeproto.MCPPath(s.id), nil, nil); resp.StatusCode != http.StatusOK ||
+		json.Unmarshal([]byte(body), &asm) != nil || asm["issuer"] != base || asm["authorization_endpoint"] != base+"/authorize" ||
+		asm["token_endpoint"] != base+"/token" || asm["client_id_metadata_document_supported"] != true || asm["registration_endpoint"] != nil ||
+		fmt.Sprint(asm["scopes_supported"]) != "[offline_access]" {
+		t.Fatalf("authorization server metadata: %s %s", resp.Status, body)
+	}
+
+	bctl := h.control(bo, s)
+	code := call[protocol.ConnectorCodeResult](t, bctl, protocol.MethodConnectorCode, struct{}{})
+	if want := h.relayURL + edgeproto.PathUniversalMCP; code.URL != want {
+		t.Fatalf("connector.code url = %s, want the universal %s", code.URL, want)
+	}
+	var token *oauth2.Token
+	handler, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
+		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: client.id},
+		RedirectURL:                    client.redirect,
+		AuthorizationCodeFetcher: func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+			return client.consent(ctx, args.URL, code.Code, "write", "control")
+		},
+		RequestRefreshToken: true,
+		NewTokenSource: func(_ context.Context, _ *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
+			token = tok
+			return oauth2.StaticTokenSource(tok), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base, OAuthHandler: handler})
+
+	var names []string
+	for tool, err := range session.Tools(t.Context(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, tool.Name)
+	}
+	if len(names) != 35 {
+		t.Fatalf("tools = %v, want all 35", names)
+	}
+	const task = "fix the flaky login test"
+	if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); strings.Contains(out, task) {
+		t.Fatalf("aether_list_sessions before the launch = %s", out)
+	}
+	callTool(t, session, "aether_launch_session", map[string]any{"workspace_id": ws.ID, "harness": "claude", "task": task})
+	if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); !strings.Contains(out, task) {
+		t.Fatalf("aether_list_sessions after the launch = %s", out)
+	}
+	runs, err := s.db.ListRunsByMember(t.Context(), s.memberOf(t, bob).ID)
+	if err != nil || len(runs) != 1 || runs[0].Task != task || runs[0].WorkspaceID != ws.ID {
+		t.Fatalf("bob's sessions = %+v %v, want the one launched through the connector", runs, err)
+	}
+	list := call[protocol.ConnectorListResult](t, bctl, protocol.MethodConnectorList, struct{}{})
+	if len(list.Connectors) != 1 || list.Connectors[0].DeviceID != string(s.deviceIDOf(t, bo)) || list.Connectors[0].RedirectHost != client.host ||
+		list.Connectors[0].LastUsedAt == "" {
+		t.Fatalf("connector.list = %+v, want one connector bound to bob's device", list)
+	}
+
+	resp, body = mcpRequest(t, http.MethodPost, base+"/token", http.Header{"Content-Type": {"application/x-www-form-urlencoded"}},
+		strings.NewReader(url.Values{"grant_type": {"refresh_token"}, "client_id": {client.id}, "refresh_token": {token.RefreshToken}, "resource": {base}}.Encode()))
+	var rotated tokenAnswer
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &rotated) != nil || rotated.RefreshToken == "" ||
+		rotated.RefreshToken == token.RefreshToken || rotated.AccessToken == token.AccessToken {
+		t.Fatalf("refresh: %s %s, want both tokens rotated", resp.Status, body)
+	}
+	if resp, body = bearer(token.AccessToken); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the access token the refresh replaced: %s %s", resp.Status, body)
+	}
+	live := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base,
+		HTTPClient: &http.Client{Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: rotated.AccessToken})}}})
+	callTool(t, live, "aether_list_workspaces", nil)
+
+	revoked := call[protocol.ConnectorRevokeResult](t, bctl, protocol.MethodConnectorRevoke, protocol.ConnectorRevokeParams{ConnectorID: list.Connectors[0].ID})
+	if revoked.Connector.ID != list.Connectors[0].ID {
+		t.Fatalf("connector.revoke = %+v", revoked)
+	}
+	if _, err = live.ListTools(t.Context(), nil); err == nil {
+		t.Fatal("a revoked connector still lists tools")
+	}
+	if resp, body = bearer(rotated.AccessToken); resp.StatusCode != http.StatusUnauthorized ||
+		!strings.Contains(body, "no connector holds this access token") {
+		t.Fatalf("a revoked connector's call: %s %s", resp.Status, body)
+	}
+
+	ctl, err := h.tryControl(bobNew, s)
+	if err != nil {
+		t.Fatalf("bob's new device: %v", err)
+	}
+	call[protocol.ConnectorCodeResult](t, ctl, protocol.MethodConnectorCode, struct{}{})
 }
 
 // TestConnectorAtEdgeProtocol1 has the edge and a server serving the real
@@ -388,7 +377,7 @@ func TestConnectorAtEdgeProtocol1(t *testing.T) {
 		}
 		return e.msg, true
 	})
-	s := h.newConnectorServer(edgeproto.PolicyApprovedDevices, newConnectorClient(t), sshd.Services{})
+	s := h.newConnectorServer(newConnectorClient(t), sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
 	if v := s.agent.EdgeVersion(); v != 1 {
@@ -435,11 +424,9 @@ func TestConnectorAcrossServerRestart(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	policy := edgeproto.PolicyApprovedDevices
-	s := h.newConnectorServer(policy, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
-	code := call[protocol.ConnectorCodeResult](t, h.control(al, s), protocol.MethodConnectorCode, struct{}{})
 	browser, err := h.signIn(alice)
 	if err != nil {
 		t.Fatal(err)
@@ -448,7 +435,7 @@ func TestConnectorAcrossServerRestart(t *testing.T) {
 		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: client.id},
 		RedirectURL:                    client.redirect,
 		AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-			res, _ := universalConsent(t, browser, args.URL, "", s.memberOf(t, alice).DisplayName, code.Code, policy)
+			res, _ := universalConsent(t, browser, args.URL, "", s.memberOf(t, alice).DisplayName)
 			return res, nil
 		},
 	})

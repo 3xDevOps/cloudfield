@@ -82,9 +82,6 @@ func (s *Server) serverOwnerTransfer(ctx context.Context, member domain.MemberID
 	if perr := s.requireSuperAdmin(ctx, member, method); perr != nil {
 		return nil, perr
 	}
-	if perr := s.requireApprovedCaller(ctx, method, false); perr != nil {
-		return nil, perr
-	}
 	p, perr := decodeParams[protocol.ServerOwnerTransferParams](params)
 	if perr != nil {
 		return nil, perr
@@ -150,49 +147,4 @@ func (s *Server) serverOwnerTransfer(ctx context.Context, member domain.MemberID
 		"provider", id.Provider, "subject", id.Subject)
 	return protocol.ServerOwnerTransferResult{MemberID: string(target.ID), Provider: id.Provider,
 		Subject: id.Subject, Login: id.Login, Email: id.Email}, nil
-}
-
-// requireApprovedCaller refuses method on a connection that authenticated
-// with an edge device no person has approved. Approving devices and
-// minting invite codes need it under either policy, so that no device is
-// approved and no bearer credential is issued on the strength of a
-// sign-in alone, and a later switch to approved-devices inherits nothing.
-// The other methods that raise privilege or admit a credential
-// need it under approved-devices, where signing in admits nothing. A
-// connector is judged by the device its pairing code was minted on, and
-// one authorized by signing in at the edge as such a device. A member SSH
-// key, a tailnet identity, the tailnet dashboard and a connector minted
-// over either carry no device and pass.
-func (s *Server) requireApprovedCaller(ctx context.Context, method string, always bool) *protocol.Error {
-	id, ok := ctx.Value(connIdentityKey{}).(connIdentity)
-	if !ok || (id.device == "" && !id.edgeSignIn) {
-		return nil
-	}
-	if !always && s.cfg.EdgeAccess == edgeproto.PolicyAccount {
-		return nil
-	}
-	if id.edgeSignIn {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s needs an approved device, a member SSH key or a tailnet connection; %s was authorized by signing in at the edge, with no device",
-			method, ConnectorLabel(id.connectorClient, id.connector))}
-	}
-	ids, perr := s.rpcIdentityStore()
-	if perr != nil {
-		return perr
-	}
-	dev, err := ids.GetDevice(ctx, id.device)
-	if err != nil {
-		return rpcError(err)
-	}
-	if dev.Status != domain.DeviceApproved {
-		if id.connector != "" {
-			return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-				"%s needs an approved device, a member SSH key or a tailnet connection; %s was minted on device %q, which is %s",
-				method, ConnectorLabel(id.connectorClient, id.connector), dev.Label, dev.Status)}
-		}
-		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s needs an approved device, a member SSH key or a tailnet connection; this connection signed in with device %q, which is %s",
-			method, dev.Label, dev.Status)}
-	}
-	return nil
 }

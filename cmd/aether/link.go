@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/term"
 
@@ -198,7 +197,7 @@ func runLink(args []string) error {
 		}
 		linkOpts = cli.LinkOptions{Addr: opts.addr, Key: opts.key, Invite: opts.invite, Name: opts.name}
 	}
-	result, err := linkWaiting(linkOpts, prev)
+	result, err := cli.Link(context.Background(), linkOpts, prev)
 	if err != nil {
 		var (
 			edgeRefused *edgeclient.RefusedError
@@ -298,36 +297,6 @@ func linkRepoCommand(name string, cfg cli.Config, workspaceID, repo string) stri
 	return cli.LinkCommand(name, cfg) + " --repo " + shellquote.Quote(repo) + " --workspace " + workspaceID
 }
 
-// joinRetry is how often aether link tries a join again while the server
-// waits for an admin to approve the joining device.
-const joinRetry = 5 * time.Second
-
-// linkWaiting links as cli.Link does. A join refused because its device
-// waits for approval is tried again every joinRetry until it is admitted
-// or refused otherwise. The refusal is printed as the server sent it when
-// it carries an approval code, which it does only when nobody can approve
-// the device in the app, or when the join links to an existing member,
-// whom the person joining then acts as.
-func linkWaiting(opts cli.LinkOptions, prev cli.Config) (cli.LinkResult, error) {
-	waiting := false
-	for {
-		result, err := cli.Link(context.Background(), opts, prev)
-		var refused *edgeproto.Refused
-		if opts.Join == "" || !errors.As(err, &refused) || refused.Kind != edgeproto.RefusedDevicePending {
-			return result, err
-		}
-		if !waiting {
-			if refused.ApprovalCode != "" || (refused.Invitation != "" && refused.MemberID != "") {
-				fmt.Println(refused.Error())
-			} else {
-				fmt.Printf("waiting for an admin of %s to approve this device (%s, %s)…\n", refused.Server, refused.Device, refused.Fingerprint)
-			}
-			waiting = true
-		}
-		time.Sleep(joinRetry)
-	}
-}
-
 // edgeLinkOptions resolves an edge link: a claim, a join, or a server id. The zero
 // value means opts.addr is an address, and so is every server name: a
 // server's name is whatever its admin chose, and any admin can invite any
@@ -393,7 +362,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 		return err
 	}
 	s := servers[i]
-	_, _ = fmt.Fprintf(out, "server %q\n  id:       %s\n  host key: %s\n  access:   %s: %s\n", s.Name, s.ID, fingerprint, s.AccessPolicy, policyMeaning(s.AccessPolicy))
+	_, _ = fmt.Fprintf(out, "server %q\n  id:       %s\n  host key: %s\n  access:   %s\n", s.Name, s.ID, fingerprint, s.AccessPolicy)
 	_, _ = fmt.Fprintf(out, "This id comes from %s. From now on cloudfield accepts only this host key for the link, directly\n"+
 		"and through the edge. An edge that lists a false id can send a first link to another server: compare the\n"+
 		"id with the one the server's admin gives you, or that aether-server edge status prints on the server.\n", client.Host())

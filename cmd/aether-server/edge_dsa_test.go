@@ -14,7 +14,6 @@ import (
 	"time"
 
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 )
@@ -59,11 +58,11 @@ func TestEdgeStatusNamesADSAHostKey(t *testing.T) {
 	if _, err := serverID(edDir); err != nil {
 		t.Fatal(err)
 	}
-	line := "signing      this server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, " +
+	line := "signing     this server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, " +
 		"and Cloudfield does not change " + server.HostKeyPath(dsaDir) + "\n"
 	for _, dir := range []string{dsaDir, edDir} {
 		var out bytes.Buffer
-		if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now()); err != errNotConnected {
+		if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, time.Now()); err != errNotConnected {
 			t.Fatalf("status = %v, want %v", err, errNotConnected)
 		}
 		if got := strings.Contains(out.String(), "signing  "); got != (dir == dsaDir) {

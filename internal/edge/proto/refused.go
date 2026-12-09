@@ -172,34 +172,12 @@ func RefusedBy(r Refusal) *Refused {
 func (r *Refused) Error() string {
 	switch r.Kind {
 	case RefusedDevicePending:
-		link := ""
-		if r.Invitation != "" && r.MemberID != "" {
-			link = fmt.Sprintf("This links your %s to the existing member %s (%s), role %s; you will act as that member. ",
-				r.Account, r.MemberName, r.MemberID, r.Role)
+		approve := "sudo aether-server device review"
+		if r.ApprovalCode != "" {
+			approve = "sudo aether-server device approve " + r.ApprovalCode
 		}
-		state := "is waiting for approval"
-		switch {
-		case r.Registered && r.Direct:
-			state = "is not approved, and a direct connection accepts approved devices only"
-		case r.Registered:
-			state = "was admitted by signing in alone and is waiting for approval: this server now admits approved devices only"
-		}
-		if r.ApprovalCode == "" {
-			who := "An admin approves it from the dashboard's Needs you card"
-			if r.MemberID != "" {
-				who += ", or you do, from an approved device of yours"
-			}
-			return fmt.Sprintf("%sdevice %q, signed in as %s, %s. %s, or with:\n  cloudfield device approve %s\n"+
-				"or on the server:\n  sudo aether-server device review",
-				link, r.Device, r.Account, state, who, r.DeviceID)
-		}
-		who := "from an approved device, SSH key or tailnet connection of this account, or as an admin"
-		if r.Invitation != "" {
-			who = "as an admin, or as the member an account link names; approving it accepts the invitation"
-		}
-		return fmt.Sprintf("%sdevice %q, signed in as %s, %s. Approve it %s:\n"+
-			"  cloudfield device approve %s\nor on the server:\n  sudo aether-server device approve %s",
-			link, r.Device, r.Account, state, who, r.ApprovalCode, r.ApprovalCode)
+		return fmt.Sprintf("device %q, signed in as %s, is waiting for approval: this server is older and still approves each device. "+
+			"Its admin updates it, or approves the device on the server with:\n  %s", r.Device, r.Account, approve)
 	case RefusedDeviceRevoked:
 		return fmt.Sprintf("device %q was revoked on this server", r.Device)
 	case RefusedNotMember:
@@ -208,9 +186,9 @@ func (r *Refused) Error() string {
 		}
 		return r.Account + " is not a member of this server"
 	case RefusedTooManyWaiting:
-		return fmt.Sprintf("%d devices of %s are waiting for approval on this server already, so no new one is recorded. "+
-			"An admin approves or revokes them with:\n  cloudfield device list\nor on the server:\n  sudo aether-server device review",
-			r.Waiting, r.Account)
+		return fmt.Sprintf("%d devices of %s are waiting for approval on this server already, so no new one is recorded: "+
+			"this server is older and still approves each device. "+
+			"Its admin updates it, or approves or revokes them on the server with:\n  sudo aether-server device review", r.Waiting, r.Account)
 	case RefusedKeyOfAnotherAccount:
 		return "this device key is registered to another account on this server"
 	case RefusedAccountMismatch:

@@ -755,45 +755,6 @@ func (s *State) clearOwnerIf(owner edgeproto.Account) (bool, error) {
 	return true, s.ClearOwner()
 }
 
-// policyFile, directly under StateDir, records the access policy the
-// server last started with, whichever edge it used.
-const policyFile = "access_policy.json"
-
-type policyRecord struct {
-	Policy edgeproto.AccessPolicy `json:"policy"`
-}
-
-// swapPolicy records p as the policy the server runs with and returns the
-// one it recorded before, empty on the first start with an edge.
-func swapPolicy(dataDir string, p edgeproto.AccessPolicy) (edgeproto.AccessPolicy, error) {
-	dir := StateDir(dataDir)
-	path := filepath.Join(dir, policyFile)
-	var prev policyRecord
-	data, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return "", fmt.Errorf("edgeagent: %w", err)
-	default:
-		if err = json.Unmarshal(data, &prev); err != nil {
-			return "", fmt.Errorf("edgeagent: parse %s: %w", path, err)
-		}
-	}
-	if prev.Policy == p {
-		return prev.Policy, nil
-	}
-	if data, err = json.Marshal(policyRecord{Policy: p}); err != nil {
-		return "", fmt.Errorf("edgeagent: encode %s: %w", path, err)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("edgeagent: %w", err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return "", fmt.Errorf("edgeagent: %w", err)
-	}
-	return prev.Policy, nil
-}
-
 // Status returns the agent's last status, false when it never ran, with
 // the errors it holds through edgeclient.Clean.
 func (s *State) Status() (Status, bool, error) {

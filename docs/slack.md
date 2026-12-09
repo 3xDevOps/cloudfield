@@ -95,9 +95,8 @@ connected to Slack, and your link.
 
 A link acts as you, judged by the device you ran `cfd slack link` on, like a
 [connector](connectors.md). It stops working when you unlink, that device is
-revoked, your member is removed, or the server runs under `edge-access
-approved-devices` and that device is not approved. A link made over a member
-SSH key or a tailnet connection has no device.
+revoked, or your member is removed. A link made over a member SSH key or a
+tailnet connection has no device.
 
 Whatever ends or replaces a link first sends its Slack user a last message:
 the link ended, how, when, from which `cloudfield` client, the dashboard,

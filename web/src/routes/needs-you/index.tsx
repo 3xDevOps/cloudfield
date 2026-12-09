@@ -35,7 +35,6 @@ import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
-import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
@@ -534,7 +533,7 @@ function NeedsYou() {
   const went = wentAhead(defaulted, looked)
   useMarkLooked(member, looked)
   const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
-  const { devices, merges } = useAccountNeeds()
+  const { merges } = useAccountNeeds()
   const edge = useEdgeNeed()
   const edgeError = useStore((s) => s.edgeError)
   const superAdmin = useIsSuperAdmin()
@@ -576,10 +575,9 @@ function NeedsYou() {
         </Callout>
       )}
       {edge && <div className="mb-3"><EdgeNoticeCard need={edge} /></div>}
-      {(merges.length > 0 || devices.length > 0) && (
+      {merges.length > 0 && (
         <ul aria-label="Approvals" className="mb-3 flex flex-col gap-3">
           {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
-          {devices.map((need) => <li key={need.device.id}><DeviceCard need={need} /></li>)}
         </ul>
       )}
       {loading && (
@@ -588,13 +586,13 @@ function NeedsYou() {
           <Skeleton className="h-32 rounded-panel" />
         </div>
       )}
-      {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && devices.length === 0 && !edge && !(superAdmin && edgeError) && (
+      {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError) && (
         <EmptyState
           title="Nothing needs you"
           className="py-10"
           action={history && <Button variant="link" onClick={() => navigate('needs-you', { tab: 'history' })}>See past questions</Button>}
         >
-          Requests from your sessions, devices and sign-in merges show up here.
+          Requests from your sessions and sign-in merges show up here.
         </EmptyState>
       )}
       <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />

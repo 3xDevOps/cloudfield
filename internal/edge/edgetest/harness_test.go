@@ -53,10 +53,6 @@ const waitTimeout = 20 * time.Second
 // place of edgeproto.HTTPReturnWait.
 const returnWait = 10 * time.Second
 
-// policies are the two access policies a test runs under when it holds
-// for both.
-var policies = []edgeproto.AccessPolicy{edgeproto.PolicyAccount, edgeproto.PolicyApprovedDevices}
-
 // harness is one edge, the servers enrolled with it and the clients
 // signed in to it. The edge serves two origins from one process, as in
 // production: the sign-in origin on the host name localhost and the relay
@@ -836,15 +832,14 @@ func (noRuns) WithStoppedTerminal(_ context.Context, _ domain.MemberID, afterSto
 }
 
 // serverNode is one Aether server: sshd over a real store, and the edge
-// agent enrolled with the harness's edge, under an access policy. mcp,
-// when set, serves the MCP connector requests the edge relays; client,
-// when set, has the real connector handler serve them instead, trusting
-// that client's metadata document, and run launches recorded in the store.
+// agent enrolled with the harness's edge. mcp, when set, serves the MCP
+// connector requests the edge relays; client, when set, has the real
+// connector handler serve them instead, trusting that client's metadata
+// document, and run launches recorded in the store.
 type serverNode struct {
 	h      *harness
 	id     string
 	dir    string
-	policy edgeproto.AccessPolicy
 	mcp    http.Handler
 	client *connectorClient
 	// services are the team-feature services a connector server serves.
@@ -867,15 +862,15 @@ type serverNode struct {
 	edge string
 }
 
-func (h *harness) newServer(policy edgeproto.AccessPolicy) *serverNode {
+func (h *harness) newServer() *serverNode {
 	h.t.Helper()
-	return h.newMCPServer(policy, nil)
+	return h.newMCPServer(nil)
 }
 
 // newMCPServer is newServer with mcp serving its MCP connector requests.
-func (h *harness) newMCPServer(policy edgeproto.AccessPolicy, mcp http.Handler) *serverNode {
+func (h *harness) newMCPServer(mcp http.Handler) *serverNode {
 	h.t.Helper()
-	s := &serverNode{h: h, dir: h.t.TempDir(), policy: policy, mcp: mcp}
+	s := &serverNode{h: h, dir: h.t.TempDir(), mcp: mcp}
 	s.start()
 	h.t.Cleanup(func() { s.stop() })
 	return s
@@ -917,7 +912,7 @@ func (s *serverNode) start() {
 	srv, err := sshd.New(sshd.Config{
 		Addr: "127.0.0.1:0", HostKeyPath: hostKeyPath, Store: db, Bus: bus,
 		Git: noGit{}, PTY: noPTY{}, Runs: runs,
-		InvitesDir: filepath.Join(s.dir, "invites"), EdgeAccess: s.policy, EdgeReviewer: s.reviewer, Services: services,
+		InvitesDir: filepath.Join(s.dir, "invites"), EdgeReviewer: s.reviewer, Services: services,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -945,8 +940,7 @@ func (s *serverNode) start() {
 			t.Fatal(err)
 		}
 	}
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv,
-		AccessPolicy: s.policy, HTTP: mcp})
+	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -990,12 +984,23 @@ func (s *serverNode) start() {
 	s.addr = srv.Addr().String()
 }
 
-// restart stops the server and starts it again under policy, as editing
-// edge-access in its configuration and restarting it does.
-func (s *serverNode) restart(policy edgeproto.AccessPolicy) {
+// restart stops the server and starts it again.
+func (s *serverNode) restart() {
 	s.stop()
-	s.policy = policy
 	s.start()
+}
+
+// announceOlder has every hello a server sends from now on announce
+// approved-devices on its way to the edge, as a server older than this
+// release does, until the test ends.
+func (h *harness) announceOlder(t *testing.T) {
+	h.proxy.setTamper(t, func(e logEntry) (edgeproto.Message, bool) {
+		if hello, ok := e.msg.(edgeproto.Hello); ok && !e.fromEdge {
+			hello.AccessPolicy = edgeproto.PolicyApprovedDevices
+			return hello, true
+		}
+		return e.msg, true
+	})
 }
 
 func (s *serverNode) waitEnrolled() {
@@ -1048,7 +1053,7 @@ func (s *serverNode) claimAttemptsLeft(t *testing.T) int {
 }
 
 // console opens the server's store the way `sudo aether-server device
-// approve` and `device review` do: a second process on the same database.
+// review` does: a second process on the same database.
 func (s *serverNode) console(t *testing.T) *store.DB {
 	t.Helper()
 	db, err := store.Open(filepath.Join(s.dir, "aether.db"))
@@ -1057,20 +1062,6 @@ func (s *serverNode) console(t *testing.T) *store.DB {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return db
-}
-
-// consoleApprove approves the device waiting with code on the machine,
-// as `sudo aether-server device approve <code>` does.
-func (s *serverNode) consoleApprove(t *testing.T, code string) {
-	t.Helper()
-	db := s.console(t)
-	dev, err := db.GetDeviceByApprovalCode(context.Background(), code)
-	if err != nil {
-		t.Fatalf("device waiting with code %s: %v", code, err)
-	}
-	if _, err := sshd.ApproveDevice(context.Background(), db, db, dev, ""); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // local is the in-process client the tailnet-hosted dashboard uses, acting
@@ -1159,62 +1150,6 @@ func (sn snapshot) admins() []domain.MemberID {
 		}
 	}
 	return out
-}
-
-// approve approves the device code names through ctl as clients do: it
-// looks the code up, then approves the device the lookup named.
-func approve(t *testing.T, ctl *protocol.Client, code string) protocol.MemberDeviceResult {
-	t.Helper()
-	found := call[protocol.MemberDeviceLookupResult](t, ctl, protocol.MethodMemberDeviceLookup, protocol.MemberDeviceLookupParams{Code: code})
-	return call[protocol.MemberDeviceResult](t, ctl, protocol.MethodMemberDeviceApprove,
-		protocol.MemberDeviceApproveParams{Code: code, DeviceID: found.Device.ID})
-}
-
-// waitingCode returns the approval code of the device err refuses, which
-// must be s's refusal of a device waiting for approval.
-func (s *serverNode) waitingCode(t *testing.T, what string, err error) string {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("%s: connected, want a device waiting for approval", what)
-	}
-	if !strings.Contains(err.Error(), "is waiting for approval") {
-		t.Fatalf("%s: %v, want a device waiting for approval", what, err)
-	}
-	var r *edgeproto.Refused
-	if !errors.As(err, &r) {
-		t.Fatalf("%s: %v, want a structured refusal", what, err)
-	}
-	return s.pendingCode(t, what, r)
-}
-
-// pendingCode returns the approval code of the pending device r refuses:
-// the one r carries with the commands that use it, or, where r names only
-// the device id because someone can approve it in the app, the one the
-// machine's console reads.
-func (s *serverNode) pendingCode(t *testing.T, what string, r *edgeproto.Refused) string {
-	t.Helper()
-	text := r.Error()
-	if r.Kind != edgeproto.RefusedDevicePending {
-		t.Fatalf("%s: %v, want a device waiting for approval", what, text)
-	}
-	if r.ApprovalCode != "" {
-		if !strings.Contains(text, "cloudfield device approve "+r.ApprovalCode) ||
-			!strings.Contains(text, "sudo aether-server device approve "+r.ApprovalCode) {
-			t.Fatalf("%s: %v, want the commands that approve it", what, text)
-		}
-		return r.ApprovalCode
-	}
-	if r.DeviceID == "" || !strings.Contains(text, "cloudfield device approve "+r.DeviceID+"\n") {
-		t.Fatalf("%s: %v, want the device id to approve it by", what, text)
-	}
-	dev, err := s.console(t).GetDevice(context.Background(), domain.DeviceID(r.DeviceID))
-	if err != nil {
-		t.Fatalf("%s: device %s on the console: %v", what, r.DeviceID, err)
-	}
-	if dev.ApprovalCode == "" || strings.Contains(text, dev.ApprovalCode) {
-		t.Fatalf("%s: %v, want no approval code", what, text)
-	}
-	return dev.ApprovalCode
 }
 
 func wantRefusal(t *testing.T, what string, err error, want edgeproto.Refusal) {
@@ -1336,15 +1271,11 @@ func (s *serverNode) deviceStatus(t *testing.T, c *client) domain.DeviceStatus {
 }
 
 // join invites c to s by GitHub login with role through ctl, an admin's
-// control channel, joins by the invitation's link, and approves c's first
-// device from ctl when s admits approved devices only.
+// control channel, and joins by the invitation's link.
 func (h *harness) join(ctl *protocol.Client, c *client, s *serverNode, role string) {
 	t := h.t
 	t.Helper()
-	_, err := h.joinBy(c, inviteLogin(t, ctl, c, s.id, role))
-	if s.policy == edgeproto.PolicyApprovedDevices {
-		approve(t, ctl, s.waitingCode(t, c.user.Login+"'s first device", err))
-	} else if err != nil {
+	if _, err := h.joinBy(c, inviteLogin(t, ctl, c, s.id, role)); err != nil {
 		t.Fatalf("%s joins %s: %v", c.user.Login, s.id, err)
 	}
 }
@@ -1370,23 +1301,6 @@ func (h *harness) deleteAccount(c *client) {
 // directLink is c's link to s by its address alone.
 func directLink(s *serverNode) cli.Config {
 	return cli.Config{ServerID: s.id, Addr: s.addr}
-}
-
-// approveForDirect approves c's device on s through ctl, an admin's
-// control channel, when it is not approved yet: the direct path accepts
-// approved devices only.
-func (h *harness) approveForDirect(ctl *protocol.Client, c *client, s *serverNode) {
-	t := h.t
-	t.Helper()
-	if s.deviceStatus(t, c) == domain.DeviceApproved {
-		return
-	}
-	_, err := h.dial(c, directLink(s))
-	var r *edgeproto.Refused
-	if !errors.As(err, &r) || !strings.Contains(err.Error(), "a direct connection accepts approved devices only") {
-		t.Fatalf("%s's registered device directly: %v, want refused until approved", c.user.Login, err)
-	}
-	approve(t, ctl, s.pendingCode(t, c.user.Login+"'s registered device directly", r))
 }
 
 // grantEveryone grants ws to every member, as the upgrade to

@@ -41,17 +41,8 @@ type IdentityStore interface {
 	// member and consumes nothing. Otherwise the invitation must be
 	// unconsumed and unexpired at now: an invitation with a Member binds
 	// identity to it, any other creates m with the invitation's role. The
-	// invitation is then consumed, so it binds at most one identity, and
-	// the devices waiting on it are deleted.
+	// invitation is then consumed, so it binds at most one identity.
 	AcceptInvitation(ctx context.Context, id domain.InvitationID, identity *domain.Identity, m *domain.Member, now time.Time) (*domain.Member, error)
-	// AcceptInvitationDevice approves the device id waiting on an
-	// invitation, in one transaction: it accepts the invitation for the
-	// device's account as AcceptInvitation does, creating m unless the
-	// invitation links an existing member, and makes the device that
-	// member's, approved by approver. The invitation must be unconsumed
-	// and unexpired at now, and the account no member's yet; the other
-	// devices waiting on it are deleted.
-	AcceptInvitationDevice(ctx context.Context, id domain.DeviceID, approver domain.MemberID, m *domain.Member, now time.Time) (*domain.Member, error)
 	// BindIdentity binds identity to its existing Member; ErrConflict when
 	// the account is bound already.
 	BindIdentity(ctx context.Context, identity *domain.Identity) error
@@ -70,37 +61,14 @@ type IdentityStore interface {
 	UnlinkIdentity(ctx context.Context, member domain.MemberID, provider, subject string) ([]domain.DeviceID, error)
 
 	// RegisterDevice records a new device of d.Member through its identity
-	// d.Provider, d.Subject, with d.Status: approved, or awaiting approval
-	// with its ApprovalCode. A pending device is ErrLimit when its account
-	// has MaxWaitingDevices pending already.
+	// d.Provider, d.Subject, with d.Status: approved, or registered with
+	// its ApprovalCode.
 	RegisterDevice(ctx context.Context, d *domain.Device) error
-	// RegisterInvitationDevice records d, pending, waiting on the
-	// invitation d.Invitation for the account d.Provider, d.Subject. The
-	// invitation must be open at now and the account no member's, and fewer
-	// than MaxWaitingDevices may wait on it (ErrLimit). It first deletes the
-	// devices waiting on invitations expired at now.
-	RegisterInvitationDevice(ctx context.Context, d *domain.Device, now time.Time) error
-	// MoveInvitationDevice replaces the device id, pending and no
-	// member's, with a new pending device of the same key, account and
-	// label waiting on invitation, and returns it. The id is new so that
-	// an approval of the device as it was shown before finds nothing. It
-	// is ErrNotFound when the device no longer waits, invitation is not
-	// open at now or the account is a member's, and ErrLimit when
-	// MaxWaitingDevices wait on invitation already.
-	MoveInvitationDevice(ctx context.Context, id domain.DeviceID, invitation domain.InvitationID, now time.Time) (*domain.Device, error)
 	GetDevice(ctx context.Context, id domain.DeviceID) (*domain.Device, error)
 	GetDeviceByCredential(ctx context.Context, credential string) (*domain.Device, error)
-	// GetDeviceByApprovalCode finds the device awaiting approval with
-	// code, as a person typed it (any case, with or without the dash). A
-	// code naming more than one such device is ErrConflict. It and
-	// ListDevices leave out devices waiting on an expired invitation.
-	GetDeviceByApprovalCode(ctx context.Context, code string) (*domain.Device, error)
-	// ListDevices returns member's devices, or every device, those waiting
-	// on an invitation included, when member is empty, oldest first.
+	// ListDevices returns member's devices, or every device when member is
+	// empty, oldest first.
 	ListDevices(ctx context.Context, member domain.MemberID) ([]*domain.Device, error)
-	// ApproveDevice approves a member's device awaiting approval;
-	// ErrNotFound when it is approved, revoked or waiting on an invitation.
-	ApproveDevice(ctx context.Context, id domain.DeviceID, approver domain.MemberID) error
 	// RevokeDevice revokes a device that is not revoked yet. A revoked
 	// device still counts as its member's device.
 	// RevokeDevice revokes id while its status is from, or any status when
@@ -434,7 +402,7 @@ func (d *DB) AcceptInvitation(ctx context.Context, id domain.InvitationID, ident
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("store: accept invitation: %w", err)
 	}
-	if m, err = acceptInTx(ctx, tx, id, identity, m, now, ""); err != nil {
+	if m, err = acceptInTx(ctx, tx, id, identity, m, now); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -443,51 +411,11 @@ func (d *DB) AcceptInvitation(ctx context.Context, id domain.InvitationID, ident
 	return m, nil
 }
 
-func (d *DB) AcceptInvitationDevice(ctx context.Context, id domain.DeviceID, approver domain.MemberID, m *domain.Member, now time.Time) (*domain.Member, error) {
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("store: begin accept invitation device: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	dev, err := scanDevice(tx.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM member_devices WHERE id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("store: accept invitation device: %w", err)
-	}
-	if dev.Invitation == "" || dev.Status != domain.DevicePending {
-		return nil, fmt.Errorf("%w: device %s is not waiting on an invitation", ErrNotFound, id)
-	}
-	var bound bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM member_identities WHERE provider = ? AND subject = ?)`,
-		dev.Provider, dev.Subject).Scan(&bound); err != nil {
-		return nil, fmt.Errorf("store: accept invitation device: %w", err)
-	}
-	if bound {
-		return nil, fmt.Errorf("%w: %s %s is a member's account already", ErrConflict, dev.Provider, dev.Subject)
-	}
-	identity := &domain.Identity{Provider: dev.Provider, Subject: dev.Subject, Email: dev.Email, Login: dev.Login}
-	if m, err = acceptInTx(ctx, tx, dev.Invitation, identity, m, now, id); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE member_devices SET member_id = ?, invitation_id = NULL, status = 'approved', approval_code = '',
-		 approved_by = ? WHERE id = ?`, m.ID, approver, id); err != nil {
-		return nil, fmt.Errorf("store: accept invitation device: approve: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("store: commit accept invitation device: %w", err)
-	}
-	return m, nil
-}
-
 // acceptInTx accepts the invitation id for identity, which no member
 // holds, within tx: it binds identity to the linked member or to m,
-// created with the invitation's role, consumes the invitation and deletes
-// the devices waiting on it but keep.
+// created with the invitation's role, and consumes the invitation.
 func acceptInTx(ctx context.Context, tx *sql.Tx, id domain.InvitationID, identity *domain.Identity, m *domain.Member,
-	now time.Time, keep domain.DeviceID) (*domain.Member, error) {
+	now time.Time) (*domain.Member, error) {
 	inv, err := getInvitation(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -532,9 +460,6 @@ func acceptInTx(ctx context.Context, tx *sql.Tx, id domain.InvitationID, identit
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE identity_invitations SET consumed_at = ? WHERE id = ?`, consumedAt, id); err != nil {
 		return nil, fmt.Errorf("store: consume invitation: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM member_devices WHERE invitation_id = ? AND id <> ?`, id, keep); err != nil {
-		return nil, fmt.Errorf("store: accept invitation: delete waiting devices: %w", err)
 	}
 	return m, nil
 }

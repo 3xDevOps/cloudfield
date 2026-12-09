@@ -49,60 +49,60 @@ func TestEdgeStatusRetiringRow(t *testing.T) {
 		{name: "no notice", status: connected},
 		{name: "a notice for another address", status: connected, notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{elsewhere}}},
 		{name: "retiring", status: connected, notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{elsewhere, retiring}},
-			row: "retiring     " + old + " is retiring; move this server with: sudo cloudfield-server edge move " + other},
+			row: "retiring    " + old + " is retiring; move this server with: sudo cloudfield-server edge move " + other},
 		{name: "retiring on a date", status: connected, notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{dated}},
-			row: "retiring     " + old + " is retiring on 2027-03-01; move this server with: sudo cloudfield-server edge move " + other},
+			row: "retiring    " + old + " is retiring on 2027-03-01; move this server with: sudo cloudfield-server edge move " + other},
 		{name: "another config file", status: connected, notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{dated}}, config: "/etc/aether/other.conf",
-			row: "retiring     " + old + " is retiring on 2027-03-01; move this server with: sudo cloudfield-server edge move " + other + " --config /etc/aether/other.conf"},
+			row: "retiring    " + old + " is retiring on 2027-03-01; move this server with: sudo cloudfield-server edge move " + other + " --config /etc/aether/other.conf"},
 		{name: "first use", status: connected, notices: edgeagent.StoredNotices{FirstUse: true, Notices: []edgeproto.Notice{retiring}},
-			row: "retiring     " + old + " is retiring; move this server with: sudo cloudfield-server edge move " + other +
+			row: "retiring    " + old + " is retiring; move this server with: sudo cloudfield-server edge move " + other +
 				" (the edge sent this with the connection that pinned its key, so it is trusted on first use and shown only)"},
 		{name: "the running server is elsewhere", status: edgeagent.Status{Edge: other, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now},
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{movedOff}},
-			row:     "running      the running server is at " + other + "; restart to apply edge-url: sudo systemctl restart aether-server"},
+			row:     "running     the running server is at " + other + "; restart to apply edge-url: sudo systemctl restart aether-server"},
 		{name: "moved off a retired address, not restarted", status: edgeagent.Status{Edge: other, Error: gone, Since: since},
 			notices:    edgeagent.StoredNotices{Notices: []edgeproto.Notice{movedOff}},
-			row:        "running      the server last dialed " + other + "; restart to apply edge-url: sudo systemctl restart aether-server",
-			connection: "connection   disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
+			row:        "running     the server last dialed " + other + "; restart to apply edge-url: sudo systemctl restart aether-server",
+			connection: "connection  disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
 		{name: "edge-url names an address that is leaving too", status: edgeagent.Status{Edge: other, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now},
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{movedOff, {State: edgeproto.NoticeRetired, Origin: old, Replacement: third}}},
-			row: "running      the running server is at " + other + "; edge-url names " + old + ", but " + old + " is retired; move this server with: " +
+			row: "running     the running server is at " + other + "; edge-url names " + old + ", but " + old + " is retired; move this server with: " +
 				"sudo cloudfield-server edge move " + third + ", then sudo systemctl restart aether-server"},
 		{name: "edge-url names an address that is leaving too, server stopped", status: edgeagent.Status{Edge: other, Error: gone, Since: since},
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{movedOff, dated}},
-			row: "running      the server last dialed " + other + "; edge-url names " + old + ", but " + old + " is retiring on 2027-03-01; move this server with: " +
+			row: "running     the server last dialed " + other + "; edge-url names " + old + ", but " + old + " is retiring on 2027-03-01; move this server with: " +
 				"sudo cloudfield-server edge move " + other + ", then sudo systemctl restart aether-server",
-			connection: "connection   disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
+			connection: "connection  disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
 		{name: "edge-url names a leaving address, none for the running one", status: edgeagent.Status{Edge: other, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now},
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{retiring}},
-			row: "running      the running server is at " + other + "; edge-url names " + old + ", but " + old + " is retiring; move this server with: " +
+			row: "running     the running server is at " + other + "; edge-url names " + old + ", but " + old + " is retiring; move this server with: " +
 				"sudo cloudfield-server edge move " + other + ", then sudo systemctl restart aether-server"},
 		{name: "edge-url names a leaving address, first use", status: edgeagent.Status{Edge: other, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now},
 			notices: edgeagent.StoredNotices{FirstUse: true, Notices: []edgeproto.Notice{retiring}},
-			row: "running      the running server is at " + other + "; edge-url names " + old + ", but " + old + " is retiring; move this server with: " +
+			row: "running     the running server is at " + other + "; edge-url names " + old + ", but " + old + " is retiring; move this server with: " +
 				"sudo cloudfield-server edge move " + other + ", then sudo systemctl restart aether-server" +
 				" (the edge sent this with the connection that pinned its key, so it is trusted on first use and shown only)"},
 		{name: "last dialed another address, no notice", status: edgeagent.Status{Edge: other, Error: gone, Since: since},
-			connection: "connection   disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
+			connection: "connection  disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
 		{name: "running at the address with its port written out", status: edgeagent.Status{Edge: old + ":443", Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now},
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{retiring}},
-			row:     "retiring     " + old + " is retiring; move this server with: sudo cloudfield-server edge move " + other},
+			row:     "retiring    " + old + " is retiring; move this server with: sudo cloudfield-server edge move " + other},
 		{name: "an IPv6 replacement", status: connected,
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: old, Replacement: "https://[2001:db8::1]:8443"}}},
-			row:     "retiring     " + old + " is retiring; move this server with: sudo cloudfield-server edge move 'https://[2001:db8::1]:8443'"},
+			row:     "retiring    " + old + " is retiring; move this server with: sudo cloudfield-server edge move 'https://[2001:db8::1]:8443'"},
 		{name: "a damaged entry that still parses", status: connected,
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: old, Replacement: "not-a-url"}}}},
 		{name: "a stale connection at another address", status: edgeagent.Status{Edge: other, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now.Add(-time.Hour)},
 			notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{movedOff}},
-			row:     "running      the server last dialed " + other + "; restart to apply edge-url: sudo systemctl restart aether-server", err: errNotConnected},
+			row:     "running     the server last dialed " + other + "; restart to apply edge-url: sudo systemctl restart aether-server", err: errNotConnected},
 		{name: "an unreadable notices file", status: connected, raw: "{not json",
-			row:        "notices      unreadable, so none is shown: edgeagent: ",
-			connection: "connection   connected since " + since.Local().Format(time.DateTime) + "; the edge last answered 0s ago"},
+			row:        "notices     unreadable, so none is shown: edgeagent: ",
+			connection: "connection  connected since " + since.Local().Format(time.DateTime) + "; the edge last answered 0s ago"},
 		{name: "retired since", status: edgeagent.Status{Edge: old, Error: gone, Since: since}, notices: edgeagent.StoredNotices{Notices: []edgeproto.Notice{dated}},
-			row:        "retiring     " + old + " is retiring on 2027-03-01; move this server with: sudo cloudfield-server edge move " + other,
-			connection: "connection   disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
+			row:        "retiring    " + old + " is retiring on 2027-03-01; move this server with: sudo cloudfield-server edge move " + other,
+			connection: "connection  disconnected since " + since.Local().Format(time.DateTime) + ": " + gone, err: errNotConnected},
 		{name: "control characters", status: edgeagent.Status{Edge: old, Error: gone + "\r\x1b[2K\nconnected\u202e\u2028", Since: since},
-			connection: "connection   disconnected since " + since.Local().Format(time.DateTime) + ": " + gone + "??[2K?connected??", err: errNotConnected},
+			connection: "connection  disconnected since " + since.Local().Format(time.DateTime) + ": " + gone + "??[2K?connected??", err: errNotConnected},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,7 +141,7 @@ func TestEdgeStatusRetiringRow(t *testing.T) {
 				config = serversetup.DefaultConfigPath
 			}
 			var out bytes.Buffer
-			if err := edgeStatus(&out, dir, old, config, edgeproto.PolicyAccount, now); err != tt.err {
+			if err := edgeStatus(&out, dir, old, config, now); err != tt.err {
 				t.Fatalf("status = %v, want %v", err, tt.err)
 			}
 			var rows, connections []string

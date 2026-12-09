@@ -14,14 +14,3 @@ export function shellQuote(value: string): string {
   if (literal.test(value)) return value
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
-
-const approvalCode = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/
-
-/**
- * Whether a server-supplied value is a device approval code as the server
- * generates it. A refusal's code goes into a command the user runs, so
- * anything else is not shown as one.
- */
-export function isApprovalCode(value: string | null | undefined): value is string {
-  return !!value && approvalCode.test(value)
-}

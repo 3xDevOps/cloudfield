@@ -114,7 +114,7 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	h := newHarness(t)
 	client := newConnectorClient(t)
 	rooms := &fakeRooms{}
-	s := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{Rooms: rooms})
+	s := h.newConnectorServer(client, sshd.Services{Rooms: rooms})
 	clients := h.login(alice, bob, carol)
 	al, bo, ca := clients[0], clients[1], clients[2]
 	h.claimServer(al, s)
@@ -231,7 +231,7 @@ func TestConnectorLaunchPermissionThroughTheEdge(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	s := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
+	s := h.newConnectorServer(client, sshd.Services{})
 	clients := h.login(alice, bob)
 	h.claimServer(clients[0], s)
 	h.join(h.control(clients[0], s), clients[1], s, string(domain.RoleCollaborator))

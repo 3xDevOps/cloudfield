@@ -22,12 +22,12 @@ function device(over: Partial<Device> = {}): Device {
   }
 }
 
-const pendingDesktop = device({
+const bobDesktop = device({
   id: 'dev_desktop',
   member_id: bob.id,
   account: 'bob@example.com',
   label: 'desktop',
-  status: 'pending',
+  status: 'registered',
   fingerprint: 'SHA256:otherfingerprint',
   last_seen_at: undefined,
 })
@@ -51,16 +51,16 @@ describe('devices tab', () => {
 
   it('lists label, status, key, owner and when each device was added and last seen', async () => {
     seed()
-    const client = fakeApi({ memberDeviceList: vi.fn(async () => [device(), pendingDesktop]) })
+    const client = fakeApi({ memberDeviceList: vi.fn(async () => [device(), bobDesktop]) })
     render(<DevicesPanel client={client} />)
 
     const list = within(await screen.findByRole('list', { name: 'Devices' }))
     const laptop = list.getByText('laptop').closest('li')!
-    expect(within(laptop).getByText('Approved')).toBeDefined()
+    expect(within(laptop).getByText('Signed in')).toBeDefined()
     expect(within(laptop).getByText('SHA256:examplefingerprint')).toBeDefined()
     expect(laptop.textContent).toMatch(/Alice · alice on GitHub · added .+ · last seen/)
     const desktop = list.getByText('desktop').closest('li')!
-    expect(within(desktop).getByText('Pending')).toBeDefined()
+    expect(within(desktop).getByText('Signed in')).toBeDefined()
     // An admin reads whose device it is.
     expect(desktop.textContent).toMatch(/Bob · bob@example.com on GitHub · added .+ · never seen/)
   })
@@ -75,140 +75,13 @@ describe('devices tab', () => {
     expect(row.textContent).toContain('alice@example.com on google')
   })
 
-  it('names the invitation a device waits on, which has no member yet', async () => {
-    seed()
-    const waiting = device({ id: 'dev_new', member_id: '', invitation_id: 'inv_1', label: 'new', status: 'pending' })
-    const client = fakeApi({ memberDeviceList: vi.fn(async () => [waiting]) })
-    render(<DevicesPanel client={client} />)
-
-    const row = (await screen.findByText('new')).closest('li')!
-    expect(row.textContent).toMatch(/invitation inv_1 · alice on GitHub · added/)
-  })
-
   it('leaves owner names off a member own list', async () => {
     seed(bob)
-    const client = fakeApi({ memberDeviceList: vi.fn(async () => [pendingDesktop]) })
+    const client = fakeApi({ memberDeviceList: vi.fn(async () => [bobDesktop]) })
     render(<DevicesPanel client={client} />)
 
     const desktop = (await screen.findByText('desktop')).closest('li')!
     expect(desktop.textContent).not.toContain('Bob ·')
-  })
-
-  it('shows whom a code admits, and approves that device once confirmed', async () => {
-    seed()
-    const list = vi
-      .fn()
-      .mockResolvedValueOnce([pendingDesktop])
-      .mockResolvedValue([{ ...pendingDesktop, status: 'approved' }])
-    const client = fakeApi({
-      memberDeviceList: list,
-      memberDeviceLookup: vi.fn(async () => ({
-        device: pendingDesktop,
-        member_id: bob.id,
-        display_name: 'Bob',
-        role: 'admin' as const,
-      })),
-      memberDeviceApprove: vi.fn(async () => ({ ...pendingDesktop, status: 'approved' as const })),
-    })
-    render(<DevicesPanel client={client} />)
-    await screen.findByText('desktop')
-
-    fireEvent.change(screen.getByLabelText('Approval code'), { target: { value: ' ABCD-EFGH ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    const dialog = within(await screen.findByRole('alertdialog'))
-    expect(client.memberDeviceLookup).toHaveBeenCalledWith('ABCD-EFGH')
-    expect(dialog.getByText('Approve desktop as Bob (admin)?')).toBeDefined()
-    expect(dialog.getByText(/signed in as bob@example.com on GitHub/)).toBeDefined()
-    expect(dialog.getByText('SHA256:otherfingerprint')).toBeDefined()
-    expect(client.memberDeviceApprove).not.toHaveBeenCalled()
-
-    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
-    expect(client.memberDeviceApprove).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Approve' }))
-    expect(await screen.findByText('Approved')).toBeDefined()
-    expect(client.memberDeviceApprove).toHaveBeenCalledWith('dev_desktop', 'ABCD-EFGH')
-    expect(list).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps a code typed after the approve dialog closed past the deadline', async () => {
-    seed()
-    const approve = Promise.withResolvers<Device>()
-    const list = vi.fn().mockResolvedValueOnce([pendingDesktop]).mockResolvedValue([{ ...pendingDesktop, status: 'approved' }])
-    const client = fakeApi({
-      memberDeviceList: list,
-      memberDeviceLookup: vi.fn(async () => ({ device: pendingDesktop, member_id: bob.id, display_name: 'Bob', role: 'admin' as const })),
-      memberDeviceApprove: vi.fn(() => approve.promise),
-    })
-    render(<DevicesPanel client={client} />)
-    await screen.findByText('desktop')
-
-    fireEvent.change(screen.getByLabelText('Approval code'), { target: { value: 'ABCD-EFGH' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    const dialog = within(await screen.findByRole('alertdialog'))
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      fireEvent.click(dialog.getByRole('button', { name: 'Approve' }))
-      act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
-    } finally {
-      vi.useRealTimers()
-    }
-    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
-    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    fireEvent.change(screen.getByLabelText('Approval code'), { target: { value: 'WXYZ-1234' } })
-
-    await act(async () => approve.resolve({ ...pendingDesktop, status: 'approved' }))
-    expect(await screen.findByText('Approved')).toBeDefined()
-    expect(screen.getByLabelText('Approval code')).toHaveProperty('value', 'WXYZ-1234')
-  })
-
-  it('says when a code adds a new member through an invitation', async () => {
-    seed()
-    const waiting = device({ id: 'dev_new', member_id: '', invitation_id: 'inv_1', account: 'dana', label: 'new', status: 'pending' })
-    const client = fakeApi({
-      memberDeviceLookup: vi.fn(async () => ({ device: waiting, role: 'collaborator' as const })),
-    })
-    render(<DevicesPanel client={client} />)
-
-    fireEvent.change(screen.getByLabelText('Approval code'), { target: { value: 'ABCD-EFGH' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    const dialog = within(await screen.findByRole('alertdialog'))
-    expect(dialog.getByText('Approve new as a new member (collaborator)?')).toBeDefined()
-    expect(dialog.getByText(/approving accepts invitation inv_1/)).toBeDefined()
-  })
-
-  it('approves only with a code typed from the new device, never from a row', async () => {
-    seed()
-    const registered = device({ id: 'dev_phone', label: 'phone', status: 'registered' })
-    const client = fakeApi({ memberDeviceList: vi.fn(async () => [pendingDesktop, registered]) })
-    render(<DevicesPanel client={client} />)
-
-    const desktop = (await screen.findByText('desktop')).closest('li')!
-    expect(within(desktop).queryByRole('button', { name: /Approve/ })).toBeNull()
-    const phone = screen.getByText('phone').closest('li')!
-    expect(within(phone).getByText('Registered')).toBeDefined()
-    expect(within(phone).queryByRole('button', { name: /Approve/ })).toBeNull()
-    expect(within(phone).getByRole('button', { name: 'Revoke phone' })).toBeDefined()
-  })
-
-  it('shows the server refusal of a code verbatim', async () => {
-    seed()
-    const client = fakeApi({
-      memberDeviceLookup: vi.fn(() =>
-        Promise.reject(
-          new ApiError(404, 'member.device.lookup: no device is waiting for approval with code "ZZZZ-ZZZZ"'),
-        ),
-      ),
-    })
-    render(<DevicesPanel client={client} />)
-
-    fireEvent.change(screen.getByLabelText('Approval code'), { target: { value: 'ZZZZ-ZZZZ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'member.device.lookup: no device is waiting for approval with code "ZZZZ-ZZZZ"',
-    )
   })
 
   it('confirms a revoke, saying what stops working, before it revokes', async () => {
@@ -310,9 +183,9 @@ describe('devices tab', () => {
     )
   })
 
-  it("offers an admin Revoke on another member's device only while it waits", async () => {
+  it("offers an admin Revoke on another member's device unless a person approved it", async () => {
     seed({ ...alice, role: 'admin' })
-    const client = fakeApi({ memberDeviceList: vi.fn(async () => [device(), device({ id: 'dev_bob', member_id: bob.id, label: 'workstation' }), pendingDesktop]) })
+    const client = fakeApi({ memberDeviceList: vi.fn(async () => [device(), device({ id: 'dev_bob', member_id: bob.id, label: 'workstation' }), bobDesktop]) })
     render(<DevicesPanel client={client} />)
 
     expect(await screen.findByRole('button', { name: 'Revoke laptop' })).toBeDefined()

@@ -74,11 +74,6 @@ type Config struct {
 	// RemoteAddr is not the client's: edgeproto.HeaderClientAddr carries
 	// the address the edge saw. Nil refuses those connections.
 	HTTP http.Handler
-	// AccessPolicy is the server's edge-access setting, which the agent
-	// announces in its hello for display at the edge. Empty is
-	// PolicyApprovedDevices. The server enforces it; the edge's copy is
-	// never an input to that.
-	AccessPolicy edgeproto.AccessPolicy
 }
 
 const (
@@ -98,7 +93,6 @@ type Agent struct {
 	name     string
 	origin   string
 	serverID string
-	policy   edgeproto.AccessPolicy
 	state    *State
 
 	// Timings are fields so tests can shorten them.
@@ -146,10 +140,6 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.HostKey == nil || cfg.DataDir == "" {
 		return nil, errors.New("edgeagent: config requires HostKey and DataDir")
 	}
-	policy, err := edgeproto.ParseAccessPolicy(string(cfg.AccessPolicy))
-	if err != nil {
-		return nil, fmt.Errorf("edgeagent: %w", err)
-	}
 	state := OpenState(cfg.DataDir)
 	serverID := edgeproto.ServerID(cfg.HostKey.PublicKey())
 	edgeState, err := state.EdgeState(serverID)
@@ -161,7 +151,7 @@ func New(cfg Config) (*Agent, error) {
 	// Encoding a hello now turns a hostname the edge would refuse into a
 	// startup error instead of a retry loop.
 	probe := edgeproto.Hello{Version: edgeproto.Version, HostKey: cfg.HostKey.PublicKey().Marshal(),
-		AgentVersion: version.Version, Name: name, AccessPolicy: policy}
+		AgentVersion: version.Version, Name: name, AccessPolicy: edgeproto.PolicyAccount}
 	if _, err := edgeproto.EncodeControl(probe); err != nil {
 		return nil, fmt.Errorf("edgeagent: hostname %q or version %q: %w", name, version.Version, err)
 	}
@@ -170,7 +160,6 @@ func New(cfg Config) (*Agent, error) {
 		name:             name,
 		origin:           origin,
 		serverID:         serverID,
-		policy:           policy,
 		state:            state,
 		minBackoff:       edgeproto.ReconnectMinBackoff,
 		maxBackoff:       edgeproto.ReconnectMaxBackoff,
@@ -202,7 +191,6 @@ func (a *Agent) Run(ctx context.Context) {
 	a.runCtx = ctx
 	a.mu.Unlock()
 	defer a.stop()
-	a.logPolicy()
 
 	backoff := a.minBackoff
 	var down time.Time
@@ -283,21 +271,6 @@ func (a *Agent) firstUse(id string, now time.Time) error {
 	}
 	a.seen[id] = now.Add(edgeproto.GrantTTL + 2*edgeproto.ClockSkew)
 	return nil
-}
-
-// logPolicy writes the access policy to the server's log, with the
-// previous one when it changed since the last start. The policy changes
-// only on this host, so this is the record of every change.
-func (a *Agent) logPolicy() {
-	prev, err := swapPolicy(a.cfg.DataDir, a.policy)
-	switch {
-	case err != nil:
-		slog.Error("edge: record the access policy", "policy", a.policy, "error", err)
-	case prev != "" && prev != a.policy:
-		slog.Warn("edge: access policy changed since the last start", "from", prev, "to", a.policy)
-	default:
-		slog.Info("edge: access policy", "policy", a.policy)
-	}
 }
 
 func pinMismatch(pinned, offered ed25519.PublicKey) error {

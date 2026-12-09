@@ -1036,9 +1036,8 @@ and every added Claude Code login:
   another OS user's or a background program on a shared machine
   ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)). Tag a
   machine you share, or do not share the device you sign in from.
-- A device admitted as you through an edge under `edge-access account`,
-  where signing in with your GitHub account is enough
-  ([edge.md](edge.md#access-policies)).
+- A device admitted as you through an edge, where signing in with your
+  GitHub account is enough ([edge.md](edge.md#access-policy)).
 
 To recover from a lost device, revoke it (`cfd device revoke <id>`,
 and on the edge too: [edge.md](edge.md#revoking-access)), then rotate your

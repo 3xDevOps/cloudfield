@@ -4,10 +4,6 @@ import { Badge } from '@/components/ui/badge'
 import { Confirm } from '@/components/confirm'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Code } from '@/components/ui/code'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { FormField } from '@/components/ui/form-field'
-import { Input } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
@@ -17,14 +13,14 @@ import type { Api } from '@/lib/api'
 import { useDelayed } from '@/lib/hooks'
 import { message, providerName } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
-import type { Device, DeviceLookup } from '@/lib/types'
+import type { Device } from '@/lib/types'
 import { useStore } from '@/store'
 import { useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
 export const deviceStatus: Record<Device['status'], { tone: Tone; label: string }> = {
-  registered: { tone: 'needs-you', label: 'Registered' },
-  pending: { tone: 'needs-you', label: 'Pending' },
-  approved: { tone: 'done', label: 'Approved' },
+  registered: { tone: 'done', label: 'Signed in' },
+  pending: { tone: 'needs-you', label: 'Waiting' },
+  approved: { tone: 'done', label: 'Signed in' },
   revoked: { tone: 'neutral', label: 'Revoked' },
 }
 
@@ -38,9 +34,6 @@ export function DevicesPanel({ client }: { client: Api }) {
   const selfID = useStore((s) => s.info?.member.id)
   const [devices, setDevices] = useState<Device[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [code, setCode] = useState('')
-  const [looking, setLooking] = useState(false)
-  const [confirming, setConfirming] = useState<{ code: string; found: DeviceLookup } | null>(null)
   const [revoking, setRevoking] = useState<Device | null>(null)
   const loading = useDelayed(devices === null && error === null)
 
@@ -57,99 +50,30 @@ export function DevicesPanel({ client }: { client: Api }) {
 
   const refetch = () => client.memberDeviceList().then(setDevices, (err: unknown) => setError(message(err)))
 
-  const lookup = async () => {
-    setLooking(true)
-    setError(null)
-    try {
-      const trimmed = code.trim()
-      setConfirming({ code: trimmed, found: await client.memberDeviceLookup(trimmed) })
-    } catch (err) {
-      setError(message(err))
-    } finally {
-      setLooking(false)
-    }
-  }
-
-  // Denying a device that waits is an approval; revoking an approved one is the member's own or a super admin's.
+  // A device a person approved is the member's own or a super admin's to revoke, as the server rules.
   const mayRevoke = (device: Device) =>
     device.status !== 'revoked' && (isSuperAdmin || device.member_id === selfID || device.status !== 'approved')
 
-  const owner = (device: Device) =>
-    device.invitation_id ? `invitation ${device.invitation_id}` : memberName({ members, mergedInto }, device.member_id)
-
-  const approve = confirming && (() => {
-    const { device } = confirming.found
-    const admits = confirming.found.member_id
-      ? `${confirming.found.display_name ?? confirming.found.member_id} (${confirming.found.role})`
-      : `a new member (${confirming.found.role})`
-    return (
-      <Confirm
-        title={`Approve ${device.label} as ${admits}?`}
-        description={<>
-          It signed in as {device.account} on {provider(device)}
-          {device.invitation_id ? `, and approving accepts invitation ${device.invitation_id}` : ''}. Whoever holds this device gets that member&apos;s access.
-        </>}
-        action="Approve"
-        pending="Approving…"
-        onConfirm={() => client.memberDeviceApprove(device.id, confirming.code)}
-        onDone={(open) => {
-          toast.success(`${device.label} approved`)
-          if (open) setCode('')
-          void refetch()
-        }}
-        onClose={() => setConfirming(null)}
-      >
-        <p className="break-all font-code text-ui-sm text-muted">{device.fingerprint}</p>
-      </Confirm>
-    )
-  })()
+  const owner = (device: Device) => memberName({ members, mergedInto }, device.member_id)
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-ui text-muted">
-          A device is a computer running Cloudfield that reaches this server through an edge. Approve a new one with Approve on its Needs you card. Use the form below only for a device whose refusal showed an approval code.
-        </p>
-        <Collapsible>
-          <CollapsibleTrigger><span className="text-muted">Learn more</span></CollapsibleTrigger>
-          <CollapsibleContent className="flex flex-col gap-2 pt-1 pl-4">
-            <p className="text-ui-sm text-muted">
-              When signing in is enough for this server, a new device is registered on its first connection. When the server admits approved
-              devices only, a new device waits, and a registered one is refused, until the member from a device they already use, an admin, or{' '}
-              <Code>sudo aether-server device approve</Code> on the server approves it.
-            </p>
-            <p className="text-ui-sm text-muted">
-              A device nobody is holding is someone else signed in with the member&apos;s account: revoke it. Before approving, check the member
-              and role the code admits: whoever holds the device gets that member&apos;s access.
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
-      </div>
-
-      <form
-        aria-label="Approve a device"
-        className="flex min-w-0 flex-wrap items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void lookup()
-        }}
-      >
-        <FormField label="Approval code" className="min-w-0 flex-[1_1_12rem] sm:max-w-xs">
-          <Input className="font-code" value={code} placeholder="ABCD-EFGH" autoComplete="off" disabled={looking} onChange={(e) => setCode(e.target.value)} />
-        </FormField>
-        <Button type="submit" disabled={looking || !code.trim()}>Review</Button>
-      </form>
+      <p className="text-ui text-muted">
+        A device is a computer running Cloudfield whose GitHub account signed in through an edge. Revoke one nobody is holding: the server
+        refuses its key on every path. The same account can sign in again on another device, so to take a person&apos;s access away, remove
+        the member.
+      </p>
 
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
 
       <section aria-label="Device list" className="flex min-w-0 flex-col gap-2">
-        <SectionLabel as="h2">{isAdmin ? "Every member's devices" : 'Your devices'}</SectionLabel>
+        <SectionLabel as="h2">{isAdmin ? "Every member's signed-in devices" : 'Your signed-in devices'}</SectionLabel>
         {loading && (
           <div role="status" aria-label="Loading devices" className="flex flex-col gap-2">
             {[0, 1, 2].map((row) => <Skeleton key={row} className="h-14" />)}
           </div>
         )}
-        {devices?.length === 0 && <p className="text-ui text-muted">No devices yet. A device is recorded the first time it connects through an edge.</p>}
+        {devices?.length === 0 && <p className="text-ui text-muted">No devices yet. A device is recorded the first time it signs in through an edge.</p>}
         {devices && devices.length > 0 && (
           <InsetList aria-label="Devices">
             {devices.map((device) => (
@@ -176,7 +100,6 @@ export function DevicesPanel({ client }: { client: Api }) {
         )}
       </section>
 
-      {approve}
       {revoking && (
         <Confirm
           title={`Revoke ${revoking.label}${isAdmin ? ` of ${owner(revoking)}` : ''}?`}

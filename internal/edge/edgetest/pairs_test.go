@@ -30,7 +30,7 @@ func TestOriginPairs(t *testing.T) {
 	h := newHarness(t)
 	signinA, relayA := h.signinURL, h.relayURL
 	from := h.proxy.mark()
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	ready := h.readyTo(t, a, from)
 	if ready.RelayOrigins != nil {
 		t.Fatalf("ready from an edge with one pair lists relay origins %v", ready.RelayOrigins)
@@ -55,7 +55,7 @@ func TestOriginPairs(t *testing.T) {
 	h.mustDial(alA, a)
 
 	h.signinURL, h.relayURL = signinB, relayB
-	b := h.newServer(edgeproto.PolicyAccount)
+	b := h.newServer()
 	alB := h.login(alice)[0]
 	if s, err := alB.edge.Session(); err != nil || s.SigninOrigin != signinB {
 		t.Fatalf("session of the install signed in at %s: %+v, %v", relayB, s, err)
@@ -163,11 +163,11 @@ func TestConnectorRequestRecordedAtItsRelayOrigin(t *testing.T) {
 	h.pairB, h.recordOrigins = true, true
 	h.startEdge()
 	relayA, relayB := h.relayURL, h.relayB
-	accepts := h.newMCPServer(edgeproto.PolicyAccount, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	accepts := h.newMCPServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{}"))
 	}))
-	refuses := h.newServer(edgeproto.PolicyAccount)
+	refuses := h.newServer()
 	al := h.login(alice)[0]
 	h.claimServer(al, accepts)
 	h.claimServer(al, refuses)

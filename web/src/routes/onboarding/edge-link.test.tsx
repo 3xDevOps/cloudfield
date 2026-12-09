@@ -47,7 +47,6 @@ const buildBox: EdgeServer = {
   name: 'build-box',
   online: true,
   role: 'admin',
-  access_policy: 'approved-devices',
   kind: 'self-hosted',
 }
 
@@ -305,7 +304,6 @@ describe('onboarding link through an edge', () => {
             name: 'old-box',
             online: false,
             role: 'viewer',
-            access_policy: 'account' as const,
             kind: 'self-hosted' as const,
           },
         ],
@@ -318,9 +316,9 @@ describe('onboarding link through an edge', () => {
 
     const servers = within(await screen.findByRole('list', { name: 'Your servers' }))
     const oldBox = servers.getByText('old-box').closest('li')!
-    expect(oldBox.textContent).toContain('Offline · viewer · signing in is enough')
+    expect(oldBox.textContent).toContain('Offline · viewer')
     const box = servers.getByText('build-box').closest('li')!
-    expect(box.textContent).toContain('Online · admin · a new device waits for approval')
+    expect(box.textContent).toContain('Online · admin')
     // The id and claim forms wait behind a disclosure while servers are listed.
     expect(screen.queryByLabelText('Server id from your admin')).toBeNull()
     fireEvent.click(servers.getByRole('button', { name: 'Link build-box' }))
@@ -597,57 +595,26 @@ describe('a join link handed to the dashboard', () => {
     expect(screen.queryByRole('region', { name: 'Join' })).toBeNull()
   })
 
-  it('waits for an admin while the device is pending, then joins', async () => {
+  it("shows an older server's refusal of a waiting device word for word, and asks only once", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     handOver()
     seed()
-    const pendingDevice = new ApiError(409, 'edge.join: this device waits for an admin', undefined, {
+    const text = 'device "laptop", signed in as github account octocat, is waiting for approval: this server is older and still approves each device. ' +
+      'Its admin updates it, or approves the device on the server with:\n  sudo aether-server device review'
+    const pendingDevice = new ApiError(409, text, undefined, {
       refusal: { kind: 'device-pending', server: 'build-box', device: 'laptop', fingerprint: 'SHA256:devicekeyexample' },
     })
     const client = fakeApi({
       localLinkStatus: vi.fn(async () => unlinked),
       localEdgeStatus: vi.fn(async () => signedIn),
-      localEdgeJoin: vi.fn().mockRejectedValueOnce(pendingDevice).mockResolvedValue(linkResult),
+      localEdgeJoin: vi.fn().mockRejectedValue(pendingDevice),
     })
     render(<OnboardingRoute params={{}} client={client} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Join' }))
-    const waiting = await screen.findByRole('status')
-    expect(within(waiting).getByText('Waiting for an admin of build-box to approve this device')).toBeDefined()
-    expect(waiting.textContent).toContain('laptop')
-    expect(waiting.textContent).toContain('SHA256:devicekeyexample')
+    expect((await screen.findByRole('alert')).textContent).toContain(text)
+    await vi.advanceTimersByTimeAsync(10000)
     expect(client.localEdgeJoin).toHaveBeenCalledTimes(1)
-
-    await vi.advanceTimersByTimeAsync(5000)
-
-    expect(await screen.findByText(/^Linked to/)).toBeDefined()
-    expect(client.localEdgeJoin).toHaveBeenCalledTimes(2)
-  })
-
-  it('shows the console command when nobody can approve in the app, and keeps asking', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    handOver()
-    seed()
-    const text = 'device "laptop", signed in as github account octocat, is waiting for approval. Approve it as an admin:\n  aether device approve ABCD-EFGH\nor on the server:\n  sudo aether-server device approve ABCD-EFGH'
-    const pendingDevice = new ApiError(409, text, undefined, {
-      refusal: { kind: 'device-pending', server: 'build-box', device: 'laptop', fingerprint: 'SHA256:devicekeyexample', approval_code: 'ABCD-EFGH' },
-    })
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => unlinked),
-      localEdgeStatus: vi.fn(async () => signedIn),
-      localEdgeJoin: vi.fn().mockRejectedValueOnce(pendingDevice).mockResolvedValue(linkResult),
-    })
-    render(<OnboardingRoute params={{}} client={client} />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Join' }))
-    const waiting = await screen.findByRole('status')
-    expect(waiting.textContent).toContain('sudo aether-server device approve ABCD-EFGH')
-    expect(within(waiting).queryByText(/^Waiting for an admin/)).toBeNull()
-
-    await vi.advanceTimersByTimeAsync(5000)
-
-    expect(await screen.findByText(/^Linked to/)).toBeDefined()
-    expect(client.localEdgeJoin).toHaveBeenCalledTimes(2)
   })
 
   it('offers Sign in again when the edge revoked the saved token', async () => {
@@ -780,7 +747,7 @@ describe('a join link handed to the dashboard', () => {
     unbind()
   })
 
-  it('replaces a waiting join with a second handed join link and stops asking for the first', async () => {
+  it('replaces a refused join with a second handed join link', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     handOver()
     seed()
@@ -795,7 +762,7 @@ describe('a join link handed to the dashboard', () => {
     render(<OnboardingRoute params={{}} client={client} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Join' }))
-    expect(await screen.findByRole('status')).toBeDefined()
+    expect(await screen.findByRole('alert')).toBeDefined()
     expect(client.localEdgeJoin).toHaveBeenCalledTimes(1)
 
     const otherServer = 'zyxwvutsrqponmlkjihgfedcba'
@@ -803,9 +770,11 @@ describe('a join link handed to the dashboard', () => {
     window.history.replaceState(null, '', `/?token=t#join=${encodeURIComponent(second)}`)
     window.dispatchEvent(new HashChangeEvent('hashchange'))
 
-    const join = within(await screen.findByRole('region', { name: 'Join' }))
-    expect(join.getByText(/You are invited to the server/).textContent).toBe(`You are invited to the server ${otherServer}.`)
-    expect(screen.queryByRole('status')).toBeNull()
+    await vi.waitFor(() =>
+      expect(within(screen.getByRole('region', { name: 'Join' })).getByText(/You are invited to the server/).textContent)
+        .toBe(`You are invited to the server ${otherServer}.`),
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
     await vi.advanceTimersByTimeAsync(10000)
     expect(client.localEdgeJoin).toHaveBeenCalledTimes(1)
     expect(client.localEdgeJoin).toHaveBeenCalledWith(joinLink)

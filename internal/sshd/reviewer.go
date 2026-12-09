@@ -26,7 +26,7 @@ func init() {
 // directly, and only to a member who is no admin.
 func (s *Server) memberReviewerLink(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodMemberReviewerLink
-	if perr := s.requireApprovedCaller(ctx, method, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
 		return nil, perr
 	}
 	if perr := s.requireSuperAdmin(ctx, member, method); perr != nil {

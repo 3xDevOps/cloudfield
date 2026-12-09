@@ -18,7 +18,7 @@ test('keyboard focus survives the members tabs, the invite dialog and the worksp
   const devices = page.getByRole('tab', { name: 'Devices' })
   await devices.focus()
   await page.keyboard.press('Space')
-  await expect(page.getByRole('form', { name: 'Approve a device' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Device list' })).toBeVisible()
   await expect(devices).toBeFocused()
   await page.getByRole('tab', { name: 'Members' }).click()
   await expect(page.getByRole('tab', { name: 'Members' })).toBeFocused()

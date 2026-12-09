@@ -21,7 +21,7 @@ import {
   evidencePacket,
   fakeApi,
   otherWorkspace,
-  pendingDevice,
+  signedInDevice,
   roomMessage,
   run,
   runHistory,
@@ -2391,18 +2391,18 @@ describe('applyEvent', () => {
   it('re-reads the devices on a device event', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
-    const client = fakeApi({ memberDeviceList: vi.fn(async () => [pendingDevice()]) })
+    const client = fakeApi({ memberDeviceList: vi.fn(async () => [signedInDevice()]) })
     await applyEvent(store, statusEvent({
       run_id: '', type: 'member.device', payload: { device_id: 'dev_1', status: 'pending', invitation_id: 'inv_1' },
     }), client)
 
-    await vi.waitFor(() => expect(store.getState().devices).toEqual([pendingDevice()]))
+    await vi.waitFor(() => expect(store.getState().devices).toEqual([signedInDevice()]))
   })
 
   it('drops the previous viewer devices when the new viewer read fails', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ memberDeviceList: vi.fn(async () => [pendingDevice()]) }))
-    expect(store.getState().devices).toEqual([pendingDevice()])
+    await hydrate(store, fakeApi({ memberDeviceList: vi.fn(async () => [signedInDevice()]) }))
+    expect(store.getState().devices).toEqual([signedInDevice()])
 
     store.getState().setIdentityKey('server:bob')
     let fail!: (err: Error) => void

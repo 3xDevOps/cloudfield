@@ -159,16 +159,16 @@ describe('invitations', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Invite a member' })).toBeNull())
   })
 
-  it('says what an invitation admits under each access policy', async () => {
+  it('says what an invitation admits', async () => {
     seed()
     render(<MembersRoute params={{}} client={fakeApi()} />)
     const dialog = await inviteDialog()
     fireEvent.click(dialog.getByRole('button', { name: 'Learn more' }))
     const text = screen.getByRole('dialog', { name: 'Invite a member' }).textContent
 
-    expect(text).toContain('When signing in is enough for this server')
-    expect(text).toContain('When the server admits approved devices only')
-    expect(text).toContain('cloudfield device approve')
+    expect(text).toContain('which makes them a member with this role')
+    expect(text).toContain('Every device they sign in on with that account reaches the server too')
+    expect(text).not.toContain('device approve')
   })
 
   it('lists a new invitation as creating and labels Invite until the server answers, then the server row and its link', async () => {

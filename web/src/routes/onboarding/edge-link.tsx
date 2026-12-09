@@ -16,8 +16,8 @@ import { StatusDot } from '@/components/ui/status-dot'
 import { ApiError, type Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { edgeHost, message, providerName } from '@/lib/format'
-import { isApprovalCode, shellQuote } from '@/lib/shell'
-import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeStatus, EdgeStatusNotice, EdgeRefusal, EdgeServer } from '@/lib/types'
+import { shellQuote } from '@/lib/shell'
+import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeStatus, EdgeStatusNotice, EdgeServer } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
 import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
@@ -368,8 +368,6 @@ export function EdgeSignIn({
   )
 }
 
-const joinRetryMs = 5000
-
 /** A join link handed to the dashboard. Without the gateway's edge.join, as
  * on a dashboard served over a tailnet, it shows the command instead. */
 export function JoinLink({
@@ -415,16 +413,13 @@ function JoinPanel({
   const { phase, setPhase } = signIn
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState<{ refusal: EdgeRefusal; text: string } | null>(null)
   const [resign, setResign] = useState<string | null>(null)
   const live = useRef(true)
-  const retry = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => {
     live.current = true
     return () => {
       live.current = false
-      clearTimeout(retry.current)
     }
   }, [])
 
@@ -446,12 +441,6 @@ function JoinPanel({
     } catch (err) {
       if (!live.current) return
       const refusal = err instanceof ApiError ? err.data?.refusal : undefined
-      if (refusal?.kind === 'device-pending') {
-        setPending({ refusal, text: message(err) })
-        retry.current = setTimeout(() => void attempt(), joinRetryMs)
-        return
-      }
-      setPending(null)
       if (refusal?.kind === 'join-wrong' && refusal.user && refusal.account) setResign('Sign in with another account')
       if (refusal?.kind === 'identity-stale') setResign('Sign in again')
       if (refusal?.kind === 'not-signed-in' || refusal?.kind === 'token-revoked') setPhase({ name: 'signed-out' })
@@ -462,29 +451,6 @@ function JoinPanel({
   }
 
   const account = phase.name === 'signed-in' ? phase.edges[0]?.account : undefined
-
-  if (pending) {
-    return (
-      <section aria-label="Join" role="status" className="flex min-w-0 flex-col gap-2 text-ui">
-        {isApprovalCode(pending.refusal.approval_code) ? (
-          <p className="whitespace-pre-wrap">{pending.text}</p>
-        ) : (
-          <>
-            <p className="font-medium">
-              Waiting for an admin of {pending.refusal.server ?? join.server} to approve this device
-            </p>
-            <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">
-              <dt className="text-muted">Device</dt>
-              <dd className="min-w-0 break-all">{pending.refusal.device}</dd>
-              <dt className="text-muted">Device key</dt>
-              <dd className="min-w-0 break-all font-code">{pending.refusal.fingerprint}</dd>
-            </dl>
-          </>
-        )}
-        <p className="text-muted">This page asks again every {joinRetryMs / 1000} seconds.</p>
-      </section>
-    )
-  }
 
   return (
     <section aria-label="Join" className="flex min-w-0 flex-col items-start gap-3 text-ui">
@@ -616,11 +582,6 @@ function EdgeChoice({
   )
 }
 
-const policyLine: Record<EdgeServer['access_policy'], string> = {
-  account: 'signing in is enough',
-  'approved-devices': 'a new device waits for approval',
-}
-
 function ServerPicker({
   client,
   edge,
@@ -740,7 +701,7 @@ function ServerPicker({
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate font-medium">{server.name}</span>
                 <span className="truncate text-ui-sm text-muted">
-                  {server.online ? 'Online' : 'Offline'} · {server.role} · {policyLine[server.access_policy]}
+                  {server.online ? 'Online' : 'Offline'} · {server.role}
                 </span>
               </span>
               <Button

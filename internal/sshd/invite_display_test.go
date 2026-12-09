@@ -17,7 +17,7 @@ func TestInviteJoinSanitizesDisplayName(t *testing.T) {
 	srv, _ := newAgentTestServer(t)
 	srv.cfg.InvitesDir = t.TempDir()
 	ctx := context.Background()
-	code, _, err := mintInvite(srv.cfg.InvitesDir, time.Hour, "", nil)
+	code, _, err := mintInvite(srv.cfg.InvitesDir, time.Hour, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

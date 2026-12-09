@@ -23,7 +23,6 @@ const account = { id: 'acct_aaaaaaaaaaaaaaaaaaaaaaaaaa', provider: 'github', sub
 const serverEdge: ServerEdge = {
   edge_url: edge,
   server_id: 'abcdefghijklmnopqrstuvwxyz',
-  access_policy: 'account',
   owner: null,
   connected: true,
   claimed: true,
@@ -124,7 +123,7 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
       localEdgeServers: vi.fn(async () => ({
         edge,
-        servers: [{ id: serverEdge.server_id, name: 'work box', role: 'owner', online: true, access_policy: 'account' as const, kind: 'self-hosted' as const }],
+        servers: [{ id: serverEdge.server_id, name: 'work box', role: 'owner', online: true, kind: 'self-hosted' as const }],
       })),
     })
     render(<OnboardingRoute params={{}} client={client} />)
@@ -180,7 +179,7 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
       localEdgeServers: vi.fn(async () => ({
         edge,
-        servers: [{ id: serverEdge.server_id, name: 'work box', role: 'owner', online: true, access_policy: 'account' as const, kind: 'self-hosted' as const }],
+        servers: [{ id: serverEdge.server_id, name: 'work box', role: 'owner', online: true, kind: 'self-hosted' as const }],
       })),
     })
     render(<OnboardingRoute params={{}} client={client} />)
@@ -200,7 +199,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   it('reloads the server list when the same edge is now signed in as another account', async () => {
     seed()
     const bob = { ...account, id: 'acct_bbbbbbbbbbbbbbbbbbbbbbbbbb', login: 'bob' }
-    const box = (name: string) => ({ id: serverEdge.server_id, name, role: 'owner', online: true, access_policy: 'account' as const, kind: 'self-hosted' as const })
+    const box = (name: string) => ({ id: serverEdge.server_id, name, role: 'owner', online: true, kind: 'self-hosted' as const })
     const client = fakeApi({
       localLinkStatus: vi.fn(async () => unlinked),
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),

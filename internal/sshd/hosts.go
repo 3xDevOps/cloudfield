@@ -133,9 +133,9 @@ func (s *Server) hostAsIs(ctx context.Context, member domain.MemberID, id domain
 	return view.wire(h, s.links().State(id)), nil
 }
 
-// hostChange refuses method to the assistant and to a caller that is not
-// a person on an approved connection, and, when superAdmin, to anyone but
-// a super admin.
+// hostChange refuses method to the assistant and to a connector authorized
+// by signing in at the edge, and, when superAdmin, to anyone but a super
+// admin.
 func (s *Server) hostChange(ctx context.Context, member domain.MemberID, method, hostID string, superAdmin bool) *protocol.Error {
 	if fromAssistant(ctx) {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the assistant cannot change a host; a person does"}
@@ -145,7 +145,7 @@ func (s *Server) hostChange(ctx context.Context, member domain.MemberID, method,
 			return perr
 		}
 	}
-	if perr := s.requireApprovedCaller(ctx, method, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
 		return perr
 	}
 	if hostID == "" {

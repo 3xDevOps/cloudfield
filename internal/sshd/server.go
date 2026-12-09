@@ -20,7 +20,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -124,11 +123,6 @@ type Config struct {
 	// place.
 	MergedDir string
 
-	// EdgeAccess is the access policy for connections an edge relays:
-	// under PolicyAccount a signed-in member's new device is registered
-	// and admitted; under PolicyApprovedDevices, which empty selects, it
-	// waits until a person approves it.
-	EdgeAccess edgeproto.AccessPolicy
 	// ConfigPath is the server's options file, read again by server.edge
 	// for an edge-url set since the start; empty reads none.
 	ConfigPath string
@@ -333,11 +327,6 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AuthorizationMu == nil {
 		cfg.AuthorizationMu = &ctxlock.Mutex{}
 	}
-	policy, err := edgeproto.ParseAccessPolicy(string(cfg.EdgeAccess))
-	if err != nil {
-		return nil, fmt.Errorf("sshd: %w", err)
-	}
-	cfg.EdgeAccess = policy
 	if cfg.handshakeTimeout <= 0 {
 		cfg.handshakeTimeout = defaultHandshakeTimeout
 	}

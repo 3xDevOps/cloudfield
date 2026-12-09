@@ -73,7 +73,6 @@ stays_line() {
 \\%^$1:[0-9]+:$2\$%d"
 }
 
-stays 'docs/edge\.md' 'the same command is `aether device approve <id>` \(and `aether device list`\)' # people on a client older than v0.8.7-beta.15, which lacks the new name
 stays 'web/src/store/session-rows\.ts' '/\^\(\?:Aether\|Cloudfield\) has' # the dashboard: wake prompts in older sessions' history
 stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol font's family
 stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family
@@ -143,14 +142,14 @@ stays 'docs/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
 # Run on another machine, whose install may have no cloudfield name yet:
 stays 'internal/edge/service/pages\.go' '(run cloudfield login or aether login again|cloudfield login --edge \%s or aether login --edge \%s")' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
-stays 'internal/edge/proto/refused\.go' '(\\n|")  sudo aether-server device (approve \%s|review)(\\n|")' # the edge's refusal banner: the server host it names may predate cloudfield-server
+stays 'internal/edge/proto/refused\.go' '(\\n  |")sudo aether-server device (approve |review")' # the refusal of a server older than this client, whose host may predate cloudfield-server
 stays 'docs/edge\.md' '(  sudo aether-server device review|approval code for `sudo aether-server device)$' # people comparing the edge's refusal in refused.go
 stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether link' # the invitee, on another computer
 # A server known only over the wire, which may predate cloudfield-server (v0.8.7):
 stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
 stays 'web/src/routes/settings/notifications\.tsx' 'sudo aether-server slack setup' # an admin at that server's host
-stays 'web/src/(components/(connection-error|shell/connection)|routes/(devices/index|settings/connectors|onboarding/edge-link))\.tsx' 'aether-server (edge (status|claim-code)|device approve)' # an admin at that server's host
+stays 'web/src/(components/(connection-error|shell/connection)|routes/(settings/connectors|onboarding/edge-link))\.tsx' 'aether-server edge (status|claim-code)' # an admin at that server's host
 stays 'docs/dashboard-frontend\.md' 'and shows `sudo aether-server$' # an admin at that server's host: the dashboard's command, see connection-error.tsx
 stays 'web/src/routes/onboarding/connect-step\.tsx' 'sudo aether-server setup' # an admin at a server no client gate has checked yet
 stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings/connectors\.tsx)' 'aether-server update' # an admin whose server is too old for connectors or this edge address

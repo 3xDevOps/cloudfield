@@ -1176,7 +1176,7 @@ settings to get there.
 
 `internal/edge/edgetest` runs edge remote access end to end in one process,
 under plain `make test`. It needs no Docker and no network. Each test starts a
-real edge against a fake GitHub, real servers under each access policy, the
+real edge against a fake GitHub, real servers announcing either access policy, the
 real client and the local gateway. A proxy in front of the edge holds the
 edge's signing key and plays a compromised edge: it forges, replays, alters
 and drops control messages, and tests read each server's store to see what an

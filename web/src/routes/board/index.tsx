@@ -14,7 +14,6 @@ import { useKeybindings } from '@/lib/keybindings'
 import { groupLabel } from '@/lib/status'
 import { BoardMap } from '@/routes/board/board-map'
 import { Column, type Placeholder } from '@/routes/board/column'
-import { DeviceCard } from '@/routes/board/device-card'
 import { useCardGlide, useMoveGlide } from '@/routes/board/glide'
 import { BoardLanes } from '@/routes/board/lanes/board-lanes'
 import { MergeProposalCard } from '@/routes/board/merge-card'
@@ -24,7 +23,7 @@ import { EmptyBoard } from '@/routes/board/empty-board'
 import { registerRoute } from '@/routes/registry'
 import { finishedRuns, useBoard, workspaceRuns, type BoardColumn } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { useCapability, useDeviceNeeds, useIsWorkspaceAdmin, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
+import { useCapability, useIsWorkspaceAdmin, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
 import { useOlderRuns } from '@/store/run-history'
 import type { BoardView } from '@/store/ui'
 
@@ -61,11 +60,10 @@ export function Board() {
     if (archivedCount === 0) setShowArchived(false)
   }, [archivedCount])
 
-  const devices = useDeviceNeeds()
   const { toAccept, unplanned } = useOpenProposals()
   const mergeError = useStore((s) => s.mergeProposalsError)
   const merges = useMemo(() => [...toAccept, ...unplanned], [toAccept, unplanned])
-  const total = columns.reduce((n, c) => n + c.cards.length, 0) + olderFinished.left + archivedCount + devices.length + merges.length
+  const total = columns.reduce((n, c) => n + c.cards.length, 0) + olderFinished.left + archivedCount + merges.length
   const unreachable = error !== null
   const loading = useDelayed(!hydrated && !unreachable && total === 0)
   const placeholder: Placeholder = loading ? 'skeleton' : hydrated ? 'empty' : 'none'
@@ -81,7 +79,7 @@ export function Board() {
   const finished = showArchived
     ? { ...column('finished'), cards: archivedCards }
     : listed ? { ...column('finished'), cards: column('finished').cards.filter((card) => card.group !== 'review') } : column('finished')
-  const needsYou = column('needs-you').cards.length + devices.length + merges.length
+  const needsYou = column('needs-you').cards.length + merges.length
   const ownerHidden = hiddenByOwner && column('working').cards.length + column('finished').cards.length + olderFinished.left + archivedCount === 0
 
   const captureLayout = useCardGlide(area, layout)
@@ -99,11 +97,6 @@ export function Board() {
         {merges.length > 0 && (
           <div aria-label="Merge proposals waiting for you" role="region" className="grid max-h-[40%] shrink-0 grid-cols-1 gap-2 overflow-y-auto border-b border-seam p-4 md:grid-cols-2 xl:grid-cols-3">
             {merges.map((proposal) => <MergeProposalCard key={proposal.id} proposal={proposal} />)}
-          </div>
-        )}
-        {devices.length > 0 && (
-          <div aria-label="Devices waiting for approval" role="region" className="grid max-h-[40%] shrink-0 grid-cols-1 gap-2 overflow-y-auto border-b border-seam p-4 md:grid-cols-2 xl:grid-cols-3">
-            {devices.map((need) => <DeviceCard key={need.device.id} need={need} />)}
           </div>
         )}
         {layout === 'map' ? <BoardMap agentNames={agentNames} /> : <BoardLanes agentNames={agentNames} />}
@@ -127,7 +120,7 @@ export function Board() {
     const list = layout === 'list' ? listScroll : undefined
     const groups = (
       <>
-        <Column column={column('needs-you')} devices={devices} merges={merges} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
+        <Column column={column('needs-you')} merges={merges} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
         {listed && review.cards.length > 0 && <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} />}
         <Column column={column('working')} placeholder={placeholder} ownerHidden={ownerHidden} agentNames={agentNames} listScroll={list} />
         {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column

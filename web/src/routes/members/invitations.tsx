@@ -5,7 +5,6 @@ import { Confirm } from '@/components/confirm'
 import { Copy } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Code } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FailureCallout } from '@/components/ui/failure-callout'
@@ -299,12 +298,8 @@ function AccountInvite({ draft, error, pending, onClose, onInvite }: {
         <CollapsibleTrigger><span className="text-muted">Learn more</span></CollapsibleTrigger>
         <CollapsibleContent className="flex flex-col gap-2 pt-1 pl-4">
           <p className="text-ui-sm text-muted">
-            They open the link and sign in with GitHub as this account. When signing in is enough for this server, that makes them a
-            member with this role.
-          </p>
-          <p className="text-ui-sm text-muted">
-            When the server admits approved devices only, their device waits until an admin clicks Approve on its card in Needs you, or
-            runs <Code>cloudfield device approve</Code>.
+            They open the link and sign in with GitHub as this account, which makes them a member with this role. Every device they sign
+            in on with that account reaches the server too.
           </p>
           <p className="text-ui-sm text-muted">Invitations expire after 7 days.</p>
         </CollapsibleContent>

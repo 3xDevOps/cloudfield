@@ -28,69 +28,64 @@ func wantClaimRefused(t *testing.T, what string, err error, want edgeproto.Refus
 
 // A claim sends its secret only to the server whose host key derives the
 // id in the code, and spends one of five attempts per try; an expired
-// code claims nothing. The claiming device is approved under either
-// policy, and a claimed server refuses another account's claim.
+// code claims nothing. The claiming device is approved, and a claimed
+// server refuses another account's claim.
 func TestClaim(t *testing.T) {
 	t.Parallel()
-	for _, policy := range policies {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			h := newHarness(t)
-			a, b := h.newServer(policy), h.newServer(policy)
-			cs := h.login(alice, bob)
-			al, bo := cs[0], cs[1]
+	h := newHarness(t)
+	a, b := h.newServer(), h.newServer()
+	cs := h.login(alice, bob)
+	al, bo := cs[0], cs[1]
 
-			// An edge that relays a's claim to b: the client sees b's host
-			// key and stops before it authenticates.
-			code := a.claimCode(t, time.Now())
-			b.claimCode(t, time.Now())
-			h.proxy.setRoute(t, func(path string) string {
-				return strings.Replace(path, edgeproto.ClaimConnectPath(a.id), edgeproto.ClaimConnectPath(b.id), 1)
-			})
-			_, err := h.claim(al, code)
-			if err == nil || !strings.Contains(err.Error(), "not the server the claim code names "+a.id) {
-				t.Fatalf("claim relayed to another server: %v, want the host key refused", err)
-			}
-			for _, s := range []*serverNode{a, b} {
-				if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts {
-					t.Fatalf("server %s: %d claim attempts left, want %d: the code reached it", s.id, left, edgeproto.ClaimCodeAttempts)
-				}
-				if members, lerr := s.db.ListMembers(context.Background()); lerr != nil || len(members) != 0 {
-					t.Fatalf("server %s has members %v, %v", s.id, members, lerr)
-				}
-			}
-			h.proxy.setRoute(t, nil)
+	// An edge that relays a's claim to b: the client sees b's host
+	// key and stops before it authenticates.
+	code := a.claimCode(t, time.Now())
+	b.claimCode(t, time.Now())
+	h.proxy.setRoute(t, func(path string) string {
+		return strings.Replace(path, edgeproto.ClaimConnectPath(a.id), edgeproto.ClaimConnectPath(b.id), 1)
+	})
+	_, err := h.claim(al, code)
+	if err == nil || !strings.Contains(err.Error(), "not the server the claim code names "+a.id) {
+		t.Fatalf("claim relayed to another server: %v, want the host key refused", err)
+	}
+	for _, s := range []*serverNode{a, b} {
+		if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts {
+			t.Fatalf("server %s: %d claim attempts left, want %d: the code reached it", s.id, left, edgeproto.ClaimCodeAttempts)
+		}
+		if members, lerr := s.db.ListMembers(context.Background()); lerr != nil || len(members) != 0 {
+			t.Fatalf("server %s has members %v, %v", s.id, members, lerr)
+		}
+	}
+	h.proxy.setRoute(t, nil)
 
-			_, err = h.claim(al, a.claimCode(t, time.Now().Add(-edgeproto.ClaimCodeTTL-time.Minute)))
-			wantClaimRefused(t, "expired code", err, edgeproto.RefusalClaimExpired)
+	_, err = h.claim(al, a.claimCode(t, time.Now().Add(-edgeproto.ClaimCodeTTL-time.Minute)))
+	wantClaimRefused(t, "expired code", err, edgeproto.RefusalClaimExpired)
 
-			code = a.claimCode(t, time.Now())
-			wrong := code[:edgeproto.ServerIDLength+1] + strings.Repeat("a", len(code)-edgeproto.ServerIDLength-1)
-			for range edgeproto.ClaimCodeAttempts - 1 {
-				_, err = h.claim(al, wrong)
-				wantClaimRefused(t, "wrong code", err, edgeproto.RefusalClaimWrong)
-			}
-			_, err = h.claim(al, wrong)
-			wantClaimRefused(t, "last wrong attempt", err, edgeproto.RefusalClaimExhausted)
-			_, err = h.claim(al, code)
-			wantClaimRefused(t, "right code after five attempts", err, edgeproto.RefusalClaimExhausted)
+	code = a.claimCode(t, time.Now())
+	wrong := code[:edgeproto.ServerIDLength+1] + strings.Repeat("a", len(code)-edgeproto.ServerIDLength-1)
+	for range edgeproto.ClaimCodeAttempts - 1 {
+		_, err = h.claim(al, wrong)
+		wantClaimRefused(t, "wrong code", err, edgeproto.RefusalClaimWrong)
+	}
+	_, err = h.claim(al, wrong)
+	wantClaimRefused(t, "last wrong attempt", err, edgeproto.RefusalClaimExhausted)
+	_, err = h.claim(al, code)
+	wantClaimRefused(t, "right code after five attempts", err, edgeproto.RefusalClaimExhausted)
 
-			h.claimServer(al, a)
-			if got := a.deviceStatus(t, al); got != domain.DeviceApproved {
-				t.Fatalf("claiming device is %q, want approved", got)
-			}
-			servers, err := al.edge.Servers(context.Background())
-			if err != nil || len(servers) != 1 || servers[0].ID != a.id || servers[0].Role != "super_admin" || !servers[0].Online ||
-				servers[0].AccessPolicy != policy {
-				t.Fatalf("alice's servers = %+v %v", servers, err)
-			}
+	h.claimServer(al, a)
+	if got := a.deviceStatus(t, al); got != domain.DeviceApproved {
+		t.Fatalf("claiming device is %q, want approved", got)
+	}
+	servers, err := al.edge.Servers(context.Background())
+	if err != nil || len(servers) != 1 || servers[0].ID != a.id || servers[0].Role != "super_admin" || !servers[0].Online ||
+		servers[0].AccessPolicy != edgeproto.PolicyAccount {
+		t.Fatalf("alice's servers = %+v %v", servers, err)
+	}
 
-			_, err = h.claim(bo, a.claimCode(t, time.Now()))
-			wantRefusal(t, "second account claiming a claimed server", err, edgeproto.RefusalClaimed)
-			if owner := h.edgeOwner(a.id); owner == nil || owner.Login != alice.Login {
-				t.Fatalf("edge owner = %+v, want alice", owner)
-			}
-		})
+	_, err = h.claim(bo, a.claimCode(t, time.Now()))
+	wantRefusal(t, "second account claiming a claimed server", err, edgeproto.RefusalClaimed)
+	if owner := h.edgeOwner(a.id); owner == nil || owner.Login != alice.Login {
+		t.Fatalf("edge owner = %+v, want alice", owner)
 	}
 }
 
@@ -103,7 +98,7 @@ func TestClaim(t *testing.T) {
 func TestFailedClaimRecordRecovers(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	ctx := context.Background()
@@ -181,7 +176,7 @@ func TestFailedClaimRecordRecovers(t *testing.T) {
 func TestClaimKeepsTheDirectoryPushedWithIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyAccount)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	ctx := context.Background()
@@ -209,7 +204,7 @@ func TestClaimKeepsTheDirectoryPushedWithIt(t *testing.T) {
 func TestTransferStandsOnlyOnceTheEdgeRecordsIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, a)
@@ -264,7 +259,7 @@ func TestTransferStandsOnlyOnceTheEdgeRecordsIt(t *testing.T) {
 func TestTransferTakesOnlyItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.newServer(edgeproto.PolicyApprovedDevices)
+	a := h.newServer()
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	h.claimServer(al, a)

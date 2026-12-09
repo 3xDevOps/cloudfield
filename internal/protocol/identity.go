@@ -6,15 +6,6 @@ const (
 	// MethodMemberDeviceList lists the caller's devices; an admin sees
 	// every member's.
 	MethodMemberDeviceList = "member.device.list"
-	// MethodMemberDeviceLookup describes the device an approval code or a
-	// device id names and whom approving it admits, without approving it:
-	// the callers member.device.approve accepts.
-	MethodMemberDeviceLookup = "member.device.lookup"
-	// MethodMemberDeviceApprove approves a device awaiting approval by its
-	// id, and when a code is given, only if the code names that device: its
-	// own member or an admin, on a connection that did not sign in with a
-	// device awaiting approval.
-	MethodMemberDeviceApprove = "member.device.approve"
 	// MethodMemberDeviceRevoke revokes a device and closes its
 	// connections: its own member or an admin.
 	MethodMemberDeviceRevoke = "member.device.revoke"
@@ -28,20 +19,19 @@ const (
 	// creator or an admin.
 	MethodMemberInvitationRevoke = "member.invitation.revoke"
 	// MethodMemberIdentityLink names an edge account the caller signs in
-	// with, as an invitation bound to the caller's own member: any approved
-	// member, for themself only.
+	// with, as an invitation bound to the caller's own member, which
+	// signing in with it accepts: any approved member, for themself only.
 	MethodMemberIdentityLink = "member.identity.link"
 	// MethodMemberIdentityList lists a member's edge identities and the
 	// devices that signed in with each: the member or an admin.
 	MethodMemberIdentityList = "member.identity.list"
 	// MethodMemberIdentityRemove unbinds one edge identity from a member,
 	// revokes the devices that signed in with it and closes their
-	// connections: the member or an admin, and under approved-devices not
-	// on a connection that signed in with a device no person approved.
+	// connections: the member or an admin.
 	MethodMemberIdentityRemove = "member.identity.remove"
 	// MethodMemberReviewerLink binds the edge's reviewer account to a
 	// member who is no admin, while edge-reviewer is on: admin only, and
-	// not on a connection that signed in with a device no person approved.
+	// not from a connector authorized by signing in at the edge.
 	// member.identity.remove unbinds it.
 	MethodMemberReviewerLink = "member.reviewer.link"
 	// MethodServerOwnerTransfer makes another admin, through one of their
@@ -50,28 +40,21 @@ const (
 )
 
 // Device is the wire form of a member's device. Status is one of the edge
-// protocol's device statuses: registered, pending, approved or revoked.
-// Provider and Account name the edge account the device signed in as:
-// its login, else its email, else its subject. A device waiting on an
-// invitation has InvitationID and no MemberID. Fingerprint is the SHA256
-// fingerprint of its device key. A device awaiting approval carries
-// DisplayName and Role as member.device.lookup gives them: whom approving
-// it admits it as. It never carries the approval code: only that device
-// shows it.
+// protocol's device statuses: registered, approved or revoked, and pending
+// on a server older than this one. Provider and Account name the edge
+// account the device signed in as: its login, else its email, else its
+// subject. Fingerprint is the SHA256 fingerprint of its device key.
 type Device struct {
-	ID           string `json:"id"`
-	MemberID     string `json:"member_id"`
-	InvitationID string `json:"invitation_id,omitempty"`
-	Provider     string `json:"provider"`
-	Account      string `json:"account"`
-	Label        string `json:"label"`
-	Status       string `json:"status"`
-	Fingerprint  string `json:"fingerprint"`
-	CreatedAt    string `json:"created_at"`
-	LastSeenAt   string `json:"last_seen_at,omitempty"`
-	ApprovedBy   string `json:"approved_by,omitempty"`
-	DisplayName  string `json:"display_name,omitempty"`
-	Role         string `json:"role,omitempty"`
+	ID          string `json:"id"`
+	MemberID    string `json:"member_id"`
+	Provider    string `json:"provider"`
+	Account     string `json:"account"`
+	Label       string `json:"label"`
+	Status      string `json:"status"`
+	Fingerprint string `json:"fingerprint"`
+	CreatedAt   string `json:"created_at"`
+	LastSeenAt  string `json:"last_seen_at,omitempty"`
+	ApprovedBy  string `json:"approved_by,omitempty"`
 }
 
 // MemberDeviceListResult is the result of member.device.list.
@@ -79,41 +62,13 @@ type MemberDeviceListResult struct {
 	Devices []Device `json:"devices"`
 }
 
-// MemberDeviceLookupParams are the params of member.device.lookup:
-// DeviceID, or else Code.
-type MemberDeviceLookupParams struct {
-	Code     string `json:"code,omitempty"`
-	DeviceID string `json:"device_id,omitempty"`
-}
-
-// MemberDeviceLookupResult is the result of member.device.lookup: the
-// device and the member approving it admits it as, its own or the one a
-// link invitation names, with that member's role. For a device waiting on
-// an invitation that adds a new member, MemberID and DisplayName are empty
-// and Role is the invited role.
-type MemberDeviceLookupResult struct {
-	Device      Device `json:"device"`
-	MemberID    string `json:"member_id,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	Role        string `json:"role"`
-}
-
-// MemberDeviceApproveParams are the params of member.device.approve.
-// DeviceID is the device to approve. Code is optional; when given, the
-// server refuses it unless it names DeviceID, so what is approved is what
-// the approver was shown.
-type MemberDeviceApproveParams struct {
-	Code     string `json:"code,omitempty"`
-	DeviceID string `json:"device_id"`
-}
-
 // MemberDeviceRevokeParams are the params of member.device.revoke.
 type MemberDeviceRevokeParams struct {
 	DeviceID string `json:"device_id"`
 }
 
-// MemberDeviceResult is the result of member.device.approve and
-// member.device.revoke: the device as it now stands.
+// MemberDeviceResult is the result of member.device.revoke: the device as
+// it now stands.
 type MemberDeviceResult struct {
 	Device Device `json:"device"`
 	// SlackMessageError is why the last message of the Slack link a

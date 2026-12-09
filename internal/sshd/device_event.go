@@ -14,7 +14,7 @@ func (s *Server) publishDevice(ctx context.Context, actor domain.MemberID, id do
 	var owner domain.MemberID
 	if ids, err := s.identityStore(); err == nil {
 		if d, err := ids.GetDevice(ctx, id); err == nil {
-			owner = deviceOwner(ctx, ids, d)
+			owner = d.Member
 		}
 	}
 	s.publishDeviceOf(ctx, actor, id, status, owner)
@@ -30,24 +30,9 @@ func (s *Server) publishDeviceOf(ctx context.Context, actor domain.MemberID, id 
 	}
 }
 
-// deviceOwner is the member d signs in as, as MemberDevicePayload names it.
-func deviceOwner(ctx context.Context, ids store.IdentityStore, d *domain.Device) domain.MemberID {
-	if d.Member != "" || d.Invitation == "" {
-		return d.Member
-	}
-	inv, err := ids.GetInvitation(ctx, d.Invitation)
-	if err != nil {
-		return ""
-	}
-	if inv.Member != "" {
-		return inv.Member
-	}
-	return inv.CreatedBy
-}
-
 // publishDroppedDevices publishes member.device revoked for each device in
-// before that ids no longer holds: a deleted member or invitation takes
-// its devices with it.
+// before that ids no longer holds: a deleted member takes its devices
+// with it.
 func (s *Server) publishDroppedDevices(ctx context.Context, actor domain.MemberID, ids store.IdentityStore, before []*domain.Device) {
 	after, err := ids.ListDevices(ctx, "")
 	if err != nil {
@@ -60,7 +45,7 @@ func (s *Server) publishDroppedDevices(ctx context.Context, actor domain.MemberI
 	}
 	for _, d := range before {
 		if !kept[d.ID] {
-			s.publishDeviceOf(ctx, actor, d.ID, domain.DeviceRevoked, deviceOwner(ctx, ids, d))
+			s.publishDeviceOf(ctx, actor, d.ID, domain.DeviceRevoked, d.Member)
 		}
 	}
 }
