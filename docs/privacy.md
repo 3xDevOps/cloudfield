@@ -58,7 +58,8 @@ request ([What an edge stores](#what-an-edge-stores)).
   immediately. Cancel, Delete draft, a successful launch or clicking outside
   the desktop form with a blank task deletes the draft. Outside clicks with
   task text, active dictation or a launch in progress keep it, as does Escape.
-  X, or closing the phone sheet, adds a form with a task to the list under
+  X, or closing the phone sheet, keeps it the same way when images are
+  attached, and otherwise adds a form with a task to the list under
   `aether.launch-drafts.closed.v1:<encoded identity>`, with the time it
   closed; each stays until Restore or Discard on a New session form, or until
   the launch it was closed during succeeds.

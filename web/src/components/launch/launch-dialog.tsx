@@ -310,8 +310,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     setLaunchWidth(Math.min(launchMaxWidth, Math.max(minLaunchWidth, next)))
   }
 
-  /** Ends the form; `keep` adds a form with a task to the closed drafts New session offers to restore. */
+  /** Ends the form; `keep` adds a form with a task to the closed drafts New session offers to restore, or collapses one with images, which a closed draft cannot hold. */
   const discard = (keep: boolean) => {
+    if (keep && pictures.images.length) return collapse()
     ended.current = true
     const state = useStore.getState()
     if (state.identityKey !== identityKey) return

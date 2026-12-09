@@ -3394,7 +3394,9 @@ the newest closed draft at its top: its task, "Closed <time ago>",
 **Restore** loads that draft into the form; a task typed in the fresh
 form joins the closed drafts in its place. A closed draft stays until it is
 restored or discarded, even after another launch; a form closed while its own
-launch is in flight leaves the list when that launch succeeds.
+launch is in flight leaves the list when that launch succeeds. A closed draft
+keeps no images, so X on a form with attached images collapses it as an
+outside click does, and **Restore** drops the images of the form it replaces.
 A fresh form's second button is
 **Cancel**, which deletes it. A reopened form (restored, recovered after a
 reload, or collapsed with task text and resumed) shows **Delete draft** there

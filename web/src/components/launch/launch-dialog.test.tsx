@@ -2358,6 +2358,20 @@ describe('images', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume new session draft' })).toBeTruthy())
   })
 
+  it('collapses a form with images on X, since a closed draft cannot keep them', async () => {
+    offerImages()
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    const user = userEvent.setup()
+    setTask('match this screenshot')
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(await screen.findByRole('button', { name: 'Resume new session draft' }))
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Task').value).toBe('match this screenshot')
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(1)
+  })
+
   it('offers images only in Enhanced mode and hands none to a launch in another mode', async () => {
     offerImages()
     await open()
