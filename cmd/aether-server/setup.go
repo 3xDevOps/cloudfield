@@ -43,7 +43,7 @@ func setup(args []string) error {
 		return err
 	}
 	docker := checkDocker(os.Stdout)
-	values, sysbox, tailnetHost, err := askSetup(*configPath, docker)
+	values, sysbox, err := askSetup(*configPath, docker)
 	if err != nil {
 		return err
 	}
@@ -51,15 +51,14 @@ func setup(args []string) error {
 		_, _ = fmt.Fprintln(os.Stdout, "nothing written")
 		return nil
 	}
-	return writeSetup(os.Stdout, *unitPath, *configPath, values, *force, sysbox, docker, tailnetHost)
+	return writeSetup(os.Stdout, *unitPath, *configPath, values, *force, sysbox, docker)
 }
 
 // askSetup asks whether to go on without Docker when docker is false, then
-// setup's questions, and whether to install Sysbox. It also returns this
-// host's MagicDNS name, or "" without a tailnet.
+// setup's questions, and whether to install Sysbox.
 // A signal at a prompt ends setup with nothing written; the handler ends
 // with the questions so that installSysbox can take Ctrl-C for itself.
-func askSetup(configPath string, docker bool) (map[string]string, bool, string, error) {
+func askSetup(configPath string, docker bool) (map[string]string, bool, error) {
 	// Notify overrides inherited ignored signals while a prompt is blocked.
 	signals := make(chan os.Signal, 1)
 	done := make(chan struct{})
@@ -84,7 +83,7 @@ func askSetup(configPath string, docker bool) (map[string]string, bool, string, 
 	p := newPrompter(os.Stdout, os.Stdin)
 	if !docker {
 		if err := askWithoutDocker(p); err != nil {
-			return nil, false, "", err
+			return nil, false, err
 		}
 	}
 	var tailscaled *reachability.Tailscale
@@ -93,17 +92,9 @@ func askSetup(configPath string, docker bool) (map[string]string, bool, string, 
 	}
 	values, err := askServerOptions(p, configPath, tailscaled)
 	if values == nil || err != nil {
-		return nil, false, "", err
+		return nil, false, err
 	}
-	tailnetHost := ""
-	if tailscaled != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if node, err := tailscaled.Self(ctx); err == nil {
-			tailnetHost = node.DNSName
-		}
-	}
-	return values, askSysbox(p, docker), tailnetHost, nil
+	return values, askSysbox(p, docker), nil
 }
 
 func askWithoutDocker(p *prompter) error {
@@ -119,8 +110,8 @@ func askWithoutDocker(p *prompter) error {
 
 // writeSetup issues the claim code after the slow Sysbox install, so the
 // code's 30 minutes start when the person can use it. Without Docker the
-// server cannot start, so it issues none and next: says how to get one.
-func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool, tailnetHost string) error {
+// server cannot start, so it issues none and Next: says how to get one.
+func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool) error {
 	_, _, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
@@ -139,11 +130,7 @@ func writeSetup(w io.Writer, unitPath, configPath string, values map[string]stri
 	if err != nil {
 		return err
 	}
-	claimCode, err := reportEdge(w, options, docker)
-	if err != nil {
-		return err
-	}
-	return printNextSteps(w, configPath, options, claimCode, docker, tailnetHost)
+	return printNextSteps(w, configPath, options, docker, docker)
 }
 
 func askSysbox(p *prompter, docker bool) bool {
@@ -158,45 +145,6 @@ func askSysbox(p *prompter, docker bool) bool {
 	}
 	_, _ = fmt.Fprintln(p.w)
 	return p.confirm("Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)", true) && p.err == nil
-}
-
-// reportEdge prints what a person needs to reach the server through the
-// edge the options name: the server id, the pinned edge key, and, with
-// claim set, a claim link while the server has no owner. It returns the
-// claim code inside that link, or "" when it issued none.
-func reportEdge(w io.Writer, options *flag.FlagSet, claim bool) (string, error) {
-	edgeURL := options.Lookup("edge-url").Value.String()
-	if edgeURL == "" {
-		return "", nil
-	}
-	dataDir := options.Lookup("data-dir").Value.String()
-	id, err := serverID(dataDir)
-	if err != nil {
-		return "", err
-	}
-	_, _ = fmt.Fprintf(w, "\nedge: %s\nedge access: %s\nserver id: %s\n", edgeURL, options.Lookup("edge-access").Value, id)
-	state := edgeagent.OpenState(dataDir)
-	pinned, err := state.PinnedKey()
-	if err != nil {
-		return "", err
-	}
-	if pinned != nil {
-		_, _ = fmt.Fprintf(w, "edge key: %s\n", edgeproto.EdgeKeyFingerprint(pinned))
-	} else {
-		_, _ = fmt.Fprintln(w, "edge key: pinned when the server first connects; `"+selfupdate.ServerCommand()+" edge status` shows it")
-	}
-	owner, err := state.Owner()
-	if err != nil {
-		return "", err
-	}
-	if owner != nil {
-		_, _ = fmt.Fprintf(w, "owner: %s\n", describeAccount(*owner))
-		return "", nil
-	}
-	if !claim {
-		return "", nil
-	}
-	return issueClaimCode(w, state, edgeURL, id, "", time.Now())
 }
 
 // askServerOptions walks the operator through the handful of options a

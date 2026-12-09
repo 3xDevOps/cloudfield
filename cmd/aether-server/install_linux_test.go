@@ -42,10 +42,15 @@ func openPTY(t *testing.T) (master, slave *os.File) {
 
 func TestNextStepsAreBoldOrangeOnATerminal(t *testing.T) {
 	const orange = "\x1b[1m\x1b[38;2;245;130;49m"
-	for noColor, want := range map[string]bool{"": true, "1": false} {
+	for _, tc := range []struct {
+		noColor, term string
+		want          bool
+	}{{"", "xterm-256color", true}, {"1", "xterm-256color", false}, {"", "dumb", false}} {
+		noColor, want := tc.noColor, tc.want
 		t.Setenv("NO_COLOR", noColor)
+		t.Setenv("TERM", tc.term)
 		master, slave := openPTY(t)
-		if err := printNextSteps(slave, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2222"}), "", true, ""); err != nil {
+		if err := printNextSteps(slave, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2222"}), true, true); err != nil {
 			t.Fatal(err)
 		}
 		_ = slave.Close()
@@ -64,9 +69,10 @@ func TestNextStepsAreBoldOrangeOnATerminal(t *testing.T) {
 				t.Fatalf("read the terminal: %v; got %q", err, got.String())
 			}
 		}
-		if strings.Contains(got.String(), orange+"cloudfield link <this-host>:2222\x1b[0m") != want ||
+		if strings.Contains(got.String(), orange+"cloudfield link --claim <code>\x1b[0m") != want ||
+			strings.Contains(got.String(), "\x1b[32mDone:\x1b[0m") != want ||
 			strings.Contains(got.String(), "\x1b") != want {
-			t.Errorf("NO_COLOR=%q: want bold orange commands %v, got %q", noColor, want, got.String())
+			t.Errorf("NO_COLOR=%q TERM=%q: want bold orange commands and a green Done: %v, got %q", noColor, tc.term, want, got.String())
 		}
 	}
 }

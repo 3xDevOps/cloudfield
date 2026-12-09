@@ -22,8 +22,8 @@ func TestWriteInstallWarnsAndContinuesWithoutDocker(t *testing.T) {
 		installs int
 		first    string
 	}{
-		"docker down":    {errors.New(dockerDown), 0, "  1. install or start Docker on this machine:\n       https://docs.docker.com/engine/install/\n  2. start the server"},
-		"docker answers": {nil, 1, "  1. start the server"},
+		"docker down":    {errors.New(dockerDown), 0, "  1. Turn on sign in with GitHub and start the server here, once Docker runs (https://docs.docker.com/engine/install/):\n"},
+		"docker answers": {nil, 1, "  1. Turn on sign in with GitHub and start the server here:\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fakeDocker(t, tc.err)
@@ -48,8 +48,8 @@ func TestWriteInstallWarnsAndContinuesWithoutDocker(t *testing.T) {
 	}
 }
 
-// With the edge on, install shows the server id the claim names, and one
-// warning line for what the host lacks.
+// With the edge on, install says what it did with the server id the claim
+// names, and one warning line for what the host lacks.
 func TestWriteInstallShowsTheServerAndWhatTheHostLacks(t *testing.T) {
 	fakeDocker(t, nil)
 	t.Setenv("PATH", t.TempDir())
@@ -74,7 +74,7 @@ func TestWriteInstallShowsTheServerAndWhatTheHostLacks(t *testing.T) {
 		!strings.HasSuffix(warnings[0], " (docs/install.md#server-prerequisites)\n") {
 		t.Errorf("want one warning line naming git and ssh-keygen, got %q:\n%s", warnings, out.String())
 	}
-	if !strings.Contains(out.String(), "\nserver id: "+id+"\n") {
+	if !strings.Contains(out.String(), "\nDone: the server is set up. Server id "+id+".\n") {
 		t.Errorf("install does not show the server id %s:\n%s", id, out.String())
 	}
 }
@@ -171,7 +171,8 @@ func TestInstallLinksTheUnitsSecondName(t *testing.T) {
 				if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false); err != nil {
 					t.Fatal(err)
 				}
-				want := "  1. start the server on this machine:\n       systemctl daemon-reload && systemctl enable --now aether-server\n"
+				want := "  1. Turn on sign in with GitHub and start the server here:\n       cloudfield-server config set edge-url https://edge.cloudfield.ai --config " + configPath +
+					"\n       systemctl daemon-reload && systemctl enable --now aether-server\n"
 				if got := nextSteps(t, out.String()); !strings.HasPrefix(got, want) || strings.Contains(out.String(), alias) {
 					t.Errorf("next steps:\n%s\nwant them to start:\n%s", out.String(), want)
 				}

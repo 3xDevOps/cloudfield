@@ -65,6 +65,15 @@ say() {
 	printf 'cloudfield install: %s\n' "$*"
 }
 
+# Color only a terminal, never with NO_COLOR (https://no-color.org) or TERM=dumb.
+c_cmd="" c_done="" c_dim="" c_off=""
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+	c_cmd="$(printf '\033[1m\033[38;2;245;130;49m')"
+	c_done="$(printf '\033[32m')"
+	c_dim="$(printf '\033[2m')"
+	c_off="$(printf '\033[0m')"
+fi
+
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--version)
@@ -231,9 +240,9 @@ if [ -z "$ROLE" ]; then
 	fi
 	ask ""
 	ask "What is this machine?"
-	ask "  server   agents run here, each in its own container on this box"
-	ask "  client   you work here and connect to a server"
-	ask "  none     just the binaries; set the rest up yourself"
+	ask "  ${c_cmd}server${c_off}   agents run here, each in its own container"
+	ask "  ${c_cmd}client${c_off}   you work here and connect to a server"
+	ask "  ${c_cmd}none${c_off}     only install the binaries"
 	while [ -z "$ROLE" ]; do
 		printf 'role [%s]: ' "$role_default" >&4
 		if IFS= read -r reply <&3; then :; else
@@ -1128,42 +1137,21 @@ if [ "$setup_wrote" = yes ]; then
 	exit 0
 fi
 
-# NO_COLOR: https://no-color.org
-hi="" lo=""
-if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-	hi="$(printf '\033[1m\033[38;2;245;130;49m')"
-	lo="$(printf '\033[0m')"
-fi
-
-next_step() {
-	if [ $# -eq 1 ]; then
-		printf '  %s%s%s\n' "$hi" "$1" "$lo"
+# step N COMMAND [NOTE] prints step N, or with N empty an alternative to the
+# step above it.
+step() {
+	if [ $# -eq 2 ]; then
+		printf '  %-3s%s%s%s\n' "$1" "$c_cmd" "$2" "$c_off"
 	else
-		printf '  %s%-30s%s # %s\n' "$hi" "$1" "$lo" "$2"
+		printf '  %-3s%s%-34s%s %s# %s%s\n' "$1" "$c_cmd" "$2" "$c_off" "$c_dim" "$3" "$c_off"
 	fi
 }
 
-link_steps() {
-	printf '  %s\n' "$1"
-	next_step "$3 link $2" "on a tailnet: the server's tailnet name"
-	next_step "$3 login" "otherwise, sign in to the edge, Cloudfield's relay"
-	next_step "$3 link --claim <code>" "with the claim link server setup printed"
-	next_step "$3 link '<invite link>'" "or with an invite link from an admin"
-}
-
 echo
-case "$ROLE" in
-server) echo "This machine is your Cloudfield server: agents run here." ;;
-client) echo "This machine is a client: you work here and connect to a server." ;;
-*) echo "The binaries are installed. Nothing else was set up on this machine." ;;
-esac
-echo
-echo "Quickstart, ten minutes to a finished agent run: ${quickstart}"
-echo "Install reference: https://github.com/${REPO}/blob/main/docs/install.md"
-echo
-echo "${hi}next:${lo}"
 case "$ROLE" in
 server)
+	echo "${c_done}Done:${c_off} Cloudfield ${VERSION} is installed. This machine is your server."
+	echo "Next:"
 	if [ "$setup_ran" = yes ] && [ -f "$UNIT_PATH" ]; then
 		# Whoever piped this to `sudo sh` is not root either, as setup decides.
 		as_root=""
@@ -1171,40 +1159,53 @@ server)
 			as_root="sudo "
 		fi
 		# systemctl enable refuses the cloudfield-server alias.
-		next_step "${as_root}systemctl daemon-reload && ${as_root}systemctl enable --now aether-server"
+		step 1. "${as_root}systemctl daemon-reload && ${as_root}systemctl enable --now aether-server"
 	elif [ -f "$UNIT_PATH" ]; then
-		next_step "sudo ${server_name} update --version ${VERSION}" "restart the running server onto this binary"
+		step 1. "sudo ${server_name} update --version ${VERSION}" "restart the running server onto this binary"
 	else
-		next_step "sudo ${server_name} setup" "config, systemd unit, and how to start it"
+		step 1. "sudo ${server_name} setup" "set up the server; it prints a claim code"
 	fi
-	link_steps "then, on your computer:" "<this-host>" cloudfield
+	step 2. "cloudfield login" "on your computer: sign in with GitHub"
+	step 3. "cloudfield link --claim <code>" "claim the server with the code setup prints"
 	;;
 client)
+	echo "${c_done}Done:${c_off} Cloudfield ${VERSION} is installed."
 	if [ "$app_opened" = yes ]; then
-		link_steps "Cloudfield is starting: link your server in its window, or in a terminal:" "<server-host>" "$cli_name"
+		echo "Cloudfield is open: connect your server there, or here:"
 	elif [ "$gui_built" = yes ]; then
-		link_steps "open Cloudfield from your applications to link your server, or in a terminal:" "<server-host>" "$cli_name"
+		echo "Open Cloudfield from your applications to connect your server, or connect here:"
 	else
-		link_steps "link your server:" "<server-host>" "$cli_name"
+		echo "Connect your server:"
 	fi
+	step 1. "${cli_name} login" "sign in with GitHub"
+	step 2. "${cli_name} link --claim <code>" "your server, with the code its setup printed"
+	step "" "${cli_name} link '<invite link>'" "or a server you were invited to"
 	if [ "$gui_built" != yes ]; then
-		next_step "${cli_name} gui build" "the desktop app, or run \`${cli_name} gui\` for a browser tab"
-	fi
-	if [ -n "$gui_failure" ]; then
-		echo
-		say "the cloudfield CLI is installed in ${BIN_DIR}; the desktop app is not: ${gui_failure}"
-	fi
-	if [ -n "$open_failure" ]; then
-		echo
-		say "the desktop app is installed but did not open: ${open_failure}"
+		step 3. "${cli_name} gui build" "the desktop app, or \`${cli_name} gui\` for a browser tab"
 	fi
 	;;
 *)
+	echo "${c_done}Done:${c_off} Cloudfield ${VERSION} is installed. Nothing else was set up on this machine."
+	echo "Next:"
+	n=1
 	if [ "$COMPONENTS" != "client" ] && [ -f "$UNIT_PATH" ]; then
-		next_step "sudo ${server_name} update --version ${VERSION}" "restart the running server onto this binary"
+		step 1. "sudo ${server_name} update --version ${VERSION}" "on the server: restart it onto this binary"
+		n=2
 	elif [ "$COMPONENTS" != "client" ]; then
-		next_step "sudo ${server_name} setup" "on the server box: config, systemd unit, activation line"
+		step 1. "sudo ${server_name} setup" "on the server: set it up; it prints a claim code"
+		n=2
 	fi
-	link_steps "then, on a client:" "<server>" cloudfield
+	step "$n." "cloudfield login" "on your computer: sign in with GitHub"
+	step "$((n + 1))." "cloudfield link --claim <code>" "your server, with the code its setup printed"
+	step "" "cloudfield link '<invite link>'" "or a server you were invited to"
 	;;
 esac
+echo "Guide: ${quickstart}"
+if [ -n "$gui_failure" ]; then
+	echo
+	say "the cloudfield CLI is installed in ${BIN_DIR}; the desktop app is not: ${gui_failure}"
+fi
+if [ -n "$open_failure" ]; then
+	echo
+	say "the desktop app is installed but did not open: ${open_failure}"
+fi

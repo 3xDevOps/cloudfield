@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
@@ -25,7 +26,7 @@ import (
 func init() {
 	register(command{
 		name:  "status",
-		short: "show this computer's link, edge sign-ins, server, workspaces and agents, and the next setup step",
+		short: "show this computer's link, GitHub sign-ins, server, workspaces and agents, and the next setup step",
 		usage: "cloudfield status [--json]",
 		example: "cloudfield status\n" +
 			"cloudfield status --json",
@@ -130,9 +131,9 @@ func gatherStatus() (statusReport, error) {
 	cfg, err := cli.Load()
 	if errors.Is(err, cli.ErrNotLinked) {
 		name := cli.SelfCommand()
-		r.Next = name + " link --claim <code>, or " + name + " link <host:port>"
+		r.Next = name + " link --claim <code> or " + name + " link '<invite link>'"
 		if len(r.Edges) == 0 {
-			r.Next = name + " login, then " + name + " link --claim <code>; or " + name + " link <host:port>"
+			r.Next = name + " login, then " + r.Next
 		}
 		return r, nil
 	}
@@ -302,6 +303,7 @@ func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors m
 }
 
 func printStatus(w io.Writer, r statusReport) {
+	c := attribution.ColorsFor(w)
 	line := func(label, format string, args ...any) {
 		_, _ = fmt.Fprintf(w, "%-10s  %s\n", label, fmt.Sprintf(format, args...))
 	}
@@ -310,20 +312,20 @@ func printStatus(w io.Writer, r statusReport) {
 		line("config", "%s", r.Config)
 	}
 	if r.Edges != nil && len(r.Edges) == 0 {
-		line("edge", "not signed in")
+		line("github", "%s", c.Warn("not signed in"))
 	}
 	for _, e := range r.Edges {
 		if e.Session == nil {
-			line("edge", "%s: %s", e.Edge, e.Error)
+			line("github", "%s: %s", e.Edge, e.Error)
 			continue
 		}
-		line("edge", "%s: signed in as %s, device %q (%s)", e.Edge, accountName(e.Account.Account), e.Device.Label, e.Device.ID)
+		line("github", "%s: signed in as %s, device %q (%s)", e.Edge, accountName(e.Account.Account), e.Device.Label, e.Device.ID)
 	}
 	switch {
 	case r.Link != nil:
 		line("link", "%s", linkTarget(cli.Config{Addr: r.Link.Addr, ServerID: r.Link.ServerID, EdgeURL: r.Link.Edge}))
 	case r.Next != "":
-		line("link", "not linked")
+		line("link", "%s", c.Warn("not linked"))
 	}
 	if r.Server != nil {
 		line("server", "%s", r.Server.ServerVersion)
@@ -372,7 +374,7 @@ func printStatus(w io.Writer, r statusReport) {
 	}
 	switch {
 	case r.Next != "":
-		line("next", "%s", r.Next)
+		line("next", "%s", c.Cmd(r.Next))
 	case r.Agents != nil:
 		line("next", "none")
 	}

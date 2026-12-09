@@ -57,7 +57,7 @@ func TestRefusedStartWritesNothing(t *testing.T) {
 	want := "refusing to start: " + dataDir + " is a link to cloudfield (" + filepath.Join(root, "var/lib/cloudfield") + ")"
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
 	unit := filepath.Join(unitDir, filepath.Base(serversetup.UnitPath))
-	setup := func() error { return writeSetup(io.Discard, unit, conf, values, true, false, false, "") }
+	setup := func() error { return writeSetup(io.Discard, unit, conf, values, true, false, false) }
 	install := func() error { return writeInstall(io.Discard, unit, conf, values, true, false) }
 	for name, start := range map[string]func() error{
 		"serve": func() error { return serve([]string{"--config", conf, "--data-dir", dataDir}) },

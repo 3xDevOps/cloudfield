@@ -416,13 +416,11 @@ are these:
    ```
 
    ```
-   auth-new.example.com signs you in for the edge edge-new.example.com
-   open https://auth-new.example.com/device and enter the code <code>
-   waiting for you to confirm the code...
-   signed in to edge-new.example.com as <login> (github); this device is "<label>"
+   Sign in with GitHub: open https://auth-new.example.com/device and enter the code <code>
+   Waiting for you to confirm the code...
+   Signed in as <login> (github) on edge-new.example.com. This device is "<label>".
+   It stays signed in until cfd logout.
    ```
-
-   Five lines on how long the token lasts follow.
 
 2. Link each server again that a link reaches through the old address,
    with the same name and direct address it had:
@@ -432,15 +430,16 @@ are these:
    ```
 
    ```
-   linked to server <server id> through edge-new.example.com as <display name> (<role>)
+   Connected to server <server id> through edge-new.example.com as <display name> (<role>).
+   Next: cfd status shows the next setup step
    ```
 
-   With `--addr` the line reads `linked to server <server id> at <addr>,
+   With `--addr` the line reads `Connected to server <server id> at <addr>,
    then through edge-new.example.com as ...` whichever path answered, since
    the direct address is tried first. To see the relay work, link once
    without `--addr`, then again with it. A member who waits for approval
-   gets `(<role>, pending); an admin runs: cloudfield member approve <member
-   id>`.
+   gets `(<role>, pending).` and `Next: an admin runs cloudfield member
+   approve <member id>`.
 
    Every `link` makes its server the default link, and `--name` also
    writes the saved link of that name. A link that replaces a default link
