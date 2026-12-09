@@ -22,7 +22,7 @@ chart. Below them:
 | Success rate | Share of finished sessions that merged a pull request or were marked complete |
 | Total tokens used | Tokens across all sessions, and the agent that used the most |
 | Finished work | Your sessions that ended in the last 7 days, newest first, up to 50 |
-| Last 26 weeks | A heatmap of how many sessions were active each day |
+| Last 26 weeks | A heatmap of how many sessions were active each day; hover a day or move to it with the arrow keys to see its count |
 | By workspace, By agent | Sessions launched, finished and failed per workspace, and per agent and model |
 | Time | Median and slowest session times, working time, waiting time and your response time |
 | Usage | Metered cost and tokens |
