@@ -10,7 +10,7 @@ import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
-import { AssistantRow, EventRow, LiveActivityRow, MessageRow, onMessageHover } from '@/components/ui/timeline'
+import { AssistantRow, EventRow, LiveActivityRow, MessageRow } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
@@ -284,6 +284,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
         </>
       )}
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}
+      copy={<CopyButton text={body} label="Copy the message" source={text} />}
       meta={
         <>
           {author && <span aria-hidden>·</span>}
@@ -296,7 +297,6 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
             </>
           )}
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
-          <span className={onMessageHover}><CopyButton text={body} label="Copy the message" source={text} /></span>
         </>
       }
       status={row.behindTurnSince && `Queued behind a turn running since ${clockTime(row.behindTurnSince)}`}

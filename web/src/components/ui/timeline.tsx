@@ -98,6 +98,7 @@ function BubbleBorder({ color, from, until }: { color?: string; from?: string; u
 export function MessageRow({
   author,
   meta,
+  copy,
   children,
   attachments,
   border,
@@ -106,6 +107,7 @@ export function MessageRow({
 }: {
   author?: React.ReactNode
   meta?: React.ReactNode
+  copy?: React.ReactNode
   /** A longer delivery status, on its own line under the meta line. */
   status?: React.ReactNode
   children: React.ReactNode
@@ -120,8 +122,9 @@ export function MessageRow({
         {attachments}
         {border && <BubbleBorder {...border} />}
       </div>
-      {(author || meta) && (
+      {(copy || author || meta) && (
         <div className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-ui-sm text-muted tabular-nums">
+          {copy && <span className={onMessageHover}>{copy}</span>}
           {author && <span className="min-w-0 truncate">{author}</span>}
           {meta}
         </div>
@@ -132,7 +135,7 @@ export function MessageRow({
   )
 }
 
-export const onMessageHover = 'opacity-0 transition-opacity duration-100 group-focus-within/message:opacity-100 group-hover/message:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
+const onMessageHover = 'opacity-0 transition-opacity duration-100 group-focus-within/message:opacity-100 group-hover/message:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
 
 const onHover = 'opacity-0 transition-opacity duration-100 group-focus-within/assistant:opacity-100 group-hover/assistant:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
 

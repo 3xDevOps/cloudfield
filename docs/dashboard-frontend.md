@@ -4742,9 +4742,9 @@ three sessions stay whole; the least recently
 opened others keep their newest 200 items. Rows: `user` (a
 right-aligned bubble; the author shows only when it is not the viewer or the
 message came through a connector, and the session's appended instructions hide
-under its task; **Copy the message** after its time shows on hover or focus,
-and always on touch), `steps`, `assistant` (markdown through `react-markdown` and
-`remark-gfm`, split into blocks with `marked`'s lexer so only the streaming
+under its task; **Copy the message** before its author and time shows on
+hover or focus, and always on touch), `steps`, `assistant` (markdown through
+`react-markdown` and `remark-gfm`, split into blocks with `marked`'s lexer so only the streaming
 block re-renders; code in a streaming reply is highlighted with the Lezer
 languages once its block is complete, when another block follows or the reply
 ends), `live`,
