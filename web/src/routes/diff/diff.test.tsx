@@ -149,6 +149,7 @@ test('the strip sums the files and the patch shows line numbers', async () => {
   expect(within(main).getByText(diffLine('+new line'))).toBeTruthy()
   const context = within(main).getByText((_, el) => el?.tagName === 'CODE' && el.textContent === ' package main').parentElement!
   expect(context.textContent).toBe('1010 package main')
+  expect(within(main).getByText(diffLine('@@ -10,3 +10,3 @@')).parentElement!.className).toContain('select-none')
   expect(api.runPatch).toHaveBeenCalledWith(active.id)
 })
 

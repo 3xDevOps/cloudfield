@@ -31,8 +31,8 @@ const statusWord: Record<FileStatus, string> = {
 const lineTint = {
   add: 'bg-diff-add-bg',
   del: 'bg-diff-del-bg',
-  hunk: 'bg-chrome text-muted',
-  meta: 'text-muted',
+  hunk: 'bg-chrome text-muted select-none',
+  meta: 'text-muted select-none',
   context: '',
 }
 

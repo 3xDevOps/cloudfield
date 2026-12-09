@@ -87,8 +87,8 @@ export function ToolValue({ label, value, failed = false }: { label: string; val
 const lineClass = {
   add: 'bg-diff-add-bg',
   del: 'bg-diff-del-bg',
-  hunk: 'text-muted',
-  meta: 'text-muted',
+  hunk: 'text-muted select-none',
+  meta: 'text-muted select-none',
   context: '',
 }
 
@@ -140,7 +140,7 @@ export function OutputTail({ output, exitCode }: { output: string; exitCode?: nu
         <code ref={shown}><PathText>{cut ? lines.slice(-tailLines).join('\n') : lines.join('\n')}</PathText></code>
       </pre>
       <figcaption className="flex h-6 items-center justify-between gap-2 coarse:h-11">
-        <span className={cn('tabular-nums', exitCode === 0 ? 'text-muted' : 'text-state-failed')}>{exitCode !== undefined && `Exit code ${exitCode}`}</span>
+        <span className={cn('tabular-nums select-none', exitCode === 0 ? 'text-muted' : 'text-state-failed')}>{exitCode !== undefined && `Exit code ${exitCode}`}</span>
         <CopyButton text={output} label="Copy the output" source={shown} reveal={() => flushSync(() => setAll(true))} />
       </figcaption>
     </figure>
