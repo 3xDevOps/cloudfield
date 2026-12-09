@@ -3,8 +3,12 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -35,8 +39,17 @@ const (
 
 var retiredKinds = []string{RetiredServer, RetiredClient, RetiredConnector, RetiredBrowser}
 
-// retiredCSP lets the retired page load nothing.
-const retiredCSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+// retiredStyle is the retired page's inline stylesheet.
+//
+//go:embed templates/retired.css
+var retiredStyle string
+
+// retiredCSP lets the retired page load nothing: it admits only
+// retiredStyle, by its hash.
+var retiredCSP = func() string {
+	sum := sha256.Sum256([]byte(retiredStyle))
+	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+}()
 
 // retiredHost is one host of a retired pair, with its answers rendered at
 // start, so no answer depends on the request.
@@ -130,7 +143,8 @@ func (s *Service) retiredAnswers(origin string, repl *pair, signin bool) (*retir
 		if err = s.pages.ExecuteTemplate(&buf, "retired", struct {
 			Old, Address, Relay string
 			SignIn, Join        bool
-		}{origin, address, repl.relay, signin, page == &h.join}); err != nil {
+			Style               template.CSS
+		}{origin, address, repl.relay, signin, page == &h.join, template.CSS(retiredStyle)}); err != nil {
 			return nil, fmt.Errorf("edge: render the retired page of %s: %w", origin, err)
 		}
 		*page = buf.Bytes()

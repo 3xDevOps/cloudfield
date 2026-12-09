@@ -115,13 +115,13 @@ func galleryStates(t *testing.T) []galleryState {
 		{"device", "device", 200, in(me, "Sign in a device", nil)},
 		{"device-bad-code", "device", 400, withErr(in(me, "Sign in a device", nil), "a code has 8 letters, like BCDF-GHJK; check what your terminal shows")},
 		{"device-expired", "device", 404, withErr(in(me, "Sign in a device", nil), "no sign-in is waiting for code BCDFGHJK; codes expire after 10m0s, so run cloudfield login or aether login again")},
-		{"device-confirm", "device_confirm", 200, in(me, "Confirm this device", confirm)},
-		{"device-confirm-elsewhere", "device_confirm", 200, in(long, "Confirm this device", elsewhere)},
+		{"device-confirm", "device_confirm", 200, in(me, "Confirm sign-in", confirm)},
+		{"device-confirm-elsewhere", "device_confirm", 200, in(long, "Confirm sign-in", elsewhere)},
 		{"device-approved", "device_done", 200, in(me, "Device signed in", struct {
 			Approved bool
 			Label    string
 		}{true, "laptop"})},
-		{"device-denied", "device_done", 200, in(me, "Device denied", struct {
+		{"device-denied", "device_done", 200, in(me, "Sign-in denied", struct {
 			Approved bool
 			Label    string
 		}{false, "laptop"})},
@@ -187,6 +187,16 @@ func TestEveryPageRenders(t *testing.T) {
 				t.Error("page carries an inline style, which its CSP refuses")
 			}
 		})
+	}
+}
+
+func TestInitials(t *testing.T) {
+	for name, want := range map[string]string{
+		"octo-dev": "OD", "alice": "A", "a.very.long.address@example.com": "A", "Émile de la Tour": "ÉT", "": "?",
+	} {
+		if got := initials(name); got != want {
+			t.Errorf("initials(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 

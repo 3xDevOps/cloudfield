@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
@@ -32,11 +34,41 @@ var templateFS embed.FS
 func parsePages() (*template.Template, error) {
 	t, err := template.New("").Funcs(template.FuncMap{
 		"fingerprint": keyFingerprint,
+		"accountName": accountName,
+		"initials":    initials,
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("edge: parse templates: %w", err)
 	}
 	return t, nil
+}
+
+// accountName is what the pages call an account: its GitHub login, else its
+// email, else its name.
+func accountName(a edgeproto.AccountInfo) string {
+	switch {
+	case a.Login != "":
+		return a.Login
+	case a.Email != "":
+		return a.Email
+	}
+	return a.Name
+}
+
+// initials is the avatar text the dashboard's Avatar shows for name: the
+// first letters of its first and last words, split at spaces, _ and -.
+func initials(name string) string {
+	words := strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '_' || r == '-' })
+	if len(words) == 0 {
+		return "?"
+	}
+	first, _ := utf8.DecodeRuneInString(words[0])
+	out := string(first)
+	if len(words) > 1 {
+		last, _ := utf8.DecodeRuneInString(words[len(words)-1])
+		out += string(last)
+	}
+	return strings.ToUpper(out)
 }
 
 // pageAssets are the files every page may load, by URL path, served

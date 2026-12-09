@@ -3,15 +3,15 @@
 <p>Enter the code that <code>cloudfield login</code> or <code>aether login</code> printed in your terminal.</p>
 <form method="post" action="/device">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Code <input name="user_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="16"></label>
-<button class="primary">Continue</button>
+<label>Code <input name="user_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="16" placeholder="BCDF-GHJK" autofocus></label>
+<button class="primary wide">Continue</button>
 </form>
 </div>
 {{template "bottom" .}}{{end}}
 
 {{define "device_confirm"}}{{template "top" .}}
-<p class="warning">Confirm only if you started this sign-in yourself, just now, and your terminal shows code <strong>{{.Data.UserCode}}</strong>. If someone sent you this code, deny it: approving gives that device access to your servers as you.</p>
-<div class="panel full">
+<p class="warning">Confirm only if you started this sign-in yourself, just now, and your terminal shows code <strong>{{.Data.UserCode}}</strong>. If someone sent you this code, deny it: confirming gives that device access to your servers as you.</p>
+<div class="panel">
 {{with .Data}}<dl class="details">
 <div class="usercode"><dt>Code</dt><dd>{{.UserCode}}</dd></div>
 <div><dt>Device</dt><dd>{{.Label}}</dd></div>
@@ -23,15 +23,13 @@
 <form method="post" action="/device/confirm" class="actions">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="user_code" value="{{.Data.UserCode}}">
-<button name="decision" value="approve">Approve this device</button>
+<button class="primary" name="decision" value="approve">Confirm sign-in</button>
 <button name="decision" value="deny">Deny</button>
 </form>
 </div>
 {{template "bottom" .}}{{end}}
 
 {{define "device_done"}}{{template "top" .}}
-<div class="panel{{if .Data.Approved}} done{{end}}">
-{{if .Data.Approved}}<p>{{.Data.Label}} is signed in. Return to your terminal.</p>
-{{else}}<p>The sign-in for {{.Data.Label}} was denied. The device gets no token.</p>{{end}}
-</div>
+{{if .Data.Approved}}<p class="done">{{.Data.Label}} is signed in. Return to your terminal.</p>
+{{else}}<p class="callout">The sign-in for {{.Data.Label}} was denied. The device gets no token.</p>{{end}}
 {{template "bottom" .}}{{end}}

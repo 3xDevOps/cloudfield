@@ -104,7 +104,7 @@ func (s *Service) deviceLookup(w http.ResponseWriter, r *http.Request, v visitor
 		s.render(w, status, "device", page)
 		return nil
 	}
-	s.render(w, http.StatusOK, "device_confirm", s.view(&v, "Confirm this device", deviceConfirm{
+	s.render(w, http.StatusOK, "device_confirm", s.view(&v, "Confirm sign-in", deviceConfirm{
 		UserCode:    code[:4] + "-" + code[4:],
 		Label:       a.Label,
 		Fingerprint: keyFingerprint(a.Key),
@@ -155,7 +155,7 @@ func (s *Service) deviceDecide(w http.ResponseWriter, r *http.Request, v visitor
 	if err != nil {
 		return err
 	}
-	title := "Device denied"
+	title := "Sign-in denied"
 	if approve {
 		title = "Device signed in"
 	}

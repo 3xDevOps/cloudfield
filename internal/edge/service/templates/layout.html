@@ -3,27 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#181825">
-<title>{{.Title}} - Cloudfield Edge</title>
+<meta name="theme-color" content="{{if .Account}}#11111b{{else}}#181825{{end}}">
+<title>{{.Title}} - Cloudfield</title>
 <link rel="icon" href="/cloudfield-favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/edge.css">
 </head>
-<body>
+<body{{if not .Account}} class="solo"{{end}}>
 <header class="top">
-<p class="brand"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="162" height="32"> <span>Edge</span></p>
-{{if .Account}}{{$t := .Title}}<div class="who">
-<span class="github">Signed in with GitHub as {{template "account" .Account}}</span>
-<form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="small">Sign out</button></form>
-</div>
-<nav aria-label="Edge">
+{{if .Account}}{{$t := .Title}}<a class="brand" href="/servers"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="101" height="20"></a>
+<nav aria-label="Cloudfield">
 <a href="/servers"{{if eq $t "Servers"}} aria-current="page"{{end}}>Servers</a>
 <a href="/devices"{{if eq $t "Devices"}} aria-current="page"{{end}}>Devices</a>
-<a href="/device"{{if or (eq $t "Sign in a device") (eq $t "Confirm this device") (eq $t "Device signed in") (eq $t "Device denied")}} aria-current="page"{{end}}>Sign in a device</a>
+<a href="/device"{{if or (eq $t "Sign in a device") (eq $t "Confirm sign-in") (eq $t "Device signed in") (eq $t "Sign-in denied")}} aria-current="page"{{end}}>Sign in a device</a>
 <a href="/account"{{if eq $t "Account"}} aria-current="page"{{end}}>Account</a>
-</nav>{{end}}
-</header>
+</nav>
+<div class="who">
+<span class="avatar" aria-hidden="true">{{initials (accountName .Account)}}</span>
+<span class="login" title="{{accountName .Account}}"><span class="visually-hidden">Signed in with GitHub as </span>{{template "account" .Account}}</span>
+<form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost small">Sign out</button></form>
+</div>
+{{else}}<p class="brand"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="122" height="24"></p>
+{{end}}</header>
 <main>
 {{with .Retiring}}<p class="warning" role="status">This address of the edge is retiring{{if .Date}} on {{.Date}}{{end}}. Its new address is <code>{{.Address}}</code>{{if .SignIn}}: sign in there{{end}}.</p>
 {{end -}}
@@ -36,8 +38,8 @@
 </html>
 {{end}}
 
-{{define "account"}}{{if .Login}}{{.Login}}{{else if .Email}}{{.Email}}{{else}}{{.Name}}{{end}}{{end}}
+{{define "account"}}{{accountName .}}{{end}}
 
 {{define "error"}}{{template "top" .}}
-<p><a href="/servers">Back to your servers</a></p>
+<p><a class="button" href="/servers">Back to your servers</a></p>
 {{template "bottom" .}}{{end}}

@@ -3,6 +3,8 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,8 +50,9 @@ func retiredPage(old, address string, signin, join bool) string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<title>This address is retired - Cloudfield Edge</title>
+<meta name="color-scheme" content="dark">
+<title>This address is retired - Cloudfield</title>
+<style>` + retiredStyle + `</style>
 </head>
 <body>
 <main>
@@ -170,7 +173,8 @@ func TestRetiredAnswers(t *testing.T) {
 			if body != tt.page || hdr.Get("Content-Type") != "text/html; charset=utf-8" {
 				t.Errorf("%s: %s\n%s\nwant\n%s", name, hdr.Get("Content-Type"), body, tt.page)
 			}
-			if got := hdr.Get("Content-Security-Policy"); got != "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" {
+			sum := sha256.Sum256([]byte(retiredStyle))
+			if got := hdr.Get("Content-Security-Policy"); got != "default-src 'none'; style-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" {
 				t.Errorf("%s: Content-Security-Policy %q", name, got)
 			}
 			if hdr.Get("X-Frame-Options") != "DENY" || hdr.Get("Strict-Transport-Security") == "" {
