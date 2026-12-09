@@ -51,7 +51,8 @@ type EdgeOwner interface {
 	Notices() (edgeagent.StoredNotices, error)
 	// IssueClaimCode replaces any claim code with a fresh one whose
 	// claim binds the claiming account to the existing admin member
-	// admin, issued from device, empty over a key or tailnet connection.
+	// admin, issued from device, empty when the caller holds no edge
+	// device.
 	IssueClaimCode(admin domain.MemberID, device domain.DeviceID) (code string, expires time.Time, err error)
 	// ConnectorOrigins are the relay origins a connector can be added at
 	// now: those the live control connection announced at
