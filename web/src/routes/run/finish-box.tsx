@@ -217,10 +217,19 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   return (
     <div className={className}>
       <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1 coarse:pt-2.5 coarse:pb-3">
+        <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mb-2')}>
+          {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
+          {shown && !shown.error && shown.warnings.length > 0 && (
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} acknowledges={asMerged} />
+          )}
+          <p id={does} hidden={!shown}>{description}</p>
+          {asleep && <p id={sleeps}>{asleep}</p>}
+          {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
+        </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 coarse:gap-y-1.5">
           <div className="min-w-48 flex-1">
             {/* On touch the row hugs its text and keeps a 44px target in ::after; the relative button group stays above that target. */}
-            <WorkGroup wrap className="relative coarse:min-h-0 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2" summary={<span className="line-clamp-2">{title}</span>} expanded={open} controls={panel} onToggle={() => setOpen(!open)} />
+            <WorkGroup wrap className="relative coarse:min-h-0 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2" summary={<span className="line-clamp-2">{title}</span>} expanded={open} controls={panel} opensUp onToggle={() => setOpen(!open)} />
           </div>
           <div className="relative flex flex-wrap items-center gap-2 pl-5.5">
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
@@ -237,21 +246,12 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
             <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
           </p>
         )}
-        <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mt-2')}>
-          {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
-          {shown && !shown.error && shown.warnings.length > 0 && (
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} acknowledges={asMerged} />
-          )}
-          <p id={does} hidden={!shown}>{description}</p>
-          {asleep && <p id={sleeps}>{asleep}</p>}
-          {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
-        </div>
       </section>
     </div>
   )
 }
 
-const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pb-1 pl-5.5 text-ui-sm text-muted'
+const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-5.5 text-ui-sm text-muted'
 
 /** What the check says of the session's own work, as the row states it. */
 function fact(check: RunCloseCheck | undefined, settled: boolean, base: string | undefined, into: string | undefined, pr?: { number: number; text: string }) {
@@ -328,6 +328,12 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
   return (
     <div className={className}>
       <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1">
+        {listed && (
+          <div id={panel} hidden={!expanded} className={panelLines}>
+            {blocked && <p>The server refuses to archive it while:</p>}
+            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
+          </div>
+        )}
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           {listed ? (
             <div className="min-w-48 flex-1">
@@ -336,6 +342,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
                 summary={<span className="line-clamp-2">{line} · {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run.base_branch)}</span>}
                 expanded={expanded}
                 controls={panel}
+                opensUp
                 onToggle={() => setExpanded(!expanded)}
               />
             </div>
@@ -365,12 +372,6 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
             Could not check its pull requests and commits: {check.error.message}
             <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
           </p>
-        )}
-        {listed && (
-          <div id={panel} hidden={!expanded} className={panelLines}>
-            {blocked && <p>The server refuses to archive it while:</p>}
-            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
-          </div>
         )}
         {next && (
           <Button size="sm" variant="link" className={cn('max-w-full self-start', listed && 'pl-5.5 coarse:pl-5.5')} onClick={() => open(next.id)}>
