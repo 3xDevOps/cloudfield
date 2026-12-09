@@ -86,6 +86,12 @@ sudo systemctl restart cloudfield-server
 sudo cfd-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
 ```
 
+Leaving an edge, or trusting a new key, after the edge or its key was
+compromised does not undo what it admitted: every device it registered keeps
+working on the direct and tailnet port. Review them with `sudo cfd-server
+device review`, which shows when each was first seen, and revoke those first
+seen since the compromise could have begun.
+
 ### Moving to another address of the edge
 
 The project's edge answers at `https://edge.cloudfield.ai`, which new setups
@@ -967,12 +973,28 @@ expire, and stay on every server until revoked.
 2. On each server, run `cfd device list` and `cfd device revoke
    <device-id>` for each unknown device. On the machine, `sudo cfd-server
    device review` shows each device with its account and first-seen time.
-3. If the account was an admin's or super admin's, check what they could have
+3. Whatever the role, a sign-in alone lets the attacker link their own GitHub
+   account to your member and add connectors that act as you. On each server,
+   `cfd member identities <member-id>` (your id is in `cfd member list`) lists
+   the accounts linked to you: run `cfd member unlink <member-id> github:<user
+   id>` for each you did not link. `cfd invite list` also shows a link you did
+   not make that nobody has opened yet: end it with `cfd invite revoke <id>`.
+   `cfd mcp` lists your connectors: run `cfd mcp revoke <id>` for each you did
+   not add.
+4. If the account was an admin's or super admin's, check what they could have
    done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
    logins `device review` lists. Revoke with `cfd invite revoke <id>` and
    `cfd member remove <id>`. An invite code minted on one of its devices stops
-   working when that device is revoked.
-4. If the account was linked to a member while someone else held it, remove the
+   working when that device is revoked; one minted before this release does
+   not. Invite codes have no list command and no upper limit on their lifetime
+   (`cfd invite --ttl <seconds>`). Each open one is a file in the data
+   directory's `invites/`, so this ends every one at once (put your `data-dir`
+   in place of `/var/lib/aether` if you set another):
+
+   ```sh
+   sudo find /var/lib/aether/invites -type f -delete
+   ```
+5. If the account was linked to a member while someone else held it, remove the
    account without removing the member. Its devices are revoked, the
    connectors its sign-in authorized are deleted, and the member, role, SSH
    keys and tailnet identity stay:

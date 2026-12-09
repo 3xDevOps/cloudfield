@@ -338,9 +338,10 @@ func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Perm
 // edgeInvitee handles an account no member holds. One that presents the
 // secret of an open invitation it matches accepts it: it becomes the new
 // member the invitation adds, or is bound to the member a link names.
-// Without the secret nothing is recorded: the edge never sees it, so an
-// edge that signs a grant for an invited account cannot create a member,
-// bind an account, record a device or use up the invitation.
+// Without the secret nothing is recorded, so an edge that signs a grant
+// for an invited account cannot create a member, bind an account, record
+// a device or use up the invitation, unless it read the secret through
+// its join page.
 func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, invitation, secret string) (*domain.Member, error) {
 	notMember := refusal(fmt.Errorf("sshd: %s: %w", accountName(account), edgeproto.RefusalNotMember),
 		&edgeproto.Refused{Kind: edgeproto.RefusedNotMember, Server: s.cfg.Name, Account: accountName(account)})

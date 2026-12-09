@@ -158,7 +158,7 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 
 	// A forged acceptance of dave's admin invitation, under dave's account
 	// with the attacker's key, lacks the secret of the invitation's link,
-	// which the edge never sees: it creates no member and no
+	// which no request to the edge carries: it creates no member and no
 	// administrator, binds no account, uses nothing up, and records not
 	// even a waiting device.
 	recorded = len(a.snapshot(t).devices)

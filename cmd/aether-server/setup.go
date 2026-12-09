@@ -366,6 +366,7 @@ func printEdgeDisclosure(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "open port. SSH runs end to end through it, so the edge cannot read it. It sees")
 	_, _ = fmt.Fprintln(w, "this server's host name, host key and IP address, who signs in, device names,")
 	_, _ = fmt.Fprintln(w, "client IP addresses, and when and how much traffic flows.")
+	_, _ = fmt.Fprintln(w, "It signs people in, so whoever controls the edge can sign in as any member.")
 	_, _ = fmt.Fprintln(w, "Turn it off with: "+selfupdate.ServerCommand()+` config set edge-url ""`)
 }
 

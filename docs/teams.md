@@ -134,7 +134,9 @@ accounts. They join one member only through an explicit step, never by matching
 emails or names. Add a GitHub account to your own member with **Profile →
 Sign-ins → Link a GitHub account** or `cfd member link --github dana`. Open the
 link it prints while signed in with that account: the account is bound to your
-member and the device joins as you.
+member and the device joins as you. A link binds the account that opens it to
+the member who made it, with no confirmation: open only a link you made
+yourself, and never send your own link to someone else as an invitation.
 
 For a member who cannot sign in to run that, such as one whose only sign-in is
 an SSH key or a tailnet login, run it on the server:

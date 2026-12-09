@@ -75,7 +75,8 @@ it, and people link by this host's tailnet name with their tailnet login
 **edge**, a relay the Cloudfield project runs at `https://edge.cloudfield.ai`.
 The server and your computer both dial out to it, so neither needs an open port.
 SSH runs end to end through it: the edge cannot read your traffic, but sees
-host names, IP addresses and who signs in ([edge.md](edge.md));
+host names, IP addresses and who signs in ([edge.md](edge.md)). It signs
+people in, so whoever controls the edge can sign in as any member.
 `cfd-server config set edge-url ""` turns it off.
 
 Setup asks these questions. Enter accepts the default shown in brackets:

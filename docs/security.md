@@ -1403,13 +1403,17 @@ is a member.
   account signs in again with a new one. Signing out or revoking a device at
   the edge closes its relayed connections.
 - Device tokens do not expire. After you recover a taken-over GitHub account,
-  revoke the devices it signed in
+  revoke the devices it signed in. Whatever your role, also unlink any GitHub
+  account it linked to your member and revoke any connector it added
   ([edge.md](edge.md#recovering-a-github-account)).
 - Linking a second GitHub account to a member needs a link the member made
   from a connection they already have, opened by that account; the account
   is bound on its first sign-in. Merging two members needs proof from both
   sign-ins and a person's approval. A merged member keeps the lower role. Do
   not enter a merge code you did not ask for.
+- A link binds the account that opens it to the member who made it, with no
+  confirmation: open only a link you made yourself, and never send your own
+  link to someone else as an invitation.
 - `sudo cfd-server edge claim-code --admin <member-id>` recovers access for
   an existing admin or super admin and nothing else; it raises no role.
 - The first link pins the server's identity. A server id from `cfd servers`

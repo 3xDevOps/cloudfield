@@ -564,7 +564,7 @@ func TestAskServerOptionsTurnsTheEdgeOnWithoutTailscale(t *testing.T) {
 		t.Errorf("edge-url = %q, want %s without Tailscale", values["edge-url"], want)
 	}
 	for _, want := range []string{"Tailscale is not installed", "run by the Cloudfield project", "host name, host key and IP address",
-		"client IP addresses", `cloudfield-server config set edge-url ""`} {
+		"client IP addresses", "whoever controls the edge can sign in as any member", `cloudfield-server config set edge-url ""`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("setup does not say %q:\n%s", want, out.String())
 		}
