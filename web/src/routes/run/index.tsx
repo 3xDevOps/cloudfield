@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAssistantDocked, useAssistantFloating } from '@/components/assistant/panel'
 import type { MenuPoint } from '@/components/run-actions'
 import { changeTiles, focusHeading, openToSide } from '@/components/tiles/area'
@@ -22,10 +22,11 @@ import { RawEventsDialog } from '@/routes/run/raw-events'
 import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { RunDetails } from '@/routes/run/details'
-import { RunHeader, type RunNavigation } from '@/routes/run/header'
+import { MainViewTab, RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
 import { useKeyboardFold } from '@/routes/run/phone-header'
 import { PanelColumn, panelOrder } from '@/routes/run/panels'
+import { useRunPullRequest } from '@/routes/run/pull-request'
 import { dockedRequestID } from '@/routes/run/request-dock'
 import { notesRailMinWidth } from '@/routes/run/session-notes'
 import { SessionView } from '@/routes/run/session-view'
@@ -38,7 +39,7 @@ import { useStore } from '@/store'
 import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
-import { activeTab, resolveView, tileList, withoutPanel } from '@/store/tiles'
+import { activeTab, resolveView, routeTiles, tileList, tilesAfter, viewContext, viewHolder, withMain, withoutPanel } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
 
 /** Inactive views stay laid out but invisible: a terminal hidden with
@@ -103,8 +104,10 @@ export interface FrameTile {
   alone: boolean
   /** This tile mounts the session's one Terminal. */
   terminalHost: boolean
-  /** Another tile on screen shows this session's Chat. */
+  /** Another tile on screen shows this session's Chat, and its panels do not cover all of it. */
   chatOnScreen: boolean
+  /** Tells the area whether this tile's panels cover all of its main view. */
+  onCovered: (covered: boolean) => void
   /** The views of this session that other tabs hold. */
   elsewhere: RunView[]
   /** Of those, the ones on screen in another tile, with that tile and the words that say where it is. */
@@ -117,7 +120,7 @@ export interface FrameTile {
   right: number
 }
 
-const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
 
 function useVisited(views: RunView[], elsewhere: RunView[]) {
   const visited = useRef(new Set<RunView>())
@@ -132,7 +135,7 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
-  const { panels, focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
+  const { panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
   const open = panelOrder.filter((item) => panels.includes(item))
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
@@ -178,6 +181,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const browserRequest = useStore((s) => s.browserRequests[run.id])
   const requestBrowser = useStore((s) => s.requestBrowser)
   const [paneRef, pane] = useElementSize<HTMLDivElement>()
+  const [tabRef, tab] = useElementSize<HTMLDivElement>(true)
   const notesWide = pane.width >= notesRailMinWidth
 
   const views = offeredViews(run, cap)
@@ -249,6 +253,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
   const panelsFill = area < minRunPanelWidth + uncoveredWidth
   const covered = measured && panelsFill && open.length > 0
+  // At phone width the frame reports to no tile, so it reports again once it has one back.
+  useLayoutEffect(() => onCovered(covered), [covered, onCovered])
   const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()
@@ -280,8 +286,12 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // A phone's tabs swap the view in place, so back leaves the session instead of stepping through them.
   const go = useCallback((next: RunView, options?: NavigateOptions, extra?: Record<string, string>) => {
     const params = { ...extra, runId: run.id, view: next }
+    const s = useStore.getState()
     if (mobile) {
-      replaceRouteKeepingFocus({ name: 'run', params })
+      // Routed first, as `navigate` does, so the address names the repo of the tab that shows the view and a reload shows it again.
+      const routed = tilesAfter(s, (layout, context) => routeTiles(layout, params, context))
+      useStore.setState(routed)
+      replaceRouteKeepingFocus({ name: 'run', params: withMain(routed.tiles, params, viewContext(s)) })
       if (options?.remember !== false) useStore.getState().rememberRunView(run.id, next)
       return
     }
@@ -289,7 +299,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (asked.current === next) asked.current = null
     }))
-    navigate('run', params, options)
+    // Another tab that shows the view takes the navigation; `focus` has it close the panels that cover all of the view there.
+    navigate('run', viewHolder(s.tiles, run.id, next, viewContext(s)) ? { ...params, focus: 'view' } : params, options)
   }, [mobile, navigate, run.id])
   useEffect(() => {
     if (controls && browserRequest !== undefined && browser) go('browser')
@@ -324,13 +335,13 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }
 
   const [composeRequested, setComposeRequested] = useState(false)
-  // With panels open, waits until the measure that tells whether their column covers all of Chat is current, which it
+  // With panels open, waits until the measure that tells whether their column covers all of the view is current, which it
   // is not yet in a parked tile just maximized, and then closes them.
   useEffect(() => {
     if (!focused || !params.focus || (open.length > 0 && Math.floor(rowNode.current?.getBoundingClientRect().width ?? 0) !== row.width)) return
     if (covered) uncover()
     if (params.focus === 'composer') setComposeRequested(true)
-    else requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
+    else if (params.focus === 'request') requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
   }, [focused, row.width, open.length, params])
@@ -348,7 +359,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }, [open.length, row.width, covered])
 
   // A desktop tile steps through its main views; the others are panels, with switches of their own.
-  const free = (tile ? mainViews(run).filter((item) => views.includes(item)) : views).filter((item) => !elsewhere.includes(item))
+  const main = mainViews(run).filter((item) => views.includes(item))
+  const free = (tile ? main : views).filter((item) => !elsewhere.includes(item))
   const step = (delta: number) => free.length && go(free[(free.indexOf(view) + delta + free.length) % free.length]!)
   useKeybindings('run', focused ? {
     ...(!tile && { 'leave-run': () => (agentID ? closeAgent() : navigate('board')) }),
@@ -373,8 +385,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Chat's rail only shows open comments while Chat itself is on screen;
   // otherwise Details must keep showing them, or they appear nowhere.
   const notesShownInRail = view === 'session' && notesWide
+  const pullRequest = useRunPullRequest(run, agent, agentName, nav)
   const details = (inset: boolean) => (
-    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} />
+    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
   )
 
   return (
@@ -388,7 +401,6 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         views={views}
         shown={shown}
         onPanel={(item) => (open.includes(item) ? changeTiles((layout) => withoutPanel(layout, run.id, item)) : go(item))}
-        uncover={covered ? (picked) => !elsewhere.includes(picked) && uncover() : undefined}
         arrows={arrows}
         onArrow={onArrow}
         agent={agent}
@@ -408,6 +420,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         onEvents={openDialog('events')}
         menuAt={menuAt}
         onMenuClose={() => setMenuAt(null)}
+        pullRequest={pullRequest}
         onWorkflow={(opener) => {
           returnTo.current = opener
           setWorkflow(true)
@@ -429,9 +442,18 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       {mobile && run.mode === 'acp' && view !== 'browser' && view !== 'files' && shared && !keyboard && view !== 'terminal' && <MultiplayerControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip">
+        <div className="flex min-w-0 flex-1 flex-col">
+        {!mobile && <MainViewTab ref={tabRef} views={main} covering={covered ? open : []} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
         {/* A column that covers all of the main view leaves none of it to reach. */}
-        <div className="flex min-w-0 flex-1 flex-col" inert={covered}>
-        <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col" inert={covered}>
+        {/* Isolated, so no layer of a view rises over the tab or the panel column. */}
+        <div
+          ref={paneRef}
+          data-main-pane=""
+          className="relative isolate min-h-0 min-w-0 flex-1"
+          // The tab rises 1px over the header's line, so 1px less of it lies over the view.
+          style={mobile ? undefined : { '--main-tab-w': `${tab.width}px`, '--main-tab-h': `${tab.height - 1}px` } as CSSProperties}
+        >
           {visited.has('session') && (
             <TabsContent value="session" aria-label={runViewLabel.session}
               forceMount
@@ -519,6 +541,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           />
         )}
         </div>
+        </div>
         {open.length + kept.length > 0 && measured && (
           <PanelColumn
             runId={run.id}
@@ -528,6 +551,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             minWidth={panelsFill ? area : minRunPanelWidth}
             maxWidth={panelsFill ? area : area - (panelsOver ? uncoveredWidth : minReadableWidth)}
             overlay={panelsOver}
+            covers={panelsFill}
+            tabWidth={tab.width}
             inset={aside}
             beside={roomBeside}
             asked={asked}

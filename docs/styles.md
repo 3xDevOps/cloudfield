@@ -239,8 +239,7 @@ their touch target to 44px. An `icon`, `icon-sm` or `round` button requires
 `label`, which becomes its accessible name and tooltip; `hint` puts a tooltip
 on any button. Colour, fill, border and shadow fade on the hover tokens. Under
 a fine pointer every variant but `link` and `quiet` presses in to
-`--scale-press` (0.97); a finger darkens it instead. Joined buttons and the
-terminal's hold-to-take control never scale.
+`--scale-press` (0.97); a finger darkens it instead. Joined buttons never scale.
 
 The other primitives with motion or a fixed size:
 
@@ -294,7 +293,10 @@ The other primitives with motion or a fixed size:
   without one it only draws, for a parent that carries the role. With no
   `value` the fill is a third of the track sweeping across it
   (`animate-progress-sweep`, 1.4s), for work with no known progress; under
-  reduced motion it fills the track at `--opacity-muted`.
+  reduced motion it fills the track at `--opacity-muted`. A caller that
+  sets a new value every frame passes `transition-none` in
+  `fillClassName`: each new value restarts the glide, so the fill stays
+  near empty.
 - `DropZone` is a dashed `rounded-panel` button that opens a chooser through
   `onBrowse` and takes dragged files through `onFiles`; its border turns
   `border-control` on hover and `border-accent` over `bg-accent-soft` while a
@@ -499,12 +501,18 @@ Use compact workbench geometry rather than landing-page ornament:
   sheet, opened from a second, 48px toolbar. The desktop window bar is 35px.
 - 44px view headers (`PaneHeader`), 32px terminal
   toolbars, 28px list rows and menu items (44px coarse).
-- A session tile is two 32px rows (44px coarse) over its view: the strip of
-  session tabs, then the session's header row. A tile is at least 420 by
+- A session tile is two 32px rows (44px coarse) over its view: the strip
+  of session tabs and the session's header row. The main view tab hangs
+  from the header's line at the tile's left edge over the view's top-left
+  corner, and picks the main view with two icons (Chat and Trace, or a
+  Standard session's Terminal and Chat); the view runs up to the line beside
+  it and keeps that corner clear. A tile is at least 420 by
   400px. Under 560px of tile width the strip uses icons for words; the
-  header row measures itself, drops the reason under 560px, and folds its
-  words, then its pull request, then its panel switches, only while it
-  still overflows.
+  header row measures itself, drops the reason under 560px, and, only while
+  it still overflows, drops the line naming your own login, folds the
+  multiplayer controls' watchers, its words, the controls' words, then its
+  pull request, then its panel switches, then lets the line naming who else
+  pays truncate.
 - 28px fields and buttons, 24px small and toolbar icon buttons (44px on a
   coarse pointer), 12px form gaps, 4px label gaps, 16px content gutters and
   12px compact gutters. `Label` captions are block-level, so stacked
@@ -521,7 +529,9 @@ Use compact workbench geometry rather than landing-page ornament:
   in another is the outer one minus the inset: a 12px menu with 4px padding
   holds 8px items. Edges that meet another surface stay square: sheets at the
   screen edge, a session's details box where it docks, joined buttons and dock
-  tabs. `rounded-full` is for dots, radios, avatars, meters, switches and the
+  tabs. The main view tab is the one place a line bends into a wall: the
+  header's line meets its right wall along an 8px curve, inside which the
+  view shows, and its one free corner is 8px. `rounded-full` is for dots, radios, avatars, meters, switches and the
   composer's and the Notes field's send control only. The Context window's
   grid cells and legend swatches are 2px (`rounded-xs`).
 - Elevation: panes and headers have none; cards `shadow-card`, lifting to
@@ -596,7 +606,8 @@ behaviour.
 
 The terminal toolbar holds the terminal tabs, **Tools** (a menu; a bottom
 sheet under 768px) and, at its end, who controls the terminal beside **Take
-control** or **Release** ([terminal.md](terminal.md)). A session shell adds
+control**, **Request control**, **Cancel** or **Release**
+([terminal.md](terminal.md)). A session shell adds
 **Shell actions**. The Environment page puts **Save environment** and
 **Environment actions** in its header.
 
@@ -677,21 +688,30 @@ on screen has a 2px accent bar down its left edge and square left corners.
 A drag shows a 1px accent border over an `--accent-soft` fill where the drop
 lands, and a raised chip by the pointer that names the action in accent.
 
-The session header row leads with presence on an Enhanced session, then the
-view menu, a ghost button with a chevron that picks the main view (Chat and
-Trace, or a Standard session's Terminal and Chat), then the state and its
+The session header row leads with presence on an Enhanced session that
+someone else watches or controls, then the state and its
 reason, then one primary action for the session's state, the panel switches
 (Changes, Files, Browser and an Enhanced session's Terminal), ghost icon
 buttons drawn `secondary` while their panel is open, a 1px `--seam` divider,
 a **Details** toggle and **More**; destructive verbs stay last in **More**,
 behind their existing gates and confirmations. A row too narrow for all of
-it first folds the view menu to its icon and the state's label to its dot,
-then the pull request into **More**, and only then the switches into one
-ghost **Panels** icon button. Every `primary` button is filled only in the
+it first drops the line naming your own login, then folds the multiplayer
+controls' watchers, then the state's label to its dot, then the controls'
+words, then the pull request into **More**, then the switches into one ghost
+**Panels** icon button, and only then lets the line naming who else pays
+truncate. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled
-button. A session with a pull request shows
-its number as a muted link and its check state as a ghost
-button led by a `StatusDot`: failed, working, done or neutral. Panels stack
+button. Under the header's left end the main view tab holds a 16px icon per
+main view on `--canvas`, muted, the current one in text colour on a
+`bg-raised` pill with a `--seam` border and `shadow-button`, the pressed look
+of a panel switch; hover gives a part that is not current the
+`bg-hover-chrome` fill of the header's ghost buttons. The tab has no left
+wall: the tile's edge is its side, and a focused tile's ring runs over it. A session with a pull request shows
+one as a muted link and its check state as a ghost
+button led by a `StatusDot`: failed, working, done or neutral, or a muted
+state word when its checks are not read; then **+N PRs**, a ghost button in
+`tabular-nums` led by a failed dot when another repo's pull request fails;
+the word keeps the count from reading as more failing checks. Panels stack
 in a column right of the main view, 480px wide at first and never under
 320px unless it covers all of a narrower main view, or all the room left of
 a floating assistant, each under a 32px title row and parted by `--seam` lines. Docked, the
@@ -704,13 +724,18 @@ side panel under the header row, 320px to 560px wide, in a tile that is alone on
 enough, a side sheet otherwise and a bottom sheet on phones; it
 never overlays the terminal on wide screens. Standard sessions keep control in
 the terminal toolbar, or on a line under a terminal this tab does not
-control. On a desktop an Enhanced session shows watchers as avatars in the
-header row and rings the controller's in accent; on a phone it keeps a
+control. On a desktop an Enhanced session's presence reads as a sentence:
+the controller's avatar ringed in accent, who controls in muted text, one
+secondary button with the action as its label, then the watchers as a ghost
+button of up to three overlapping avatars and **+N** (an eye and a count
+on a tight row, so the words keep their room), and a 1px `--seam`
+line before the state; on a phone it keeps a
 compact **Multiplayer** strip
 below the view tabs. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
 the controls fit beside a 6rem roster and otherwise wraps them to a second
-line. The roster scrolls horizontally, and below 34rem watchers show as avatars and
+line. The roster scrolls horizontally in a `FadeStrip`, which fades the edge that
+cuts a watcher, and below 34rem watchers show as avatars and
 below 30rem **Multiplayer** as its icon.
 Takeover progress uses `state-failed` with `on-failed` text in both themes.
 One session-owned holder decision dialog sits above every sheet and dialog.
@@ -769,8 +794,9 @@ literal time or curve.
   200ms, then glides its height (`--duration-glide`) to the next card, which
   fades in over 250ms, or to nothing. A preview that arrives late glides the
   card open; nothing animates on hydration.
-- A selection that moves between a set of buttons, the header navigation and
-  Settings' categories, is one `SlidingIndicator` that sits beside the list
+- A selection that moves between a set of buttons, the header navigation,
+  Settings' categories and a session's main view tab, is one
+  `SlidingIndicator` that sits beside the list
   and glides on `--duration-glide`; the selected row's own fill is transparent
   so the two never double up. A sidebar group turns its chevron and fades its
   list back in when the viewer reopens it; it never glides its height, since
@@ -806,8 +832,8 @@ literal time or curve.
   an empty pane: a bare strip row over `--canvas`, so the edge it grows from
   cuts no tab or button. One opened by **Open `<view>` in its own tile**
   for the last panel in a column grows instead from the rectangle its panel
-  had, raised by one strip row, so its session header lands on the panel's
-  title row and the view holds still before it travels. Its tabs, controls and
+  had, raised by its strip row, so its header row lands on the panel's title
+  row and the view holds still before it travels. Its tabs, controls and
   body fade in over 200ms on
   `--ease-enter` when it has landed, which is when a session that was not on
   screen mounts; a session dragged out of another tile, or a panel detached
@@ -940,8 +966,9 @@ session and startup timing.
 
 The bar that holds **Take control** and **Release** shows who steers: a
 phone's Enhanced Multiplayer strip, or the agent terminal's toolbar in a
-Standard session. A desktop Enhanced session has no such bar: a teammate's
-hold is a 2px `state-failed` line along the header row's bottom edge. The
+Standard session. A desktop Enhanced session has no such bar: while a
+teammate asks for control, a 2px `state-failed` line fills along the header
+row's bottom edge and the sentence turns `--text`. The
 bar's background is a grid of 2px round dots on a 6px pitch, behind the
 bar's text and controls. The dots are neutral, `--text` at 24%, until this
 tab has live, acknowledged writable control; then they turn
@@ -953,22 +980,27 @@ the strength dims to half over 1.2s, then breathes between 42% and 60% on
 an 8-second cycle. The dots fade out around each group of text and
 buttons on the bar, to 10% under them over about 20px, and the bar's text
 uses `--text`, not `--text-muted`. `src/design-system.test.ts` checks text
-over the faded `--control-light` and red dots at full strength. **Release**,
-shown while you control, is a primary button; **Take control** is a secondary
-button. The matrix is pointer-transparent and does not change
+over the faded `--control-light` and red dots at full strength. The control
+button (**Take control**, **Request control**, **Cancel**, **Release**) is
+always secondary, so the focused tile keeps its one filled button; the dots
+mark that you control. The matrix is pointer-transparent and does not change
 layout. Terminal replay and history reading return it to neutral; reading
 earlier Enhanced items does not disable the composer or clear its color.
 The right end, under **Take control** and **Release**, is the color's
 source: acquisition pours it leftward across the bar and voluntary release
 drains it back to the right, each over 720ms and decelerating toward the
 endpoint. A control-lost takeover turns the dots red over 540ms and drains
-them to the right over 1440ms. An occupied three-second hold fills **Take
-control** and the holder's **Release** diagonally in red and spreads red
-dots leftward from the right end of the holder's bar, blending into
-`--control-light` over 4rem; text on either side of the fill edge keeps its own contrast.
-The fill decelerates (logarithmic) while the countdown stays linear. A
-seven-second holder decision follows. Under
+them to the right over 1440ms. The first three seconds of a request fill
+the holder's **Release**, disabled at half opacity, diagonally in red and
+spread red dots leftward from the right end of the holder's bar, blending
+into `--control-light` over 4rem;
+the requester's **Cancel** fills the same way in `--accent-mark` with
+`--on-accent` text, since its request is progress, not a loss. Text on either
+side of the fill edge keeps its own contrast. The fill decelerates
+(logarithmic) while the countdown stays linear. **Cancel** drops its fill
+for the seven-second holder decision that follows, which the requester's
+sentence counts down. Under
 `prefers-reduced-motion: reduce`, ownership changes are instant, settled
 dots hold at half without breathing, and takeover fills and dots become
-static red indicators with countdowns; labels keep the state meaning.
+static indicators with countdowns; labels keep the state meaning.
 Loading spinners and delayed skeletons remain functional feedback.

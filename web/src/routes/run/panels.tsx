@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref, type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
 import { ArrowUpRight, PanelsRightBottom, X } from '@/components/icons'
 import { useTileDrag } from '@/components/tiles/drag'
 import { Button } from '@/components/ui/button'
@@ -34,8 +34,7 @@ export const arrowHandlers = (arrow: FrameTile['arrows'][RunView], onArrow: Fram
  * in another tile carries an arrow to it. Dragging one out opens its view in a
  * tile of its own. `folded`, they are one Panels menu of the same views.
  */
-export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, onToggle, folded }: {
-  ref?: Ref<HTMLDivElement>
+export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onToggle, folded }: {
   runId: string
   /** The panel views this session offers, in `panelOrder`. */
   views: RunView[]
@@ -78,7 +77,7 @@ export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, 
     )
   }
   return (
-    <div ref={ref} role="group" aria-label="Panels" className="flex shrink-0 items-center gap-0.5">
+    <div role="group" aria-label="Panels" className="flex shrink-0 items-center gap-0.5">
       {views.map((item) => {
         const Icon = runViewIcon[item]
         const arrow = arrows[item]
@@ -114,7 +113,7 @@ export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, 
  * height divides between the panels open in it. Where the main view would
  * fall under its readable width, the column lies over it instead.
  */
-export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth, overlay, inset, beside, asked, onClose, onDetach, children }: {
+export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth, overlay, covers, tabWidth, inset, beside, asked, onClose, onDetach, children }: {
   runId: string
   panels: RunView[]
   /** Closed panels that stay mounted, laid out but invisible and inert, so what they hold survives until they open again. */
@@ -125,6 +124,10 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
   minWidth: number
   maxWidth: number
   overlay: boolean
+  /** The column covers all of the main view, under the main view tab over that view's top-left corner. */
+  covers: boolean
+  /** The main view tab's width: a covering column's first title row starts right of it. */
+  tabWidth: number
   /** How far the floating assistant reaches into the tile from its right edge: the column ends where the assistant begins. */
   inset: number
   /** The tile area has room to split this tile, so `onDetach` opens a tile beside it rather than a tab of it. */
@@ -221,7 +224,10 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
               overlay && view !== 'terminal' && '[--canvas:var(--raised)]',
             )}
           >
-            <div className="flex h-8 shrink-0 items-center gap-1 pr-1 pl-2">
+            <div
+              className={cn('flex h-8 shrink-0 items-center gap-1 pr-1 pl-2', covers && index === 0 && 'coarse:h-11')}
+              style={covers && index === 0 ? { paddingLeft: tabWidth + 8 } : undefined}
+            >
               <span
                 onPointerDown={dragFrom({ runId, view })}
                 title="Drag to a tile to open it there"

@@ -157,8 +157,10 @@ func (s *Service) Repository(ctx context.Context, member domain.MemberID, fullNa
 // PullRequest is a pull request's state as GitHub reports it: open, closed
 // or merged. MergedAt is nil while it is not merged.
 type PullRequest struct {
-	URL, State string
-	MergedAt   *time.Time
+	URL, State, Title string
+	Draft             bool
+	HeadRef, BaseRef  string
+	MergedAt          *time.Time
 }
 
 // MemberPullRequestSnapshot is PullRequestSnapshot read with member's native
@@ -188,7 +190,15 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 		Number   int        `json:"number"`
 		URL      string     `json:"html_url"`
 		State    string     `json:"state"`
+		Title    string     `json:"title"`
+		Draft    bool       `json:"draft"`
 		MergedAt *time.Time `json:"merged_at"`
+		Head     struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
 	}
 	if _, err = s.get(ctx, token, "/repos/"+fullName+"/pulls/"+strconv.Itoa(number), &record); err != nil {
 		return Account{}, PullRequest{}, err
@@ -196,7 +206,7 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	if record.Number != number || record.State != "open" && record.State != "closed" {
 		return Account{}, PullRequest{}, errors.New("github: API returned invalid pull request metadata")
 	}
-	pr := PullRequest{URL: record.URL, State: record.State, MergedAt: record.MergedAt}
+	pr := PullRequest{URL: record.URL, State: record.State, Title: record.Title, Draft: record.Draft, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
 	if pr.MergedAt != nil {
 		pr.State = "merged"
 	}
@@ -233,6 +243,7 @@ func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberI
 			Number        int       `json:"number"`
 			URL           string    `json:"html_url"`
 			State         string    `json:"state"`
+			Title         string    `json:"title"`
 			RepositoryURL string    `json:"repository_url"`
 			Body          string    `json:"body"`
 			CreatedAt     time.Time `json:"created_at"`
@@ -256,7 +267,7 @@ func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberI
 			continue
 		}
 		pr := SessionPullRequest{Repository: repository, Number: item.Number, CreatedAt: item.CreatedAt,
-			PullRequest: PullRequest{URL: item.URL, State: item.State, MergedAt: item.PullRequest.MergedAt}}
+			PullRequest: PullRequest{URL: item.URL, State: item.State, Title: item.Title, MergedAt: item.PullRequest.MergedAt}}
 		if pr.MergedAt != nil {
 			pr.State = "merged"
 		}

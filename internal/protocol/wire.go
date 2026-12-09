@@ -503,6 +503,23 @@ const FeatureLaunchLimits = "launch-limits"
 // CapabilityRunRepos is listed in a gateway's capability methods but is not an RPC method.
 const CapabilityRunRepos = "run.repos"
 
+// FeatureFileOps marks a server that serves files.download, files.rename
+// and files.remove, and whose files.upload takes overwrite. An older server
+// refuses the three as unknown methods and ignores overwrite.
+const FeatureFileOps = "file-ops"
+
+// CapabilityFileOps is FeatureFileOps in a gateway's capability methods; it
+// is not an RPC method.
+const CapabilityFileOps = "files.ops"
+
+// FeatureFileSearch marks a server that serves files.find and files.search.
+// An older server refuses both as unknown methods.
+const FeatureFileSearch = "file-search"
+
+// CapabilityFileSearch is FeatureFileSearch in a gateway's capability
+// methods.
+const CapabilityFileSearch = "files.search"
+
 type WorkspaceListResult struct {
 	Workspaces []Workspace `json:"workspaces"`
 }
@@ -880,6 +897,10 @@ type RecordedPullRequest struct {
 	Number     int        `json:"number"`
 	URL        string     `json:"url"`
 	State      string     `json:"state"`
+	Title      string     `json:"title,omitempty"`
+	HeadBranch string     `json:"head_branch,omitempty"`
+	BaseBranch string     `json:"base_branch,omitempty"`
+	Draft      bool       `json:"draft,omitempty"`
 	MergedAt   *time.Time `json:"merged_at,omitempty"`
 	CheckedAt  time.Time  `json:"checked_at"`
 }

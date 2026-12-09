@@ -67,7 +67,7 @@ Interrupting `cfd` does not stop the command.
 ## Session control
 
 Open a session from the sidebar, the board or the palette and pick **Terminal** in
-the header's view menu (`[` and `]` cycle Terminal and Chat). A Standard session
+the Main view tab under the header (`[` and `]` cycle Terminal and Chat). A Standard session
 opens on it. The **Chat** view lists messages, notes and tool calls, and while
 the agent works it shows what the agent is doing with **Open terminal**.
 
@@ -81,7 +81,7 @@ written ([Scrollback and history](#scrollback-and-history)).
 flowchart LR
     watch["Watching (mirror)"] -->|"Take control"| ctl["You control"]
     ctl -->|"Release"| watch
-    other["Someone else controls"] -->|"hold Take control 3 s"| ask["They accept, deny, or 7 s pass"]
+    other["Someone else controls"] -->|"Request control"| ask["They accept, deny, or 10 s pass"]
     ask --> ctl
 ```
 
@@ -95,19 +95,23 @@ it, does not give you input.
   again once nobody controls the session.
 - Phones and other members start as read-only mirrors. Tap or click **Take control**
   to type, and **Release** to go back to watching.
-- A second tab of your own is a different session, not a second writer. The
-  toolbar reads **You control in another session since <time>**.
+- A second tab of your own is a different client, not a second writer. The
+  toolbar reads **Your other tab controls**; its tooltip says since when.
 - `cfd attach <session>` asks for control. `cfd attach --read-only <session>`
   only watches.
 
-To take an occupied session, hold **Take control** for three seconds (pointer,
-touch, Space or Enter). Releasing early, moving off the button or pressing
-Escape cancels. The holder gets a dialog naming you. **Deny** keeps control and
-**Accept** hands it over. With no answer, control transfers after seven
-seconds. A plain click on an occupied session reports `session control is held by
-another session`.
+When someone else controls the session, including your other tab, the button
+reads **Request control**. Click or tap it: the button becomes **Cancel** and
+your line reads **Asking Alice for control**. For three seconds Alice's line
+reads **<your name> asks for control** over a red fill, and her **Release** is
+disabled; then she gets a dialog naming you. **Deny** keeps control and
+**Accept** hands it over. With no answer, control transfers after seven more
+seconds, while your line counts down (**Alice has 6s to answer**).
+**Cancel** or Escape withdraws the request in either phase, and so does
+leaving the session. A denial reads **Your
+request for control was denied.**
 
-![The holder's takeover dialog with Deny focused](media/terminal-takeover-dialog.webp)
+![The holder's takeover dialog, which focuses Deny](media/terminal-takeover-dialog.webp)
 
 If a controller disconnects, its lease is held for 15 seconds. Only the same
 tab can reclaim it in that time. After that, anyone with permission can take it.
@@ -138,7 +142,8 @@ typed there. A subsession's mail gets no notice and waits as above
 ### The Terminal toolbar
 
 The toolbar shows who controls the agent terminal (**You control**, **Alice
-controls**, **Nobody controls**) with **Take control** or **Release**. A name
+controls**, **Nobody controls**) with **Take control**, **Request control** or
+**Release**. A name
 marked **(last known)** is stale. The connection word (**Connecting**,
 **Reconnecting**, **Offline**) shows while the attach is down. A finished session
 reads **Sandbox removed · read-only**, or **Sandbox stopped · read-only**

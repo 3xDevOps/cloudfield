@@ -21,8 +21,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: fakeApi() }
 })
 
-const focusedTile: FrameTile = { panels: [], focused: true, controls: true, alone: false, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
-const otherTile: FrameTile = { panels: [], focused: false, controls: false, alone: false, terminalHost: false, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const focusedTile: FrameTile = { panels: [], focused: true, controls: true, alone: false, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const otherTile: FrameTile = { panels: [], focused: false, controls: false, alone: false, terminalHost: false, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
 
 function record(over: Partial<Run> = {}) {
   useStore.getState().upsertRun(run(over))
@@ -77,7 +77,8 @@ describe('session host', () => {
         {frame('changes', { ...otherTile, elsewhere: ['terminal'] })}
       </RunSession>,
     )
-    expect(screen.getAllByRole('button', { name: /^View: / }).map((button) => button.getAttribute('aria-label'))).toEqual(['View: Terminal', 'View: Changes'])
+    // The tile whose main view is Changes marks neither of the session's main views.
+    expect(screen.getAllByRole('tablist', { name: 'Main view' }).map((list) => within(list).queryByRole('tab', { selected: true })?.getAttribute('aria-label'))).toEqual(['Terminal', undefined])
     expect(StubSocket.opened).toHaveLength(1)
     expect(document.querySelectorAll('[id="run-agent-panel-run_1"]')).toHaveLength(1)
     await waitFor(() => expect(api.runRoomStatus).toHaveBeenCalledTimes(1))
@@ -108,11 +109,11 @@ describe('session host', () => {
     record()
     render(<View params={{ runId: 'run_1' }} />)
     attached()
-    const before = screen.getByRole('button', { name: /^View: / })
+    const before = screen.getByRole('tablist', { name: 'Main view' })
     act(() => useStore.setState({ terminalCacheEpoch: 1 }))
     expect(StubSocket.opened).toHaveLength(2)
     expect(StubSocket.opened[0]!.closed).toBe(true)
-    expect(screen.getByRole('button', { name: /^View: / })).not.toBe(before)
+    expect(screen.getByRole('tablist', { name: 'Main view' })).not.toBe(before)
   })
 })
 
@@ -199,12 +200,12 @@ describe('a window resized across the phone breakpoint', () => {
         server_now: '2026-10-08T12:00:03Z',
       },
     })
-    const deny = within(await screen.findByRole('alertdialog', { name: 'Session control requested' })).getByRole('button', { name: 'Deny' })
+    const deny = within(await screen.findByRole('alertdialog', { name: 'Bob asks for control' })).getByRole('button', { name: 'Deny' })
     expect(document.activeElement).toBe(deny)
 
     resize(to)
 
-    expect(within(screen.getByRole('alertdialog', { name: 'Session control requested' })).getByRole('button', { name: 'Deny' })).toBe(deny)
+    expect(within(screen.getByRole('alertdialog', { name: 'Bob asks for control' })).getByRole('button', { name: 'Deny' })).toBe(deny)
     expect(document.activeElement).toBe(deny)
     expect(captures.isConnected).toBe(true)
     expect(composer.isConnected).toBe(true)

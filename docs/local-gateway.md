@@ -233,8 +233,8 @@ in `internal/localgw/backend.go`. Their lost response may follow a committed wri
 so uncertainty surfaces immediately. A subsequent explicit request can
 reconnect. A call with no answer after 60 seconds fails with `-32004`
 `server did not answer <method> within 1m0s` and is not retried;
-`home.upload`, `home.download`, `files.upload` and `terminal.file`, which
-carry up to 64 MiB, and `workspace.import`, whose first fetch of a large repository is
+`home.upload`, `home.download`, `files.upload`, `files.download` and
+`terminal.file`, which carry up to 64 MiB, and `workspace.import`, whose first fetch of a large repository is
 slow, get 15 minutes. `agent.login.result` waits for a Claude Code
 sign-in: up to 10 minutes for its terminal to open, 5 for its container to
 start and 15 for the sign-in after that, so it gets those 30 minutes plus 60
@@ -590,10 +590,13 @@ the same capability and member-authorization checks regardless of transport.
 
 `run.get` adds `pull_requests`: each pull request the session opened, newest
 first, as the server last recorded it (`repo`, `repository`, `number`, `url`,
-`state`, `merged_at`, `checked_at`), without asking GitHub. `run.pr.status`
-refreshes that record. A pull request the agent opened with `gh` is recorded
-once the server finds it by the session line in its description, after a
-report of the agent or on a `run.close_check`
+`state`, `title`, `head_branch`, `base_branch`, `draft`, `merged_at`,
+`checked_at`), without asking GitHub. `title` and the branches are absent
+until the server has read them. `run.pr.status` and `run.pr.feedback`
+refresh that record, and a pull request watch records what changed. A pull
+request the agent opened with `gh` is recorded once the server finds it by
+the session line in its description, with its branches read once from
+GitHub, after a report of the agent or on a `run.close_check`
 ([coordination.md](coordination.md#native-git-and-pull-requests)).
 
 `account_member_id` on a session snapshot is the account the session uses.
@@ -1282,7 +1285,7 @@ retention, so a closed interactive session is unavailable to `run.relaunch` imme
 ### `GET /api/v1/capabilities`
 
 ```json
-{"gateway":"local","methods":["*","run.repos"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"local","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
  "local":["daemon.install","daemon.status","edge.claim","edge.hostkey","edge.join","edge.link",
           "edge.login","edge.logout","edge.servers","edge.status","forward.start",
           "forward.status","forward.stop","git.identity","link.apply","link.repo",
@@ -1296,14 +1299,18 @@ The server gateway answers the same shape with no `local` field because it
 cannot run verbs on the browser's machine:
 
 ```json
-{"gateway":"server","methods":["*","run.repos"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"server","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
  "version":"v1.2.3","commit":"abc1234"}
 ```
 
-`methods` is `["*", "run.repos"]` because both transports dispatch every
-control-channel method; `run.repos` is not a method but marks a gateway whose
-sessions carry `repos` (`cfd session --repo`), which the SPA checks before showing a
-repo picker. `ws` lists the WebSocket surfaces served; `local` is the sorted
+`methods` starts with `"*"` because both transports dispatch every
+control-channel method. `run.repos` and `files.ops` are not methods. `run.repos`
+marks a gateway whose sessions carry `repos` (`cfd session --repo`), which the
+SPA checks before showing a repo picker. `files.ops` marks a server that serves
+`files.download`, `files.rename` and `files.remove` and takes `overwrite` on
+`files.upload` (the `file-ops` feature in `server.info`). `files.search` marks
+a server that serves `files.find` and `files.search` (the `file-search`
+feature). Each is listed only when `server.info` lists its feature. `ws` lists the WebSocket surfaces served; `local` is the sorted
 `/local/v1` verb list, absent where there are none. A client probes this
 descriptor rather than hard-coding its transport. The SPA gates local linking,
 folder picking, Git operations and updates independently of shared server
@@ -1566,7 +1573,7 @@ control from another tab, it answers. While another member holds control,
 including during their reconnect window, it answers `-32003` with
 `data: {"reason":"control_held","member_id":"..."}` and the controller's
 name in the message: the request is theirs, and taking control from them is
-a dashboard action with its hold and review. An unknown request is
+the dashboard's **Request control**, which they can deny. An unknown request is
 `-32000`.
 
 A sudo request is answered whoever holds control. `allow-once` needs the
@@ -1687,7 +1694,12 @@ The dashboard also calls these methods through the same route:
 | `files.tree` | `{"workspace_id":"...","run_id":"...","path":"src"}` (`run_id` optional; an empty, omitted or `"."` path is the root) | `{"entries":[{"name":"main.go","kind":"file","size":1234},...]}` |
 | `files.read` | `{"workspace_id":"...","run_id":"...","path":"README.md"}` (`run_id` optional) | `{"content":"...","truncated":false,"binary":false,"size":1234,"revision":"<sha256>","writable":true}` |
 | `files.write` | `{"workspace_id":"...","run_id":"...","path":"README.md","content":"...","revision":"<sha256>"}` (`run_id` optional; an empty `revision` creates a new file) | the same `FileRead` shape as `files.read`, for the saved bytes |
-| `files.upload` | `{"workspace_id":"...","run_id":"...","path":"assets/logo.png","content_base64":"..."}` | empty result |
+| `files.upload` | `{"workspace_id":"...","run_id":"...","path":"assets/logo.png","content_base64":"...","overwrite":false}` (`overwrite` optional) | empty result |
+| `files.download` | `{"workspace_id":"...","run_id":"...","path":"assets/logo.png"}` (`run_id` optional) | `{"content_base64":"...","size":1234}` |
+| `files.rename` | `{"workspace_id":"...","run_id":"...","from":"assets","to":"img/assets"}` | empty result |
+| `files.remove` | `{"workspace_id":"...","run_id":"...","path":"img/assets"}` | empty result |
+| `files.find` | `{"workspace_id":"...","run_id":"..."}` (`run_id` optional) | `{"paths":["README.md","src/main.go",...],"truncated":false}` |
+| `files.search` | `{"workspace_id":"...","run_id":"...","query":"TODO","regex":false,"case_sensitive":false}` (`run_id`, `regex` and `case_sensitive` optional) | `{"matches":[{"path":"src/main.go","line":12,"text":"// TODO: retry","match_start":3,"match_end":7},...],"truncated":false}` |
 | `files.diff` | `{"run_id":"...","path":"README.md"}` | `{"patch":"...","truncated":false}` |
 | `config.roots` | `{}` | `{"roots":[{"harness":"claude","display_name":"Claude Code","path":"~/.claude","runtime_ignores":["projects/","shell-snapshots/","statsig/","todos/","file-history/","history.jsonl","daemon/","transcripts/",...],"credential_names":[".credentials.json",...]}]}` |
 | `config.tree` | `{"harness":"claude","path":"."}` (`path` may be omitted, empty, or `"."` for the root) | `{"entries":[{"name":"settings.json","kind":"file","size":1234},...]}` |
@@ -2074,11 +2086,83 @@ revision immediately before atomic rename under Cloudfield's root lock. Base
 commits compare-and-swap the branch head. Cloudfield's locks do not serialize
 arbitrary live-agent filesystem writers. `content` is text without NUL bytes.
 
-`files.upload` adds one new file of any bytes, up to the same 64 MiB, to a
+`files.upload` writes one file of any bytes, up to the same 64 MiB, to a
 session's checkout, the dashboard's **Upload files…**. It requires `run_id` and
-**Steer**, like a session-checkout `files.write`, and never replaces a file: a path
+**Steer**, like a session-checkout `files.write`. Without `overwrite`, a path
 the checkout already has answers `-32003` `files.upload: file changed; reload
-before saving`.
+before saving`. With `overwrite:true` an existing file is replaced, keeping its
+mode, at the revision the server read just before; a change between that read
+and the write answers the same `-32003`. A file over 64 MiB is not replaced
+(`-32602`).
+
+`files.download` returns one file's bytes as base64, with the
+same **View** access and addressing as `files.read`: a session checkout with
+`run_id`, the workspace base branch without it. A file over 64 MiB answers
+`-32602` `files.download: <path> is <size> bytes, over the 64 MiB limit`.
+For a VM session whose VM is not running, such as one asleep, it reads the
+last snapshot the server recorded, as `files.read` does, and wakes nothing:
+a text file there has had the line-ending and `working-tree-encoding` rules
+of `.gitattributes` applied, so it can differ from the file in the checkout;
+a binary file is exact.
+
+`files.rename` and `files.remove` change a session's checkout only: they
+require `run_id` and **Steer**, like a session-checkout `files.write`, and hold
+a sleeping VM session awake the same way. `files.rename` moves a file, a
+symlink (the link itself) or a folder with everything in it, and makes missing
+parents of `to`. It never replaces: an existing `to` answers `-32003`
+`files.rename: the destination already exists`, and moving a folder into
+itself or a name the filesystem refuses as too long is `-32602`. `files.remove` deletes a file, a symlink (not its target)
+or a folder with everything in it. A missing `from` or `path` answers `-32000`
+`<method>: the file or folder does not exist`. A checkout that is gone
+answers `-32004` `<method>: this session's checkout was removed; pull the
+branch to edit its files`, and any other failure `-32004` with the error
+itself. Neither follows a symlink in a path, and no path may name `.git`. A
+session whose VM runs a guest older than the server answers `-32004` with the
+reason and the remedy: close the session and relaunch it.
+
+`files.find` and `files.search` take the same **View** access and addressing
+as `files.tree`, for a quick open and a find in files. `files.find` returns
+the slash-separated path of every file the tree shows, sorted: for a session
+checkout its tracked, untracked and ignored files, without a folder ignored as
+a whole, a symlink, a file reached through a symlinked folder or a deleted
+file; for the base branch every file of the branch. A path over 4,096 bytes is
+left out. Past 50,000 paths or 8 MiB of them it returns the first that fit and
+`truncated:true`.
+
+`files.search` reads the files `files.find` returns: a session checkout as it
+is on disk, untracked and modified files included, and the base branch as
+committed. It returns each matching line with its path, its 1-based `line`, and
+`text`: the line without its line ending, cut to at most 400 bytes around the
+line's first match, with bytes that are not UTF-8 shown as U+FFFD.
+`text[match_start:match_end]`, counted in UTF-8 bytes, is that match. `query` is
+a fixed string, or with `regex:true` a regular expression in
+[RE2 syntax](https://github.com/google/re2/wiki/Syntax): `\d`, `\w` and `\b`
+work, backreferences and lookaround do not. It matches regardless of case,
+Unicode letters included, unless `case_sensitive:true`. A symlink, a file over
+8 MiB and a binary file (a NUL byte in its first 8,000 bytes, as git decides)
+are skipped. A line is searched in its first 1 MiB; a long or complex query
+searches less of it, down to its first 16 KiB, so that no line takes more than
+a fraction of a second. Results are sorted by path, then line. At most 1,000
+lines come back; more matching lines, or more files than `files.find` returns,
+set `truncated:true`. A query that is empty, over 1,000 bytes, or holds a
+newline or NUL byte answers `-32602` `invalid search query: ...`, as does a
+regular expression RE2 refuses, with its message, such as
+``invalid search query: error parsing regexp: invalid escape sequence: `\1` ``,
+and one that compiles to over 1,000 RE2 instructions, such as one of large
+repeat counts: `invalid search query: this pattern is too complex`. The server,
+and each VM, reads files for at most 4 searches at once; a search that runs
+past 10 seconds, its wait for a turn included, answers `-32004`
+`files.search: the search took longer than 10 s; narrow the query`.
+
+For a VM session whose VM is not running, both answer from the last snapshot
+the server recorded, as `files.read` does, and wake nothing. A session whose VM
+runs a guest older than the server answers `-32004` with the reason and the
+remedy: close the session and relaunch it. A session checkout or recorded
+snapshot that is gone answers `-32004` `<method>: this session's checkout was
+removed; pull the branch to see its files`, a workspace without a repository
+`<method>: workspace has no repository yet`, and any other failure `-32004`
+with the error itself, which names a file from its checkout or the server's
+data folders, never by its full path on the server.
 
 `config.roots`, `config.tree`, `config.read`, `config.stat`, `config.write`,
 and `config.import` always address the authenticated member's own persistent
@@ -2328,7 +2412,8 @@ the worktree. A file the fork point declares `eol=crlf` is therefore compared
 after the same line-ending conversion that checked it out. A linked worktree
 (`git worktree add`) inside the checkout is another checkout of the
 repository, not a change: its directory is left out of all of them and of
-`files.tree`, whatever the checkout's ignore rules say.
+`files.tree`, `files.find` and `files.search`, whatever the checkout's ignore
+rules say.
 
 No git process the server runs on a checkout runs a program that the
 checkout or a repository inside it configures. The stats compare a tracked
@@ -3412,8 +3497,11 @@ These tell a client what to re-read; none carries the full state.
 
 - `run.pr`: a pull request recorded for the session was opened through
   `run.pr.create` or found as one its agent opened with `gh`, or a
-  `run.pr.status`, `run.pr.merge` or that search found its state or
-  `merged_at` changed. A read that changes nothing, and a pull
+  `run.pr.status`, `run.pr.feedback`, `run.pr.merge`, pull request watch or
+  that search found its state, `merged_at`, title, draft state or branches
+  changed. A watch's reused read older than the record counts only for a
+  merge.
+  A read that changes nothing, and a pull
   request the session has no record of, publish nothing. `merged_at` is present
   once GitHub reports the merge. Re-read `run.pr.feedback`.
 
@@ -3571,11 +3659,11 @@ resize, control, geometry, and acknowledgements.
    targets, concurrent requests, and requesters without current Steer authority.
    Disconnected holders and interactive holders still awaiting their control
    acknowledgement are also refused.
-   After a continuous three-second hold, the exact requesting attachment sends
+   Three seconds after `start`, the exact requesting attachment sends
    `confirm` with the same ID. Early or foreign confirms are refused. Nothing
    is granted without confirmation, even if the hold deadline has passed.
-   Early release sends `cancel`; release after confirmation does not. Escape,
-   blur, or leaving the terminal may explicitly cancel either phase.
+   The dashboard sends `cancel` from **Cancel** or Escape in either phase, and
+   when the requester leaves the session.
 
    Confirmation starts a seven-second server-timed review. The targeted holder
    sends `accept` or `deny` with the same takeover ID and its exact

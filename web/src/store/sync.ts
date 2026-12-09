@@ -372,9 +372,9 @@ export async function hydrate(
     }
     else if (unknownLink) redirectRoute(store, { name: 'board', params: {} })
     else if (linked) {
-      // A link that opened on a panel learns the main view beside it, so Back to its entry returns there.
+      // A link learns the main view beside a panel it opened on, and the repo its Changes shows, so Back and a reload return there.
       const params = withMain(current.tiles, current.route.params, viewContext(current))
-      if (params.main !== current.route.params.main) store.setState({ route: { ...current.route, params } })
+      if (params.main !== current.route.params.main || params.repo !== current.route.params.repo) redirectRoute(store, { ...current.route, params })
     }
     s.setUnreachable(null)
     allowSnapshot(store)

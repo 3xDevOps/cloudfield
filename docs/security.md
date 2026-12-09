@@ -1231,11 +1231,12 @@ container that mounts the home can read them, and saved images leave them out.
 
 ### Session file uploads
 
-**Upload files…** in a session's **Files** needs permission to steer the session and
-writes into its checkout. An uploaded file is part of the session's changes, and
-so of what it commits and publishes, unless the repository ignores it. Files
-lists ignored files too, and anyone who can view the session can read any file in
-its checkout, a `.env` included. Keep a value viewers must not see as a
+Uploading, renaming, moving and deleting in a session's **Files** need
+permission to steer the session and change its checkout. An uploaded file is
+part of the session's changes, and so of what it commits and publishes,
+unless the repository ignores it. Files lists ignored files too, and anyone
+who can view the session can read any file in its checkout, a `.env`
+included. Keep a value viewers must not see as a
 workspace secret and out of files.
 
 ### Dictation

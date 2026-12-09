@@ -878,9 +878,10 @@ mode), the header's primary action when there is one, and **More**. Under it
 the tabs **Chat**, **Terminal** and **Changes** fill a 44px row; a Standard
 session orders them **Terminal**, **Chat**, **Changes**. **Changes** carries
 the muted `+N −M` of the latest snapshot, unless it was truncated, and drops
-it below 400px while a fourth tab shows. The pull request, with its checks,
-feedback and **Watch PR**, would crowd the tabs, so it sits in a 44px row of
-its own under them on the Changes tab only. A session on an added login, on
+it below 400px while a fourth tab shows. The lead pull request, with its checks,
+**Watch PR** and **+N PRs**, would crowd the tabs, so it sits in a 44px row of
+its own under them on the Changes tab only; **+N PRs** opens the Details sheet
+at **Branch and pull requests**. A session on an added login, on
 a default login billed per use, or moved to another account by a fallback,
 has the account on a line of its own
 under the title (from a server with the `logins` feature, or for a run that
@@ -1552,8 +1553,8 @@ What gives way first:
   ([Session tiles](#session-tiles)).
 - **The session header** is one row sized from its own width: under 560px
   the reason and what follows it leave. A row that still overflows folds the
-  view menu's name and the state's label, then its pull request into **More**,
-  then its panel switches into a **Panels** menu ([Header](#header)).
+  state's label, then its pull request into **More**, then its panel switches
+  into a **Panels** menu ([Header](#header)).
   Above that the mode, the permission badge, the **Always allow on** badge
   (while `auto_allow` is set; its title says who turned it on and when; a
   phone's subtitle puts "· Always allow on" after the state instead),
@@ -1692,7 +1693,7 @@ Removal also repairs the selection and open route before any refresh awaits.
 - **Branch and pull request hints are counters.** `git.branch` and
   `run.pr` bump a per-session `gitSeq` and `prSeq`
   (`src/store/workflow-signals.ts`). A view that shows that state keys its
-  `run.git.log` or `run.pr.feedback` re-read when the counter changes (a
+  `run.git.log`, `run.pr.feedback` or `run.get` re-read when the counter changes (a
   store subscription on `gitSeq[runID]`) instead of polling.
 - **A failed hydration retries** on the same backoff, and the affected panes
   say the server is unreachable rather than animating skeletons forever. That
@@ -3750,7 +3751,7 @@ Every way into a session navigates to `run`: board card, sidebar row, session li
 palette, feed entry, approval, conflict chip, template, and the launch and
 onboarding forms. A view the address does not name is the one the member last
 chose for the session, else `defaultView`. On a desktop, choosing a view
-means picking a main view in the [view menu](#header) or with `[` or `]`, or
+means picking a main view in the [Main view tab](#header) or with `[` or `]`, or
 following a link or command that names one; a panel switch, or a link or
 command that names a [panel](#panels) view, such as Review changes or a file
 path, opens the panel and changes no choice. On a phone, picking a tab and
@@ -3864,9 +3865,10 @@ selection follow. A phone (under 768px) shows the route's session alone, with
 no tile control: `TileArea` draws the one tile that shows it, without its
 strip, and the layout still follows the route.
 
-A tile is two 32px rows (44px on a coarse pointer) over the view: the strip
-(`tab-strip.tsx`), then the session's [header row](#header). Neither moves
-when the focus does. The strip is a `tablist` named "Sessions in this tile":
+A session tile is two 32px rows (44px on a coarse pointer) over its view:
+the strip (`tab-strip.tsx`) and the session's [header row](#header). Its
+[Main view tab](#header) hangs from the header row over the top-left corner
+of the view. None moves when the focus does. The strip is a `tablist` named "Sessions in this tile":
 
 - Each tab shows the state dot, the agent's glyph, the title and a lock for a
   protected session; its tooltip is the full title, then the state and
@@ -3919,11 +3921,11 @@ foot adds "or drag a session or a view here".
 
 A session shows each view once. A view that another tile shows, as its
 active tab's main view or as a [panel](#panels) beside it, carries an arrow
-in the view menu, the panel switches and the picker, with the tooltip
+in the Main view tab, the panel switches and the picker, with the tooltip
 "On screen in the tile at right" (or left, above, below) or "In a parked
 tile". Hovering or focusing it draws a dashed sky outline on that tile, and
-choosing it focuses that tile. A view held by a background tab has no arrow;
-choosing it activates that tab.
+choosing it focuses that tile, which keeps the repo its Changes shows. A
+view held by a background tab has no arrow; choosing it activates that tab.
 
 **Focus.** A pointer press in a tile, or focus that follows a `Tab` key
 press, focuses it. The focused tile's strip is on `--canvas` with a 2px sky
@@ -4035,17 +4037,12 @@ agent's last terminal or Enhanced session title,
 line, else the task's first line cut at 120 characters, with a lock for a
 protected session. The row holds, from the left:
 
-- On an Enhanced session, on the tile that carries the session's controls,
-  the [multiplayer controls](#multiplayer-controls).
-- The view menu: the main view's icon and name, which open a menu of the
-  session's main views, Chat and Trace for Enhanced, Terminal and Chat for
-  Standard.
+- On an Enhanced session that someone else watches or controls, on the tile
+  that carries the session's controls, the
+  [multiplayer controls](#multiplayer-controls), then a 1px seam.
 - The state's dot and label. On the tile that carries the session's
   controls, from 560px of row width, they are the
-  [Session tree panel](#session-tree-panel)'s chip. Beside a login or a
-  per-use badge, when the row is still full the label folds to its dot,
-  first of anything, and stays the accessible state; it returns once the
-  reason's room holds it.
+  [Session tree panel](#session-tree-panel)'s chip.
 - From 560px of row width, the reason, then `repo +N` on a
   [multi-repo session](#multi-repo-sessions), the mode ("Standard"; the
   tooltip adds the `agent.list` display name, `run.model` and `run.effort`,
@@ -4066,11 +4063,13 @@ protected session. The row holds, from the left:
   `account_login` id once that login is removed, as the activity line
   names it), or "login default" when its default login is billed per use
   (an API key, a Console profile, or a key that `~/.claude/settings.json`
-  signs in with). It truncates only past half the row, with the full line as
-  its tooltip. Under 560px it stays only where it says who pays: on
-  another member's account, or on a login billed per use; below 800px a
-  teammate's reads "`<name>`'s login `<login>`". A session on a login
-  billed per use (`account_login_per_use`) has a **Billed per use** badge,
+  signs in with), with the full line as its tooltip. Where it says who
+  pays, on another member's account or on a login billed per use, it
+  truncates past half the row, and below that only once every other part
+  has folded (the last step below), and stays under 560px; below 800px a
+  teammate's reads "`<name>`'s login `<login>`", keeping " (fallback)". A
+  session on a login billed per use (`account_login_per_use`) has a
+  **Billed per use** badge,
   led by a coins icon (`PerUseBadge`, the same on every surface), whose
   tooltip and accessible name say "Billed per use to Ada's account, login
   console". Below 800px of row width the
@@ -4082,16 +4081,35 @@ protected session. The row holds, from the left:
 - The actions, listed below. The [panel switches](#panels) show on every
   tile; the rest only on the tile that carries the session's controls.
 
-When the row still overflows, it folds one part at a time: first its words,
-so the view menu shows only its icon and the state's label, alone or in the
-Session tree chip, only its dot, both still read out; then the pull request
-moves into **More**, as it does under 560px; and only then do the panel
-switches become one **Panels** menu button. The multiplayer controls keep
-their width. What is folded is always the first parts in that order, and a
-folded part comes back, the last folded first, once the reason's room holds
-what it took. A switch that folds with the keyboard on it hands the keyboard
-to **Panels**, and **Panels** or one of its items that unfolds hands it to the
-same view's switch, else the first.
+When the row still overflows, `useRowFold` folds one part at a time, in one
+order:
+
+1. The account line naming the viewer's own login, not billed per use,
+   which leaves whole, as it does under 560px.
+2. The multiplayer controls' watcher pile.
+3. The row's words: the state's label, alone or in the Session tree chip,
+   shows only its dot, still read out.
+4. The multiplayer controls' words, in three steps: short words, then none,
+   then no countdown ([Multiplayer controls](#multiplayer-controls)).
+5. The pull request and its **+N PRs**, which move into **More**, as they do
+   under 560px.
+6. The panel switches, which become one **Panels** menu button.
+7. The account line on another member's account or a login billed per
+   use, which then truncates to what the row has left; under 800px, where
+   the per-use badge ("Per use · yours") names who pays instead, the badge
+   keeps only its coins, with the same tooltip and accessible name.
+
+What is folded is always the first parts in that order. A part's room is how
+much the row's content, all but the reason, narrowed when it folded; a folded
+part comes back, the last folded first, once the reason's room holds that and
+2px more. A part measured before the row crossed 560px or 800px, or before
+the session moved onto or off the viewer's own login, or folded as the row
+was laid out for a new width, or a multiplayer controls' part whose words
+have changed since, is measured again.
+The row watches every part it holds, including one that appears later. A
+switch that folds with the keyboard on it hands the keyboard to **Panels**,
+and **Panels** or one of its items that unfolds hands it to the same view's
+switch, else the first.
 
 The header spans the whole tile, above the panels and any docked Details,
 Session tree or subagent inspector, so opening or closing one moves none of
@@ -4127,14 +4145,16 @@ The actions, in order:
    lease, **Answer** focuses the docked request on Chat or reveals the
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. On the Terminal view there is no terminal action in
-   the header; the toolbar has **Take control**. Session rows and Details cards
+   the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
 2. The [panel switches](#panels), then a 1px seam.
 3. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
 4. **More** (`components/run-actions.tsx`, an icon button): every
    session verb from `lib/commands.ts` except **Send a message to the agent…**,
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
-   the mode switch, **Open in editor…**, **Captures…** and
+   the mode switch, **Open in editor…**, **Release control** for an owner
+   alone in control ([Multiplayer controls](#multiplayer-controls)),
+   **Captures…** and
    **Raw events…**, then **Close
    session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
    and **Free sandbox…** confirm first. Where the server offers
@@ -4181,34 +4201,74 @@ line, and `not_switchable` hides the item. Every error toast goes through
 package names (`run.mode.switch: scheduler: `) and keeps the server's
 sentence.
 
-The view menu (`MainViewMenu`) is a button named "View: Chat" (or the shown
-view) that drops a radio menu of the main views; `[` and `]` cycle them on a
-desktop tile. A phone has its own header and tabs; see
+The Main view tab (`MainViewTab`) picks the view that fills the tile. It
+hangs 32px (44px on a coarse pointer) from the header's left end, or from
+the last line between the header and the view, over the top-left corner of
+that view, which runs up to the line beside it. The line opens over the tab
+and bends into its right wall along an 8px curve, inside which the view
+shows. It is a
+`tablist` named "Main view" with one icon part per main view, in `mainViews`
+order: Chat and Trace on an Enhanced session, Terminal and Chat on a
+Standard one. Each part is named for its view, which its tooltip shows;
+the current part sits on a raised pill that glides to the next one picked.
+Arrow keys move between the parts without switching; Enter, Space or a
+click switches, and the keyboard stays on the part. `[` and `]` cycle the
+main views on a desktop tile. The view's pane carries the tab's size as
+`--main-tab-w` and `--main-tab-h`, which the `pl-tab-*` and `pt-tab-*`
+utilities in `index.css` add to a padding, so the row in the view's
+top-left corner keeps it clear: Chat's first row, the Changes branch card
+and the Terminal's sleep notice start under the tab, and the top bars of
+Trace, Terminal, Changes, Files and Browser start right of it. Trace's
+stats start right of the tab in one row and under it when they stack. Only that row
+makes room. `tab-room-first` takes the room from every row under the first
+one shown in a column, `clear-of-tab` from a column beside another (the
+Files editor beside its tree, the diff beside its file list), and
+`tabRoomWhileUp` (`lib/hooks.ts`) gives a bar that sticks to the top of a
+scroller under other rows (the Changes summary strip, the Files toolbar)
+room only while it sits beside the tab. Content scrolled up passes under
+the tab. The pane is isolated, so
+no layer of a view rises over the tab. A tile whose main view
+is a panel view marks no part. A phone has its own header and tabs; see
 [Phone session](#phone-session).
 
-A session with a pull request shows it before the primary action
+A session with a pull request shows one of them before the primary action
 (`pull-request.tsx`), and under **More** in a row under 560px or one that
-folded it: `#412`, a link to the pull request on GitHub, then the
-state of its checks as a button, **2 failing**, **Checks running**, **Checks
-passed** or **No checks**, and **Merged** or **Closed** once it is. Failing
-wins over running, and running over passed. An answer that failed part-way,
-or stopped at its limit of 100 checks, may be missing some: it still reports
-a failure it saw, and otherwise reads **Checks incomplete**, never passed. A
-row under 480px wide keeps the dot and the failing count. The panel is
-mounted beside the header, not in that row, so a send waiting for control
-survives the row leaving while the composer has focus on a phone. The server stores no pull request, so the
-dashboard reads it (`routes/diff/publish-pr.ts`): `run.pr.feedback` for the
-pull request from the checkout's branch on its GitHub remote into the session's
-base branch, the same target the Publish dialog fills in, or one a member
-typed into that dialog and found or opened a pull request at. It asks once
-when the session page opens, every 60
+folded it. The first that matches leads:
+
+1. A tracked open pull request (below): the primary repo's, else the one
+   with the worst checks, failing, then running, then the rest.
+2. The newest open one the server recorded.
+3. The primary repo's tracked one, else the newest.
+
+The lead is `#412`, or `api#412` on a
+[multi-repo session](#multi-repo-sessions), a link to the pull request on
+GitHub. An open one adds the assistant's button and **Watch PR**, then,
+when it is the tracked one, the state of its checks as a button, **2
+failing**, **Checks running**, **Checks passed** or **No checks**, and
+otherwise a muted **Open** or **Draft**. A merged or closed one adds only a muted **Merged**
+or **Closed**. Failing wins over running, and running over passed. An answer
+that failed part-way, or stopped at its limit of 100 checks, may be missing
+some: it still reports a failure it saw, and otherwise reads **Checks
+incomplete**, never passed. A row under 480px wide keeps the dot and the
+failing count. A session with more than one pull request adds **+N PRs**
+("+1 PR" for one), the number of the others, led by a failed dot when another repo's tracked one
+has failing checks; it and the **More** item "All pull requests (10)" open
+[Details](#details) at **Branch and pull requests**. **More** names the
+lead as "Pull request #412" with its checks or state. An ended session
+keeps its lead, read from what the server recorded. The panel is mounted
+beside the header, not in that row, so a send waiting for control survives
+the row leaving while the composer has focus on a phone. The tracked pull
+request of each repo is read live (`routes/diff/publish-pr.ts`):
+`run.pr.feedback` for the pull request from the checkout's branch on its
+GitHub remote into the session's base branch, the same target the Publish
+dialog fills in, or one a member typed into that dialog and found or opened
+a pull request at. It asks once when the session page opens, every 60
 seconds while the page is visible, after each push or creation in the
 dialog, and at once on a `run.pr` or `git.branch` event for the session. The header and the [git card](#changes-view-and-publish)
 share one poll per session however many of them are mounted. It re-reads `run.git.status` only when the answer says the branch or
 HEAD moved. Both calls execute `git` and `gh` in the session's sandbox, so the
-check state exists only while the session is `running` or `needs-attention`: a
-session that leaves those states keeps the link and drops the state, and a page
-loaded after that shows neither. The board and sidebar show no pull request.
+check state exists only while the session is `running` or `needs-attention`.
+The board and sidebar show no pull request.
 See
 [Changes view and Publish](#changes-view-and-publish) for the panel the button
 opens.
@@ -4239,8 +4299,9 @@ also names the main view beside it (`&main=`), so Back and Forward return to
 that main view with that panel open, unless another tab of the session shows
 that main view: the panel's tab then keeps its own. A link's `file`, `line`, `column` and `diff` reach only the panel the
 address names; the other panels get the session alone. Changes keeps the
-repo its tab holds while other views and panels open, until a navigation to
-Changes names another repo, or none, which shows the primary repo.
+repo its tab holds whatever opens it or brings it forward; only a pick in its
+**Repos** strip, a file link, Back and Forward change it, to the repo they
+name, or the primary repo when they name none.
 
 Each session's open panels are remembered per signed-in member in
 `runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
@@ -4263,7 +4324,8 @@ The panels stack in one column, Changes, Files, Browser, Terminal from the
 top. Each has a header with its name, which can be dragged into a tile;
 **Open `<view>` in its own tile**, or **Open `<view>` in a new tab** where
 the tile area has no room to split the tile, which moves the keyboard to
-the heading of the tile the view lands in; and **Close `<view>`**, which
+the heading of the tile the view lands in and keeps the repo picked in
+Changes; and **Close `<view>`**, which
 moves it to the view's switch, or to **Panels** while the switches are
 folded. A splitter between two panels shares their height, at least 120px
 each; until resized, Changes starts at 1.5 times the height of Files or
@@ -4275,10 +4337,15 @@ main view, raised, with a shadow, leaving at least 240px of it uncovered on its 
 (`uncoveredWidth`, as the floating assistant does) but never under 320px
 wide. Where the tile has no room for those 240px beside 320px, the column
 covers the whole main view, however narrow, and has no "Resize panels",
-rather than leave a strip of it; the covered view is inert, the View menu
-checks no view, and **Reply**, **Answer**, `c` and a view picked in that
-menu to show in this tile close the column's panels to reach it. Details, the Session tree and a subagent's
-inspector dock only where room for 560px of main view beside a 320px column
+rather than leave a strip of it. That column starts at the header's line,
+under the Main view tab, and its first title row starts right of the tab;
+the covered view is inert,
+the tab marks no part and its tooltips add "Closes Changes to show it"
+(naming the one panel, or "the panels"), and **Reply**, **Answer**, `c`,
+a part of that tab picked to show its view in this tile, and the view's
+part or switch pressed, or the view picked, in another tile close the
+column's panels to reach it. Details, the Session tree and a subagent's inspector
+dock only where room for 560px of main view beside a 320px column
 is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at
 the assistant's left edge, so both show. The room left of the assistant
@@ -4301,38 +4368,112 @@ its own, and the panels a tab keeps for a desktop are not shown
 Enhanced sessions show who controls the agent's session and who watches it
 (`routes/run/multiplayer-controls.tsx`), on every view. A desktop draws
 `PresenceControls` first in the header row, on the tile that carries the
-session's controls:
+session's controls. It reads as a sentence with one action:
 
-- Each watcher is an `Avatar` named by its tooltip.
-- The controller's avatar has a sky ring. When this tab controls, the
-  avatar is the **You control** menu, which holds **Release**; the words show
-  once the row is 960px wide.
-- Otherwise the existing `ControlButton` follows the controller: take a free
-  lease, or hold for three seconds to request an occupied one. A member who
-  may not steer reads **View only** where the words show.
-- The connection word shows only while the stream is not live.
-- While a teammate holds to request control, a 2px red line fills along the
-  row's bottom edge (`progressbar` "A teammate is holding to request
-  control"); under reduced motion it is full at once.
+- The controller's `Avatar` with an accent ring, then who controls
+  (`usePresenceSummary`): **You control**, **Bob controls**, **Nobody
+  controls**, **Your other tab controls** (its title adds since when),
+  with **(last known)** while presence is stale or failed. The holder comes
+  from the run's `controller_member_id`, which the `run.controller` event
+  updates at once. Only on a gateway without that field does it wait for the
+  10-second presence poll, reading **Checking control…** until it loads and
+  **Control unknown** if it fails; Details' **In control** row reads
+  **Checking…** and **Unknown**, and adds **(last known)** when the words
+  are stale.
+- While the stream is not live, the amber connection word after a dot,
+  which stands in for **(last known)** here and on the phone strip.
+- `ControlButton`, or **View only** for a member who may not steer. A
+  protected session adds its lock; otherwise the title and screen-reader
+  text give the reason: a viewer, or another member's session in a
+  workspace where only admins steer others'.
+- The watchers other than this member and the controller, as one ghost
+  button: an eye, up to three avatars and **+N**, or on a row under 832px
+  the eye and a count. Its tooltip counts them as others watching, since
+  Details' **Watching** row also lists you. It opens Details at the people
+  card, which names everyone.
+
+The group never narrows: its words neither wrap nor truncate, and a name
+shows whole or not at all. The state line's reason and mode give way first;
+then the header row folds the group in four steps, among its own parts
+([Header](#header)):
+
+1. The pile goes, and while the stream is down so does the action the
+   connection word already rules out.
+2. The words shorten to a form that keeps the name: **You**, **Bob**,
+   **Nobody**, **Asking Bob**, **Bob has 6s**, **Bob asks**, or **Bob
+   controls** beside the connection word or **View only**, so the name
+   never reads as the one reconnecting or the one who is view only.
+3. The words go and the ringed avatar stays, its initials and color saying
+   who, with a countdown beside it (**has 6s**); with nobody in control,
+   the action says it alone. With the stream down, or beside **View only**,
+   the avatar goes too, since it would read as the one reconnecting or the
+   one who is view only.
+4. The countdown goes.
+
+The countdown's digits each keep the widest digit's width, as the font has
+no tabular figures, so a tick never changes what the row folds. The whole
+sentence stays in the title and for screen readers.
+
+A session that cannot be steered and that nobody else watches draws neither
+the group nor its seam.
+
+An owner alone sees none of it (`useSharedPresence`, the rule the phone strip
+uses): with nobody else watching and no other member or tab in control,
+their first message takes free control. It appears when a teammate opens the
+session, someone else or another tab holds control, the stream drops
+(**Reconnecting** or **Offline**), or control or presence fails. A member who
+does not own the session always has it, so **Release** stays reachable. An
+owner alone who holds control releases it with **Release control** in the
+header's **More** menu, which lists it only then.
+
+`ControlButton` (`routes/terminal/control-button.tsx`) is one secondary
+button shared by the header, the phone strip and a Standard session's
+terminal toolbar. Its label is what a click does:
+
+- **Take control** takes a free lease.
+- **Request control**, while someone else holds the lease, sends
+  `start` (`use-takeover.ts`). The hook sends `confirm` itself three seconds
+  later, and the controller then has seven seconds to answer.
+- **Cancel** (named "Cancel request") withdraws the request in either phase,
+  as Escape does from anywhere on the page. Switching tabs or apps does not
+  cancel; leaving the session does.
+- **Release** gives control back. It is disabled while a teammate's request
+  is pending, since a release then fails the request for both people with
+  `session control generation is stale`; the dialog answers it.
+
+A press within 500 ms of the last one is ignored and a held Enter does not
+repeat, so one gesture never both requests and cancels. While a request is
+pending, an accent diagonal fill sweeps across **Cancel** over the first
+three seconds and clears for the decision. The requester's sentence reads
+**Asking Bob for control**, then **Bob has 6s to answer**, then **Waiting for
+the server’s decision…** at the deadline; the session's
+polite live region says each phase once. The holder's sentence reads **Ana
+asks for control**, its disabled **Release** fills red, and a 2px red line fills along
+the header row's bottom edge (`progressbar` named the same); under reduced
+motion the fills are full at once. When your own other tab asks, every name
+reads **Your other tab**. A denial is a muted status line, **Your request for
+control was denied.**; any other refusal is the server's error after
+**Control request failed:**.
 
 Control, stream and presence failures are lines under the row
-(`PresenceErrors`). Details' people card lists everyone by name.
+(`PresenceErrors`).
 
 A phone renders `MultiplayerControls`, a strip below the view tabs on
 Chat, Trace and Changes. It shows the controller and every watcher
-with their member name and `Avatar`, protection and the
-`ControlButton`, with **Release** on the button. A local lease acknowledgement takes precedence
+with their member name and `Avatar`, protection, the desktop's sentence
+and `ControlButton`. A local lease acknowledgement takes precedence
 over polled controller metadata; the controller's name remains visible
-beside **You control** or **You control in another tab since <time>**.
-That text appears when `run.room.status` names your member with a
-`control_session_id` other than this tab's: another tab, device or
-`cfd attach`, held since the lease's `acquired_at`.
+beside **You control**. **Your other tab controls** appears when
+`run.room.status` names your member with a `control_session_id` other than
+this tab's: another tab, device or `cfd attach`; its title adds the lease's
+`acquired_at`.
 **Multiplayer** still opens Details for shared notes and run facts.
 The strip is one row whenever the controls fit beside a 6rem roster. Only
 when they cannot, as with
 **Protected** and a connection word, do the controls wrap to a second line
 rather than overlap the roster. The roster takes the space left between
-**Multiplayer** and the controls and scrolls horizontally rather than replacing names with a count;
+**Multiplayer** and the controls and scrolls horizontally in a `FadeStrip`
+rather than replacing names with a count, so a watcher cut at an edge fades out;
 below a 34rem strip it shows avatars with the names kept for screen readers,
 and below 30rem **Multiplayer** keeps only its icon. The controller summary
 truncates at 12rem instead of wrapping. Offline or
@@ -4344,16 +4485,17 @@ it and springs each dot away from the pointer. Pointer speed adds a
 two-branch V wake, and a click or tap swells the nearby dots under a spreading
 ring. The clear bars behind text damp motion to 25%. The effect is decoration,
 so the strip is not a tab stop and takes no keys. The hook listens on the strip
-alone: `ControlButton`'s pointer capture and a touch's implicit capture keep a drag's
-moves there, and `touch-pan-y` keeps a horizontal touch drag from turning into
+alone: a touch's implicit capture keeps a drag's moves there, and `touch-pan-y` keeps a horizontal touch drag from turning into
 a pan. Events only record the pointer; each animation frame measures the strip
 and its clear bars once, moves the dots, and rewrites only those not at rest.
 When every dot is back at rest the SVG is removed and the static texture
 returns. With reduced motion the strip keeps the static texture.
 
-ACP control uses the same server-timed hold, seven-second holder dialog,
+ACP control uses the same server-timed request, seven-second holder dialog,
 cancellation and server acknowledgement as Standard sessions. Streaming updates
-do not cancel a held gesture. Explicit control choices and revocations stop
+do not cancel a request; a dropped stream does, since the server cancels a
+pending request when either side's stream goes away, so the store forgets it
+on any state but live. Explicit control choices and revocations stop
 automatic acquisition for the open stream; release carries the current lease
 generation. Takeover denials belong to the requester, not the holder.
 
@@ -4437,7 +4579,8 @@ focused or not, so focusing a tile moves nothing in its Chat. A tile on Changes,
 Files or Trace docks a one-line field under a seam: a draft's first line,
 "+N lines" when it has more, and a **Send** icon, for an
 Enhanced session this tab may steer, while the session's Chat is not on
-screen, no request is pending and the agent's stream is live. It opens to
+screen (a Chat that panels cover all of counts as not on screen), no
+request is pending and the agent's stream is live. It opens to
 the whole composer on a click or `c`, stays open when the tile loses focus,
 and folds on `Esc` in an empty field. For 400ms after
 it opens, or until the pointer moves, its toolbar takes no press: the second
@@ -5323,16 +5466,16 @@ which has no turns or timed tool calls.
 the selected shell under one toolbar, a 32px strip (44px on touch): the
 terminal tabs (**Agent**, then each shell; one menu under 768px), **+ Shell**,
 the **Tools** menu, and on the right the presence summary with
-`ControlButton` (click to take a free lease, hold three seconds to request an
-occupied one; **Release** is a primary button) and the connection word only
+`ControlButton` ([Multiplayer controls](#multiplayer-controls)) and the connection word only
 while a live session's attach is not live. On a desktop, a terminal this tab
 does not control is drawn scaled: at the text size that fits its
 controller's grid into the pane's width, scrolling when it is taller. The
 size stops at 70% of the chosen one; a wider grid scrolls sideways. Its
 presence moves to a line under the terminal that names the controller beside
-**Take control**, and the toolbar keeps the dot matrix only while this tab
-controls. The attach still asks the server for the grid the pane holds at
-the chosen text size, so **Take control** and a lone watcher get a terminal
+the control button: **Request control** while someone controls, **Take
+control** once nobody does. The toolbar keeps the dot matrix only while this
+tab controls. The attach still asks the server for the grid the pane holds at
+the chosen text size, so taking control and a lone watcher get a terminal
 that fits. Tile focus changes nothing about a terminal: a focus click sends
 no resize and no reattach. A finished session reads "Container
 removed · read-only" in muted text there.
@@ -5682,10 +5825,11 @@ and the Environment keep native xterm scrollback.
   (Terminal for a Standard session); until then it is a mirror. Other members
   start as mirrors. The server grants write only
   when no controller exists; a second tab cannot become a second writer. A
-  mirror shows who controls ("Nobody controls", "<name> controls", "You
-  control in another session since <time>", with "(last known)" while the
-  status is stale) and **Take control**. Live, acknowledged local control
-  reads "You control" with a primary **Release**, plus `--control-light`
+  mirror shows who controls ("Nobody controls", "<name> controls", "Your
+  other tab controls", with "(last known)" while the status is stale) and
+  **Take control**, or **Request control** while someone else controls
+  ([Multiplayer controls](#multiplayer-controls)). Live, acknowledged local
+  control reads "You control" with a secondary **Release**, plus `--control-light`
   dots behind the terminal toolbar while input is writable
   ([styles.md](styles.md)). They
   never change layout, and return to neutral during replay or history
@@ -6211,8 +6355,11 @@ gateway lists the `run.repos` method.
   extra repositories.
 - **Changes.** The view gains a **Repos** tab strip above it: one tab per repo
   with its changed-file count, then **All repos**. The choice is the `repo`
-  query parameter of `?run=<id>&view=changes` (a workspace id, or `all`; none
-  is the primary). The primary tab is today's view unchanged. Another repo
+  query parameter of `?run=<id>&view=changes`, also kept beside a panel
+  (`&main=changes`): a workspace id, or `all`. Without it, Changes shows the
+  primary repo when it is already in front, for a file, and on Back or
+  Forward; brought forward from elsewhere, it keeps the repo its tab holds.
+  The primary tab is today's view unchanged. Another repo
   (`repo-changes.tsx`) shows that repo's files against its base, with its own
   review comments (kept under `<session id>#<workspace id>` in `review.ts`),
   **Publish**, pull request and **Merge** (squash); every call carries `repo`.
@@ -6226,11 +6373,12 @@ gateway lists the `run.repos` method.
   primary plus `repo` (the server refuses another `workspace_id`), and open
   files are keyed by `repo` as well. The changed-file dots come from that
   repo's patch.
-- **Pull requests.** The header's pull-request group becomes one chip, **2
-  PRs**, with the worst check state of them (failing, then running, then the
-  rest). It opens a list of repo, `#number` link, state and checks, and
-  **Feedback** opens the usual panel for that repo (`repo-pull-requests.tsx`).
-  A pull request is tracked per session and repo in `publish-pr.ts`.
+- **Pull requests.** A pull request is tracked per session and repo in
+  `publish-pr.ts`. The [header](#header) leads with one of them, as
+  `api#412`, and counts the rest as **+N PRs**; [Details](#details) groups
+  every repo's branch and pull requests under the repo's name, each
+  tracked one with a button that opens that repo's checks and review
+  comments.
 - **Names.** The session header, sidebar rows and board cards read `repo +N` when
   the session has extra repos.
 
@@ -6629,24 +6777,37 @@ and applies again once there is room. Sections (`details.tsx`):
   secondary button, or "Nothing is waiting on you."
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](watches.md#session-waits)),
-  pending first, then the last resolved list. Each row has the pull request
-  link (`<owner>/<repo>#<n>`, to GitHub) or the session link, cut to two
-  lines, then "merged", "checks final" or "finished", and a badge: how a
-  resolved condition resolved ("Passed", "Merged", "Abandoned", "Reported
-  success"), or the state (Pending, Cancelled, Replaced, Expired,
-  Unreadable). Under it: the condition's summary and detail unless they
-  repeat the error; the pull request state, head commit, session status and
+  pending first, then the last resolved list under "Nothing is pending. The
+  agent last waited on:". Each row has the pull request link (`<repo>#<n>`
+  to GitHub, the repository name cut short before the number ever wraps,
+  `<owner>/<repo>#<n>` in its tooltip and accessible name) or the session
+  link, cut to two lines; while pending, "merges", "checks finish" or
+  "finishes"; and a badge: how a resolved condition resolved ("Passed",
+  "Merged", "Abandoned", "Reported success"), or the state (Pending,
+  Cancelled, Replaced, Expired, Unreadable). Under it: the condition's
+  summary and detail unless they repeat the error, and no summary for a
+  pull request merged or checks passed, or for a session that ended, which
+  the badge already says (a session closed as merged keeps its "by <name>"); the
+  pull request state when it is neither open nor the outcome (a checks wait
+  whose pull request has since merged), head commit, the session status
+  when it differs from the outcome, and
   checks the server last read, as **Required checks** when the base branch
-  requires them, else **Checks** ("4 passed, 0 failed, 1 running", or "None
-  reported yet"); **Last verified**; **Next check** while it is still
-  ahead; **Failures** ("3 in a row: <error>") with the source's own error;
-  **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
+  requires them, else **Checks** ("4 passed, 1 running", leaving out
+  zero failed, running and cancelled counts, or "None reported yet"); **Last verified** while pending;
+  **Next check** while it is still ahead; **Failures** ("3 in a row:
+  <error>") with the source's own error; **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
   delivered", or "Not delivered after N attempts: <error>"; while the
   session is still asleep, "Written to the inbox; the session has not
   started yet" with the wake's own error and since when wakes fail); why it ended,
   "Cancelled by <name>" or "Cancelled by you" when a person cancelled it;
-  and when a pending one gives up. Only the session's owner and admins get
-  what the server read and the errors. The server publishes
+  and when a pending one gives up. A finished row has a chevron button at
+  its end ("Details for <repo>#<n>") that folds it to its first line. It
+  starts folded when it neither failed nor went unreadable (no red badge),
+  it reached the agent (not only the inbox of a session that has not
+  started yet), and it carries no failed read or error; any other row
+  starts open. A row that finishes while on screen folds then too, unless
+  the person opened or closed it. Only the session's owner and
+  admins get what the server read and the errors. The server publishes
   `run.wait.changed` only when a result changes, not on every read, so a
   next check already past is left out rather than called overdue; the
   state line's `wait` is the server's own judgment of a stale read
@@ -6655,6 +6816,40 @@ and applies again once there is room. Sections (`details.tsx`):
   result, unless the linked server or member changed meanwhile or a newer
   read already replaced that condition. The section rereads the session on
   every `run.wait.changed` event.
+- **Branch and pull requests** (`branches.tsx`), always: **Branch**, the
+  session's branch, which a click copies, with a muted "now on `<branch>`"
+  under it when the checkout has moved to another branch, then **Last
+  commit**. Under them, every pull request the session opened: those
+  `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
+  agent's own `gh` ([coordination.md](coordination.md#native-git-and-pull-requests)),
+  joined on repository and number with the pull request the
+  [header](#header) tracks for the checkout's branch, whose fields win; a
+  tracked one the server has not recorded is listed too. The tracked one
+  comes first, then the other open ones, then the merged and closed ones,
+  each newest first. An open or draft one has two lines: a dot, its title as
+  a link to GitHub (`#n` alone from a server that records no title) and
+  `#n`; then its head branch, " into `<base>`" when that is not the repo's
+  base branch, and for the tracked one its checks ("1 failing", "Checks
+  running") as a button that opens its checks and review comments (text
+  on a touch screen, where the title's tap area covers that line; the
+  header and Changes open them there), or for another "Open · checked 3
+  hours ago" or "Draft · …", from when the
+  server last read it. A merged or closed one is one muted line behind a
+  done or closed dot, with "Merged 3 hours ago · fix/x into main" or
+  "Closed without merging · …" as its tooltip. Every open one shows;
+  finished ones all show up to four, else the newest three and **Show N
+  earlier**. On a [multi-repo session](#multi-repo-sessions)
+  the title reads **Branches and pull requests** and each repo is a group
+  under its name with **Changes**, which opens Changes on that repo; Last
+  commit is the primary repo's only. The list is read with `run.get` when
+  the session's page opens and again on each `run.pr` event for it, and a
+  failed read shows its error in a toast. Only the tracked pull request's
+  checks are live. On an ended session you launched or that runs on your
+  account, a visit asks `run.pr.status` once per repo that has an open pull
+  request last checked over 10 minutes ago; the server reads GitHub again
+  with the GitHub login of the member who launched it and records what it
+  finds. Other sessions, a handed-off one among them, keep their "checked
+  ... ago".
 - **Subsessions**, where the server offers `run.children` and the session has
   any: every descendant, nearest first and indented by depth, with its
   purpose, state, agent and model, "On `<name>`'s account" plus ", login
@@ -6810,7 +7005,7 @@ and applies again once there is room. Sections (`details.tsx`):
   parent's record carries no state (not loaded, not running, or not
   Enhanced), since the result is unknown. Each
   call carries `was`, the session's own choice as last read (`ownChoice`); a
-  refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
+  refusal reads the session and the launch defaults again), Created, Changed, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
   or "Removed"), Held back (the `lines` of `run.held` verbatim in plain
   text, one per line, with a warning icon in the needs-you colour by the
@@ -6844,7 +7039,7 @@ left a line under the tree and above the trace reads "Older subsessions not
 loaded" with **Show older (n)**
 (`src/routes/run/subsessions-notice.tsx`). "Workflow" in the dashboard's copy means a Claude Code workflow
 only; the panel's identifiers (`workflowOpen`, `WorkflowTree`) keep the old
-name. Its chip sits after the view menu, on the tile that carries
+name. Its chip sits after any multiplayer controls, on the tile that carries
 the session's controls and in place of the state's dot and label, ends in a tree icon, and
 mirrors the session's state: `● Working · 2 agents running` (subagents and
 workflows running at any depth, a background one included) or
@@ -7424,50 +7619,191 @@ added a team memory note" for a session's write or outcome.
 
 ## Files
 
-`src/routes/files/` is the Files explorer and editor. It combines each visible
-workspace's base branch, live session checkouts, and **Home**, the authenticated
-member's whole persistent home ([Home](#home)). `files.tree`,
-`files.read`, `files.write`, `files.diff`, and the `home.*` methods are
+`src/routes/files/` is the Files explorer and editor. The location picker at
+the top of the tree column chooses what the explorer shows: **My files**, the
+authenticated member's whole persistent home ([My files](#my-files)), then
+each visible workspace's base branch and live session checkouts.
+`files.tree`, `files.read`, `files.write`, `files.diff`, `files.upload`,
+`files.download`, `files.rename`, `files.remove` and the `home.*` methods are
 available through both the local SSH-backed gateway and the server-hosted
-WhoIs gateway. Directory requests are lazy and cached in
-`src/store/files.ts`; file content comes from `files.read` or `home.read`.
-A live session's file can switch from **File** to **Changes vs base**. The same
-tree and editor are a view of each session, scoped to that session's checkout: see
+WhoIs gateway ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
+Directory requests are lazy and cached in `src/store/files.ts`; file content
+comes from `files.read` or `home.read`. A live session's file can switch to
+**Changes**, its diff against the base branch. The same explorer and editor
+are a view of each session, scoped to that session's checkout: see
 [Files in a session](#files-in-a-session).
 
-Folder chevrons turn as a folder opens, and the empty editor pane is an
-`EmptyState` with a folder-tree icon. The tree lists each workspace's `base: <branch>` first, then its live sessions
-under **Session checkouts**, then one **Home** row; both start folded, so a
-session's tree or the home is read only when it is opened. Folder expansion is
-kept per view. The tree sits beside the
-editor from `md` up. On a phone it is the first view; once a file is open the
-editor fills the screen and **Browse** opens the tree as a side sheet.
-CodeMirror provides syntax highlighting for JSON/JSONC, JavaScript/TypeScript,
-Markdown, Python and TOML, plus find/replace. The editor renders complete
-UTF-8 text without NUL bytes up to 64 MiB; binary and oversized responses
-remain read-only.
+| File | Holds |
+| --- | --- |
+| `index.tsx` | `FilesRoute`: the scopes, the picker and the route's tabs |
+| `explorer-scope.tsx` | `ScopePicker`, the location picker |
+| `ops.ts` | `useFileOps`: one `FileOps` per scope, its calls and what it allows |
+| `explorer-provider.tsx` | `ExplorerProvider` and `useExplorer`: selection, naming, pending folders, moves, the dialogs and the transfers |
+| `explorer.tsx` | `Explorer`: the tree, its rows and its keyboard |
+| `explorer-toolbar.tsx` | `ExplorerToolbar` |
+| `entry-menu.tsx` | `EntryMenu`, a row's actions |
+| `explorer-state.tsx` | `TreeExpansion`, `useListing` and `touchedPaths` |
+| `name-row.tsx` | `NameRow`, the field a name is typed into |
+| `dialogs.tsx` | The delete, move and replace dialogs |
+| `transfers.ts` | `useTransfers` and `droppedUploads` |
+| `zip.ts` | `zipItems`, a zip built in the browser |
+| `transfer-status.tsx` | `TransferStatus`, the line under the pane |
+| `file-icon.tsx` | `FileIcon`, an icon per file type |
+| `pane.tsx` | `FilesPane`, the tree or Search beside the editor or the empty pane, its keys, and `closeTab` |
+| `quick-open.tsx` | `QuickOpen`, **Go to file**, and `rankPaths` |
+| `search.tsx` | `FileSearch`, find in files, and `byteRange` |
+| `compare.tsx` | `Compare`, the file on disk beside unsaved edits |
+| `text-menu.tsx` | `TextMenu`, the editor's right-click menu |
 
-The action label states the write target: base files show **Commit to
-<branch>…**, which opens a dialog saying the commit lands on that branch and
-is not pushed upstream, then creates one file commit (a failed commit keeps
-the dialog open with the error); live-run files show **Save**, changing the
-session's uncommitted checkout; Home files show **Save**, changing only
-the authenticated member's persistent home. Base writes need the push
-permission, run writes the steer permission, and Home reads and writes are
-always for the calling member and need the launch permission. A text file
-the member may read but not change shows **Read-only** in place of the
-action. The header names a Home file as `~/<path>`.
+`ScopePicker` is a searchable `Command` list in a `Popover`, labelled
+**Location**: **My files** under **Personal**, described as **Private to
+you, shared by all your sessions**, then under each workspace's name
+`<branch> (base branch)`, described as **Saving makes a commit on
+<branch>**, and each live session by its label, its state and age beneath
+(**Working · 15m**) and its branch in the tooltip and the search. The choice is `filesScope` in the store, kept across reloads; with
+none, or one that is gone, the active workspace's base branch shows. Opening
+a tab of another scope switches to it, and a link that asks for the home
+(`navigate('files', { home: 'open' })`, as the agent configuration prompt
+does) picks **My files**. With one scope there is no picker.
 
-Saves are explicit (**Save**, **Commit to <branch>…**, or Ctrl/Cmd-S, which
+Folder chevrons turn as a folder opens. With no file open, the editor's
+place says **Drop files here to upload to <folder>** with **Upload** and
+**New file**, and takes files dropped on it into the folder the toolbar acts
+in; a scope that cannot upload says **Select a file to view it** there.
+Folder expansion is kept per scope
+(`TreeExpansion`). `FilesPane` measures itself: from 640px the tree is a
+280px column beside the editor, starting under the Main view tab; narrower, in a phone, a panel or a narrow
+tile, it shows one at a time in the same place, both kept mounted. The tree
+shows until a file is open, then the editor, whose **Files** button, an
+arrow left, returns to the tree. The tree then has the open file's name and
+a right chevron at its top right (**Back to <name>**), which returns to it.
+CodeMirror provides syntax highlighting and find/replace. Images, PDFs,
+media, tables, Markdown, notebooks and binary files have viewers of their
+own ([Viewers](#viewers)). The editor renders complete UTF-8 text without
+NUL bytes up to 64 MiB; an oversized response stays read-only.
+
+The save action says what it writes: base files show **Commit…**, its
+tooltip **Commit to <branch>: one commit, not pushed**, which opens a dialog
+saying the commit lands on that branch and is not pushed upstream, then
+creates one file commit (a failed commit keeps the dialog open with the
+error); live-run files show **Save**, changing the
+session's uncommitted checkout; files in **My files** show **Save**,
+changing only the authenticated member's persistent home. Base writes need
+the push permission, run writes the steer permission, and home reads and
+writes are always for the calling member and need the launch permission. A
+text file the member may read but not change shows **Read-only** in place of
+the action. The header names a home file as `~/<path>`.
+
+The editor's header is two rows. The first holds the open files' tabs, after
+the narrow layout's **Files** button, in a `FadeStrip` that fades the edge
+that hides tabs. The second is one 32px row (44px on a coarse pointer) that
+never wraps. It holds the path, its folders muted and the name in the text
+colour, cut from the left first when the row is full; right after it the save
+action or **Read-only**, so the save action appears without moving anything;
+then one view switch: **File** | **Changes** for a session file, **Preview**
+| **Source** for a kind with a rendered view ([Viewers](#viewers)), and
+**Preview** | **Source** | **Changes** for both, **Changes** with the
+tooltip **Changes against the base branch**; then the viewer's controls, and
+**Word wrap** and **Find and replace** while the text editor or Compare
+shows (Compare has no **Find and replace**). Under 400px of pane width
+(a container query on the editor) the header leaves out **Download**, which
+the tree's toolbar and row menu keep, and a table's row and column count; a
+picture's size moves to a muted caption under it. Under 360px with a mouse it
+leaves out **Word wrap**, which Alt+Z and the right-click menu keep, so the
+path keeps some room beside **Save** and **Preview** | **Source** | **Changes**.
+A touch screen has neither, so there **Word wrap** stays at every width and the
+path gives way; only the save action beside a **Preview** | **Source** switch
+leaves it no room under 360px.
+
+**Word wrap** (`WrapText`, pressed while on, tooltip **Word wrap · Alt+Z**)
+wraps long lines instead of scrolling sideways, in the editor, read-only
+text and both sides of Compare. A wrapped line's later rows start under its
+text, not at its indent, and never past half the row. The indent is a hanging
+`text-indent`, so a tab after the text keeps the column it has unwrapped. It
+is one choice for every file,
+`editorWrap` in the store, kept across reloads and off until turned on. The
+editors share a CodeMirror compartment (`wrapLines`) that follows the
+store, so turning it on or off keeps the caret, the scroll position and the
+undo history. Read-only text, Compare's on-disk side included, takes focus
+(`tabindex="0"`), so its keys, Alt+Z among them, work there too. **Find and
+replace** shows its key as **Find and replace · Ctrl+F** (⌘F on macOS).
+
+A right click in the editor's text, or Control and a click on macOS, opens
+`TextMenu`, the house `Menu` at the pointer: **Cut**, **Copy**, **Paste** · **Select all** · **Undo**,
+**Redo** · **Find and replace**, **Go to file** where the location can be
+searched · **Word wrap**, a checkbox item. Every label starts after the
+checkbox's gutter, so they line up. Each shows its key the way the
+reader's keyboard writes it (`formatKeys`): Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A,
+Ctrl+Z, Ctrl+Y (⌘Shift+Z on macOS), Ctrl+F, Ctrl+P and Alt+Z. **Cut** and
+**Copy** are off without a selection, **Undo** and **Redo** with nothing to
+undo or redo, and read-only text leaves out **Cut**, **Paste**, **Undo** and
+**Redo**. A right click outside the selection first moves the caret there;
+one inside keeps it. While text is selected the caret's line is not tinted,
+since the tint would paint over the selection the menu acts on. Once an item
+runs, focus goes back to the editor with its selection, except into **Find
+and replace** or **Go to file**, which returns to the editor when it closes.
+**Copy** and **Cut** write with `navigator.clipboard.writeText`, and **Cut**
+deletes only once the copy landed. **Paste** reads with
+`navigator.clipboard.readText` and inserts at
+the selection as one undo step. Where the browser refuses or has no
+clipboard API (Firefox without clipboard reading, a denied permission, a
+plain-HTTP address), a toast says **Could not copy:**, **Could not cut:** or
+**Could not paste:** and the browser's reason, or **the browser gives this
+page no clipboard access**, then the key to use instead, such as **Press
+Ctrl+V to paste instead.** Shift and a right click leaves the browser's own
+menu, for spelling and extensions. The menu key and Shift+F10 open the menu
+at the caret. A touch screen keeps the browser's long-press menu. Compare's
+editable side has the same menu without **Find and replace**, which Compare
+has neither a key nor room for; a right click on the on-disk lines that a
+narrow Compare shows inside your edits keeps the browser's menu, whose
+**Copy** takes their text.
+
+Saves are explicit (**Save**, **Commit…**, or Ctrl/Cmd-S, which
 opens the same commit dialog for a base file); there is no autosave or
-force-save. A tab closes from its ×, a middle click, or Delete
-while it has focus. Open tabs and dirty drafts live in memory and survive
-route changes and reconnects to the same identity. A different authenticated
-member or server clears them. The browser warns before unloading dirty buffers.
-The revision is the SHA-256 of the complete bytes read. A failed or stale save
-keeps the draft and its error. On a conflict, **Reload from server** replaces
-the document and discards that draft. **Discard edits** restores the last
-successfully loaded or saved content without fetching.
+force-save. The save action shows only while the file has unsaved edits,
+and the tab then carries a dot: with a mouse in the place of the tab's ×,
+which shows while the tab is hovered or has keyboard focus, and on touch
+beside it. A tab closes from its ×, a middle click, or
+Delete while it has focus. A file opened with a single click in the tree is
+a preview tab, its name in italics: the next file opened with a single click
+takes its place. A double click on the row or the tab, or an edit, keeps it.
+A file opened from **Go to file**, Search, a link or a row's **Open** opens
+kept. Opening a file from **Go to file**, Search or a tab selects its row
+and opens the folders above it, as a click on the row does, so the
+toolbar's **Download** acts on it. Open tabs and the active one are kept in
+the browser per member (`savedFileTabs`), without the tabs of sessions that
+have ended, and come back after a reload: a session that ends leaves what is
+kept at once, and each list of the sessions the dashboard reads, a reload's
+first included, closes the tabs of sessions it shows ended, except a tab
+holding unsaved edits. Drafts live in memory only and survive route changes
+and reconnects to the same identity. A different authenticated member or
+server clears them. The browser warns before unloading dirty buffers. The
+revision is the SHA-256 of the complete bytes read. A failed save keeps the
+draft and shows its error.
+
+A file that changed on disk is read again (below). With no unsaved edits the
+editor shows the new content and says nothing. With unsaved edits, or after
+a save the server refused because the file moved past the draft's revision,
+the editor keeps the draft and shows **This file changed on disk since you
+started editing.**, with the server's refusal and the reread's error under
+it, and the save action gives way to three buttons in one row. **Compare**
+(**Close compare** while it shows) shows the file on disk, read-only,
+beside the draft, which stays editable (`@codemirror/merge`), both
+highlighted for the file's language; each column's label is muted and
+marked by a 2px bar in its diff colour. Below 640px the two share one
+column, the lines on disk shown inline above the draft's, and the two labels
+share one row, each after a swatch of its colour. Compare opens scrolled
+to the first difference. **Save mine** (**Commit
+mine…** on a base branch) saves the draft over the newer revision.
+**Discard mine** asks **Discard your edits?**, then discards the draft and
+shows the file on disk. A reread that fails, as for a file the agent deleted
+or renamed, or that finds a file no longer text, leaves the draft in the
+editor: **Compare** is off with the reread's error as its tooltip, or
+that the file on disk is not text or is too large, **Save mine** writes the draft with an empty revision, which
+creates the file and is refused when one exists, and is off over a file
+that is not text, and **Discard mine** leaves the reread's error in place of
+the editor.
+
 All sessions the member launches and their Environment mount one shared
 read-write persistent HOME, so uploaded configuration and saves are
 visible to active and future sessions; a tool may need to reload. Files edits
@@ -7479,33 +7815,211 @@ paths absent from the snapshot; rollback is not an exact-tree restore.
 A `run.diff` event drops every listing and document cached for that session,
 because its checkout changed; a save into a session's checkout causes one too.
 The tree and the editor keep what they last read until the reread lands
-(`TreeDirectory`, `FileEditor`), and `EditableDocument` then replaces only
+(`useListing`, `FileEditor`), and `EditableDocument` then replaces only
 the span that differs, so an open folder does not blink and the caret, the
-scroll position and the marked line stay where they were. A draft started
+scroll position and the marked line stay where they were. What `useListing`
+keeps belongs to one folder of one location, so another location or repo
+shows **Loading files…** until its own listing lands. A draft started
 during the reread is still based on the revision that was on screen.
+
+### The explorer
+
+`Explorer` is the same tree in every scope: **My files**, a base branch and
+a session checkout, on the Files route and in a session's Files view. It is
+written against `FileOps` (`ops.ts`): each scope supplies the same calls,
+`list`, `write` and `download`, plus `upload`, `mkdir`, `rename` and
+`remove` where it has them, and `can`, the flags every button and menu item
+reads. A scope shows only the controls it can ever use, except that a base
+branch shows **Upload**, **New file** and **New folder** disabled, their
+tooltip saying **The base branch is view and edit only. Add files in My
+files or a session.**
+
+| Scope | Can |
+| --- | --- |
+| **My files** | Everything below; **New folder** makes the folder on the server |
+| Live session, with steer | **New file**, **New folder** (pending, below), **Upload**, **Rename**, **Move to…**, **Delete** and **Replace** on a conflict, besides **Download** |
+| Base branch | **Download**, and **Commit…** with push |
+
+Rename, move, delete, replace and download in a session, and download from a
+base branch, need a server that lists `file-ops` in `server.info` features
+and a gateway that lists `files.ops` in its capability methods; against an
+older server those controls do not show, and a conflicting upload offers
+only **Keep both** and **Skip**. The Android app saves no blob downloads, so
+it shows no **Download** and no zip (`androidShell`).
+
+`ExplorerProvider` wraps the tree and the editor: the narrow layout hides
+the tree, and an upload in progress or an open dialog must outlive that. It
+is keyed by the signed-in identity, and every answer is dropped when
+`sameIdentity()` says the member changed while it was pending.
+
+The toolbar, `role="toolbar"` and sticky at the top of the tree, leads with
+**Upload**, a labelled button with a menu of **Files…** and **Folder…**,
+then **New file** and **New folder**, and on the right **Download**,
+**Refresh**, **Collapse all** and, for a session, after a seam, **Open in
+editor** (`SquareCode`), which opens the session page's dialog under its rules
+([Header](#header)). It does not name the root: the location
+picker does on the Files route, and the chat does in a session. With more
+than one row selected, **N selected** and **Clear** take the place of **New
+file** and **New folder**. New and Upload act in the selected folder, or the folder holding
+the selected file, or the root; their tooltips name it. **Download** acts on
+the selection and says **Select a file or folder** while there is none. On a
+coarse pointer **Upload** opens the file picker at once, with no folder
+picker, and the toolbar has no **Download** or **Collapse all**; the row
+menus still download.
+
+The tree is a `role="tree"` with `aria-multiselectable`, one tab stop on the
+selected or open row, or on the folded folder that hides it, or on the first
+row once that row is gone. A click selects and opens; Ctrl/Cmd-click adds or
+removes a row and Shift-click selects the visible rows from the last one
+picked. A selected path that a reread no longer lists leaves the selection. The arrow keys move and select
+(Shift extends), Right and Left open, close and climb, Home and End jump,
+F2 renames, Delete deletes, Escape clears the selection, and Shift+F10 or
+the menu key opens the row's menu. A folder lists 500 entries, then **Show
+500 more (of N)**. A listing being read shows **Loading files…**, a failed
+one its error and **Retry**, an empty folder **Empty**. An empty root says
+**No files yet.** with **New file** and **Upload**, or **This branch has no
+files.** on a base branch.
+
+`FileIcon` picks a row's icon from its name: code, image, video, audio,
+spreadsheet, JSON, archive or plain text. In a session a file it changed is
+tinted with the accent and a folder holding one shows an accent dot
+(`touchedPaths`, the session's changed paths). The dot, and a credential
+file's lock, sit in a column of their own at the row's end, so the **…**
+button appears left of them without moving them. The open file's row has a
+2px accent bar down its left edge and medium-weight text, also while other
+rows are selected; selected rows have the selection fill. An open folder
+draws a 1px `--seam` guide down its children, under its chevron.
+
+Each row has a **…** button in the `ListRow` `hoverAction`, which a coarse
+pointer always shows; a right click, or a long press in a browser that
+sends it as one, opens the same `Menu`. Items the scope cannot use are left
+out:
+
+| Row | Items |
+| --- | --- |
+| File | **Open**, **Download** · **Rename**, **Move to…**, **Copy path** · **Delete** |
+| Folder | **New file**, **New folder**, **Upload files…**, **Upload folder…** · **Download as zip** · **Rename**, **Move to…**, **Copy path** · **Delete** |
+| Pending folder | **New file**, **Upload files…** · **Rename** · **Discard** |
+| Symlink | **Rename**, **Move to…**, **Copy path** · **Delete** |
+| Credential file | **Copy path** · **Delete** |
+| Several selected | **Download as zip** · **Move to…**, **Copy paths** · **Delete N items** |
+
+**Copy path** copies the path as the scope shows it: `~/<path>` in **My
+files**, relative to the repository elsewhere. **Refresh** drops every
+listing of the scope from the store (`refreshTrees`, or `invalidateRun` for
+a session), so each open folder is reread; `useListing` keeps the last
+listing up meanwhile.
+
+A name is typed where the entry sits. **New file** and **New folder** open
+the folder and put `NameRow` first among its children, with the entry's
+icon; **Rename**, or F2 on a focused row, replaces the row's label with a
+field holding the name, its stem selected. Enter commits, and a new file
+then opens in the editor. Escape or leaving the field cancels. A name is one
+path segment: an empty one, one with `/`, `.` and `..` are refused before any
+request, and a server refusal such as `notes/drafts already exists` shows
+under the field, which stays open. When naming ends, focus returns to the
+row, to the folder a new entry was named in, or for one at the root to the
+tree's tab stop (`takeFocus`). A menu item that opens the field does so from
+the menu's `onCloseAutoFocus`: a closing menu returns focus to its button,
+which would otherwise blur the new field and cancel it. That button, which
+a closing menu or a dialog it opened focuses, hands focus on to its row.
+
+A session has no empty folders: git does not keep them. **New folder** there
+adds a pending folder, kept in the explorer and shown in italics, titled
+**Empty folder: saved when a file is added**. A file created or uploaded
+into it makes it real; until then **Rename** and **Discard** change only the
+explorer, and the folder is gone when the explorer unmounts.
+
+**Delete**, or the Delete key, opens an `AlertDialog` titled **Delete
+<name>?**, or **Delete N items?** listing them, that says a folder goes with
+everything in it and when open files under it have unsaved edits. Confirming
+calls `remove` once per topmost path and rereads the folders that held what
+was deleted. A refusal stays in the dialog, which then lists only the paths
+left, so confirming again goes on with them. Focus then goes to the row
+above the first deleted one (`focusAfter`). There is no trash.
+
+Dragging rows onto a folder, or onto the root, moves them at once with
+`rename`, then shows **Moved <name> to <folder>/** with **Undo** for 8
+seconds, which moves them back; a pending folder moves, and moves back, in
+the explorer only. A row cannot land on itself, inside itself, or in the
+folder it is already in. **Move to…** in the menu asks for the folder by
+path in a dialog, for keyboards and touch. Folders in that path that do not
+exist are made: `files.rename` makes them, and in **My files**, where
+`home.rename` does not, a rename answered with not found calls `home.mkdir`
+for each, taking an already-exists answer as done, then renames again. A folder typed into itself keeps
+the dialog open with **<name> cannot be moved into itself**. Focus then goes
+to the moved row, or to the folded folder that hides it.
+
+Open tabs stay truthful in every scope. After a rename or a move,
+`movePath` rekeys the tabs, documents, drafts and listings of that path and
+of everything under it, so a renamed file keeps its tab and its unsaved
+draft, and `TreeExpansion` keeps a renamed folder as open as it was. After a
+delete, `dropPath` closes those tabs and drops their documents and drafts.
+A listing or read in flight under the moved path is dropped, so its reader
+asks again at the new one. A save in flight keeps its `saving` state and
+settles on the file wherever it is by then: the editor follows the
+`pathMoves` recorded since the save began (`followKey`), and drops the
+answer when the file was deleted.
+
+**Upload** opens the system picker for files or for a folder. Files and
+folders dragged from the desktop upload into the folder under the pointer:
+a folder row is that folder, a file row its parent, the toolbar or the
+empty pane below the tree is the root, and the empty editor pane is the
+folder the toolbar acts in. The folder that would receive them is
+outlined, and a folded one opens after 600ms. `droppedUploads` walks dropped
+folders with `webkitGetAsEntry`, so their structure is kept; empty folders
+are not created. `useTransfers` sends one upload call per file, in order,
+first without `overwrite`. A file over 64 MiB fails without being read.
+Files the scope already has are collected and asked about once at the end,
+in a dialog titled **Replace N files in <folder>?**, or **N files already
+exist in <folder>** where the scope cannot replace, that lists them. It
+offers **Skip**, **Keep both**, which saves each as `name (1).ext` or the
+next free number and has the focus, so Enter is safe, and **Replace** in the
+danger colour. Its sentence names the copy Keep both makes of the first
+file, such as **sales (1).csv**. Each file that failed is listed with the server's error until
+dismissed. One transfer runs at a time: a drop is taken, and a second one
+refused, before its folders are walked. An upload or download started as
+one member stops when another signs in, before any byte is sent or saved.
+While the route is mounted, a file dropped anywhere else on the page is
+refused, so it cannot replace the dashboard.
+
+`TransferStatus`, pinned under the tree column, or under a narrow pane so it
+shows beside the editor too, shows **Uploading 3 of 12 to ~/notes · name ·
+1.2 MB of 9.8 MB** with **Cancel** right after it and a progress bar, **Reading dropped
+files…** while a drop is walked, and **Reading folders…** then **Zipping**
+for a zip. **Cancel** stops after the file in flight and says **Upload
+cancelled. <name> may still have landed; the files after it were not
+sent.**, or **Upload cancelled. Nothing was sent.** before the first file,
+which also stops the walk of dropped folders. Cancelling a download hides
+its status at once and drops its answer. A file downloads with `download` and saves through an object URL.
+Several rows or a folder download as one zip built in the browser
+(`zipItems`, fflate): it lists the folders first, leaves out symlinks and
+credential files, and refuses past 256 MiB with **These files are over the
+256 MiB a zip download holds. Download fewer at a time.**, or with nothing
+to put in it with **No files to zip. Empty folders, symlinks and credential
+files are left out.** Nothing watches a
+checkout or the home: a file an agent writes shows after a **Refresh**, or
+in a session after its next `run.diff`.
+
+Inline and dialog errors show the server's sentence without its method
+prefix (`errorSentence`). A symlink shows a link icon and does not open.
+Drag and drop needs a mouse. On a phone every action is in the toolbar or
+the row's menu.
 
 ### Files in a session
 
 `RunFiles` (`run-files.tsx`) is the session page's Files view: that session's
-checkout under its branch name, with the tree, the editor, the tabs and the
-phone layout of the Files route (`FilesPane`, `closeTab` in `pane.tsx`). Its
-tabs are the open files of that session; they are the same tabs the Files route
-shows under **Session checkouts**. The base branch and Home stay
-on the Files route. The pane is measured: below 640px, in a narrow tile
-for instance, it shows the tree until a file is open and
-then the editor with **Browse**, as a phone does.
+checkout under its branch name, with the explorer, the editor, the tabs and
+the narrow layout of the Files route (`FilesPane`). Its tabs are the open
+files of that session; they are the same tabs the Files route shows when the
+picker is on that session. A session with more than one repository shows a
+tab per repository above the tree, and the explorer acts in the one picked;
+the Files route's picker shows the primary repository. The base branch and
+**My files** stay on the Files route.
 
-A live session's checkout root, here and under **Session checkouts** on the Files
-route, is a `RunCheckoutTree` (`tree.tsx`). When the gateway serves
-`files.upload`, its row has an **Upload files…** icon button, and files and
-folders dropped on its tree upload into the root of the repository it shows,
-folders kept (`droppedUploads`). `useUpload` sends one `files.upload` per
-file, so a path the checkout has
-fails as **README.md already exists in this session; open it to edit**; there is
-no **Replace**. `UploadStatus` under that tree shows progress and failures as
-on Home, and `invalidateRun` rereads the session's listings afterwards. The
-upload state lives in the tree: closing the phone sheet or folding **Run
-checkouts** hides an upload's progress, not the upload.
+Session operations need permission to steer the session. An upload, a
+rename, a move and a delete each change the session's uncommitted checkout,
+and `invalidateRun` rereads its listings afterwards.
 
 `openInFiles(runID, { path, line, column })` (`open.ts`) is the one way in
 from outside the tree. It navigates to the session route with `view: 'files'`,
@@ -7543,113 +8057,143 @@ that is not a file is never styled and does nothing when clicked. Until a
 path's directory has been listed it has no link style and cannot be reached
 with Tab; the tree is the keyboard's way to any file.
 
-There is no file finder: `files.tree` lists one directory, and nothing lists
-a whole checkout.
+### Go to file and Search
 
-### Home
+A server that lists `file-search` in `server.info` features, through a
+gateway that lists `files.search` in its capability methods, can list and
+search a whole session checkout or base branch: `files.find` and
+`files.search` ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
+There, above the tree, sit **Go to file**, a search-field-shaped button with
+the `FileSearch` icon, and a **Files** | **Search** switch. **My files** has
+neither. The header's **Find and replace** has the `TextSearch` icon, so the
+plain magnifier only means Search.
 
-**Home** is one root row with a trailing `~`, shown when the gateway serves
-`home.tree`. Under it is the member's whole persistent home, the directory
-that is `$HOME` in their Environment and sessions, read one folder at a time
-through `home.tree` with nothing filtered. Only this tree creates, renames,
-moves and deletes entries; base and run-checkout trees are read and edited,
-and a live session's takes uploads ([Files in a session](#files-in-a-session)). The
-methods and the server's rules are in
+**Go to file**, or Ctrl/Cmd-P anywhere on the Files page, or in a session
+while focus is in its Files, opens a command palette over the page; neither
+key answers inside a dialog. It calls `files.find` once per location and
+keeps the list in the store (`pathLists`); **Refresh** and a `run.diff` drop
+it, so the next open asks again. `rankPaths` keeps paths whose letters hold
+the query in order, scores letters in the file name over the folder, runs
+of letters and starts of words, and shows the best 50 with the matched
+letters in the accent. Enter opens the file as a kept tab and puts focus in
+its editor, or on the file's pane when a viewer shows it; Escape closes and
+returns focus to where it was. A list the server cut says **Partial list:
+the server sent only the first N files.**; 50,000 paths rank in tens of
+milliseconds.
+
+**Search**, or Ctrl/Cmd-Shift-F, puts a search field in place of the tree, a
+magnifier before **Search in files**, with **Match case** and **Regex**
+toggles. Another location drops the results and searches again. A search runs
+on Enter and after a 300ms pause in typing; a newer search aborts the one in
+flight and an older answer is dropped. Matches are grouped by file, under its
+name, its folder muted and a count, one row per line with its number and the
+match marked, cut around the match when the line is long. Up and Down move
+between the field and the rows; Enter or a click opens the file as a kept tab
+and selects the match and marks its line, through Source for a preview kind. `byteRange` turns
+the server's UTF-8 byte offsets into string positions. The line under the
+field says **N results in M files**, **No results.** or the server's error as
+it is, such as an invalid regular expression; a cut answer adds **Showing the
+first N matches. Narrow the search to see the rest.**
+
+### My files
+
+**My files** is the member's whole persistent home, the directory that is
+`$HOME` in their Environment and sessions, read one folder at a time
+through `home.tree` with nothing filtered. It is offered when the gateway
+serves `home.tree`. The methods and the server's rules are in
 [local-gateway.md](local-gateway.md#files-and-member-configuration).
 
-| File | Holds |
-| --- | --- |
-| `home.tsx` | `HomeFiles`, the provider that owns naming, the dialogs, uploads and drag state, and `useHomeFiles` |
-| `home-tree.tsx` | `HomeTree`, its rows, and `HomeStatus`, the transfer line under the tree |
-| `home-menu.tsx` | `HomeMenu`, a row's actions |
-| `home-name.tsx` | `NameRow`, the field a name is typed into |
-| `home-dialogs.tsx` | The delete, move and replace confirmations |
-| `home-upload.ts` | `useUpload` and `droppedUploads`, shared with run checkouts |
-
-`HomeFiles` wraps the whole route, above `FilesPane`: a phone remounts the
-tree in its side sheet, and an upload in progress or an open dialog must
-outlive that. It is keyed by the signed-in identity, and every answer is
-dropped when `sameIdentity()` says the member changed while it was pending.
-
-Each row has a **…** button in the `ListRow` `hoverAction`, which a coarse
-pointer always shows, and a right click on the row opens the same `Menu`:
-
-| Row | Items |
-| --- | --- |
-| Folder | **New file**, **New folder**, **Upload files…**, **Rename**, **Copy path**, **Delete** |
-| **Home** | **New file**, **New folder**, **Upload files…**, **Refresh**, **Copy path**, beside a **Refresh Home** icon button |
-| File | **Download**, **Rename**, **Copy path**, **Delete** |
-| Credential file or symlink | **Rename**, **Copy path**, **Delete** |
-
-**Copy path** copies `~/<path>`. **Download** reads the file with
-`home.download` and saves it through an object URL; `HomeStatus` shows
-**Downloading name** meanwhile. **Refresh** drops every
-Home listing from the store (`refreshHome`), so each open folder is reread;
-`useListing` in `tree.tsx` keeps the last listing up meanwhile. Nothing
-watches the home: a file an agent writes shows after a refresh.
-
-A name is typed where the entry sits. **New file** and **New folder** open
-the folder and put `NameRow` first among its children, with the entry's
-icon; **Rename**, or F2 on a focused row, replaces the row's label with a
-field holding the name, its stem selected. Enter commits, and a new file
-then opens in the editor. Escape or leaving the field cancels. A name is one
-path segment: an empty one, one with `/`, `.` and `..` are refused before any
-request, and a server refusal such as `notes/drafts already exists` shows
-under the field, which stays open. When naming ends, focus returns to the
-row (`takeFocus`). A menu item that opens the field does so from the menu's
-`onCloseAutoFocus`: a closing menu returns focus to its button, which would
-otherwise blur the new field and cancel it.
-
-**Delete**, or the Delete key on a focused row, opens an `AlertDialog`
-titled **Delete <name>?** that names `~/<path>`, says a folder goes with
-everything in it, and says when open files under it have unsaved edits.
-Confirming calls `home.remove`. A refusal stays in the dialog.
-
-**Upload files…** opens the system file picker. Files and folders dragged
-from the desktop upload into the folder under the pointer: a folder row is
-that folder, a file row its parent, and the **Home** row or the empty pane
-below the tree is `~`. The folder that would receive them is outlined, and
-a folded one opens after 600ms. `droppedUploads` walks dropped folders with
-`webkitGetAsEntry`, so their structure is kept; empty folders are not
-created. `useUpload` sends one `home.upload` per file, in order, first
-without `overwrite`, while `HomeStatus` shows **Uploading 3 of 12 · name**
-pinned to the bottom of the tree pane. A file over 64 MiB fails without being
-read. Files the server already has are collected and asked about once at the
-end, **Replace 2 files?** with **Replace** and **Skip**; replacing sends
-them again with `overwrite: true`. Each file that failed is listed with the
-server's error until dismissed. One batch uploads at a time: a drop is
-taken, and a second one refused, before its folders are walked, while the
-status reads **Reading dropped files…**. An upload or download started as
-one member stops when another signs in, before any byte is sent or saved.
-While the
-route is mounted, a file dropped anywhere else on the page is refused, so
-it cannot replace the dashboard.
-
-Dragging a Home row onto a folder, or onto **Home**, asks **Move <name> to
-~/<folder>?** and calls `home.rename`. A row cannot land on itself, inside
-itself, or in the folder it is already in.
-
-Open tabs stay truthful. After a rename or a move, `moveHomePath` rekeys the
-tabs, documents, drafts and listings of that path and of everything under
-it, and `TreeExpansion` keeps a renamed folder as open as it was; after a
-delete, `dropHomePath` closes those tabs and drops their documents and
-drafts. A listing or
-read in flight under the moved path is dropped, so its reader asks again at
-the new one. A save in flight keeps its `saving` state and settles on the
-file wherever it is by then: the editor follows the `homeMoves` recorded
-since the save began (`followHomeKey`), and drops the answer when the file
-was deleted.
-
 A credential file, `locked` in `home.tree`, shows a lock at the end of its
-row, has no **Rename**, and cannot be dragged. It opens like any file, and
-the editor shows the server's refusal:
+row, cannot be renamed, moved, dragged or downloaded, and is left out of a
+zip. Its menu offers **Copy path** and **Delete**. It opens like any file,
+and the editor shows the server's refusal:
 `home.read: .claude/.credentials.json is a credential file; read it in the Environment terminal`.
-A symlink shows a link icon and does not open. Inline and dialog errors show
-the server's sentence without its method prefix (`errorSentence`).
 
-Drag and drop needs a mouse. On a phone every action is in the row's menu,
-and Escape in the name field cancels the name without closing the tree
-sheet (`FilesPane`).
+### Viewers
+
+`src/routes/files/viewers/` decides how the editor pane shows the open file.
+`viewerFor` (`registry.ts`) picks by extension (`fileKind` in `kinds.ts`):
+
+| Kind | Extensions | Read with | Shows |
+| --- | --- | --- | --- |
+| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (hidden when the picture fits at 100%), pixel and file size (under the picture below 400px) |
+| PDF | pdf | download | the browser's PDF viewer in an `iframe`, its own toolbar and side panel off (`#toolbar=0&navpanes=0`); the file size in the bar |
+| Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls; the file size in the bar |
+| SVG | svg | read | **Preview** in an `img` from a `data:` URL; **Source** |
+| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, at most 2,000 rows, 200 columns and 20,000 cells, number columns right-aligned, rows and columns counted in the bar from 400px; **Source** |
+| Markdown | md, markdown | read | **Preview** (`MarkdownPreview` in `markdown.tsx`); **Source** |
+| Notebook | ipynb | read | **Preview** of the first 500 cells of an nbformat 4 notebook: Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
+| Anything else | | read | the editor |
+
+Read is `files.read` or `home.read`, as before. Download is the source's
+`FileOps.download` (`ops.ts`): `files.download` for a session checkout or a
+base branch, `home.download` for My files. A byte file is never sent through
+`files.read`, and is read once: the reread a session change causes for text
+files skips it, and **Reload** reads it again. Its object URL is made in an
+effect and revoked when the file closes or its bytes change.
+
+The header's view switch holds **Preview** and **Source**, and its path
+row the viewer's controls: a picture's **Fit** and **100%**, **Reload** for
+byte files, and **Download** where `ops.can.download` allows it (not in the
+Android app, which saves no blob downloads). A preview kind opens in
+**Preview**, or in **Source** when a link opened it at a line, when it is
+empty, when it has unsaved edits, or when it is Markdown over 32 KiB
+(`previewAbove` in `registry.ts`): crafted emphasis takes the Markdown parser
+time that grows with the square of its length. A notebook Markdown cell over
+32 KiB shows as plain text. A cut table or notebook says how much it shows,
+and that **Source** has the whole file. **Source**
+is the editor, with **Save** and **Commit…** as for any file,
+and **Preview** shows the draft. Byte and binary files have no **Save**.
+The header's **Find and replace** shows only while the editor is.
+
+The Markdown preview sets its own type: larger headings, the first with a
+seam under it, 0.75rem between blocks, line height 1.6, table headers on
+`chrome`, and task lists without bullets (`.file-markdown` in `index.css`).
+A relative link or image is read from the file's folder as GitHub reads it
+(`linkedPath`): a link opens that file in Files from the same source, a
+`#anchor` scrolls the preview to the element with that id or the heading
+GitHub would give it, and an image of a picture kind (image or SVG) is read
+with the source's download. Each path is read once per preview, one at a
+time, and once the pictures read pass 16 MiB, or a folder listing already
+sizes the next one past it, the rest are not read. An image that is not a
+picture, is not read or fails to load shows its alt text. A link to another
+site opens in a new tab, and an image from one, in the preview or a notebook
+Markdown cell, is fetched with no referrer. Raw HTML shows as text, and
+`javascript:` and `data:` links are dropped.
+
+A blob URL opened as a page, from **Open image in new tab** for instance,
+runs with the dashboard's origin. So every blob the viewers make is typed
+from the extension by a fixed list of picture, PDF, video and audio types,
+anything else `application/octet-stream` (`blobType` in `kinds.ts`), which a
+browser saves rather than renders; an SVG, which runs script as a page, is
+drawn by an `img` from a `data:` URL, which has no origin; notebook HTML
+outputs are not rendered; and only a PDF goes in an `iframe`: when
+`navigator.pdfViewerEnabled` and its bytes start with `%PDF-`. Nothing else
+is put in an `iframe`, `object` or `embed`.
+
+A file `files.read` marks binary shows a card with its name, size,
+**Download** and **Open as text**, which shows the server's text read-only.
+A picture the browser cannot draw (a Git LFS pointer, an empty file), a PDF
+it cannot show and a video or audio file it cannot play show the card with
+the reason, where **Open as text** shows the downloaded bytes as text. A
+byte file that fails to download shows the server's error on the card, such
+as the 64 MiB refusal; on a server without the `file-ops` feature, which
+brought `files.download`, it starts with **This server is too old to send
+this file:**. A notebook that is not nbformat 4 JSON says why in place of
+the preview. A viewer that throws shows its error in place of the file;
+the next file opens as usual.
+
+A file over 16 MiB by its folder listing is not read until **Open anyway**,
+with **Download** beside it. A file not yet read whose folder has no
+listing, as when a link opens it, asks for that listing (`useListing`) and
+is read once the listing answers; a listing that fails or lacks the file
+lets it be read. Text over 2 MiB opens without highlighting. Highlighting comes from
+`@codemirror/language-data`, matched by file name (`Dockerfile`) or
+extension; each language's parser is a chunk fetched the first time a file
+needs it, not by `preloadChunks`, and one that fails to load leaves the file
+plain. `editorHighlight` (`document.tsx`) colours keywords, strings,
+literals, comments, names being defined, properties, types and functions,
+tags, operators and Markdown headings from the theme's tokens.
 
 ## Templates
 
@@ -8274,7 +8818,7 @@ line breaks, wraps long lines and scrolls past 18rem. **Copy prompt** goes
 through `copyText` (`src/lib/clipboard.ts`): it toasts **Copied**, or, when
 the clipboard refuses, selects the whole prompt and toasts **Selected. Press
 Ctrl+C to copy.** **Open remote files** navigates to the `files` route with
-`home: 'open'`, which unfolds [Home](#home), where the uploads are. Agent
+`home: 'open'`, which picks [My files](#my-files), where the uploads are. Agent
 logins are separate. See
 [Agent configuration](harnesses.md#agent-configuration-import-and-files) for
 the user workflow and [the
@@ -10224,7 +10768,15 @@ Apple platforms and Ctrl elsewhere; a space separates the two presses of a
 sequence). The table drives the handlers, the tooltips (`shortcutLabel(id)`)
 and the shortcuts dialog (`?`, or **Keyboard shortcuts** in the sidebar footer
 menu), which groups it by scope and adds the keys a focused tab strip,
-splitter, Changes line or terminal owns itself. `keybindings.test.ts` fails when two
+splitter, Changes line, Files or terminal owns itself. Files answers
+Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) anywhere on
+the Files page, and in a session only while focus is inside its Files, so
+the chat and a session's other tiles keep those keys; neither answers inside
+a dialog. Alt+Z (**Word wrap**) answers only in the editor's text. It is
+matched by its key code, as in VS Code, because on macOS Alt+Z types a
+character (`Ω`, or `ż` on a Polish layout): the editor's text gives that
+character up, and every other field, such as **Find**, a rename or the
+Assistant's message, keeps it. `keybindings.test.ts` fails when two
 bindings in overlapping scopes share keys, or one begins the other's sequence.
 
 | Key | Scope | What it does |
@@ -10636,7 +11188,8 @@ checks that a toast comes to rest 8px clear of the bottom edge;
 `home-screen.mobile.spec.ts` checks the manifest, icons, favicons and that the top bar
 clears a phone status bar and the tab bar shows; `run-views.mobile.spec.ts`
 protects a session from More and reads its changes; and
-`files-browser.mobile.spec.ts` opens a second file from the tree sheet.
+`files-browser.mobile.spec.ts` goes back to the tree from an open file and
+opens a second one.
 `sidebar-drawer.spec.ts` stays on the desktop project because its keyboard
 contract - `Mod+B` closing the drawer and the palette coming back once it is
 gone - needs a narrow window with a keyboard rather than a phone.
@@ -10675,11 +11228,14 @@ toolbar and the address field, its polling, and opening a port on this
 computer or showing the command for it; and `src/routes/run/frame.test.tsx`
 covers when Browser and Files are offered and run-local
 terminal links.
-`src/routes/files/home.test.tsx` covers the Home tree: each row's menu,
-naming in place, delete, upload from the picker and from a drop, and moving
-a dragged row.
-`src/routes/files/run-files.test.tsx` covers the session's Files view, a drop
-uploaded into its checkout, and path
+`src/routes/files/explorer.test.tsx` covers the explorer on **My files**:
+each kind of row's menu, the keyboard and selection, naming in place, delete,
+download and zip with its limit, upload from the picker and from a drop with
+Replace, Keep both and Cancel, and moving by drag and by **Move to…** with
+Undo. `files.test.tsx` covers the location picker, saves and the narrow
+layout. `src/routes/files/run-files.test.tsx` covers the session's Files
+view, a drop uploaded into its checkout, pending folders, rename and delete
+in a session, and path
 links in the Chat view, `paths.test.ts` what reads as a path, and
 `src/routes/run/terminal-links.test.tsx` a path link in a terminal.
 `src/routes/settings/settings.test.tsx` covers Appearance without local RPCs.

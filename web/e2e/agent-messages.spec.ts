@@ -98,7 +98,7 @@ for (const { where, width, height, phone } of [
     await expect(rows.first()).toBeInViewport({ ratio: 1 })
     await expect(section.getByRole('heading', { name: /Agent messages/ })).toBeInViewport({ ratio: 1 })
     // Only the list's own scroller moved: the page behind it is where it was. The open sheet hides that page from roles.
-    await expect(page.locator(phone ? '[role=tablist][aria-label="Session views"]' : 'button[aria-label^="View: "]')).toBeInViewport({ ratio: 1 })
+    await expect(page.locator(phone ? '[role=tablist][aria-label="Session views"]' : '[role=tablist][aria-label="Main view"]')).toBeInViewport({ ratio: 1 })
 
     // Scrolling back up, not the cue, shows waiting mail too, in view rather than just above it.
     await reading.scrollIntoViewIfNeeded()

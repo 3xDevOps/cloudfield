@@ -64,7 +64,7 @@ func (f *fakeGitHub) serve(r *http.Request) (*http.Response, error) {
 
 func pullBody(state, merged string) string {
 	return `{"number":7,"title":"Fix login","html_url":"https://github.com/acme/app/pull/7","state":"` + state + `","merged_at":` + merged +
-		`,"head":{"sha":"` + headSHA + `"},"base":{"ref":"main"},"mergeable":true,"mergeable_state":"clean"}`
+		`,"head":{"ref":"fix-login","sha":"` + headSHA + `"},"base":{"ref":"main"},"mergeable":true,"mergeable_state":"clean"}`
 }
 
 func checkRun(id int64, name, status, conclusion string) string {
@@ -136,7 +136,7 @@ func TestPullRequestSnapshotPaginatesMixedChecksAndReviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.State != "open" || snap.Title != "Fix login" || snap.HeadSHA != headSHA || snap.BaseRef != "main" || snap.URL != "https://github.com/acme/app/pull/7" {
+	if snap.State != "open" || snap.Title != "Fix login" || snap.HeadSHA != headSHA || snap.HeadRef != "fix-login" || snap.BaseRef != "main" || snap.URL != "https://github.com/acme/app/pull/7" {
 		t.Fatalf("pull request fields: %+v", snap)
 	}
 	if len(snap.CheckRuns) != 102 || len(snap.Statuses) != 3 || len(snap.Reviews) != 2 {
@@ -172,7 +172,7 @@ func TestPullRequestSnapshotReusesNotModifiedPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.notMod != 5 || second.Title != first.Title || second.HeadSHA != headSHA || len(second.CheckRuns) != 1 || second.CheckRuns[0].ID != 1 {
+	if f.notMod != 5 || second.Title != first.Title || second.HeadSHA != headSHA || second.HeadRef != "fix-login" || len(second.CheckRuns) != 1 || second.CheckRuns[0].ID != 1 {
 		t.Fatalf("unchanged poll did not reuse 304 pages: notModified=%d %+v", f.notMod, second)
 	}
 	if !reflect.DeepEqual(second.Checks(), first.Checks()) {

@@ -24,7 +24,7 @@ export function routeQuery(route: Route): URLSearchParams {
     if (view) query.set('view', view)
     if (view && main) query.set('main', main)
     if (agent) query.set('agent', agent)
-    if (repo && view === 'changes') query.set('repo', repo)
+    if (repo && (view === 'changes' || (view && main === 'changes'))) query.set('repo', repo)
     return query
   }
   // A phone's empty address opens Needs you, so its board needs a name.
@@ -45,8 +45,8 @@ export function routeFromQuery(query: URLSearchParams): Route {
     const view = renamedViews[asked] ?? asked
     const route = runRoute(run, isRunView(view) ? view : undefined)
     const agent = query.get('agent')
-    const repo = route.params.view === 'changes' ? query.get('repo') : null
     const main = route.params.view ? query.get('main') ?? undefined : undefined
+    const repo = route.params.view === 'changes' || main === 'changes' ? query.get('repo') : null
     return { ...route, params: { ...route.params, ...(isRunView(main) && { main }), ...(agent && { agent }), ...(repo && { repo }) } }
   }
   const page = query.get('page')

@@ -95,22 +95,23 @@ describe('run view switch', () => {
     expect(useStore.getState().route.params).toEqual({ runId: active.id, view: 'changes' })
   })
 
-  it('walks the View menu with the arrow keys without switching, and switches on Enter with focus back on its button', async () => {
+  it('walks the Main view tab with the arrow keys without switching, and switches on Enter with focus kept on it', async () => {
     openRun()
-    screen.getByRole('button', { name: 'View: Terminal' }).focus()
-    await userEvent.keyboard('{Enter}')
-    const items = within(await screen.findByRole('menu')).getAllByRole('menuitemradio')
-    expect(items.map((item) => item.textContent)).toEqual(['Chat', 'Terminal'])
-    await waitFor(() => expect(document.activeElement).toBe(items[0]))
-    await userEvent.keyboard('{ArrowDown}')
-    expect(document.activeElement).toBe(items[1])
-    await userEvent.keyboard('{ArrowUp}')
-    expect(document.activeElement).toBe(items[0])
+    const tabs = within(screen.getByRole('tablist', { name: 'Main view' })).getAllByRole('tab')
+    expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual(['Terminal', 'Chat'])
+    tabs[0]!.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    await waitFor(() => expect(document.activeElement).toBe(tabs[1]))
+    await userEvent.keyboard('{ArrowRight}')
+    await waitFor(() => expect(document.activeElement).toBe(tabs[0]))
+    await userEvent.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(document.activeElement).toBe(tabs[1]))
     expect(useStore.getState().route.params.view).toBeUndefined()
 
     await userEvent.keyboard('{Enter}')
     expect(useStore.getState().route.params.view).toBe('session')
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'View: Chat' })))
+    expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabs[1])
   })
 
   it.each(['{Enter}', ' '])('opens a panel on %j and keeps focus on its switch', async (key) => {

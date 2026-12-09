@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Api } from '@/lib/api'
 import type { Run, WaitCondition } from '@/lib/types'
@@ -52,8 +52,8 @@ describe('waiting until', () => {
     const section = screen.getByRole('region', { name: 'Waiting until' })
     const [checks, merge, old] = within(section).getAllByRole('listitem')
     expect(within(checks).getByRole('link', { name: 'acme/api#582' }).getAttribute('href')).toBe('https://github.com/acme/api/pull/582')
-    expect(within(checks).getByText('checks final')).toBeDefined()
-    expect(checks.textContent).toContain('Required checks4 passed, 0 failed, 1 running')
+    expect(within(checks).getByText('checks finish')).toBeDefined()
+    expect(checks.textContent).toContain('Required checks4 passed, 1 running')
     expect(checks.textContent).toContain('deploy-preview has not reported')
     expect(checks.textContent).toContain('3 in a row: GitHub: 502 Bad Gateway')
     // A next check already past is a copy the server has not republished, not a missed check.
@@ -62,8 +62,12 @@ describe('waiting until', () => {
     expect(merge.textContent).toContain('None reported yet')
     expect(merge.textContent).toContain('Not delivered after 2 attempts: run inbox: run is paused')
     expect(within(merge).queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(within(merge).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('true')
     expect(within(old).getByRole('button', { name: 'Migrate the store' })).toBeDefined()
     expect(within(old).getByText('Completed', { exact: true })).toBeDefined()
+    expect(old.textContent).not.toContain('finishes')
+    expect(old.textContent).not.toContain('Delivered to the agent')
+    await user.click(within(old).getByRole('button', { name: 'Details for Migrate the store' }))
     expect(old.textContent).toContain('Delivered to the agent')
     expect(old.textContent).not.toContain('Ended')
 
@@ -94,6 +98,47 @@ describe('waiting until', () => {
     expect(useStore.getState().runs.run_1?.wait_conditions).toEqual(newer)
   })
 
+  it('folds a delivered good result to one line that names it once, and keeps a failed one open', async () => {
+    const user = userEvent.setup()
+    const resolved = { state: 'resolved', resolved_at: ago(10 * minute), delivered_at: ago(10 * minute), delivery_attempts: 1, next_check_at: undefined } as const
+    const done = run({
+      wait_conditions: [
+        wait({ id: 'wait_merged', spec: 'pr:acme/api#582:merged', kind: 'pr_merged', ...resolved, outcome: 'merged', summary: 'acme/api#582 merged',
+          observed: { pr_state: 'merged', head_sha: '0123456789abcdef', checks: { passed: 31, failed: 1, pending: 0, cancelled: 0, required_only: false } } }),
+        wait({ id: 'wait_passed', revision: 1, spec: 'pr:acme/api#583:checks', number: 583, ...resolved, outcome: 'passed', summary: 'checks 5 passed on head commit 0123456 (required checks)',
+          observed: { pr_state: 'merged', head_sha: '0123456789abcdef', checks: { passed: 5, failed: 0, pending: 0, cancelled: 0, required_only: true } } }),
+        wait({ id: 'wait_failed', revision: 0, spec: 'pr:acme/api#584:checks', number: 584, ...resolved, outcome: 'failed', summary: 'checks 3 passed, 1 failed on head commit 0123456 (all checks)', detail: 'failing checks: "lint"',
+          observed: { pr_state: 'open', head_sha: '0123456789abcdef', checks: { passed: 3, failed: 1, pending: 0, cancelled: 0, required_only: false } } }),
+      ],
+    })
+    setUp(done)
+    render(<WaitConditions run={toRecord(done)} inset={false} client={fakeApi()} />)
+    expect(screen.getByText('Nothing is pending. The agent last waited on:')).toBeDefined()
+    const [merged, passed, failed] = screen.getAllByRole('listitem')
+    const link = within(merged).getByRole('link', { name: 'acme/api#582' })
+    expect(link.textContent).toBe('api#582')
+    expect(within(link).getByText('#582').classList.contains('whitespace-nowrap')).toBe(true)
+    expect(merged.textContent?.match(/merge/gi)).toEqual(['Merge'])
+    const details = within(merged).getByRole('button', { name: 'Details for api#582' })
+    expect(details.getAttribute('aria-expanded')).toBe('false')
+    expect(merged.textContent).not.toContain('Head commit')
+    await user.click(details)
+    expect(details.getAttribute('aria-expanded')).toBe('true')
+    expect(merged.textContent).toContain('Checks31 passed, 1 failed')
+    expect(merged.textContent).toContain('Delivered to the agent')
+    expect(merged.textContent?.match(/merge/gi)).toEqual(['Merge'])
+    expect(merged.textContent).not.toContain('Last verified')
+
+    await user.click(within(passed).getByRole('button', { name: 'Details for api#583' }))
+    expect(passed.textContent).toContain('Pull requestmerged')
+    expect(passed.textContent).not.toContain('on head commit')
+
+    expect(within(failed).getByRole('button', { name: 'Details for api#584' }).getAttribute('aria-expanded')).toBe('true')
+    expect(failed.textContent).toContain('checks 3 passed, 1 failed on head commit 0123456 (all checks)')
+    expect(failed.textContent).toContain('failing checks: "lint"')
+    expect(failed.textContent).not.toContain('Pull request')
+  })
+
   it('says a resolved condition was only written to the inbox while the session is still asleep', () => {
     const delivered = wait({ state: 'resolved', outcome: 'passed', resolved_at: ago(10 * minute), delivered_at: ago(10 * minute), delivery_attempts: 1, next_check_at: undefined })
     const refused = run({ wait_conditions: [delivered], asleep_since: ago(60 * minute), wake_error: 'wake the session: scheduler: insufficient host memory headroom', wake_error_since: ago(9 * minute) })
@@ -119,6 +164,7 @@ describe('waiting until', () => {
     const told = run({ wait_conditions: [delivered], asleep_since: ago(5 * minute) })
     act(() => useStore.getState().upsertRun(told))
     rerender(<WaitConditions run={toRecord(told)} inset={false} client={fakeApi()} />)
+    fireEvent.click(within(row).getByRole('button', { name: 'Details for api#582' }))
     expect(row.textContent).toContain('Delivered to the agent')
     const returned = { ...delivered, delivery_attempts: 0 }
     const inReport = run({ wait_conditions: [returned], asleep_since: ago(60 * minute) })
@@ -129,6 +175,32 @@ describe('waiting until', () => {
     act(() => useStore.getState().upsertRun(awake))
     rerender(<WaitConditions run={toRecord(awake)} inset={false} client={fakeApi()} />)
     expect(row.textContent).toContain('Delivered to the agent')
+  })
+
+  it('folds a wait that resolves on screen unless the person toggled it, and names a session result once', async () => {
+    const user = userEvent.setup()
+    const merged = { spec: 'pr:acme/api#582:merged', kind: 'pr_merged' as const }
+    const pending = run({ wait_conditions: [wait({ ...merged })] })
+    setUp(pending)
+    const { rerender } = render(<WaitConditions run={toRecord(pending)} inset={false} client={fakeApi()} />)
+    const row = screen.getByRole('listitem')
+    expect(row.textContent).toContain('Gives up')
+    const done = run({ wait_conditions: [wait({ ...merged, state: 'resolved', outcome: 'merged', observed: { pr_state: 'merged' }, resolved_at: ago(minute), delivered_at: ago(minute), next_check_at: undefined })] })
+    rerender(<WaitConditions run={toRecord(done)} inset={false} client={fakeApi()} />)
+    expect(within(row).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('false')
+    await user.click(within(row).getByRole('button', { name: 'Details for api#582' }))
+    rerender(<WaitConditions run={toRecord(run({ wait_conditions: [{ ...done.wait_conditions![0]!, revision: 3 }] }))} inset={false} client={fakeApi()} />)
+    expect(within(row).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('true')
+
+    const session = { spec: 'run:run_2:finished', kind: 'run_finished' as const, repo: undefined, number: undefined, run_id: 'run_2', state: 'resolved' as const, resolved_at: ago(minute), next_check_at: undefined }
+    rerender(<WaitConditions run={toRecord(run({ wait_conditions: [
+      wait({ ...session, id: 'wait_ended', outcome: 'abandoned', observed: { run_status: 'abandoned' }, summary: 'run run_2 ended abandoned' }),
+      wait({ ...session, id: 'wait_closed', outcome: 'merged', observed: { run_status: 'merged' }, summary: 'run run_2 was closed as merged by "Bob"' }),
+    ] }))} inset={false} client={fakeApi()} />)
+    const [ended, closed] = screen.getAllByRole('listitem')
+    expect(ended!.textContent).not.toContain('ended abandoned')
+    expect(ended!.textContent).not.toContain('Session status')
+    expect(closed!.textContent).toContain('closed as merged by "Bob"')
   })
 
   it('shows a target only ever read with failures as not yet verified', () => {

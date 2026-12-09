@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowUp, CircleAlert, Copy, TriangleAlert } from '@/components/icons'
+import { ArrowUp, CircleAlert, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -12,7 +12,6 @@ import { Code, CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { CountBadge } from '@/components/ui/count-badge'
 import { ServerText } from '@/components/ui/server-text'
-import { copyText } from '@/lib/clipboard'
 import { runLoginName, useRunPayer } from '@/lib/run-account'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
@@ -31,12 +30,15 @@ import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult,
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { AutoAllowStatus, autoAllowShown, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
+import { RunBranches } from '@/routes/run/branches'
 import { ChildRuns } from '@/routes/run/child-runs'
 import { RetryRead } from '@/routes/run/retry-read'
 import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
+import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
 import { NoteComposer } from '@/routes/run/note-composer'
 import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
+import type { RunPullRequest } from '@/routes/run/pull-request'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
 import type { RunView } from '@/routes/run/views'
@@ -52,7 +54,7 @@ import { stateContextOf } from '@/store/selectors'
 
 const emptyMessages: RoomMessage[] = []
 
-function Section({ id, title, count, inset, children }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode }) {
+export function Section({ id, title, count, inset, children }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode }) {
   return (
     <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
       <SectionLabel as="h2" className="flex items-center gap-1.5">
@@ -218,7 +220,7 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
   )
 }
 
-function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+export function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-0.5">
       <dt className="text-muted">{label}</dt>
@@ -558,7 +560,8 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
 function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
-  const controllerID = agent.localControl ? selfID : status?.controller?.member_id
+  const controllerID = agent.localControl ? selfID : agent.leaseHolder
+  const presence = usePresenceSummary(run, agent)
   const watching = status?.watchers.filter((id) => id !== controllerID) ?? []
   const containerBytes = useStore((s) => s.info?.disk?.containers?.find((c) => c.owner_kind === 'run' && c.owner_id === run.id)?.bytes)
   const login = runLoginName(run)
@@ -573,19 +576,13 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
         <Row label="Agent">{agentName} · {modeLabel[run.mode] ?? run.mode}</Row>
         {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
-        <Row label="Branch">
-          <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${run.branch}`} className="max-w-full" onClick={(event) => void copyText(run.branch, event.currentTarget)}>
-            <span className="min-w-0 truncate font-code">{run.branch}</span>
-            <Copy aria-hidden />
-          </Button>
-        </Row>
         {run.linear_issue && run.linear_issue_url && <Row label="Linear"><RunLinearIssue run={run} details /></Row>}
         <Row label="Created"><RelativeTime at={run.created_at} /></Row>
         <Row label="Changed"><RelativeTime at={run.stateChangedAt} /></Row>
-        {run.last_commit && run.last_commit_at && (
-          <Row label="Last commit"><Code title={run.last_commit}>{run.last_commit.slice(0, 8)}</Code> <span className="text-muted"><RelativeTime at={run.last_commit_at} /></span></Row>
-        )}
-        <Row label="In control">{controllerID ? <Person id={controllerID} /> : 'Nobody'}</Row>
+        <Row label="In control">
+          {controllerID ? <Person id={controllerID} /> : presence.unknown ? presence.short.name : 'Nobody'}
+          {presence.stale && <span className="text-muted"> (last known)</span>}
+        </Row>
         <Row label="Watching">
           {watching.length > 0
             ? <span className="flex flex-wrap gap-2">{watching.map((id) => <Person key={id} id={id} />)}</span>
@@ -622,7 +619,7 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   )
 }
 
-export function RunDetails({ run, shown, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide }: {
+export function RunDetails({ run, shown, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide, pullRequest }: {
   run: RunRecord
   /** The views on screen beside Details. */
   shown: RunView[]
@@ -636,6 +633,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
   onNoteFocused: () => void
   /** Whether the Chat view shows the sticky rail instead of the notes strip. */
   notesWide: boolean
+  pullRequest: RunPullRequest
 }) {
   const requests = useRunRequests(run)
   const waiting = requests.inputs.length + requests.sudo.length + requests.sessionRequests.length + requests.steers.length + requests.questions.length
@@ -653,6 +651,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
           : <ConditionCard run={run} shown={shown} agent={agent} nav={nav} />}
       </Section>
       <WaitConditions run={run} inset={inset} />
+      <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />
       <AgentMessages run={run} inset={inset} />
       <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />

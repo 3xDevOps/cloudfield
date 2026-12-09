@@ -176,10 +176,10 @@ interface SessionProps {
 const sameFrame = (before: FrameProps, now: FrameProps) =>
   before.tab === now.tab && before.view === now.view && before.slot === now.slot && before.moved === now.moved && JSON.stringify(before.tile) === JSON.stringify(now.tile)
 
-/** One session view inside its tile. The focused tile's frame reads the route; the others only their tab. */
+/** One session view inside its tile. The focused tile's frame reads the route, and its tab's repo where the route names none; the others only their tab. */
 const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view, slot, moved, tile }: Omit<SessionProps, 'frames'> & FrameProps & { slot: HTMLElement }) {
   const params = useMemo(
-    () => (tile.focused ? { ...route, runId: run.id, view } : { runId: run.id, view, ...(tab.repo && { repo: tab.repo }) }),
+    () => ({ ...(tab.repo && { repo: tab.repo }), ...(tile.focused && route), runId: run.id, view }),
     [tile.focused, route, run.id, view, tab.repo],
   )
   // The frame mounts a render after the route changed, when focus has already fallen to `main` for want of a heading.
@@ -228,6 +228,7 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   const [slots, setSlots] = useState<Record<string, HTMLElement | null>>({})
   const onSlot = useCallback((tileId: string, slot: HTMLElement | null) => setSlots((before) => ({ ...before, [tileId]: slot })), [])
   const [linked, link] = useState<string | null>(null)
+  const [covering, setCovering] = useState<Record<string, boolean>>({})
   const [said, say] = useState('')
   const [picking, setPicking] = useState<string | null>(null)
   const [noRoom, setNoRoom] = useState<TileSide | null>(null)
@@ -595,7 +596,8 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
                     controls: tile.id === controlsTile(on, runId)?.id,
                     alone: visible.length === 1 && visible.includes(tile),
                     terminalHost: tile.id === terminalHost,
-                    chatOnScreen: frames.some((frame) => frame.view === 'session' && frame.tile !== tile && visibleTiles(on).includes(frame.tile)),
+                    chatOnScreen: frames.some((frame) => frame.view === 'session' && frame.tile !== tile && visibleTiles(on).includes(frame.tile) && !covering[frame.tab.id]),
+                    onCovered: (covered) => setCovering((before) => (Boolean(before[tab.id]) === covered ? before : { ...before, [tab.id]: covered })),
                     elsewhere: tiles.flatMap((other) => other.tabs).filter((other) => other.runId === runId && other.id !== tab.id).flatMap((other) => [resolveView(other, run, cap, memory), ...(other.panels ?? [])]),
                     arrows: viewsElsewhere(on, tile.id, runId, ctx),
                     onArrow: link,

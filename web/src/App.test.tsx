@@ -74,7 +74,7 @@ describe('App', () => {
     fireEvent.click(row)
 
     expect(row.getAttribute('aria-current')).toBe('page')
-    expect(await screen.findByRole('button', { name: 'View: Terminal' })).toBeDefined()
+    expect((await screen.findByRole('tab', { name: 'Terminal', selected: true })).closest('[aria-label="Main view"]')).not.toBeNull()
   })
 
   // The launch form is hosted by the shell, not by the palette: a button on
