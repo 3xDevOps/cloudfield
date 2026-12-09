@@ -55,7 +55,8 @@ func (h *harness) closeQuestion(run *domain.Run, q *store.Question, to string) {
 // A blocking or soon question pushes as a need does and clears once
 // answered; an fyi one goes to the digest; once two of a run's questions
 // took their default within the hour, its next one goes to the digest
-// too; with the questions setting off nothing is pushed or queued.
+// too, but not once two were withdrawn, which the owner answered in chat;
+// with the questions setting off nothing is pushed or queued.
 func TestQuestionsPushByUrgency(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -88,6 +89,21 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 	h.ask(looping, "d-next", protocol.QuestionUrgencyBlocking)
 	h.eventuallyQueued(h.ada, 2)
 	phone.expectNone(t, testQuiet)
+
+	chat := h.run(h.ada, "Answered in chat", domain.LaunchACP)
+	for i := range loopingDefaults {
+		q := h.ask(chat, fmt.Sprint("w", i), protocol.QuestionUrgencyBlocking)
+		phone.expect(t, notification{Title: "Answered in chat", Body: "Asks you: " + q.Text, Run: string(chat.ID)})
+		if _, err := h.db.WithdrawQuestion(h.ctx, q.ID, chat.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(chat, events.RunQuestionPayload{QuestionID: q.ID, State: protocol.QuestionWithdrawn})
+		phone.expect(t, notification{Title: "Answered in chat", Body: clearedBody, Run: string(chat.ID), Clear: true})
+	}
+	next := h.ask(chat, "w-next", protocol.QuestionUrgencyBlocking)
+	phone.expect(t, notification{Title: "Answered in chat", Body: "Asks you: " + next.Text, Run: string(chat.ID)})
+	h.closeQuestion(chat, next, protocol.QuestionAnswered)
+	phone.expect(t, notification{Title: "Answered in chat", Body: clearedBody, Run: string(chat.ID), Clear: true})
 
 	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
