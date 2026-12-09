@@ -66,7 +66,7 @@ func DialContext(ctx context.Context, cfg Config) (*Conn, error) {
 	}
 	var (
 		hostKey ssh.PublicKey
-		said    []string
+		signIn  AddressSignIn
 	)
 	conf := &ssh.ClientConfig{
 		User: cfg.user(),
@@ -74,11 +74,8 @@ func DialContext(ctx context.Context, cfg Config) (*Conn, error) {
 			hostKey = key
 			return cb(hostname, remote, key)
 		},
-		BannerCallback: func(message string) error {
-			said = append(said, bannerLines(message)...)
-			return nil
-		},
-		Timeout: dialTimeout,
+		BannerCallback: signIn.Banner,
+		Timeout:        dialTimeout,
 	}
 	nc, err := (&net.Dialer{Timeout: dialTimeout, Control: dialControl}).DialContext(ctx, "tcp", cfg.Addr)
 	if err != nil {
@@ -87,18 +84,33 @@ func DialContext(ctx context.Context, cfg Config) (*Conn, error) {
 	cc, chans, reqs, err := handshake(ctx, nc, cfg.Addr, conf)
 	if err != nil {
 		_ = nc.Close()
-		err = fmt.Errorf("cli: ssh handshake with %s: %w", cfg.Addr, err)
-		if len(said) > 0 {
-			err = &refusalError{err: err, said: said}
-		}
-		// x/crypto/ssh gives a refused sign-in no type, only this text.
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			name := SelfCommand()
-			err = fmt.Errorf("%w\na link by address signs in with your tailnet login alone; to sign in with GitHub, run %s login, then %s link '<invite link>'", err, name, name)
-		}
-		return nil, err
+		return nil, signIn.Explain(fmt.Errorf("cli: ssh handshake with %s: %w", cfg.Addr, err))
 	}
 	return &Conn{client: ssh.NewClient(cc, chans, reqs), cfg: cfg, hostKey: hostKey}, nil
+}
+
+// AddressSignIn collects what a server says while a link by address signs
+// in, so a failed handshake can be explained with it.
+type AddressSignIn struct{ said []string }
+
+// Banner is the ssh.ClientConfig BannerCallback.
+func (a *AddressSignIn) Banner(message string) error {
+	a.said = append(a.said, bannerLines(message)...)
+	return nil
+}
+
+// Explain adds to err, a failed handshake, what the server said and, for a
+// refused sign-in, how to sign in instead.
+func (a *AddressSignIn) Explain(err error) error {
+	if len(a.said) > 0 {
+		err = &refusalError{err: err, said: a.said}
+	}
+	// x/crypto/ssh gives a refused sign-in no type, only this text.
+	if strings.Contains(err.Error(), "unable to authenticate") {
+		name := SelfCommand()
+		err = fmt.Errorf("%w\na link by address signs in with your tailnet login alone; to sign in with GitHub, run %s login, then %s link '<invite link>'", err, name, name)
+	}
+	return err
 }
 
 // handshake runs the SSH handshake over nc until ctx ends, which closes nc.

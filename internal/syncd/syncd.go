@@ -349,10 +349,12 @@ func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("known_hosts (run %s link once, or point --known-hosts at a file listing the server's host key): %w", cli.SelfCommand(), err)
 	}
+	var signIn cli.AddressSignIn
 	conf := &ssh.ClientConfig{
 		User:            d.cfg.User,
 		ClientVersion:   cli.ClientBanner(),
 		HostKeyCallback: hostKeys,
+		BannerCallback:  signIn.Banner,
 		Timeout:         dialTimeout,
 	}
 	nc, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", d.cfg.Server)
@@ -365,7 +367,7 @@ func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 	stop()
 	if err != nil {
 		_ = nc.Close()
-		return nil, fmt.Errorf("ssh handshake with %s: %w", d.cfg.Server, err)
+		return nil, signIn.Explain(fmt.Errorf("ssh handshake with %s: %w", d.cfg.Server, err))
 	}
 	return ssh.NewClient(cc, chans, reqs), nil
 }
