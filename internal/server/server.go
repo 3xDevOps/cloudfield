@@ -750,7 +750,7 @@ func warnSignIns(ctx context.Context, db *store.DB, edge, tailnet bool) {
 		slog.Error("server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or tailscaled was not running at start; "+
 			"only devices that signed in before reach this server, at its address", "fix", turnOn)
 	case !edge:
-		slog.Warn("server: edge-url is empty, so only members with a tailnet login sign in, and nobody new can join: "+
+		slog.Warn("server: edge-url is empty, so nobody new can join, and only tailnet logins and devices that signed in before reach this server, at its address: "+
 			"people join with a GitHub invitation, which goes through the edge", "fix", turnOn)
 	}
 	gaps, err := sshd.MemberSignInGaps(ctx, db, db, tailnet)

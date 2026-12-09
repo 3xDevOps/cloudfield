@@ -149,7 +149,7 @@ func TestWarnSignInsNamesTheFixes(t *testing.T) {
 		return "fix=\"sudo cloudfield-server member link " + string(m.ID) + " --github <login>\""
 	}
 	for _, want := range []string{
-		"server: edge-url is empty, so only members with a tailnet login sign in, and nobody new can join",
+		"server: edge-url is empty, so nobody new can join, and only tailnet logins and devices that signed in before reach this server, at its address",
 		"server: this member signs in by a tailnet login alone, which a later release stops accepting",
 		"member=" + string(kay.ID) + " name=Kay login=kay@example.com " + link(kay) + " or_themselves=\"cloudfield member link --github <login>\"",
 		"server: this member was never admitted, and was kept because it owns",

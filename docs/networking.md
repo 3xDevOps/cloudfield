@@ -213,8 +213,8 @@ out to it, so neither needs an open port, a tailnet or a copied SSH key, and
 people sign in with GitHub. The project runs one at
 `https://edge.cloudfield.ai`. `cfd-server setup` and `cfd-server install`
 turn it on; `sudo cfd-server config set edge-url ""` turns it off for whoever
-insists, and then only members with a tailnet login sign in and nobody new can
-join. You can also [run your own](edge.md#running-your-own-edge).
+insists, and then nobody new can join, and only tailnet logins and devices that
+signed in before reach the server, at its address. You can also [run your own](edge.md#running-your-own-edge).
 
 ```sh
 cfd login                        # sign in with GitHub; --json prints the address and code as JSON

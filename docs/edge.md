@@ -61,7 +61,7 @@ another edge. Otherwise use the config key:
 
 ```sh
 sudo cfd-server config set edge-url https://edge.cloudfield.ai
-sudo cfd-server config set edge-url ""     # off: only members with a tailnet login sign in, nobody new joins
+sudo cfd-server config set edge-url ""     # off: nobody new joins; tailnet logins and signed-in devices reach it at its address
 sudo systemctl restart cloudfield-server      # apply the change
 ```
 

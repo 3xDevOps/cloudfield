@@ -869,9 +869,9 @@ it becomes the super admin. No SSH key or tailnet login makes an admin, or
 any member.
 
 The server logs at start what keeps people out. With the edge off it says
-`server: edge-url is empty, so only members with a tailnet login sign in, and
-nobody new can join: people join with a GitHub invitation, which goes through
-the edge`, or, with tailnet sign-in off or no tailscaled at start too,
+`server: edge-url is empty, so nobody new can join, and only tailnet logins and
+devices that signed in before reach this server, at its address: people join
+with a GitHub invitation, which goes through the edge`, or, with tailnet sign-in off or no tailscaled at start too,
 `server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or
 tailscaled was not running at start`; both with the fix `sudo cfd-server
 config set edge-url https://edge.cloudfield.ai && sudo systemctl restart
@@ -936,7 +936,7 @@ after the key and value of `config set`.
 | Option | Default | What it does |
 | --- | --- | --- |
 | `web-port` | `0` (off) | Serve the dashboard over HTTPS on the tailnet at this port ([networking.md](networking.md#the-dashboard)). |
-| `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, only members with a tailnet login sign in. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
+| `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, nobody new joins, and only tailnet logins and devices that signed in before reach the server, at its address. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
 | `tailnet-sign-in` | on | When tailscaled runs on the host, members on the tailnet use the direct route and the dashboard: a member's tailnet login signs them in, and their signed-in device connecting over the tailnet from a login that is one of their GitHub accounts binds it to them ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
