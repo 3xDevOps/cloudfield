@@ -50,6 +50,21 @@ func TestLinkConfig(t *testing.T) {
 	}
 }
 
+// A link keeps the tailnet address its server announced: linking the same
+// server again takes what it announces now, and a named profile carries
+// its own.
+func TestLinkConfigKeepsTheAnnouncedTailnetAddress(t *testing.T) {
+	id := edgeproto.ServerID(mustSigner(t).PublicKey())
+	prev := Config{EdgeURL: "https://edge.example", ServerID: id, TailnetAddr: "box.tail1234.ts.net:2222", Repo: "/src/app"}
+	if got := linkConfig(Config{EdgeURL: prev.EdgeURL, ServerID: id}, prev, ""); got.TailnetAddr != "" || got.Repo != "/src/app" {
+		t.Fatalf("relink of a server that announces no tailnet address = %+v", got)
+	}
+	got := linkConfig(Config{EdgeURL: prev.EdgeURL, ServerID: id, TailnetAddr: "box.tail1234.ts.net:2300"}, Config{}, "work")
+	if named, ok := got.Named("work"); !ok || named.TailnetAddr != "box.tail1234.ts.net:2300" {
+		t.Fatalf("named profile = %+v, %v; want its tailnet address", named, ok)
+	}
+}
+
 func TestLinkConfigKeepsLinkedClones(t *testing.T) {
 	repos := []LinkedRepo{{WorkspaceID: "ws_1", Path: "/src/app"}}
 	prev := Config{Addr: "host:2222", Repo: "/src/app", Repos: repos}

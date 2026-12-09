@@ -92,6 +92,11 @@ type Config struct {
 	// startup by the reachability package; empty when the server is not
 	// on a tailnet. Reported verbatim by server.info.
 	TailnetHostname string
+	// TailnetAddr is this listener at the MagicDNS name, host:port, while
+	// it listens on the tailnet and tailnet sign-in is on; empty otherwise.
+	// server.info announces it as the direct route a signed-in client
+	// tries before the edge.
+	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
 

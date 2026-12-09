@@ -229,6 +229,35 @@ func TestDialLinkedTriesAddressBeforeEdge(t *testing.T) {
 	}
 }
 
+// A link with no address tries the one its server announced on the
+// tailnet first; off the tailnet that fails without a word and the edge
+// takes over.
+func TestDialLinkedTriesTheTailnetAddressBeforeEdge(t *testing.T) {
+	w := newEdgeWorld(t)
+	edge := w.edge(t, "")
+	w.signIn(t, edge.URL)
+
+	conn, err := Dial(Config{TailnetAddr: w.listen(t), EdgeURL: edge.URL, ServerID: w.serverID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	if n := edge.hits.Load(); n != 0 {
+		t.Fatalf("the edge was dialed %d times while the tailnet address answered", n)
+	}
+
+	stderr := captureStderr(t)
+	conn, err = Dial(Config{TailnetAddr: closedAddr(t), EdgeURL: edge.URL, ServerID: w.serverID()})
+	out := stderr()
+	if err != nil {
+		t.Fatalf("Dial off the tailnet: %v", err)
+	}
+	_ = conn.Close()
+	if n := edge.hits.Load(); n != 1 || out != "" {
+		t.Fatalf("the edge was dialed %d times after the tailnet address failed, want 1, and stderr %q, want none", n, out)
+	}
+}
+
 func TestDialLinkedReportsDirectFailureWhenEdgeAnswers(t *testing.T) {
 	w := newEdgeWorld(t)
 	edge := w.edge(t, "")

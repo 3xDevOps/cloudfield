@@ -11,8 +11,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -624,6 +626,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 
 		StagingGitUnconfined: !cfg.GitView,
 	}
+	if whois != nil && !cfg.NoTailnetSignIn {
+		sshCfg.TailnetAddr = tailnetAddr(cfg.Addr, node)
+	}
 	s.assistant = assistant.New(assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),
 		Store:           s.db,
@@ -768,6 +773,20 @@ func warnSignIns(ctx context.Context, db *store.DB, edge, tailnet bool) {
 			"a GitHub account linked to it admits it, or remove it", "member", m.ID, "name", m.DisplayName, "login", m.TailnetLogin,
 			"fix", link(m), "or", "cloudfield member remove "+string(m.ID))
 	}
+}
+
+// tailnetAddr is addr, where the SSH listener listens, at node's MagicDNS
+// name, or "" unless it listens on node's tailnet addresses: the name
+// resolves to those alone.
+func tailnetAddr(addr string, node reachability.Node) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || node.DNSName == "" {
+		return ""
+	}
+	if ip, perr := netip.ParseAddr(host); host == "" || perr == nil && (ip.IsUnspecified() || slices.Contains(node.Addrs, ip)) {
+		return net.JoinHostPort(node.DNSName, port)
+	}
+	return ""
 }
 
 // webFailed reports why the tailnet dashboard is not serving. The

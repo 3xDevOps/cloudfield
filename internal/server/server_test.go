@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"log/slog"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/distribution/reference"
 )
@@ -161,5 +163,30 @@ func TestWarnSignInsNamesTheFixes(t *testing.T) {
 	warnSignIns(context.Background(), db, true, true)
 	if strings.Contains(logs.String(), "edge-url is empty") || strings.Contains(logs.String(), "can no longer sign in") {
 		t.Errorf("a server with the edge and tailnet sign-in logged:\n%s", logs.String())
+	}
+}
+
+// The direct route server.info announces is the SSH listener at this
+// host's MagicDNS name, with its port, and only where the listener answers
+// on the tailnet: on every address or on one of this node's tailnet ones.
+func TestTailnetAddrIsTheListenerOnTheTailnet(t *testing.T) {
+	box := reachability.Node{DNSName: "box.tail1234.ts.net",
+		Addrs: []netip.Addr{netip.MustParseAddr("100.101.102.103"), netip.MustParseAddr("fd7a:115c:a1e0::1")}}
+	for _, tc := range []struct {
+		addr string
+		node reachability.Node
+		want string
+	}{
+		{":2222", box, "box.tail1234.ts.net:2222"},
+		{"0.0.0.0:2300", box, "box.tail1234.ts.net:2300"},
+		{"100.101.102.103:2222", box, "box.tail1234.ts.net:2222"},
+		{"[fd7a:115c:a1e0::1]:2300", box, "box.tail1234.ts.net:2300"},
+		{"192.168.1.10:2222", box, ""},
+		{"127.0.0.1:2222", box, ""},
+		{":2222", reachability.Node{}, ""},
+	} {
+		if got := tailnetAddr(tc.addr, tc.node); got != tc.want {
+			t.Errorf("tailnetAddr(%q, %q) = %q, want %q", tc.addr, tc.node.DNSName, got, tc.want)
+		}
 	}
 }

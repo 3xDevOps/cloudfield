@@ -60,6 +60,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		Time:                  time.Now().UTC().Format(time.RFC3339),
 		Member:                protocol.MemberFromDomain(m),
 		TailnetHostname:       s.cfg.TailnetHostname,
+		TailnetAddr:           s.cfg.TailnetAddr,
 		TailnetIdentityAuth:   s.cfg.WhoIs != nil && !s.cfg.NoTailnetSignIn,
 		TailnetDashboardError: dashboardErr,
 		DashboardURL:          dashboardURL,

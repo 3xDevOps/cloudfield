@@ -140,7 +140,7 @@ func linkConfig(cfg, prev Config, name string) Config {
 		if cfg.Addr != "" {
 			prev.Addr = cfg.Addr
 		}
-		prev.EdgeURL = cfg.EdgeURL
+		prev.EdgeURL, prev.TailnetAddr = cfg.EdgeURL, cfg.TailnetAddr
 		cfg = prev
 	}
 	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr == prev.Addr {
@@ -180,13 +180,14 @@ func NamedLinkFor(name string, cfg Config) NamedLink { return namedLink(name, cf
 
 func namedLink(name string, cfg Config) NamedLink {
 	return NamedLink{
-		Name:       name,
-		Addr:       cfg.Addr,
-		User:       cfg.User,
-		Repo:       cfg.Repo,
-		KnownHosts: cfg.KnownHosts,
-		EdgeURL:    cfg.EdgeURL,
-		ServerID:   cfg.ServerID,
+		Name:        name,
+		Addr:        cfg.Addr,
+		User:        cfg.User,
+		Repo:        cfg.Repo,
+		KnownHosts:  cfg.KnownHosts,
+		EdgeURL:     cfg.EdgeURL,
+		ServerID:    cfg.ServerID,
+		TailnetAddr: cfg.TailnetAddr,
 	}
 }
 
@@ -254,6 +255,9 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 	}
 	if samePrev {
 		prev.ServerID = cfg.ServerID
+	}
+	if cfg.ServerID != "" {
+		cfg.TailnetAddr = info.TailnetAddr
 	}
 	// The same server at a new address moves its link; it is not a second
 	// server to keep.

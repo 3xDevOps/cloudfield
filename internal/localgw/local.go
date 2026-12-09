@@ -330,7 +330,7 @@ func (g *Gateway) adoptLink(result cli.LinkResult, requested string) *protocol.E
 				err = fmt.Errorf("named server %q no longer exists; restart cloudfield gui", name)
 			} else {
 				link := &saved.Links[profile]
-				link.Addr, link.EdgeURL, link.ServerID = result.Config.Addr, result.Config.EdgeURL, result.Config.ServerID
+				link.Addr, link.EdgeURL, link.ServerID, link.TailnetAddr = result.Config.Addr, result.Config.EdgeURL, result.Config.ServerID, result.Config.TailnetAddr
 				added := slices.IndexFunc(result.Config.Links, func(link cli.NamedLink) bool { return link.Name == requested })
 				if requested != name && added >= 0 {
 					saved = cli.UpsertLink(saved, result.Config.Links[added])
