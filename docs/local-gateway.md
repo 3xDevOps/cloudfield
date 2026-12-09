@@ -319,13 +319,13 @@ layer that failed, so the dashboard never reports one layer as another:
  "edge_path":{"layer":"server-registration","server_id":"<server id>","edge":"edge.cloudfield.ai",
                             "account":"github account dana",
               "online":[{"id":"<other id>","name":"prod","online":true,"role":"admin",
-                         "access_policy":"approved-devices","kind":"self-hosted"}]}}
+                         "access_policy":"account","kind":"self-hosted"}]}}
 ```
 
 | `layer` | What failed | Typical cause |
 | --- | --- | --- |
 | `client-edge` | This machine reaching the edge | DNS, TCP, TLS or a proxy failed, the edge speaks another protocol version, or it rate-limited this address |
-| `authorization` | This device's standing | Not signed in to the edge, a revoked token, not a member, a pending or revoked device, an account mismatch |
+| `authorization` | This device's standing | Not signed in to the edge, a revoked token, not a member, a revoked device or one an older server has not approved, an account mismatch |
 | `server-registration` | The server's own connection to the edge | Kinds `server-not-connected` (no live registration), `server-not-claimed` (connected while its claim is still being recorded; retry), `unknown-server`, or a server that did not attach |
 | `end-to-end` | The relayed connection to the server | The SSH handshake, a host key that does not derive the server id, a call with no answer, or a connection the server stopped answering |
 
@@ -2778,14 +2778,14 @@ authority.
 | `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"...","edge_url":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link, and a profile's `edge_url` only on a profile linked through an edge; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `addr` is its server id when it is an edge link with no address; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
 | `edge.login` | `{"edge":"https://...","label":"..."}` (both optional) | `{"state":"pending","edge":"https://edge.cloudfield.ai","signin_origin":"https://auth.cloudfield.ai","user_code":"...","verification_uri":"https://auth.cloudfield.ai/device"}` |
 | `edge.status` | `{}` | `{"edges":[{"edge":"https://...","signin_origin":"https://...","account":{"id":"acct_...","provider":"github","subject":"...","login":"...","email":"...","name":"..."},"device":{"id":"...","label":"...","key":"ssh-ed25519 ..."},"error":"..."}],"login":{"state":"pending"\|"signed_in"\|"failed","edge":"...","signin_origin":"...","user_code":"...","verification_uri":"...","account":{...},"error":"..."}}` (`login` only once `edge.login` ran in this process; an entry's `error` replaces its `signin_origin`, `account` and `device` when its stored sign-in cannot be read) |
-| `edge.servers` | `{"edge":"https://..."}` (optional) | `{"edge":"https://...","servers":[{"id":"...","name":"...","online":bool,"role":"admin","access_policy":"account"\|"approved-devices","kind":"self-hosted"\|"hosted","invited":true}],"identity_stale":true}`; `invited` only on a server the account joins by signing in and has not joined; `identity_stale` only when signing in again would list another server ([edge.md](edge.md#signing-in-and-linking)) |
+| `edge.servers` | `{"edge":"https://..."}` (optional) | `{"edge":"https://...","servers":[{"id":"...","name":"...","online":bool,"role":"admin","access_policy":"account"\|"approved-devices","kind":"self-hosted"\|"hosted","invited":true}],"identity_stale":true}`; `access_policy` is `approved-devices` only for a server older than this release; `invited` only on a server the account joins by signing in and has not joined; `identity_stale` only when signing in again would list another server ([edge.md](edge.md#signing-in-and-linking)) |
 | `edge.link` | `{"server_id":"...","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `server_id` optional) | `{"server_id":"...","edge":"https://...","addr":"...","user":"aether","member":{...}}`, plus `"remote_error"` when the link is saved but the clone's `aether` remote could not be moved |
 | `edge.claim` | `{"code":"<claim code>","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `code` optional) | as `edge.link` |
 | `edge.join` | `{"link":"<join link>","addr":"host[:port]","name":"..."}` (`addr` and `name` optional) | as `edge.link` |
 | `edge.login.cancel` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `edge.logout` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `link.switch` | `{"name":"..."}` (empty selects the default link) | `{"active":"<name>"}` after relinking the gateway in place; the dashboard reloads. It stops the gateway's forwards and syncs first and saves the choice as `gui_server` in `config.json`, which a later `cfd gui` without `--server` starts on. Naming the active link changes nothing. An unknown name is `-32602`: `no server named "<name>"` |
-| `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The linked clone stays, and the edge keeps the device approved until it is revoked there or `cfd logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
+| `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The linked clone stays, and the edge keeps the device signed in until it is revoked there or `cfd logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
 | `link.repo` | `{"repo":"/path/to/clone","workspace_id":"..."}` (`workspace_id` optional) | `{"repo":"...","remote":"aether","url":"...","origin":"..."}` (`origin` is the workspace checkout `Origin` afterwards, omitted when it has none) |
 | `git.identity` | `{}` | `{"name":"Ada Lovelace","email":"ada@example.com"}` - this machine's `git config user.name` and `user.email`; either is empty when unset |
 | `pull` | `{"run_id":"..."}` | `{"branch":"...","ref":"...","output":"...","current":bool,"dirty":bool}` |
@@ -2811,8 +2811,9 @@ address this computer already links, whose server no longer signs the
 connection in by its tailnet login, refuses it with `cli: ssh handshake with
 <host>:2222: ssh: handshake failed: ssh: unable to authenticate, attempted
 methods [none], no supported methods remain`, then `a link by address signs in
-with your tailnet login alone; to sign in with GitHub, run cfd login, then cfd
-link '<invite link>'`; link it with `edge.join` or `edge.claim` instead.
+with your tailnet login alone; to sign in with GitHub instead, run cfd login,
+then cfd servers`; sign in with `edge.login` and link it with `edge.link`,
+`edge.join` or `edge.claim` instead.
 
 The `edge.*` verbs let the sign-in screen, and Settings › Remote
 access, reach a server through an [edge](edge.md) without a terminal. Each does what the command beside it
@@ -2891,7 +2892,7 @@ does, with the same files in the config directory:
   as a wrong claim code; an invitation that
   names another account is `data.refusal.kind` `join-wrong`. A refusal on the
   edge path, by the server, the edge, or this machine holding no sign-in,
-  also carries `data: {"refusal": {"kind": "device-pending", ...}}` with
+  also carries `data: {"refusal": {"kind": "not-member", ...}}` with
   the kind and fields of `Refused` in `internal/edge/proto/refused.go`; so
   does the `-32004` `server unreachable: ...` answer of `/api/v1/*` and of
   the `/ws/events` subscribe refusal when the gateway's connection to the
@@ -2905,7 +2906,8 @@ the dashboard calls them through `POST /api/v1/<method>` like any other:
 - `member.invitation.create` and `member.identity.link`, which answer
   `{"invitation":{...},"link":"https://<edge host>/join/<server id>/<invitation id>#<secret>","server_id":"..."}`:
   the link is the only copy of the join secret. `member.identity.link`
-  links to the caller's own member, for any approved member.
+  links to the caller's own member or, from a super admin, to the member
+  `member_id` names.
 - `member.invitation.list`, `member.invitation.revoke`
   (`{"invitation_id":"..."}`), `member.identity.list`
   (`{"member_id":"..."}`), `member.identity.remove`
@@ -2948,7 +2950,7 @@ the dashboard calls them through `POST /api/v1/<method>` like any other:
   `{"edge_url":"https://...","server_id":"...","access_policy":"account","owner":{"provider":"github","login":"..."},"connected":bool,"claimed":bool}`;
   `edge_url` is empty with the edge off, `owner` is `null` without one, and
   `claimed` is whether the edge last reported the server claimed.
-- `server.edge.claimcode`, for an admin on a device or a tailnet
+- `server.edge.claimcode`, for a super admin on a device or a tailnet
   connection: `{"code":"...","expires_at":"..."}`, a claim
   code bound to the caller's own member, for the dashboard to pass straight
   to `edge.claim`.
@@ -2983,7 +2985,7 @@ the server snapshot from loading.
   must carry. Onboarding and workspace repository settings always send the
   selected ID, as do `repo.push` and `repo.fast-forward`; they never rely on
   single-workspace inference. Without it, the API still resolves like
-  `cfd link <server-address-or-id> --repo <path>`: a single workspace
+  `cfd link <server-id> --repo <path>`: a single workspace
   resolves implicitly; none or several answers `-32002` (invalid state). Use
   `--workspace <name-or-id>` from the CLI.
 - The gateway keeps one current repository per server profile. Linking another

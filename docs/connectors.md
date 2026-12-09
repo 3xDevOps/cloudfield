@@ -1184,7 +1184,7 @@ The server also keeps a durable audit history of:
   whose rotated refresh token was used again (`connector.reused`) and deleting
   one with its member, or when the edge account that authorized it or its
   device is unlinked or deleted (`connector.removed`)
-- account shares and revocations, member approvals, removals and role changes,
+- account shares and revocations, member removals and role changes,
   device revocations, edge sign-in removals, member merge acceptances, and
   Slack link codes and unlinks, however they were made; a device revoked with
   `cfd-server device review` on the server is written to the database

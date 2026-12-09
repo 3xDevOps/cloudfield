@@ -8,9 +8,10 @@ Cloudfield, sets up the server over ssh, and launches and follows sessions throu
 Cloudfield's terms: the **server** is the Linux machine where agents run
 (`cloudfield-server`); this computer is a **client** (`cloudfield`). A **workspace** is
 one repository on the server. A **session** is one agent working on one task in its
-own sandbox (a container or virtual machine), on its own git branch. The **edge** is a relay at
-`https://edge.cloudfield.ai` that the server and clients dial out to, so neither
-needs an open port. The [glossary](README.md#concepts) has the rest.
+own sandbox (a container or virtual machine), on its own git branch. The
+**edge** is a relay with GitHub sign-in at `https://edge.cloudfield.ai` that the
+server and clients dial out to, so neither needs an open port. The
+[glossary](README.md#concepts) has the rest.
 
 `cloudfield <command> --help` prints any command's usage, flags and an example.
 `cloudfield help agents` prints this guide.
@@ -40,8 +41,8 @@ Rules:
 3. Never ask me for a password, sudo password, token or key in chat.
 4. Hand every sign-in to me as "open this URL and enter this code", then wait
    for it to finish.
-5. Never approve members, invites or session permission requests
-   yourself. Tell me the command and let me run it.
+5. Never invite anyone or approve session permission requests yourself.
+   Tell me the command and let me run it.
 6. Ask before anything that costs money or publishes: firewall changes,
    deploy keys, pushes to GitHub, pull requests.
 7. If a command fails, stop and show me the real error and the command it
@@ -109,11 +110,11 @@ ssh <user>@<host> "timeout 300 sh -c 'until sudo cloudfield-server edge status >
 ssh <user>@<host> 'sudo cloudfield-server edge claim-code'
 ```
 
-`install` turns on the edge, the relay people sign in with GitHub through, and
-prints what the edge can see: show that to the human. `edge status` exits 0
-when connected and 3 otherwise, while connecting or when it cannot connect. If
-the wait times out, run `sudo cloudfield-server edge status` once more and show
-the human its `connection` line. `claim-code` prints the claim code, valid for
+`install` turns on the edge and prints what the edge can see: show that to the
+human. `edge status` exits 0 when connected and 3 otherwise, while connecting
+or when it cannot connect. If the wait times out, run
+`sudo cloudfield-server edge status` once more and show the human its
+`connection` line. `claim-code` prints the claim code, valid for
 30 minutes.
 
 If `install` prints a `warning:` line or `Docker does not answer`, show it to
@@ -137,9 +138,9 @@ It prints `Connected to server <server id> through edge.cloudfield.ai as <name>
 (super_admin).` If the code expired, `sudo cloudfield-server edge claim-code` on the
 server prints a new one.
 
-Only the claim code makes the first admin; an SSH key or a tailnet login makes
-none. With Tailscale on the server and this computer, the link connects
-directly over the tailnet by itself ([networking.md](networking.md#tailscale)).
+Only the claim code makes the first admin. With Tailscale on the server and
+this computer, the link connects directly over the tailnet by itself
+([networking.md](networking.md#tailscale)).
 
 ### 4. Add the repository
 
@@ -292,8 +293,8 @@ It prints the server id and an invite link. The teammate runs
 `cloudfield login`, then `cloudfield link <server id>` or
 `cloudfield link '<invite link>'` (`aether link` on Windows). Their other
 devices reach the server once they sign in with the same GitHub account.
-
-Roles are in [teams.md](teams.md).
+Nothing notifies the teammate, so the human tells them. Joining is in
+[teams.md](teams.md#join-the-server), roles in [teams.md](teams.md#roles).
 
 ## Add a coding agent
 

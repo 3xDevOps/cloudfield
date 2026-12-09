@@ -758,7 +758,7 @@ Nothing made at the old address carries over once it is retired:
   the server has moved, issue new ones with `cfd invite --github
   <login>` or `--email <address>`, with the `--role` and `--workspace` the
   person is to get; each is valid 7 days
-  ([teams.md](teams.md#through-an-edge)). At a retired address a join link opens a page
+  ([teams.md](teams.md#join-the-server)). At a retired address a join link opens a page
   that says `This link was made at the retired address and no longer
   works. Ask whoever sent it for a new one.`
 - **Claim links** name it too. A moved server keeps its owner and needs

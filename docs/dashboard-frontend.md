@@ -837,7 +837,7 @@ opening one opens the session.
 
 On a gateway with `question.history` the page has two tabs under its header:
 **Waiting**, everything above, and **Past questions** (`history.tsx`), which
-holds questions only, not command, device or merge approvals. **Waiting**
+holds questions only, not command or merge approvals. **Waiting**
 carries no count, since the **Needs you** button counts sessions, not
 requests. The tab is the route's `tab` param
 (`/?page=needs-you&tab=history`), so Back and a reload keep it; a link with
@@ -1782,7 +1782,7 @@ Removal also repairs the selection and open route before any refresh awaits.
   device; says to retry), and `server-refused` for the server's other
   refusals.
   The `device-pending` page, which only a server older than this release
-  causes, says that server still approves each device and leaves the
+  causes, says that server's admin approves each new device and leaves the
   command to the server's own words under Technical details. A failure
   without a refusal on a link through an edge is `edge` when the
   error names the edge's host: the edge did not answer, so it refused
@@ -9006,9 +9006,7 @@ count; and **Invitations** with its count. The pending and invitation
 sections show only when they have rows. A team
 of one (no other member, none pending, no open invitation) sees its own
 row, then the empty state **Invite your team**, "Teammates sign in with
-GitHub. Invite them by their GitHub username.", with the same button. A
-server that still offers invite codes or device approval gets neither
-drawn.
+GitHub. Invite them by their GitHub username.", with the same button.
 
 Each **Waiting for a GitHub account** row says the member's tailnet login
 and the role they join as ("joins as Collaborator once a GitHub account is
@@ -9150,10 +9148,9 @@ controls (server update, session limits, Docker inside sessions, remote access)
 show to super admins; the dashboard hides what the caller cannot use and the
 server refuses it regardless.
 
-A role change, **Approve**, and a confirmed **Revoke** follow
-[Actions](#actions): the radio moves, the member joins the roster, or the
-invitation row goes at once. A refusal puts it back and shows the server's
-error above the people list or the invitations. At the deadline the change is put
+A role change and a confirmed **Revoke** follow [Actions](#actions): the
+radio moves or the invitation row goes at once. A refusal puts it back and
+shows the server's error above the people list or the invitations. At the deadline the change is put
 back with "The server did not answer in 5 seconds." and **Retry**, which
 resends the same call, unless a server record for that member arrived
 meanwhile; your own name and colour in the header then follow that record.
@@ -9212,9 +9209,10 @@ or `approved`; a revoked one, and a `pending` one from a server that still
 approves each device, are left out. Each shows its label and when it was
 last seen (or, never seen, when it signed in), and its account when the
 list holds more than one. **Sign out**, which revokes the device, shows on
-the member's own devices, on a device no person approved, and, for a super
-admin, on every device; it confirms first and shows every server refusal
-verbatim.
+the member's own devices, on every device but an `approved` one (the device
+that claimed the server, or one a person approved under an older release), and,
+for a super admin, on every device; it confirms first and
+shows every server refusal verbatim.
 
 Personal settings are not on this page. The sidebar footer menu's
 **Profile** opens the **Profile** dialog (`src/routes/members/personal.tsx`):
@@ -9985,7 +9983,7 @@ Categories:
   **Server id**, the **Owner**
   (`<login> (github)` or `Unclaimed`) and the **Connection**: `Connected`,
   `Not connected`, or `Connected, but the edge has not recorded this server`
-  while the edge reports it unclaimed. For an admin of a server with no
+  while the edge reports it unclaimed. For a super admin of a server with no
   owner, a dashboard with the local verbs `edge.status`, `edge.login` and
   `edge.claim` shows **Connect my GitHub account**, followed by `(<login>)`
   when `edge.status` reports this machine signed in at the server's edge: it
@@ -10205,10 +10203,10 @@ cuts every saved link through it (each `link.status` link carries its
 `edge_url`), so **Sign out** first asks, with **Sign out** and **Cancel**:
 `Signing out disconnects <server> on this computer until you sign in
 again.` when the server this computer is on goes through it, `Signing out
-disconnects the servers this computer reaches through <relay host> until
+disconnects the servers this computer reaches through <edge host> until
 you sign in again.` when other saved servers do, and `Signing out
 disconnects <server> and the other servers this computer reaches through
-<relay host> until you sign in again.` when both do. `src/routes/onboarding/servers.tsx` lists
+<edge host> until you sign in again.` when both do. `src/routes/onboarding/servers.tsx` lists
 the servers `edge.servers` reports in one `InsetList`, each row with the
 shell's connection dot (filled in `state-done` online, hollow offline), its
 name (muted offline), its role and Online or Offline, and its action. A

@@ -445,7 +445,7 @@ Done: Cloudfield <tag> is installed.
 Open Cloudfield from your applications to connect your server, or connect here:
   1. cfd login                          # sign in with GitHub
   2. cfd link --claim <code>            # your server, with the code its setup printed
-     cfd link '<invite link>'           # or a server you were invited to
+     cfd servers                        # or join a server you were invited to
 Guide: https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md
 ```
 
@@ -740,7 +740,7 @@ only `aether-android.apk`. What it stores and sends is in
 
 | Mode | You need | How it works |
 | --- | --- | --- |
-| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Tap **Sign in with GitHub** and confirm the code in the browser, then **Open** your server, or **Join** one you are invited to, check its ID and tap **Trust and open** or **Trust and join**. An invited GitHub account reaches the server from the phone with no approval ([teams.md](teams.md#through-an-edge)). |
+| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Tap **Sign in with GitHub** and confirm the code in the browser, then **Open** your server, or **Join** one you are invited to, check its ID and tap **Trust and open** or **Trust and join**. An invited GitHub account joins from the phone as from a computer ([teams.md](teams.md#join-the-server)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard, and your tailnet login identifies you. Only a member who joined by tailnet login before GitHub sign-in has one ([networking.md](networking.md#who-is-let-in)); everyone else uses **Cloudfield Edge** mode. |
 
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
@@ -869,8 +869,8 @@ sudo journalctl -u aether-server -f
 On first start the server creates its database, repositories and SSH host
 key. Do not delete the key: clients pin it, and the edge knows the server by
 it. The first member is the GitHub account that uses the claim code, and
-it becomes the super admin. No SSH key or tailnet login makes an admin, or
-any member.
+it becomes the super admin. Everyone else joins by an invitation
+([teams.md](teams.md#join-the-server)).
 
 The server logs at start what keeps people out. With the edge off it says
 `server: edge-url is empty, so nobody new can join, and only tailnet logins and
@@ -897,7 +897,7 @@ never writes a server nobody can join, so `--edge-url ""` writes nothing and
 exits 1:
 
 ```
-cfd-server: install never writes a server nobody can join: --edge-url is empty, and people sign in with GitHub through the edge; nothing was written. Leave --edge-url out for Cloudfield's relay at https://edge.cloudfield.ai, or name your own edge; to turn it off later, run cloudfield-server config set edge-url ""
+cfd-server: install never writes a server nobody can join: --edge-url is empty, and people sign in with GitHub through the edge; nothing was written. Leave --edge-url out for Cloudfield's edge at https://edge.cloudfield.ai, or name your own; to turn it off later, run cloudfield-server config set edge-url ""
 ```
 
 A config file install keeps is left as it is. One with the edge off passes
@@ -1730,11 +1730,8 @@ that existed before the downgrade keeps the record this release last wrote,
 so what the earlier release changed is lost: a VM it put to sleep starts
 from its disks, and a VM it booted is seen as it was before the downgrade.
 
-A release from before GitHub-only sign-in signs people in by SSH key and
-invite code again: every member key the database still holds, and every
-unexpired code in `<data-dir>/invites/`. Delete that directory before such a
-downgrade. That release also refuses to start on a config file that sets
-`tailnet-sign-in`, with `serversetup: unknown option "tailnet-sign-in"`.
+A downgrade to a release from before GitHub sign-in is in [Upgrading to
+GitHub sign-in](#upgrading-to-github-sign-in).
 
 ### Update a client
 
@@ -1817,6 +1814,77 @@ the update command by the CLI's own name, as the table above says. Run the comma
 then retry; both install the server's release. Updating and git fetch and push keep
 working meanwhile. Rerun a refused `cfd link --repo` afterwards to set the
 git remote. Development builds (`dev` or a bare commit) are never refused.
+
+### Upgrading to GitHub sign-in
+
+Releases before GitHub sign-in let people in by SSH key, invite code or
+Tailscale login. From this release every member signs in with GitHub through
+the [edge](edge.md). After updating the server:
+
+- **Joining.** An admin invites a GitHub account (`cfd invite --github
+  <login>`, or **Invite member** on **Members**). The person signs in with
+  GitHub and joins, then reaches the server from every device they sign in
+  on, with no link and no device approval. The invite link still works
+  ([Join the server](teams.md#join-the-server)).
+- **Members with only an SSH key** can no longer sign in. **Members who
+  joined by a Tailscale login** keep signing in by it while `tailnet-sign-in`
+  is on; a later release will require a GitHub account. The server logs both
+  at start, and `sudo cfd-server edge status` lists them under `cannot sign
+  in` and `sign in by a tailnet login alone`. Attach a GitHub account to each,
+  which keeps their member, sessions and workspaces:
+
+  ```sh
+  sudo cfd-server member link <member-id> --github <login>   # on the server, no sign-in needed
+  cfd member link --github <login> --member <member-id>      # a super admin, from any sign-in
+  cfd member link --github <login>                           # a member with a tailnet login, for themselves
+  ```
+
+  Each prints a join link valid for 7 days, which the member opens while
+  signed in to GitHub as `<login>` ([Link or merge
+  sign-ins](teams.md#link-or-merge-sign-ins)). This needs the edge on and the
+  server claimed. On a server with `edge-url` empty, such as one a team ran
+  on Tailscale alone, turn the edge on and claim the server for an existing
+  admin, who runs the `cfd link --claim <code>` the last line prints:
+
+  ```sh
+  sudo cfd-server config set edge-url https://edge.cloudfield.ai
+  sudo systemctl restart cloudfield-server
+  sudo cfd-server edge claim-code --admin <member-id>
+  ```
+
+- **Pending members**, whom a Tailscale login left waiting for approval, are
+  deleted when they own nothing. One that owns a session, a schedule, a
+  workspace or a grant is kept, logged at start and listed by `edge status`
+  under `never admitted`; a GitHub account linked to it admits it.
+- **Invite codes are gone.** Nothing reads `<data-dir>/invites/`; delete it. A
+  client that still offers an SSH key or an invite code is refused with:
+
+  ```
+  this server signs people in with GitHub, not SSH keys or invite codes: run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
+  ```
+
+  Update that client, then sign in with `cfd login`.
+- **Device approval is gone**, with `cfd member approve` and `cfd device
+  approve`. The upgrade admits every device a member's account left waiting,
+  including one an admin held back on purpose: revoke those with `sudo
+  cfd-server device review`.
+- **Retired options.** `edge-access`, `tailnet-require-key` and
+  `tailnet-auto-join` are gone. A config file that sets one still starts the
+  server, which names it as ignored, but a systemd unit whose `ExecStart`
+  passes one as a flag does not start: `flag provided but not defined:
+  -tailnet-require-key`. Edit the unit with `sudo systemctl edit --full
+  cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
+  `tailnet-require-key = true` in a config file reads as `tailnet-sign-in =
+  false`, and the next `cfd-server config set`, or Enter through `cfd-server
+  setup --force`, writes it so. On `ExecStart`, replace
+  `--tailnet-require-key` with `--tailnet-sign-in=false`: deleting it alone
+  turns tailnet sign-in on, its default.
+
+A downgrade to a release from before GitHub sign-in signs people in by SSH
+key and invite code again: every member key the database still holds, and
+every unexpired code in `<data-dir>/invites/`. Delete that directory before
+such a downgrade. That release also refuses to start on a config file that
+sets `tailnet-sign-in`, with `serversetup: unknown option "tailnet-sign-in"`.
 
 ### Verified releases
 

@@ -61,8 +61,8 @@ For manual installation or uninstallation, see [install.md](docs/install.md#manu
 
 
 >[!TIP]
->We also ship an Android APK. On **Android**, releases from `v0.11.0-nightly.15` on carry `cloudfield-android.apk` (`v0.10.0` and older: `aether-android.apk`), a phone app for
->the server-hosted dashboard; install it from the release page as described in
+>We also ship an Android APK. On **Android**, releases from `v0.11.0-nightly.15` on carry `cloudfield-android.apk` (`v0.10.0` and older: `aether-android.apk`), the
+>dashboard on a phone; install it from the release page as described in
 >the [Android app guide](docs/install.md#android-app). It is not on Google Play
 >yet; the Play link replaces this sentence the day the listing goes live. What
 >it stores and sends is in [docs/privacy.md](docs/privacy.md).
@@ -96,8 +96,8 @@ your phone or the desktop app. **Not only can you observe and steer your agents,
   persistent home on the server.
 - Sessions share a team memory of short notes per repository, and a dashboard
   assistant answers questions and acts for you with your own agent login.
-- It works for one person too: the first person to link a server becomes its
-  administrator.
+- It works for one person too: whoever claims the server with the code its
+  setup prints becomes its administrator.
 
 ```mermaid
 flowchart LR
