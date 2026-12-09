@@ -19,7 +19,7 @@ import { startGateway } from '../../../web/e2e/harness/gateway'
 import { cloneRepo, seedRepo } from '../../../web/e2e/harness/git'
 import { binaries, repoRoot } from '../../../web/e2e/harness/paths'
 import { dockerReachable, standardImage, startServer } from '../../../web/e2e/harness/server'
-import { invite, memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
+import { join, memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
 import { cliTarget, confinedPath, exportImportArgs, playwrightLogging, rpcMethod } from './cliargs'
 
 const skillDir = import.meta.dir
@@ -472,22 +472,28 @@ async function launch(flags: string[]): Promise<void> {
     mkdirSync(bin)
     symlinkSync(bins.cli, path.join(bin, 'cloudfield'))
     symlinkSync(bins.server, path.join(bin, 'cloudfield-server'))
-    console.log('building the mock agent (go build ./internal/acphost/acpmock/agent)')
-    // Its own process group, so an abort stops go's compile and link children too; its scratch stays in the run.
     const goTmp = path.join(run, 'go-tmp')
     mkdirSync(goTmp)
-    build = spawn('go', ['build', '-o', path.join(bin, 'acp-mock'), './internal/acphost/acpmock/agent'], {
-      cwd: repoRoot, env: { ...process.env, CGO_ENABLED: '0', GOTMPDIR: goTmp }, stdio: 'inherit', detached: true,
-    })
-    const built = build
-    // A cleanup after a killed launch stops this build by its recorded identity.
-    if (built.pid !== undefined) writeFileSync(path.join(run, 'build.pid'), identity(built.pid) ?? String(built.pid), { mode: 0o600 })
-    const ended = await new Promise<string>((resolve) => {
-      built.once('exit', (code, signal) => resolve(code === 0 ? '' : `go build of the mock agent failed (${signal ? `signal ${signal}` : `exit ${code}`})`))
-      built.once('error', (err) => resolve(`could not start go build: ${err.message}`))
-    })
-    await stillLaunching()
-    if (ended) await abort(ended)
+    // The member seeder is built here, with your Go cache, not by the stack, which runs with an empty HOME.
+    for (const [what, pkg, out] of [
+      ['the mock agent', './internal/acphost/acpmock/agent', 'acp-mock'],
+      ['the member seeder', './internal/store/storetest/seedmember', 'seedmember'],
+    ]) {
+      console.log(`building ${what} (go build ${pkg})`)
+      // Its own process group, so an abort stops go's compile and link children too; its scratch stays in the run.
+      build = spawn('go', ['build', '-o', path.join(bin, out), pkg], {
+        cwd: repoRoot, env: { ...process.env, CGO_ENABLED: '0', GOTMPDIR: goTmp }, stdio: 'inherit', detached: true,
+      })
+      const built = build
+      // A cleanup after a killed launch stops this build by its recorded identity.
+      if (built.pid !== undefined) writeFileSync(path.join(run, 'build.pid'), identity(built.pid) ?? String(built.pid), { mode: 0o600 })
+      const ended = await new Promise<string>((resolve) => {
+        built.once('exit', (code, signal) => resolve(code === 0 ? '' : `go build of ${what} failed (${signal ? `signal ${signal}` : `exit ${code}`})`))
+        built.once('error', (err) => resolve(`could not start go build: ${err.message}`))
+      })
+      await stillLaunching()
+      if (ended) await abort(ended)
+    }
 
     const log = openSync(path.join(run, 'stack.log'), 'a')
     const portBase = 10000 + Math.floor(Math.random() * 30) * 500
@@ -496,6 +502,7 @@ async function launch(flags: string[]): Promise<void> {
       `HOME=${path.join(run, 'home')}`,
       'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0',
       `CLOUDFIELD_E2E_PORT_BASE=${portBase}`,
+      `CLOUDFIELD_E2E_SEEDMEMBER=${path.join(bin, 'seedmember')}`,
       'AETHER_NO_UPDATE_CHECK=1',
       `CFV_OWNER=${meta.owner.uid}:${meta.owner.gid}`,
       `CFV_LAUNCH=${meta.launch_nonce}`,
@@ -654,9 +661,9 @@ async function stack(run: string | undefined): Promise<void> {
     const started = server
     flush = setInterval(() => saveServerLog(started.output()), 2000)
     gateway = await startGateway(run, 'alice')
-    const alice = { name: 'alice', url: gateway.url, home: gateway.home, api: new GatewayClient(gateway.addr, gateway.token) }
+    const alice = { name: 'alice', url: gateway.url, home: gateway.home, configDir: gateway.configDir, api: new GatewayClient(gateway.addr, gateway.token) }
     const repo = await seedRepo(path.join(run, 'repos'), 'project')
-    await seedWorkspace(alice, server.addr, repo)
+    await seedWorkspace(alice, server, repo)
     const id = await memberID(alice)
     const installMock = async (member: { api: GatewayClient }, memberId: string) => {
       const bin = path.join(server!.memberHome(memberId), '.local', 'bin')
@@ -671,11 +678,12 @@ async function stack(run: string | undefined): Promise<void> {
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
     let bob: { id: string; repo: string } | undefined
     if (meta.second_member) {
-      // A teammate joins by invite code, as docs/teams.md "By invite code" and the e2e specs do; the
-      // wizard's Repository step then links their own clone (link.repo, its "Add remote").
+      // A teammate joins as a collaborator with the admin's workspaces, as an invitation adds one, signed in
+      // with GitHub as the e2e specs sign members in; the wizard's Repository step then links their own clone
+      // (link.repo, its "Add remote").
       bobGateway = await startGateway(run, 'bob')
-      const member = { name: 'bob', url: bobGateway.url, home: bobGateway.home, api: new GatewayClient(bobGateway.addr, bobGateway.token) }
-      await member.api.local('link.apply', { addr: server.addr, invite: await invite(alice), name: 'bob' })
+      const member = { name: 'bob', url: bobGateway.url, home: bobGateway.home, configDir: bobGateway.configDir, api: new GatewayClient(bobGateway.addr, bobGateway.token) }
+      await join(alice, member, server, 'bob')
       const clone = await cloneRepo(path.join(run, 'repos'), repo, 'project-bob')
       await member.api.local('link.repo', { repo: clone, workspace_id: workspaces[0].id })
       bob = { id: await memberID(member), repo: clone }
@@ -985,7 +993,6 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
     `GIT_CONFIG_GLOBAL=${path.join(home, '.gitconfig')}`,
     'GIT_CONFIG_NOSYSTEM=1',
     'SSH_AUTH_SOCK=',
-    `GIT_SSH_COMMAND=ssh -i ${path.join(home, '.ssh', 'id_ed25519')} -o IdentitiesOnly=yes -o UserKnownHostsFile=${path.join(home, '.ssh', 'known_hosts')} -o BatchMode=yes`,
     'AETHER_NO_UPDATE_CHECK=1',
     `PATH=${path.join(run, 'bin')}:/usr/bin:/bin`,
     'TERM=dumb',
@@ -1039,14 +1046,14 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
   // A killed launch whose parent never reaps it stays in /proc as a zombie; it is as gone as a reaped one.
   if (launcher !== undefined && zombie(launcher)) launcher = undefined
   if (launcher !== undefined && launcher !== process.pid) {
-    fail(`launch ${launcher} is still starting ${run}; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), `
+    fail(`launch ${launcher} is still starting ${run}; wait for it to finish or fail (the stack gets 180 s after the mock agent and the member seeder build), `
       + `or stop it with \`kill -INT ${launcher}\` or \`kill -TERM ${launcher}\` and it cleans up after itself`)
   }
   if (!pinned) pinDocker()
   // A launch killed during the build leaves go running, and go would write into the run after its removal.
   const build = recordedAlive(path.join(run, 'build.pid'))
   if (build !== undefined && launcher === undefined) {
-    console.log(`stopping the mock agent build of the dead launch (process group ${build})`)
+    console.log(`stopping the go build of the dead launch (process group ${build})`)
     await stopGroup(build)
   }
   const root = (argv: string[]) => {

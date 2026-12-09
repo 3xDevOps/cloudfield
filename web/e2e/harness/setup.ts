@@ -30,9 +30,12 @@ export async function invite(admin: Member): Promise<string> {
   return (await admin.api.rpc<InviteResult>('member.invite', { workspace_ids })).code
 }
 
-let seeder: string | undefined
+/**
+ * internal/store/storetest/seedmember, built once per worker, or the one
+ * CLOUDFIELD_E2E_SEEDMEMBER names, which verify-cloudfield builds ahead.
+ */
+let seeder = process.env.CLOUDFIELD_E2E_SEEDMEMBER || undefined
 
-/** internal/store/storetest/seedmember, built once per worker. */
 function seedMemberBinary(): string {
   if (!seeder) {
     seeder = path.join(scratchDir(), 'seedmember')
