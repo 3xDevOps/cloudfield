@@ -1178,7 +1178,15 @@ distinct id once, in order: what closing each session would affect.
 can close it as merged. The server reads that from its own repository: the
 session's base branch holds the last commit, or merging that commit into one
 of the branch's commits since the fork changes nothing, which is how a squash,
-a rebase or a merge queue lands it. It needs no pull request record, so it
+a rebase or a merge queue lands it. A pull request that took more commits after
+the session stopped is squashed with lines the session never wrote, so one of
+the branch's commits since the fork also counts when it was made no earlier
+than the session's last commit, its message names every commit of the session
+by subject (as the subject, a `* ` item of a squash's list, or a title ending
+in ` (#n)`), it changes every file the session changed, and it adds or removes
+at least half, and at least 3, of the lines the session did; a line counts
+when it has 4 letters or digits. It needs
+no pull request record, so it
 holds for a pull request the agent opened with `gh`. A base branch that does
 not hold the commit is fetched from the workspace's mirror first, at most
 every 30 seconds for a workspace and waiting 3 seconds; a workspace with no
