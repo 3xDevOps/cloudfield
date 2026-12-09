@@ -9,7 +9,6 @@ import {
   History,
   House,
   Linear,
-  MonitorSmartphone,
   ScrollText,
   Settings,
   SquareTerminal,
@@ -24,9 +23,8 @@ interface Surface {
   label: string
   Icon: LucideIcon
   /** `nav` rows sit in the header, `admin` rows at the sidebar's bottom,
-   * `palette` destinations are reached from the command palette only, and
-   * `link` pages only from a link elsewhere in the dashboard. */
-  place: 'nav' | 'admin' | 'palette' | 'link'
+   * and `link` pages are reached only from a link elsewhere in the dashboard. */
+  place: 'nav' | 'admin' | 'link'
   keywords?: string
   tabs?: string[]
 }
@@ -55,10 +53,8 @@ export function surfaces(cap: Capability): Surface[] {
   if (cap.hasMethod('workspace.list'))
     list.push({ name: 'workspaces', label: 'Manage workspaces', Icon: FolderGit2, place: 'admin', tabs: ['workspace'], keywords: 'repository environment access owner' })
   if (cap.hasMethod('member.list'))
-    list.push({ name: 'members', label: 'Members', Icon: Users, place: 'admin', tabs: ['devices'], keywords: 'invite people team roles account sharing' })
+    list.push({ name: 'members', label: 'Members', Icon: Users, place: 'admin', keywords: 'invite people team roles account sharing devices' })
   list.push({ name: 'settings', label: 'Settings', Icon: Settings, place: 'admin', keywords: 'preferences options' })
-  if (cap.hasMethod('member.device.list'))
-    list.push({ name: 'devices', label: 'Members › Devices', Icon: MonitorSmartphone, place: 'palette', keywords: 'Devices' })
   if (cap.hasLocal('link.status') || (cap.hasMethod('member.git') && cap.hasMethod('agent.list')))
     list.push({ name: 'onboarding', label: 'Onboarding', Icon: Compass, place: 'link' })
   return list

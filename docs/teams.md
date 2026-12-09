@@ -38,9 +38,10 @@ admin, `super_admin`. An admin may invite only a collaborator or viewer, into
 at least one workspace they own and only into workspaces they own; a super admin
 may invite any role into any workspaces, or none. The command prints
 an invite link of the form `https://<edge host>/join/<server id>/<invitation
-id>#<secret>`. It is shown once. In the dashboard, **Members → Invite…** shows it
-with **Copy link**. Send it to the teammate, who opens it and selects **Join** in
-the desktop app, or in a terminal runs:
+id>#<secret>`. It is shown once. In the dashboard, **Invite member** at the top
+of **Members** takes the GitHub username (or a pasted profile link), a role and
+the workspaces, and shows the link with **Copy link**. Send it to the teammate,
+who opens it and selects **Join** in the desktop app, or in a terminal runs:
 
 ```sh
 cfd login            # or cfd login --json, for a script or coding agent
@@ -71,7 +72,8 @@ workspaces sees none until someone grants them one.
 
 Each client install is a **device** with its own key, registered the first
 time its GitHub account signs in through the edge. The dashboard lists a
-member's devices under **Members → Devices**, each with **Revoke**, or:
+member's signed-in devices under their row on **Members**, and your own under
+**Profile → Sign-ins**, each with **Sign out**, which revokes it, or:
 
 ```sh
 cfd device list                         # yours; a super admin sees everyone's
@@ -107,10 +109,11 @@ longer sign in at all. A member who joined by a tailnet login, which a release
 before this one allowed, still signs in with it while `tailnet-sign-in` is on,
 and a later release will require a GitHub account. The server lists both
 when it starts, and `sudo cfd-server edge status` lists them too, under
-`cannot sign in` and `sign in by a tailnet login alone`. Link each a GitHub
-account to keep their member, its sessions and workspaces; a tailnet member can
-run `cfd member link --github <login>` themselves. A super admin does it from
-any sign-in:
+`cannot sign in` and `sign in by a tailnet login alone`. A super admin sees
+the first on **Members** under **can't sign in**. Link each a GitHub account
+to keep their member, its sessions and workspaces; a tailnet member can run
+`cfd member link --github <login>` themselves. A super admin does it from any
+sign-in, and **Attach GitHub account** on **Members** gives the command:
 
 ```sh
 cfd member link --github dana --member <member-id>
@@ -241,8 +244,10 @@ otherwise, so teammates can message and stop each other's agents in a shared
 workspace with no setup. Every such act is recorded in the workspace timeline
 with who did it.
 
-Only a super admin changes a role, removes a member or admits one a tailnet
-login left pending, by linking it a GitHub account. An admin may revoke a
+Only a super admin changes a role or removes a member, with the role select
+and the trash button on the member's row in **Members**, and only a super
+admin admits a member a tailnet login left pending, by linking it a GitHub
+account. An admin may revoke a
 device of a member below admin, and may list the sign-ins of a member below
 admin. Renaming, recoloring or setting the git identity of another member,
 revoking their device that a person approved, unlinking their sign-in or revoking
@@ -694,7 +699,10 @@ Invitations carry `--workspace` grants
 ([Join the server](#join-the-server)). The dashboard's **Manage workspaces**,
 in the sidebar above **Members**, shows each workspace's owner, and each row's
 **Access** button opens a searchable list of members to tick or untick; a super
-admin changes the owner there too.
+admin changes the owner there too. On **Members**, a member's workspaces button
+lists the workspaces you administer to check or uncheck for that member. For a
+super admin it reads how many workspaces the member reaches; for an admin, who
+cannot read every workspace's access, it reads **Workspaces**.
 
 Members see each other through workspaces. A super admin sees every member.
 Anyone else sees themselves, the super admins, and every member who owns, was
@@ -912,7 +920,7 @@ and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).
 One member can let a collaborator launch sessions on theirs.
 
-The owner turns on **Share my account** on the recipient's row in **Members**. The
+The owner turns on **Can use my agent logins** on the recipient's row in **Members**. The
 recipient picks the owner under **New session → Account**, below the agent.
 Each row there is marked **You** or **Shared** and says what a launch of the
 chosen agent on that account meets:

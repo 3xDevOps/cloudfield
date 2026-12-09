@@ -144,7 +144,6 @@ stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only 
 stays 'internal/edge/service/pages\.go' '(run cloudfield login or aether login again|cloudfield login --edge \%s or aether login --edge \%s")' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
 stays 'internal/edge/proto/refused\.go' '(\\n  |")sudo aether-server device (approve |review")' # the refusal of a server older than this client, whose host may predate cloudfield-server
 stays 'docs/edge\.md' '(  sudo aether-server device review|approval code for `sudo aether-server device)$' # people comparing the edge's refusal in refused.go
-stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether link' # the invitee, on another computer
 # A server known only over the wire, which may predate cloudfield-server (v0.8.7):
 stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host

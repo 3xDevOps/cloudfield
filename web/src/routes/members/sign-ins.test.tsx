@@ -72,14 +72,16 @@ function enterCode() {
 const discarded = () => within(screen.getByRole('list', { name: 'Discarded settings' })).getAllByRole('listitem').map((li) => li.textContent)
 
 describe('sign-ins', () => {
-  it('lists the tailnet login, GitHub accounts and devices', async () => {
+  it('lists the tailnet login, GitHub accounts and signed-in devices, each device with Sign out', async () => {
     seed()
+    const laptop = { id: 'dev_1', member_id: alice.id, provider: 'github', account: 'alice-gh', label: 'alice-laptop', status: 'registered' as const, fingerprint: 'SHA256:dev', created_at: '2026-10-01T00:00:00Z' }
     const client = fakeApi({
       memberIdentityList: vi.fn(async () => ({
         tailnet_login: 'alice@example.github',
         identities: [{ provider: 'github', subject: '42', login: 'alice-gh', created_at: '2026-10-01T00:00:00Z' }],
-        devices: [{ id: 'dev_1', member_id: alice.id, provider: 'github', account: 'alice-gh', label: 'alice-laptop', status: 'registered' as const, fingerprint: 'SHA256:dev', created_at: '2026-10-01T00:00:00Z' }],
+        devices: [laptop, { ...laptop, id: 'dev_2', label: 'old-phone', status: 'revoked' as const }],
       })),
+      memberDeviceRevoke: vi.fn(async () => ({ device: { ...laptop, status: 'revoked' as const } })),
     })
     render(<SignInsSection client={client} self={alice} />)
 
@@ -88,10 +90,13 @@ describe('sign-ins', () => {
       'Tailnet loginalice@example.github',
       'GitHub accountalice-gh',
     ])
-    const devices = within(screen.getByRole('list', { name: 'Your devices' }))
-    expect(devices.getByText('alice-laptop')).toBeDefined()
-    expect(devices.getByText('Signed in')).toBeDefined()
-    expect(client.memberIdentityList).toHaveBeenCalledWith(alice.id)
+    expect(screen.queryByText(/SSH key/)).toBeNull()
+    const devices = within(screen.getByRole('list', { name: 'Your signed-in devices' }))
+    expect(devices.getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringMatching(/^alice-laptopsigned in .+ agoSign out$/)])
+    fireEvent.click(devices.getByRole('button', { name: 'Sign out alice-laptop' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Sign out alice-laptop?' })).getByRole('button', { name: 'Sign out' }))
+    await vi.waitFor(() => expect(client.memberDeviceRevoke).toHaveBeenCalledWith('dev_1'))
+    await vi.waitFor(() => expect(client.memberIdentityList).toHaveBeenCalledTimes(2))
   })
 
   it('shows the join link and the next step for a linked GitHub account', async () => {
@@ -384,13 +389,13 @@ describe('accept a merge', () => {
     const client = fakeApi({
       memberIdentityList: vi.fn()
         .mockImplementationOnce(() => new Promise((resolve) => { older = resolve }))
-        .mockResolvedValue({ identities: [], devices: [], tailnet_login: 'new@tailnet' }),
+        .mockResolvedValue({ identities: [], devices: [], tailnet_login: 'new@example.com' }),
     })
     render(<SignInsSection client={client} self={alice} />)
     act(() => useStore.getState().setDevices([], null))
-    expect(await screen.findByText('new@tailnet')).toBeDefined()
-    await act(async () => older({ identities: [], devices: [], tailnet_login: 'old@tailnet' }))
-    expect(screen.queryByText('old@tailnet')).toBeNull()
+    expect(await screen.findByText('new@example.com')).toBeDefined()
+    await act(async () => older({ identities: [], devices: [], tailnet_login: 'old@example.com' }))
+    expect(screen.queryByText('old@example.com')).toBeNull()
   })
 
   it('shows a link refused after its dialog closed as a toast', async () => {
