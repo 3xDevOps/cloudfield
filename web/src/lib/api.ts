@@ -1271,7 +1271,7 @@ export const api = {
    * notice: only for a screen that shows it, never in a polling loop. */
   localEdgeStatus: (notices = false) => local<EdgeStatus>('edge.status', notices ? { notices } : {}),
   localEdgeServers: (edge: string) =>
-    local<{ edge: string; servers: EdgeServer[] }>('edge.servers', { edge }),
+    local<{ edge: string; servers: EdgeServer[]; identity_stale?: boolean }>('edge.servers', { edge }),
   localEdgeLink: (serverID: string, edge: string) =>
     local<EdgeLinkResult>('edge.link', { server_id: serverID, edge }),
   localEdgeClaim: (code: string, edge: string) =>

@@ -740,7 +740,7 @@ only `aether-android.apk`. What it stores and sends is in
 
 | Mode | You need | How it works |
 | --- | --- | --- |
-| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Tap **Sign in with GitHub** and confirm the code in the browser, then **Open** your server, check its ID and tap **Trust and open**. An invited GitHub account reaches the server from the phone with no approval ([teams.md](teams.md#through-an-edge)). |
+| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Tap **Sign in with GitHub** and confirm the code in the browser, then **Open** your server, or **Join** one you are invited to, check its ID and tap **Trust and open** or **Trust and join**. An invited GitHub account reaches the server from the phone with no approval ([teams.md](teams.md#through-an-edge)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard, and your tailnet login identifies you. Only a member who joined by tailnet login before GitHub sign-in has one ([networking.md](networking.md#who-is-let-in)); everyone else uses **Cloudfield Edge** mode. |
 
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted

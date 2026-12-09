@@ -122,12 +122,12 @@ func handshakeLayer(err error) string {
 func onlineServers(ctx context.Context, edge *edgeclient.Client, serverID string) []edgeproto.ServerInfo {
 	ctx, cancel := context.WithTimeout(ctx, serversLookupTimeout)
 	defer cancel()
-	servers, err := edge.Servers(ctx)
+	list, err := edge.Servers(ctx)
 	if err != nil {
 		return nil
 	}
 	var online []edgeproto.ServerInfo
-	for _, s := range servers {
+	for _, s := range list.Servers {
 		if s.Online && s.ID != serverID {
 			online = append(online, s)
 		}

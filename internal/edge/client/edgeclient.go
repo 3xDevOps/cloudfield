@@ -358,32 +358,32 @@ func (c *Client) metadata(ctx context.Context) (edgeproto.EdgeInfo, error) {
 // Servers lists the servers the signed-in account reaches, as a member or
 // as an invitee, with each one's access policy and kind parsed: an empty
 // policy is the stricter one and an empty kind self-hosted.
-func (c *Client) Servers(ctx context.Context) ([]edgeproto.ServerInfo, error) {
+func (c *Client) Servers(ctx context.Context) (edgeproto.ServersResponse, error) {
 	const op = "list servers"
 	s, err := c.session()
 	if err != nil {
-		return nil, err
+		return edgeproto.ServersResponse{}, err
 	}
 	var resp edgeproto.ServersResponse
 	if err := c.call(ctx, op, http.MethodGet, s.SigninOrigin, edgeproto.PathServers, s.Token, nil, &resp); err != nil {
-		return nil, err
+		return edgeproto.ServersResponse{}, err
 	}
 	host := HostOf(s.SigninOrigin)
 	for i, info := range resp.Servers {
 		if !edgeproto.ValidServerID(info.ID) || !printable(info.Name) || !printable(info.Role) {
-			return nil, fmt.Errorf("%s: %s sent a malformed server entry", op, host)
+			return edgeproto.ServersResponse{}, fmt.Errorf("%s: %s sent a malformed server entry", op, host)
 		}
 		policy, err := edgeproto.ParseAccessPolicy(string(info.AccessPolicy))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %s sent server %s with %w", op, host, info.ID, err)
+			return edgeproto.ServersResponse{}, fmt.Errorf("%s: %s sent server %s with %w", op, host, info.ID, err)
 		}
 		kind, err := edgeproto.ParseServerKind(string(info.Kind))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %s sent server %s with %w", op, host, info.ID, err)
+			return edgeproto.ServersResponse{}, fmt.Errorf("%s: %s sent server %s with %w", op, host, info.ID, err)
 		}
 		resp.Servers[i].AccessPolicy, resp.Servers[i].Kind = policy, kind
 	}
-	return resp.Servers, nil
+	return resp, nil
 }
 
 // printable reports whether text from the edge is safe to print: short,

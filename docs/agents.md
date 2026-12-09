@@ -288,7 +288,8 @@ Ask the human for the teammate's GitHub login and role, then:
 cloudfield invite --github <login> --role collaborator
 ```
 
-It prints an invite link once. The teammate runs `cloudfield login`, then
+It prints the server id and an invite link. The teammate runs
+`cloudfield login`, then `cloudfield link <server id>` or
 `cloudfield link '<invite link>'` (`aether link` on Windows). Their other
 devices reach the server once they sign in with the same GitHub account.
 

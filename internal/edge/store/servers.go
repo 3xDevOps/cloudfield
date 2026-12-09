@@ -480,7 +480,7 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 	// One prepared insert shortens the time this holds the database's
 	// write lock, which every sign-in and connection also needs.
 	insert, err := tx.PrepareContext(ctx, `INSERT INTO directory_entries
-		(server_id, kind, provider, subject, login, email, role, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+		(server_id, kind, provider, subject, login, email, role, expires_at, join_by_sign_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}
@@ -490,7 +490,7 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 			continue
 		}
 		r := storedEntry(e)
-		if _, err := insert.ExecContext(ctx, serverID, r.kind, r.provider, r.subject, r.login, r.email, r.role, r.expires); err != nil {
+		if _, err := insert.ExecContext(ctx, serverID, r.kind, r.provider, r.subject, r.login, r.email, r.role, r.expires, r.joinBySignIn); err != nil {
 			return fmt.Errorf("edgestore: replace directory: %w", err)
 		}
 	}
@@ -504,10 +504,12 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 type entryRow struct {
 	kind, provider, subject, login, email, role string
 	expires                                     int64
+	joinBySignIn                                bool
 }
 
 func storedEntry(e edgeproto.DirectoryEntry) entryRow {
-	r := entryRow{kind: e.Kind, provider: e.Provider, subject: e.Subject, login: e.Login, email: e.Email, role: e.Role}
+	r := entryRow{kind: e.Kind, provider: e.Provider, subject: e.Subject, login: e.Login, email: e.Email, role: e.Role,
+		joinBySignIn: e.JoinBySignIn}
 	if !e.ExpiresAt.IsZero() {
 		r.expires = unix(e.ExpiresAt)
 	}
@@ -525,7 +527,7 @@ func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []ed
 	if pushed != nil {
 		since = sql.NullInt64{Int64: unix(*pushed), Valid: true}
 	}
-	rows, err := s.rdb.QueryContext(ctx, `SELECT e.kind, e.provider, e.subject, e.login, e.email, e.role, e.expires_at
+	rows, err := s.rdb.QueryContext(ctx, `SELECT e.kind, e.provider, e.subject, e.login, e.email, e.role, e.expires_at, e.join_by_sign_in
 		FROM servers s LEFT JOIN directory_entries e ON e.server_id = s.id
 		WHERE s.id = ? AND NOT EXISTS (SELECT 1 FROM pending_account_deletions d WHERE d.server_id = s.id
 			AND (d.created_at >= ? OR EXISTS (SELECT 1 FROM directory_entries m WHERE m.server_id = s.id
@@ -540,13 +542,15 @@ func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []ed
 		claimed = true
 		var kind, provider, subject, login, email, role sql.NullString
 		var expires sql.NullInt64
-		if err := rows.Scan(&kind, &provider, &subject, &login, &email, &role, &expires); err != nil {
+		var joinBySignIn sql.NullBool
+		if err := rows.Scan(&kind, &provider, &subject, &login, &email, &role, &expires, &joinBySignIn); err != nil {
 			return false, err
 		}
 		if !kind.Valid {
 			continue
 		}
-		if n == len(entries) || storedEntry(entries[n]) != (entryRow{kind.String, provider.String, subject.String, login.String, email.String, role.String, expires.Int64}) {
+		if n == len(entries) || storedEntry(entries[n]) != (entryRow{kind.String, provider.String, subject.String, login.String, email.String, role.String,
+			expires.Int64, joinBySignIn.Bool}) {
 			return false, nil
 		}
 		n++
@@ -602,7 +606,7 @@ const accountServers = `s.id IN (
 func accessQuery(where string) string {
 	return `SELECT s.id, s.name, s.kind, s.access_policy,
 			COALESCE(o.provider = ? AND o.subject = ?, 0),
-			e.kind, e.provider, e.subject, e.login, e.email, e.role, e.expires_at
+			e.kind, e.provider, e.subject, e.login, e.email, e.role, e.expires_at, e.join_by_sign_in
 		FROM servers s
 		LEFT JOIN accounts o ON o.id = s.owner_account_id
 		LEFT JOIN directory_entries e ON e.server_id = s.id AND (
@@ -625,8 +629,9 @@ func (s *Store) access(ctx context.Context, a edgeproto.Account, where string, w
 		var acc Access
 		var kind, provider, subject, login, email, role sql.NullString
 		var expires sql.NullInt64
+		var joinBySignIn sql.NullBool
 		if err := rows.Scan(&acc.ServerID, &acc.Name, &acc.Kind, &acc.AccessPolicy, &acc.Owner,
-			&kind, &provider, &subject, &login, &email, &role, &expires); err != nil {
+			&kind, &provider, &subject, &login, &email, &role, &expires, &joinBySignIn); err != nil {
 			return nil, fmt.Errorf("edgestore: read access: %w", err)
 		}
 		if len(out) == 0 || out[len(out)-1].ServerID != acc.ServerID {
@@ -636,7 +641,7 @@ func (s *Store) access(ctx context.Context, a edgeproto.Account, where string, w
 			continue
 		}
 		e := edgeproto.DirectoryEntry{Kind: kind.String, Provider: provider.String, Subject: subject.String,
-			Login: login.String, Email: email.String, Role: role.String}
+			Login: login.String, Email: email.String, Role: role.String, JoinBySignIn: joinBySignIn.Bool}
 		if expires.Int64 != 0 {
 			e.ExpiresAt = fromUnix(expires.Int64)
 		}

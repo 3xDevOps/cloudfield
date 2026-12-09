@@ -221,13 +221,22 @@ func (s *Service) apiServers(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.servers(r.Context(), c.Account.Account)
+	a := c.Account.Account
+	rows, err := s.servers(r.Context(), a)
 	if err != nil {
 		return nil, err
 	}
 	out := edgeproto.ServersResponse{Servers: []edgeproto.ServerInfo{}}
 	for _, row := range rows {
 		out.Servers = append(out.Servers, row.ServerInfo)
+	}
+	if now := s.now(); !a.IdentityCurrent(now) {
+		a.IdentityAt = now
+		confirmed, err := s.servers(r.Context(), a)
+		if err != nil {
+			return nil, err
+		}
+		out.IdentityStale = len(confirmed) > len(rows)
 	}
 	return out, nil
 }

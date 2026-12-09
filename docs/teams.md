@@ -14,12 +14,13 @@ You need a running server and a first member, who is its super admin. See
 
 A person joins one way: as a GitHub account, by an invitation through an
 [edge](edge.md) (a relay that lets people reach the server without sharing a
-network). The invited account then reaches the server from every device it
-signs in on. Being on the server's tailnet admits nobody; for a member it is a
-shorter route to the server ([networking.md](networking.md#tailscale)). The
-phone dashboard over Tailscale serves only members who joined by tailnet login
-before GitHub sign-in; everyone else reaches the server from the Cloudfield
-app, the CLI, and the Android app in **Cloudfield Edge** mode.
+network). The invited account joins by signing in, then reaches the server
+from every device it signs in on. Being on the server's tailnet admits nobody;
+for a member it is a shorter route to the server
+([networking.md](networking.md#tailscale)). The phone dashboard over Tailscale
+serves only members who joined by tailnet login before GitHub sign-in;
+everyone else reaches the server from the Cloudfield app, the CLI, and the
+Android app in **Cloudfield Edge** mode.
 
 ### Through an edge
 
@@ -36,37 +37,60 @@ cfd invite --email dana@example.com --role viewer --workspace web
 `--role` is `viewer`, `collaborator` (the default), `admin` or, from a super
 admin, `super_admin`. An admin may invite only a collaborator or viewer, into
 at least one workspace they own and only into workspaces they own; a super admin
-may invite any role into any workspaces, or none. The command prints
-an invite link of the form `https://<edge host>/join/<server id>/<invitation
-id>#<secret>`. It is shown once. In the dashboard, **Invite member** at the top
-of **Members** takes the GitHub username (or a pasted profile link), a role and
-the workspaces, and shows the link with **Copy link**. Send it to the teammate,
-who opens it and selects **Join** in the desktop app, or in a terminal runs:
+may invite any role into any workspaces, or none. In the dashboard, **Invite
+member** at the top of **Members** takes the GitHub username (or a pasted
+profile link), a role and the workspaces.
+
+The teammate then joins by signing in: in the desktop app they click **Sign in
+with GitHub**, and the server shows first under **Your servers**, `Invited as
+<role>`, with **Join**. Nothing notifies the teammate, so tell them. In a
+terminal:
 
 ```sh
 cfd login            # or cfd login --json, for a script or coding agent
-cfd link '<invite link>'   # aether link on Windows: cloudfield.cmd splits a link at its &
+cfd servers          # the server shows invited, with the command to join it
+cfd link --from-edge <server id>   # or cfd link <server id> with the id you gave them
 ```
 
-Signing in with the link creates the member and admits the device at once.
-From then on the teammate signs in with the same GitHub account on any other
-device and reaches the server from it too, with no approval
-([edge.md](edge.md#access-policy)).
+Joining creates the member, with their grants, and admits the device at once;
+signing in alone adds nobody. From then on the teammate signs in with the same
+GitHub account on any other device and reaches the server from it too, with no
+approval ([edge.md](edge.md#access-policy)).
+
+The invitation also prints an invite link of the form `https://<edge
+host>/join/<server id>/<invitation id>#<secret>`, shown once (the dashboard
+shows it with **Copy link**). It names the server, so the teammate need not
+check its id. They open it and select **Join** in the desktop app, or run
+`cfd link '<invite link>'` (`aether link` on Windows: `cloudfield.cmd` splits
+a link at its `&`).
 
 An invitation expires after 7 days, and an invited login or email matches only
-within 24 hours of the teammate's last GitHub sign-in at the edge. If you see
+within 24 hours of the teammate's last GitHub sign-in at the edge. A teammate
+whose last sign-in is older does not see the server yet: the app says
+`You have an invitation to a server. Your GitHub sign-in is over 24 hours old,
+so sign in again to see it.` with **Sign in again**, and `cfd servers` says to
+sign in again with `cfd login`. If you see
 `open this edge in a browser to confirm them`, open any edge page to sign in
-again. List and revoke invitations with `cfd invite list` and `cfd invite
-revoke <invitation-id>`.
+again. List and revoke invitations with `cfd invite list`
+and `cfd invite revoke <invitation-id>`. When two open invitations name the
+same account, joining takes the newest and leaves the other open. Removing the
+member, unlinking the account from it or deleting the account at the edge
+deletes every open invitation that names the account and adds a new member, so
+it does not join again by signing in. An invitation that links the account to
+an existing member stays open: it takes its link's secret. When a member
+identity or device on the server still records the invited login or email under
+another GitHub account, joining needs the link: a GitHub login can be renamed
+and taken by someone else ([edge.md](edge.md#what-an-attacker-can-do)).
+Removing that member, or deleting their account at the edge, forgets the
+record, so check the login before you invite again.
 
 | Error | Meaning |
 | --- | --- |
-| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | They ran `cfd link <server id>` instead of using the link |
+| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), or a member identity or device on the server still records the login or email under another account |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
 | `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
-Joining creates the member and their grants together. A member who joins with no
-workspaces sees none until someone grants them one.
+A member who joins with no workspaces sees none until someone grants them one.
 
 ### Devices
 
@@ -177,11 +201,13 @@ and, for one who joined by tailnet login before GitHub sign-in, that login,
 so take access away on the server, which checks it on every connection:
 
 - `cfd member remove <id>` deletes a member, their environment, their added
-  Claude Code logins and their private signing key, and closes their
+  Claude Code logins, their private signing key and the open invitations
+  that name their GitHub accounts and add a new member, and closes their
   connections.
 - `cfd member unlink <member-id> github:<user id>` unbinds one GitHub account,
   revokes the devices that signed in with it and deletes the connectors its
-  sign-in authorized. The member stays.
+  sign-in authorized and the open invitations that name it and add a new
+  member. The member stays.
 - `cfd member unlink <member-id> tailnet:<login>` removes the member's tailnet
   login and closes the connections it signed in, the server-hosted dashboard's
   open streams included. A member cannot remove their own only sign-in; a
@@ -189,7 +215,8 @@ so take access away on the server, which checks it on every connection:
 - `cfd device revoke <id>`, or `sudo cfd-server device review` on the machine,
   refuses one device key everywhere. The account can sign in again on another
   device.
-- `cfd invite revoke <id>` kills a link nobody used yet.
+- `cfd invite revoke <id>` ends an invitation nobody used yet: signing in no
+  longer joins, and its link stops working.
 - Signing out at the edge (`cfd logout`, or the edge's Devices page) closes
   the device's relayed connections. Its key still reaches the server's direct
   address until it is revoked there.

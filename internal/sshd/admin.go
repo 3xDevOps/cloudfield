@@ -198,6 +198,10 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	accounts, err := recordedAccounts(ctx, ids, func(m domain.MemberID, _, _ string) bool { return m == id })
+	if err != nil {
+		return nil, rpcError(err)
+	}
 	var activeRuns []*domain.Run
 	if s.cfg.Control != nil {
 		var listErr error
@@ -322,9 +326,13 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 		}
 	}
 	s.closeConnsAfterReply(ctx, func(c connIdentity) bool { return c.member == id })
+	dropErr := dropInvitations(ctx, ids, accounts)
 	s.notifyDirectory()
 	s.publishDroppedDevices(ctx, member, ids, devs)
 	errs := []error{s.endLostAutoAllow(ctx, protocol.MethodMemberRemove), slackErr}
+	if dropErr != nil {
+		errs = append(errs, fmt.Errorf("the open invitations naming its GitHub accounts are not: %w", dropErr))
+	}
 	if keyErr != nil {
 		errs = append(errs, fmt.Errorf("its signing key is not: %w", keyErr))
 	}

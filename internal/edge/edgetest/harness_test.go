@@ -1191,12 +1191,12 @@ func waitRole(t *testing.T, c *client, serverID, role string) {
 	eventually(t, fmt.Sprintf("%s's role on %s to be %q", c.user.Login, serverID, role), func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 		defer cancel()
-		servers, err := c.edge.Servers(ctx)
+		list, err := c.edge.Servers(ctx)
 		if err != nil {
 			return err
 		}
 		got := ""
-		for _, s := range servers {
+		for _, s := range list.Servers {
 			if s.ID == serverID {
 				got = s.Role
 			}

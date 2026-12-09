@@ -63,7 +63,8 @@ func TestAccountAccess(t *testing.T) {
 	if got := a.deviceStatus(t, al); got != domain.DeviceApproved {
 		t.Fatalf("the claiming device is %q, want approved", got)
 	}
-	servers, err := bo.edge.Servers(context.Background())
+	list, err := bo.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil || len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyAccount || servers[0].Kind != edgeproto.ServerSelfHosted {
 		t.Fatalf("bob's servers = %+v %v", servers, err)
 	}
@@ -82,7 +83,8 @@ func TestAnOlderServersPolicyIsOnlyReported(t *testing.T) {
 	h.claimServer(al, a)
 	h.join(h.control(al, a), bo, a, "collaborator")
 	h.mustDial(al2, a)
-	servers, err := bo.edge.Servers(context.Background())
+	list, err := bo.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil || len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyApprovedDevices {
 		t.Fatalf("bob's servers = %+v %v", servers, err)
 	}

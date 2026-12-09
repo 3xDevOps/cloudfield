@@ -1,5 +1,5 @@
 {
-  "store_schema": 4,
+  "store_schema": 5,
   "store_compat_floor": 1,
   "protocol": {
     "version": 7,

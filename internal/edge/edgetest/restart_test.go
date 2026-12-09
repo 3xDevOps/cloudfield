@@ -97,7 +97,8 @@ func TestEdgeRestartAndDirectFallback(t *testing.T) {
 		t.Fatalf("edge after the direct address failed: %v", err)
 	}
 	_ = sc.Close()
-	servers, err := al.edge.Servers(context.Background())
+	list, err := al.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil || len(servers) != 1 || servers[0].ID != a.id || servers[0].Role != "super_admin" {
 		t.Fatalf("servers after the restart = %+v %v", servers, err)
 	}
@@ -217,7 +218,8 @@ func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	h.announceOlder(t)
 	a.restart()
 	eventually(t, "the edge lists the new policy", func() error {
-		servers, err := bo.edge.Servers(context.Background())
+		list, err := bo.edge.Servers(context.Background())
+		servers := list.Servers
 		if err == nil && (len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyApprovedDevices) {
 			err = fmt.Errorf("servers %+v", servers)
 		}

@@ -146,7 +146,7 @@ func helpCmd(args []string) error {
 // and a teammate's link.
 var agentsQuotes = []string{
 	"keeps naming `cloudfield agent login`",
-	"The teammate runs `cloudfield login`, then\n`cloudfield link '<invite link>'`",
+	"The teammate runs\n`cloudfield login`, then `cloudfield link <server id>` or\n`cloudfield link '<invite link>'`",
 }
 
 // agentsOutput are the places docs/agents.md quotes this CLI's own output
