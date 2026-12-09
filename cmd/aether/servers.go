@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"text/tabwriter"
-
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 func init() {
@@ -49,7 +47,7 @@ func runServers(args []string) error {
 		if s.Online {
 			online = "yes"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s: %s\n", s.ID, s.Name, s.Role, online, s.Kind, s.AccessPolicy, policyMeaning(s.AccessPolicy))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Name, s.Role, online, s.Kind, s.AccessPolicy)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -57,13 +55,4 @@ func runServers(args []string) error {
 	fmt.Println(named("link by the id the server's admin gave you, or that aether-server edge status printed: cloudfield link <id>"))
 	fmt.Println(named("link from this list, which the edge supplies: cloudfield link --from-edge <id>"))
 	return nil
-}
-
-// policyMeaning says in a few words what an access policy means for a
-// device that connects for the first time.
-func policyMeaning(p edgeproto.AccessPolicy) string {
-	if p == edgeproto.PolicyAccount {
-		return "signing in is enough"
-	}
-	return "a new device waits for approval"
 }

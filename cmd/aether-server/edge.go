@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -646,27 +647,18 @@ func edgeLeave(w io.Writer, dataDir, edgeURL, configPath string, wait time.Durat
 // deviceStore is the part of the store the device commands use.
 type deviceStore interface {
 	store.IdentityStore
-	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
 }
 
-const deviceUsage = "usage: cloudfield-server device <approve <code> | review> [--config <file>]"
+const deviceUsage = "usage: cloudfield-server device review [--config <file>]"
 
 func deviceCmd(args []string) error {
 	if len(args) == 0 {
 		return errors.New(named(deviceUsage))
 	}
 	sub, args := args[0], args[1:]
-	var code string
-	switch sub {
-	case "approve":
-		if len(args) == 0 {
-			return errors.New(named(deviceUsage))
-		}
-		code, args = args[0], args[1:]
-	case "review":
-	default:
-		return fmt.Errorf("unknown device command %q (want approve or review)", sub)
+	if sub != "review" {
+		return fmt.Errorf("unknown device command %q (want review)", sub)
 	}
 	o, _, rest, err := loadOptions("device "+sub, args, nil)
 	if err != nil {
@@ -680,55 +672,7 @@ func deviceCmd(args []string) error {
 		return err
 	}
 	defer db.Close() //nolint:errcheck // every change is committed before Close
-	if sub == "approve" {
-		return deviceApprove(context.Background(), os.Stdout, os.Stdin, db, code)
-	}
 	return deviceReview(context.Background(), os.Stdout, os.Stdin, db)
-}
-
-// deviceApprove shows the device code names and whom approving admits it
-// as, and approves it once the operator answers yes, as the machine's
-// administrator, who is no member, so the approval names no approver.
-func deviceApprove(ctx context.Context, w io.Writer, in io.Reader, db deviceStore, code string) error {
-	dev, err := db.GetDeviceByApprovalCode(ctx, code)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return fmt.Errorf("no device is waiting for approval with code %q", code)
-	case errors.Is(err, store.ErrConflict):
-		return fmt.Errorf("%w; approve the right one with `sudo %s device review`", err, selfupdate.ServerCommand())
-	case err != nil:
-		return err
-	}
-	members, err := db.ListMembers(ctx)
-	if err != nil {
-		return err
-	}
-	owner, err := deviceOwner(ctx, db, membersByID(members), dev)
-	if err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintf(w, "%q %s, signed in as %s\n   %s, key %s\n", dev.Label, owner, deviceAccount(dev), dev.Status, keyFingerprint(dev.Credential))
-	_, _ = fmt.Fprint(w, "Whoever holds this device gets that member's access. approve it? [y/N]: ")
-	line, err := bufio.NewReader(in).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	if answer := strings.ToLower(strings.TrimSpace(line)); answer != "y" && answer != "yes" {
-		return errors.New("device approve: not approved")
-	}
-	invitation := dev.Invitation
-	if dev, err = sshd.ApproveDevice(ctx, db, db, dev, ""); err != nil {
-		return err
-	}
-	member, err := db.GetMember(ctx, dev.Member)
-	if err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintf(w, "approved device %q of %s (%s), signed in as %s\n", dev.Label, member.DisplayName, member.ID, deviceAccount(dev))
-	if invitation != "" {
-		_, _ = fmt.Fprintf(w, "invitation %s accepted: %s joined as %s\n", invitation, member.DisplayName, member.Role)
-	}
-	return nil
 }
 
 func membersByID(members []*domain.Member) map[domain.MemberID]*domain.Member {
@@ -739,16 +683,12 @@ func membersByID(members []*domain.Member) map[domain.MemberID]*domain.Member {
 	return byID
 }
 
-// deviceOwner says whom approving dev admits it as: its member with that
-// member's role, or what its invitation adds.
-func deviceOwner(ctx context.Context, db deviceStore, byID map[domain.MemberID]*domain.Member, dev *domain.Device) (string, error) {
-	if dev.Invitation != "" {
-		return invitee(ctx, db, byID, dev.Invitation)
-	}
+// deviceOwner names dev's member with that member's role.
+func deviceOwner(byID map[domain.MemberID]*domain.Member, dev *domain.Device) string {
 	if m := byID[dev.Member]; m != nil {
-		return fmt.Sprintf("of %s (%s), %s", m.DisplayName, m.ID, m.Role), nil
+		return fmt.Sprintf("of %s (%s), %s", m.DisplayName, m.ID, m.Role)
 	}
-	return "of " + string(dev.Member), nil
+	return "of " + string(dev.Member)
 }
 
 // deviceAccount names the edge account dev signed in as.
@@ -756,11 +696,11 @@ func deviceAccount(dev *domain.Device) string {
 	return dev.Provider + " " + cmp.Or(dev.Login, dev.Email, dev.Subject)
 }
 
-// deviceReview walks the operator through every edge device awaiting
-// approval, registered or pending, to approve, revoke or skip, then lists
-// the SSH keys and tailnet identities that reach the server whatever
-// devices sign in with. A revocation here reaches a running server's live
-// connections at its next revalidation, within seconds.
+// deviceReview walks the operator through every edge device that is not
+// revoked, to revoke or skip, then lists the SSH keys and tailnet
+// identities that reach the server without signing in at the edge. A
+// revocation here reaches a running server's live connections at its next
+// revalidation, within seconds.
 func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore) error {
 	members, err := db.ListMembers(ctx)
 	if err != nil {
@@ -771,46 +711,31 @@ func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore
 	if err != nil {
 		return err
 	}
-	var waiting []*domain.Device
-	for _, dev := range devices {
-		if dev.Status.AwaitsApproval() {
-			waiting = append(waiting, dev)
-		}
-	}
-	if len(waiting) == 0 {
-		_, _ = fmt.Fprintln(w, "\nNo device is awaiting approval.")
+	devices = slices.DeleteFunc(devices, func(dev *domain.Device) bool { return dev.Status == domain.DeviceRevoked })
+	if len(devices) == 0 {
+		_, _ = fmt.Fprintln(w, "No device has signed in through the edge.")
 	}
 	lines := bufio.NewReader(in)
-	for i, dev := range waiting {
-		owner, err := deviceOwner(ctx, db, byID, dev)
-		if err != nil {
-			return err
-		}
+	for i, dev := range devices {
 		lastSeen := "never"
 		if dev.LastSeenAt != nil {
 			lastSeen = dev.LastSeenAt.Local().Format(time.DateTime)
 		}
 		_, _ = fmt.Fprintf(w, "\n%d. %q %s, signed in as %s\n   %s, key %s\n   first seen %s, last seen %s\n",
-			i+1, dev.Label, owner, deviceAccount(dev), dev.Status, keyFingerprint(dev.Credential),
+			i+1, dev.Label, deviceOwner(byID, dev), deviceAccount(dev), dev.Status, keyFingerprint(dev.Credential),
 			dev.CreatedAt.Local().Format(time.DateTime), lastSeen)
-		action, err := askDeviceAction(w, lines)
+		revoke, err := askRevoke(w, lines)
 		if err != nil {
 			return err
 		}
-		switch action {
-		case "approve":
-			_, err = sshd.ApproveDevice(ctx, db, db, dev, "")
-		case "revoke":
-			err = db.RevokeDevice(ctx, dev.ID, "")
-		}
-		if err != nil {
-			return fmt.Errorf("%s device %q: %w", action, dev.Label, err)
-		}
-		if action == "" {
+		if !revoke {
 			_, _ = fmt.Fprintln(w, "   skipped")
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "   %sd\n", action)
+		if err := db.RevokeDevice(ctx, dev.ID, ""); err != nil {
+			return fmt.Errorf("revoke device %q: %w", dev.Label, err)
+		}
+		_, _ = fmt.Fprintln(w, "   revoked")
 	}
 
 	_, _ = fmt.Fprintln(w, "\nThese reach the server without signing in at the edge; an admin removes them with `cloudfield member remove <id>`:")
@@ -831,41 +756,26 @@ func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore
 	return nil
 }
 
-// invitee describes who approving a device waiting on invitation id
-// admits: a new member with the invited role, or the member a link names.
-func invitee(ctx context.Context, db deviceStore, byID map[domain.MemberID]*domain.Member, id domain.InvitationID) (string, error) {
-	inv, err := db.GetInvitation(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	if m := byID[inv.Member]; m != nil {
-		return fmt.Sprintf("waiting on invitation %s (approving links the account to %s (%s), %s)", inv.ID, m.DisplayName, m.ID, m.Role), nil
-	}
-	return fmt.Sprintf("waiting on invitation %s (approving adds a new member, %s)", inv.ID, inv.Role), nil
-}
-
-// askDeviceAction returns "approve", "revoke", or "" to skip. Enter and
-// the end of input skip, so nothing is approved without a typed answer.
-func askDeviceAction(w io.Writer, lines *bufio.Reader) (string, error) {
+// askRevoke reports whether the operator typed revoke. Enter and the end
+// of input skip, so nothing is revoked without a typed answer.
+func askRevoke(w io.Writer, lines *bufio.Reader) (bool, error) {
 	for {
-		_, _ = fmt.Fprint(w, "   approve, revoke or skip? [a/r/S]: ")
+		_, _ = fmt.Fprint(w, "   revoke or skip? [r/S]: ")
 		line, err := lines.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
+			return false, err
 		}
 		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "a", "approve":
-			return "approve", nil
 		case "r", "revoke":
-			return "revoke", nil
+			return true, nil
 		case "", "s", "skip":
 			if errors.Is(err, io.EOF) {
 				_, _ = fmt.Fprintln(w)
 			}
-			return "", nil
+			return false, nil
 		}
 		if errors.Is(err, io.EOF) {
-			return "", nil
+			return false, nil
 		}
 	}
 }

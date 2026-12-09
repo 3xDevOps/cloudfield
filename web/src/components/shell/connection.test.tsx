@@ -91,7 +91,7 @@ it('names the servers the edge does see online when the linked one is not', () =
       layer: 'server-registration',
       server_id: 'srv123',
       edge: 'edge.example.test',
-      online: [{ id: 'srv456', name: 'workstation', online: true, role: 'admin', access_policy: 'account', kind: 'self-hosted' }],
+      online: [{ id: 'srv456', name: 'workstation', online: true, role: 'admin', kind: 'self-hosted' }],
     },
   })
   expect(renderHook(useConnectionProblem).result.current).toBe(

@@ -32,8 +32,8 @@ const (
 	DeviceRevoked  DeviceStatus = "revoked"
 )
 
-// AwaitsApproval reports whether a person may still approve a device with
-// status s.
+// AwaitsApproval reports whether no person approved a device with status
+// s.
 func (s DeviceStatus) AwaitsApproval() bool {
 	return s == DevicePending || s == DeviceRegistered
 }
@@ -45,13 +45,9 @@ func (s DeviceStatus) AwaitsApproval() bool {
 // Email, Login and Name are what the edge reported for that account when
 // the device registered. ApprovalCode is set only while the device awaits
 // approval.
-//
-// A device waiting on an invitation has Invitation set and no Member:
-// approving it accepts the invitation for its account.
 type Device struct {
 	ID           DeviceID
 	Member       MemberID
-	Invitation   InvitationID
 	Provider     string
 	Subject      string
 	Email        string

@@ -122,28 +122,13 @@ describe('ConnectionError', () => {
       expect(screen.queryByText(/Tailscale/)).toBeNull()
     })
 
-    it('shows a pending device the approval command only when the refusal carries a code', () => {
-      const { rerender } = render(<ConnectionError kind="device-pending" dead={false} error={null} onRetry={vi.fn()} />)
-      expect(screen.getByText(/approves it from the dashboard's Needs you/)).toBeDefined()
-      expect(screen.queryByText(/aether-server device approve/)).toBeNull()
-
-      rerender(<ConnectionError kind="device-pending" dead={false} error={null} approvalCode="ABCD-EFGH" onRetry={vi.fn()} />)
-      expect(screen.getByText('sudo aether-server device approve ABCD-EFGH')).toBeDefined()
-    })
-
-    it('shows no approval command for a code that is not shaped like one', () => {
-      render(
-        <ConnectionError
-          kind="device-pending"
-          dead={false}
-          error={null}
-          approvalCode="ABCD-EFGH; sudo touch /tmp/x;#"
-          onRetry={vi.fn()}
-        />,
-      )
-      expect(screen.getByText(/approves it from the dashboard's Needs you/)).toBeDefined()
-      expect(screen.queryByText(/aether-server device approve/)).toBeNull()
-      expect(screen.queryByText(/touch/)).toBeNull()
+    it("leaves a device an older server holds to the server's own words", () => {
+      const refusal = 'device "laptop", signed in as github account octo, is waiting for approval: this server is older and still approves each device. ' +
+        'Its admin updates it, or approves the device on the server with:\n  sudo aether-server device review'
+      render(<ConnectionError kind="device-pending" dead={false} error={refusal} onRetry={vi.fn()} />)
+      expect(screen.getByText(/runs an older release that still approves each device/)).toBeDefined()
+      expect(screen.getByText(/sudo aether-server device review/)).toBeDefined()
+      expect(screen.queryByText(/Needs you/)).toBeNull()
     })
 
     it('does not send an edge outage to the server', () => {

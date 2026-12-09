@@ -3,10 +3,8 @@ import { OwnerHiddenLine } from '@/components/owner-filter'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { DeviceNeed } from '@/lib/needs-you'
 import type { MergeProposal } from '@/lib/types'
 import { CardList, type CardEntry } from '@/routes/board/card-list'
-import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { RunCard } from '@/routes/board/run-card'
 import type { BoardColumn } from '@/routes/board/selectors'
@@ -29,7 +27,6 @@ export function Column({
   actions,
   footer,
   unread = 0,
-  devices = [],
   merges = [],
 }: {
   column: BoardColumn
@@ -44,14 +41,12 @@ export function Column({
   footer?: ReactNode
   /** Cards of this column the server has not been asked for: the header counts them, and `footer` reads them. */
   unread?: number
-  devices?: DeviceNeed[]
   merges?: MergeProposal[]
 }) {
   const [open, setOpen] = useState(!collapsible)
   const ownScroll = useRef<HTMLDivElement>(null)
   const entries: CardEntry[] = [
     ...merges.map((proposal) => ({ key: `merge:${proposal.id}`, node: <MergeProposalCard proposal={proposal} /> })),
-    ...devices.map((need) => ({ key: `device:${need.device.id}`, node: <DeviceCard need={need} /> })),
     ...column.cards.map((card) => ({ key: card.run.id, node: <RunCard card={card} agentName={agentNames[card.run.harness]} /> })),
   ]
   const count = entries.length

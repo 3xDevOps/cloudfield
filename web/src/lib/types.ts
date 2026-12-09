@@ -1817,14 +1817,12 @@ export interface EdgeStatus {
   login?: EdgeLogin
 }
 
-/** A server the signed-in account reaches through the edge. The server
- * enforces `access_policy`; the edge only reports it. */
+/** A server the signed-in account reaches through the edge. */
 export interface EdgeServer {
   id: string
   name: string
   online: boolean
   role: string
-  access_policy: 'account' | 'approved-devices'
   kind: 'self-hosted' | 'hosted'
 }
 
@@ -1910,7 +1908,6 @@ export interface EdgePath {
 export interface ServerEdge {
   edge_url: string
   server_id: string
-  access_policy: 'account' | 'approved-devices'
   owner: { provider: string; login: string } | null
   connected: boolean
   claimed: boolean
@@ -1964,16 +1961,13 @@ export interface EdgeLinkResult {
   remote_error?: string
 }
 
-/** member.device.list: a client install a member reaches the server through
- * an edge with. `account` is the login, else email, of the edge account it
- * signed in as. A device waiting on an invitation has `invitation_id` and
- * an empty `member_id`. A device awaiting approval carries `role`, and
- * `display_name` unless approving it adds a new member: whom approving
- * admits it as, as member.device.lookup gives them. */
+/** member.device.list: a client install a member signed in with through an
+ * edge. `account` is the login, else email, of the edge account it signed
+ * in as. `pending` comes only from a server that still approves each
+ * device. */
 export interface Device {
   id: string
   member_id: string
-  invitation_id?: string
   provider: string
   account: string
   label: string
@@ -1982,19 +1976,6 @@ export interface Device {
   created_at: string
   last_seen_at?: string
   approved_by?: string
-  display_name?: string
-  role?: Member['role']
-}
-
-/** member.device.lookup: the device an approval code names and whom
- * approving admits it as: its member, or the member a link invitation
- * names, with that member's role. A device waiting on an invitation that
- * adds a new member has no `member_id` and the invited `role`. */
-export interface DeviceLookup {
-  device: Device
-  member_id?: string
-  display_name?: string
-  role: Member['role']
 }
 
 /** member.invitation.list: an edge account that may join. `member_id` is
@@ -2946,7 +2927,7 @@ export interface SlackUnlinkResult {
   last_message_error?: string
 }
 
-/** member.device.approve and member.device.revoke. */
+/** member.device.revoke. */
 export interface MemberDeviceResult {
   device: Device
   /** Why the last message of the Slack link a revoked device ended did not reach Slack. */

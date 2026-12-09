@@ -41,8 +41,8 @@ type connIdentity struct {
 	// checks each call against.
 	scopes []string
 	// edgeSignIn marks a connector authorized by signing in at the edge
-	// instead of a pairing code: it has no device, and is judged as an
-	// edge device no person approved.
+	// instead of a pairing code: it has no device, so refuseEdgeSignIn
+	// refuses it the steps that would outlive its cut-offs.
 	edgeSignIn bool
 }
 
@@ -89,10 +89,10 @@ func (s *Server) ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto
 // the code names, empty for none, and with admit, which claim calls right
 // before it binds or admits the account; on claim's success it destroys
 // the code. Its refusals are the edgeproto claim refusals. On success the
-// grant's account is an admin's identity and the device key is approved,
-// under either access policy, because the code came from this machine's
-// console or from server.edge.claimcode, which answers only an approved
-// admin. The connection then continues as that member's.
+// grant's account is an admin's identity and the device key is admitted,
+// because the code came from this machine's console or from
+// server.edge.claimcode, which answers only an admin. The connection then
+// continues as that member's.
 func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error) {
 	if grant.Kind != edgeproto.KindClaim {
 		slog.Warn("sshd: relayed claim refused: grant is not for a claim", "kind", grant.Kind)
@@ -881,9 +881,7 @@ func (s *Server) closeMemberConns(member domain.MemberID) {
 }
 
 // checkConnIdentity re-reads that the member exists and, on a connection
-// that authenticated with an edge device, that the device still admits
-// it. Only relayed connections ever hold a device awaiting approval, so
-// it is admitted as a relayed one.
+// that authenticated with an edge device, that the device is not revoked.
 func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 	if _, err := s.memberFor(ctx, id.member); errors.Is(err, errMemberRemoved) {
 		return GrantRefused{Err: err}

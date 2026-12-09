@@ -422,8 +422,6 @@ func (g *Gateway) localEdgeClaim(_ *http.Request, body []byte) (any, *protocol.E
 	return g.linkEdge(cli.LinkOptions{Addr: params.Addr, Name: params.Name, EdgeURL: client.URL(), Claim: params.Code})
 }
 
-// localEdgeJoin refuses a device waiting for approval with kind
-// device-pending each time; the caller tries again.
 func (g *Gateway) localEdgeJoin(_ *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
 		Link string `json:"link"`

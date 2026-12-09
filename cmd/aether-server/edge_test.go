@@ -634,98 +634,35 @@ func deviceKey(t *testing.T) string {
 	return edgeproto.DeviceKeyLine(key)
 }
 
-func TestDeviceApprove(t *testing.T) {
-	db, devs := newDeviceStore(t, domain.DevicePending, domain.DeviceRegistered)
-	var out bytes.Buffer
-	if err := deviceApprove(context.Background(), &out, strings.NewReader("y\n"), db, "WRONG"); err == nil || !strings.Contains(err.Error(), "no device is waiting") {
-		t.Fatalf("wrong code: %v", err)
-	}
-	// Enter, or the end of input, approves nothing.
-	for _, answer := range []string{"\n", ""} {
-		out.Reset()
-		if err := deviceApprove(context.Background(), &out, strings.NewReader(answer), db, devs[0].ApprovalCode); err == nil || !strings.Contains(err.Error(), "not approved") {
-			t.Fatalf("answer %q: %v", answer, err)
-		}
-		if got, _ := db.GetDevice(context.Background(), devs[0].ID); got.Status != domain.DevicePending {
-			t.Fatalf("device after answer %q = %s", answer, got.Status)
-		}
-		if !strings.Contains(out.String(), `"device-0" of Octo (`) || !strings.Contains(out.String(), "), collaborator, signed in as github octo") {
-			t.Fatalf("the prompt does not name the member and role approving admits:\n%s", out.String())
-		}
-	}
-	for _, dev := range devs {
-		if err := deviceApprove(context.Background(), &out, strings.NewReader("yes\n"), db, dev.ApprovalCode); err != nil {
-			t.Fatal(err)
-		}
-		got, _ := db.GetDevice(context.Background(), dev.ID)
-		if got.Status != domain.DeviceApproved || got.ApprovedBy != "" {
-			t.Fatalf("device after approval on the machine = %+v", got)
-		}
-	}
-}
-
-// A device waiting on an invitation, approved on the machine, accepts the
-// invitation: the member is created with the invited role only then.
-func TestDeviceApproveAcceptsAnInvitation(t *testing.T) {
-	db, _ := newDeviceStore(t)
-	ctx := context.Background()
-	members, _ := db.ListMembers(ctx)
-	inv := &domain.Invitation{Provider: "github", Login: "dana", Role: domain.RoleViewer, CreatedBy: members[0].ID,
-		ExpiresAt: time.Now().Add(time.Hour)}
-	if err := db.CreateInvitation(ctx, inv); err != nil {
-		t.Fatal(err)
-	}
-	dev := &domain.Device{Invitation: inv.ID, Provider: "github", Subject: "2002", Login: "dana", Name: "Dana",
-		Credential: deviceKey(t), Label: "dana-laptop", Status: domain.DevicePending}
-	if err := db.RegisterInvitationDevice(ctx, dev, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	var review bytes.Buffer
-	if err := deviceReview(ctx, &review, strings.NewReader("\n\n"), db); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(review.String(), `"dana-laptop" waiting on invitation `+string(inv.ID)+" (approving adds a new member, viewer), signed in as github dana") {
-		t.Fatalf("review does not say what approving the invitation device does:\n%s", review.String())
-	}
-	var out bytes.Buffer
-	if err := deviceApprove(ctx, &out, strings.NewReader("y\n"), db, dev.ApprovalCode); err != nil {
-		t.Fatal(err)
-	}
-	m, err := db.GetMemberByIdentity(ctx, "github", "2002")
-	if err != nil || m.Role != domain.RoleViewer || m.DisplayName != "Dana" {
-		t.Fatalf("member after approval on the machine = %+v, %v", m, err)
-	}
-	if !strings.Contains(out.String(), "invitation "+string(inv.ID)+" accepted: Dana joined as viewer") {
-		t.Fatalf("output %q", out.String())
-	}
-}
-
-// The review lists every device awaiting approval with its member and
-// times, acts only on typed answers, and lists the credentials the edge
-// policy does not cover.
+// The review lists every device that is not revoked with its member and
+// times, revokes only on a typed answer, and lists the credentials that
+// reach the server without the edge.
 func TestDeviceReview(t *testing.T) {
-	db, devs := newDeviceStore(t, domain.DeviceRegistered, domain.DevicePending, domain.DevicePending, domain.DeviceApproved)
-	var out bytes.Buffer
-	if err := deviceReview(context.Background(), &out, strings.NewReader("a\nmaybe\nr\n\n"), db); err != nil {
+	db, devs := newDeviceStore(t, domain.DeviceRegistered, domain.DeviceApproved, domain.DeviceRegistered, domain.DeviceRegistered)
+	ctx := context.Background()
+	if err := db.RevokeDevice(ctx, devs[3].ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	for i, want := range []domain.DeviceStatus{domain.DeviceApproved, domain.DeviceRevoked, domain.DevicePending, domain.DeviceApproved} {
+	var out bytes.Buffer
+	if err := deviceReview(ctx, &out, strings.NewReader("maybe\nr\nrevoke\n\n"), db); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []domain.DeviceStatus{domain.DeviceRevoked, domain.DeviceRevoked, domain.DeviceRegistered, domain.DeviceRevoked} {
 		if got, _ := db.GetDevice(ctx, devs[i].ID); got.Status != want {
 			t.Errorf("device %d = %s, want %s", i, got.Status, want)
 		}
 	}
-	for _, want := range []string{`"device-0" of Octo`, "signed in as github octo", "registered, key SHA256:", "first seen", "last seen never",
-		"SSH key SHA256:", "of Ada", "admin", "cloudfield member remove"} {
+	for _, want := range []string{`"device-0" of Octo`, "signed in as github octo", "registered, key SHA256:", "approved, key SHA256:",
+		"first seen", "last seen never", "revoke or skip? [r/S]", "SSH key SHA256:", "of Ada", "admin", "cloudfield member remove"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("review does not say %q:\n%s", want, out.String())
 		}
 	}
 	if strings.Contains(out.String(), "device-3") {
-		t.Errorf("review lists an approved device:\n%s", out.String())
+		t.Errorf("review lists a revoked device:\n%s", out.String())
 	}
-	for _, dev := range devs[:3] {
-		if strings.Contains(out.String(), dev.ApprovalCode) {
+	for _, dev := range devs {
+		if dev.ApprovalCode != "" && strings.Contains(out.String(), dev.ApprovalCode) {
 			t.Errorf("review shows approval code %s", dev.ApprovalCode)
 		}
 	}
@@ -740,13 +677,13 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 		return
 	}
 	for args, want := range map[string]string{
-		"--help":                "usage: cloudfield-server <command>",
-		"help":                  "usage: cloudfield-server <command>",
-		"help edge":             "usage: cloudfield-server edge status",
-		"edge --help":           "exits 0\nwhen connected, 3 when not connected yet",
-		"device approve --help": "usage: cloudfield-server device approve <code>",
-		"config -h":             "usage: cloudfield-server config show",
-		"sysbox --help":         "usage: cloudfield-server sysbox status",
+		"--help":               "usage: cloudfield-server <command>",
+		"help":                 "usage: cloudfield-server <command>",
+		"help edge":            "usage: cloudfield-server edge status",
+		"edge --help":          "exits 0\nwhen connected, 3 when not connected yet",
+		"device review --help": "usage: cloudfield-server device review",
+		"config -h":            "usage: cloudfield-server config show",
+		"sysbox --help":        "usage: cloudfield-server sysbox status",
 	} {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSubcommandHelpExitsZero$")
 		cmd.Env = append(os.Environ(), "AETHER_SERVER_HELP_ARGS="+args)

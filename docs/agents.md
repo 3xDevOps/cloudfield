@@ -41,7 +41,7 @@ Rules:
 3. Never ask me for a password, sudo password, token or key in chat.
 4. Hand every sign-in to me as "open this URL and enter this code", then wait
    for it to finish.
-5. Never approve devices, members, invites or session permission requests
+5. Never approve members, invites or session permission requests
    yourself. Tell me the command and let me run it.
 6. Ask before anything that costs money or publishes: firewall changes,
    deploy keys, pushes to GitHub, pull requests.

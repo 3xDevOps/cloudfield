@@ -3,7 +3,6 @@ import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Code } from '@/components/ui/code'
 import { type Api, ApiError } from '@/lib/api'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -17,11 +16,6 @@ import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 const pollMs = 2000
-
-const policies: Record<ServerEdge['access_policy'], string> = {
-  account: 'Any device a member signs in on',
-  'approved-devices': 'Approved devices only',
-}
 
 function connection(edge: ServerEdge): string {
   if (!edge.connected) return 'Not connected'
@@ -80,7 +74,6 @@ export function RemoteAccessSection({ client }: { client: Api }) {
       <SettingRow label="Server id">
         <CopyableCommand command={edge.server_id} />
       </SettingRow>
-      <SettingRow label="Access policy" help={<>{policies[edge.access_policy]} <Code>{edge.access_policy}</Code></>} />
       <SettingRow label="Owner" help={edge.owner ? `${edge.owner.login} (${edge.owner.provider})` : 'Unclaimed'}>
         {connectable && (local
           ? <ConnectAccount client={client} edgeURL={edge.edge_url} serverID={edge.server_id} />

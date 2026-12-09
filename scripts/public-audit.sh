@@ -149,7 +149,7 @@ stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether li
 stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
 stays 'web/src/routes/settings/notifications\.tsx' 'sudo aether-server slack setup' # an admin at that server's host
-stays 'web/src/(components/(connection-error|shell/connection)|routes/(devices/index|settings/connectors|onboarding/edge-link))\.tsx' 'aether-server (edge (status|claim-code)|device approve)' # an admin at that server's host
+stays 'web/src/(components/(connection-error|shell/connection)|routes/(settings/connectors|onboarding/edge-link))\.tsx' 'aether-server edge (status|claim-code)' # an admin at that server's host
 stays 'docs/dashboard-frontend\.md' 'and shows `sudo aether-server$' # an admin at that server's host: the dashboard's command, see connection-error.tsx
 stays 'web/src/routes/onboarding/connect-step\.tsx' 'sudo aether-server setup' # an admin at a server no client gate has checked yet
 stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings/connectors\.tsx)' 'aether-server update' # an admin whose server is too old for connectors or this edge address

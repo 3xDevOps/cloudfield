@@ -139,19 +139,17 @@ export const serverInfo: ServerInfo = {
   },
 }
 
-/** A device waiting on an invitation that adds a new collaborator. */
-export function pendingDevice(over: Partial<Device> = {}): Device {
+/** A device bob's GitHub account signed in with. */
+export function signedInDevice(over: Partial<Device> = {}): Device {
   return {
     id: 'dev_1',
-    member_id: '',
-    invitation_id: 'inv_1',
+    member_id: bob.id,
     provider: 'github',
-    account: 'mallory',
+    account: 'bob',
     label: 'laptop',
-    status: 'pending',
+    status: 'registered',
     fingerprint: 'SHA256:examplefingerprint',
     created_at: '2026-08-14T10:04:00Z',
-    role: 'collaborator',
     ...over,
   }
 }
@@ -769,8 +767,6 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     })),
     memberRole: vi.fn(async () => bob),
     memberDeviceList: vi.fn(async () => []),
-    memberDeviceLookup: vi.fn(async () => needsOverride('memberDeviceLookup')),
-    memberDeviceApprove: vi.fn(async () => needsOverride('memberDeviceApprove')),
     memberDeviceRevoke: vi.fn(async () => needsOverride('memberDeviceRevoke')),
     memberIdentityList: vi.fn(async () => ({ identities: [], devices: [] })),
     memberIdentityLink: vi.fn(async () => needsOverride('memberIdentityLink')),

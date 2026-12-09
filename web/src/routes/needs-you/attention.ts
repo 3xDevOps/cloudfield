@@ -7,7 +7,7 @@ import { groupLabel } from '@/lib/status'
 import type { AttentionItem } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
 import { queuedSteers } from '@/store/collaboration'
-import { useCapability, useDeviceNeeds, useIsSuperAdmin } from '@/store/hooks'
+import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import { useHeldRuns } from '@/store/run-history'
 import { byChange, type RunTree, type SidebarGroup } from '@/store/selectors'
 
@@ -122,13 +122,12 @@ export function finished(items: AttentionItem[]): AttentionItem[] {
   return items.filter((item) => item.kind === 'ready')
 }
 
-/** Devices waiting for approval and merge proposals to the viewer: not sessions, so not in attention.list. */
+/** Merge proposals to the viewer: not sessions, so not in attention.list. */
 export function useAccountNeeds() {
-  const devices = useDeviceNeeds()
   const proposals = useStore((s) => s.mergeProposals)
   const viewer = useStore((s) => s.info?.member.id)
   const merges = useMemo(() => proposals.filter((proposal) => proposal.minted_id === viewer), [proposals, viewer])
-  return { devices, merges }
+  return { merges }
 }
 
 /** The server's edge address is retiring or retired, for super admins, who move the server on its host.
@@ -139,10 +138,10 @@ export function useEdgeNeed(): EdgeNeed | undefined {
   return useMemo(() => (superAdmin ? edgeNotice(edge) : undefined), [edge, superAdmin])
 }
 
-/** The badge: what asks the viewer in a session, plus devices and merges, as the session list counts them. */
+/** The badge: what asks the viewer in a session, plus merges, as the session list counts them. */
 export function useAskingCount(): number {
-  const { devices, merges } = useAccountNeeds()
-  return useAttention((s) => (s.items ? asking(s.items).length : 0)) + devices.length + merges.length
+  const { merges } = useAccountNeeds()
+  return useAttention((s) => (s.items ? asking(s.items).length : 0)) + merges.length
 }
 
 /** Per workspace, what asks the viewer; null until the list loads. */
@@ -157,7 +156,7 @@ export function askingByWorkspace(items: AttentionItem[] | null): Record<string,
  * The session list's groups in the server's terms, so a phone shows one Needs you count: requests
  * in the server's order under Needs you, and a session the server lists as finished under review.
  * A session only this dashboard thinks needs the viewer stays listed, last, but is not counted.
- * `accountNeeds` (devices and merges) keeps the group and its count, as sidebarGroups does.
+ * `accountNeeds` (merges) keeps the group and its count, as sidebarGroups does.
  */
 export function byAttention(groups: SidebarGroup[], items: AttentionItem[] | null, accountNeeds: number): SidebarGroup[] {
   if (!items) return groups

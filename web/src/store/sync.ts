@@ -129,7 +129,7 @@ function edgeHop(detail: string, refusal: EdgeRefusal | undefined, store: RootSt
 function noteUnreachable(store: RootStore, client: Api, err: unknown, signal: AbortSignal | undefined): void {
   if (signal?.aborted) return
   const data = err instanceof ApiError ? err.data : undefined
-  recordUnreachable(store, client, classifyUnreachable(err, store), data?.refusal?.approval_code, measuredAt(store, data), retiredText(data))
+  recordUnreachable(store, client, classifyUnreachable(err, store), measuredAt(store, data), retiredText(data))
 }
 
 /** The edge's own text when the address dialed refused as retired. */
@@ -148,12 +148,11 @@ function recordUnreachable(
   store: RootStore,
   client: Api,
   kind: UnreachableKind | null,
-  approvalCode: string | undefined,
   at: Partial<EdgePath> | undefined,
   retiredText?: string,
 ): void {
   if (kind && accessRefusals.has(kind)) refuseSnapshot(store)
-  store.getState().setUnreachable(kind, approvalCode, at, retiredText)
+  store.getState().setUnreachable(kind, at, retiredText)
   const linked = store.getState().linkStatus?.server_id
   if (!at?.server_id || !linked || at.server_id === linked) return
   if (!store.getState().capabilities?.local?.includes('link.status')) return
@@ -164,7 +163,7 @@ function recordUnreachable(
       if (status.server_id === s.linkStatus?.server_id) return
       s.setLinkStatus(status)
       s.reconnect()
-      if (status.server_id === at.server_id) s.setUnreachable(kind, approvalCode, at, retiredText)
+      if (status.server_id === at.server_id) s.setUnreachable(kind, at, retiredText)
     })
     .catch(ignore)
 }
@@ -1108,7 +1107,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
         const s = store.getState()
         const refusal = data?.refusal
         const hop = kind === 'server' ? edgeHop(detail, refusal, store) ?? kind : kind
-        recordUnreachable(store, client, hop, refusal?.approval_code, measuredAt(store, data), retiredText(data))
+        recordUnreachable(store, client, hop, measuredAt(store, data), retiredText(data))
         // A refused subscribe never goes live, so nothing else records this.
         // A dead token already recorded is more precise than a dead hop.
         // A painted snapshot stays on screen with the error written beside
@@ -1122,7 +1121,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
 
   // A frozen tab stops the hydration retry timer, and reopened sockets cannot
   // restart it: with a cursor to replay from they go live without re-fetching.
-  // Approvals made with `aether-server device approve` publish nothing, and
+  // Revocations made with `aether-server device review` publish nothing, and
   // a read failed on an event is not retried.
   const stopWake = onWake(() => {
     if (signal.aborted) return
@@ -1180,7 +1179,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
       // reason while the stream keeps retrying.
       const { refused } = probe
       const kind = refusalKind(refused, store)
-      recordUnreachable(store, client, kind, refused.data?.refusal?.approval_code, measuredAt(store, refused.data), retiredText(refused.data))
+      recordUnreachable(store, client, kind, measuredAt(store, refused.data), retiredText(refused.data))
       // The client prefixes its own request path; the gateway's words are
       // what the page shows.
       // An unreachable server keeps a painted snapshot on screen; an access

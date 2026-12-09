@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
-import { deviceNeeds, needsYou, type DeviceNeed, type StateContext } from '@/lib/needs-you'
+import { needsYou, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
@@ -44,13 +44,6 @@ export function useStateContext(): StateContext {
   return useMemo(() => ({ ...fields, now }), [fields, now])
 }
 
-export function useDeviceNeeds(): DeviceNeed[] {
-  const devices = useStore((s) => s.devices)
-  const { id, role } = useSelf()
-  const policy = useStore((s) => s.edge?.access_policy)
-  return useMemo(() => deviceNeeds(devices, { viewerID: id, viewerRole: role }, policy), [devices, id, role, policy])
-}
-
 /** The owner filter's member, after merges; empty once hydrated members name no such member, so a removed one cannot leave the lists empty. */
 export function ownerFilterOf(s: RootState): string {
   const { member } = resolveMember(s, s.ownerFilter)
@@ -65,8 +58,8 @@ export function useSidebarGroups(): SidebarGroup[] {
   const ctx = useStateContext()
   const workspace = useStore((s) => s.activeWorkspace)
   const owner = useOwnerFilter()
-  const devices = useDeviceNeeds().length + useStore((s) => s.mergeProposals.filter((p) => p.minted_id === s.info?.member.id).length)
-  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, devices), [workspace, owner, ctx, devices])
+  const merges = useStore((s) => s.mergeProposals.filter((p) => p.minted_id === s.info?.member.id).length)
+  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, merges), [workspace, owner, ctx, merges])
 }
 
 export function useNeedsYouByWorkspace(): Record<string, number> {

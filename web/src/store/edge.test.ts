@@ -4,7 +4,7 @@ import { loadEdge } from '@/store/edge'
 import { fakeApi, serverInfo } from '@/test/fixtures'
 
 const edge: ServerEdge = {
-  edge_url: 'https://edge-old.example.test', server_id: 'wqc4lsjvzdzrwq3k5dabdtajwj', access_policy: 'approved-devices',
+  edge_url: 'https://edge-old.example.test', server_id: 'wqc4lsjvzdzrwq3k5dabdtajwj',
   owner: null, connected: true, claimed: true, notice: { state: 'retiring', replacement: 'https://edge-new.example.test' },
 }
 

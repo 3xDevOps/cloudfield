@@ -13,7 +13,6 @@ const edgeURL = 'https://edge.example'
 const ownerless: ServerEdge = {
   edge_url: edgeURL,
   server_id: 'wqc4lsjvzdzrwq3k5dabdtajwj',
-  access_policy: 'approved-devices',
   owner: null,
   connected: true,
   claimed: false,
@@ -40,8 +39,7 @@ it('shows the edge rows and re-reads server.edge on mount', async () => {
   await waitFor(() => expect(client.serverEdge).toHaveBeenCalledTimes(1))
   expect(screen.getByText(edgeURL)).toBeTruthy()
   expect(screen.getByText(ownerless.server_id)).toBeTruthy()
-  expect(screen.getByText('Approved devices only')).toBeTruthy()
-  expect(screen.getByText('approved-devices')).toBeTruthy()
+  expect(screen.queryByText(/approved-devices|Access policy/)).toBeNull()
   expect(screen.getByText('octo (github)')).toBeTruthy()
   expect(screen.getByText('Connected')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Connect my GitHub account' })).toBeNull()

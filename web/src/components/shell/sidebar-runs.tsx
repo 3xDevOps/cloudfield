@@ -26,7 +26,7 @@ import { targetRoute } from '@/routes/board/card-action'
 import { useEndedRuns } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
-import { useDeviceNeeds, useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
+import { useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
@@ -221,7 +221,6 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
       </h2>
       <ul id={listID} hidden={!expanded} className={cn(toggled && 'animate-fade-in motion-reduce:animate-none')}>
         {expanded && group.key === 'needs-you' && <MergesRow />}
-        {expanded && group.key === 'needs-you' && <DevicesRow />}
         {expanded && runs.map((tree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} /></li>)}
         {expanded && extra > 0 && (
           <li>
@@ -313,20 +312,6 @@ function MergesRow() {
     <li>
       <ListRow data-run-row="" leading={<StatusDot tone="needs-you" />} onClick={() => reopen('sign-ins', null)}>
         {waiting === 1 ? 'A merge proposal' : `${waiting} merge proposals`} waiting for you
-      </ListRow>
-    </li>
-  )
-}
-
-function DevicesRow() {
-  const devices = useDeviceNeeds()
-  const navigate = useStore((s) => s.navigate)
-  if (devices.length === 0) return null
-  const waiting = devices.length === 1 ? devices[0].device.label : `${devices.length} devices`
-  return (
-    <li>
-      <ListRow data-run-row="" leading={<StatusDot tone="needs-you" />} onClick={() => navigate('board', {})}>
-        {waiting} waiting for approval
       </ListRow>
     </li>
   )

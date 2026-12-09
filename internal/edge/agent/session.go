@@ -841,7 +841,7 @@ func (a *Agent) setClaimed(reports uint64) error {
 
 // pushDirectory sends the directory whenever it may have changed, and
 // re-reads it every directoryRefresh for changes another process made,
-// such as `aether-server device approve` accepting an invitation. An
+// such as `aether-server member link` creating a link. An
 // unchanged directory is not sent again. When the owner's identity is no
 // longer a member's, the server is ownerless: the agent forgets the owner
 // and tells the edge.

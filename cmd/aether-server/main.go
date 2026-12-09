@@ -172,13 +172,12 @@ the database, so it prints those while the server cannot answer
 example:
   sudo cloudfield-server status
 `,
-	"device": `usage: cloudfield-server device approve <code> [--config <file>]
-       cloudfield-server device review [--config <file>]
+	"device": `usage: cloudfield-server device review [--config <file>]
 
-approve a member's edge device by the code it shows, or review and revoke devices
+list the devices members signed in with through the edge, and revoke them
 
 example:
-  sudo cloudfield-server device approve <code>
+  sudo cloudfield-server device review
 `,
 	"dictation": `usage: cloudfield-server dictation install [--gpu] [--config <file>]
        cloudfield-server dictation status [--config <file>]
