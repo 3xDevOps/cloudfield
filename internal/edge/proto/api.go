@@ -276,6 +276,9 @@ func ParseServerKind(s string) (ServerKind, error) {
 // the policy the server announced in its hello and Kind is the edge's
 // record; read them with ParseAccessPolicy and ParseServerKind. Both are
 // the edge's statement, for display: the server enforces its own policy.
+// Invited is set when the account has not joined the server and an open
+// invitation it joins by signing in lists it (DirectoryEntry.JoinBySignIn).
+// An edge before it sends none, and an older server's invitations get none.
 type ServerInfo struct {
 	ID           string       `json:"id"`
 	Name         string       `json:"name"`
@@ -283,11 +286,16 @@ type ServerInfo struct {
 	Role         string       `json:"role"`
 	AccessPolicy AccessPolicy `json:"access_policy"`
 	Kind         ServerKind   `json:"kind"`
+	Invited      bool         `json:"invited,omitempty"`
 }
 
-// ServersResponse answers GET PathServers.
+// ServersResponse answers GET PathServers. IdentityStale is set when the
+// account's login and email are older than IdentityMaxAge and an
+// invitation would list another server were they current: signing in
+// again at the edge lists it. An edge before it sends none.
 type ServersResponse struct {
-	Servers []ServerInfo `json:"servers"`
+	Servers       []ServerInfo `json:"servers"`
+	IdentityStale bool         `json:"identity_stale,omitempty"`
 }
 
 // AccountSummary answers GET PathAccount: the signed-in account and what

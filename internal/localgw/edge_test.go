@@ -94,7 +94,7 @@ func newFakeEdge(t *testing.T) *fakeEdge {
 	mux.HandleFunc("GET "+edgeproto.PathServers, func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, edgeproto.ServersResponse{Servers: []edgeproto.ServerInfo{
 			{ID: "wqc4lsjvzdzrwq3k5dabdtajwj", Name: "build-box", Online: true, Role: "admin"},
-		}})
+		}, IdentityStale: true})
 	})
 	mux.HandleFunc("POST "+edgeproto.PathLogout, func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
@@ -240,7 +240,7 @@ func TestEdgeLogoutRevokesAndForgets(t *testing.T) {
 	awaitLogin(t, g, loginSignedIn)
 
 	rec := do(g, http.MethodPost, "/local/v1/edge.servers", "{}", true)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"build-box"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"build-box"`) || !strings.Contains(rec.Body.String(), `"identity_stale":true`) {
 		t.Fatalf("edge.servers = %d: %s", rec.Code, rec.Body)
 	}
 	if rec = do(g, http.MethodPost, "/local/v1/edge.logout", "{}", true); rec.Code != http.StatusOK {

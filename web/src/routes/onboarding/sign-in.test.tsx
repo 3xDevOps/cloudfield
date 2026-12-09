@@ -246,8 +246,11 @@ describe('the servers an account reaches', () => {
     fireEvent.click(openButton)
     const check = within(screen.getByRole('region', { name: 'Check build-box' }))
     expect(
-      check.getByText('Make sure this is really build-box: ask the person who runs it to compare this ID with the one their server shows.'),
+      check.getByText(
+        'Anyone can name a server build-box; its ID proves which one it is. Ask the person who runs it to read you the ID their server shows, and open it only if it matches:',
+      ),
     ).toBeDefined()
+    expect(check.queryByText(/Have an invite link/)).toBeNull()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
     // A server older than v0.8.7 has only aether-server, and this client still reaches it.
@@ -266,6 +269,37 @@ describe('the servers an account reaches', () => {
     expect(useStore.getState()).toMatchObject({ route: { name: 'onboarding', params: {} }, onboardingStep: 'Repository' })
     // Busy until the dashboard moves onto the server.
     expect(screen.getByRole('button', { name: 'Opening…' })).toBeDefined()
+  })
+
+  it('joins a server the account is invited to with Join, after the same check of its id', async () => {
+    seed()
+    const invited: EdgeServer = { ...oldBox, name: 'team-box', online: true, invited: true }
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox, invited] })),
+      localEdgeLink: vi.fn(async () => ({ ...linkResult, server_id: invited.id, member: { ...linkResult.member, role: 'viewer' } })),
+    })
+    render(<SignInScreen client={client} />)
+
+    const item = within(await row('team-box'))
+    expect(item.getByText('Invited as viewer')).toBeDefined()
+    expect(within(await row('build-box')).getByText('Admin · Online')).toBeDefined()
+    // The invitation comes first, before the servers the account already reaches.
+    expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByRole('listitem')[0]).toBe(await row('team-box'))
+    fireEvent.click(item.getByRole('button', { name: 'Join team-box' }))
+    const check = within(screen.getByRole('region', { name: 'Check team-box' }))
+    expect(
+      check.getByText(
+        'Anyone can name a server team-box; its ID proves which one it is. Ask the person who runs it to read you the ID their server shows, and join only if it matches:',
+      ),
+    ).toBeDefined()
+    expect(check.getByText('Have an invite link from them? Paste it below instead; it skips this check.')).toBeDefined()
+    expect(check.getByText(invited.id)).toBeDefined()
+    expect(client.localEdgeLink).not.toHaveBeenCalled()
+    fireEvent.click(check.getByRole('button', { name: 'Trust and join' }))
+
+    await vi.waitFor(() => expect(client.localEdgeLink).toHaveBeenCalledWith(invited.id, edge))
+    expect(await screen.findByRole('button', { name: 'Joining…' })).toBeDefined()
   })
 
   it('cancels the check without opening anything', async () => {
@@ -324,6 +358,26 @@ describe('the servers an account reaches', () => {
     const field = screen.getByRole('textbox', { name: 'Have a link to a server?' })
     expect(field.getAttribute('placeholder')).toBe('Paste an invite or claim link')
     expect(field.className).toContain('placeholder:font-sans')
+  })
+
+  it('says an invitation waits on signing in again when GitHub confirmed the login over a day ago', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [], identity_stale: true })),
+      localEdgeLogin: vi.fn(async () => pending),
+    })
+    render(<SignInScreen client={client} />)
+
+    expect(
+      await screen.findByText('You have an invitation to a server. Your GitHub sign-in is over 24 hours old, so sign in again to see it.'),
+    ).toBeDefined()
+    expect(screen.queryByText(/No servers yet/)).toBeNull()
+    // Signing in again is the way forward, so the setup steps stay folded.
+    expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    await vi.waitFor(() => expect(client.localEdgeLogin).toHaveBeenCalled())
   })
 
   it('claims with a pasted claim link, and says it is one', async () => {

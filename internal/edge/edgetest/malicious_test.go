@@ -15,7 +15,6 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func newSigner(t *testing.T) ssh.Signer {
@@ -130,8 +129,6 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 	ctl := h.control(al, a)
 	h.join(ctl, bo, a, "collaborator")
 	h.mustDial(bo, a)
-	// An open admin invitation, for dave, who has not signed in yet.
-	invite(t, ctl, protocol.MemberInvitationCreateParams{Login: dave.Login, Role: "admin"})
 	start := a.snapshot(t)
 	approved := start.approvedKeys()
 
@@ -153,36 +150,6 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 	h.proxy.setTamper(t, nil)
 	if got := a.snapshot(t); !sameKeys(got.approvedKeys(), approved) || len(got.devices) != recorded {
 		t.Fatalf("after grants naming another account: approved %v, %d devices, want %d", got.approvedKeys(), len(got.devices), recorded)
-	}
-
-	// A forged acceptance of dave's admin invitation, under dave's account
-	// with the attacker's key, lacks the secret of the invitation's link,
-	// which no request to the edge carries: it creates no member and no
-	// administrator, binds no account, uses nothing up, and records not
-	// even a waiting device.
-	recorded = len(a.snapshot(t).devices)
-	daveKey := newSigner(t)
-	nc, err := h.forge(t, a, forgery{kind: edgeproto.KindSSH, account: dave.account(), key: daveKey.PublicKey()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, banner, err := sshOver(nc, a, edgeproto.AccountUser(dave.account()), daveKey)
-	if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedInvitationNeedsLink {
-		t.Fatalf("forged invitation acceptance: %v, banner %q", err, banner)
-	}
-	ctx := context.Background()
-	if m, gerr := a.db.GetMemberByIdentity(ctx, edgeproto.ProviderGitHub, dave.account().Subject); !errors.Is(gerr, store.ErrNotFound) {
-		t.Fatalf("a forged acceptance bound dave's account to %+v, %v; want no member", m, gerr)
-	}
-	got := a.snapshot(t)
-	if len(got.members) != len(start.members) || len(got.admins()) != len(start.admins()) || !sameKeys(got.approvedKeys(), approved) ||
-		len(got.devices) != recorded {
-		t.Fatalf("after a forged acceptance: members %v -> %v, approved %v, %d devices; want nothing added",
-			start.members, got.members, got.approvedKeys(), len(got.devices))
-	}
-	invs, err := a.db.ListInvitations(ctx)
-	if err != nil || len(invs) != 1 || invs[0].Login != dave.Login {
-		t.Fatalf("invitations after a forged acceptance = %+v, %v; want dave's open", invs, err)
 	}
 
 	// A connection replayed: the server refuses a connection id it served.
@@ -212,7 +179,8 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 	h.proxy.closeLinks()
 	h.reenrolled(t, a, from)
 	waitRole(t, ma, a.id, "admin")
-	servers, err := ma.edge.Servers(context.Background())
+	list, err := ma.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil || len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyApprovedDevices {
 		t.Fatalf("mallory's servers = %+v %v; want the altered policy the edge believes", servers, err)
 	}
@@ -298,9 +266,9 @@ func TestMaliciousEdgeSubstitutesTheClaimingAccount(t *testing.T) {
 
 // The same attacker against a server announcing account. This is what a
 // server trusts the edge with: a grant the attacker signs for the admin,
-// with the attacker's own key, is admitted with the admin's role, and one
-// for an invited account, with the secret harvested from its link, joins
-// as that account. What the server checks for itself still holds: a key
+// with the attacker's own key, is admitted with the admin's role, and can
+// invite anyone, and one for an account an open invitation names joins as
+// that account. What the server checks for itself still holds: a key
 // registered to one account never serves another.
 func TestMaliciousEdgeAccountAccess(t *testing.T) {
 	t.Parallel()
@@ -332,26 +300,18 @@ func TestMaliciousEdgeAccountAccess(t *testing.T) {
 		t.Fatalf("the attacker's device is %q, want registered and listed", d)
 	}
 
-	daveInv := invite(t, ctl, protocol.MemberInvitationCreateParams{Login: dave.Login, Role: "collaborator"})
-	_, _, _, secret, err := edgeproto.ParseJoinLink(daveInv.Link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	joinUser, err := edgeproto.JoinUser(daveInv.Invitation.ID, secret, edgeproto.AccountPrincipal(dave.account()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	invite(t, ctl, protocol.MemberInvitationCreateParams{Login: dave.Login, Role: "collaborator"})
 	daveKey := newSigner(t)
 	if nc, err = h.forge(t, a, forgery{kind: edgeproto.KindSSH, account: dave.account(), key: daveKey.PublicKey()}); err != nil {
 		t.Fatal(err)
 	}
-	dc, banner, err := sshOver(nc, a, joinUser, daveKey)
+	dc, banner, err := sshOver(nc, a, edgeproto.AccountUser(dave.account()), daveKey)
 	if err != nil {
-		t.Fatalf("forged acceptance with the secret: %v (banner %q); the link and a grant are what an invitation asks for", err, banner)
+		t.Fatalf("forged acceptance: %v (banner %q); a grant for the account is what an invitation asks for", err, banner)
 	}
 	defer dc.Close() //nolint:errcheck // test client
 	if m, gerr := a.db.GetMemberByIdentity(context.Background(), edgeproto.ProviderGitHub, dave.account().Subject); gerr != nil || m.Role != domain.RoleCollaborator {
-		t.Fatalf("the forged acceptance with the secret bound dave's account to %+v, %v; want the invited collaborator", m, gerr)
+		t.Fatalf("the forged acceptance bound dave's account to %+v, %v; want the invited collaborator", m, gerr)
 	}
 
 	h.substituteAccount(t, a, edgeproto.KindSSH, bob.account())

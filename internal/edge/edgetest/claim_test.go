@@ -74,7 +74,8 @@ func TestClaim(t *testing.T) {
 	if got := a.deviceStatus(t, al); got != domain.DeviceApproved {
 		t.Fatalf("claiming device is %q, want approved", got)
 	}
-	servers, err := al.edge.Servers(context.Background())
+	list, err := al.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil || len(servers) != 1 || servers[0].ID != a.id || servers[0].Role != "super_admin" || !servers[0].Online ||
 		servers[0].AccessPolicy != edgeproto.PolicyAccount {
 		t.Fatalf("alice's servers = %+v %v", servers, err)

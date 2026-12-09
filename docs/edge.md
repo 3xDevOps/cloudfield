@@ -41,7 +41,7 @@ end to end.
 | Device | One client install, with its own device key (not your `~/.ssh` key) and a device token from the edge |
 | Server id | 26 characters derived from the server's SSH host key. Clients check the host key against it on every connection |
 | Owner | The account that claimed the server at the edge |
-| Invitation | A GitHub account that may join with a role. Its join link carries a secret the server checks and the edge never sees |
+| Invitation | A GitHub login or verified email that may join with a role, by signing in or with its join link. The link carries a secret the server checks and the edge never sees |
 
 On the project's edge, `https://auth.cloudfield.ai` serves sign-in and the
 Devices, Servers and Account pages, and `https://edge.cloudfield.ai` is the relay,
@@ -741,8 +741,24 @@ machine already uses, else `https://edge.cloudfield.ai`
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)). The device key `edge-device-key` and the token file
 `edge-tokens.json` live in the client's config directory with mode 0600.
 `cfd servers` shows the access policy each server announced to the edge:
-`account` for every server of this release, `approved-devices` for an older
-one that still has a person approve each device.
+`account` for every server of this release, `approved-devices` for an older one
+that still has a person approve each device. The edge's server list
+(`GET /v1/servers`) sets `"invited": true` on a server the account has not
+joined where an open invitation that adds a new member names it: the account
+joins that one by signing in. A server marks those invitations in the directory
+it pushes (`join_by_sign_in`). `cfd servers` shows the mark as `yes` under
+`INVITED` and prints the command that joins the server. An invitation that
+links an account to an existing member, or one from a server older than this
+release, gets no mark, and joining by it needs the invitation's link. An edge
+older than this release marks no server: the app shows **Open** instead of
+**Join**, and linking the server by its id still joins a server of this
+release, which accepts the invitation itself. No order of edge, server and
+client updates breaks a flow that works now; **Join** appears once the edge and
+the server both run this release. An invitation matches only within 24 hours of
+the account's last GitHub sign-in at the edge. When an older sign-in hides a
+server an invitation would list, the list sets `"identity_stale": true`:
+`cfd servers` and `cfd link --from-edge` then say to sign in again with
+`cfd login`, and the app offers **Sign in again**.
 
 `cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm
@@ -767,6 +783,9 @@ safest first:
 | `cfd link --claim <code>` | The claim link printed on the server's console | Whoever handed it to you |
 | `cfd link <server id>` | The admin, from Settings → Remote access or `sudo cfd-server edge status` | The admin and the channel. The edge cannot substitute another server |
 | `cfd link --from-edge <server id>` | `cfd servers`, which the edge supplies | The edge. One that lists a false id can send your first link to another server |
+
+On a server `cfd servers` marks invited, `cfd link <server id>` and
+`--from-edge` join it ([teams.md](teams.md#through-an-edge)).
 
 `--from-edge` shows the server's name, id, host key and policy, then asks `link
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
@@ -867,14 +886,16 @@ Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**, or
 run `aether link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
 no claim secret passes through the edge. Until you join, the edge's Servers
-page marks that server **Invited**. A link whose server id or invitation id is
+page marks that server **Invited**, and, for an invitation the account joins by
+signing in, says to open the app, sign in with GitHub and select **Join**. A
+link whose server id or invitation id is
 malformed gets a 404 page that says so.
 
 ### Access policy
 
 A server admits a member's device when the member's GitHub account signs in
-through the edge: an invited account from its first sign-in with the
-invitation's link, then on every device it signs in on, with its role. No
+through the edge: an invited account from the first time it joins, then on
+every device it signs in on, with its role. No
 person approves a device. Every device is listed and revocable, and a member
 who loses every device signs in on a new one.
 
@@ -892,8 +913,8 @@ leaves them working; `sudo cfd-server device review` lists them.
 Upgrading a server that approved each device admits every device a member's
 account left waiting, including one an admin left waiting on purpose: revoke
 those with `sudo cfd-server device review`. A device that waited on an
-invitation is forgotten, and its account registers it again when it signs in
-with the invitation's link. An open invitation whose device an admin denied is
+invitation is forgotten, and its account registers it again when it joins. An
+open invitation whose device an admin denied is
 revoked, so that account needs a new invitation.
 
 #### What an attacker can do
@@ -901,9 +922,9 @@ revoked, so that account needs a new invitation.
 | An attacker with | What they reach |
 | --- | --- |
 | A member's GitHub account | Signs in and lists the member's servers. Reaches every workspace the member reaches, with the member's role, from any device. If the member is a super admin, can invite accounts, change roles and transfer ownership. An admin's account can invite only into the workspaces that admin owns |
-| That account plus the join link sent to it | Completes the join with the invited role |
-| That account without the join link | Refused: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
-| A compromised edge or its signing key | Forges a grant for any member's account and reaches every server on the edge as that member |
+| The GitHub account an open invitation names, by login or verified email | Joins with the invited role by signing in, until the invitation is used, revoked or expires after 7 days. Whoever holds that login then joins: someone who took it over after a rename, or the stranger a mistyped login names. The server asks for the join link instead only when a member identity or device on it still records that login or email under another GitHub account; removing that member, or deleting their account at the edge, forgets the record |
+| An account an invitation links to an existing member | Refused without the join link: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
+| A compromised edge or its signing key | Forges a grant for any member's account and reaches every server on the edge as that member. Joins through any open invitation that adds a member, with its role and workspaces |
 | A stolen device key | Reaches the direct address until the device is revoked on the server. Through the edge it also needs the token or the edge |
 | A stolen device token | Nothing: the server also requires the device key |
 
@@ -911,8 +932,18 @@ A compromised edge cannot read SSH, impersonate a server to a linked
 client (the host key must derive the linked id), or take a claim (the code
 travels inside SSH). It can learn who connects to which server and deny service,
 and send a first `--from-edge` link to another server ([Signing in and
-linking](#signing-in-and-linking)). It can serve a join page whose script reads
-an invitation's secret, then accept that one invitation with its role. The
+linking](#signing-in-and-linking)). It can accept any open invitation that adds
+a member, at any time before it is used, revoked or expires, by signing a grant
+for the account it names with a fresh confirmation and a GitHub user id of its
+choice. On a server where a super admin signs in through the edge this adds
+nothing, since a grant for that super admin already lets it invite and join
+whoever it likes. Otherwise, for example when the super admin signs in by
+tailnet and only a plain admin signs in through the edge, it gains the
+role and workspaces of any open invitation, admin and super admin included.
+The real invitee is then refused as not a member, and the device key the edge
+registered also works on the direct port until it is revoked on the server.
+It can serve a join page whose script reads an invitation's secret, then
+accept that one invitation, a link to an existing member included. The
 regional relay list
 in `ready` is unsigned, so a compromised edge can have every server send
 `GET /v1/relay`, without credentials, to up to 16 hosts of its choice every 10

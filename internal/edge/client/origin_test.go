@@ -212,7 +212,8 @@ func TestServersParsesPolicyAndKind(t *testing.T) {
 		{ID: testServerID, Name: "a", Role: "admin"},
 		{ID: testServerID, Name: "b", Role: "member", AccessPolicy: edgeproto.PolicyAccount, Kind: edgeproto.ServerHosted},
 	}
-	got, err := c.Servers(context.Background())
+	list, err := c.Servers(context.Background())
+	got := list.Servers
 	if err != nil {
 		t.Fatal(err)
 	}
