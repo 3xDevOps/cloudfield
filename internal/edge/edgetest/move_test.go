@@ -72,7 +72,7 @@ func TestEdgeMove(t *testing.T) {
 	backOnline(t, h, s)
 	// The connector the Claude and ChatGPT listings name: the universal
 	// URL at the address the server is leaving.
-	universalA := universalAt(t, h, client, al, s, policy, h.signinURL, relayA)
+	universalA := universalAt(t, h, client, s, h.signinURL, relayA)
 
 	moved, err := moveHeld(t, s, relayA, relayB)
 	if err != nil || moved.To != relayB || moved.Retired || moved.Retiring {

@@ -145,7 +145,7 @@ func (s *Server) hostChange(ctx context.Context, member domain.MemberID, method,
 			return perr
 		}
 	}
-	if perr := s.requireApprovedCaller(ctx, method, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
 		return perr
 	}
 	if hostID == "" {

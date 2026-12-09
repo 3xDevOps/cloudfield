@@ -46,10 +46,6 @@ func grantFor(account edgeproto.Account, device ssh.Signer, label string) edgepr
 	}
 }
 
-func withPolicy(p edgeproto.AccessPolicy) func(*Config) {
-	return func(c *Config) { c.EdgeAccess = p }
-}
-
 // tcpPair returns both ends of a loopback TCP connection. net.Pipe would
 // deadlock: both SSH ends write their version line before reading.
 func tcpPair(t *testing.T) (server, client net.Conn) {
@@ -280,11 +276,11 @@ func TestEdgeIgnoresInviteCodeUserAndTailnet(t *testing.T) {
 	}
 }
 
-// Under account access signing in is enough, so the invited account's
-// first connection is admitted.
+// Signing in with the invitation's link is enough, so the invited
+// account's first connection is admitted.
 func TestEdgeInvitationCreatesMemberOnce(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	inv := inviteAccount(t, e, domain.Invitation{Email: "octo@example.com", Role: domain.RoleViewer})
 	account := octo
 	account.Email = "octo@example.com"
@@ -320,7 +316,7 @@ func TestEdgeInvitationCreatesMemberOnce(t *testing.T) {
 	}
 	// The connection that loses the race looks for its invitation after the
 	// other one consumed it.
-	late, err := e.srv.edgeInvitee(context.Background(), identities(t, e), account, "", "", edgeproto.DeviceKeyLine(signer.PublicKey()), "laptop")
+	late, err := e.srv.edgeInvitee(context.Background(), identities(t, e), account, "", "")
 	if err != nil || string(late.ID) != got.ID {
 		t.Fatalf("accept after the invitation was consumed = %+v, %v; want member %s", late, err, got.ID)
 	}
@@ -331,10 +327,9 @@ func TestEdgeInvitationCreatesMemberOnce(t *testing.T) {
 }
 
 // An invitation is joined only with the secret of its link, by the
-// account it names: under account access the join is the whole of it,
-// under approved-devices the device waits on the invitation. A wrong
-// secret, another invitation's, a closed invitation's, or the right one
-// from another account records nothing.
+// account it names, and the join is the whole of it. A wrong secret,
+// another invitation's, a closed or expired invitation's, the right one
+// from another account, or none records nothing.
 func TestJoinByLink(t *testing.T) {
 	t.Parallel()
 	someone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7007", Login: "someone", IdentityAt: time.Now()}
@@ -347,26 +342,28 @@ func TestJoinByLink(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
-		policy  edgeproto.AccessPolicy
 		account edgeproto.Account
+		expires time.Time
 		user    func(t *testing.T, e *testEnv, inv domain.InvitationID, secret string) string
 		want    edgeproto.RefusedKind
 	}{
-		{name: "account", policy: edgeproto.PolicyAccount},
-		{name: "approved-devices", policy: edgeproto.PolicyApprovedDevices, want: edgeproto.RefusedDevicePending},
-		{name: "wrong secret", policy: edgeproto.PolicyAccount, want: edgeproto.RefusedJoinWrong, user: wrongSecret},
-		{name: "wrong secret under approved-devices", policy: edgeproto.PolicyApprovedDevices, want: edgeproto.RefusedJoinWrong, user: wrongSecret},
-		{name: "account the invitation does not name", policy: edgeproto.PolicyAccount, account: someone, want: edgeproto.RefusedJoinWrong,
+		{name: "join"},
+		{name: "wrong secret", want: edgeproto.RefusedJoinWrong, user: wrongSecret},
+		{name: "expired invitation", expires: time.Now().Add(-time.Minute), want: edgeproto.RefusedJoinWrong,
+			user: func(_ *testing.T, _ *testEnv, inv domain.InvitationID, secret string) string {
+				return joinUser(inv, secret, octo)
+			}},
+		{name: "account the invitation does not name", account: someone, want: edgeproto.RefusedJoinWrong,
 			user: func(_ *testing.T, _ *testEnv, inv domain.InvitationID, secret string) string {
 				return joinUser(inv, secret, someone)
 			}},
-		{name: "another invitation's secret", policy: edgeproto.PolicyAccount, want: edgeproto.RefusedJoinWrong,
+		{name: "another invitation's secret", want: edgeproto.RefusedJoinWrong,
 			user: func(t *testing.T, e *testEnv, inv domain.InvitationID, _ string) string {
 				other := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
 				secret, _ := e.joinSecrets.Load(other.ID)
 				return joinUser(inv, secret.(string), octo)
 			}},
-		{name: "consumed invitation", policy: edgeproto.PolicyAccount, want: edgeproto.RefusedJoinWrong,
+		{name: "consumed invitation", want: edgeproto.RefusedJoinWrong,
 			user: func(t *testing.T, e *testEnv, inv domain.InvitationID, secret string) string {
 				open, err := identities(t, e).GetInvitation(context.Background(), inv)
 				if err != nil {
@@ -377,13 +374,13 @@ func TestJoinByLink(t *testing.T) {
 				}
 				return joinUser(inv, secret, octo)
 			}},
-		{name: "no link", policy: edgeproto.PolicyApprovedDevices, want: edgeproto.RefusedInvitationNeedsLink,
+		{name: "no link", want: edgeproto.RefusedInvitationNeedsLink,
 			user: func(*testing.T, *testEnv, domain.InvitationID, string) string { return edgeproto.AccountUser(octo) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, withPolicy(tc.policy))
-			inv := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+			e := newTestEnv(t, nil)
+			inv := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator, ExpiresAt: tc.expires})
 			account := octo
 			if tc.account.Subject != "" {
 				account = tc.account
@@ -409,7 +406,7 @@ func TestJoinByLink(t *testing.T) {
 			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != tc.want {
 				t.Fatalf("join = %v, banner %q; want %s", err, banner, tc.want)
 			}
-			if _, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(signer.PublicKey())); errors.Is(err, store.ErrNotFound) == (tc.want == edgeproto.RefusedDevicePending) {
+			if _, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(signer.PublicKey())); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("device after %s: %v", tc.want, err)
 			}
 			if m, err := identities(t, e).GetMemberByIdentity(ctx, account.Provider, account.Subject); !errors.Is(err, store.ErrNotFound) {
@@ -419,73 +416,6 @@ func TestJoinByLink(t *testing.T) {
 				t.Fatalf("invitations after %s = %+v; want %+v", tc.want, left, open)
 			}
 		})
-	}
-}
-
-// A device waiting on one invitation that joins with another's link
-// becomes a new device on that one, so an approval of the device an admin
-// was shown before, by id or by code, approves nothing.
-func TestJoinByAnotherLinkMovesTheWaitingDevice(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyApprovedDevices))
-	ctx := context.Background()
-	first := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
-	second := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
-	signer := newSigner(t)
-	keyLine := edgeproto.DeviceKeyLine(signer.PublicKey())
-	var banner string
-	var waited []*domain.Device
-	for _, inv := range []*domain.Invitation{first, second} {
-		secret, _ := e.joinSecrets.Load(inv.ID)
-		user, err := edgeproto.JoinUser(string(inv.ID), secret.(string), edgeproto.AccountPrincipal(octo))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, banner, err = e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, user); err == nil {
-			t.Fatalf("join through %s was admitted before approval", inv.ID)
-		}
-		if r, ok := edgeproto.ParseRefusedBanner(banner); !ok || r.Kind != edgeproto.RefusedDevicePending ||
-			r.Invitation != string(inv.ID) || r.Role != string(inv.Role) {
-			t.Fatalf("join through %s (%s): banner %q", inv.ID, inv.Role, banner)
-		}
-		dev, err := identities(t, e).GetDeviceByCredential(ctx, keyLine)
-		if err != nil || dev.Invitation != inv.ID {
-			t.Fatalf("device after the join through %s = %+v, %v", inv.ID, dev, err)
-		}
-		waited = append(waited, dev)
-	}
-	shown, moved := waited[0], waited[1]
-	if moved.ID == shown.ID || moved.ApprovalCode != shown.ApprovalCode {
-		t.Fatalf("device after the second join = %s code %s, want a new id and the code %s of %s",
-			moved.ID, moved.ApprovalCode, shown.ApprovalCode, shown.ID)
-	}
-	admin := controlClient(t, e)
-	var pe *protocol.Error
-	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: string(shown.ID)}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeNotFound {
-		t.Fatalf("approval of the device id shown before the move = %v, want not found", err)
-	}
-	if err := admin.Call(protocol.MethodMemberDeviceApprove,
-		protocol.MemberDeviceApproveParams{Code: shown.ApprovalCode, DeviceID: string(shown.ID)}, nil); !errors.As(err, &pe) ||
-		pe.Code != protocol.CodeConflict || !strings.Contains(pe.Message, "nothing was approved") {
-		t.Fatalf("approval by code of the device id shown before the move = %v, want a conflict", err)
-	}
-	if _, err := ApproveDevice(ctx, identities(t, e), e.store, shown, ""); !errors.Is(err, store.ErrNotFound) ||
-		!strings.Contains(err.Error(), "nothing was approved") {
-		t.Fatalf("console approval of the device read before the move = %v, want not found", err)
-	}
-	if m, err := identities(t, e).GetMemberByIdentity(ctx, octo.Provider, octo.Subject); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("member after the refused approvals = %+v, %v; want none", m, err)
-	}
-	if dev, err := identities(t, e).GetDevice(ctx, moved.ID); err != nil || dev.Status != domain.DevicePending {
-		t.Fatalf("device after the refused approvals = %+v, %v; want pending", dev, err)
-	}
-	approveAsAdmin(t, e, e.approvalCode(t, signer, banner))
-	m, err := identities(t, e).GetMemberByIdentity(ctx, octo.Provider, octo.Subject)
-	if err != nil || m.Role != domain.RoleCollaborator {
-		t.Fatalf("member after approval = %+v, %v; want a collaborator", m, err)
-	}
-	if left, err := identities(t, e).GetInvitation(ctx, first.ID); err != nil || left.ConsumedAt != nil {
-		t.Fatalf("the invitation the device left = %+v, %v; want open", left, err)
 	}
 }
 
@@ -501,7 +431,7 @@ func TestEdgeExpiredInvitationRefused(t *testing.T) {
 // not confirmed for a day may belong to someone else by now.
 func TestEdgeStaleIdentityMatchesNoInvitation(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
 	stale := octo
@@ -510,111 +440,9 @@ func TestEdgeStaleIdentityMatchesNoInvitation(t *testing.T) {
 	e.mustDialEdge(t, octo, newSigner(t), "laptop")
 }
 
-// approvalCode returns the approval code of the device signer refused
-// with banner: the one the banner carries, or, where the banner names
-// only the device id because someone can approve it in the app, the one
-// the console reads from the store.
-func (e *testEnv) approvalCode(t *testing.T, signer ssh.Signer, banner string) string {
-	t.Helper()
-	r, ok := edgeproto.ParseRefusedBanner(banner)
-	if !ok || r.Kind != edgeproto.RefusedDevicePending {
-		t.Fatalf("approval banner = %q", banner)
-	}
-	if r.ApprovalCode != "" {
-		if !strings.Contains(banner, "sudo aether-server device approve "+r.ApprovalCode) {
-			t.Fatalf("approval banner = %q", banner)
-		}
-		return r.ApprovalCode
-	}
-	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(signer.PublicKey()))
-	if err != nil || string(dev.ID) != r.DeviceID || !strings.Contains(banner, "cloudfield device approve "+r.DeviceID+"\n") ||
-		dev.ApprovalCode == "" || strings.Contains(banner, dev.ApprovalCode) {
-		t.Fatalf("approval banner = %q for device %+v, %v", banner, dev, err)
-	}
-	return dev.ApprovalCode
-}
-
-// refusedForApproval dials and returns the approval code of the refused
-// device.
-func (e *testEnv) refusedForApproval(t *testing.T, account edgeproto.Account, signer ssh.Signer, label string) string {
-	t.Helper()
-	_, banner, err := e.dialEdge(t, grantFor(account, signer, label), signer, e.edgeUser(t, account))
-	if err == nil {
-		t.Fatalf("device %s connected without approval", label)
-	}
-	return e.approvalCode(t, signer, banner)
-}
-
-// Under approved-devices a member's first device waits like any other,
-// and until a person approves it the invitation is only waited on: no
-// member, no bound account, the invitation still open (rules 1 and 5).
-// The device is named by its id inside SSH; no list carries its code
-// (rule 3).
-func TestEdgeFirstDevicePendingUntilApproved(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	inv := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
-	laptop, phone := newSigner(t), newSigner(t)
-	code := e.refusedForApproval(t, octo, laptop, "laptop")
-	if code != store.ApprovalCode(edgeproto.DeviceKeyLine(laptop.PublicKey())) {
-		t.Fatalf("approval code %s is not derived from the device key", code)
-	}
-	ctx := context.Background()
-	if m, err := identities(t, e).GetMemberByIdentity(ctx, octo.Provider, octo.Subject); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("a waiting invitation device bound the account to %+v, %v; want no member", m, err)
-	}
-	if members, _ := e.store.ListMembers(ctx); len(members) != 1 {
-		t.Fatalf("members = %d, want only the admin", len(members))
-	}
-	if open, err := identities(t, e).GetInvitation(ctx, inv.ID); err != nil || open.ConsumedAt != nil {
-		t.Fatalf("invitation after the first connection = %+v, %v; want it open", open, err)
-	}
-	var list protocol.MemberDeviceListResult
-	admin := controlClient(t, e)
-	if err := admin.Call(protocol.MethodMemberDeviceList, struct{}{}, &list); err != nil {
-		t.Fatalf("device list: %v", err)
-	}
-	list.Devices = slices.DeleteFunc(list.Devices, func(d protocol.Device) bool { return d.Label == storetest.DeviceLabel })
-	if len(list.Devices) != 1 || list.Devices[0].Label != "laptop" || list.Devices[0].InvitationID != string(inv.ID) ||
-		list.Devices[0].Account != "octo" || strings.Contains(fmt.Sprint(list), code) {
-		t.Fatalf("device list %+v: want the laptop waiting on the invitation, as octo, without its approval code", list)
-	}
-
-	// Another member may not approve it; an admin may.
-	bob, _ := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	var pe *protocol.Error
-	err := approveByCode(controlAs(t, e, bob), code, nil)
-	if !errors.As(err, &pe) || pe.Code != protocol.CodeNotFound {
-		t.Fatalf("other member approving = %v, want the invitation's device not found", err)
-	}
-	var approved protocol.MemberDeviceResult
-	if err = approveByCode(admin, strings.ToLower(code), &approved); err != nil {
-		t.Fatalf("admin approve: %v", err)
-	}
-	if approved.Device.Status != string(domain.DeviceApproved) || approved.Device.ApprovedBy != string(e.member.ID) {
-		t.Fatalf("approved device = %+v", approved.Device)
-	}
-	m, err := identities(t, e).GetMemberByIdentity(ctx, octo.Provider, octo.Subject)
-	if err != nil || m.Role != domain.RoleCollaborator || m.Pending || approved.Device.MemberID != string(m.ID) {
-		t.Fatalf("member after approval = %+v, %v; want the invited collaborator owning the device", m, err)
-	}
-	if used, err := identities(t, e).GetInvitation(ctx, inv.ID); err != nil || used.ConsumedAt == nil {
-		t.Fatalf("invitation after approval = %+v, %v; want it used", used, err)
-	}
-	first := controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop"))
-
-	// A new key is a new device, and waits too (rule 7); the member
-	// approves it from the approved one.
-	code = e.refusedForApproval(t, octo, phone, "phone")
-	if err := approveByCode(first, code, &approved); err != nil {
-		t.Fatalf("approve from the approved device: %v", err)
-	}
-	e.mustDialEdge(t, octo, phone, "phone")
-}
-
 func TestEdgeDeviceRevokeRefusesAndCloses(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
 	laptop := newSigner(t)
 	live := e.mustDialEdge(t, octo, laptop, "laptop")
@@ -640,11 +468,9 @@ func TestSelfRevokeRepliesThenCloses(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
 	laptop, phone := newSigner(t), newSigner(t)
-	approveAsAdmin(t, e, e.refusedForApproval(t, octo, laptop, "laptop"))
 	live := e.mustDialEdge(t, octo, laptop, "laptop")
 	self := controlClientOn(t, live)
 	m := serverInfoMember(t, self)
-	approveAsAdmin(t, e, e.refusedForApproval(t, octo, phone, "phone"))
 	other := e.mustDialEdge(t, octo, phone, "phone")
 	serverInfoMember(t, controlClientOn(t, other))
 
@@ -663,7 +489,6 @@ func TestSelfRevokeRepliesThenCloses(t *testing.T) {
 	waitClosed(t, other)
 	serverInfoMember(t, self)
 	tablet := newSigner(t)
-	approveAsAdmin(t, e, e.refusedForApproval(t, octo, tablet, "tablet"))
 	bystander := e.mustDialEdge(t, octo, tablet, "tablet")
 
 	var removed protocol.MemberIdentityRemoveResult
@@ -694,7 +519,7 @@ func TestSelfRevokeRepliesThenCloses(t *testing.T) {
 
 func TestEdgeMemberRemovalClosesLiveConnections(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
 	live := e.mustDialEdge(t, octo, newSigner(t), "laptop")
@@ -943,9 +768,9 @@ func TestRelayedConnectionThroughAnEdgeThatSubstitutesTheAccount(t *testing.T) {
 	if _, err = identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(victim.PublicKey())); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a substituted grant recorded the device: %v", err)
 	}
-	approveAsAdmin(t, e, e.refusedForApproval(t, octo, victim, "laptop"))
+	e.mustDialEdge(t, octo, victim, "laptop")
 	if m, merr := identities(t, e).GetMemberByIdentity(context.Background(), octo.Provider, octo.Subject); merr != nil || m.Role != domain.RoleAdmin {
-		t.Fatalf("the approved invitation bound %+v, %v; want octo's own account", m, merr)
+		t.Fatalf("the invitation bound %+v, %v; want octo's own account", m, merr)
 	}
 	phone := newSigner(t)
 	_, banner, err = e.dialEdge(t, grantFor(octo, phone, "phone"), phone, edgeproto.AccountUser(mallory()))
@@ -953,7 +778,7 @@ func TestRelayedConnectionThroughAnEdgeThatSubstitutesTheAccount(t *testing.T) {
 		t.Fatalf("relayed connection with a grant for a member's account = %v, banner %q", err, banner)
 	}
 	if devs, _ := identities(t, e).ListDevices(context.Background(), ""); len(withoutTestDevices(devs)) != 1 {
-		t.Fatalf("devices = %+v, want only the approved laptop", devs)
+		t.Fatalf("devices = %+v, want only the laptop", devs)
 	}
 }
 
@@ -977,7 +802,7 @@ func TestGrantKindIsServedOnlyAsItself(t *testing.T) {
 // own.
 func TestMemberCannotLinkAnotherAccount(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	carolKey, carol := addMember(t, e, "Carol", domain.RoleViewer, false)
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
@@ -1124,7 +949,7 @@ func TestServerEdge(t *testing.T) {
 
 	var off protocol.ServerEdgeResult
 	if err := bob.Call(protocol.MethodServerEdge, struct{}{}, &off); err != nil ||
-		off != (protocol.ServerEdgeResult{ServerID: id, AccessPolicy: string(edgeproto.PolicyApprovedDevices)}) {
+		off != (protocol.ServerEdgeResult{ServerID: id, AccessPolicy: string(edgeproto.PolicyAccount)}) {
 		t.Fatalf("server.edge with the edge off = %+v, %v", off, err)
 	}
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{owner: &octo, state: edgeproto.StateClaimed})
@@ -1132,7 +957,7 @@ func TestServerEdge(t *testing.T) {
 	if err := bob.Call(protocol.MethodServerEdge, struct{}{}, &raw); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"edge_url": "https://edge.example", "server_id": id, "access_policy": "approved-devices", "connected": true,
+	want := map[string]any{"edge_url": "https://edge.example", "server_id": id, "access_policy": "account", "connected": true,
 		"claimed": true, "owner": map[string]any{"provider": "github", "login": "octo"}}
 	if fmt.Sprint(raw) != fmt.Sprint(want) {
 		t.Fatalf("server.edge = %v, want %v", raw, want)
@@ -1170,58 +995,37 @@ func TestUnclaimedServerRefusesInvitationsAndOwnerlessOneDoesNot(t *testing.T) {
 	}
 }
 
-// A device key the server approved authenticates its member on the
-// direct path too. The direct path accepts approved device keys only
-// (rule 11), under either policy: it never asks the edge whether the
-// account is still signed in.
+// A device key the edge registered authenticates its member on the
+// direct path too, until it is revoked: the edge vouched for its account
+// when it signed in, and the direct path never asks the edge again.
 func TestEdgeDeviceKeyOnTheDirectPath(t *testing.T) {
 	t.Parallel()
-	for _, policy := range []edgeproto.AccessPolicy{edgeproto.PolicyApprovedDevices, edgeproto.PolicyAccount} {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			e := newTestEnv(t, withPolicy(policy))
-			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
-			laptop := newSigner(t)
-			if _, err := e.dialWith(laptop, nil); err == nil {
-				t.Fatal("a device key authenticated directly before the server registered it")
-			}
-			if _, _, err := e.dialEdge(t, grantFor(octo, laptop, "laptop"), laptop, e.edgeUser(t, octo)); (err == nil) != (policy == edgeproto.PolicyAccount) {
-				t.Fatalf("first relayed connection under %s: %v", policy, err)
-			}
-			var banner strings.Builder
-			if _, err := e.dialWith(laptop, &banner); err == nil || !strings.Contains(banner.String(), "cloudfield device approve") {
-				t.Fatalf("direct dial with an unapproved device key: %v, banner %q", err, banner.String())
-			}
-			if err := approveByCode(controlClient(t, e), e.approvalCode(t, laptop, banner.String()), nil); err != nil {
-				t.Fatalf("approve: %v", err)
-			}
-			direct, err := e.dialWith(laptop, nil)
-			if err != nil {
-				t.Fatalf("direct dial with an approved device key: %v", err)
-			}
-			if m := serverInfoMember(t, controlClientOn(t, direct)); m.DisplayName != octo.Name {
-				t.Fatalf("direct dial authenticated as %+v, want octo's member", m)
-			}
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	if _, err := e.dialWith(laptop, nil); err == nil {
+		t.Fatal("a device key authenticated directly before the server registered it")
+	}
+	e.mustDialEdge(t, octo, laptop, "laptop")
+	direct, err := e.dialWith(laptop, nil)
+	if err != nil {
+		t.Fatalf("direct dial with a registered device key: %v", err)
+	}
+	if m := serverInfoMember(t, controlClientOn(t, direct)); m.DisplayName != octo.Name {
+		t.Fatalf("direct dial authenticated as %+v, want octo's member", m)
+	}
 
-			dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
-			if err != nil {
-				t.Fatalf("device: %v", err)
-			}
-			var pe *protocol.Error
-			if err := controlClient(t, e).Call(protocol.MethodMemberDeviceRevoke,
-				protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
-				t.Fatalf("an admin revoking another member's approved device = %v, want CodeDenied", err)
-			}
-			setRole(t, e, domain.RoleSuperAdmin)
-			if err := controlClient(t, e).Call(protocol.MethodMemberDeviceRevoke,
-				protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); err != nil {
-				t.Fatalf("revoke: %v", err)
-			}
-			waitClosed(t, direct)
-			banner.Reset()
-			if _, err := e.dialWith(laptop, &banner); err == nil || !strings.Contains(banner.String(), "was revoked") {
-				t.Fatalf("direct dial with a revoked device key: %v, banner %q", err, banner.String())
-			}
-		})
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	if err := controlClient(t, e).Call(protocol.MethodMemberDeviceRevoke,
+		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	waitClosed(t, direct)
+	var banner strings.Builder
+	if _, err := e.dialWith(laptop, &banner); err == nil || !strings.Contains(banner.String(), "was revoked") {
+		t.Fatalf("direct dial with a revoked device key: %v, banner %q", err, banner.String())
 	}
 }

@@ -32,8 +32,6 @@ Rules:
    - the server as user@host, and whether that user is root or has
      passwordless sudo
    - edge or Tailscale
-   - with the edge: is a GitHub sign-in enough (account), or must I approve
-     each new device (approved-devices)
    - which coding agent, and whether it signs in with a subscription or an
      API key
    - which repository: a path on this computer or a GitHub URL
@@ -105,10 +103,10 @@ human allowed Docker inside sessions.
 ssh <user>@<host> 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none'
 ```
 
-With the edge, pass the access policy the human chose:
+With the edge:
 
 ```sh
-ssh <user>@<host> 'sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>'
+ssh <user>@<host> 'sudo cloudfield-server install --edge-url https://edge.cloudfield.ai'
 ssh <user>@<host> 'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server'
 ssh <user>@<host> "timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'"
 ssh <user>@<host> 'sudo cloudfield-server edge claim-code'
@@ -294,11 +292,6 @@ cloudfield servers
 cloudfield link <server id>
 ```
 
-Under `approved-devices`, `cloudfield link <server id>` exits 1 and prints the
-`cloudfield device approve` command for this device. **Human:** approve it from the
-dashboard's **Needs you** card, or run that command on an approved device; it
-asks `y/N`. Then run `cloudfield link <server id>` again.
-
 With Tailscale: `cloudfield link <host>:2222`.
 
 ## Add a teammate
@@ -310,8 +303,8 @@ cloudfield invite --github <login> --role collaborator
 ```
 
 It prints an invite link once. The teammate runs `cloudfield login`, then
-`cloudfield link '<invite link>'` (`aether link` on Windows). Under `approved-devices`, **Human:** approve
-their device as above.
+`cloudfield link '<invite link>'` (`aether link` on Windows). Their other
+devices reach the server once they sign in with the same GitHub account.
 
 With Tailscale, the teammate runs `cloudfield link <host>:2222`, which prints
 their member ID; **Human:** run `cloudfield member approve <member-id>` with it.

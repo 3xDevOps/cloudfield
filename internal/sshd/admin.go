@@ -156,7 +156,7 @@ func (s *Server) memberInvite(ctx context.Context, member domain.MemberID, param
 	if err := s.requireAdmin(ctx, member, protocol.MethodMemberInvite); err != nil {
 		return nil, err
 	}
-	if err := s.requireApprovedCaller(ctx, protocol.MethodMemberInvite, true); err != nil {
+	if err := refuseEdgeSignIn(ctx, protocol.MethodMemberInvite); err != nil {
 		return nil, err
 	}
 	if s.cfg.InvitesDir == "" {

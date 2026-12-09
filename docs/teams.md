@@ -18,7 +18,7 @@ the server.
 | Method | Use it when | Who approves |
 | --- | --- | --- |
 | Tailnet | Everyone is on your Tailscale network | An admin or super admin, once per person |
-| Edge | People sign in with GitHub through an [edge](edge.md) (a relay that lets people reach the server without sharing a network) | The invitation, then a device approval |
+| Edge | People sign in with GitHub through an [edge](edge.md) (a relay that lets people reach the server without sharing a network) | The invitation: the invited account then reaches the server from every device it signs in on |
 | Invite code | A person has neither, and you can send a code | Nobody: the code is the approval |
 
 ### Over a tailnet
@@ -74,12 +74,10 @@ cfd login            # or cfd login --json, for a script or coding agent
 cfd link '<invite link>'   # aether link on Windows: cloudfield.cmd splits a link at its &
 ```
 
-What happens next depends on the server's `edge-access` policy
-([edge.md](edge.md#access-policies)). Under `approved-devices` (the default), the
-teammate's device waits until an admin approves it from a **Needs you** card or
-[the commands below](#approve-devices), and `cfd link` prints `waiting for an
-admin of <server> to approve this device (<label>, <fingerprint>)…`. Under
-`account`, signing in admits the device and creates the member at once.
+Signing in with the link creates the member and admits the device at once.
+From then on the teammate signs in with the same GitHub account on any other
+device and reaches the server from it too, with no approval
+([edge.md](edge.md#access-policy)).
 
 An invitation expires after 7 days, and an invited login or email matches only
 within 24 hours of the teammate's last GitHub sign-in at the edge. If you see
@@ -96,28 +94,22 @@ revoke <invitation-id>`.
 Joining creates the member and their grants together. A member who joins with no
 workspaces sees none until someone grants them one.
 
-### Approve devices
+### Devices
 
-Each client install is a **device** with its own key. Under `approved-devices`,
-every new device waits for approval, a member's own second laptop included.
-Approve from the dashboard's **Needs you** card, or:
+Each client install is a **device** with its own key, registered the first
+time its GitHub account signs in through the edge. The dashboard lists a
+member's devices under **Members → Devices**, each with **Revoke**, or:
 
 ```sh
 cfd device list                         # yours; a super admin sees everyone's
-cfd device approve <code or device-id>
 cfd device revoke <device-id>
-sudo cfd-server device review           # on the server
+sudo cfd-server device review           # on the server: list and revoke
 ```
 
-`cfd device approve` shows who the device would be admitted as and asks
-`approve it? [y/N]`. Check the member and role first: whoever holds an approved
-device gets that member's access. There is no flag that skips the question.
-Any answer other than `y`, or no answer on stdin, fails with `device approve:
-not approved; a person must check the device shown above and confirm with y in
-their own terminal: cloudfield device approve <code or device-id>, or approve it
-from the dashboard's Needs you card`. If the only super admin has no approved device,
-the refusal includes a code, and they run `sudo cfd-server device
-approve <code>` on the server. At most 10 devices wait per account.
+A revoked device key is refused on every path, and its open connections
+close. Revoking one device blocks only that key: the same GitHub account signs
+in again on a new device. To take a person's access away, remove the member or
+unlink the GitHub account ([Remove access](#remove-access)).
 
 ### By invite code
 
@@ -139,8 +131,8 @@ One person can reach the server through a tailnet login, an SSH key and GitHub
 accounts. They join one member only through an explicit step, never by matching
 emails or names. Add a GitHub account to your own member with **Profile →
 Sign-ins → Link a GitHub account** or `cfd member link --github dana`. Open the
-link it prints while signed in with that account, then approve the new device
-from your existing sign-in.
+link it prints while signed in with that account: the account is bound to your
+member and the device joins as you.
 
 For a member who cannot sign in to run that, such as one whose only sign-in is
 an SSH key or a tailnet login, run it on the server:
@@ -152,10 +144,8 @@ sudo cfd-server member link <member-id> --github dana
 It prints the same kind of join link, valid for 7 days, and replaces the
 member's open link. The running server sends the link to the edge when it
 next reads the database, within about a minute; until then the edge refuses it
-with `not a member of this server`. Open it while signed in as `dana`, then
-approve the device from a super admin's sign-in or with `sudo cfd-server
-device review`. Nothing
-is bound before that sign-in: the server keeps an account by its GitHub user
+with `not a member of this server`. Open it while signed in as `dana`: that
+sign-in binds the account to the member. Nothing is bound before it: the server keeps an account by its GitHub user
 id, which the login does not give, and a login can be renamed and taken by
 someone else. The command needs the edge on and refuses while the edge has not
 recorded the server; claim it first with `sudo cfd-server edge claim-code
@@ -186,12 +176,22 @@ Nothing undoes a merge.
 
 ### Remove access
 
-`cfd member remove <id>` deletes a member, their environment, their added
-Claude Code logins and their private signing key, and closes their connections. `cfd device revoke <id>` refuses a device key everywhere.
-`cfd member unlink <member-id> github:<user id>` unbinds one GitHub account,
-revokes the devices that signed in with it and deletes the connectors its
-sign-in authorized. `cfd invite revoke <id>` kills
-a link.
+A GitHub account is the whole of an edge member's access, so take access away
+on the server, which checks it on every connection:
+
+- `cfd member remove <id>` deletes a member, their environment, their added
+  Claude Code logins and their private signing key, and closes their
+  connections.
+- `cfd member unlink <member-id> github:<user id>` unbinds one GitHub account,
+  revokes the devices that signed in with it and deletes the connectors its
+  sign-in authorized. The member stays.
+- `cfd device revoke <id>`, or `sudo cfd-server device review` on the machine,
+  refuses one device key everywhere. The account can sign in again on another
+  device.
+- `cfd invite revoke <id>` kills a link nobody used yet.
+- Signing out at the edge (`cfd logout`, or the edge's Devices page) closes
+  the device's relayed connections. Its key still reaches the server's direct
+  or tailnet address until it is revoked there.
 
 `cfd member remove` fails with `in use` while sessions or schedules still belong
 to the member. Delete those first. It is also refused while the member owns
@@ -218,8 +218,8 @@ group provisioning](https://tailscale.com/docs/features/user-group-provisioning)
 do it when you deactivate them in Okta, delete them in Microsoft Entra ID, or
 suspend them in Google Workspace.
 
-That closes the tailnet path only. Their SSH key, approved devices (which also
-work on the direct SSH port), GitHub sign-ins at the edge and ChatGPT or Claude
+That closes the tailnet path only. Their SSH key, devices (which also work on
+the direct SSH port), GitHub sign-ins at the edge and ChatGPT or Claude
 connectors stay open. Remove the member to close them all:
 
 ```sh
@@ -252,13 +252,13 @@ workspace with no setup. Every such act is recorded in the workspace timeline
 with who did it.
 
 Only a super admin changes a role or removes a member. An admin may approve or
-deny a pending member or device only when it admits a member below admin, or is
-their own, and may list the sign-ins of a member below admin. Renaming,
-recoloring or setting the git identity of another member, revoking their
-approved device, unlinking their sign-in or revoking their connector is for
-that member and super admins only. An admin revokes only invitations they
-created. An approval code for a device you may not approve fails as an unknown
-code does, and another member's connector as an unknown connector id.
+deny a pending member only when it admits a member below admin, may revoke a
+device of a member below admin, and may list the sign-ins of a member below
+admin. Renaming, recoloring or setting the git identity of another member,
+revoking their device that a person approved, unlinking their sign-in or revoking
+their connector is for that member and super admins only. An admin revokes
+only invitations they created. Another member's connector fails as an
+unknown connector id.
 
 ```sh
 cfd member role <id> super_admin|admin|collaborator|viewer
@@ -266,7 +266,7 @@ sudo cfd-server member role <id> super_admin   # on the server
 ```
 
 `cfd-server member role <member-id> <role>` writes the role straight to the
-server's database, like `cfd-server device approve`. Use it from a script or
+server's database, like `cfd-server device review`. Use it from a script or
 to restore a locked-out server. The role applies to connections that are
 already open: a demoted member's live attach drops with `detached: you can no
 longer control this session`. An approval, removal, role or owner change,

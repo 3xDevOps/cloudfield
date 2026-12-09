@@ -116,9 +116,10 @@ type MergeSnapshot struct {
 }
 
 // MergePlan is what merging two members would do. Minted is the member
-// that minted the code, Proposer the one that entered it. Policy is the
-// server's edge access policy and SuperAdmins counts its approved super
-// admins. Digest is the SHA-256 of all of it.
+// that minted the code, Proposer the one that entered it. Policy is
+// edgeproto.PolicyAccount, so the digest of a plan read under it holds,
+// and SuperAdmins counts the approved super admins. Digest is the SHA-256
+// of all of it.
 type MergePlan struct {
 	CodeHash    string        `json:"code_hash"`
 	Minted      MergeSnapshot `json:"minted"`

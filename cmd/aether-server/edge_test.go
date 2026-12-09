@@ -75,14 +75,14 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now()); !errors.Is(err, errNotConnected) {
+	if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, time.Now()); !errors.Is(err, errNotConnected) {
 		t.Fatalf("status of a server that never connected = %v, want %v", err, errNotConnected)
 	}
-	for _, want := range []string{id, edgeproto.EdgeKeyFingerprint(pub), "valid for 30 min, until ", "5 attempts left", "edge access  approved-devices",
-		"connector    https://edge.cloudfield.ai/mcp/" + id + "  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n",
-		"connection   never connected: no server using " + dir + " has recorded an attempt to reach the edge\n",
-		"why          the service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart\n",
-		"next         sudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager"} {
+	for _, want := range []string{id, edgeproto.EdgeKeyFingerprint(pub), "valid for 30 min, until ", "5 attempts left",
+		"connector   https://edge.cloudfield.ai/mcp/" + id + "  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n",
+		"connection  never connected: no server using " + dir + " has recorded an attempt to reach the edge\n",
+		"why         the service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart\n",
+		"next        sudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())
 		}
@@ -106,28 +106,28 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 		err    error
 	}{
 		{"fresh", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now.Add(-5 * time.Second)},
-			[]string{"connection   connected since", "the edge last answered 5s ago"}, nil},
+			[]string{"connection  connected since", "the edge last answered 5s ago"}, nil},
 		{"universal connector", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now, Protocol: edgeproto.VersionUniversalMCP},
-			[]string{"connector    https://edge.cloudfield.ai/mcp/", "universal    https://edge.cloudfield.ai/mcp  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)"}, nil},
+			[]string{"connector   https://edge.cloudfield.ai/mcp/", "universal   https://edge.cloudfield.ai/mcp  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)"}, nil},
 		{"regional relay chosen", edgeagent.Status{Edge: edgeagent.DefaultURL, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now,
 			Regional: &edgeagent.Regional{Relay: "https://relay-eu.example.test", At: now.Add(-2 * time.Minute), Times: []edgeagent.Timing{
 				{Origin: edgeagent.DefaultURL, Took: 85 * time.Millisecond},
 				{Origin: "https://relay-eu.example.test", Took: 12340 * time.Microsecond},
 				{Origin: "https://relay-us.example.test", Error: "GET https://relay-us.example.test/v1/relay answered 503 Service Unavailable"},
 			}}},
-			[]string{"regional     https://relay-eu.example.test answered fastest (edge 85ms, https://relay-eu.example.test 12.3ms, " +
+			[]string{"regional    https://relay-eu.example.test answered fastest (edge 85ms, https://relay-eu.example.test 12.3ms, " +
 				"https://relay-us.example.test: GET https://relay-us.example.test/v1/relay answered 503 Service Unavailable), measured 2m0s ago"}, nil},
 		{"the edge fastest", edgeagent.Status{Edge: edgeagent.DefaultURL, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now,
 			Regional: &edgeagent.Regional{At: now, Times: []edgeagent.Timing{
 				{Origin: edgeagent.DefaultURL, Took: 9 * time.Millisecond}, {Origin: "https://relay-eu.example.test", Took: 140 * time.Millisecond},
 			}}},
-			[]string{"regional     none: the edge answered fastest (edge 9ms, https://relay-eu.example.test 140ms), measured 0s ago"}, nil},
+			[]string{"regional    none: the edge answered fastest (edge 9ms, https://relay-eu.example.test 140ms), measured 0s ago"}, nil},
 		{"hung", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now.Add(-3 * time.Minute)},
-			[]string{"connection   stale: reported connected since", "no answer from the edge for 3m0s (limit 40s)", "next         sudo systemctl status aether-server"}, errNotConnected},
+			[]string{"connection  stale: reported connected since", "no answer from the edge for 3m0s (limit 40s)", "next        sudo systemctl status aether-server"}, errNotConnected},
 		{"killed", edgeagent.Status{Connected: true, Since: since, PID: gone.Process.Pid, Heartbeat: now},
 			[]string{"stale: reported connected since", fmt.Sprintf("server process %d is not running", gone.Process.Pid)}, errNotConnected},
 		{"before heartbeats", edgeagent.Status{Connected: true, Since: since},
-			[]string{"connected since", "unchecked: the running server records no heartbeat", "next         sudo systemctl restart aether-server"}, nil},
+			[]string{"connected since", "unchecked: the running server records no heartbeat", "next        sudo systemctl restart aether-server"}, nil},
 		{"stopped", edgeagent.Status{Error: "server stopped", Since: since},
 			[]string{"disconnected since", "server stopped"}, errNotConnected},
 	}
@@ -148,10 +148,10 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, now); err != tt.err {
+			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, now); err != tt.err {
 				t.Fatalf("status = %v, want %v", err, tt.err)
 			}
-			for _, want := range append(tt.want, "measures     the server->edge control connection; it does not prove clients can reach the server") {
+			for _, want := range append(tt.want, "measures    the server->edge control connection; it does not prove clients can reach the server") {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("status lacks %q:\n%s", want, out.String())
 				}
@@ -237,9 +237,6 @@ func TestEdgeIsOffUnlessConfigured(t *testing.T) {
 	if v := installValues(fs)["edge-url"]; v != edgeagent.DefaultURL {
 		t.Fatalf("install --edge-url wrote %q, want %s", v, edgeagent.DefaultURL)
 	}
-	if *o.edgeAccess != accessPolicyValue(edgeproto.PolicyApprovedDevices) {
-		t.Fatalf("edge-access = %q from a config without it, want approved-devices", *o.edgeAccess)
-	}
 }
 
 // edge move takes the address before its flags, and moves nothing
@@ -314,7 +311,7 @@ func TestEdgeMoveDecidesOnTheConfigItRead(t *testing.T) {
 	if err := serversetup.WriteConfig(path, map[string]string{"data-dir": dir, "edge-url": flagged}); err != nil {
 		t.Fatal(err)
 	}
-	err := edgeMove(io.Discard, dir, flagged, edgeproto.PolicyAccount, "https://edge-new.example.test", path, map[string]string{"data-dir": dir, "edge-url": read})
+	err := edgeMove(io.Discard, dir, flagged, "https://edge-new.example.test", path, map[string]string{"data-dir": dir, "edge-url": read})
 	if want := path + ` gives edge-url "` + read + `" and data-dir "` + dir + `", but edge move runs with "` + flagged + `" and "` + dir +
 		`" from its flags; nothing changed, run it again without --edge-url or --data-dir`; fmt.Sprint(err) != want {
 		t.Errorf("move: %v\nwant: %s", err, want)
@@ -372,57 +369,24 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := edgeStatus(&out, dir, to, serversetup.DefaultConfigPath, edgeproto.PolicyAccount, time.Now()); err != nil {
+	if err := edgeStatus(&out, dir, to, serversetup.DefaultConfigPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if want := "running      the running server is at " + from + "; restart to apply edge-url: sudo systemctl restart aether-server\n"; !strings.Contains(out.String(), want) {
+	if want := "running     the running server is at " + from + "; restart to apply edge-url: sudo systemctl restart aether-server\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("status before the restart lacks %q:\n%s", want, out.String())
 	}
 }
 
-// Turning the edge on at install names a policy; nothing defaults it.
-func TestInstallWithAnEdgeNeedsAnAccessPolicy(t *testing.T) {
-	for args, want := range map[string]string{
-		"--edge-url " + edgeagent.DefaultURL:                             "needs --edge-access",
-		"--edge-url " + edgeagent.DefaultURL + " --edge-access account":  "",
-		"--edge-url= --addr :2300":                                       "",
-		"--addr :2300":                                                   "",
-		"--edge-url " + edgeagent.DefaultURL + " --edge-access=":         "name a policy",
-		"--edge-url " + edgeagent.DefaultURL + " --edge-access everyone": "unknown access policy",
-	} {
-		fs := flag.NewFlagSet("install", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		serveFlags(fs)
-		err := fs.Parse(strings.Fields(args))
-		if err == nil {
-			err = requireEdgeAccess(installValues(fs))
-		}
-		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
-			t.Errorf("install %s: %v, want %q", args, err, want)
-		}
-	}
-}
-
-// The policy changes only here, with its previous value shown; an empty
-// value is refused rather than read as a policy.
-func TestConfigSetEdgeAccess(t *testing.T) {
+// edge-access is gone: config set refuses it, and a config file that
+// still has it starts the server.
+func TestEdgeAccessIsRetired(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
-	var out bytes.Buffer
-	if err := configSet(&out, path, "edge-access", ""); err == nil {
-		t.Fatal("config set accepted an empty edge-access")
+	if err := configSet(io.Discard, path, "edge-access", "account"); err == nil {
+		t.Fatal("config set accepted edge-access")
 	}
-	if err := configSet(&out, path, "edge-access", "account"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "edge-access = account (was unset, meaning approved-devices)") {
-		t.Errorf("first change does not show the previous policy:\n%s", out.String())
-	}
-	out.Reset()
-	if err := configSet(&out, path, "edge-access", "approved-devices"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "edge-access = approved-devices (was account)") {
-		t.Errorf("second change does not show the previous policy:\n%s", out.String())
+	retired, err := serversetup.Apply(serveFlagSet(), map[string]string{"edge-access": "approved-devices"})
+	if err != nil || len(retired) != 1 || retired[0] != "edge-access" {
+		t.Fatalf("config with edge-access = %v, %v; want it ignored", retired, err)
 	}
 	if _, err := serversetup.Apply(serveFlagSet(), map[string]string{"edge-device-approval": "false"}); err == nil {
 		t.Error("the replaced edge-device-approval option is still accepted")
@@ -478,15 +442,15 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 		name, pinned, record, status, prompt string
 	}{
 		{"pinned key", "same", `{"ready":"2026-11-30T10:00:00Z"}`,
-			"key proof    first on 2026-11-30; a connection without it is refused\n",
+			"key proof   first on 2026-11-30; a connection without it is refused\n",
 			"The edge first proved it holds this key on 2026-11-30, and since then the server refuses a connection without the proof."},
 		{"pinned key with signed control messages", "same", `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`,
-			"key proof    first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused\n",
+			"key proof   first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused\n",
 			"It has signed its control messages since 2026-12-04, and since then the server refuses a connection with unsigned ones."},
 		{"back to a key with signed control messages", "other", `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`, "",
 			"It has signed its control messages since 2026-12-04, and since then the server refuses a connection with unsigned ones. Pinning the key removes that record"},
 		{"unreadable record", "same", `{"ready":`,
-			"key proof    unreadable: ",
+			"key proof   unreadable: ",
 			"The record of the edge's key proof cannot be read ("},
 		{"back to a key with a record", "other", `{"ready":"2026-11-30T10:00:00Z"}`, "",
 			"The edge holding this key first proved it holds it on 2026-11-30. Pinning the key removes that record"},
@@ -514,7 +478,7 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 			status := func(want string) {
 				t.Helper()
 				var out bytes.Buffer
-				_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now())
+				_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, time.Now())
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("status lacks %q:\n%s", want, out.String())
 				}
@@ -542,7 +506,7 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 			if pinned, _ := state.PinnedKey(); !pinned.Equal(pub) {
 				t.Fatal("trust did not leave the offered key pinned")
 			}
-			status("key proof    none recorded; a connection without it is accepted\n")
+			status("key proof   none recorded; a connection without it is accepted\n")
 		})
 	}
 }
@@ -717,7 +681,7 @@ func TestDeviceApproveAcceptsAnInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var review bytes.Buffer
-	if err := deviceReview(ctx, &review, strings.NewReader("\n\n"), db, edgeproto.PolicyApprovedDevices); err != nil {
+	if err := deviceReview(ctx, &review, strings.NewReader("\n\n"), db); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(review.String(), `"dana-laptop" waiting on invitation `+string(inv.ID)+" (approving adds a new member, viewer), signed in as github dana") {
@@ -742,7 +706,7 @@ func TestDeviceApproveAcceptsAnInvitation(t *testing.T) {
 func TestDeviceReview(t *testing.T) {
 	db, devs := newDeviceStore(t, domain.DeviceRegistered, domain.DevicePending, domain.DevicePending, domain.DeviceApproved)
 	var out bytes.Buffer
-	if err := deviceReview(context.Background(), &out, strings.NewReader("a\nmaybe\nr\n\n"), db, edgeproto.PolicyApprovedDevices); err != nil {
+	if err := deviceReview(context.Background(), &out, strings.NewReader("a\nmaybe\nr\n\n"), db); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

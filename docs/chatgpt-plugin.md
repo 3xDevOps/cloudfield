@@ -213,9 +213,7 @@ Set it up, with the demo server's id from `cfd-server edge status`
    `--reviewer-account-file`) and restart the edge. Its log says
    `aether-edge: reviewer account on`.
 3. On the demo server: `sudo cfd-server config set edge-reviewer true`,
-   then `sudo systemctl restart cloudfield-server`. It needs
-   `edge-access account`; under `approved-devices` the consent page asks
-   the reviewer for a pairing code as it asks anyone.
+   then `sudo systemctl restart cloudfield-server`.
 4. As an admin of the demo server, bind the login to the reviewer's member,
    a collaborator: `cfd member link --reviewer <random-login> <member-id>`.
    An admin member is refused, and a member made admin later is cut off.
@@ -232,12 +230,10 @@ deleted.
 The rest of the setup:
 
 - **Demo server.** A `cloudfield-server` linked to the project edge with
-  `--edge-access account` and `edge-reviewer` on
-  ([edge.md](edge.md), [connectors.md](connectors.md)).
+  `edge-reviewer` on ([edge.md](edge.md), [connectors.md](connectors.md)).
   Install and sign in Claude Code on it so test 1 can launch, and give it
-  GitHub access to the sample repository only. `edge-reviewer` and
-  `--edge-access account` apply to the whole server, so keep the demo server
-  for the review.
+  GitHub access to the sample repository only. `edge-reviewer` applies to the
+  whole server, so keep the demo server for the review.
 - **Reviewer member.** A collaborator, bound as in step 4, and granted the
   sample workspace: `cfd workspace grant aether-demo <member-id>`.
   Enter the login, password and these steps in **Review details**, never in

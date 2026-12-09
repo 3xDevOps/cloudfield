@@ -5,6 +5,7 @@
 package edgeagent
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -74,10 +75,9 @@ type Config struct {
 	// RemoteAddr is not the client's: edgeproto.HeaderClientAddr carries
 	// the address the edge saw. Nil refuses those connections.
 	HTTP http.Handler
-	// AccessPolicy is the server's edge-access setting, which the agent
-	// announces in its hello for display at the edge. Empty is
-	// PolicyApprovedDevices. The server enforces it; the edge's copy is
-	// never an input to that.
+	// AccessPolicy is the policy the hello announces for display at the
+	// edge. Empty is PolicyAccount, the only way this server admits
+	// devices; tests set PolicyApprovedDevices to play an older server.
 	AccessPolicy edgeproto.AccessPolicy
 }
 
@@ -146,10 +146,7 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.HostKey == nil || cfg.DataDir == "" {
 		return nil, errors.New("edgeagent: config requires HostKey and DataDir")
 	}
-	policy, err := edgeproto.ParseAccessPolicy(string(cfg.AccessPolicy))
-	if err != nil {
-		return nil, fmt.Errorf("edgeagent: %w", err)
-	}
+	policy := cmp.Or(cfg.AccessPolicy, edgeproto.PolicyAccount)
 	state := OpenState(cfg.DataDir)
 	serverID := edgeproto.ServerID(cfg.HostKey.PublicKey())
 	edgeState, err := state.EdgeState(serverID)
@@ -202,7 +199,6 @@ func (a *Agent) Run(ctx context.Context) {
 	a.runCtx = ctx
 	a.mu.Unlock()
 	defer a.stop()
-	a.logPolicy()
 
 	backoff := a.minBackoff
 	var down time.Time
@@ -283,21 +279,6 @@ func (a *Agent) firstUse(id string, now time.Time) error {
 	}
 	a.seen[id] = now.Add(edgeproto.GrantTTL + 2*edgeproto.ClockSkew)
 	return nil
-}
-
-// logPolicy writes the access policy to the server's log, with the
-// previous one when it changed since the last start. The policy changes
-// only on this host, so this is the record of every change.
-func (a *Agent) logPolicy() {
-	prev, err := swapPolicy(a.cfg.DataDir, a.policy)
-	switch {
-	case err != nil:
-		slog.Error("edge: record the access policy", "policy", a.policy, "error", err)
-	case prev != "" && prev != a.policy:
-		slog.Warn("edge: access policy changed since the last start", "from", prev, "to", a.policy)
-	default:
-		slog.Info("edge: access policy", "policy", a.policy)
-	}
 }
 
 func pinMismatch(pinned, offered ed25519.PublicKey) error {

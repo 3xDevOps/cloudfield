@@ -17,17 +17,19 @@ type Identity struct {
 // DeviceID identifies a Device.
 type DeviceID string
 
-// DeviceStatus is where a device stands in approval.
+// DeviceStatus is where a device stands: every status but revoked admits
+// it.
 type DeviceStatus string
 
 const (
-	// DeviceRegistered is a device admitted under account access on first
-	// connection. No person approved it, so under approved-devices access
-	// it is refused like a pending one.
+	// DeviceRegistered is a device admitted on its account's first
+	// connection with it.
 	DeviceRegistered DeviceStatus = "registered"
 	DevicePending    DeviceStatus = "pending"
-	DeviceApproved   DeviceStatus = "approved"
-	DeviceRevoked    DeviceStatus = "revoked"
+	// DeviceApproved is a device that claimed the server, or one a person
+	// approved.
+	DeviceApproved DeviceStatus = "approved"
+	DeviceRevoked  DeviceStatus = "revoked"
 )
 
 // AwaitsApproval reports whether a person may still approve a device with

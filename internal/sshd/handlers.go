@@ -159,9 +159,6 @@ func (s *Server) memberApprove(ctx context.Context, member domain.MemberID, para
 	if perr := s.requireAdmin(ctx, member, protocol.MethodMemberApprove); perr != nil {
 		return nil, perr
 	}
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberApprove, false); perr != nil {
-		return nil, perr
-	}
 	id := domain.MemberID(p.MemberID)
 	if perr := s.actingOn(ctx, member, id, protocol.MethodMemberApprove); perr != nil {
 		return nil, perr

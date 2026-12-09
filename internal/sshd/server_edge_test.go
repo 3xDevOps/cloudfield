@@ -17,9 +17,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// An admin on an approved connection gets a claim code bound to their own
-// member, and claiming with it binds the account to that admin. A
-// collaborator, a device awaiting approval and an owned server get none.
+// An admin gets a claim code bound to their own member, from a device
+// signing in registered too, and claiming with it binds the account to
+// that admin. A collaborator and an owned server get none.
 func TestServerEdgeClaimCode(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -38,20 +38,6 @@ func TestServerEdgeClaimCode(t *testing.T) {
 	if err := controlAs(t, e, bobKey).Call(method, struct{}{}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
 		t.Fatalf("collaborator claim code = %v, want CodeDenied", err)
 	}
-	if err := identities(t, e).BindIdentity(ctx, &domain.Identity{Member: e.member.ID, Provider: "github", Subject: "2002", Login: "admin-alt"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, status := range []domain.DeviceStatus{domain.DevicePending, domain.DeviceRegistered} {
-		dev := &domain.Device{Member: e.member.ID, Provider: "github", Subject: "2002",
-			Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: string(status), Status: status}
-		if err := identities(t, e).RegisterDevice(ctx, dev); err != nil {
-			t.Fatal(err)
-		}
-		if _, perr := e.srv.dispatch(withDevice(e.member.ID, dev), e.member.ID, method, json.RawMessage(`{}`)); perr == nil ||
-			perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "needs an approved device") {
-			t.Fatalf("claim code from a %s device = %v, want CodeDenied", status, perr)
-		}
-	}
 	issued := func() domain.MemberID {
 		edge.mu.Lock()
 		defer edge.mu.Unlock()
@@ -59,6 +45,17 @@ func TestServerEdgeClaimCode(t *testing.T) {
 	}
 	if got := issued(); got != "" {
 		t.Fatalf("a refused call issued a code for %s", got)
+	}
+	if err := identities(t, e).BindIdentity(ctx, &domain.Identity{Member: e.member.ID, Provider: "github", Subject: "2002", Login: "admin-alt"}); err != nil {
+		t.Fatal(err)
+	}
+	dev := &domain.Device{Member: e.member.ID, Provider: "github", Subject: "2002",
+		Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: "laptop", Status: domain.DeviceRegistered}
+	if err := identities(t, e).RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.dispatch(withDevice(e.member.ID, dev), e.member.ID, method, json.RawMessage(`{}`)); perr != nil || issued() != e.member.ID {
+		t.Fatalf("claim code from a registered device = %v, issued for %q", perr, issued())
 	}
 
 	var res protocol.ServerEdgeClaimCodeResult
@@ -186,15 +183,15 @@ func TestServerEdgeNoticeAfterAMove(t *testing.T) {
 		admin, member string
 	}{
 		{"and the running one retiring", append(slices.Clone(notices.Notices), leaving),
-			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"approved-devices","owner":null,"connected":true,"claimed":false,` +
+			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"account","owner":null,"connected":true,"claimed":false,` +
 				`"notice":{"state":"retiring","replacement":"https://edge2.example","restart_pending":true,"moved_to":"https://edge2.example"},` +
 				`"pending":{"state":"retired","edge_url":"https://edge2.example","replacement":"https://edge3.example"}}`,
-			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"approved-devices","owner":null,"connected":true,"claimed":false,` +
+			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"account","owner":null,"connected":true,"claimed":false,` +
 				`"notice":{"state":"retiring","replacement":"https://edge2.example","restart_pending":true},"pending":{"state":"retired"}}`},
 		{"and no notice for the running one", []edgeproto.Notice{leaving},
-			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"approved-devices","owner":null,"connected":true,"claimed":false,` +
+			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"account","owner":null,"connected":true,"claimed":false,` +
 				`"pending":{"state":"retired","edge_url":"https://edge2.example","replacement":"https://edge3.example"}}`,
-			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"approved-devices","owner":null,"connected":true,"claimed":false,` +
+			`{"edge_url":"https://edge.example","server_id":"%s","access_policy":"account","owner":null,"connected":true,"claimed":false,` +
 				`"pending":{"state":"retired"}}`},
 	} {
 		e.srv.SetEdgeOwner(&fakeEdgeOwner{notices: edgeagent.StoredNotices{Notices: tc.list}})

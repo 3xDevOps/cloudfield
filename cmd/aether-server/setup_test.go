@@ -36,7 +36,7 @@ func answers(lines ...string) *strings.Reader {
 
 func TestAskServerOptionsEmptyAnswersTakeDefaults(t *testing.T) {
 	var out bytes.Buffer
-	in := answers("", "", "2", "yes")
+	in := answers("", "", "yes")
 	values, err := askServerOptions(newPrompter(&out, in), filepath.Join(t.TempDir(), "absent.conf"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestAskServerOptionsSeedsDefaultsFromExistingConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "2", "yes")), path, nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestAskServerOptionsRejectsBadValueAndReasks(t *testing.T) {
 
 func TestAskServerOptionsDeclinedWritesNothing(t *testing.T) {
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "2", "no")), filepath.Join(t.TempDir(), "absent.conf"), nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", "", "no")), filepath.Join(t.TempDir(), "absent.conf"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestAskServerOptionsAsksNoTailnetQuestionsWithoutTailscale(t *testing.T) {
 				}
 			}
 			var out bytes.Buffer
-			values, err := askServerOptions(newPrompter(&out, answers("", "", "2", "yes")), path, nil)
+			values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +202,6 @@ func TestAskServerOptionsPrefersTailscale(t *testing.T) {
 		"tailnet-auto-join":   "false",
 		"tailnet-require-key": "true",
 		"edge-url":            edgeagent.DefaultURL,
-		"edge-access":         string(edgeproto.PolicyApprovedDevices),
 	}
 	named := func(t *testing.T) *reachability.Tailscale { return fakeTailscaled(t, true, startable) }
 	for name, tc := range map[string]struct {
@@ -217,7 +216,7 @@ func TestAskServerOptionsPrefersTailscale(t *testing.T) {
 			[]string{"\nThis host is on the tailnet alice@example.com.\nWith Tailscale, people on it link by this host's name",
 				"Use Tailscale to reach this server (yes/no) [yes]: "},
 		},
-		"named tailnet, no": {named, []string{"", "", "no", "2", "yes"}, edgeOn,
+		"named tailnet, no": {named, []string{"", "", "no", "yes"}, edgeOn,
 			[]string{"Answer no to use Cloudfield's relay",
 				"\nSetup turns on the edge, Cloudfield's relay at https://edge.cloudfield.ai, run by the Cloudfield project.\n",
 				"client IP addresses", `cloudfield-server config set edge-url ""`},
@@ -226,7 +225,7 @@ func TestAskServerOptionsPrefersTailscale(t *testing.T) {
 			func(t *testing.T) *reachability.Tailscale {
 				return reachability.NewTailscale(filepath.Join(t.TempDir(), "absent.sock"))
 			},
-			[]string{"", "", "", "2", "yes"}, edgeOn,
+			[]string{"", "", "", "yes"}, edgeOn,
 			[]string{"\ntailscaled is installed, but setup cannot read which tailnet it is on: status: ",
 				"connect: no such file or directory\n",
 				"Use Tailscale to reach this server (yes/no) [no]: "},
@@ -288,7 +287,7 @@ func TestAskServerOptionsAsksTheTailnetQuestionsOnYes(t *testing.T) {
 // A first run defaults the tailnet question to yes, and a re-run only for
 // a config that shows tailnet use: the edge off, a web-port, or auto-join on.
 func TestAskServerOptionsDefaultsTheTailnetQuestionToTheConfig(t *testing.T) {
-	edgeOn := map[string]string{"edge-url": edgeagent.DefaultURL, "edge-access": "approved-devices"}
+	edgeOn := map[string]string{"edge-url": edgeagent.DefaultURL}
 	with := func(kv ...string) map[string]string {
 		config := maps.Clone(edgeOn)
 		for i := 0; i < len(kv); i += 2 {
@@ -330,9 +329,9 @@ func TestAskServerOptionsDefaultsTheTailnetQuestionToTheConfig(t *testing.T) {
 // whichever way the tailnet question was answered.
 func TestAskServerOptionsRerunKeepsTheTailnetAnswer(t *testing.T) {
 	for name, tc := range map[string]struct{ first, rerun []string }{
-		"no":                   {[]string{"", "", "no", "2", "yes"}, []string{"", "", "", "2", "yes"}},
+		"no":                   {[]string{"", "", "no", "yes"}, []string{"", "", "", "yes"}},
 		"yes":                  {[]string{"", "", "yes", "true", "", "", "", "yes"}, []string{"", "", "", "", "", "", "", "yes"}},
-		"yes, a key, the edge": {[]string{"", "", "yes", "", "true", "yes", "2", "yes"}, []string{"", "", "", "2", "yes"}},
+		"yes, a key, the edge": {[]string{"", "", "yes", "", "true", "yes", "yes"}, []string{"", "", "", "yes"}},
 		"yes, a key, edge off": {[]string{"", "", "yes", "", "true", "", "yes"}, []string{"", "", "", "", "", "", "yes"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -364,13 +363,13 @@ func TestAskServerOptionsRerunChangesTheTailnetAnswer(t *testing.T) {
 		first, rerun []string
 		want         map[string]string
 	}{
-		"yes, then no": {[]string{"", "", "yes", "", "", "", "", "yes"}, []string{"", "", "no", "2", "yes"}, map[string]string{
+		"yes, then no": {[]string{"", "", "yes", "", "", "", "", "yes"}, []string{"", "", "no", "yes"}, map[string]string{
 			"tailnet-auto-join": "false", "tailnet-require-key": "true",
-			"edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices),
+			"edge-url": edgeagent.DefaultURL,
 		}},
-		"no, then yes": {[]string{"", "", "no", "2", "yes"}, []string{"", "", "yes", "", "false", "", "", "2", "yes"}, map[string]string{
+		"no, then yes": {[]string{"", "", "no", "yes"}, []string{"", "", "yes", "", "false", "", "", "yes"}, map[string]string{
 			"tailnet-auto-join": "false", "tailnet-require-key": "false", "web-port": "443",
-			"edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices),
+			"edge-url": edgeagent.DefaultURL,
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -399,11 +398,11 @@ func TestAskServerOptionsRerunChangesTheTailnetAnswer(t *testing.T) {
 func TestAskServerOptionsYesKeepsASavedKeyRequirement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
 	saved := map[string]string{"tailnet-auto-join": "false", "tailnet-require-key": "true",
-		"edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
+		"edge-url": edgeagent.DefaultURL}
 	if err := serversetup.WriteConfig(path, saved); err != nil {
 		t.Fatal(err)
 	}
-	values, err := askServerOptions(newPrompter(io.Discard, answers("", "", "yes", "", "", "", "2", "yes")), path, fakeTailscaled(t, true, startable))
+	values, err := askServerOptions(newPrompter(io.Discard, answers("", "", "yes", "", "", "", "yes")), path, fakeTailscaled(t, true, startable))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +529,7 @@ func TestAskServerOptionsSkipsTheDashboardWithoutTailnetIdentity(t *testing.T) {
 		tailnet bool
 		input   []string
 	}{
-		"no tailscaled":       {false, []string{"", "", "2", "yes"}},
+		"no tailscaled":       {false, []string{"", "", "yes"}},
 		"tailnet-require-key": {true, []string{"", "", "yes", "", "true", "", "yes"}},
 		"key typed as 1":      {true, []string{"", "", "yes", "", "1", "", "yes"}},
 	} {
@@ -556,7 +555,7 @@ func TestAskServerOptionsSkipsTheDashboardWithoutTailnetIdentity(t *testing.T) {
 
 func TestAskServerOptionsTurnsTheEdgeOnWithoutTailscale(t *testing.T) {
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "2", "yes")), filepath.Join(t.TempDir(), "absent.conf"), nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +578,7 @@ func TestAskServerOptionsKeepsTheFormerHostedAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "2", "yes")), path, nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,9 +608,6 @@ func TestAskServerOptionsKeepsTheEdgeOffWhenConfigured(t *testing.T) {
 func TestAskServerOptionsOffersTheEdgeOnATailnet(t *testing.T) {
 	for answer, want := range map[string]string{"": "", "yes": edgeagent.DefaultURL} {
 		input := []string{"", "", "yes", "", "", "", answer}
-		if want != "" {
-			input = append(input, "1")
-		}
 		var out bytes.Buffer
 		values, err := askServerOptions(newPrompter(&out, answers(append(input, "yes")...)), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
 		if err != nil {
@@ -620,53 +616,6 @@ func TestAskServerOptionsOffersTheEdgeOnATailnet(t *testing.T) {
 		if values["edge-url"] != want {
 			t.Errorf("answer %q: edge-url = %q, want %q", answer, values["edge-url"], want)
 		}
-	}
-}
-
-// The policy question has no default: Enter and anything but 1 or 2 ask
-// again, and input that ends unanswered writes nothing.
-func TestAskServerOptionsRequiresAnAccessPolicy(t *testing.T) {
-	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "", "3", "account", "2", "yes")), filepath.Join(t.TempDir(), "absent.conf"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if values["edge-access"] != string(edgeproto.PolicyApprovedDevices) {
-		t.Errorf("edge-access = %q, want approved-devices from the answer 2", values["edge-access"])
-	}
-	if n := strings.Count(out.String(), "Choose 1 or 2:"); n != 4 {
-		t.Errorf("asked %d times for three unusable answers and a 2, want 4:\n%s", n, out.String())
-	}
-	for _, want := range []string{"Who may reach this server through the edge?", "1) Account access", "2) Approved devices",
-		"a taken-over GitHub account or edge cannot add one",
-		"Tailscale and SSH key access stay as they are.",
-		"cloudfield-server config set edge-access <account|approved-devices>"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("setup does not say %q:\n%s", want, out.String())
-		}
-	}
-
-	out.Reset()
-	values, err = askServerOptions(newPrompter(&out, answers("", "", "", "", "")), filepath.Join(t.TempDir(), "absent.conf"), nil)
-	if err == nil || values != nil {
-		t.Fatalf("setup without a policy answer = %v, %v; want refused", values, err)
-	}
-}
-
-// Without Tailscale and with the edge left off, no policy is asked or
-// written.
-func TestAskServerOptionsAsksNoPolicyWithTheEdgeOff(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.conf")
-	if err := serversetup.WriteConfig(path, map[string]string{"edge-url": ""}); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := values["edge-access"]; ok || strings.Contains(out.String(), "Choose 1 or 2") {
-		t.Errorf("policy asked or written with the edge off: %v\n%s", values, out.String())
 	}
 }
 
@@ -735,7 +684,7 @@ func TestWriteSetupWithoutDockerStartsNextOnDocker(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
+	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}
 	configPath := filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
 	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), configPath, values, false, false, false, ""); err != nil {
@@ -788,7 +737,7 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
+	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}
 	var out bytes.Buffer
 	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true, ""); err != nil {
 		t.Fatal(err)

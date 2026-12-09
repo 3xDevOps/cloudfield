@@ -174,7 +174,7 @@ func reportEdge(w io.Writer, options *flag.FlagSet, claim bool) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	_, _ = fmt.Fprintf(w, "\nedge: %s\nedge access: %s\nserver id: %s\n", edgeURL, options.Lookup("edge-access").Value, id)
+	_, _ = fmt.Fprintf(w, "\nedge: %s\nserver id: %s\n", edgeURL, id)
 	state := edgeagent.OpenState(dataDir)
 	pinned, err := state.PinnedKey()
 	if err != nil {
@@ -284,9 +284,6 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	}
 
 	askEdge(p, current, tailscaled != nil, tailnet, values)
-	if values["edge-url"] != "" {
-		askEdgeAccess(p, values)
-	}
 
 	if p.err != nil {
 		return nil, p.err
@@ -405,41 +402,6 @@ func printEdgeDisclosure(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "this server's host name, host key and IP address, who signs in, device names,")
 	_, _ = fmt.Fprintln(w, "client IP addresses, and when and how much traffic flows.")
 	_, _ = fmt.Fprintln(w, "Turn it off with: "+selfupdate.ServerCommand()+` config set edge-url ""`)
-}
-
-const edgeAccessQuestion = `
-Who may reach this server through the edge?
-  1) Account access: anyone you invite, once they sign in with GitHub.
-  2) Approved devices: each new device also waits until that person, an admin
-     or you approve it, so a taken-over GitHub account or edge cannot add one.
-     Recommended for a team with code or credentials to protect.
-Tailscale and SSH key access stay as they are. Change it later with:
-  cloudfield-server config set edge-access <account|approved-devices>
-`
-
-// askEdgeAccess sets edge-access. The question has no default: it repeats
-// until the answer is 1 or 2, and running out of input is an error, so
-// setup never chooses the policy for the operator.
-func askEdgeAccess(p *prompter, values map[string]string) {
-	_, _ = fmt.Fprint(p.w, named(edgeAccessQuestion))
-	for p.err == nil {
-		_, _ = fmt.Fprint(p.w, "\nChoose 1 or 2: ")
-		line, err := p.lines.ReadString('\n')
-		switch strings.TrimSpace(line) {
-		case "1":
-			values["edge-access"] = string(edgeproto.PolicyAccount)
-			return
-		case "2":
-			values["edge-access"] = string(edgeproto.PolicyApprovedDevices)
-			return
-		}
-		switch {
-		case errors.Is(err, io.EOF):
-			p.err = errors.New("setup: the edge needs an access policy; answer 1 or 2")
-		case err != nil:
-			p.err = err
-		}
-	}
 }
 
 func newPrompter(w io.Writer, in io.Reader) *prompter {

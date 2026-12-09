@@ -73,10 +73,10 @@ func TestHostListWithNoHost(t *testing.T) {
 	}
 }
 
-// Every host method, from every kind of caller: a member, an admin and a
-// super admin on the dashboard, the super admin's assistant, a connector
-// with every scope, a super admin on an edge device nobody approved, and
-// a member waiting for approval.
+// Every host method, from every kind of caller: a member and an admin on
+// the dashboard, the super admin's assistant, a connector with every
+// scope, a member waiting for approval, and a super admin on a device
+// signing in at the edge registered.
 func TestHostMethodsAuthorization(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -89,7 +89,7 @@ func TestHostMethodsAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	dev := &domain.Device{Member: e.member.ID, Provider: "github", Subject: "3003",
-		Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: "laptop", Status: domain.DevicePending}
+		Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: "laptop", Status: domain.DeviceRegistered}
 	if err := identities(t, e).RegisterDevice(ctx, dev); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,6 @@ func TestHostMethodsAuthorization(t *testing.T) {
 		superOnly   = "requires the super_admin role"
 		noAssistant = "the assistant cannot change a host"
 		noConnector = "cannot call this method; no connector can"
-		noDevice    = "needs an approved device"
 		isPending   = "membership pending admin approval"
 	)
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
@@ -135,13 +134,10 @@ func TestHostMethodsAuthorization(t *testing.T) {
 		{"connector", localCall(connector), map[string]string{protocol.MethodHostList: noConnector,
 			protocol.MethodHostSet: noConnector, protocol.MethodHostWorkspaceSet: noConnector,
 			protocol.MethodHostMemberSet: noConnector, protocol.MethodHostRemove: noConnector}},
-		{"unapproved device", device, map[string]string{
-			protocol.MethodHostSet: noDevice, protocol.MethodHostWorkspaceSet: noDevice,
-			protocol.MethodHostMemberSet: noDevice, protocol.MethodHostRemove: noDevice}},
 		{"pending member", localCall(e.srv.Local(pending.ID)), map[string]string{protocol.MethodHostList: isPending,
 			protocol.MethodHostSet: isPending, protocol.MethodHostWorkspaceSet: isPending,
 			protocol.MethodHostMemberSet: isPending, protocol.MethodHostRemove: isPending}},
-		{"super admin", localCall(e.srv.Local(e.member.ID)), map[string]string{}},
+		{"super admin on a registered device", device, map[string]string{}},
 	} {
 		for _, method := range methods {
 			raw, err := json.Marshal(params[method])

@@ -455,7 +455,7 @@ name, link or file, runs the CLI just installed and `PATH` finds it there.
 - `--role server` with no terminal installs the binaries, then exits 1 with
   the command that sets the server up from flags
   ([First boot](#first-boot)):
-  `sudo cfd-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>`.
+  `sudo cfd-server install --edge-url https://edge.cloudfield.ai`.
 - When `sudo` fails, for example because it needs a password and there is no
   terminal, the script exits 1. If it was installing `cloudfield` alone, as on
   macOS or with `--client`, it names the install that needs no `sudo`:
@@ -728,7 +728,7 @@ only `aether-android.apk`. What it stores and sends is in
 
 | Mode | You need | How it works |
 | --- | --- | --- |
-| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. A server that admits only approved devices makes the phone wait for approval ([teams.md](teams.md#through-an-edge)). |
+| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. An invited GitHub account reaches the server from the phone with no approval ([teams.md](teams.md#through-an-edge)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard; your tailnet login identifies you. |
 
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
@@ -821,7 +821,6 @@ nothing written.
 | `Also require a registered SSH key, for tailnet devices more than one person uses` | no | Asked after a tailnet yes. |
 | `Dashboard HTTPS port (0 = off)` | 443 | Asked after a tailnet yes without a key requirement ([networking.md](networking.md#the-dashboard)). |
 | `Turn on the edge too` | no | Asked after a tailnet yes. Without a tailnet, setup turns the edge on without asking. |
-| `Who may reach this server through the edge?` | no default | `1`, account access: a GitHub sign-in is enough. `2`, approved devices: each new device waits for approval ([edge.md](edge.md#access-policies)). |
 | `Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)` | yes | Skipped when Docker already has Sysbox or does not answer. |
 
 With the edge on and no owner yet, setup prints a claim link holding a code
@@ -848,12 +847,12 @@ With the edge on, a first SSH key must come from the server itself or an SSH
 tunnel ([networking.md](networking.md#the-first-admin)).
 
 For automation, `cfd-server install` writes the same files from flags,
-such as `--edge-url https://edge.cloudfield.ai --edge-access approved-devices`.
+such as `--edge-url https://edge.cloudfield.ai`.
 It installs Sysbox unless you pass `--sysbox=false` or
 `--session-runtime vm`, turns the edge on only with `--edge-url`, and issues
 no claim code. With Tailscale on the host, the first tailnet login becomes the
 super admin unless you pass `--tailnet-require-key`.
-With the edge on, install also prints the edge, policy and server id. It
+With the edge on, install also prints the edge and server id. It
 prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
 `next:` with `sudo cfd-server edge claim-code`, then `cloudfield login` and
@@ -865,7 +864,7 @@ such option (with `--config <file>` when not the default):
 
 ```
 cfd-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
-  sudo cfd-server config set edge-access approved-devices
+  sudo cfd-server config set web-port 443
 or rewrite the file from these flags alone by adding --force
 ```
 
@@ -888,8 +887,8 @@ after the key and value of `config set`.
 | Option | Default | What it does |
 | --- | --- | --- |
 | `web-port` | `0` (off) | Serve the dashboard over HTTPS on the tailnet at this port ([networking.md](networking.md#the-dashboard)). |
-| `edge-url`, `edge-access` | off, `approved-devices` | The edge the server enrolls with, and who may reach it through the edge: `account` or `approved-devices`. |
-| `edge-reviewer` | off | Under `edge-access account`, a connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
+| `edge-url` | off | The edge the server enrolls with. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
+| `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
 | `tailnet-auto-join` | off | Tailnet logins join as approved members instead of pending. |
 | `tailnet-require-key` | off | Tailnet connections must also present a registered SSH key. Cannot be combined with `web-port`. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |

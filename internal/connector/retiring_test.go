@@ -381,10 +381,9 @@ func TestConnectorCodeNeverMintsWithoutAURL(t *testing.T) {
 		err := e.device.Call(protocol.MethodConnectorList, struct{}{}, &list)
 		// One read of the edge answers for the URL, the universal URL and
 		// sign_in together: the member has GitHub linked, so the URL is the
-		// universal one whenever there is one, and edge-access
-		// approved-devices takes no sign-in.
+		// universal one whenever there is one, which takes a sign-in.
 		if err != nil || list.URL == "" || (list.UniversalURL != "" && list.URL != list.UniversalURL) ||
-			(list.UniversalURL == "" && list.URL != e.base) || list.SignIn {
+			(list.UniversalURL == "" && list.URL != e.base) || list.SignIn != (list.UniversalURL != "") {
 			t.Fatalf("edge dropping after %d version reads: connector.list = %+v, %v; want one read's URL, universal URL and sign_in", k, list, err)
 		}
 	}

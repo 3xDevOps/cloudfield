@@ -52,25 +52,6 @@ func (v *edgeURLValue) Set(s string) error {
 	return nil
 }
 
-// accessPolicyValue is the edge-access option. An empty value is refused
-// here although edgeproto reads a missing policy as approved-devices: a
-// person who sets the option names a policy.
-type accessPolicyValue edgeproto.AccessPolicy
-
-func (v *accessPolicyValue) String() string { return string(*v) }
-
-func (v *accessPolicyValue) Set(s string) error {
-	if s == "" {
-		return fmt.Errorf("name a policy: %s or %s", edgeproto.PolicyAccount, edgeproto.PolicyApprovedDevices)
-	}
-	p, err := edgeproto.ParseAccessPolicy(s)
-	if err != nil {
-		return err
-	}
-	*v = accessPolicyValue(p)
-	return nil
-}
-
 // loadOptions parses args as serve options over the config file, so the
 // edge and device commands act on the data directory and edge the service
 // uses. extra, when set, declares the command's own flags.
@@ -134,15 +115,15 @@ func edgeCmd(args []string) error {
 	}
 	switch sub {
 	case "status":
-		return edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, edgeproto.AccessPolicy(*o.edgeAccess), time.Now())
+		return edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, time.Now())
 	case "claim-code":
 		return edgeClaimCode(os.Stdout, *o.dataDir, edgeURL, domain.MemberID(*admin))
 	case "trust":
 		return edgeTrust(os.Stdout, os.Stdin, *o.dataDir, edgeURL)
 	case "move":
-		return edgeMove(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), target, configPath, o.config)
+		return edgeMove(os.Stdout, *o.dataDir, edgeURL, target, configPath, o.config)
 	case "leave":
-		return edgeLeave(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), configPath, leaveWait)
+		return edgeLeave(os.Stdout, *o.dataDir, edgeURL, configPath, leaveWait)
 	default:
 		return fmt.Errorf("unknown edge command %q (want status, claim-code, trust, move, or leave)", sub)
 	}
@@ -169,7 +150,7 @@ func describeAccount(a edgeproto.Account) string {
 // still tell it from an error.
 var errNotConnected = errors.New("the server is not connected to the edge")
 
-func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgeproto.AccessPolicy, now time.Time) error {
+func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time) error {
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
@@ -200,7 +181,6 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "edge\t%s\n", edgeURL)
-	_, _ = fmt.Fprintf(tw, "edge access\t%s\n", policy)
 	_, _ = fmt.Fprintf(tw, "server id\t%s\n", id)
 	if edgeagent.IsDSA(hostKey.PublicKey()) {
 		_, _ = fmt.Fprintf(tw, "signing\tthis server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change %s\n",
@@ -520,7 +500,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 // it is enrolled with, once edgeagent.Agent.Move found the move safe.
 // config is the config file as read once at the start: what the probes'
 // edge-url and data-dir must come from, and what the write checks against.
-func edgeMove(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, target, configPath string, config map[string]string) error {
+func edgeMove(w io.Writer, dataDir, edgeURL, target, configPath string, config map[string]string) error {
 	if err := configGives(configPath, config, edgeURL, dataDir); err != nil {
 		return err
 	}
@@ -528,8 +508,7 @@ func edgeMove(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolic
 	if err != nil {
 		return err
 	}
-	// The hello states the policy, and the edge records it.
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: dataDir, HostKey: hostKey, AccessPolicy: policy})
+	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: dataDir, HostKey: hostKey})
 	if err != nil {
 		return err
 	}
@@ -634,13 +613,12 @@ const leaveWait = 15 * time.Second
 
 // edgeLeave tells the edge at edgeURL that this server leaves and waits
 // up to wait for its answer.
-func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, configPath string, wait time.Duration) error {
+func edgeLeave(w io.Writer, dataDir, edgeURL, configPath string, wait time.Duration) error {
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
 	}
-	// The hello states the policy, and the edge records it.
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: dataDir, HostKey: hostKey, AccessPolicy: policy})
+	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: dataDir, HostKey: hostKey})
 	if err != nil {
 		return err
 	}
@@ -705,7 +683,7 @@ func deviceCmd(args []string) error {
 	if sub == "approve" {
 		return deviceApprove(context.Background(), os.Stdout, os.Stdin, db, code)
 	}
-	return deviceReview(context.Background(), os.Stdout, os.Stdin, db, edgeproto.AccessPolicy(*o.edgeAccess))
+	return deviceReview(context.Background(), os.Stdout, os.Stdin, db)
 }
 
 // deviceApprove shows the device code names and whom approving admits it
@@ -781,9 +759,9 @@ func deviceAccount(dev *domain.Device) string {
 // deviceReview walks the operator through every edge device awaiting
 // approval, registered or pending, to approve, revoke or skip, then lists
 // the SSH keys and tailnet identities that reach the server whatever
-// edge-access says. A revocation here reaches a running server's live
+// devices sign in with. A revocation here reaches a running server's live
 // connections at its next revalidation, within seconds.
-func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore, policy edgeproto.AccessPolicy) error {
+func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore) error {
 	members, err := db.ListMembers(ctx)
 	if err != nil {
 		return err
@@ -798,12 +776,6 @@ func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore
 		if dev.Status.AwaitsApproval() {
 			waiting = append(waiting, dev)
 		}
-	}
-	_, _ = fmt.Fprintf(w, "edge-access is %s. ", policy)
-	if policy == edgeproto.PolicyAccount {
-		_, _ = fmt.Fprintln(w, "Devices awaiting approval connect through the edge until you revoke them; approving them now keeps them working under approved-devices.")
-	} else {
-		_, _ = fmt.Fprintln(w, "Devices awaiting approval are refused until approved.")
 	}
 	if len(waiting) == 0 {
 		_, _ = fmt.Fprintln(w, "\nNo device is awaiting approval.")
@@ -841,7 +813,7 @@ func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore
 		_, _ = fmt.Fprintf(w, "   %sd\n", action)
 	}
 
-	_, _ = fmt.Fprintln(w, "\nThese reach the server whatever edge-access says; an admin removes them with `cloudfield member remove <id>`:")
+	_, _ = fmt.Fprintln(w, "\nThese reach the server without signing in at the edge; an admin removes them with `cloudfield member remove <id>`:")
 	listed := false
 	for _, m := range members {
 		if m.PublicKey != "" {

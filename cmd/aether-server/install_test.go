@@ -55,7 +55,7 @@ func TestWriteInstallShowsTheServerAndWhatTheHostLacks(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	values := map[string]string{"data-dir": dataDir, "edge-url": "https://edge.example", "edge-access": "approved-devices"}
+	values := map[string]string{"data-dir": dataDir, "edge-url": "https://edge.example"}
 	var out bytes.Buffer
 	if err := writeInstall(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, false); err != nil {
 		t.Fatal(err)
@@ -85,16 +85,16 @@ func TestWriteInstallShowsTheServerAndWhatTheHostLacks(t *testing.T) {
 func TestInstallRefusesToDropANamedOption(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
 	configPath := filepath.Join(t.TempDir(), "server.conf")
-	if err := serversetup.WriteConfig(configPath, map[string]string{"addr": ":2222", "edge-url": "https://edge.example", "edge-access": "account"}); err != nil {
+	if err := serversetup.WriteConfig(configPath, map[string]string{"addr": ":2222", "edge-url": "https://edge.example", "web-port": "443"}); err != nil {
 		t.Fatal(err)
 	}
-	same := map[string]string{"addr": ":2222", "edge-access": "account", "tailnet-auto-join": "false"}
+	same := map[string]string{"addr": ":2222", "web-port": "443", "tailnet-auto-join": "false"}
 	if err := refuseKeptChanges(configPath, same); err != nil {
 		t.Errorf("rerun naming the kept values: %v", err)
 	}
-	err := refuseKeptChanges(configPath, map[string]string{"addr": ":2222", "edge-access": "approved-devices", "edge-url": ""})
-	want := "  sudo cloudfield-server config set edge-access approved-devices --config " + configPath + "\n" +
-		"  sudo cloudfield-server config set edge-url '' --config " + configPath + "\n"
+	err := refuseKeptChanges(configPath, map[string]string{"addr": ":2222", "web-port": "8443", "edge-url": ""})
+	want := "  sudo cloudfield-server config set edge-url '' --config " + configPath + "\n" +
+		"  sudo cloudfield-server config set web-port 8443 --config " + configPath + "\n"
 	if err == nil || !strings.Contains(err.Error(), "nothing was written") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), " addr ") {
 		t.Errorf("rerun naming other values = %v, want the config set commands:\n%s", err, want)
 	}

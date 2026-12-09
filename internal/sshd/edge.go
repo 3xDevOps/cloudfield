@@ -265,7 +265,7 @@ func devicePermissions(member domain.MemberID, dev *domain.Device) *ssh.Permissi
 }
 
 // admitEdge maps the grant's account to a member, then admits the device
-// under the server's access policy. invitation and secret are the join the
+// unless it was revoked. invitation and secret are the join the
 // connection presents, empty without one.
 func (s *Server) admitEdge(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, invitation, secret string) (*ssh.Permissions, error) {
 	ids, err := s.identityStore()
@@ -275,7 +275,7 @@ func (s *Server) admitEdge(ctx context.Context, grant edgeproto.Grant, key ssh.P
 	keyLine, label := edgeproto.DeviceKeyLine(key), deviceLabel(grant, key)
 	m, err := ids.GetMemberByIdentity(ctx, grant.Account.Provider, grant.Account.Subject)
 	if errors.Is(err, store.ErrNotFound) {
-		m, err = s.edgeInvitee(ctx, ids, grant.Account, invitation, secret, keyLine, label)
+		m, err = s.edgeInvitee(ctx, ids, grant.Account, invitation, secret)
 	}
 	if err != nil {
 		return nil, err
@@ -284,7 +284,7 @@ func (s *Server) admitEdge(ctx context.Context, grant edgeproto.Grant, key ssh.P
 	if err != nil {
 		return nil, err
 	}
-	if err := s.deviceRefusal(ctx, ids, dev, true); err != nil {
+	if err := deviceRefusal(dev); err != nil {
 		return nil, err
 	}
 	if err := ids.TouchDevice(ctx, dev.ID, time.Now().UTC()); err != nil {
@@ -302,89 +302,20 @@ func deviceLabel(grant edgeproto.Grant, key ssh.PublicKey) string {
 	return ssh.FingerprintSHA256(key)
 }
 
-// deviceAdmitted reports whether a connection may use dev: an approved
-// device on any path; one awaiting approval only on a relayed connection
-// under account access, where signing in admits it, and not while it
-// waits on a link to an existing member. The direct path
-// accepts approved device keys only, under either policy: it never checks
-// that the edge still vouches for the account.
-func (s *Server) deviceAdmitted(dev *domain.Device, relayed bool) bool {
-	return dev.Status == domain.DeviceApproved ||
-		(relayed && dev.Status.AwaitsApproval() && dev.Invitation == "" && s.cfg.EdgeAccess == edgeproto.PolicyAccount)
-}
-
-func (s *Server) deviceRefusal(ctx context.Context, ids store.IdentityStore, dev *domain.Device, relayed bool) error {
-	switch {
-	case s.deviceAdmitted(dev, relayed):
+// deviceRefusal refuses a revoked device. Any other device is admitted
+// on every path: the edge vouched for its member's account when it was
+// registered, so it also authenticates that member on a direct or tailnet
+// connection.
+func deviceRefusal(dev *domain.Device) error {
+	if dev.Status != domain.DeviceRevoked {
 		return nil
-	case dev.Status == domain.DeviceRevoked:
-		return refusal(errors.New("sshd: device revoked"), &edgeproto.Refused{Kind: edgeproto.RefusedDeviceRevoked,
-			Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
 	}
-	pending, err := s.approvalRefusal(ctx, ids, dev, relayed)
-	if err != nil {
-		return err
-	}
-	return refusal(fmt.Errorf("sshd: device %s", dev.Status), pending)
-}
-
-// approvalRefusal shows a device awaiting approval its id, the account
-// it signed in as, and the member and role approving admits it as, which
-// that account decides. Its code is shown only where nobody can approve
-// it in the app, here, inside SSH, and in no list.
-func (s *Server) approvalRefusal(ctx context.Context, ids store.IdentityStore, dev *domain.Device, relayed bool) (*edgeproto.Refused, error) {
-	r := &edgeproto.Refused{Kind: edgeproto.RefusedDevicePending, Server: s.cfg.Name, Device: dev.Label, DeviceID: string(dev.ID),
-		Fingerprint: fingerprintOf(dev.Credential), Invitation: string(dev.Invitation),
-		Account:    accountName(edgeproto.Account{Provider: dev.Provider, Subject: dev.Subject, Login: dev.Login, Email: dev.Email}),
-		Registered: dev.Status == domain.DeviceRegistered, Direct: !relayed}
-	member, name, role, err := s.admitsAs(ctx, ids, dev)
-	if err != nil {
-		return nil, fmt.Errorf("sshd: device %s: %w", dev.ID, err)
-	}
-	r.MemberID, r.MemberName, r.Role = string(member), name, string(role)
-	lone, err := s.loneApprover(ctx, ids, member, role)
-	if err != nil {
-		return nil, fmt.Errorf("sshd: device %s: %w", dev.ID, err)
-	}
-	if lone {
-		r.ApprovalCode = dev.ApprovalCode
-	}
-	return r, nil
-}
-
-// loneApprover reports whether nobody can approve a device admitting as
-// member in the app: member is an admin or super admin, which only a
-// super admin or member itself approves, no other super admin exists, and
-// member has no approved device. A device adding a new member (member
-// empty) always has one, the admin who invited it.
-func (s *Server) loneApprover(ctx context.Context, ids store.IdentityStore, member domain.MemberID, role domain.Role) (bool, error) {
-	if member == "" || !role.Admin() {
-		return false, nil
-	}
-	members, err := s.cfg.Store.ListMembers(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, m := range members {
-		if m.ID != member && m.Role == domain.RoleSuperAdmin && !m.Pending {
-			return false, nil
-		}
-	}
-	devs, err := ids.ListDevices(ctx, member)
-	if err != nil {
-		return false, err
-	}
-	for _, d := range devs {
-		if d.Status == domain.DeviceApproved {
-			return false, nil
-		}
-	}
-	return true, nil
+	return refusal(errors.New("sshd: device revoked"), &edgeproto.Refused{Kind: edgeproto.RefusedDeviceRevoked,
+		Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
 }
 
 // directDevice admits an edge device key on a direct or tailnet
-// connection. A device this server approved authenticates its member on
-// every path, so a link with both an address and an edge reaches the
+// connection, so a link with both an address and an edge reaches the
 // server either way. It only reads: it also runs for unsigned probes.
 func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Permissions, bool, error) {
 	ids, ok := s.cfg.Store.(store.IdentityStore)
@@ -398,22 +329,19 @@ func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Perm
 	if err != nil {
 		return nil, false, fmt.Errorf("sshd: resolve device key: %w", err)
 	}
-	if err := s.deviceRefusal(ctx, ids, dev, false); err != nil {
+	if err := deviceRefusal(dev); err != nil {
 		return nil, true, err
 	}
 	return devicePermissions(dev.Member, dev), true, nil
 }
 
 // edgeInvitee handles an account no member holds. One that presents the
-// secret of an open invitation it matches joins under account access: it
-// becomes that invitation's member. Under approved-devices, or for a link
-// to an existing member, the connecting device waits on the invitation
-// instead, and nothing else changes until a
-// person approves it. Without the secret nothing is recorded: the edge
-// never sees it, so an edge that signs a grant for an invited account
-// cannot create a member, bind an account, record a device or use up the
-// invitation.
-func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, invitation, secret, keyLine, label string) (*domain.Member, error) {
+// secret of an open invitation it matches accepts it: it becomes the new
+// member the invitation adds, or is bound to the member a link names.
+// Without the secret nothing is recorded: the edge never sees it, so an
+// edge that signs a grant for an invited account cannot create a member,
+// bind an account, record a device or use up the invitation.
+func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, invitation, secret string) (*domain.Member, error) {
 	notMember := refusal(fmt.Errorf("sshd: %s: %w", accountName(account), edgeproto.RefusalNotMember),
 		&edgeproto.Refused{Kind: edgeproto.RefusedNotMember, Server: s.cfg.Name, Account: accountName(account)})
 	if invitation == "" {
@@ -439,24 +367,6 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 		// invitation since admitEdge found no member.
 		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); lookupErr == nil {
 			return m, nil
-		}
-		return nil, err
-	}
-	// A link binds the account to an existing member, so that member
-	// approves the device first, under either policy, after the person
-	// joining was told whose member they would act as.
-	if s.cfg.EdgeAccess != edgeproto.PolicyAccount || inv.Member != "" {
-		err = s.invitationDevice(ctx, ids, inv, account, keyLine, label)
-		if !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
-		// Since joinedInvitation read it, the invitation closed or the
-		// account became a member.
-		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); !errors.Is(lookupErr, store.ErrNotFound) {
-			return m, lookupErr
-		}
-		if _, joinErr := s.joinedInvitation(ctx, ids, account, invitation, secret); joinErr != nil {
-			return nil, joinErr
 		}
 		return nil, err
 	}
@@ -497,63 +407,12 @@ func (s *Server) joinedInvitation(ctx context.Context, ids store.IdentityStore, 
 	return inv, nil
 }
 
-// invitationDevice records the device with keyLine as waiting on inv for
-// account, when it is new or waits on another invitation of account, and
-// returns the device's refusal: the code that approves it, or its
-// revocation.
-func (s *Server) invitationDevice(ctx context.Context, ids store.IdentityStore, inv *domain.Invitation, account edgeproto.Account, keyLine, label string) error {
-	dev := &domain.Device{Invitation: inv.ID, Provider: account.Provider, Subject: account.Subject,
-		Email: account.Email, Login: account.Login, Name: account.Name,
-		Credential: keyLine, Label: label, Status: domain.DevicePending}
-	err := ids.RegisterInvitationDevice(ctx, dev, time.Now())
-	switch {
-	case errors.Is(err, store.ErrLimit):
-		return tooManyWaiting(err, account)
-	case errors.Is(err, store.ErrKeyHeld):
-		return errKeyOfAnotherAccount
-	case errors.Is(err, store.ErrConflict):
-		dev, err = ids.GetDeviceByCredential(ctx, keyLine)
-	case err == nil:
-		slog.Info("sshd: edge device waiting on an invitation", "invitation", inv.ID, "device", dev.ID,
-			"provider", account.Provider, "subject", account.Subject, "key", fingerprintOf(keyLine))
-		s.publishDevice(ctx, "", dev.ID, dev.Status)
-	}
-	if err != nil {
-		return fmt.Errorf("sshd: invitation device: %w", err)
-	}
-	if dev.Member != "" || dev.Provider != account.Provider || dev.Subject != account.Subject {
-		return errKeyOfAnotherAccount
-	}
-	if dev.Status == domain.DevicePending && dev.Invitation != inv.ID {
-		moved, err := ids.MoveInvitationDevice(ctx, dev.ID, inv.ID, time.Now())
-		if errors.Is(err, store.ErrLimit) {
-			return tooManyWaiting(err, account)
-		}
-		if err != nil {
-			return fmt.Errorf("sshd: invitation device: %w", err)
-		}
-		slog.Info("sshd: edge device replaced on the invitation it joined with", "invitation", inv.ID, "was", dev.Invitation,
-			"device", moved.ID, "replaced", dev.ID, "provider", account.Provider, "subject", account.Subject, "key", fingerprintOf(keyLine))
-		s.publishDevice(ctx, "", dev.ID, domain.DeviceRevoked)
-		s.publishDevice(ctx, "", moved.ID, moved.Status)
-		dev = moved
-	}
-	return s.deviceRefusal(ctx, ids, dev, true)
-}
-
-// tooManyWaiting refuses a new device of account once
-// store.MaxWaitingDevices wait for approval.
-func tooManyWaiting(err error, account edgeproto.Account) error {
-	return refusal(fmt.Errorf("sshd: %s: %w", accountName(account), err),
-		&edgeproto.Refused{Kind: edgeproto.RefusedTooManyWaiting, Account: accountName(account), Waiting: store.MaxWaitingDevices})
-}
-
 var errKeyOfAnotherAccount = refusal(errors.New("sshd: device key registered to another account"),
 	&edgeproto.Refused{Kind: edgeproto.RefusedKeyOfAnotherAccount})
 
 // acceptInvitation binds account through inv, creating the member unless
-// inv links an existing one. It creates no device: the device connecting
-// is registered by edgeDevice under the server's policy.
+// inv links an existing one. It creates no device: edgeDevice registers
+// the device connecting.
 func (s *Server) acceptInvitation(ctx context.Context, ids store.IdentityStore, inv *domain.Invitation, account edgeproto.Account) (*domain.Member, error) {
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
@@ -599,25 +458,17 @@ func invitationMatches(inv *domain.Invitation, account edgeproto.Account, now ti
 }
 
 // edgeDevice returns the device registered with keyLine, registering it
-// for account's identity of member on first contact: registered under
-// account access, pending under approved-devices. A new or rotated key is
-// a new device. A key registered through another identity is refused,
-// even another identity of the same member, and so is a new key once
-// store.MaxWaitingDevices of the account's devices are pending.
+// for account's identity of member on first contact. A new or rotated key
+// is a new device. A key registered through another identity is refused,
+// even another identity of the same member.
 func (s *Server) edgeDevice(ctx context.Context, ids store.IdentityStore, member domain.MemberID, account edgeproto.Account, keyLine, label string) (*domain.Device, error) {
 	dev, err := ids.GetDeviceByCredential(ctx, keyLine)
 	if errors.Is(err, store.ErrNotFound) {
-		status := domain.DevicePending
-		if s.cfg.EdgeAccess == edgeproto.PolicyAccount {
-			status = domain.DeviceRegistered
-		}
 		dev = &domain.Device{Member: member, Provider: account.Provider, Subject: account.Subject,
 			Email: account.Email, Login: account.Login, Name: account.Name,
-			Credential: keyLine, Label: label, Status: status}
+			Credential: keyLine, Label: label, Status: domain.DeviceRegistered}
 		err = ids.RegisterDevice(ctx, dev)
 		switch {
-		case errors.Is(err, store.ErrLimit):
-			return nil, tooManyWaiting(err, account)
 		case errors.Is(err, store.ErrKeyHeld):
 			return nil, errKeyOfAnotherAccount
 		case errors.Is(err, store.ErrConflict):
@@ -666,7 +517,7 @@ func displayNameOf(a edgeproto.Account) string {
 }
 
 // claimServer makes the grant's account this server's admin after the
-// claim code matched, and approves key as that member's device. On a
+// claim code matched, and admits key as that member's device. On a
 // server with no member it creates that member, a super admin. On a server with members,
 // the account must already be an admin's identity (a repeated claim), or
 // match an admin's open link from member.identity.link, which it then
@@ -789,7 +640,7 @@ func (s *Server) claimMember(ctx context.Context, ids store.IdentityStore, accou
 	return nil, edgeproto.RefusalClaimed
 }
 
-// claimDevice approves the claiming device key for member through
+// claimDevice returns the claiming device key of member through
 // account's identity, registering it when new. A key registered through
 // another identity, or revoked, is refused.
 func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, member domain.MemberID, account edgeproto.Account, keyLine, label string) (*domain.Device, error) {
@@ -809,20 +660,9 @@ func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, membe
 	if dev.Member != member || dev.Provider != account.Provider || dev.Subject != account.Subject {
 		return nil, errKeyOfAnotherAccount
 	}
-	switch dev.Status {
-	case domain.DeviceRevoked:
+	if dev.Status == domain.DeviceRevoked {
 		return nil, refusal(errors.New("sshd: claim: device revoked"),
 			&edgeproto.Refused{Kind: edgeproto.RefusedClaimDeviceRevoked, Device: dev.Label, Fingerprint: fingerprintOf(dev.Credential)})
-	case domain.DeviceRegistered, domain.DevicePending:
-		if err := ids.ApproveDevice(ctx, dev.ID, ""); err != nil {
-			return nil, fmt.Errorf("sshd: claim: approve device: %w", err)
-		}
-		approved, err := ids.GetDevice(ctx, dev.ID)
-		if err != nil {
-			return nil, fmt.Errorf("sshd: claim: %w", err)
-		}
-		s.publishDevice(ctx, "", approved.ID, approved.Status)
-		return approved, nil
 	}
 	return dev, nil
 }
@@ -1064,7 +904,7 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 	if err != nil {
 		return fmt.Errorf("sshd: device %s: %w", id.device, err)
 	}
-	if !s.deviceAdmitted(dev, true) {
+	if deviceRefusal(dev) != nil {
 		return GrantRefused{Err: fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)}
 	}
 	return nil

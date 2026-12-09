@@ -135,10 +135,6 @@ type Config struct {
 	// EdgeURL is the edge the server enrolls with (docs/edge.md); empty
 	// keeps the server off every edge.
 	EdgeURL string
-	// EdgeAccess is the server's edge access policy; empty is
-	// PolicyApprovedDevices. The server enforces it and announces it to
-	// the edge for display only.
-	EdgeAccess edgeproto.AccessPolicy
 	// EdgeReviewer lets a connector authorized by the edge's reviewer
 	// account act as the member an admin bound it to.
 	EdgeReviewer bool
@@ -649,7 +645,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	})
 	sshCfg.Services.Assistant = s.assistant
 	sshCfg.Services.Preferences = preferences
-	sshCfg.EdgeAccess = cfg.EdgeAccess
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
@@ -865,7 +860,7 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	// NewHostNames turns true when an update's trial start commits, and is
 	// true at once for a start known not to be one.
 	return edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, AccessPolicy: cfg.EdgeAccess, Committed: cfg.SelfUpdate.NewHostNames})
+		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames})
 }
 
 // Store is the server's persistence layer.

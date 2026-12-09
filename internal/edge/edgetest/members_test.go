@@ -227,12 +227,8 @@ func TestRevocationClosesLiveConnections(t *testing.T) {
 
 			// A device token revoked at the edge, by aether logout, closes
 			// the device's relayed connections. Its device key stays
-			// approved on the server, so a direct connection stays open
-			// and a new one is admitted; the direct path takes approved
-			// devices only.
-			for _, c := range []*client{da, er} {
-				h.approveForDirect(ctl, c, a)
-			}
+			// registered on the server, so a direct connection stays open
+			// and a new one is admitted.
 			direct, err := h.dial(da, directLink(a))
 			if err != nil {
 				t.Fatalf("direct connection: %v", err)

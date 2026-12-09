@@ -277,7 +277,7 @@ func awaitingApproval(dev *domain.Device) *protocol.Error {
 // edge vouches for, so the approver checks it before member.device.approve
 // commits.
 func (s *Server) memberDeviceLookup(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberDeviceLookup, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, protocol.MethodMemberDeviceLookup); perr != nil {
 		return nil, perr
 	}
 	ids, perr := s.rpcIdentityStore()
@@ -324,7 +324,7 @@ func (s *Server) memberDeviceLookup(ctx context.Context, member domain.MemberID,
 // requireApprovedCaller refuses a connection that signed in with a device
 // awaiting approval, so a device never approves itself.
 func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberDeviceApprove, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, protocol.MethodMemberDeviceApprove); perr != nil {
 		return nil, perr
 	}
 	ids, perr := s.rpcIdentityStore()
@@ -504,9 +504,6 @@ func (s *Server) memberInvitationCreate(ctx context.Context, member domain.Membe
 	if perr := s.requireAdmin(ctx, member, protocol.MethodMemberInvitationCreate); perr != nil {
 		return nil, perr
 	}
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberInvitationCreate, false); perr != nil {
-		return nil, perr
-	}
 	if perr := s.requireEdgeClaimed(protocol.MethodMemberInvitationCreate); perr != nil {
 		return nil, perr
 	}
@@ -558,7 +555,7 @@ func (s *Server) checkInvitation(ctx context.Context, inv *domain.Invitation, me
 // either policy, the member then approves that device. A new link
 // replaces the member's open one, so no member fills the edge directory.
 func (s *Server) memberIdentityLink(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	if perr := s.requireApprovedCaller(ctx, protocol.MethodMemberIdentityLink, true); perr != nil {
+	if perr := refuseEdgeSignIn(ctx, protocol.MethodMemberIdentityLink); perr != nil {
 		return nil, perr
 	}
 	if perr := s.requireEdgeClaimed(protocol.MethodMemberIdentityLink); perr != nil {
@@ -648,9 +645,6 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 		return nil, rpcError(err)
 	}
 	if perr := s.editing(ctx, member, target, method); perr != nil {
-		return nil, perr
-	}
-	if perr := s.requireApprovedCaller(ctx, method, false); perr != nil {
 		return nil, perr
 	}
 	devs, err := ids.ListDevices(ctx, target)

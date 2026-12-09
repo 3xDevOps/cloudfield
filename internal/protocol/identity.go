@@ -28,20 +28,19 @@ const (
 	// creator or an admin.
 	MethodMemberInvitationRevoke = "member.invitation.revoke"
 	// MethodMemberIdentityLink names an edge account the caller signs in
-	// with, as an invitation bound to the caller's own member: any approved
-	// member, for themself only.
+	// with, as an invitation bound to the caller's own member, which
+	// signing in with it accepts: any approved member, for themself only.
 	MethodMemberIdentityLink = "member.identity.link"
 	// MethodMemberIdentityList lists a member's edge identities and the
 	// devices that signed in with each: the member or an admin.
 	MethodMemberIdentityList = "member.identity.list"
 	// MethodMemberIdentityRemove unbinds one edge identity from a member,
 	// revokes the devices that signed in with it and closes their
-	// connections: the member or an admin, and under approved-devices not
-	// on a connection that signed in with a device no person approved.
+	// connections: the member or an admin.
 	MethodMemberIdentityRemove = "member.identity.remove"
 	// MethodMemberReviewerLink binds the edge's reviewer account to a
 	// member who is no admin, while edge-reviewer is on: admin only, and
-	// not on a connection that signed in with a device no person approved.
+	// not from a connector authorized by signing in at the edge.
 	// member.identity.remove unbinds it.
 	MethodMemberReviewerLink = "member.reviewer.link"
 	// MethodServerOwnerTransfer makes another admin, through one of their

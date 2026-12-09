@@ -28,7 +28,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
@@ -158,7 +157,7 @@ var subcommandHelp = map[string]string{
 show or change the options file serve reads; set and edit need root
 
 example:
-  sudo cloudfield-server config set edge-access approved-devices
+  sudo cloudfield-server config set edge-reviewer true
 `,
 	"status": `usage: cloudfield-server status [--config <file>]
 
@@ -353,7 +352,6 @@ type serveOptions struct {
 	tailnetAutoJoin      *bool
 	tailnetRequireKey    *bool
 	edgeURL              *edgeURLValue
-	edgeAccess           *accessPolicyValue
 	edgeReviewer         *bool
 	conflictCoordination *bool
 	agentUpdate          *bool
@@ -401,13 +399,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeURL = new(edgeURLValue)
 	fs.Var(o.edgeURL, "edge-url",
 		"edge that relays SSH for members without a direct or tailnet route (empty = off; cloudfield-server setup offers "+edgeagent.DefaultURL+")")
-	o.edgeAccess = new(accessPolicyValue(edgeproto.PolicyApprovedDevices))
-	fs.Var(o.edgeAccess, "edge-access",
-		"who may reach this server through the edge: account (signing in with GitHub is enough) or approved-devices "+
-			"(each new device waits until a person approves it); changed only on this host")
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
-			"with cloudfield member link --reviewer; needs edge-access account; changed only on this host")
+			"with cloudfield member link --reviewer; changed only on this host")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
@@ -540,7 +534,6 @@ func serve(args []string) error {
 		TailnetRequireKey: *o.tailnetRequireKey,
 
 		EdgeURL:      string(*o.edgeURL),
-		EdgeAccess:   edgeproto.AccessPolicy(*o.edgeAccess),
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 

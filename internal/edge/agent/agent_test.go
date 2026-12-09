@@ -1200,10 +1200,11 @@ func TestFetchEdgeInfoRefusesAnInconsistentAnswer(t *testing.T) {
 	}
 }
 
+// The hello announces account, the way this server admits devices, unless
+// a test plays an older server.
 func TestHelloAnnouncesThePolicy(t *testing.T) {
 	for configured, want := range map[edgeproto.AccessPolicy]edgeproto.AccessPolicy{
-		"":                              edgeproto.PolicyApprovedDevices,
-		edgeproto.PolicyAccount:         edgeproto.PolicyAccount,
+		"":                              edgeproto.PolicyAccount,
 		edgeproto.PolicyApprovedDevices: edgeproto.PolicyApprovedDevices,
 	} {
 		edge := newFakeEdge(t)
@@ -1214,30 +1215,6 @@ func TestHelloAnnouncesThePolicy(t *testing.T) {
 			t.Errorf("configured %q: hello announced %q, want %q", configured, got.AccessPolicy, want)
 		}
 		stop()
-	}
-	if _, err := New(Config{EdgeURL: "https://edge.example.test", DataDir: t.TempDir(), HostKey: newHostKey(t),
-		AccessPolicy: "anyone"}); err == nil {
-		t.Error("New accepted an unknown access policy")
-	}
-}
-
-// The policy is logged with its previous value when it changed since the
-// last start.
-func TestPolicyChangesAreRecorded(t *testing.T) {
-	dir := t.TempDir()
-	for i, step := range []struct{ set, prev edgeproto.AccessPolicy }{
-		{edgeproto.PolicyApprovedDevices, ""},
-		{edgeproto.PolicyAccount, edgeproto.PolicyApprovedDevices},
-		{edgeproto.PolicyAccount, edgeproto.PolicyAccount},
-	} {
-		prev, err := swapPolicy(dir, step.set)
-		if err != nil || prev != step.prev {
-			t.Fatalf("start %d with %s: previous = %q, %v; want %q", i, step.set, prev, err, step.prev)
-		}
-	}
-	info, err := os.Stat(filepath.Join(StateDir(dir), policyFile))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("policy record = %v, %v; want mode 600", info, err)
 	}
 }
 

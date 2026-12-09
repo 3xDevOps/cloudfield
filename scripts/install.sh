@@ -938,7 +938,7 @@ run_server_setup() {
 	fi
 	if [ "$have_tty" = no ]; then
 		die "installed ${replaced}, but did not set up the server: ${server_name} setup asks questions and there is no terminal. Set it up with flags instead:
-  ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
+  ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai"
 	fi
 	echo
 	say "running ${server_name} setup"

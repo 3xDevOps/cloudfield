@@ -98,6 +98,9 @@ var retiredOptions = map[string]bool{
 	"dashboard-addr": true,
 	// Removed with session login copies for shared accounts.
 	"session-login-accounts": true,
+	// Removed with device approval: every server admits a signed-in
+	// member's new device.
+	"edge-access": true,
 }
 
 // Apply sets values on set, skipping every flag the operator already passed

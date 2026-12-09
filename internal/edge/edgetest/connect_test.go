@@ -15,8 +15,8 @@ import (
 // The admin issues themself a claim code over their key connection and
 // claims with it through the edge: the account is bound to their member,
 // the device approved and the server owned, with no member added. A
-// collaborator gets no code, a pending device opens no control channel,
-// and an owned server issues none.
+// collaborator gets no code, the admin's next device signs in, and an
+// owned server issues none.
 func TestAdminConnectsTheirAccount(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -61,8 +61,7 @@ func TestAdminConnectsTheirAccount(t *testing.T) {
 	}
 	invite(t, ctl, inv)
 
-	_, err = h.dial(al2, h.link(a))
-	a.waitingCode(t, "alice's second device", err)
+	h.mustDial(al2, a)
 	if err = ctl.Call(protocol.MethodServerEdgeClaimCode, struct{}{}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState ||
 		!strings.Contains(pe.Message, "already owned at its edge by github alice") {
 		t.Fatalf("claim code on an owned server = %v, want CodeInvalidState", err)

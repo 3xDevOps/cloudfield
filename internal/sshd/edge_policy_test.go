@@ -5,11 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,24 +26,6 @@ func mallory() edgeproto.Account {
 	return edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2002", Login: "mallory", IdentityAt: time.Now()}
 }
 
-// approveAsAdmin approves code over the admin's SSH key connection.
-func approveAsAdmin(t *testing.T, e *testEnv, code string) {
-	t.Helper()
-	if err := approveByCode(controlClient(t, e), code, nil); err != nil {
-		t.Fatalf("admin approve %s: %v", code, err)
-	}
-}
-
-// approveByCode approves the device code names as clients do: it looks
-// the code up, then approves the device the lookup named.
-func approveByCode(c *protocol.Client, code string, out any) error {
-	var found protocol.MemberDeviceLookupResult
-	if err := c.Call(protocol.MethodMemberDeviceLookup, protocol.MemberDeviceLookupParams{Code: code}, &found); err != nil {
-		return err
-	}
-	return c.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{Code: code, DeviceID: found.Device.ID}, out)
-}
-
 func deviceStatus(t *testing.T, e *testEnv, key ssh.Signer) domain.DeviceStatus {
 	t.Helper()
 	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(key.PublicKey()))
@@ -56,107 +35,19 @@ func deviceStatus(t *testing.T, e *testEnv, key ssh.Signer) domain.DeviceStatus 
 	return dev.Status
 }
 
-// restartWith returns a second server over e's store with policy, as the
-// same host restarted after `aether-server config set edge-access`.
-func (e *testEnv) restartWith(t *testing.T, policy edgeproto.AccessPolicy) *testEnv {
-	t.Helper()
-	srv, err := New(Config{
-		Addr: "127.0.0.1:0", HostKeyPath: filepath.Join(t.TempDir(), "host_key"),
-		Store: e.store, Bus: e.bus, Git: e.git, PTY: e.pty, Runs: e.runs, EdgeAccess: policy,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	t.Cleanup(func() { _ = srv.Close() })
-	restarted := *e
-	restarted.srv = srv
-	return &restarted
-}
-
-// Under account access signing in admits a new device, recorded as
-// registered: no person approved it.
-func TestAccountAccessRegistersDevices(t *testing.T) {
+// Signing in admits a new device, recorded as registered, with no person
+// approving it.
+func TestSignInRegistersDevices(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
-	asSuperAdmin(t, e)
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleSuperAdmin})
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
 	laptop, phone := newSigner(t), newSigner(t)
-	laptopRPC := controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop"))
+	e.mustDialEdge(t, octo, laptop, "laptop")
 	e.mustDialEdge(t, octo, phone, "phone")
 	for _, key := range []ssh.Signer{laptop, phone} {
 		if got := deviceStatus(t, e, key); got != domain.DeviceRegistered {
 			t.Fatalf("device admitted by sign-in = %s, want registered", got)
 		}
-	}
-	// As an admin under account access, the member administers the server
-	// from a registered device, but approves no device from one (rule 4):
-	// switching to approved-devices must inherit nothing.
-	e.invite(t, laptopRPC, protocol.MethodMemberInvitationCreate, protocol.MemberInvitationCreateParams{Login: "someone", Role: "viewer"})
-	code := store.ApprovalCode(edgeproto.DeviceKeyLine(phone.PublicKey()))
-	var pe *protocol.Error
-	err := approveByCode(laptopRPC, code, nil)
-	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || !strings.Contains(pe.Message, "needs an approved device") {
-		t.Fatalf("approval from a registered device = %v, want CodeDenied", err)
-	}
-	if got := deviceStatus(t, e, phone); got != domain.DeviceRegistered {
-		t.Fatalf("phone = %s after a refused approval", got)
-	}
-	approveAsAdmin(t, e, code)
-	if got := deviceStatus(t, e, phone); got != domain.DeviceApproved {
-		t.Fatalf("phone = %s after the admin's approval, want approved", got)
-	}
-}
-
-// Every relayed connection with a new key records a device, so the
-// devices waiting for approval are bounded per invitation and per
-// account: an edge relaying fresh keys cannot grow the store without
-// limit. Approving one makes room again.
-func TestWaitingDevicesAreBounded(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
-	codes := make([]string, store.MaxWaitingDevices)
-	for i := range codes {
-		codes[i] = e.refusedForApproval(t, octo, newSigner(t), fmt.Sprintf("key-%d", i))
-	}
-	e.mustRefuseEdge(t, octo, newSigner(t), "one-more", "devices of github account octo are waiting for approval on this server already")
-	approveAsAdmin(t, e, codes[0])
-	for i := range store.MaxWaitingDevices {
-		e.refusedForApproval(t, octo, newSigner(t), fmt.Sprintf("member-key-%d", i))
-	}
-	e.mustRefuseEdge(t, octo, newSigner(t), "one-more", "devices of github account octo are waiting for approval on this server already")
-	devs, err := identities(t, e).ListDevices(context.Background(), "")
-	devs = withoutTestDevices(devs)
-	if err != nil || len(devs) != store.MaxWaitingDevices+1 {
-		t.Fatalf("devices = %d, %v; want the approved one and %d pending", len(devs), err, store.MaxWaitingDevices)
-	}
-	approveAsAdmin(t, e, store.ApprovalCode(devs[1].Credential))
-	e.refusedForApproval(t, octo, newSigner(t), "after-approval")
-}
-
-// An invite code admits an SSH key on the direct path whatever edge-access
-// says, so signing in alone never mints one: under account access a
-// registered admin device is refused, and the admin's SSH key is not.
-func TestSignInAloneMintsNoInviteCode(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) {
-		c.EdgeAccess = edgeproto.PolicyAccount
-		c.InvitesDir = dir
-	})
-	asSuperAdmin(t, e)
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
-	laptop := newSigner(t)
-	var pe *protocol.Error
-	err := controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop")).Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{}, nil)
-	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || !strings.Contains(pe.Message, "needs an approved device") {
-		t.Fatalf("invite code from a registered device = %v, want CodeDenied", err)
-	}
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
-		t.Fatalf("a refused call left %d invite codes", len(left))
-	}
-	if err := controlClient(t, e).Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{}, nil); err != nil {
-		t.Fatalf("invite code from the admin's SSH key: %v", err)
 	}
 }
 
@@ -166,10 +57,7 @@ func TestSignInAloneMintsNoInviteCode(t *testing.T) {
 func TestConnectorIsJudgedByItsDevice(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) {
-		c.EdgeAccess = edgeproto.PolicyAccount
-		c.InvitesDir = dir
-	})
+	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
 	laptop := newSigner(t)
@@ -193,152 +81,15 @@ func TestConnectorIsJudgedByItsDevice(t *testing.T) {
 	}
 }
 
-// Switching to approved-devices changes no device's status, and a
-// registered device is refused like a pending one until someone approves
-// it (rule 13).
-func TestTighteningInheritsNothing(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
-	asSuperAdmin(t, e)
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
-	laptop := newSigner(t)
-	e.mustDialEdge(t, octo, laptop, "laptop")
-
-	strict := e.restartWith(t, edgeproto.PolicyApprovedDevices)
-	_, banner, err := strict.dialEdge(t, grantFor(octo, laptop, "laptop"), laptop, strict.edgeUser(t, octo))
-	if err == nil || !strings.Contains(banner, "admits approved devices only") {
-		t.Fatalf("registered device under approved-devices = %v, banner %q", err, banner)
-	}
-	if got := deviceStatus(t, e, laptop); got != domain.DeviceRegistered {
-		t.Fatalf("switching policy changed the device to %s", got)
-	}
-	// The admin's SSH key is independent of the edge and keeps working.
-	approveAsAdmin(t, e, strict.approvalCode(t, laptop, banner))
-	strict.mustDialEdge(t, octo, laptop, "laptop")
-}
-
-// The account a device signed in as decides the member approving it
-// admits it as, and a compromised edge chooses that account for a key it
-// relays. The banner names the account, member.device.lookup shows the
-// approver the member and role before anything is committed, and
-// member.device.approve approves only the device the lookup named.
-func TestApprovalShowsWhomTheCodeAdmits(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	e := newTestEnv(t, nil)
-	asSuperAdmin(t, e)
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
-	approveAsAdmin(t, e, e.refusedForApproval(t, octo, newSigner(t), "laptop"))
-	octoMember, err := identities(t, e).GetMemberByIdentity(ctx, octo.Provider, octo.Subject)
-	if err != nil {
-		t.Fatal(err)
-	}
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: mallory().Login, Role: domain.RoleCollaborator})
-	admin := controlClient(t, e)
-
-	// A newcomer's key relayed under the admin's account.
-	stray := newSigner(t)
-	_, banner, err := e.dialEdge(t, grantFor(octo, stray, "mallory-laptop"), stray, e.edgeUser(t, octo))
-	if err == nil || !strings.Contains(banner, `device "mallory-laptop", signed in as github account octo, is waiting for approval`) {
-		t.Fatalf("stray key under the admin's account: %v, banner %q", err, banner)
-	}
-	code := e.approvalCode(t, stray, banner)
-	var found protocol.MemberDeviceLookupResult
-	if err := admin.Call(protocol.MethodMemberDeviceLookup, protocol.MemberDeviceLookupParams{Code: code}, &found); err != nil {
-		t.Fatalf("lookup: %v", err)
-	}
-	if found.MemberID != string(octoMember.ID) || found.DisplayName != octoMember.DisplayName || found.Role != string(domain.RoleAdmin) ||
-		found.Device.Label != "mallory-laptop" || found.Device.Provider != "github" || found.Device.Account != "octo" {
-		t.Fatalf("lookup = %+v, want the admin octo's member and role", found)
-	}
-
-	// mallory's own device, waiting on her invitation, admits a new
-	// collaborator.
-	invitee := newSigner(t)
-	invitedCode := e.refusedForApproval(t, mallory(), invitee, "mallory-laptop")
-	var invited protocol.MemberDeviceLookupResult
-	if err := admin.Call(protocol.MethodMemberDeviceLookup, protocol.MemberDeviceLookupParams{Code: invitedCode}, &invited); err != nil {
-		t.Fatalf("lookup: %v", err)
-	}
-	if invited.MemberID != "" || invited.Role != string(domain.RoleCollaborator) || invited.Device.InvitationID == "" || invited.Device.Account != "mallory" {
-		t.Fatalf("lookup of the invitation's device = %+v, want a new collaborator", invited)
-	}
-
-	// An approval naming another device than the code's commits nothing.
-	var pe *protocol.Error
-	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{Code: code, DeviceID: invited.Device.ID}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeConflict || !strings.Contains(pe.Message, "nothing was approved") {
-		t.Fatalf("approve %s naming device %q = %v, want a conflict", code, invited.Device.ID, err)
-	}
-	if deviceStatus(t, e, stray) != domain.DevicePending || deviceStatus(t, e, invitee) != domain.DevicePending {
-		t.Fatal("a refused approval approved a device")
-	}
-	var approved protocol.MemberDeviceResult
-	if err := admin.Call(protocol.MethodMemberDeviceApprove,
-		protocol.MemberDeviceApproveParams{Code: invitedCode, DeviceID: invited.Device.ID}, &approved); err != nil {
-		t.Fatalf("approve the looked-up device: %v", err)
-	}
-	if m, err := identities(t, e).GetMemberByIdentity(ctx, mallory().Provider, mallory().Subject); err != nil || m.Role != domain.RoleCollaborator {
-		t.Fatalf("mallory after approval = %+v, %v; want a collaborator", m, err)
-	}
-}
-
-// A refusal carries the approval code only where nobody can approve the
-// device in the app: the device admits as an admin or super admin no other
-// super admin can approve, who has no approved device. A device waiting on
-// an invitation adding a new member, or one beside another super admin,
-// names only its id.
-func TestApprovalCodeOnlyWithoutAnInAppApprover(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	// Ana, the only super admin, signs in with no approved device: hers is
-	// revoked, and she links another GitHub account.
-	anaKey, ana := addMember(t, e, "Ana", domain.RoleSuperAdmin, false)
-	dev, err := identities(t, e).GetDeviceByCredential(t.Context(), edgeproto.DeviceKeyLine(anaKey.PublicKey()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = identities(t, e).RevokeDevice(t.Context(), dev.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	refused := func(account edgeproto.Account, label string) *edgeproto.Refused {
-		t.Helper()
-		signer := newSigner(t)
-		_, banner, err := e.dialEdge(t, grantFor(account, signer, label), signer, e.edgeUser(t, account))
-		r, ok := edgeproto.ParseRefusedBanner(banner)
-		if err == nil || !ok || r.Kind != edgeproto.RefusedDevicePending || r.DeviceID == "" {
-			t.Fatalf("%s: %v, banner %q; want a device waiting for approval", label, err, banner)
-		}
-		return r
-	}
-	ada := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "3003", Login: "ada", Name: "Ada", IdentityAt: time.Now()}
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "ada", Member: ana.ID, CreatedBy: ana.ID})
-	if r := refused(ada, "laptop"); r.ApprovalCode == "" {
-		t.Fatalf("the only admin's own device = %+v, want its code", r)
-	}
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: mallory().Login, Role: domain.RoleAdmin})
-	if r := refused(mallory(), "mallory-laptop"); r.ApprovalCode != "" {
-		t.Fatalf("a device adding a new member = %+v, want no code", r)
-	}
-	addMember(t, e, "Bob", domain.RoleAdmin, false)
-	if r := refused(ada, "phone"); r.ApprovalCode == "" {
-		t.Fatalf("the only super admin's device beside an admin, who approves no super admin's device = %+v, want its code", r)
-	}
-	addMember(t, e, "Carol", domain.RoleSuperAdmin, false)
-	if r := refused(ada, "tablet"); r.ApprovalCode != "" {
-		t.Fatalf("a super admin's device beside another super admin = %+v, want no code", r)
-	}
-}
-
-// An approved key names its member's identity: a grant naming another
+// A registered key names its member's identity: a grant naming another
 // account with that key is refused (rule 2), even another identity of
 // the same member.
-func TestApprovedKeyNamesItsIdentity(t *testing.T) {
+func TestRegisteredKeyNamesItsIdentity(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "mallory", Role: domain.RoleAdmin})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "mallory", Role: domain.RoleCollaborator})
 	laptop := newSigner(t)
-	approveAsAdmin(t, e, e.refusedForApproval(t, octo, laptop, "laptop"))
 	e.mustDialEdge(t, octo, laptop, "laptop")
 	e.mustRefuseEdge(t, mallory(), laptop, "laptop", "registered to another account")
 
@@ -351,28 +102,22 @@ func TestApprovedKeyNamesItsIdentity(t *testing.T) {
 	e.mustRefuseEdge(t, second, laptop, "laptop", "registered to another account")
 }
 
-// Linking an identity to an existing member binds nothing until the
-// device that signs in with it is approved: the member approves it from
-// their key or tailnet connection (rule 6).
-func TestLinkedIdentityCreatesNoDevice(t *testing.T) {
+// A link to an existing member binds the account on its first sign-in,
+// and the device that signed in connects as that member.
+func TestLinkBindsOnSignIn(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ada := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "3003", Login: "ada", Name: "Ada", IdentityAt: time.Now()}
-	admin := controlClient(t, e)
-	e.invite(t, admin, protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "ada"})
+	e.invite(t, controlClient(t, e), protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "ada"})
 	laptop := newSigner(t)
-	code := e.refusedForApproval(t, ada, laptop, "laptop")
-	if m, err := identities(t, e).GetMemberByIdentity(context.Background(), ada.Provider, ada.Subject); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("a waiting device bound the link to %+v, %v; want nothing bound", m, err)
-	}
-	if err := approveByCode(admin, code, nil); err != nil {
-		t.Fatalf("approve from the key connection: %v", err)
+	if m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, ada, laptop, "laptop"))); m.ID != string(e.member.ID) {
+		t.Fatalf("linked device connects as %s, want %s", m.ID, e.member.ID)
 	}
 	if m, err := identities(t, e).GetMemberByIdentity(context.Background(), ada.Provider, ada.Subject); err != nil || m.ID != e.member.ID {
 		t.Fatalf("link bound %+v, %v; want the admin", m, err)
 	}
-	if m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, ada, laptop, "laptop"))); m.ID != string(e.member.ID) {
-		t.Fatalf("linked device connects as %s", m.ID)
+	if got := deviceStatus(t, e, laptop); got != domain.DeviceRegistered {
+		t.Fatalf("linked device = %s, want registered", got)
 	}
 }
 
@@ -381,48 +126,46 @@ func withDevice(member domain.MemberID, dev *domain.Device) context.Context {
 	return context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: member, device: dev.ID})
 }
 
-// Under approved-devices a connection whose only credential is a device
-// awaiting approval authorizes nothing that raises privilege or admits a
-// credential. The handshake already refuses such a device; this is the
-// check each method makes itself.
-func TestPrivilegedMethodsRefuseAnUnapprovedDevice(t *testing.T) {
+// The methods that raise privilege or admit a credential take a device
+// that signing in registered, as they take a member SSH key: none asks
+// for a device a person approved.
+func TestPrivilegedMethodsTakeASignedInDevice(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) { c.InvitesDir = filepath.Join(t.TempDir(), "invites") })
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleSuperAdmin})
-	approveAsAdmin(t, e, e.refusedForApproval(t, octo, newSigner(t), "phone"))
 	laptop := newSigner(t)
-	e.refusedForApproval(t, octo, laptop, "laptop")
+	e.mustDialEdge(t, octo, laptop, "laptop")
 	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
-	calls := map[string]any{
-		protocol.MethodMemberDeviceLookup:     protocol.MemberDeviceLookupParams{Code: dev.ApprovalCode},
-		protocol.MethodMemberDeviceApprove:    protocol.MemberDeviceApproveParams{Code: dev.ApprovalCode, DeviceID: string(dev.ID)},
-		protocol.MethodMemberInvitationCreate: protocol.MemberInvitationCreateParams{Login: "x", Role: "admin"},
-		protocol.MethodMemberIdentityLink:     protocol.MemberIdentityLinkParams{Login: "x"},
-		protocol.MethodMemberRole:             protocol.MemberRoleParams{MemberID: string(e.member.ID), Role: "viewer"},
-		protocol.MethodMemberApprove:          protocol.MemberApproveParams{MemberID: string(e.member.ID)},
-		protocol.MethodMemberInvite:           protocol.MemberInviteParams{},
-		protocol.MethodServerOwnerTransfer:    protocol.ServerOwnerTransferParams{MemberID: string(e.member.ID)},
-		protocol.MethodMemberMergeStart:       struct{}{},
-		protocol.MethodMemberMergePreview:     protocol.MemberMergePreviewParams{Code: "AAAA-BBBB-CCCC-DDDD"},
-		protocol.MethodMemberMergePropose:     protocol.MemberMergeProposeParams{Code: "AAAA-BBBB-CCCC-DDDD"},
-		protocol.MethodMemberMergePending:     struct{}{},
-		protocol.MethodMemberMergeAccept:      protocol.MemberMergeAcceptParams{ProposalID: "mrp-x"},
-		protocol.MethodConnectorCode:          struct{}{},
-	}
-	for method, params := range calls {
+	for method, params := range map[string]any{
+		protocol.MethodMemberIdentityLink:  protocol.MemberIdentityLinkParams{Login: "octo-alt"},
+		protocol.MethodMemberInvite:        protocol.MemberInviteParams{},
+		protocol.MethodServerEdgeClaimCode: struct{}{},
+		protocol.MethodMemberMergeStart:    struct{}{},
+	} {
 		raw, _ := json.Marshal(params)
-		_, perr := e.srv.dispatch(withDevice(dev.Member, dev), dev.Member, method, raw)
-		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "needs an approved device") {
-			t.Errorf("%s from a pending device = %v, want CodeDenied", method, perr)
+		if _, perr := e.srv.dispatch(withDevice(dev.Member, dev), dev.Member, method, raw); perr != nil {
+			t.Errorf("%s from a signed-in device: %v", method, perr)
 		}
 	}
-	if got := deviceStatus(t, e, laptop); got != domain.DevicePending {
-		t.Fatalf("the pending device approved itself: %s", got)
+}
+
+// A connector authorized by signing in at the edge holds no device, so
+// it takes no step that raises privilege or admits a credential.
+func TestPrivilegedMethodsRefuseAnEdgeSignIn(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
+	signIn := context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: e.member.ID, connector: "con-x", connectorClient: "ChatGPT", edgeSignIn: true})
+	for _, method := range []string{protocol.MethodMemberIdentityLink, protocol.MethodMemberInvite, protocol.MethodServerEdgeClaimCode,
+		protocol.MethodMemberReviewerLink, protocol.MethodMemberMergeStart, protocol.MethodHostSet} {
+		if _, perr := e.srv.dispatch(signIn, e.member.ID, method, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("%s from a connector authorized by signing in = %v, want CodeDenied", method, perr)
+		}
 	}
 }
 
@@ -465,27 +208,6 @@ func TestConnectorCodeURLAndEdgeSignIn(t *testing.T) {
 	}
 }
 
-// No control method reaches the access policy: every registered method is
-// called as an admin with parameters naming the setting, and a new device
-// still waits for approval afterwards.
-func TestNoControlMethodChangesEdgeAccess(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = filepath.Join(t.TempDir(), "invites") })
-	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
-	params := json.RawMessage(`{"key":"edge-access","value":"account","edge_access":"account","access_policy":"account",` +
-		`"policy":"account","edge-device-approval":false,"member_id":"` + string(e.member.ID) + `"}`)
-	for _, method := range slices.Sorted(maps.Keys(methodHandlers)) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_, _ = e.srv.dispatch(ctx, e.member.ID, method, params)
-		cancel()
-	}
-	if e.srv.cfg.EdgeAccess != edgeproto.PolicyApprovedDevices {
-		t.Fatalf("policy = %q after every control method", e.srv.cfg.EdgeAccess)
-	}
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer})
-	e.refusedForApproval(t, octo, newSigner(t), "laptop")
-}
-
 // The edge's account-deleted notice only takes access away: the identity
 // and its devices go, their connections close, and the member, its role
 // and its SSH key stay. Unlinking the identity first deletes the connector
@@ -493,7 +215,7 @@ func TestNoControlMethodChangesEdgeAccess(t *testing.T) {
 // recorded once.
 func TestEdgeAccountDeletedOnlyRemovesAccess(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
 	laptop := newSigner(t)
@@ -557,10 +279,7 @@ func TestEdgeAccountDeletedOnlyRemovesAccess(t *testing.T) {
 // review`, loses its live connection at the next revalidation.
 func TestDeviceRevokedElsewhereClosesItsConnections(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) {
-		c.EdgeAccess = edgeproto.PolicyAccount
-		c.revalidateInterval = 20 * time.Millisecond
-	})
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = 20 * time.Millisecond })
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
 	laptop := newSigner(t)
 	live := e.mustDialEdge(t, octo, laptop, "laptop")
@@ -621,7 +340,7 @@ func (f *fakeEdgeOwner) TransferOwner(owner edgeproto.Account) error {
 
 func TestServerOwnerTransfer(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	admin := controlClient(t, e)
 	transfer := func(member string) error {
@@ -694,7 +413,7 @@ func (o lockedEdgeOwner) TransferOwner(edgeproto.Account) error {
 // A transfer and a claim through the edge at the same moment both finish.
 func TestOwnerTransferDuringAClaim(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
 	m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, octo, newSigner(t), "laptop")))

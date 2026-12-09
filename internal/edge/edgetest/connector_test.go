@@ -232,8 +232,8 @@ type tokenAnswer struct {
 // and pastes a wrong code, then it, on the sandboxed consent page; the
 // token exchange, the tool list, aether_list_sessions and aether_launch_session,
 // a refresh rotation and aether mcp revoke work through the edge, and the
-// revoked connector's next call is refused. Under approved-devices a
-// device waiting for approval mints no code.
+// revoked connector's next call is refused. Bob's new device mints a code
+// at once.
 func TestConnectorThroughTheEdge(t *testing.T) {
 	t.Parallel()
 	for _, policy := range policies {
@@ -360,12 +360,8 @@ func TestConnectorThroughTheEdge(t *testing.T) {
 			}
 
 			ctl, err := h.tryControl(bobNew, s)
-			if policy == edgeproto.PolicyApprovedDevices {
-				s.waitingCode(t, "bob's new device minting a pairing code", err)
-				return
-			}
 			if err != nil {
-				t.Fatalf("bob's new device under account: %v", err)
+				t.Fatalf("bob's new device: %v", err)
 			}
 			call[protocol.ConnectorCodeResult](t, ctl, protocol.MethodConnectorCode, struct{}{})
 		})
@@ -435,11 +431,9 @@ func TestConnectorAcrossServerRestart(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	client := newConnectorClient(t)
-	policy := edgeproto.PolicyApprovedDevices
-	s := h.newConnectorServer(policy, client, sshd.Services{})
+	s := h.newConnectorServer(edgeproto.PolicyApprovedDevices, client, sshd.Services{})
 	al := h.login(alice)[0]
 	h.claimServer(al, s)
-	code := call[protocol.ConnectorCodeResult](t, h.control(al, s), protocol.MethodConnectorCode, struct{}{})
 	browser, err := h.signIn(alice)
 	if err != nil {
 		t.Fatal(err)
@@ -448,7 +442,7 @@ func TestConnectorAcrossServerRestart(t *testing.T) {
 		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: client.id},
 		RedirectURL:                    client.redirect,
 		AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-			res, _ := universalConsent(t, browser, args.URL, "", s.memberOf(t, alice).DisplayName, code.Code, policy)
+			res, _ := universalConsent(t, browser, args.URL, "", s.memberOf(t, alice).DisplayName)
 			return res, nil
 		},
 	})

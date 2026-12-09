@@ -77,7 +77,7 @@ retiring.
 The server reads the same from the notice the edge signs with its pinned key
 at each connection, and from then on says so itself:
 
-- `edge status` prints `retiring     https://edge-old.example.com is retiring
+- `edge status` prints `retiring    https://edge-old.example.com is retiring
   on <date>; move this server with: sudo cloudfield-server edge move
   https://edge-new.example.com`, without `on <date>` when the operator set
   none and with `--config <file>` when it read another options file. A
@@ -176,9 +176,9 @@ runs sudo aether-server update`.
    sudo cfd-server edge status
    ```
 
-   Expect `edge         https://edge-new.example.com`, connector URLs under
+   Expect `edge        https://edge-new.example.com`, connector URLs under
    `https://edge-new.example.com/mcp`, the same `edge key` and `owner` as
-   before, `connection   connected since <time>; the edge last answered <n>s
+   before, `connection  connected since <time>; the edge last answered <n>s
    ago`, and no `running` line. That is the server's control connection to
    the edge only, as the `measures` row says. For a relayed connection,
    link from a computer signed in at the new address
@@ -193,7 +193,7 @@ devices and connectors ([Moving a device](#moving-a-device),
 `sudo cfd-server edge status` exits 3 with:
 
 ```
-connection   disconnected since <time>: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com
+connection  disconnected since <time>: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com
 ```
 
 It still prints the `retiring` row when the server stored a notice before:
@@ -556,9 +556,7 @@ address. A join link names its edge, so the phone moves with one:
    while signed in, are not there when its only sign-in is at a retired
    address.
 3. The server finds the member by that GitHub account before it looks at
-   the invitation, so the phone joins as the member it already is. If the
-   app shows `Waiting for an admin of <server> to approve this device`, an
-   admin approves it ([teams.md](teams.md#approve-devices)).
+   the invitation, so the phone joins as the member it already is.
 4. The invitation was not used and stays open for 7 days: the admin
    revokes it with `cfd invite revoke <invitation-id>`, which
    `cfd invite list` shows.

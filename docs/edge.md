@@ -56,20 +56,22 @@ The edge is off until you turn it on. `cfd-server setup` turns on
 `https://edge.cloudfield.ai` when the host has no Tailscale or you turn tailnet
 sign-in off, and prints what the edge can see. With tailnet sign-in on, it asks
 `Turn on the edge too`, defaulting to no. Otherwise use
-`cfd-server install --edge-url <url> --edge-access <policy>` (it refuses
-`--edge-url` without `--edge-access`), or the config keys:
+`cfd-server install --edge-url <url>`, or the config key:
 
 ```sh
 sudo cfd-server config set edge-url https://edge.cloudfield.ai
-sudo cfd-server config set edge-access approved-devices
 sudo cfd-server config set edge-url ""     # off
 sudo systemctl restart cloudfield-server      # apply the change
 ```
 
 Where `cfd-server` is not found, type `cloudfield-server`, the same command
-([Old names](install.md#old-names)). `edge-access` defaults to
-`approved-devices`. The server honours `HTTPS_PROXY` from
+([Old names](install.md#old-names)). The server honours `HTTPS_PROXY` from
 `/etc/aether/aether-server.env`.
+
+Every member signs in with GitHub through the edge, and an invited account
+reaches the server from every device it signs in on, with no per-device
+approval ([Access policy](#access-policy)). A config file that still sets the
+retired `edge-access` key starts the server, which names the key as ignored.
 
 The server pins the edge's signing key on first connection, so a new host name
 for the same edge keeps the pin and the owner. An edge with another key is
@@ -104,8 +106,8 @@ join links. To move it, at a quiet time:
    Expect `ExecStart=/usr/local/bin/aether-server serve --config
    /etc/aether/server.conf` with no `--edge-url`, `edge-url =
    https://edge.onaether.dev`, and a status that exits 0 with
-   `edge         https://edge.onaether.dev`, `connection   connected since
-   <time>; the edge last answered <n>s ago` and `edge key     SHA256:<fingerprint>`.
+   `edge        https://edge.onaether.dev`, `connection  connected since
+   <time>; the edge last answered <n>s ago` and `edge key    SHA256:<fingerprint>`.
    `curl -fsS -H 'Aether-Edge-Version: 6' https://edge.cloudfield.ai/v1/edge`
    shows the same fingerprint.
 2. Move. The server keeps running:
@@ -147,9 +149,9 @@ join links. To move it, at a quiet time:
    ```
 
 4. Check with `sudo cfd-server edge status`: it exits 0, prints
-   `edge         https://edge.cloudfield.ai`, the connector URLs under
+   `edge        https://edge.cloudfield.ai`, the connector URLs under
    `https://edge.cloudfield.ai/mcp`, the same `edge key` and `owner`, and
-   `connection   connected since <time>; ...`, with no `running` line.
+   `connection  connected since <time>; ...`, with no `running` line.
 
 To move back, run the `to move back` line, then restart.
 
@@ -180,7 +182,7 @@ check passes; otherwise it prints the refusal and leaves `edge-url` unchanged.
 An enrollment that proves the edge key can still record the first such proof,
 `signs.json` ([Checking the connection](#checking-the-connection)). Each enrollment replaces the running server's control connection at
 the edge, which the server dials again within seconds, and states the
-server's `edge-access`, so the edge's record of the server stays as it was.
+server's access policy, so the edge's record of the server stays as it was.
 For a claimed server the edge records as signing, an enrollment closes at the
 `ready` and the edge does not count it, so the running server's connection
 stays. Either way, only the restart that applies the move ends relayed
@@ -215,7 +217,7 @@ After the move:
 - The edge key stays pinned and the owner stays: the server keeps both per edge
   key, not per address.
 - `cfd-server edge status` names the new address and the connector URLs at
-  it. Until the restart it also prints `running      the running server is at
+  it. Until the restart it also prints `running     the running server is at
   <old address>; restart to apply edge-url: sudo systemctl restart cloudfield-server`.
 - Connectors registered at the old address keep working while the edge
   announces it. New ones are added at the new address
@@ -245,14 +247,14 @@ pinned edge key signs in each `ready`, and:
 - logs at each connection `edge: <old> is retiring on <date>; move this server
   with: sudo cloudfield-server edge move <new> (with the service's --config
   <file>, if it has one) if edge-url there still names <old>`;
-- `edge status` prints `retiring     <old> is retiring on <date>; move this
+- `edge status` prints `retiring    <old> is retiring on <date>; move this
   server with: sudo cloudfield-server edge move <new>`, with `--config <file>`
   when it read another config file, unless a `running` row says the server runs,
   or last dialed, at another address. A stored notice that would not pass in a
   `ready` is no notice. A notice that came with the connection
   that pinned the edge key ends with `(the edge sent this with the connection
   that pinned its key, so it is trusted on first use and shown only)`. A
-  notices file it cannot read prints `notices      unreadable, so none is
+  notices file it cannot read prints `notices     unreadable, so none is
   shown: <error>` instead, and the dashboard shows no notice;
 - Settings › Remote access and Needs you show super admins the same with the
   commands to run on the server's host; other members see the notice without
@@ -263,7 +265,7 @@ a retiring address prints no `to move back` line: `edge move` refuses the way
 back.
 
 A retired address answers the control path with `410 Gone`. The server keeps
-retrying, and `edge status` exits 3 with `connection   disconnected since
+retrying, and `edge status` exits 3 with `connection  disconnected since
 <time>: dial <old>/v1/server/control: 410 Gone: <text>`, each control or
 line-separator character shown as `?`, and still prints the `retiring` row from
 the notice stored before. `sudo cfd-server edge move <new>` then skips the
@@ -280,7 +282,7 @@ apply it with:
   sudo systemctl restart cloudfield-server
 ```
 
-Until the restart `edge status` prints `running      the server last dialed
+Until the restart `edge status` prints `running     the server last dialed
 <old>; restart to apply edge-url: sudo systemctl restart cloudfield-server`. Settings
 › Remote access and Needs you read the config file's `edge-url` again and, while
 it names another address than the running one, show super admins only the
@@ -288,7 +290,7 @@ restart command and other members that a restart is pending. When the
 stored notices say the address `edge-url` now names is itself retiring or
 retired, whatever they say of the running address, a restart would land on a
 leaving address: `edge status` prints
-`running      the running server is at <old>; edge-url names <new>, but <new>
+`running     the running server is at <old>; edge-url names <new>, but <new>
 is retired; move this server with: sudo cloudfield-server edge move <next>,
 then sudo systemctl restart cloudfield-server` (with the first-use note when the
 notice came on first use), Settings and Needs you give super
@@ -548,9 +550,9 @@ a connection from that key without it, before it applies anything in the
 and `edge leave`. `edge status` shows it on the `key proof` line:
 
 ```
-key proof    first on 2026-11-30; a connection without it is refused
-key proof    none recorded; a connection without it is accepted
-key proof    unreadable: <error>; the server refuses every connection until edge trust removes it
+key proof   first on 2026-11-30; a connection without it is refused
+key proof   none recorded; a connection without it is accepted
+key proof   unreadable: <error>; the server refuses every connection until edge trust removes it
 ```
 
 An edge release that does not sign notices keeps working with servers it never
@@ -590,7 +592,7 @@ from that key that is not signed, on the running connection, `edge move` and
 `edge leave`, before it applies anything in it, and the `key proof` line reads:
 
 ```
-key proof    first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused
+key proof   first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused
 ```
 
 The refusal, in the log and after `disconnected since <time>:`, names both ways
@@ -620,7 +622,7 @@ keys ...`. Such a server sends every message plain, the edge never records it,
 and `edge status` says so in one line; Cloudfield does not replace the key:
 
 ```
-signing      this server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change <data-dir>/ssh/host_ed25519_key
+signing     this server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change <data-dir>/ssh/host_ed25519_key
 ```
 
 Once a connection's first message comes signed, a later message that
@@ -719,8 +721,9 @@ it commands use the one edge this machine is signed in to, else the project's
 edge at the address this machine already uses, else `https://edge.cloudfield.ai`
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)). The device key `edge-device-key` and the token file
 `edge-tokens.json` live in the client's config directory with mode 0600.
-`cfd servers` shows the access policy the edge reports; the server enforces
-its own.
+`cfd servers` shows the access policy each server announced to the edge:
+`account` for every server of this release, `approved-devices` for an older
+one that still has a person approve each device.
 
 `cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm
@@ -750,8 +753,9 @@ safest first:
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
 /var/lib/aether/ssh/host_ed25519_key` on the server. Without a terminal it needs
 `--yes`. `--addr host:2222` tries a direct address first (3-second timeout) and
-falls back to the edge. The direct path admits approved devices only, so under
-`account` a new device works through the edge but not directly until approved.
+falls back to the edge. The direct path admits every device key the server
+registered when its account signed in through the edge, until it is revoked
+on the server; it never asks the edge again.
 
 `cfd link` points the repository's `aether` remote at
 `<server id>.edge.aether.invalid` and sets `core.sshCommand` to `cloudfield
@@ -761,21 +765,16 @@ value an earlier `aether` or `cloudfield` binary wrote is replaced. If the
 repository already sets a different `core.sshCommand`, it prints the line to
 add instead.
 
-A pending device, or one registered under `account` when the server now
-requires approval, fails with:
+A server older than this release may still hold a new device until a person
+approves it. The client then fails with:
 
 ```
-device "dana-laptop", signed in as github account dana, is waiting for approval. An admin approves it from the dashboard's Needs you card, or you do, from an approved device of yours, or with:
-  cloudfield device approve <device id>
-or on the server:
+device "dana-laptop", signed in as github account dana, is waiting for approval: this server is older and still approves each device. Its admin updates it, or approves the device on the server with:
   sudo aether-server device review
 ```
 
-On a client older than v0.8.7-beta.15 the same command is `aether device approve <id>` (and `aether device list`).
-
-If the device would be the server's only super admin and that super admin has no approved
-device, the refusal carries an approval code for `sudo aether-server device
-approve <code>` instead.
+When the old server sent an approval code for `sudo aether-server device
+approve <code>`, the last line names that command instead.
 
 #### When the address you signed in at is retiring
 
@@ -837,7 +836,7 @@ own pair; an edge that does not know the field ignores it.
 
 ### Members, invitations and devices
 
-Invitations, device approval and removing access are in
+Invitations, devices and removing access are in
 [teams.md](teams.md#through-an-edge). `cfd member identities <id>` lists the
 GitHub accounts bound to a member.
 
@@ -850,78 +849,64 @@ run `aether link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
 no claim secret passes through the edge.
 
-### Access policies
+### Access policy
 
-Each server chooses its policy and enforces it itself. `cfd-server setup`
-asks `Who may reach this server through the edge?`: `1` is `account`, `2` is
-`approved-devices`.
+A server admits a member's device when the member's GitHub account signs in
+through the edge: an invited account from its first sign-in with the
+invitation's link, then on every device it signs in on, with its role. No
+person approves a device. Every device is listed and revocable, and a member
+who loses every device signs in on a new one.
 
-| Policy | Who gets in | What must be compromised for an attacker to get in |
-| --- | --- | --- |
-| `account` | Any invited member who signs in with GitHub, from any new device, with their role | One of: the member's GitHub account, or the edge (its host, database or signing key). A compromised edge reaches every member of every `account` server on it |
-| `approved-devices` | A member whose device a person approved: an admin, the member from an approved device, or the machine's administrator | One of those, and also a person who approves the attacker's device. The **Needs you** card shows the device label, account, key fingerprint and the member and role it admits as |
+The trade: whoever controls a member's GitHub account reaches the server as
+that member, with that member's role, from a device of their own. So does
+whoever controls the edge (its host, database or signing key), for every
+member of every server on it.
 
-Choose `account` for one person, or a team that already relies on GitHub
-accounts for source access. Choose `approved-devices` for a server holding code
-or credentials that must stay protected even if a GitHub account or the edge is
-taken over.
+Each server announces its policy to the edge in its `hello`: `account`. A
+server older than this release may announce `approved-devices` and hold each
+new device until a person approves it on that server; the edge only reports
+the policy. Member SSH keys and tailnet logins do not depend on the edge, and
+`edge-url ""` leaves them working; `sudo cfd-server device review` lists them.
 
-Under both, the server maps the account to a member with the usual roles, and
-every device is listed and revocable. If you lose every device, under `account`
-sign in on a new one. Under `approved-devices` an admin approves the new one, and
-an admin with no approved device left gets a code that the machine's
-administrator approves.
-
-#### Changing the policy
-
-Only on the server's host. No dashboard action or client command changes it.
-
-```sh
-sudo cfd-server config set edge-access approved-devices
-sudo cfd-server device review     # before restarting: see what a switch affects
-sudo systemctl restart cloudfield-server
-```
-
-Switching changes no device's status. A device registered under `account` is
-refused under `approved-devices` with `device "<label>" was admitted by signing
-in alone and is waiting for approval: this server now admits approved devices
-only`. `device review` asks `approve, revoke or skip? [a/r/S]` for each device,
-then lists the member SSH keys and tailnet logins that reach the server whatever
-`edge-access` says. Those do not depend on the edge or the policy, and
-`edge-url ""` leaves them working.
+Upgrading a server that approved each device admits every device a member's
+account left waiting, including one an admin left waiting on purpose: revoke
+those with `sudo cfd-server device review`. A device that waited on an
+invitation is forgotten, and its account registers it again when it signs in
+with the invitation's link.
 
 #### What an attacker can do
 
-| An attacker with | `account` | `approved-devices` |
-| --- | --- | --- |
-| A member's GitHub account | Signs in and lists the member's servers. Reaches a workspace with the member's role. If the member is a super admin, can invite accounts, change roles and transfer ownership, but not approve a device. An admin's account can invite only into the workspaces that admin owns | Signs in and lists servers. The new device is pending and reaches nothing |
-| That account plus the join link sent to it | Completes the join with the invited role | A pending device that waits for an admin's click |
-| That account without the join link | Refused: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | The same |
-| A compromised edge or its signing key | Forges a grant for any account and reaches the workspace of every `account` server as any member | Forged grants yield pending devices. It cannot admit one |
-| A stolen device key | Reaches the direct address once the device is approved, like an SSH key. Through the edge it also needs the token or the edge | The same |
-| A stolen device token | Nothing: the server also requires the device key | Nothing |
+| An attacker with | What they reach |
+| --- | --- |
+| A member's GitHub account | Signs in and lists the member's servers. Reaches every workspace the member reaches, with the member's role, from any device. If the member is a super admin, can invite accounts, change roles and transfer ownership. An admin's account can invite only into the workspaces that admin owns |
+| That account plus the join link sent to it | Completes the join with the invited role |
+| That account without the join link | Refused: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
+| A compromised edge or its signing key | Forges a grant for any member's account and reaches every server on the edge as that member |
+| A stolen device key | Reaches the direct address like an SSH key until the device is revoked on the server. Through the edge it also needs the token or the edge |
+| A stolen device token | Nothing: the server also requires the device key |
 
-Under both, a compromised edge cannot read SSH, impersonate a server to a linked
+A compromised edge cannot read SSH, impersonate a server to a linked
 client (the host key must derive the linked id), or take a claim (the code
 travels inside SSH). It can learn who connects to which server and deny service,
 and send a first `--from-edge` link to another server ([Signing in and
 linking](#signing-in-and-linking)). It can serve a join page whose script reads
-an invitation's secret, then accept that one invitation: under `account` with
-its role, under `approved-devices` as a pending device. The regional relay list
+an invitation's secret, then accept that one invitation with its role. The
+regional relay list
 in `ready` is unsigned, so a compromised edge can have every server send
 `GET /v1/relay`, without credentials, to up to 16 hosts of its choice every 10
 minutes and after each enrollment, which the edge can force by closing the
 control connection ([How a server chooses](#how-a-server-chooses)). A forged
 account deletion removes access and gains none. [MCP connector](#mcp-connectors)
-traffic is the exception to end to end encryption, under both policies.
+traffic is the exception to end to end encryption.
 
 ### Revoking access
 
 | Action | Relayed connections | Direct connections with the device key |
 | --- | --- | --- |
 | `cfd member remove <id>`, `cfd device revoke <id>` | Closed at once | Closed at once |
+| `cfd member unlink <member-id> github:<user id>` | Closed at once: the account's devices are revoked | Closed at once |
 | Revoking in `sudo cfd-server device review` | Closed within 3 seconds | The same |
-| `cfd logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device is still approved on the server |
+| `cfd logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device key is still registered on the server, so revoke it there too |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
 
@@ -943,7 +928,7 @@ expires. A sign-in code lasts 10 minutes, an edge session 30 days after last use
 an invitation 7 days and a claim code 30 minutes. If the edge cannot be reached,
 `cfd logout` keeps the token so you can retry. It never deletes the device key
 or a link. With the token revoked, a link fails through the edge with `device
-token revoked`, and its `--addr` path still works with the approved device key.
+token revoked`, and its `--addr` path still works with the registered device key.
 SSH keys and tailnet identities are unaffected.
 
 ### During an edge outage
@@ -955,7 +940,7 @@ SSH keys and tailnet identities are unaffected.
   outage at the latest. A regional relay keeps no connection up without the
   edge. Links with `--addr`, tailnet members, member SSH keys,
   invite codes, `cfd gui` and the tailnet dashboard work as before.
-- Every revocation and approval made on a server works.
+- Every revocation made on a server works.
 - `cfd login`, `cfd servers`, `cfd logout` and account deletion fail with
   the edge's error.
 
@@ -975,10 +960,10 @@ expire, and stay on every server until revoked.
 2. On each server, run `cfd device list` and `cfd device revoke
    <device-id>` for each unknown device. On the machine, `sudo cfd-server
    device review` shows each device with its account and first-seen time.
-3. Under `account`, if the account was an admin's or super admin's, check what
-   they could have done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
+3. If the account was an admin's or super admin's, check what they could have
+   done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
    logins `device review` lists. Revoke with `cfd invite revoke <id>` and
-   `cfd member remove <id>`. An invite code minted by an approved device is a
+   `cfd member remove <id>`. An invite code minted by any of its devices is a
    file in the server's invites directory until redeemed or expired, and no
    command lists it.
 4. If the account was linked to a member while someone else held it, remove the
@@ -990,9 +975,6 @@ expire, and stay on every server until revoked.
    cfd member identities <member-id>
    cfd member unlink <member-id> github:<user id>
    ```
-
-Under `approved-devices` the attacker's devices are pending and had no access.
-Revoke them anyway so nobody approves one by mistake.
 
 ### Console recovery
 
@@ -1006,7 +988,7 @@ sudo cfd-server edge claim-code --admin <member id>
 
 This prints a claim link bound to that member. They open it signed in with
 the account they now use, or runs `cfd link --claim <code>`. The server binds
-the account to that member, approves the device and becomes owned by that
+the account to that member, admits the device and becomes owned by that
 account. It creates no member and raises no role: a member who is not an admin is
 refused (`is collaborator, not an admin; the claim was refused`), as is an account
 bound to another member. Find the member id with `cfd member list`. The
@@ -1082,10 +1064,8 @@ form and **Continue** button, even when only one can. The form posts the
 authorization request to `https://<relay host>/mcp/authorize` with an assertion
 the edge signs with the key servers pin: the GitHub account, the server, the
 client, its PKCE challenge and redirect URI, valid 5 minutes. No URL carries
-the assertion, so no log, history or `Referer` does. Under `account` the
-assertion replaces the pairing code
-([connectors.md](connectors.md#the-universal-url)). Under `approved-devices`
-the server ignores it and asks for the code.
+the assertion, so no log, history or `Referer` does. The assertion replaces
+the pairing code ([connectors.md](connectors.md#the-universal-url)).
 
 The edge sets the cookie `__Host-aether_edge_browser` on the relay host and
 sends each `/mcp/authorize` request to the server with `Aether-Edge-Browser`, a
@@ -1158,13 +1138,12 @@ that. Each attempt logs `edge: reviewer signed in` or `edge: reviewer
 sign-in refused: <reason>`, with `client_ip`, including rate-limited and
 malformed ones.
 
-The server decides the rest. It takes the assertion only under
-`edge-access account`, with `edge-reviewer` on (off by default; set it on
+The server decides the rest. It takes the assertion only with
+`edge-reviewer` on (off by default; set it on
 the server's host with `sudo cfd-server config set edge-reviewer true`
 and restart), and once an admin bound the login to a member who is no admin
 with `cfd member link --reviewer <login> <member-id>`. Otherwise the
-consent page refuses with the reason; under `approved-devices` it asks for a
-pairing code as for anyone. A connector the reviewer authorized acts as that
+consent page refuses with the reason. A connector the reviewer authorized acts as that
 member, and every call checks again: `cfd member unlink <member-id>
 reviewer:<login>` deletes the connectors it authorized, so binding the
 login again does not revive them; turning `edge-reviewer` off or making the
@@ -2224,7 +2203,7 @@ directory, and logs `edge: regional relay chosen` after its first
 measurement on each control connection and when its choice changes:
 
 ```
-regional     https://relay-eu.example.com answered fastest (edge 85ms, https://relay-eu.example.com 12.3ms, https://relay-us.example.com: GET https://relay-us.example.com/v1/relay answered 503 Service Unavailable), measured 4m12s ago
+regional    https://relay-eu.example.com answered fastest (edge 85ms, https://relay-eu.example.com 12.3ms, https://relay-us.example.com: GET https://relay-us.example.com/v1/relay answered 503 Service Unavailable), measured 4m12s ago
 ```
 
 When the edge answered fastest the line starts `none: the edge answered
@@ -2320,7 +2299,7 @@ Check from another machine:
 4. Enroll a canary server on another machine and keep it running:
 
    ```sh
-   sudo cfd-server install --edge-url https://<relay-host> --edge-access approved-devices
+   sudo cfd-server install --edge-url https://<relay-host>
    sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
    sudo cfd-server edge status        # edge key matches step 2; connection: connected since ...
    sudo cfd-server edge claim-code

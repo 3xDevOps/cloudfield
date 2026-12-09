@@ -293,7 +293,7 @@ func TestUniversalLoopbackClient(t *testing.T) {
 	verifier := oauth2.GenerateVerifier()
 	request := url.Values{"response_type": {"code"}, "client_id": {client.id}, "redirect_uri": {client.redirect},
 		"code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}, "resource": {base}}
-	res, _ := universalConsent(t, b, base+"/authorize?"+request.Encode(), s.id, s.memberOf(t, alice).DisplayName, "", edgeproto.PolicyAccount)
+	res, _ := universalConsent(t, b, base+"/authorize?"+request.Encode(), s.id, s.memberOf(t, alice).DisplayName)
 	form := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
 	resp, body := mcpRequest(t, http.MethodPost, base+"/token", form, strings.NewReader(url.Values{"grant_type": {"authorization_code"},
 		"client_id": {client.id}, "code": {res.Code}, "code_verifier": {verifier}, "redirect_uri": {client.redirect}, "resource": {base}}.Encode()))

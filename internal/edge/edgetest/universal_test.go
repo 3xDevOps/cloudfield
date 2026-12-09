@@ -116,11 +116,11 @@ type signInFlow struct {
 // universalConsent is a member's browser authorizing a connector on the
 // universal URL: the edge sends it to choose a server, which it always
 // asks, even of an account that can reach only one (pick, when set, names
-// the one to pick), then posts the choice to that server's consent page.
-// Under account the page names the member and asks no code; under
-// approved-devices it asks the code. No URL on the way carries the
-// assertion. It returns the authorization result and the forms.
-func universalConsent(t *testing.T, b *browser, authURL, pick, member, code string, policy edgeproto.AccessPolicy, scopes ...string) (*auth.AuthorizationResult, signInFlow) {
+// the one to pick), then posts the choice to that server's consent page,
+// which names the member and asks no code, whatever policy the server
+// announces. No URL on the way carries the assertion. It returns the
+// authorization result and the forms.
+func universalConsent(t *testing.T, b *browser, authURL, pick, member string, scopes ...string) (*auth.AuthorizationResult, signInFlow) {
 	t.Helper()
 	resp, page, at := b.visit(t, authURL)
 	action, forms := chooseForms(t, page)
@@ -143,13 +143,8 @@ func universalConsent(t *testing.T, b *browser, authURL, pick, member, code stri
 		t.Fatalf("consent page: %s %v\n%s", resp.Status, resp.Header, page)
 	}
 	flow.consent = url.Values{"request": {m[1]}, edgeproto.ParamServer: {pick}, "scope": scopes}
-	switch asked := strings.Contains(page, `name="code"`); {
-	case policy == edgeproto.PolicyAccount && (asked || !strings.Contains(page, "</strong> as <strong>"+member+"</strong>")):
-		t.Fatalf("consent page under account asks a code or does not name %s:\n%s", member, page)
-	case policy == edgeproto.PolicyApprovedDevices && !asked:
-		t.Fatalf("consent page under approved-devices asks no code:\n%s", page)
-	case policy == edgeproto.PolicyApprovedDevices:
-		flow.consent.Set("code", code)
+	if strings.Contains(page, `name="code"`) || !strings.Contains(page, "</strong> as <strong>"+member+"</strong>") {
+		t.Fatalf("consent page asks a code or does not name %s:\n%s", member, page)
 	}
 	resp, page = b.send(t, http.MethodPost, action, flow.consent)
 	loc, err := resp.Location()
@@ -166,15 +161,16 @@ func universalConsent(t *testing.T, b *browser, authURL, pick, member, code stri
 // serving the real connector handler, under both policies. The edge
 // serves the metadata and a 401 naming it; the browser signed in at the
 // edge chooses a server, even the only one the account can reach, and
-// posts the choice to its consent page, which under account names the member and
-// asks no code, and under approved-devices asks the code. The token
-// exchange, tools/list, with or without ChatGPT's or Claude's Origin, a
-// refresh and connector.revoke work through the edge, routed by the tokens' server prefix; a token presented with
-// another server's prefix, a replayed consent form or assertion, and a
-// forged assertion are refused. Under account, unbinding the member's
-// GitHub account or tightening the policy cuts off a connector authorized
-// without a code, and such a connector is refused what needs an approved
-// device.
+// posts the choice to its consent page, which names the member and asks
+// no code whatever policy the server announces. The token exchange,
+// tools/list, with or without ChatGPT's or Claude's Origin, a refresh and
+// connector.revoke work through the edge, routed by the tokens' server
+// prefix; a token presented with another server's prefix, a replayed
+// consent form or assertion, and a forged assertion are refused. The
+// account run also checks that unbinding the member's GitHub account cuts
+// off a connector authorized without a code, that a restart announcing
+// another policy does not, and that such a connector is refused what
+// needs a device; the other run revokes the connector instead.
 func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 	t.Parallel()
 	for _, policy := range policies {
@@ -252,7 +248,7 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 				RedirectURL:                    client.redirect,
 				AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
 					var res *auth.AuthorizationResult
-					res, flow = universalConsent(t, bobBrowser, args.URL, "", bobName, code.Code, policy, "write")
+					res, flow = universalConsent(t, bobBrowser, args.URL, "", bobName, "write")
 					return res, nil
 				},
 				RequestRefreshToken: true,
@@ -281,8 +277,8 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 			t.Logf("tools/list on %s as %s: %d tools: %s", base, bobName, len(names), strings.Join(names, " "))
 			list := call[protocol.ConnectorListResult](t, bctl, protocol.MethodConnectorList, struct{}{})
 			if len(list.Connectors) != 1 || list.Connectors[0].LastUsedAt == "" || list.Connectors[0].Resource != base ||
-				list.URL != base || list.UniversalURL != base || list.SignIn != (policy == edgeproto.PolicyAccount) {
-				t.Fatalf("connector.list = %+v, want one used connector on %s, and signing in to replace the code only under account", list, base)
+				list.URL != base || list.UniversalURL != base || !list.SignIn {
+				t.Fatalf("connector.list = %+v, want one used connector on %s, and signing in to replace the code", list, base)
 			}
 
 			for _, tt := range []struct {
@@ -297,7 +293,7 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 					"edge assertion is for another edge, server or authorization request"},
 			} {
 				r, page := bobBrowser.send(t, http.MethodPost, flow.action, tt.form)
-				if policy == edgeproto.PolicyAccount && (r.StatusCode != http.StatusBadRequest || !strings.Contains(page, tt.want)) {
+				if r.StatusCode != http.StatusBadRequest || !strings.Contains(page, tt.want) {
 					t.Fatalf("%s: %s, want 400 %q\n%s", tt.what, r.Status, tt.want, page)
 				}
 			}
@@ -340,12 +336,11 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			acode := call[protocol.ConnectorCodeResult](t, h.control(al, s2), protocol.MethodConnectorCode, struct{}{})
 			verifier := oauth2.GenerateVerifier()
 			authURL := base + "/authorize?" + url.Values{"response_type": {"code"}, "client_id": {client.id}, "redirect_uri": {client.redirect},
 				"code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"},
 				"resource": {base}, "state": {"s"}}.Encode()
-			res, _ := universalConsent(t, alBrowser, authURL, s2.id, s2.memberOf(t, alice).DisplayName, acode.Code, policy)
+			res, _ := universalConsent(t, alBrowser, authURL, s2.id, s2.memberOf(t, alice).DisplayName)
 			if !strings.HasPrefix(res.Code, s2.id+".") || res.Iss != base || res.State != "s" {
 				t.Fatalf("alice's authorization on server 2 = %+v, want a code for %s, iss %s", res, s2.id, base)
 			}
@@ -385,9 +380,8 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 					return nil
 				})
 				s2.restart(edgeproto.PolicyApprovedDevices)
-				eventually(t, "server 2 to refuse the connector authorized without a code", func() error {
-					if r, b := bearer(alices.AccessToken); r.StatusCode != http.StatusUnauthorized ||
-						!strings.Contains(b, "which edge-access approved-devices does not admit; connect again with a code from cloudfield mcp") {
+				eventually(t, "server 2, announcing approved-devices, to serve the connector authorized without a code", func() error {
+					if r, b := bearer(alices.AccessToken); r.StatusCode != http.StatusOK {
 						return fmt.Errorf("%s %s", r.Status, b)
 					}
 					return nil

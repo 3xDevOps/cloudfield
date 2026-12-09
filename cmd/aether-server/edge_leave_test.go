@@ -122,7 +122,7 @@ func TestEdgeLeaveAnswers(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			err = edgeLeave(&out, dir, edge.URL, edgeproto.PolicyAccount, path, 200*time.Millisecond)
+			err = edgeLeave(&out, dir, edge.URL, path, 200*time.Millisecond)
 			if (err == nil) != row.left {
 				t.Fatalf("edge leave = %v, want left %v", err, row.left)
 			}

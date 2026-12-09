@@ -267,7 +267,6 @@ func TestLostAccountDeletionIsSentAgain(t *testing.T) {
 	h.claimServer(al, a)
 	ctl := h.control(al, a)
 	h.join(ctl, er, a, "collaborator")
-	h.approveForDirect(ctl, er, a)
 	erinID := a.memberOf(t, erin).ID
 	ctx := context.Background()
 	notice := edgeproto.AccountDeleted{Provider: edgeproto.ProviderGitHub, Subject: fmt.Sprint(erin.ID)}

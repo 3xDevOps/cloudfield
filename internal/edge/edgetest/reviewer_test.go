@@ -51,9 +51,9 @@ func reviewerEdge(t *testing.T) (*harness, string, string) {
 
 // reviewerServer starts a connector server in dir, which alice claims and
 // bob joins as a collaborator. reviewer is its edge-reviewer option.
-func (h *harness) reviewerServer(dir string, policy edgeproto.AccessPolicy, client *connectorClient, reviewer bool) (*serverNode, domain.MemberID, domain.MemberID) {
+func (h *harness) reviewerServer(dir string, client *connectorClient, reviewer bool) (*serverNode, domain.MemberID, domain.MemberID) {
 	h.t.Helper()
-	s := &serverNode{h: h, dir: dir, policy: policy, client: client, reviewer: reviewer}
+	s := &serverNode{h: h, dir: dir, policy: edgeproto.PolicyAccount, client: client, reviewer: reviewer}
 	s.start()
 	h.t.Cleanup(func() { s.stop() })
 	clients := h.login(alice, bob)
@@ -128,7 +128,7 @@ func TestReviewerSignIn(t *testing.T) {
 	t.Parallel()
 	h, dir, id := reviewerEdge(t)
 	client := newConnectorClient(t)
-	s, aliceID, bobID := h.reviewerServer(dir, edgeproto.PolicyAccount, client, true)
+	s, aliceID, bobID := h.reviewerServer(dir, client, true)
 	other := h.newConnectorServer(edgeproto.PolicyAccount, client, sshd.Services{})
 	h.claimServer(h.login(alice)[0], other)
 	if s.id != id {
@@ -284,66 +284,35 @@ func TestReviewerLockout(t *testing.T) {
 	}
 }
 
-// reviewerMemberName has a space and a plus, which no random field of the
-// page contains and html/template escapes.
-const reviewerMemberName = "Quill Marsh+Vale"
-
-// TestReviewerNeedsServerOptIn has the reviewer sign in to servers that
-// do not let it act as a member: one with edge-reviewer off, whose
-// binding was written to its database by hand, and one under
-// approved-devices, whose consent page asks for a code as for anyone.
+// TestReviewerNeedsServerOptIn has the reviewer sign in to a server with
+// edge-reviewer off, whose binding was written to its database by hand:
+// the consent page refuses the reviewer account.
 func TestReviewerNeedsServerOptIn(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name     string
-		policy   edgeproto.AccessPolicy
-		reviewer bool
-	}{
-		{"edge-reviewer off", edgeproto.PolicyAccount, false},
-		{"approved-devices", edgeproto.PolicyApprovedDevices, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			h, dir, _ := reviewerEdge(t)
-			client := newConnectorClient(t)
-			s, aliceID, bobID := h.reviewerServer(dir, tt.policy, client, tt.reviewer)
-			if err := s.db.UpdateMemberDisplayName(t.Context(), bobID, reviewerMemberName); err != nil {
-				t.Fatal(err)
-			}
-			err := s.local(t, aliceID, protocol.MethodMemberReviewerLink, protocol.MemberReviewerLinkParams{MemberID: string(bobID), Login: reviewerLogin}, nil)
-			switch {
-			case !tt.reviewer && (err == nil || !strings.Contains(err.Error(), "edge-reviewer is off")):
-				t.Fatalf("binding with edge-reviewer off: %v", err)
-			case !tt.reviewer:
-				if err = s.db.BindIdentity(t.Context(), &domain.Identity{Member: bobID, Provider: edgeproto.ProviderReviewer,
-					Subject: reviewerLogin, Login: reviewerLogin}); err != nil {
-					t.Fatal(err)
-				}
-			case err != nil:
-				t.Fatal(err)
-			}
-			b, err := h.newBrowser()
-			if err != nil {
-				t.Fatal(err)
-			}
-			authURL, _ := authRequest(h, client)
-			_, page := reviewerSignIn(t, b, authURL, reviewerLogin, reviewerPassword)
-			action, forms := chooseForms(t, page)
-			if forms[s.id] == nil {
-				t.Fatalf("no form for %s:\n%s", s.id, page)
-			}
-			resp, page := b.send(t, http.MethodPost, action, forms[s.id])
-			if tt.reviewer {
-				if resp.StatusCode != http.StatusOK || !strings.Contains(page, `name="code"`) ||
-					strings.Contains(html.UnescapeString(page), reviewerMemberName) || strings.Contains(page, "You signed in at the edge as") {
-					t.Fatalf("consent under approved-devices: %s, want a code asked and %q not named\n%s", resp.Status, reviewerMemberName, page)
-				}
-				return
-			}
-			if resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "does not take the edge&#39;s reviewer account: edge-reviewer is off") {
-				t.Fatalf("consent with edge-reviewer off: %s\n%s", resp.Status, page)
-			}
-		})
+	h, dir, _ := reviewerEdge(t)
+	client := newConnectorClient(t)
+	s, aliceID, bobID := h.reviewerServer(dir, client, false)
+	err := s.local(t, aliceID, protocol.MethodMemberReviewerLink, protocol.MemberReviewerLinkParams{MemberID: string(bobID), Login: reviewerLogin}, nil)
+	if err == nil || !strings.Contains(err.Error(), "edge-reviewer is off") {
+		t.Fatalf("binding with edge-reviewer off: %v", err)
+	}
+	if err = s.db.BindIdentity(t.Context(), &domain.Identity{Member: bobID, Provider: edgeproto.ProviderReviewer,
+		Subject: reviewerLogin, Login: reviewerLogin}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := h.newBrowser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	authURL, _ := authRequest(h, client)
+	_, page := reviewerSignIn(t, b, authURL, reviewerLogin, reviewerPassword)
+	action, forms := chooseForms(t, page)
+	if forms[s.id] == nil {
+		t.Fatalf("no form for %s:\n%s", s.id, page)
+	}
+	resp, page := b.send(t, http.MethodPost, action, forms[s.id])
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "does not take the edge&#39;s reviewer account: edge-reviewer is off") {
+		t.Fatalf("consent with edge-reviewer off: %s\n%s", resp.Status, page)
 	}
 }
 
@@ -362,7 +331,7 @@ func TestReviewerOlderServer(t *testing.T) {
 		return e.msg, true
 	})
 	client := newConnectorClient(t)
-	s, _, _ := h.reviewerServer(dir, edgeproto.PolicyAccount, client, true)
+	s, _, _ := h.reviewerServer(dir, client, true)
 	b, err := h.newBrowser()
 	if err != nil {
 		t.Fatal(err)

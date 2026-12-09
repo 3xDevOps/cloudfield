@@ -47,9 +47,9 @@ func TestRefusedPromptsNameTheCommands(t *testing.T) {
 		want []string
 	}{
 		{Refused{Kind: RefusedDevicePending, Device: "laptop", Account: "github account octo", DeviceID: "dev-7k2m9q4xbd"},
-			[]string{"\n  cloudfield device approve dev-7k2m9q4xbd\n", "\n  sudo aether-server device review"}},
+			[]string{"this server is older", "\n  sudo aether-server device review"}},
 		{Refused{Kind: RefusedDevicePending, Device: "laptop", Account: "github account octo", ApprovalCode: "ABCD-EFGH"},
-			[]string{"\n  cloudfield device approve ABCD-EFGH\n", "\n  sudo aether-server device approve ABCD-EFGH"}},
+			[]string{"this server is older", "\n  sudo aether-server device approve ABCD-EFGH"}},
 		{Refused{Kind: RefusedTooManyWaiting, Account: "github account octo", Waiting: 8},
 			[]string{"\n  cloudfield device list\n", "\n  sudo aether-server device review"}},
 	} {

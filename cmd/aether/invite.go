@@ -71,7 +71,6 @@ func runInvite(args []string) error {
 		inv := res.Invitation
 		printInvitationLink(res)
 		fmt.Println("send them the link; they open it, sign in with GitHub and join")
-		fmt.Println("Under edge-access approved-devices, the default, their device waits until an admin approves it from the dashboard's Needs you card")
 		fmt.Printf("invited %s as %s until %s (invitation %s)\n", inviteeOf(inv), inv.Role, inv.ExpiresAt, inv.ID)
 		return nil
 	})

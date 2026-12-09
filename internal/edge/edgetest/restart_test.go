@@ -202,11 +202,10 @@ func dialKey(s *serverNode, key ssh.Signer) (*ssh.Client, error) {
 	})
 }
 
-// Switching from account access to approved devices inherits nothing:
-// every device registered by signing in is refused until someone
-// reviews it, while approved devices, member SSH keys and tailnet
-// identities keep working.
-func TestPolicySwitchToApprovedDevices(t *testing.T) {
+// A restart that announces another policy changes what the edge lists
+// and nothing else: the edge only reports the policy, so the devices that
+// signed in before, member SSH keys and tailnet identities keep working.
+func TestRestartAnnouncingAnotherPolicy(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	a := h.newServer(edgeproto.PolicyAccount)
@@ -216,15 +215,10 @@ func TestPolicySwitchToApprovedDevices(t *testing.T) {
 	h.join(h.control(al, a), bo, a, "collaborator")
 	h.mustDial(al2, a)
 	keyed, key := keyMember(t, a, "Keyed", domain.RoleCollaborator)
-	for _, c := range []*client{al2, bo} {
-		if got := a.deviceStatus(t, c); got != domain.DeviceRegistered {
-			t.Fatalf("%s's device under account access is %q, want registered", c.user.Login, got)
-		}
-	}
 
 	from := h.proxy.mark()
 	a.restart(edgeproto.PolicyApprovedDevices)
-	hello := h.proxy.await(t, "the hello after the switch", from, func(e logEntry) bool {
+	hello := h.proxy.await(t, "the hello after the restart", from, func(e logEntry) bool {
 		_, ok := e.msg.(edgeproto.Hello)
 		return ok && e.serverID == a.id
 	}).msg.(edgeproto.Hello)
@@ -239,22 +233,12 @@ func TestPolicySwitchToApprovedDevices(t *testing.T) {
 		return err
 	})
 
-	for _, c := range []*client{al2, bo} {
-		_, err := h.dial(c, h.link(a))
-		code := a.waitingCode(t, c.user.Login+"'s registered device after the switch", err)
-		if !strings.Contains(err.Error(), "admitted by signing in alone") {
-			t.Fatalf("%s's refusal does not say why: %v", c.user.Login, err)
-		}
-		if c == bo {
-			// `sudo aether-server device review` approves it on the machine.
-			a.consoleApprove(t, code)
-		}
+	for _, c := range []*client{al, al2, bo} {
+		h.mustDial(c, a)
 	}
-	h.mustDial(al, a)
-	h.mustDial(bo, a)
 	sc, err := dialKey(a, key)
 	if err != nil {
-		t.Fatalf("member SSH key after the switch: %v", err)
+		t.Fatalf("member SSH key after the restart: %v", err)
 	}
 	defer sc.Close() //nolint:errcheck // test client
 	if info := call[protocol.ServerInfoResult](t, controlOver(t, sc), protocol.MethodServerInfo, struct{}{}); info.Member.ID != string(keyed.ID) {
@@ -262,7 +246,7 @@ func TestPolicySwitchToApprovedDevices(t *testing.T) {
 	}
 	var info protocol.ServerInfoResult
 	if err := a.local(t, keyed.ID, protocol.MethodServerInfo, struct{}{}, &info); err != nil || info.Member.ID != string(keyed.ID) {
-		t.Fatalf("tailnet dashboard after the switch: %+v %v", info.Member, err)
+		t.Fatalf("tailnet dashboard after the restart: %+v %v", info.Member, err)
 	}
 }
 

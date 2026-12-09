@@ -16,7 +16,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/linear/api"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -25,14 +24,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// mergeEnv is a server under account access whose seeded run is
-// finished, with a tailnet resolver that answers only while tailnetDial
+// mergeEnv is a server whose seeded run is finished, with a tailnet resolver that answers only while tailnetDial
 // dials.
 func mergeEnv(t *testing.T, mod func(*Config)) (*testEnv, *fakeWhoIs) {
 	t.Helper()
 	whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
 	e := newTestEnv(t, func(c *Config) {
-		c.WhoIs, c.EdgeAccess = whois, edgeproto.PolicyAccount
+		c.WhoIs = whois
 		if mod != nil {
 			mod(c)
 		}
@@ -165,16 +163,6 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	}
 
 	code := mergeStart(t, tailnet)
-	// Signing in alone registered the device; no merge step is taken from it.
-	wantRefusal(t, github.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: code}, nil), "needs an approved device")
-	dev, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(laptop.PublicKey()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = identities(t, e).ApproveDevice(ctx, dev.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-
 	plan := mergePreview(t, github, code)
 	if plan.Minted.ID != string(tina.ID) || plan.Proposer.ID != gh.ID || plan.Role != string(domain.RoleCollaborator) ||
 		plan.RoleWithKeepAdmin != "" || len(plan.Choices) != 2 || plan.PlanDigest == "" {
@@ -517,11 +505,10 @@ func TestMergeLastAdminNeedsKeepAdmin(t *testing.T) {
 }
 
 // A member who is not an admin links their own GitHub account: the device
-// opening the join link is told whose member it would act as and waits on
-// the member's approval, which they give from their key.
+// opening the join link binds it and acts as that member.
 func TestSelfLinkByNonAdmin(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
+	e := newTestEnv(t, nil)
 	carolKey, carol := addMember(t, e, "Carol", domain.RoleViewer, false)
 	c := controlAs(t, e, carolKey)
 	link := e.invite(t, c, protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "octo"})
@@ -529,21 +516,6 @@ func TestSelfLinkByNonAdmin(t *testing.T) {
 		t.Fatalf("link = %+v", link.Invitation)
 	}
 	laptop := newSigner(t)
-	_, banner, err := e.dialEdge(t, grantFor(octo, laptop, "laptop"), laptop, e.edgeUser(t, octo))
-	want := "This links your github account octo to the existing member Carol (" + string(carol.ID) + "), role viewer; you will act as that member."
-	if err == nil || !strings.Contains(banner, want) {
-		t.Fatalf("join by a member's link = %v, banner %q; want it to wait, saying %q", err, banner, want)
-	}
-	if m, lerr := identities(t, e).GetMemberByIdentity(context.Background(), octo.Provider, octo.Subject); !errors.Is(lerr, store.ErrNotFound) {
-		t.Fatalf("the link bound the account before approval: %+v, %v", m, lerr)
-	}
-	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = c.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: string(dev.ID)}, nil); err != nil {
-		t.Fatalf("approve own link's device: %v", err)
-	}
 	if m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop"))); m.ID != string(carol.ID) || m.Role != string(domain.RoleViewer) {
 		t.Fatalf("linked device connects as %+v", m)
 	}
@@ -713,8 +685,7 @@ func TestDemotingMergeRevokesInviteCodes(t *testing.T) {
 }
 
 // Accepting a merge fences the control leases the two members hold and no
-// one else's, and the devices waiting on their revoked account links are
-// published as revoked.
+// one else's, and drops the absorbed member's account links.
 func TestMergeFencesOnlyTheMembersLeasesAndDropsTheirLinks(t *testing.T) {
 	t.Parallel()
 	ctrl := control.New(control.Config{})
@@ -741,22 +712,9 @@ func TestMergeFencesOnlyTheMembersLeasesAndDropsTheirLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.invite(t, vc, protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "octo"})
-	laptop := newSigner(t)
-	if _, _, err := e.dialEdge(t, grantFor(octo, laptop, "laptop"), laptop, e.edgeUser(t, octo)); err == nil {
-		t.Fatal("a device joined through a link without approval")
-	}
-	waiting, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(laptop.PublicKey()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeMemberDevice}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sub.Close() //nolint:errcheck
 
 	proposal := mustPropose(t, tc, mergeStart(t, vc), string(tina.ID))
-	if _, err = mergeAccept(vc, proposal, false); err != nil {
+	if _, err := mergeAccept(vc, proposal, false); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
 	if ctrl.HeldByMember(string(runs[0].ID), vi.ID) {
@@ -765,14 +723,7 @@ func TestMergeFencesOnlyTheMembersLeasesAndDropsTheirLinks(t *testing.T) {
 	if holder, ok := ctrl.Status(string(runs[1].ID)); !ok || holder.MemberID != zed.ID {
 		t.Fatalf("another member's lease = %+v, %v; want it kept", holder, ok)
 	}
-	for {
-		select {
-		case ev := <-sub.Events():
-			if p, ok := ev.Payload.(events.MemberDevicePayload); ok && p.DeviceID == waiting.ID && p.Status == domain.DeviceRevoked {
-				return
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("the device waiting on the revoked link was not published as revoked")
-		}
+	if left, err := identities(t, e).ListInvitations(ctx); err != nil || len(left) != 0 {
+		t.Fatalf("invitations after the merge = %+v, %v; want the absorbed member's link gone", left, err)
 	}
 }
