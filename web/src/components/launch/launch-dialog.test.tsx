@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { setDictationState } from '@/components/dictation/state'
-import { readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
+import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { useIsMobile } from '@/lib/breakpoints'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
@@ -43,6 +43,8 @@ beforeEach(() => {
     paletteLaunchTask: '',
     paletteLaunchLinear: null,
     launchDraft: null,
+    closedLaunchDrafts: [],
+    closedLaunchDraftsUnsaved: false,
     launchDraftError: null,
     linkStatus: null,
     identityKey: null,
@@ -206,13 +208,13 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
   })
 
-  it.each(['Close', 'Cancel'])('discards the recovery copy with %s', async (name) => {
+  it('deletes a fresh form with Cancel', async () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
     render(<PaletteDialogs />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('discard me')
-    await userEvent.click(screen.getByRole('button', { name }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     expect(screen.queryByRole('button', { name: 'Resume new session draft' })).toBeNull()
     act(() => {
@@ -221,6 +223,146 @@ describe('saved launch draft', () => {
       useStore.getState().openPaletteDialog('launch')
     })
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
+  })
+
+  it('keeps a form closed with X, offers it after a reload, and restores it in place of the new form', async () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('closed with x')
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Resume new session draft' })).toBeNull()
+    act(() => {
+      useStore.getState().setIdentityKey('server/bob')
+      useStore.getState().setIdentityKey('server/alice')
+      useStore.getState().openPaletteDialog('launch')
+    })
+    expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
+    expect(screen.getByText('closed with x')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    setTask('typed before restoring')
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('closed with x'))
+    expect(screen.getByRole('button', { name: 'Delete draft' })).toBeTruthy()
+    // The form the restore replaced is the one now offered.
+    expect(screen.getByText('typed before restoring')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete draft' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(useStore.getState().launchDraft).toBeNull()
+    expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['typed before restoring'])
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
+    expect(readClosedLaunchDrafts('server/alice').drafts).toEqual([])
+    expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
+  })
+
+  it('keeps every form closed with X, newest first, until each is restored or discarded', async () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('first closed')
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    setTask('second closed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['second closed', 'first closed'])
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    expect(await screen.findAllByRole('button', { name: 'Restore' })).toHaveLength(1)
+    expect(screen.getByText('second closed')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: '1 more closed draft' }))
+    expect(screen.getAllByRole('button', { name: 'Restore' })).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Show fewer', expanded: true }))
+    expect(screen.getAllByRole('button', { name: 'Restore' })).toHaveLength(1)
+  })
+
+  it('keeps the typed form when a restore cannot be saved', async () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    useStore.getState().closeLaunchDraft(draft({ id: 'closed-a', task: 'closed A' }))
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('typed B')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
+      if (key.startsWith('aether.launch-draft.v1:')) throw new Error('quota exceeded')
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    setItem.mockRestore()
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('closed A'))
+    expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['typed B'])
+  })
+
+  it('stores a draft closed while saved draft data is unreadable', async () => {
+    allowDraftStorage()
+    localStorage.setItem('aether.launch-draft.v1:server%2Falice', '{')
+    useStore.getState().setIdentityKey('server/alice')
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    expect(useStore.getState().launchDraftError).toContain('Could not read saved launch draft')
+    setTask('closed during a read error')
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed during a read error'])
+  })
+
+  it('stores a draft closed before the local link status was known', () => {
+    useStore.setState({ paletteDialog: null, capabilities: { gateway: 'local', methods: [], ws: [], local: ['link.status'] } })
+    useStore.getState().setIdentityKey('server/alice')
+    useStore.getState().closeLaunchDraft(draft({ task: 'closed while pending' }))
+    expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
+    useStore.getState().setLinkStatus({ linked: false } as never)
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed while pending'])
+  })
+
+  it('keeps the closed drafts another tab stored or removed', () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    const key = 'aether.launch-drafts.closed.v1:server%2Falice'
+    localStorage.setItem(key, JSON.stringify([draft({ id: 'other-tab', task: 'closed in another tab', closedAt: '2026-12-01T10:00:00Z' })]))
+    useStore.getState().closeLaunchDraft(draft({ id: 'this-tab', task: 'closed here' }))
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed here', 'closed in another tab'])
+    localStorage.removeItem(key)
+    allowDraftStorage()
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+  })
+
+  it('keeps a reopened draft on X and deletes it with Delete draft', async () => {
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('collapsed first')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    expect(await screen.findByRole('button', { name: 'Delete draft' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['collapsed first']))
+    expect(useStore.getState().launchDraft).toBeNull()
+  })
+
+  it('drops the closed draft of a form closed with X during its launch once the launch succeeds', async () => {
+    let finish!: (value: ReturnType<typeof run>) => void
+    vi.mocked(api.runLaunch).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('launched, then closed')
+    fireEvent.click(launchButton())
+    expect(api.runLaunch).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['launched, then closed']))
+    await act(async () => finish(run()))
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+  })
+
+  it('reports saved closed drafts that are not a list', () => {
+    localStorage.setItem('aether.launch-drafts.closed.v1:server%2Falice', JSON.stringify(draft({ closedAt: '2026-12-01T10:00:00Z' })))
+    expect(readClosedLaunchDrafts('server/alice')).toEqual({ drafts: [], error: 'A saved closed launch draft has an invalid format.' })
   })
 
   it('keeps a pending blank-task launch on an outside click and clears the draft on success', async () => {
@@ -372,7 +514,7 @@ describe('saved launch draft', () => {
 
     useStore.getState().setLinkStatus({ linked: false } as never)
 
-    expect(useStore.getState().launchDraft).toEqual(saved)
+    expect(useStore.getState().launchDraft).toEqual({ ...saved, reopened: true })
     expect(useStore.getState().launchDraftError).toBeNull()
   })
 
@@ -2265,6 +2407,20 @@ describe('images', () => {
     await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
     await user.click(screen.getByRole('button', { name: 'Main chat' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume new session draft' })).toBeTruthy())
+  })
+
+  it('collapses a form with images on X, since a closed draft cannot keep them', async () => {
+    offerImages()
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    const user = userEvent.setup()
+    setTask('match this screenshot')
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(await screen.findByRole('button', { name: 'Resume new session draft' }))
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Task').value).toBe('match this screenshot')
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(1)
   })
 
   it('offers images only in Enhanced mode and hands none to a launch in another mode', async () => {

@@ -3399,14 +3399,34 @@ leaves a resume arrow.
 The outside click still reaches the view behind the form. **Escape**
 also leaves the arrow, unless a picker handles Escape first. The arrow sits
 at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
-and **New session** restore the draft. **X** and **Cancel** discard the draft
-and keep saved launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
+and **New session** restore the draft.
+
+**X**, and closing the phone sheet, never delete a draft: a form with task
+text joins the closed drafts. **New session** then opens a fresh form with
+the newest closed draft at its top: its task, "Closed <time ago>",
+**Restore** and **Discard**. **N more closed drafts** lists the others and
+**Show fewer** hides them.
+**Restore** loads that draft into the form; a task typed in the fresh
+form joins the closed drafts in its place. A closed draft stays until it is
+restored or discarded, even after another launch; a form closed while its own
+launch is in flight leaves the list when that launch succeeds. A closed draft
+keeps no images, so X on a form with attached images collapses it as an
+outside click does, and **Restore** drops the images of the form it replaces.
+A fresh form's second button is
+**Cancel**, which deletes it. A reopened form (restored, recovered after a
+reload, or collapsed with task text and resumed) shows **Delete draft** there
+instead, in the failed colour, and the phone sheet shows it beside
+**Launch**. X's tooltip says it keeps the task. All of these keep saved
+launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
 elsewhere submit the open form when **Launch** is enabled. With a mouse or
 trackpad, **Launch** shows that shortcut as a keycap.
 
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in
-the same browser profile restores a collapsed draft; another device, browser
+the same browser profile restores a collapsed draft and offers the closed
+ones. Tabs in that profile share the closed drafts: each change starts from
+the stored list, and a tab shows another tab's changes once it changes the
+list itself or reloads. Another device, browser
 profile or the desktop app has separate storage. Edge-linked gateways keep
 the draft in memory only because another app could serve script from the
 gateway's loopback port. A read error is shown; the current form is kept in

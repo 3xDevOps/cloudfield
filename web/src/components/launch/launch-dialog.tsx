@@ -15,7 +15,7 @@ import { PermissionPromptsControl } from '@/components/launch/permission-prompts
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
-import { LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
+import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
@@ -63,6 +63,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [draftID] = useState(() => restored?.id ?? randomID('launch-draft'))
   const ended = useRef(false)
   const outsideClick = useRef(false)
+  const [reopened, setReopened] = useState(restored?.reopened ?? false)
   const storageFailed = useRef(false)
   const choiceEdited = useRef(false)
   const [pickedWorkspace, setPickedWorkspace] = useState<string | null>(() => (restored ? restored.workspace ?? null : useStore.getState().paletteLaunchFollowUp?.workspace ?? null))
@@ -141,12 +142,15 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   // The follow-up whose question a successful launch settles, and the last follow-up offer the person used or kept the draft over.
   const [followUp, setFollowUp] = useState(() => (restored ? restored.followUp ?? null : offeredFollowUp))
   const [answeredOffer, setAnsweredOffer] = useState(() => (restored ? null : offeredFollowUp))
+  const closedDrafts = useStore((s) => s.closedLaunchDrafts)
   const pendingFollowUp = offeredFollowUp && offeredFollowUp !== answeredOffer && (offeredFollowUp.question !== followUp?.question || offeredTask !== task) ? offeredFollowUp : null
   // Text from the Linear page is the member's own pick, not text shared from another app.
   const [handed, setHanded] = useState(() => (offered || !prefill ? null : { text: prefill, title: offeredFollowUp ? followUpNotice : sharedNotice }))
   const shared = handed && task === handed.text ? handed.title : undefined
+  const closedOffer = closedDrafts.length > 0 && <ClosedDrafts drafts={closedDrafts} onRestore={(id) => restoreClosed(id)} onDiscard={(id) => discardClosed(id)} />
   const linked = (
     <>
+      {phone && closedOffer}
       {link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
       {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending); setFollowUp(null) }} />}
       {pendingFollowUp && (
@@ -270,23 +274,26 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (!fallbackPicked.current) setFallback(fallbackFromSaved(savedFallback, accounts))
   }, [preset, savedRead.fresh, savedRead.error, saved, accounts, accountsRead, accountsReadError, ownAccountID])
 
+  const current = (): LaunchDraft => ({
+    version: 1, id: draftID, workspace: workspaceID, extras, account, fallback,
+    permission, childRuns, limits, harness, mode, model, effort, task,
+    ...(link ? { linear: link } : {}),
+    ...(login ? { login } : {}),
+    ...(followUp ? { followUp } : {}),
+    ...(reopened ? { reopened } : {}),
+  })
+
   useEffect(() => {
     const state = useStore.getState()
     if (ended.current || state.identityKey !== identityKey || (!open && state.launchDraft?.id !== draftID)) return
-    const draft: LaunchDraft = {
-      version: 1, id: draftID, workspace: workspaceID, extras, account, fallback,
-      permission, childRuns, limits, harness, mode, model, effort, task,
-      ...(link ? { linear: link } : {}),
-      ...(login ? { login } : {}),
-      ...(followUp ? { followUp } : {}),
-    }
-    const failure = state.setLaunchDraft(draft, !launchDraftError)
+    const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, launchDraftError, linkStatus])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, reopened, launchDraftError, linkStatus])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
+    if (task.trim()) setReopened(true)
     close()
   }
 
@@ -305,15 +312,33 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     setLaunchWidth(Math.min(launchMaxWidth, Math.max(minLaunchWidth, next)))
   }
 
-  const discard = () => {
+  /** Ends the form; `keep` adds a form with a task to the closed drafts New session offers to restore, or collapses one with images, which a closed draft cannot hold. */
+  const discard = (keep: boolean) => {
+    if (keep && pictures.images.length) return collapse()
     ended.current = true
     const state = useStore.getState()
     if (state.identityKey !== identityKey) return
+    if (keep && task.trim()) {
+      const failure = state.closeLaunchDraft(current())
+      if (failure) toast.error(`Draft could not be kept in this browser: ${failure}`)
+    }
     if (state.launchDraft?.id === draftID) {
       const failure = state.setLaunchDraft(null)
       if (failure) toast.error(`Draft could not be removed from this browser: ${failure}`)
     }
     close()
+  }
+
+  const restoreClosed = (id: string) => {
+    if (useStore.getState().identityKey !== identityKey) return
+    ended.current = true
+    const failure = useStore.getState().restoreClosedLaunchDraft(id, task.trim() ? current() : null)
+    if (failure) toast.error(`Draft could not be saved in this browser: ${failure}`)
+  }
+
+  const discardClosed = (id: string) => {
+    const failure = useStore.getState().discardClosedLaunchDraft(id)
+    if (failure) toast.error(`Draft could not be removed from this browser: ${failure}`)
   }
 
   const saveAccountDefault = () => saveLaunchDefaults((current) => ({
@@ -391,7 +416,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
     if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
-    if (useStore.getState().launchDraft?.id === draftID) discard()
+    // X or a restore during the launch moved this form to the closed drafts.
+    if (useStore.getState().closedLaunchDrafts.some((kept) => kept.id === draftID)) discardClosed(draftID)
+    if (useStore.getState().launchDraft?.id === draftID) discard(false)
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
     const lowered = asked && given ? loweredText(asked, given) : ''
     const held = lowered ? `, within the server limit: ${lowered}` : ''
@@ -599,7 +626,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     return (
       <PhoneLaunchSheet
         open={open}
-        onClose={discard}
+        onClose={() => discard(true)}
+        onDelete={reopened ? () => discard(false) : undefined}
         onSubmit={submitIfReady}
         onKeyDown={launchKeyDown}
         task={task}
@@ -638,7 +666,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   }
 
   return (
-    <Dialog open={open} modal={false} onOpenChange={(next) => { if (!next) discard() }}>
+    <Dialog open={open} modal={false} onOpenChange={(next) => { if (!next) discard(true) }}>
       <SlideOut open={open} width={`${visibleLaunchWidth}px`}>
       <DialogPrimitive.Content
         {...returnFocus}
@@ -659,7 +687,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           if ((choiceEdited.current || restored) && harness && useStore.getState().identityKey === identityKey) {
             rememberChoice(harness, mode, model.trim())
           }
-          discard()
+          discard(false)
         }}
         onEscapeKeyDown={(event) => { event.preventDefault(); collapse() }}
         onInteractOutside={(event) => event.preventDefault()}
@@ -674,6 +702,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1 [&>*]:shrink-0"
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
+          {closedOffer}
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
           <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} images={imagesOffered ? pictures : undefined} />
@@ -687,14 +716,16 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           <div className="min-w-0 max-sm:order-last sm:mr-auto">
             <WorkspaceLine workspace={workspace} />
           </div>
-          <Button variant="secondary" onClick={discard}>Cancel</Button>
+          {reopened
+            ? <Button variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={() => discard(false)}>Delete draft</Button>
+            : <Button variant="secondary" onClick={() => discard(false)}>Cancel</Button>}
           <Button type="submit" form="launch-form" disabled={launchDisabled}>
             {launchLabel}
             <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
           </Button>
         </DialogFooter>
         <DialogPrimitive.Close asChild>
-          <Button variant="ghost" size="icon-sm" label="Close" className="absolute top-2 right-2 z-20">
+          <Button variant="ghost" size="icon-sm" label="Close" hint="Close, keeping a task as a draft" className="absolute top-2 right-2 z-20">
             <X />
           </Button>
         </DialogPrimitive.Close>

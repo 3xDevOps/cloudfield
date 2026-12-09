@@ -1,4 +1,4 @@
-import { clearLaunchDraft, launchDraftLinkStatusPending, readLaunchDraft } from '@/components/launch/draft'
+import { clearLaunchDraft, launchDraftLinkStatusPending, readClosedLaunchDrafts, readLaunchDraft } from '@/components/launch/draft'
 import { bareVersion } from '@/lib/format'
 import { compareVersions } from '@/lib/version'
 import type { ConnectionState } from '@/lib/stream'
@@ -231,7 +231,7 @@ export interface ServerSlice {
   reconnect: () => void
 }
 
-export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
+export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
   const resetConnection = () =>
     set({
       connection: 'connecting',
@@ -271,51 +271,60 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
     setAgentList: (identity, agents) => set({ agentList: { identity, agents } }),
     setInfo: (info) => set({ info }),
     // Text shared to the last member's launch form is not the next member's.
-    setIdentityKey: (identityKey) => set((s) => {
-      if (s.identityKey === identityKey) return { identityKey }
-      const edgeLinked = Boolean(s.linkStatus?.edge_url)
-      const linkStatusPending = s.capabilities === null || (s.capabilities.local?.includes('link.status') && !s.linkStatus)
-      const restored = readLaunchDraft(identityKey, !edgeLinked && !linkStatusPending)
-      const storageError = edgeLinked ? clearLaunchDraft(identityKey) : null
-      const inMemoryDraft = s.identityKey === null ? s.launchDraft : null
-      const runViewMemory = s.savedRunViews[identityKey] ?? {}
-      const runPanelMemory = s.savedRunPanels[identityKey] ?? {}
-      const saved = s.savedTiles[identityKey] ?? emptyTiles()
-      const files = s.fileTabs.length === 0 ? s.savedFileTabs[identityKey] : undefined
-      const tiles = s.route.name === 'run' && s.route.params.runId
-        ? routeTiles(saved, s.route.params, { ...viewContext(s), memory: runViewMemory }, runPanelMemory[s.route.params.runId])
-        : saved
-      return {
-        identityKey,
-        ...(files && { fileTabs: files.tabs, activeFileKey: files.active }),
-        launchDefaults: s.savedLaunchDefaults[identityKey] ?? {},
-        runViewMemory,
-        runPanelMemory,
-        tiles,
-        savedTiles: { ...s.savedTiles, [identityKey]: tiles },
-        paletteLaunchTask: '',
-        paletteLaunchLinear: null,
-        paletteLaunchFollowUp: null,
-        launchDraft: inMemoryDraft ?? restored.draft,
-        launchDraftError: inMemoryDraft ? null : storageError
-          ? `Could not remove launch draft from this browser: ${storageError}`
-          : linkStatusPending ? launchDraftLinkStatusPending : restored.error,
-      }
-    }),
-    setCapabilities: (capabilities) => set((s) => {
-      if (s.launchDraftError !== launchDraftLinkStatusPending || !s.identityKey || capabilities === null) return { capabilities }
-      if (capabilities.local?.includes('link.status') && !s.linkStatus) return { capabilities }
-      if (s.paletteDialog === 'launch' || s.launchDraft) return { capabilities }
-      if (s.linkStatus?.edge_url) {
-        const error = clearLaunchDraft(s.identityKey)
+    setIdentityKey: (identityKey) => {
+      set((s) => {
+        if (s.identityKey === identityKey) return { identityKey }
+        const edgeLinked = Boolean(s.linkStatus?.edge_url)
+        const linkStatusPending = s.capabilities === null || (s.capabilities.local?.includes('link.status') && !s.linkStatus)
+        const restored = readLaunchDraft(identityKey, !edgeLinked && !linkStatusPending)
+        const closed = readClosedLaunchDrafts(identityKey, !edgeLinked && !linkStatusPending)
+        const storageError = edgeLinked ? clearLaunchDraft(identityKey) : null
+        const inMemoryDraft = s.identityKey === null ? s.launchDraft : null
+        const inMemoryClosed = s.identityKey === null ? s.closedLaunchDrafts : []
+        const runViewMemory = s.savedRunViews[identityKey] ?? {}
+        const runPanelMemory = s.savedRunPanels[identityKey] ?? {}
+        const saved = s.savedTiles[identityKey] ?? emptyTiles()
+        const files = s.fileTabs.length === 0 ? s.savedFileTabs[identityKey] : undefined
+        const tiles = s.route.name === 'run' && s.route.params.runId
+          ? routeTiles(saved, s.route.params, { ...viewContext(s), memory: runViewMemory }, runPanelMemory[s.route.params.runId])
+          : saved
         return {
-          capabilities,
-          launchDraftError: error ? `Could not remove launch draft from this browser: ${error}` : null,
+          identityKey,
+          ...(files && { fileTabs: files.tabs, activeFileKey: files.active }),
+          launchDefaults: s.savedLaunchDefaults[identityKey] ?? {},
+          runViewMemory,
+          runPanelMemory,
+          tiles,
+          savedTiles: { ...s.savedTiles, [identityKey]: tiles },
+          paletteLaunchTask: '',
+          paletteLaunchLinear: null,
+          paletteLaunchFollowUp: null,
+          launchDraft: inMemoryDraft ?? restored.draft,
+          closedLaunchDrafts: [...inMemoryClosed, ...closed.drafts],
+          launchDraftError: inMemoryDraft ? null : storageError
+            ? `Could not remove launch draft from this browser: ${storageError}`
+            : linkStatusPending ? launchDraftLinkStatusPending : restored.error ?? closed.error,
         }
-      }
-      const restored = readLaunchDraft(s.identityKey)
-      return { capabilities, launchDraft: restored.draft, launchDraftError: restored.error }
-    }),
+      })
+      get().syncClosedLaunchDrafts()
+    },
+    setCapabilities: (capabilities) => {
+      set((s) => {
+        if (s.launchDraftError !== launchDraftLinkStatusPending || !s.identityKey || capabilities === null) return { capabilities }
+        if (capabilities.local?.includes('link.status') && !s.linkStatus) return { capabilities }
+        if (s.paletteDialog === 'launch' || s.launchDraft) return { capabilities }
+        if (s.linkStatus?.edge_url) {
+          const error = clearLaunchDraft(s.identityKey)
+          return {
+            capabilities,
+            launchDraftError: error ? `Could not remove launch draft from this browser: ${error}` : null,
+          }
+        }
+        const restored = readLaunchDraft(s.identityKey)
+        return { capabilities, launchDraft: restored.draft, launchDraftError: restored.error }
+      })
+      get().syncClosedLaunchDrafts()
+    },
     setConnection: (connection) => set({ connection }),
     noteSeq: (seq) =>
       set((s) => (seq > s.lastSeq ? { lastSeq: seq } : {})),
