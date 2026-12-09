@@ -50,7 +50,7 @@ export function NoGitHubNotice({ client, members, signIns }: { client: Api; memb
   )
 }
 
-/** member.identity.link links only the caller's own member; for anyone else the server console does it. */
+/** The dashboard links only your own member; a super admin links another's with the CLI's --member. */
 function AttachDialog({ member, onClose }: { member: Member; onClose: () => void }) {
   const [who, setWho] = useState('')
   const login = githubLoginOf(who)
@@ -61,14 +61,14 @@ function AttachDialog({ member, onClose }: { member: Member; onClose: () => void
         <DialogHeader>
           <DialogTitle>Attach a GitHub account to {member.display_name}</DialogTitle>
           <DialogDescription>
-            Enter {member.display_name}&apos;s GitHub username, then run this on the server. It prints a link for {member.display_name} to open while
-            signed in to GitHub.
+            Enter {member.display_name}&apos;s GitHub username, then run this from a linked terminal. It prints a link for {member.display_name} to
+            open while signed in to GitHub.
           </DialogDescription>
         </DialogHeader>
         <FormField label="Their GitHub username" error={who.trim() && !login ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : undefined}>
           <AtInput value={who} onChange={setWho} />
         </FormField>
-        {login && <CopyableCommand command={`sudo cloudfield-server member link ${member.id} --github ${login}`} wrap />}
+        {login && <CopyableCommand command={`cloudfield member link --github ${login} --member ${member.id}`} wrap />}
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>Done</Button>
         </DialogFooter>

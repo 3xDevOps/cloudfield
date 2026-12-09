@@ -9072,11 +9072,9 @@ A super admin sees **<name> can't sign in**, or **N members can't sign
 in**, above the people list for the members whose sign-ins hold neither a
 GitHub account nor a tailnet login. Each has **Attach GitHub account**: for
 the viewer's own member it opens **Link a GitHub account** (below); for
-another member, a field for their GitHub username and the server console
-command
-`sudo cloudfield-server member link <member-id> --github <login>`
-([teams.md](teams.md#link-or-merge-sign-ins)), since `member.identity.link`
-links only the caller's own member.
+another member, a field for their GitHub username and the command
+`cloudfield member link --github <login> --member <member-id>` to run from
+a linked terminal ([teams.md](teams.md#link-or-merge-sign-ins)).
 
 **Invitations** lists the open invitations: `@login` or the email, the role
 (or **Links to <member>** for a link made in Profile), the workspaces it

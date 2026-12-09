@@ -134,10 +134,11 @@ member it names, with no confirmation: open only a link you made yourself, and
 never send your own link to someone else as an invitation.
 
 A member who signed in only with an SSH key before GitHub sign-in can no
-longer sign in at all. The server lists each one when it starts, and `sudo
-cfd-server edge status` lists them too. Link them a GitHub account to keep
+longer sign in at all. The server lists each one when it starts, `sudo
+cfd-server edge status` lists them too, and a super admin sees them on
+**Members** under **can't sign in**. Link them a GitHub account to keep
 their member, its sessions and workspaces. A super admin does it from any
-sign-in:
+sign-in, and **Attach GitHub account** there gives the command:
 
 ```sh
 cfd member link --github dana --member <member-id>
