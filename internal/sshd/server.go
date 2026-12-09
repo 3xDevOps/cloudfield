@@ -15,15 +15,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/signing"
@@ -33,21 +30,6 @@ import (
 // memberIDExtension is the ssh.Permissions extension carrying the
 // authenticated member's ID.
 const memberIDExtension = "aether-member-id"
-
-// bootstrapKeyExtension is the ssh.Permissions extension carrying the
-// marshaled authorized key of a fresh-server bootstrap candidate. The
-// member row is created only after the handshake completes, because the
-// publickey callback also fires for unsigned acceptability probes and
-// must stay side-effect-free for unproven keys.
-const bootstrapKeyExtension = "aether-bootstrap-key"
-
-// inviteCodeExtension / inviteKeyExtension carry a validated invite code
-// and the candidate public key until handleConn burns the invite and
-// creates the collaborator (same deferred-write pattern as bootstrap).
-const (
-	inviteCodeExtension = "aether-invite-code"
-	inviteKeyExtension  = "aether-invite-key"
-)
 
 const (
 	// defaultHandshakeTimeout bounds how long an unauthenticated TCP
@@ -98,16 +80,17 @@ type Config struct {
 	Secrets *secretstore.Store
 
 	// WhoIs resolves connections to tailnet identities via tailscaled;
-	// nil disables tailnet auth entirely (key auth only). WhoIs runs
-	// once per connection, in the "none" auth attempt every SSH client sends first;
-	// on any failure auth falls back to the publickey path.
+	// nil disables tailnet sign-in and the tailnet checks of hosts. WhoIs
+	// runs once per connection, in the "none" auth attempt every SSH
+	// client sends first; on any failure auth falls back to the publickey
+	// path, a signed-in device's key.
 	WhoIs WhoIsResolver
 	// TailnetAutoJoin registers unknown tailnet identities as approved
 	// members instead of pending ones.
 	TailnetAutoJoin bool
-	// TailnetRequireKey additionally requires pubkey verification on
-	// tailnet connections (second factor for shared machines).
-	TailnetRequireKey bool
+	// NoTailnetSignIn refuses sign-in by tailnet login while WhoIs still
+	// checks hosts.
+	NoTailnetSignIn bool
 	// TailnetHostname is the server's MagicDNS name, discovered once at
 	// startup by the reachability package; empty when the server is not
 	// on a tailnet. Reported verbatim by server.info.
@@ -115,9 +98,6 @@ type Config struct {
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
 
-	// InvitesDir holds one-time invite files (<data>/invites). Empty
-	// disables member.invite and invite-code joins.
-	InvitesDir string
 	// MergedDir receives the home of each member a merge absorbs, in
 	// <MergedDir>/<merge id>/home (<data>/merged). Empty leaves homes in
 	// place.
@@ -377,7 +357,7 @@ func New(cfg Config) (*Server, error) {
 		tailscaledSocket: DefaultTailscaledSocket,
 	}
 	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate, VerifiedPublicKeyCallback: s.verifiedKey}
-	if cfg.WhoIs != nil {
+	if cfg.WhoIs != nil && !cfg.NoTailnetSignIn {
 		sc.NoClientAuth = true
 		sc.NoClientAuthCallback = s.authenticateTailnet
 	}
@@ -394,127 +374,31 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 			return s.authenticateHost(ctx, cm, key, kind)
 		}
 	}
-	keyLine := string(ssh.MarshalAuthorizedKey(key))
-	m, err := s.cfg.Store.GetMemberByPublicKey(ctx, keyLine)
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			return nil, fmt.Errorf("sshd: resolve public key: %w", err)
-		}
-		if err := s.refuseHostKey(ctx, keyLine); err != nil {
-			return nil, err
-		}
-		if perms, ok, derr := s.directDevice(ctx, key); derr != nil || ok {
-			return perms, derr
-		}
-		// Fresh server: accept the key for admin bootstrap, but create
-		// nothing yet. x/crypto/ssh also calls this callback for the
-		// unsigned acceptability probe, so any store write here would
-		// let an attacker wedge bootstrap with a key nobody holds. The
-		// registration happens in handleConn, after the handshake has
-		// proven possession of the private key.
-		fresh, ferr := s.storeIsFresh(ctx)
-		if ferr != nil {
-			return nil, ferr
-		}
-		if fresh {
-			// With an edge the claim code admits remote first admins, so a
-			// key needs a loopback address: anyone who can reach the port
-			// before the owner claims would otherwise become admin.
-			if edge := s.currentEdgeOwner(); edge != nil && !fromLoopback(cm) {
-				return nil, &ssh.BannerError{
-					Err:     errors.New("sshd: a fresh server with an edge takes its first admin key only from loopback"),
-					Message: firstAdminBanner(edge.Origin(), cm),
-				}
-			}
-			// Without an edge, a tailnet server's port can still be open
-			// beyond the tailnet, so the first admin key must come over the
-			// tailnet or from loopback too.
-			if s.cfg.WhoIs != nil && !fromLoopback(cm) {
-				if _, err := s.cfg.WhoIs.WhoIs(ctx, cm.RemoteAddr().String()); err != nil {
-					return nil, &ssh.BannerError{
-						Err:     fmt.Errorf("sshd: a fresh tailnet server takes its first admin key only over the tailnet or from loopback: %w", err),
-						Message: "this server has no admin yet and takes the first one over its tailnet: link it from a device on the tailnet, or on the server itself\n",
-					}
-				}
-			}
-			return &ssh.Permissions{Extensions: map[string]string{bootstrapKeyExtension: keyLine}}, nil
-		}
-		if cm != nil {
-			if code, _, ok := parseInviteUser(cm.User()); ok && s.inviteUsable(code) {
-				return &ssh.Permissions{Extensions: map[string]string{
-					inviteCodeExtension: code,
-					inviteKeyExtension:  keyLine,
-				}}, nil
-			}
-		}
-		return nil, &ssh.BannerError{
-			Err:     errors.New("sshd: unknown public key"),
-			Message: "no Cloudfield member for this key\n",
-		}
-	}
-	return &ssh.Permissions{Extensions: map[string]string{memberIDExtension: string(m.ID)}}, nil
-}
-
-func fromLoopback(cm ssh.ConnMetadata) bool {
-	addr, ok := cm.RemoteAddr().(*net.TCPAddr)
-	return ok && addr.IP.IsLoopback()
-}
-
-// The CLI folds a banner onto one line, so every command is quoted. A
-// claim code names no edge, so a server on another edge needs --edge on
-// both client commands. The banner comes before the client gate, so a
-// client older than the cloudfield command is told aether.
-func firstAdminBanner(origin string, cm ssh.ConnMetadata) string {
-	edge := ""
-	if !edgeclient.Hosted(origin) {
-		edge = " --edge " + origin
-	}
-	_, port, _ := net.SplitHostPort(cm.LocalAddr().String())
-	cli := "cloudfield"
-	if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
-		cli = "aether"
-	}
-	return fmt.Sprintf("%[3]s, so it takes its first admin by SSH key only from itself or through an SSH tunnel.\n"+
-		"Claim it with a code instead: on the server run `sudo %[4]s edge claim-code`; on this machine run `%[5]s login%[1]s`, then `%[5]s link --claim <code>%[1]s`.\n"+
-		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `%[5]s link 127.0.0.1:%[2]s`.\n",
-		edge, port, protocol.FirstAdminRefusal, selfupdate.ServerCommand(), cli)
-}
-
-// storeIsFresh reports whether no member exists yet (bootstrap window).
-func (s *Server) storeIsFresh(ctx context.Context) (bool, error) {
-	members, err := s.cfg.Store.ListMembers(ctx)
-	if err != nil {
-		return false, fmt.Errorf("sshd: bootstrap: %w", err)
-	}
-	return len(members) == 0, nil
-}
-
-// bootstrapKeyMember registers the first key to contact a fresh server as
-// the super admin member, only after the SSH handshake verified its signature.
-// Freshness is re-checked under registerMu: if another identity won the
-// race the connection is rejected, exactly as an unknown key would be.
-func (s *Server) bootstrapKeyMember(ctx context.Context, user, keyLine string) (*domain.Member, error) {
-	s.registerMu.Lock()
-	defer s.registerMu.Unlock()
-	fresh, err := s.storeIsFresh(ctx)
-	if err != nil {
+	if err := s.refuseHostKey(ctx, string(ssh.MarshalAuthorizedKey(key))); err != nil {
 		return nil, err
 	}
-	if !fresh {
-		return nil, store.ErrNotFound
+	if perms, ok, err := s.directDevice(ctx, key); err != nil || ok {
+		return perms, err
 	}
-	m := &domain.Member{
-		DisplayName: "admin",
-		PublicKey:   keyLine,
-		Color:       attribution.NextColor(nil),
-		Role:        domain.RoleSuperAdmin,
+	return nil, signInRefusal(cm)
+}
+
+// signInRefusal refuses a key that is no member's signed-in device: an SSH
+// key or an invite code, which a client from before GitHub sign-in still
+// offers and prints the banner of as it is. The banner comes before the
+// client gate, so a client older than the cloudfield command is told aether.
+func signInRefusal(cm ssh.ConnMetadata) error {
+	cli := "cloudfield"
+	if cm != nil {
+		if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
+			cli = "aether"
+		}
 	}
-	if err := s.cfg.Store.CreateMember(ctx, m); err != nil {
-		return nil, fmt.Errorf("sshd: bootstrap: %w", err)
+	return &ssh.BannerError{
+		Err: errors.New("sshd: the key is no member's signed-in device"),
+		Message: fmt.Sprintf("this server signs people in with GitHub, not SSH keys or invite codes: run `%[1]s login`, "+
+			"then `%[1]s link '<invite link>'` with the link an admin sends you\n", cli),
 	}
-	slog.Info("sshd: bootstrap: first member registered as super admin",
-		"member", m.ID, "key", fingerprintOf(keyLine), "user", user, "method", "publickey")
-	return m, nil
 }
 
 // fingerprintOf renders an authorized_keys line as a SHA256 fingerprint
@@ -783,32 +667,13 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 	}
 }
 
-// directIdentity resolves a direct or tailnet connection. The signature is
-// proven now: perform any deferred bootstrap or invite registration.
-// Losing the freshness race mid-handshake is handled exactly like an
-// unknown key - the connection is dropped.
-func (s *Server) directIdentity(ctx context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
+// directIdentity resolves a direct or tailnet connection: a signed-in
+// device's key or a tailnet login.
+func (s *Server) directIdentity(_ context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
 	ext := sconn.Permissions.Extensions
-	if member := domain.MemberID(ext[memberIDExtension]); member != "" {
-		return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}, nil
+	member := domain.MemberID(ext[memberIDExtension])
+	if member == "" {
+		return connIdentity{}, errors.New("sshd: connection authenticated without a member")
 	}
-	if code, ok := sconn.Permissions.Extensions[inviteCodeExtension]; ok {
-		keyLine := sconn.Permissions.Extensions[inviteKeyExtension]
-		_, display, _ := parseInviteUser(sconn.User())
-		m, err := s.joinInviteMember(ctx, code, keyLine, display)
-		if err != nil {
-			slog.Warn("sshd: invite join failed; dropping connection", "error", err)
-			return connIdentity{}, err
-		}
-		return connIdentity{member: m.ID}, nil
-	}
-	if keyLine, ok := sconn.Permissions.Extensions[bootstrapKeyExtension]; ok {
-		m, err := s.bootstrapKeyMember(ctx, sconn.User(), keyLine)
-		if err != nil {
-			slog.Warn("sshd: deferred key bootstrap failed; dropping connection", "error", err)
-			return connIdentity{}, err
-		}
-		return connIdentity{member: m.ID}, nil
-	}
-	return connIdentity{}, errors.New("sshd: connection authenticated without a member")
+	return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}, nil
 }

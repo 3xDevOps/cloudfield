@@ -1,7 +1,7 @@
 // The first screen and the repository page on a phone.
 
 import { expect, test } from './mobile'
-import { unreachableClaimLink } from './harness/setup'
+import { signInAdmin, unreachableClaimLink } from './harness/setup'
 
 test('the sign-in screen fits a phone, and its button reaches the gateway', async ({
   page,
@@ -26,7 +26,7 @@ test('the repository page keeps its content inside the phone after a Git push', 
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   await alice.api.rpc('workspace.add', {
     name: 'project',
     base_branch: 'main',

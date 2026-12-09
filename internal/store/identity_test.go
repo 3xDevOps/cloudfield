@@ -43,11 +43,11 @@ func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
 
-	m1, err := db.GetMemberByPublicKey(ctx, key)
+	m1, err := db.GetMember(ctx, "m1")
 	if err != nil {
-		t.Fatalf("GetMemberByPublicKey: %v", err)
+		t.Fatalf("GetMember: %v", err)
 	}
-	if m1.ID != "m1" || m1.Role != domain.RoleSuperAdmin || m1.Image != "img:1" || m1.GitEmail != "ada@example.com" {
+	if m1.PublicKey != key || m1.Role != domain.RoleSuperAdmin || m1.Image != "img:1" || m1.GitEmail != "ada@example.com" {
 		t.Fatalf("m1 after migration = %+v", m1)
 	}
 	m2, err := db.GetMemberByTailnetLogin(ctx, "bob@example.com")
@@ -72,9 +72,6 @@ func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
 	var fk int
 	if err := db.db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys after migration = %d, %v; want 1", fk, err)
-	}
-	if err := db.CreateMember(ctx, &domain.Member{DisplayName: "x", Color: "#000000", Role: domain.RoleViewer}); err == nil {
-		t.Fatal("CreateMember without key or tailnet login succeeded")
 	}
 }
 

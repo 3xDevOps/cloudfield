@@ -1268,7 +1268,7 @@ func newTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 	return newTestEnvWithSigner(t, mod, newSigner(t))
 }
 
-// newFreshTestEnv uses an unseeded store, for bootstrap tests.
+// newFreshTestEnv uses an unseeded store, for a server with no member yet.
 func newFreshTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 	t.Helper()
 	return buildTestEnv(t, mod, newSigner(t), false, false)

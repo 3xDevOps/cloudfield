@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -380,10 +381,37 @@ cloudfield workspace add demo </dev/null`); err != nil {
 }
 
 // clientWorkspaces lists the workspaces through the client, which checks
-// the host key it pinned at link.
+// the host key it pinned at link. A server built from this tree signs in
+// no SSH key, so on its refusal trial's key becomes a signed-in device
+// first, and the list is asked again.
 func (h *systemdHost) clientWorkspaces() (string, error) {
 	h.t.Helper()
+	out, err := h.run("trial", "cloudfield workspace list </dev/null")
+	if err == nil || !strings.Contains(out, "this server signs people in with GitHub") {
+		return out, err
+	}
+	h.seedTrialDevice()
 	return h.run("trial", "cloudfield workspace list </dev/null")
+}
+
+// seedTrialDevice makes trial's SSH key the approved device of a super
+// admin who signs in with GitHub, as signing in on trial's machine leaves
+// it once an admin linked the account: the released client offers that
+// key at the server's address, where a device key signs in. The server's
+// data directory is the one its options name.
+func (h *systemdHost) seedTrialDevice() {
+	h.t.Helper()
+	seed := filepath.Join(h.t.TempDir(), "seedmember")
+	build := exec.Command("go", "build", "-o", seed, "./internal/store/storetest/seedmember")
+	build.Dir = repoRoot(h.t)
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		h.t.Fatalf("build seedmember: %v\n%s", err, out)
+	}
+	h.copyIn(seed, "/root/seedmember")
+	h.must(`dir=$(mktemp -d) && mkdir -m 700 "$dir/aether" && install -m 600 ~trial/.ssh/id_ed25519 "$dir/aether/edge-device-key"
+data=$(cloudfield-server config show | awk '$1 == "data-dir" {print $2}')
+AETHER_CONFIG_DIR="$dir" /root/seedmember --data-dir "$data" --name trial --role super_admin >/dev/null`)
 }
 
 func (h *systemdHost) rows(db string) string {

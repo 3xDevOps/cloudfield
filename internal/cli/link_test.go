@@ -32,34 +32,6 @@ func TestNormalizeAddr(t *testing.T) {
 	}
 }
 
-func TestSavedKeyCarriesForward(t *testing.T) {
-	prev := Config{
-		Addr: "old:2222",
-		Key:  "/keys/default",
-		Links: []NamedLink{
-			{Name: "prod", Addr: "prod:2222", Key: "/keys/prod"},
-			{Name: "staging", Addr: "staging:2222"},
-		},
-	}
-	cases := []struct {
-		name string
-		want string
-	}{
-		{name: "", want: "/keys/default"},
-		{name: "prod", want: "/keys/prod"},
-		{name: "staging", want: "/keys/default"},
-		{name: "new", want: "/keys/default"},
-	}
-	for _, tc := range cases {
-		if got := savedKey(prev, tc.name); got != tc.want {
-			t.Errorf("savedKey(%q) = %q, want %q", tc.name, got, tc.want)
-		}
-	}
-	if got := savedKey(Config{}, "prod"); got != "" {
-		t.Errorf("savedKey on first link = %q, want empty", got)
-	}
-}
-
 func TestLinkConfig(t *testing.T) {
 	prev := Config{Addr: "old:2222", Links: []NamedLink{{Name: "prod", Addr: "old:2222"}}}
 	fresh := Config{Addr: "new:2222", User: "aether", Repo: "/src/repo"}
@@ -68,7 +40,7 @@ func TestLinkConfig(t *testing.T) {
 		t.Fatalf("no-name linkConfig = %+v", got)
 	}
 	got = linkConfig(fresh, prev, "staging")
-	want := NamedLink{Name: "staging", Addr: "new:2222", User: "aether", Repo: "/src/repo", AutoKey: true}
+	want := NamedLink{Name: "staging", Addr: "new:2222", User: "aether", Repo: "/src/repo"}
 	if len(got.Links) != 2 || got.Links[1] != want {
 		t.Fatalf("snapshot = %+v, want %+v", got.Links, want)
 	}
@@ -107,11 +79,6 @@ func TestLinkConfigKeepsReplacedAddressDefault(t *testing.T) {
 	if got := linkConfig(Config{Addr: "a:2222", User: "aether"}, a, ""); len(got.Links) != 0 {
 		t.Fatalf("re-linking the same address kept %+v", got.Links)
 	}
-	stale := linkConfig(Config{Addr: "b:2222", User: "aether"}, a, "")
-	stale = linkConfig(Config{Addr: "a:2222", User: "aether", Key: "/k2"}, stale, "")
-	if got, _ := linkConfig(Config{Addr: "c:2222", User: "aether"}, stale, "").Named("a:2222"); got.Key != "/k2" {
-		t.Fatalf("the kept link has key %q, want the one a:2222 was last linked with", got.Key)
-	}
 	back := linkConfig(Config{Addr: "a:2222", User: "aether"}, linkConfig(Config{Addr: "b:2222", User: "aether"}, a, ""), "")
 	if got, _ := linkConfig(Config{Addr: "b:2222", User: "aether"}, back, "").Named("a:2222"); got.Repo != "/src/a" {
 		t.Fatalf("linking back and forth left the kept link with clone %q, want /src/a", got.Repo)
@@ -145,45 +112,6 @@ func TestLinkConfigKeepsReplacedEdgeDefault(t *testing.T) {
 	}
 	if got := linkConfig(Config{User: "aether", EdgeURL: "https://other.example", ServerID: "aaaa"}, a, ""); len(got.Links) != 0 {
 		t.Fatalf("relinking the same server kept its old link: %+v", got.Links)
-	}
-}
-
-func TestLinkKeyPersistsAndRelinks(t *testing.T) {
-	home := testhome.Isolate(t)
-	key := testhome.Ed25519Key(t)
-	private := filepath.Join(home, "work_key")
-	signer := testhome.WriteSSHKey(t, private, key, "")
-	public := private + ".pub"
-	if err := os.WriteFile(public, ssh.MarshalAuthorizedKey(signer.PublicKey()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(home)
-	got, err := linkKey("work_key", Config{}, "")
-	if err != nil {
-		t.Fatalf("linkKey(work_key): %v", err)
-	}
-	if got != private {
-		t.Fatalf("linkKey = %q, want %q", got, private)
-	}
-	cfg := linkConfig(Config{Addr: "h:2222", User: "aether", Key: private}, Config{}, "prod")
-	if cfg.Key != private || len(cfg.Links) != 1 || cfg.Links[0].Key != private || cfg.Links[0].AutoKey {
-		t.Fatalf("saved config = %+v", cfg)
-	}
-	if got, _ = linkKey("", cfg, "prod"); got != private {
-		t.Errorf("prod relink key = %q, want %q", got, private)
-	}
-	if got, err = linkKey("auto", cfg, "prod"); err != nil || got != "" {
-		t.Errorf("linkKey(auto) = %q, %v", got, err)
-	}
-	cleared := linkConfig(Config{Addr: "h:2222", User: "aether"}, cfg, "prod")
-	if cleared.Key != "" || len(cleared.Links) != 1 || cleared.Links[0].Key != "" || !cleared.Links[0].AutoKey {
-		t.Fatalf("config after auto = %+v", cleared)
-	}
-	if _, err := linkKey(public, Config{}, ""); err == nil || !strings.Contains(err.Error(), "is a public key") {
-		t.Errorf("linkKey(public) = %v, want public-key rejection", err)
-	}
-	if _, err := linkKey(filepath.Join(home, "missing"), Config{}, ""); err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Errorf("linkKey(missing) = %v, want not found", err)
 	}
 }
 
@@ -328,7 +256,6 @@ func TestGitURLWorkspaceComparesHostAndWorkspace(t *testing.T) {
 // past its context.
 func TestLinkEndsWhenServerInfoIsNeverAnswered(t *testing.T) {
 	testhome.Isolate(t)
-	disableAgent(t)
 	signer, err := ssh.NewSignerFromKey(testhome.Ed25519Key(t))
 	if err != nil {
 		t.Fatal(err)

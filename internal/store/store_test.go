@@ -331,7 +331,7 @@ func TestWorkspaceNilEnvRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMemberCRUDAndPublicKeyLookup(t *testing.T) {
+func TestMemberCRUD(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -354,17 +354,6 @@ func TestMemberCRUDAndPublicKeyLookup(t *testing.T) {
 	got.Access = m.Access
 	if !reflect.DeepEqual(got, m) {
 		t.Fatalf("member round-trip: got %+v, want %+v", got, m)
-	}
-
-	byKey, err := db.GetMemberByPublicKey(ctx, key)
-	if err != nil {
-		t.Fatalf("GetMemberByPublicKey: %v", err)
-	}
-	if byKey.ID != m.ID {
-		t.Fatalf("GetMemberByPublicKey returned %s, want %s", byKey.ID, m.ID)
-	}
-	if _, kerr := db.GetMemberByPublicKey(ctx, testKey(t, "")); !errors.Is(kerr, ErrNotFound) {
-		t.Fatalf("GetMemberByPublicKey for unknown key: %v, want ErrNotFound", kerr)
 	}
 
 	m.DisplayName = "Ada Lovelace"
@@ -442,9 +431,6 @@ func TestMemberInvalidPublicKeyRejected(t *testing.T) {
 	if err := db.CreateMember(ctx, m); err == nil {
 		t.Fatal("CreateMember accepted a malformed public key")
 	}
-	if _, err := db.GetMemberByPublicKey(ctx, "not a key"); err == nil || errors.Is(err, ErrNotFound) {
-		t.Fatalf("GetMemberByPublicKey with malformed key: %v, want parse error", err)
-	}
 }
 
 func TestMemberPublicKeyNormalization(t *testing.T) {
@@ -459,16 +445,6 @@ func TestMemberPublicKeyNormalization(t *testing.T) {
 	}
 	if m.PublicKey != bare {
 		t.Fatalf("stored PublicKey = %q, want normalized %q", m.PublicKey, bare)
-	}
-
-	for _, lookup := range []string{bare, bare + " ada@desktop", "  " + bare + " x\n"} {
-		got, err := db.GetMemberByPublicKey(ctx, lookup)
-		if err != nil {
-			t.Fatalf("GetMemberByPublicKey(%q): %v", lookup, err)
-		}
-		if got.ID != m.ID {
-			t.Fatalf("GetMemberByPublicKey(%q) returned %s, want %s", lookup, got.ID, m.ID)
-		}
 	}
 
 	dup := &domain.Member{DisplayName: "B", PublicKey: bare + " other@host", Color: "#000", Role: domain.RoleViewer}
@@ -532,10 +508,11 @@ func TestMemberTailnetIdentity(t *testing.T) {
 		t.Fatalf("duplicate tailnet login: %v, want ErrConflict", dupErr)
 	}
 
-	// Both identities empty is rejected.
-	empty := &domain.Member{DisplayName: "Ghost", Color: "#000", Role: domain.RoleViewer}
-	if emptyErr := db.CreateMember(ctx, empty); emptyErr == nil {
-		t.Fatal("CreateMember accepted a member with no identity at all")
+	// A member with neither signs in with the GitHub identity bound to it
+	// after.
+	github := &domain.Member{DisplayName: "Gita", Color: "#000", Role: domain.RoleViewer}
+	if createErr := db.CreateMember(ctx, github); createErr != nil {
+		t.Fatalf("member with neither a key nor a tailnet login: %v", createErr)
 	}
 
 	if approveErr := db.ApproveMember(ctx, m.ID, ""); approveErr != nil {
@@ -590,11 +567,11 @@ func TestMemberTailnetMigrationPreservesRows(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ctx := context.Background()
-	got, err := db.GetMemberByPublicKey(ctx, key)
+	got, err := db.GetMember(ctx, "m1")
 	if err != nil {
-		t.Fatalf("GetMemberByPublicKey after migration: %v", err)
+		t.Fatalf("GetMember after migration: %v", err)
 	}
-	if got.ID != "m1" || got.TailnetLogin != "" || got.Pending || got.DisplayName != "Ada" {
+	if got.PublicKey != key || got.TailnetLogin != "" || got.Pending || got.DisplayName != "Ada" {
 		t.Fatalf("migrated member = %+v", got)
 	}
 	r, err := db.GetRun(ctx, "r1")

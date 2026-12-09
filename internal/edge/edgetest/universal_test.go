@@ -351,10 +351,10 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 		t.Fatalf("alice's connectors on server 2 = %+v %v, want one bound to her GitHub account and no device", conns, err)
 	}
 	grant := sshd.ConnectorGrant{Member: conns[0].Member, Provider: conns[0].Provider, Subject: conns[0].Subject}
-	_, perr := s2.ssh.ConnectorLocal(grant, conns[0].ID, "Test client", conns[0].Scopes).Call(t.Context(), protocol.MethodMemberInvite, json.RawMessage(`{}`))
-	if want := "member.invite: Test client connector " + conns[0].ID +
+	_, perr := s2.ssh.ConnectorLocal(grant, conns[0].ID, "Test client", conns[0].Scopes).Call(t.Context(), protocol.MethodMemberInvitationCreate, json.RawMessage(`{}`))
+	if want := "member.invitation.create: Test client connector " + conns[0].ID +
 		" cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI"; perr == nil || perr.Message != want {
-		t.Fatalf("member.invite through alice's connector = %v, want %q", perr, want)
+		t.Fatalf("member.invitation.create through alice's connector = %v, want %q", perr, want)
 	}
 	bobID := s1.memberOf(t, bob).ID
 	call[protocol.MemberIdentityRemoveResult](t, h.control(al, s1), protocol.MethodMemberIdentityRemove, protocol.MemberIdentityRemoveParams{

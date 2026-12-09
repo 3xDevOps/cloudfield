@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -301,14 +299,11 @@ func TestMergeRefusals(t *testing.T) {
 	e, whois := mergeEnv(t, nil)
 	ctx := context.Background()
 	admin := controlClient(t, e)
-	viewerKey, viewer := addKeyMember(t, e, "Vi", domain.RoleViewer, false)
+	viewerKey, viewer := addMember(t, e, "Vi", domain.RoleViewer, false)
 	vi := controlAs(t, e, viewerKey)
-	kaiKey, _ := addKeyMember(t, e, "Kai", domain.RoleViewer, false)
 
 	wantRefusal(t, vi.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: mergeStart(t, vi)}, nil),
 		"already the same member")
-	wantRefusal(t, vi.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: mergeStart(t, controlAs(t, e, kaiKey))}, nil),
-		"both members have an SSH public key")
 
 	pending := addTailnetMember(t, e, "pat@example.com", domain.RoleViewer)
 	pending.Pending = true
@@ -531,34 +526,6 @@ func TestSelfLinkByNonAdmin(t *testing.T) {
 	}
 }
 
-// An invite code grants what its issuer could, so it stops working once
-// the issuer is no longer an admin, by member.role or a merge.
-func TestInviteCodeDiesWithItsIssuersAdminRole(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
-	asSuperAdmin(t, e)
-	_, zed := addMember(t, e, "Zed", domain.RoleAdmin, false)
-	code, _, err := mintInvite(dir, time.Hour, zed.ID, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = controlClient(t, e).Call(protocol.MethodMemberRole,
-		protocol.MemberRoleParams{MemberID: string(zed.ID), Role: string(domain.RoleViewer)}, nil); err != nil {
-		t.Fatal(err)
-	}
-	before, err := e.store.ListMembers(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c, derr := e.dialAs("invite:"+code, nil, ssh.PublicKeys(newSigner(t))); derr == nil {
-		_ = c.Wait()
-	}
-	if after, err := e.store.ListMembers(context.Background()); err != nil || len(after) != len(before) {
-		t.Fatalf("members after joining with a demoted admin's code = %d, %v; want %d", len(after), err, len(before))
-	}
-}
-
 // A merge that moved a home and signing key aside and never committed,
 // because the server stopped, gets both back at the next start; one that
 // fails while the server runs puts them back at once.
@@ -629,58 +596,6 @@ func TestRecoverMergeArchivesPutsBackAnUncommittedHome(t *testing.T) {
 	}
 	if _, err := os.Stat(empty); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("empty archive left behind: %v", err)
-	}
-}
-
-// An invite code an absorbed admin minted keeps working when the merged
-// member stays admin.
-func TestInviteCodeFollowsAMergedIssuer(t *testing.T) {
-	t.Parallel()
-	e, _ := mergeEnv(t, nil)
-	ctx := context.Background()
-	ms := e.store.(store.MergeStore)
-	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleSuperAdmin)
-	now := time.Now().UTC()
-	if err := ms.CreateMergeCode(ctx, tina.ID, "code", now, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := ms.PlanMerge(ctx, "code", e.member.ID, "", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pm, err := ms.ProposeMerge(ctx, store.MergeProposal{CodeHash: "code", Proposer: e.member.ID, Keep: tina.ID,
-		Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = ms.AcceptMerge(ctx, store.MergeAccept{ProposalID: pm.ProposalID, Caller: tina.ID, Digest: plan.Digest, Now: now}); err != nil {
-		t.Fatal(err)
-	}
-	if _, admin, err := e.srv.inviteIssuer(ctx, e.member.ID); err != nil || !admin {
-		t.Fatalf("issuer merged into an admin = %v, %v; want still an admin", admin, err)
-	}
-}
-
-// A merge that demotes an admin revokes their invite codes for good:
-// promoting the merged member again does not bring them back.
-func TestDemotingMergeRevokesInviteCodes(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e, whois := mergeEnv(t, func(c *Config) { c.InvitesDir = dir })
-	_, _ = addMember(t, e, "Zed", domain.RoleSuperAdmin, false)
-	code, _, err := mintInvite(dir, time.Hour, e.member.ID, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
-	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
-	admin := controlClient(t, e)
-	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
-	if _, err = mergeAccept(admin, proposal, false); err != nil {
-		t.Fatalf("accept: %v", err)
-	}
-	if inviteUsable(dir, code) {
-		t.Fatal("the demoted admin's invite code survived the merge")
 	}
 }
 

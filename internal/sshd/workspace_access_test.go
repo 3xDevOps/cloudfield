@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -364,63 +363,6 @@ func TestRolesAndRemovalAreSuperAdmins(t *testing.T) {
 		t.Fatalf("demote a super admin beside another: %v", err)
 	}
 	_ = wantErrCode(t, role(controlAs(t, e.testEnv, e.aKey), e.a.ID, domain.RoleAdmin), protocol.CodeDenied, "demote the last super admin")
-}
-
-// An admin's invite code names at least one workspace, only ones they
-// own; the member it admits is granted them. A workspace its issuer no
-// longer owns when the code is used is not granted.
-func TestInviteCodeGrantsTheIssuersWorkspaces(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newAccessEnv(t, func(c *Config) { c.InvitesDir = dir })
-	ctx := context.Background()
-	a, s := controlAs(t, e.testEnv, e.aKey), controlClient(t, e.testEnv)
-	invite := func(c *protocol.Client, ws ...domain.WorkspaceID) (protocol.MemberInviteResult, error) {
-		p := protocol.MemberInviteParams{}
-		for _, w := range ws {
-			p.WorkspaceIDs = append(p.WorkspaceIDs, string(w))
-		}
-		var out protocol.MemberInviteResult
-		return out, c.Call(protocol.MethodMemberInvite, p, &out)
-	}
-	_, err := invite(a)
-	_ = wantErrCode(t, err, protocol.CodeInvalidParams, "admin invite code with no workspace")
-	_, err = invite(a, e.wsA.ID, e.wsB.ID)
-	wantMissing(t, err, "admin invite code into B's workspace")
-	join := func(code string) *domain.Member {
-		t.Helper()
-		client, derr := e.dialAs("invite:"+code+":Jo", nil, ssh.PublicKeys(newSigner(t)))
-		if derr != nil {
-			t.Fatalf("invite dial: %v", derr)
-		}
-		t.Cleanup(func() { _ = client.Close() })
-		m, merr := e.db.GetMember(ctx, domain.MemberID(serverInfoMember(t, controlClientOn(t, client)).ID))
-		if merr != nil {
-			t.Fatal(merr)
-		}
-		return m
-	}
-	code, err := invite(a, e.wsA.ID)
-	if err != nil {
-		t.Fatalf("admin invite code into their workspace: %v", err)
-	}
-	if m := join(code.Code); !m.Access.Granted[e.wsA.ID] || len(m.Access.Granted) != 1 {
-		t.Fatalf("joined member's workspaces = %+v, want wsA", m.Access)
-	}
-
-	stale, err := invite(a, e.wsA.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Call(protocol.MethodWorkspaceOwnerSet, protocol.WorkspaceOwnerSetParams{WorkspaceID: string(e.wsA.ID), MemberID: string(e.b.ID)}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if m := join(stale.Code); len(m.Access.Granted) != 0 {
-		t.Fatalf("member admitted by a code whose issuer gave the workspace away has %+v, want none", m.Access)
-	}
-	if _, err := invite(s); err != nil {
-		t.Fatalf("super admin invite code with no workspace: %v", err)
-	}
 }
 
 // An admin invites collaborators and viewers into workspaces they own,

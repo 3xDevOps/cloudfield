@@ -24,7 +24,7 @@ import (
 )
 
 // localHandlers is the /local/v1 surface: verbs that need the user's
-// repository and SSH key, so only the local gateway offers them. The
+// repository and link, so only the local gateway offers them. The
 // capabilities endpoint advertises exactly the verbs dispatched here.
 var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *protocol.Error){
 	"daemon.install":      (*Gateway).localDaemonInstall,
@@ -158,8 +158,7 @@ func (s *localState) reload() (cli.Config, bool) {
 	}
 	// Repo and profile metadata do not affect Dial; keep live streams up
 	// when only those fields changed.
-	if s.cfg.Addr != cfg.Addr || s.cfg.User != cfg.User ||
-		s.cfg.Key != cfg.Key || s.cfg.KnownHosts != cfg.KnownHosts ||
+	if s.cfg.Addr != cfg.Addr || s.cfg.User != cfg.User || s.cfg.KnownHosts != cfg.KnownHosts ||
 		s.cfg.EdgeURL != cfg.EdgeURL || s.cfg.ServerID != cfg.ServerID {
 		return cfg, true
 	}
@@ -282,9 +281,8 @@ func defaultLink() *linkRef {
 
 func (g *Gateway) localLinkApply(_ *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
-		Addr   string `json:"addr"`
-		Invite string `json:"invite"`
-		Name   string `json:"name"`
+		Addr string `json:"addr"`
+		Name string `json:"name"`
 	}
 	if perr := decodeParams(body, &params); perr != nil {
 		return nil, perr
@@ -295,11 +293,7 @@ func (g *Gateway) localLinkApply(_ *http.Request, body []byte) (any, *protocol.E
 	prev := g.local.snapshot()
 	ctx, cancel := context.WithTimeout(g.ctx, dialTimeout)
 	defer cancel()
-	result, err := cli.Link(ctx, cli.LinkOptions{
-		Addr:   params.Addr,
-		Invite: params.Invite,
-		Name:   params.Name,
-	}, prev)
+	result, err := cli.Link(ctx, cli.LinkOptions{Addr: params.Addr, Name: params.Name}, prev)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
@@ -311,11 +305,10 @@ func (g *Gateway) localLinkApply(_ *http.Request, body []byte) (any, *protocol.E
 	}
 	cfg := result.Config
 	return struct {
-		Addr         string          `json:"addr"`
-		User         string          `json:"user"`
-		Member       protocol.Member `json:"member"`
-		KeyGenerated string          `json:"key_generated,omitempty"`
-	}{Addr: cfg.Addr, User: cfg.User, Member: result.Info.Member, KeyGenerated: result.KeyGenerated}, nil
+		Addr   string          `json:"addr"`
+		User   string          `json:"user"`
+		Member protocol.Member `json:"member"`
+	}{Addr: cfg.Addr, User: cfg.User, Member: result.Info.Member}, nil
 }
 
 // adoptLink saves a new link and swaps the gateway onto its connection,
@@ -981,10 +974,7 @@ func (g *Gateway) localDaemonInstall(_ *http.Request, body []byte) (any, *protoc
 	if repo == "" {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "repo is required (none linked)"}
 	}
-	// The daemon dials the same server as this gateway, so it needs the
-	// key `aether link --key` chose; without it the unit falls back to
-	// ~/.ssh/id_ed25519 and cannot authenticate.
-	link := syncd.Config{Server: params.Server, RepoPath: repo, KeyPath: linked.Key}
+	link := syncd.Config{Server: params.Server, RepoPath: repo}
 	if linked.ServerID != "" {
 		// An edge link's daemon dials the way the link does: its address,
 		// if any, then the edge, with the host key pinned to the server id.

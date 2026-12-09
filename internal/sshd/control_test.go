@@ -54,8 +54,8 @@ func TestAuthUnknownKeyRejected(t *testing.T) {
 		_ = client.Close()
 		t.Fatal("expected auth failure for unknown key")
 	}
-	if !strings.Contains(banner.String(), "no Cloudfield member for this key") {
-		t.Errorf("banner = %q, want it to name the missing member", banner.String())
+	if !strings.Contains(banner.String(), "this server signs people in with GitHub") {
+		t.Errorf("banner = %q, want it to name the way in", banner.String())
 	}
 }
 

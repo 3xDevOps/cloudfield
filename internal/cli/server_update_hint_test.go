@@ -53,10 +53,9 @@ func serveRefusingFeatures(t *testing.T) string {
 }
 
 func TestAServerWithoutAFeatureIsToldBothUpdateCommands(t *testing.T) {
-	disableAgent(t)
 	dir := t.TempDir()
 	conn, err := Dial(Config{
-		Addr: serveRefusingFeatures(t), Key: filepath.Join(dir, "missing-key"), KnownHosts: filepath.Join(dir, "known_hosts"),
+		Addr: serveRefusingFeatures(t), KnownHosts: filepath.Join(dir, "known_hosts"),
 	})
 	if err != nil {
 		t.Fatal(err)

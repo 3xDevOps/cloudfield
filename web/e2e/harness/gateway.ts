@@ -2,9 +2,8 @@
 // dashboard and proxies every call over that member's own SSH connection.
 //
 // Each gateway gets its own HOME and AETHER_CONFIG_DIR so its device key,
-// the SSH key and known_hosts entry a link by address writes, the link
-// config it saves and the agent profile it scans all belong to one member
-// and never touch the developer's own.
+// the link config it saves and the agent profile it scans all belong to
+// one member and never touch the developer's own.
 
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
@@ -23,16 +22,12 @@ export interface Gateway {
   url: string
   addr: string
   token: string
-  /** This member's home directory: SSH key, known_hosts, agent profiles. */
+  /** This member's home directory: git identity and agent profiles. */
   home: string
   /** AETHER_CONFIG_DIR: the link config and the device key. */
   configDir: string
   output: () => string
   stop: () => Promise<void>
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
 }
 
 function gatewayEnv(home: string, configDir: string): NodeJS.ProcessEnv {
@@ -50,17 +45,6 @@ function gatewayEnv(home: string, configDir: string): NodeJS.ProcessEnv {
     // developer's laptop and on a CI runner.
     SHELL: '/bin/sh',
     PATH: '/usr/bin:/bin',
-    // OpenSSH resolves ~ from the password database, not from HOME, so git
-    // would otherwise look for this member's key and known_hosts in the real
-    // user's home. Both files are the ones the Link step writes. Quote for
-    // the shell and, for known_hosts, OpenSSH's own space-separated file list.
-    GIT_SSH_COMMAND: [
-      'ssh',
-      `-i ${shellQuote(path.join(home, '.ssh', 'id_ed25519'))}`,
-      '-o IdentitiesOnly=yes',
-      `-o ${shellQuote(`UserKnownHostsFile=${JSON.stringify(path.join(home, '.ssh', 'known_hosts'))}`)}`,
-      '-o BatchMode=yes',
-    ].join(' '),
   }
 }
 

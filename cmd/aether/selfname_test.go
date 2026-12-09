@@ -83,7 +83,7 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 				!strings.Contains(out, "\nstart: "+tc.name+" status shows") {
 				t.Errorf("help =\n%s\nwant usage and start naming %s", out, tc.name)
 			}
-			if out, _ := run(tc.path, "link", "--help"); !strings.HasPrefix(out, "usage: "+tc.name+" link <host:port>") ||
+			if out, _ := run(tc.path, "link", "--help"); !strings.HasPrefix(out, "usage: "+tc.name+" link <join-link>") ||
 				!strings.Contains(out, "\nexample:\n  "+tc.name+" link ") {
 				t.Errorf("link --help =\n%s\nwant usage and example naming %s", out, tc.name)
 			}
@@ -127,7 +127,7 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 			if out, _ := run(tc.path, "status"); !strings.Contains(out, "next        "+tc.name+" login, then "+tc.name+" link --claim <code> or "+tc.name+" link '<invite link>'\n") {
 				t.Errorf("status =\n%s\nwant the next step naming %s", out, tc.name)
 			}
-			if _, errOut := run(tc.path, "link"); !strings.Contains(errOut, "\n       "+tc.name+" link <join link> ") ||
+			if _, errOut := run(tc.path, "link"); !strings.Contains(errOut, "usage: "+tc.name+" link <join link> ") ||
 				!strings.Contains(errOut, "\n       "+tc.name+" link --claim <code | claim link> ") {
 				t.Errorf("link printed %q, want the join and claim link usage naming %s", errOut, tc.name)
 			}

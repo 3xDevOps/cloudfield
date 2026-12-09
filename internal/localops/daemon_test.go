@@ -25,8 +25,7 @@ func TestDaemonInstallAndStatus(t *testing.T) {
 		t.Fatal("DaemonStatus returned no unit path")
 	}
 
-	keyPath := filepath.Join(t.TempDir(), "aether_ed25519")
-	path, note, err := InstallDaemon(syncd.Config{Server: "host:2222", RepoPath: t.TempDir(), KeyPath: keyPath})
+	path, note, err := InstallDaemon(syncd.Config{Server: "host:2222", RepoPath: t.TempDir()})
 	if err != nil {
 		t.Fatalf("InstallDaemon: %v", err)
 	}
@@ -45,10 +44,6 @@ func TestDaemonInstallAndStatus(t *testing.T) {
 	// appears verbatim in all three.
 	if !strings.Contains(string(body), "host:2222") {
 		t.Fatalf("unit content lacks the server address: %q", body)
-	}
-	// The daemon dials with the linked key, not the default one.
-	if !strings.Contains(string(body), keyPath) {
-		t.Fatalf("unit content lacks the key path %s: %q", keyPath, body)
 	}
 
 	installed, unitPath2, err := DaemonStatus()

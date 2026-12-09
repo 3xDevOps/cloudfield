@@ -14,8 +14,9 @@ the [quickstart](quickstart.md).
 | Tailnet | A private network made with Tailscale. On a tailnet the server can sign people in by their Tailscale login and host the dashboard. | [networking.md](networking.md) |
 | Edge | A relay with GitHub sign-in that servers and clients both dial out to, so neither needs an open port. The project runs one at `https://edge.cloudfield.ai`, and you can run your own. | [edge.md](edge.md) |
 | Claim link | The link `cfd-server setup` prints. Whoever uses it first, in the desktop app or with `cfd link --claim`, becomes the server's super admin. | [quickstart.md](quickstart.md#2-start-the-server) |
-| Member | A person with an account on a server. Each member has a role: viewer, collaborator (the default), admin or super admin. | [teams.md](teams.md#roles) |
-| Super admin | A member with the super admin role: admin in every workspace, and the only one who manages members, roles and the server itself. The first person to link a fresh server becomes one. | [teams.md](teams.md#roles) |
+| Member | A person on a server: a GitHub account, or on a tailnet server a Tailscale login. Each member has a role: viewer, collaborator (the default), admin or super admin. | [teams.md](teams.md#roles) |
+| Device | One client install signed in with GitHub (`cfd login`). Its key reaches the server through the edge, or at the server's own address, until the device is revoked. | [teams.md](teams.md#devices) |
+| Super admin | A member with the super admin role: admin in every workspace, and the only one who manages members, roles and the server itself. Whoever claims a fresh server with its claim link becomes one. | [teams.md](teams.md#roles) |
 | Admin | A member who administers the workspaces they own and uses the ones they are granted. | [teams.md](teams.md#roles) |
 | Workspace owner | The admin or super admin who owns a workspace. A workspace has exactly one, the member who created it until a super admin changes it. | [teams.md](teams.md#workspace-access) |
 | Grant | Lets one member into one workspace. Without a grant, a collaborator or viewer cannot see the workspace at all. | [teams.md](teams.md#workspace-access) |

@@ -21,6 +21,7 @@ import (
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -117,7 +118,9 @@ func edgeCmd(args []string) error {
 	}
 	switch sub {
 	case "status":
-		return edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, time.Now())
+		err := edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, time.Now())
+		_, statErr := os.Stat(reachability.DefaultTailscaledSocket)
+		return errors.Join(err, printWithoutSignIn(os.Stdout, *o.dataDir, *o.tailnetSignIn && statErr == nil))
 	case "claim-code":
 		return edgeClaimCode(os.Stdout, *o.dataDir, edgeURL, domain.MemberID(*admin))
 	case "trust":
@@ -294,6 +297,29 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time)
 	}
 	if !status.Connected || stale != nil {
 		return errNotConnected
+	}
+	return nil
+}
+
+// printWithoutSignIn lists the members who can no longer sign in, as the
+// server logs them at start, each with the command that links it a GitHub
+// account. tailnet is whether the server signs members in by tailnet login.
+func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
+	db, err := store.OpenReadOnly(server.StorePath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer db.Close() //nolint:errcheck // opened for reading
+	locked, err := sshd.MembersWithoutSignIn(context.Background(), db, db, tailnet)
+	if err != nil || len(locked) == 0 {
+		return err
+	}
+	_, _ = fmt.Fprintln(w, "\ncannot sign in, with no GitHub account linked; link each one, which keeps their sessions:")
+	for _, m := range locked {
+		_, _ = fmt.Fprintf(w, "  %s (%s): %s%s member link %s --github <login>\n", m.DisplayName, m.ID, sudoPrefix(), selfupdate.ServerCommand(), m.ID)
 	}
 	return nil
 }
@@ -707,8 +733,8 @@ func deviceAccount(dev *domain.Device) string {
 }
 
 // deviceReview walks the operator through every edge device that is not
-// revoked, to revoke or skip, then lists the SSH keys and tailnet
-// identities that reach the server without signing in at the edge. A
+// revoked, to revoke or skip, then lists the tailnet identities that reach
+// the server without signing in at the edge. A
 // revocation here reaches a running server's live connections at its next
 // revalidation, within seconds.
 func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore) error {
@@ -751,10 +777,6 @@ func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore
 	_, _ = fmt.Fprintln(w, "\nThese reach the server without signing in at the edge; an admin removes them with `cloudfield member remove <id>`:")
 	listed := false
 	for _, m := range members {
-		if m.PublicKey != "" {
-			_, _ = fmt.Fprintf(w, "  SSH key %s of %s (%s), %s\n", keyFingerprint(m.PublicKey), m.DisplayName, m.ID, m.Role)
-			listed = true
-		}
 		if m.TailnetLogin != "" {
 			_, _ = fmt.Fprintf(w, "  tailnet login %s of %s (%s), %s\n", m.TailnetLogin, m.DisplayName, m.ID, m.Role)
 			listed = true

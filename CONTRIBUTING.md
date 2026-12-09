@@ -87,35 +87,29 @@ path; `cfd` keeps meaning the installed release.
 The two share everything a client stores: the link config
 (`~/.config/aether/config.json` on Linux,
 `~/Library/Application Support/aether/config.json` on macOS,
-`%AppData%\aether\config.json` on Windows), the SSH key `~/.ssh/id_ed25519`
+`%AppData%\aether\config.json` on Windows), the edge device key beside it
 and `~/.ssh/known_hosts`. So `./dist/aether link` changes what the installed
 CLI and a running desktop app connect to. Ports do not clash: every
 `cfd gui`, the desktop app's included, binds a free port on 127.0.0.1
 unless you pass `--port`, and a taken `--port` fails with
 `cloudfield: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
 
-To give the dev CLI its own key and links on Linux or macOS, point `HOME` and
-`CLOUDFIELD_CONFIG_DIR` at an empty directory and unset `SSH_AUTH_SOCK` for every
-dev CLI command. With `SSH_AUTH_SOCK` set, the dev CLI offers the keys your
-ssh-agent holds: `cfd link` creates no key of its own, and the server signs
-you in as your existing member, even with `--invite`. With all three, the dev
-CLI creates its own key, so join with an invite code
+To give the dev CLI its own device key and links on Linux or macOS, point
+`HOME` and `CLOUDFIELD_CONFIG_DIR` at an empty directory for every dev CLI
+command, sign in to the edge, and link with an invite link
 ([docs/teams.md](docs/teams.md)):
 
 ```sh
 devhome=$(mktemp -d)
-env -u SSH_AUTH_SOCK HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether link <server>:2222 --invite <code>
-env -u SSH_AUTH_SOCK HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether gui
+HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether login
+HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether link '<invite link>'
+HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/aether gui
 ```
 
-A new key makes a new person only where the server identifies people by key.
-A connection over the tailnet signs in as its tailnet login before any key is
-checked, unless the server runs with `--tailnet-require-key`, and an edge
-sign-in with the same GitHub account reaches the same member. For a second
-person on such a server, link the dev CLI by an address that goes through
-neither, such as the server's LAN address, so the server checks the new key
-and the invite. Otherwise sign in as a different tailnet login or a different
-invited GitHub account.
+A new device key is not a new person: the server signs people in by GitHub
+account or tailnet login, and the same account reaches the same member from
+every device. For a second person, sign in with a different invited GitHub
+account or a different tailnet login.
 
 > [!WARNING]
 > `cfd gui` checks for a newer release when it starts, and the dashboard

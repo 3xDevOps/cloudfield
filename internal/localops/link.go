@@ -2,7 +2,7 @@
 // aether CLI verbs and the local gateway's /local/v1 surface: linking a
 // repository, pulling run branches, scaffolding images, installing the
 // sync daemon, and managing live-overlay sync sessions. Everything here
-// runs with the user's own repository and SSH key; nothing talks to the
+// runs with the user's own repository and link; nothing talks to the
 // server directly - callers supply server-derived inputs (workspace IDs,
 // pull coordinates, dialed streams).
 package localops
@@ -52,7 +52,7 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, str
 			return cfg, Remote{}, "", fmt.Errorf("localops: named server %q no longer exists; restart cloudfield gui", cfg.Active)
 		}
 		current, _ := saved.Named(cfg.Active)
-		if current.Addr != cfg.Addr || current.User != cfg.User || current.Key != cfg.Key ||
+		if current.Addr != cfg.Addr || current.User != cfg.User ||
 			current.KnownHosts != cfg.KnownHosts || current.EdgeURL != cfg.EdgeURL || current.ServerID != cfg.ServerID {
 			return cfg, Remote{}, "", fmt.Errorf("localops: named server %q changed; restart cloudfield gui before linking a repository", cfg.Active)
 		}

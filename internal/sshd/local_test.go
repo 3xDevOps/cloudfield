@@ -292,12 +292,12 @@ func TestWebIdentityNamesWhyHTTPCannotBeIdentified(t *testing.T) {
 	if err := keyOnly.srv.WebIdentity(); err == nil || !strings.Contains(err.Error(), "tailscaled") {
 		t.Fatalf("key-only server: %v, want the missing-tailscaled reason", err)
 	}
-	requireKey := newTestEnv(t, func(c *Config) {
+	off := newTestEnv(t, func(c *Config) {
 		c.WhoIs = &fakeWhoIs{}
-		c.TailnetRequireKey = true
+		c.NoTailnetSignIn = true
 	})
-	if err := requireKey.srv.WebIdentity(); err == nil || !strings.Contains(err.Error(), "tailnet-require-key") {
-		t.Fatalf("require-key server: %v, want the require-key reason", err)
+	if err := off.srv.WebIdentity(); err == nil || !strings.Contains(err.Error(), "tailnet-sign-in is false") {
+		t.Fatalf("server with tailnet sign-in off: %v, want that reason", err)
 	}
 	tailnet := newTestEnv(t, func(c *Config) { c.WhoIs = &fakeWhoIs{} })
 	if err := tailnet.srv.WebIdentity(); err != nil {

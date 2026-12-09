@@ -585,11 +585,9 @@ If only the desktop step fails, it prints the `gui build` command to rerun.
 
 ### The Windows client
 
-Windows runs only the client. It keeps its config in `%APPDATA%\aether\` and
-uses the keys in `%USERPROFILE%\.ssh\`. Differences from Linux and macOS:
+Windows runs only the client. It keeps its config and device key in
+`%APPDATA%\aether\`. Differences from Linux and macOS:
 
-- `cfd init` refuses to run. It prepares a server data directory, so run
-  it on the Linux server.
 - `scripts/install.sh` does not run on Windows. Use `install.ps1`.
 - `cfd update` works, but Windows cannot overwrite a running `aether.exe`:
   the update renames it to `aether.exe.old`, and the next `cfd` command
@@ -597,10 +595,6 @@ uses the keys in `%USERPROFILE%\.ssh\`. Differences from Linux and macOS:
   the new build, the update restores the old one and fails with
   `replace <path>: the new build does not start, so the previous build was
   restored: <Windows error>`.
-
-For a passphrase-protected key, start the Windows OpenSSH agent, which is
-stopped by default (as admin: `Start-Service ssh-agent` and
-`Set-Service ssh-agent -StartupType Automatic`), then `ssh-add` your key.
 
 ### Windows Defender and SmartScreen
 
@@ -833,11 +827,10 @@ nothing written.
 | `Continue without Docker` | no | Asked only when Docker does not answer. No stops with `nothing written; install or start Docker, then run setup again`. |
 | `SSH listen address for Cloudfield, not the system sshd` | `:2222` | The address and port clients connect to. |
 | `Data directory` | `/var/lib/aether` | Where the server keeps everything ([data directory](#what-lives-in-the-data-directory)). |
-| `Use Tailscale to reach this server` | yes, when tailscaled names its tailnet | Asked only when Tailscale runs on the host. Yes signs people in by their tailnet login. No turns tailnet sign-in off and the edge on. |
+| `Use Tailscale to reach this server` | yes, when tailscaled names its tailnet | Asked only when Tailscale runs on the host. Yes writes `tailnet-sign-in = true` and signs people in by their tailnet login. No writes `tailnet-sign-in = false` and turns the edge on. |
 | `Let anyone on the tailnet join without an admin approving them` | no | Asked after a tailnet yes ([networking.md](networking.md#who-is-let-in)). |
-| `Also require a registered SSH key, for tailnet devices more than one person uses` | no | Asked after a tailnet yes. |
-| `Dashboard HTTPS port (0 = off)` | 443 | Asked after a tailnet yes without a key requirement ([networking.md](networking.md#the-dashboard)). |
-| `Turn on the edge too` | no | Asked after a tailnet yes. Without a tailnet, setup turns the edge on without asking. |
+| `Dashboard HTTPS port (0 = off)` | 443 | Asked after a tailnet yes ([networking.md](networking.md#the-dashboard)). |
+| `Turn on the edge too` | no | Asked after a tailnet yes. Without a tailnet, setup turns the edge on without asking, even over an `edge-url` left empty: it is the only way anyone signs in. |
 | `Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)` | yes | Skipped when Docker already has Sysbox or does not answer. |
 
 Setup starts nothing. It ends on a `Done:` line with the server id and three
@@ -848,8 +841,8 @@ edge on and no owner yet, the last step holds a claim code valid for 30
 minutes, its claim link to paste into the app after **Sign in with GitHub**,
 and `sudo cfd-server edge claim-code`, which prints a new one. On a tailnet
 without the edge, the second step only installs Cloudfield and the last is
-`cfd link <MagicDNS name>`. Without the edge or a tailnet sign-in (no Tailscale, a key
-required too, or SSH bound to an address off the tailnet), the first step turns the edge on
+`cfd link <MagicDNS name>`. Without the edge or a tailnet sign-in (no Tailscale,
+`tailnet-sign-in = false`, or SSH bound to an address off the tailnet), the first step turns the edge on
 with `cfd-server config set edge-url https://edge.cloudfield.ai` and the last
 prints the code with `cfd-server edge claim-code`. On a server that already has an owner, the last step is
 `cfd link <server id>`. When the edge is not the project's at
@@ -864,21 +857,40 @@ sudo journalctl -u aether-server -f
 
 On first start the server creates its database, repositories and SSH host
 key. Do not delete the key: clients pin it, and the edge knows the server by
-it. The first identity to link becomes the super admin: the SSH key or tailnet login
-of whoever runs `cfd link` first, or the account that uses the claim code.
-With the edge on, a first SSH key must come from the server itself or an SSH
-tunnel ([networking.md](networking.md#the-first-admin)).
+it. The first identity to link becomes the super admin: the GitHub account
+that uses the claim code, or on a tailnet with sign-in on, the tailnet login
+of whoever runs `cfd link` first. No SSH key makes an admin.
+
+A server with neither the edge nor tailnet sign-in has no way for anyone to
+sign in. It still starts, keeps serving devices that signed in before, and
+logs the fix: `server: nobody can sign in: edge-url is empty, and tailnet
+sign-in is off or tailscaled was not running at start` with `sudo cfd-server
+config set edge-url https://edge.cloudfield.ai && sudo systemctl restart
+cloudfield-server`. It also logs, once per member, each member who can no
+longer sign in, such as one who signed in by SSH key before: `server: this
+member can no longer sign in` with `sudo cfd-server member link <member-id>
+--github <login>` ([teams.md](teams.md#link-or-merge-sign-ins)).
 
 For automation, `cfd-server install` writes the same files from flags,
 such as `--edge-url https://edge.cloudfield.ai`.
 It installs Sysbox unless you pass `--sysbox=false` or
 `--session-runtime vm`, turns the edge on only with `--edge-url`, and issues
 no claim code. With Tailscale on the host, the first tailnet login becomes the
-super admin unless you pass `--tailnet-require-key`.
+super admin unless you pass `--tailnet-sign-in=false`. Install writes only the
+options you name, so it never turns the edge on by itself: without
+`--edge-url`, on a host without Tailscale or with `--tailnet-sign-in=false`, it
+writes nothing and exits 1 with the fix:
+
+```
+cfd-server: nobody could sign in to this server: edge-url is empty, and Tailscale is not running here or tailnet-sign-in is false; nothing was written. To sign people in with GitHub through Cloudfield's relay, add --edge-url https://edge.cloudfield.ai; or start Tailscale and run install again
+```
+
+A kept config file gets `run sudo cfd-server config set edge-url
+https://edge.cloudfield.ai` as the fix instead.
 It prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
 the same `Done:` line and steps as setup. On a tailnet host without the edge
-or a key requirement, the last step is `cfd link <MagicDNS name>`; otherwise,
+and with tailnet sign-in on, the last step is `cfd link <MagicDNS name>`; otherwise,
 until the server has an owner, it prints a claim code with
 `sudo cfd-server edge claim-code`. `sudo cfd-server edge status` shows the
 edge, server id and pinned edge key.
@@ -915,7 +927,7 @@ after the key and value of `config set`.
 | `edge-url` | off | The edge the server enrolls with. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
 | `tailnet-auto-join` | off | Tailnet logins join as approved members instead of pending. |
-| `tailnet-require-key` | off | Tailnet connections must also present a registered SSH key. Cannot be combined with `web-port`. |
+| `tailnet-sign-in` | on | Sign members in by their tailnet login when tailscaled runs on the host. `false` leaves GitHub sign-in through the edge as the only way in, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` is ignored. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps it forever. |
@@ -1087,8 +1099,7 @@ variables. `<config dir>` is the directory that holds `config.json`.
 | `config.json` | The server link `cfd link` writes: `$CLOUDFIELD_CONFIG_DIR/aether/config.json` when that variable is set, else `~/.config/aether/config.json` on Linux (honours `$XDG_CONFIG_HOME`), `~/Library/Application Support/aether/config.json` on macOS, `%AppData%\aether\config.json` on Windows. It also lists the linked clones, one per workspace (`repos`). |
 | `<config dir>/edge-device-key` | This computer's private key for edge links, created by the first `cfd login`. |
 | `<config dir>/edge-tokens.json` | The device token for each edge you signed in to with `cfd login`, and when a [regional relay](edge.md#regional-relays) that edge named last failed. Do not share or commit it. `cfd logout` revokes the token at the edge and deletes it here. |
-| `~/.ssh/id_ed25519` | Your SSH key, which `cfd link <host:port>` creates only when you have none. |
-| `~/.ssh/known_hosts` | Where `cfd link` pins the server's host key. |
+| `~/.ssh/known_hosts` | Where `cfd link <tailnet address>` pins the server's host key. A link by server id pins it to the id instead. |
 | `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts`, `~/.ssh/cloudfield_known_hosts` | Written by `cfd ssh-config` and `cfd ssh` ([terminal.md](terminal.md)): the `<session>.aether` and `<session>.cloudfield` host block, and the host key, under the name `aether` in `aether_known_hosts` and under `cloudfield` in `cloudfield_known_hosts`. |
 | `CLOUDFIELD_CONFIG_DIR` | Replaces the platform config directory above. |
 | `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks. |
@@ -1704,6 +1715,12 @@ that existed before the downgrade keeps the record this release last wrote,
 so what the earlier release changed is lost: a VM it put to sleep starts
 from its disks, and a VM it booted is seen as it was before the downgrade.
 
+A release from before GitHub-only sign-in signs people in by SSH key and
+invite code again: every member key the database still holds, and every
+unexpired code in `<data-dir>/invites/`. Delete that directory before such a
+downgrade. That release also refuses to start on a config file that sets
+`tailnet-sign-in`, with `serversetup: unknown option "tailnet-sign-in"`.
+
 ### Update a client
 
 ```sh
@@ -1882,7 +1899,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `evidence/` | The terminal transcripts and captures kept with evidence packets, for 30 days. |
 | `assistant/` | Each member's assistant: its conversation (`<member>/items.jsonl`), and its home, which holds its own agent sign-in and the files that resume the conversation ([assistant.md](assistant.md)). |
 | `connector/` | `hmac.key`, which signs the consent form of an MCP connector. |
-| `invites/` | One file per open invite code; a code is valid 24 hours by default. |
+| `invites/` | Invite codes from before GitHub sign-in. Nothing reads them; delete the directory. |
 | `scheduler/`, `coord/`, `sign/`, `runtime/`, `omp-broker/` | Per-session supervision records, coordination and signing sockets, the CLI copy containers mount, and (with `session-runtime vm`) each omp login broker's home. |
 | `mirrors/` | Each source mirror's deploy key and `known_hosts`, per workspace. The mirror's settings are in `aether.db`. |
 | `server-update/` | Update state, and the database copy taken before an update that changes its schema. |
@@ -1957,8 +1974,6 @@ What you leave out is recreated on start, with these effects:
   off and on again to subscribe with it.
 - `slack/`: the Slack bot stays off until `sudo cfd-server slack setup`
   runs again and the server restarts.
-- `invites/`: an invite code issued before the move is refused with `no
-  Cloudfield member for this key`; mint a new one.
 - `connector/`: a connector consent form open during the move answers `This
   form was not issued by this server. Start the connection again from ChatGPT
   or Claude.`
@@ -2268,7 +2283,7 @@ to your originals, holding local edits from when it paused.
 ## Limits
 
 - The server runs only on Linux, and setup installs Sysbox only on Ubuntu and
-  Debian. The Windows client has no `cfd init`.
+  Debian.
 - Release binaries and locally built desktop apps are not code-signed
   ([Windows Defender and SmartScreen](#windows-defender-and-smartscreen)).
 - The Windows install script, and the install script without OpenSSL 3, do

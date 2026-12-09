@@ -226,7 +226,7 @@ restart or dropped network) redials once and retries once before surfacing
 `-32004` (unavailable); one already sent again on a new channel is not
 sent a third time. A method unsafe to run twice is not replayed: one
 whose second run creates a duplicate (`run.launch`, `template.launch`,
-`workspace.add`, `member.invite`), repeats an external side effect
+`workspace.add`, `member.invitation.create`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
 `run.pr.*`, `dev.*`), or fails where the first succeeded (`run.delete`,
 `run.pause`, `agent.remove`, `home.rename`). The full list is `noReplay`
@@ -2774,7 +2774,7 @@ authority.
 
 | Verb | Request | Response |
 | --- | --- | --- |
-| `link.apply` | `{"addr":"host[:port]","invite":"...","name":"..."}` (`invite` and `name` optional) | `{"addr":"host:2222","user":"aether","member":{"id":"...","display_name":"...","role":"..."},"key_generated":"/home/u/.ssh/id_ed25519"}` (`key_generated` omitted when no key was created) |
+| `link.apply` | `{"addr":"host[:port]","name":"..."}` (`name` optional) | `{"addr":"host:2222","user":"aether","member":{"id":"...","display_name":"...","role":"..."}}`; a link by a tailnet address, which signs in by tailnet login and offers no key |
 | `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"...","edge_url":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link, and a profile's `edge_url` only on a profile linked through an edge; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `addr` is its server id when it is an edge link with no address; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
 | `edge.login` | `{"edge":"https://...","label":"..."}` (both optional) | `{"state":"pending","edge":"https://edge.cloudfield.ai","signin_origin":"https://auth.cloudfield.ai","user_code":"...","verification_uri":"https://auth.cloudfield.ai/device"}` |
 | `edge.status` | `{}` | `{"edges":[{"edge":"https://...","signin_origin":"https://...","account":{"id":"acct_...","provider":"github","subject":"...","login":"...","email":"...","name":"..."},"device":{"id":"...","label":"...","key":"ssh-ed25519 ..."},"error":"..."}],"login":{"state":"pending"\|"signed_in"\|"failed","edge":"...","signin_origin":"...","user_code":"...","verification_uri":"...","account":{...},"error":"..."}}` (`login` only once `edge.login` ran in this process; an entry's `error` replaces its `signin_origin`, `account` and `device` when its stored sign-in cannot be read) |
@@ -2785,7 +2785,7 @@ authority.
 | `edge.login.cancel` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `edge.logout` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `link.switch` | `{"name":"..."}` (empty selects the default link) | `{"active":"<name>"}` after relinking the gateway in place; the dashboard reloads. It stops the gateway's forwards and syncs first and saves the choice as `gui_server` in `config.json`, which a later `cfd gui` without `--server` starts on. Naming the active link changes nothing. An unknown name is `-32602`: `no server named "<name>"` |
-| `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The SSH key under `~/.ssh` and the linked clone stay, and the edge keeps the device approved until it is revoked there or `cfd logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
+| `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The linked clone stays, and the edge keeps the device approved until it is revoked there or `cfd logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
 | `link.repo` | `{"repo":"/path/to/clone","workspace_id":"..."}` (`workspace_id` optional) | `{"repo":"...","remote":"aether","url":"...","origin":"..."}` (`origin` is the workspace checkout `Origin` afterwards, omitted when it has none) |
 | `git.identity` | `{}` | `{"name":"Ada Lovelace","email":"ada@example.com"}` - this machine's `git config user.name` and `user.email`; either is empty when unset |
 | `pull` | `{"run_id":"..."}` | `{"branch":"...","ref":"...","output":"...","current":bool,"dirty":bool}` |
@@ -2795,7 +2795,7 @@ authority.
 | `sync.start` | `{"run_id":"...","force":bool}` | `{"run_id":"...","state":"running"}` |
 | `sync.stop` | `{"run_id":"..."}` | `{"run_id":"...","state":"stopped"}` |
 | `sync.status` | `{}` | `{"sessions":[{"run_id":"...","state":"...","conflict":"..."\|null}]}` |
-| `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one; the unit gets the linked `--key`) | `{"unit_path":"...","note":"..."}` |
+| `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one) | `{"unit_path":"...","note":"..."}` |
 | `daemon.status` | `{}` | `{"installed":bool,"unit_path":"..."}` |
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
@@ -2806,9 +2806,13 @@ authority.
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
 
 `link.apply` saves the link and swaps the gateway connection in place, so
-subsequent API and WebSocket requests use the new server without a restart. If
-no SSH key is offered and the server requires one, it may create
-`~/.ssh/id_ed25519` and its `.pub` file.
+subsequent API and WebSocket requests use the new server without a restart. A
+server that does not sign the connection in by its tailnet login refuses it
+with `cli: ssh handshake with <host>:2222: ssh: handshake failed: ssh: unable
+to authenticate, attempted methods [none], no supported methods remain`, then
+`a link by address signs in with your tailnet login alone; to sign in with
+GitHub, run cfd login, then cfd link '<invite link>'`; link it with
+`edge.join` or `edge.claim` instead.
 
 The `edge.*` verbs let the sign-in screen, and Settings › Remote
 access, reach a server through an [edge](edge.md) without a terminal. Each does what the command beside it
@@ -2914,9 +2918,9 @@ the dashboard calls them through `POST /api/v1/<method>` like any other:
 - `member.merge.start` answers `{"code":"XXXX-XXXX-XXXX-XXXX","expires_at":"..."}`,
   shown once. `member.merge.preview` (`{"code":"..."}`), from the other
   sign-in, answers the plan: `minted` and `proposer`, each with `id`,
-  `display_name`, `role`, `tailnet_login`, `public_key_fingerprint`,
-  `identities` (`provider`, `login`), `devices` (`id`, `label`, `status`),
-  `runs`, `schedules` and `settings`; the merged `role`, with
+  `display_name`, `role`, `tailnet_login`, `identities` (`provider`,
+  `login`), `devices` (`id`, `label`, `status`), `runs`, `schedules` and
+  `settings`; the merged `role`, with
   `role_with_keep_admin` and `keep_admin_required` when one side is an
   admin; `sign_ins`; `choices`, one per `keep_settings_of` with the
   `discarded` settings; and `plan_digest`. It carries no email address,
@@ -2944,8 +2948,8 @@ the dashboard calls them through `POST /api/v1/<method>` like any other:
   `{"edge_url":"https://...","server_id":"...","access_policy":"account","owner":{"provider":"github","login":"..."},"connected":bool,"claimed":bool}`;
   `edge_url` is empty with the edge off, `owner` is `null` without one, and
   `claimed` is whether the edge last reported the server claimed.
-- `server.edge.claimcode`, for an admin on a device, member SSH key or
-  tailnet connection: `{"code":"...","expires_at":"..."}`, a claim
+- `server.edge.claimcode`, for an admin on a device or a tailnet
+  connection: `{"code":"...","expires_at":"..."}`, a claim
   code bound to the caller's own member, for the dashboard to pass straight
   to `edge.claim`.
 

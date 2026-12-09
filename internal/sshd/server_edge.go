@@ -94,8 +94,8 @@ func (s *Server) configuredEdgeURL(running string) string {
 }
 
 // serverEdgeClaimCode issues the calling super admin a claim code bound to
-// their own member, so one who joined over an SSH key or a tailnet can
-// connect their GitHub account and give the server an owner. The claim
+// their own member, so one who joined over a tailnet can connect their
+// GitHub account and give the server an owner. The claim
 // creates no member and raises no role.
 func (s *Server) serverEdgeClaimCode(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodServerEdgeClaimCode

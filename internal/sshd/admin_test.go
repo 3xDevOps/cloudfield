@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -30,11 +29,8 @@ func addMember(t *testing.T, e *testEnv, name string, role domain.Role, pending 
 	return signer, m
 }
 
-// addKeyMember adds a member who signs in with an SSH key and has no GitHub
-// identity, for tests of such members and of how a connection's own checks
-// meet a revoked member: on a device's connection watchDevice reads the
-// member too, and aborts the connection once the member is gone, racing
-// their exit status.
+// addKeyMember adds a member from before GitHub sign-in, with an SSH key
+// and no GitHub identity: the key signs nothing in.
 func addKeyMember(t *testing.T, e *testEnv, name string, role domain.Role, pending bool) (ssh.Signer, *domain.Member) {
 	t.Helper()
 	signer := newSigner(t)
@@ -43,6 +39,22 @@ func addKeyMember(t *testing.T, e *testEnv, name string, role domain.Role, pendi
 		t.Fatalf("create member: %v", err)
 	}
 	return signer, m
+}
+
+// signInByTailnet adds a member who signs in by tailnet login and points
+// e's WhoIs, a *fakeWhoIs, at it, so e's next dial signs in as it whatever
+// key it offers: the "none" method every client tries first succeeds. A
+// tailnet connection has no device, so only its own checks meet the
+// member's removal; on a device's connection watchDevice also aborts the
+// connection once the member is gone, racing their exit status.
+func signInByTailnet(t *testing.T, e *testEnv, name string, role domain.Role, pending bool) (ssh.Signer, *domain.Member) {
+	t.Helper()
+	m := &domain.Member{DisplayName: name, TailnetLogin: name + "@example.com", Color: "#3cb44b", Role: role, Pending: pending}
+	if err := e.store.CreateMember(context.Background(), m); err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+	e.srv.cfg.WhoIs.(*fakeWhoIs).set(WhoIsIdentity{Login: m.TailnetLogin, NodeID: "node-" + name}, nil)
+	return newSigner(t), m
 }
 
 // asSuperAdmin makes e's seeded member a super admin, for tests of
@@ -72,16 +84,13 @@ func controlAs(t *testing.T, e *testEnv, signer ssh.Signer) *protocol.Client {
 
 func TestAdminRPCDeniedForNonAdmin(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = filepath.Join(t.TempDir(), "invites") })
+	e := newTestEnv(t, nil)
 	bob, _ := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	c := controlAs(t, e, bob)
 
 	var pe *protocol.Error
 	if err := c.Call(protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{Name: "x", Environment: protocol.WorkspaceEnvironment{}}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
 		t.Fatalf("collaborator workspace.add = %v, want CodeDenied", err)
-	}
-	if err := c.Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
-		t.Fatalf("collaborator member.invite = %v, want CodeDenied", err)
 	}
 	if err := c.Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(e.member.ID)}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
 		t.Fatalf("collaborator member.remove = %v, want CodeDenied", err)
@@ -90,7 +99,7 @@ func TestAdminRPCDeniedForNonAdmin(t *testing.T) {
 
 func TestPendingDeniedExceptServerInfo(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = filepath.Join(t.TempDir(), "invites") })
+	e := newTestEnv(t, nil)
 	pat, pending := addMember(t, e, "Pat", domain.RoleCollaborator, true)
 	c := controlAs(t, e, pat)
 
@@ -114,10 +123,9 @@ func TestPendingDeniedExceptServerInfo(t *testing.T) {
 	}
 }
 
-func TestAdminWorkspaceAddAndInvite(t *testing.T) {
+func TestAdminWorkspaceAdd(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	c := controlClient(t, e)
 
@@ -143,20 +151,6 @@ func TestAdminWorkspaceAddAndInvite(t *testing.T) {
 	}
 	if pinned.Workspace.BaseBranch != "trunk" {
 		t.Errorf("base_branch = %q, want trunk", pinned.Workspace.BaseBranch)
-	}
-
-	var inv protocol.MemberInviteResult
-	if err := c.Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{}, &inv); err != nil {
-		t.Fatalf("member.invite: %v", err)
-	}
-	if !isInviteCode(inv.Code) || inv.ExpiresAt == "" {
-		t.Errorf("invite = %+v", inv)
-	}
-	if _, err := time.Parse(time.RFC3339, inv.ExpiresAt); err != nil {
-		t.Errorf("expires_at: %v", err)
-	}
-	if !inviteUsable(dir, inv.Code) {
-		t.Fatal("minted invite not on disk")
 	}
 }
 
@@ -454,75 +448,33 @@ func TestMemberRemoveRetainsMemberWhenTerminalCleanupFails(t *testing.T) {
 	}
 }
 
-func TestInviteJoinRegistersCollaboratorAndBurns(t *testing.T) {
+// An SSH key signs in nobody, even the one a member from before GitHub
+// sign-in has, and neither does an invite code in the user name: each is
+// refused with the way in, which an older client prints as it is, and
+// nothing is created.
+func TestKeyAndInviteCodeSignInNobody(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
-	code, _, err := mintInvite(dir, time.Hour, "", "", nil)
-	if err != nil {
-		t.Fatalf("mint: %v", err)
-	}
-	joiner := newSigner(t)
-	client, err := e.dialAs("invite:"+code+":Jo", nil, ssh.PublicKeys(joiner))
-	if err != nil {
-		t.Fatalf("invite dial: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	m := serverInfoMember(t, controlClientOn(t, client))
-	if m.Role != string(domain.RoleCollaborator) {
-		t.Errorf("role = %q, want collaborator", m.Role)
-	}
-	if m.Pending {
-		t.Error("invite join must not land pending")
-	}
-	if m.DisplayName != "Jo" {
-		t.Errorf("display = %q, want Jo", m.DisplayName)
-	}
-	if inviteUsable(dir, code) {
-		t.Fatal("invite code was not burned")
-	}
-
-	var banner strings.Builder
-	if c, err := e.dialAs("invite:"+code, &banner, ssh.PublicKeys(newSigner(t))); err == nil {
-		_ = c.Close()
-		t.Fatal("reused invite code was accepted")
-	}
-}
-
-func TestInviteProbeIsSideEffectFree(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
-	code, _, err := mintInvite(dir, time.Hour, "", "", nil)
-	if err != nil {
-		t.Fatalf("mint: %v", err)
-	}
-	key := newSigner(t).PublicKey()
-	perms, err := e.srv.authenticate(userMeta{user: "invite:" + code}, key)
-	if err != nil {
-		t.Fatalf("probe: %v", err)
-	}
-	if perms.Extensions[inviteCodeExtension] != code {
-		t.Errorf("invite extension = %q", perms.Extensions[inviteCodeExtension])
-	}
-	if perms.Extensions[memberIDExtension] != "" {
-		t.Error("probe minted a member ID")
+	e := newTestEnv(t, nil)
+	key, _ := addKeyMember(t, e, "Kay", domain.RoleSuperAdmin, false)
+	for name, tc := range map[string]struct {
+		user   string
+		signer ssh.Signer
+	}{
+		"a member's key": {"aether", key},
+		"an invite code": {"invite:" + strings.Repeat("ab", 16) + ":Jo", newSigner(t)},
+	} {
+		var banner strings.Builder
+		if client, err := e.dialAs(tc.user, &banner, ssh.PublicKeys(tc.signer)); err == nil {
+			_ = client.Close()
+			t.Fatalf("%s signed in", name)
+		}
+		want := "this server signs people in with GitHub, not SSH keys or invite codes: run `aether login`, then `aether link '<invite link>'`"
+		if !strings.Contains(banner.String(), want) {
+			t.Errorf("%s: banner %q, want %q", name, banner.String(), want)
+		}
 	}
 	members, err := e.store.ListMembers(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(members) != 1 {
-		t.Errorf("probe created a member: %d rows", len(members))
-	}
-	if !inviteUsable(dir, code) {
-		t.Fatal("probe burned the invite")
+	if err != nil || len(members) != 2 {
+		t.Fatalf("members = %d, %v; want the seeded member and Kay alone", len(members), err)
 	}
 }
-
-type userMeta struct {
-	user string
-	ssh.ConnMetadata
-}
-
-func (u userMeta) User() string { return u.user }

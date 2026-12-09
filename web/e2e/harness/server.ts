@@ -89,8 +89,7 @@ function githubProviderServer(): string {
 }
 /**
  * Starts the server in `dir` and waits for its SSH listener. It has no
- * members: a scenario signs them in (`harness/setup.ts`) or links by
- * address or invite code.
+ * members: a scenario signs them in (`harness/setup.ts`).
  */
 export async function startServer(dir: string, options: ServerOptions = {}): Promise<Server> {
   const dataDir = path.join(dir, 'data')

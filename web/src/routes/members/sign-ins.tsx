@@ -628,7 +628,6 @@ function Side({ title, member }: { title: string; member: MergeMember }) {
   const rows: [string, ReactNode][] = [
     ['Role', roleLabel[member.role]],
     ...(member.tailnet_login ? [['Tailnet login', member.tailnet_login] as [string, string]] : []),
-    ...(member.public_key_fingerprint ? [['SSH key', member.public_key_fingerprint] as [string, string]] : []),
     ['GitHub', member.identities.length ? member.identities.map((i) => i.login).join(', ') : 'none'],
     ['Signed-in devices', signedIn(member.devices).map((d) => d.label).join(', ') || 'none'],
     ['Sessions', String(member.runs)],
@@ -702,7 +701,6 @@ function ProposalToAccept({ client, proposal, onMerged, onFailed }: {
         <p>
           Their sign-ins: {[
             plan.proposer.tailnet_login && `tailnet login ${plan.proposer.tailnet_login}`,
-            plan.proposer.public_key_fingerprint && `SSH key ${plan.proposer.public_key_fingerprint}`,
             ...plan.proposer.identities.map((i) => `${providerName[i.provider] ?? i.provider} account ${i.login}`),
           ].filter(Boolean).join('; ') || 'none'}.
         </p>

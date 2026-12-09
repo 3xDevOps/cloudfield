@@ -86,8 +86,8 @@ Setup asks these questions. Enter accepts the default shown in brackets:
 | `Continue without Docker` | Asked only when Docker does not answer. Enter stops with nothing written. Install or start Docker, then run setup again. |
 | `SSH listen address for Cloudfield, not the system sshd` | Enter keeps `:2222`. |
 | `Data directory` | Enter keeps `/var/lib/aether`. |
-| `Use Tailscale to reach this server` | Asked only when Tailscale runs on this host. A **tailnet** is a private network made with Tailscale. Enter (yes) signs people in by their tailnet login; answer no when your computer is not on this tailnet, and setup uses the edge. |
-| `Let anyone on the tailnet join ...`, `Also require a registered SSH key ...`, `Dashboard HTTPS port` | Asked after a yes. Enter keeps admin approval for new members, no key requirement, and the dashboard on port 443 for phones ([networking.md](networking.md#who-is-let-in)). |
+| `Use Tailscale to reach this server` | Asked only when Tailscale runs on this host. A **tailnet** is a private network made with Tailscale. Enter (yes) signs people in by their tailnet login; answer no when your computer is not on this tailnet, and setup turns tailnet sign-in off and uses the edge. |
+| `Let anyone on the tailnet join ...`, `Dashboard HTTPS port` | Asked after a yes. Enter keeps admin approval for new members and the dashboard on port 443 for phones ([networking.md](networking.md#who-is-let-in)). |
 | `Turn on the edge too` | Asked after a yes. Enter (no) keeps the edge off; yes also lets devices off the tailnet in. |
 | `Write it` | Enter writes `/etc/aether/server.conf` and the systemd unit. |
 | `Let agents use Docker inside their sessions?` | Enter installs Sysbox, the container runtime that lets agents run Docker inside their sessions (Ubuntu and Debian only). |
@@ -114,11 +114,11 @@ yellow. `NO_COLOR=1` or `TERM=dumb` turns color off. sudo drops `NO_COLOR`,
 so run the server command as `sudo NO_COLOR=1 cloudfield-server setup` or
 with `TERM=dumb`.
 
-On a tailnet without the edge or a key requirement, item 2 only installs
-Cloudfield and item 3 is `cloudfield link <tailnet name>`, this host's
-MagicDNS name, plus the dashboard's `https://` address when setup turned it
-on. Any other setup without the edge (no tailnet, a key required too, or SSH
-bound to an address off the tailnet) gets an item 1 that first turns the edge
+On a tailnet without the edge, item 2 only installs Cloudfield and item 3 is
+`cloudfield link <tailnet name>`, this host's MagicDNS name, plus the
+dashboard's `https://` address when setup turned it on. Any other setup
+without the edge (no tailnet, `tailnet-sign-in = false`, or SSH bound to an
+address off the tailnet) gets an item 1 that first turns the edge
 on with `cloudfield-server config set edge-url https://edge.cloudfield.ai`,
 and an item 3 that prints a claim code with `cloudfield-server edge claim-code`
 before using it.
@@ -132,10 +132,9 @@ Item 1 starts the server: run it now, on the server. Item 2 is step 1 on your
 computer, if you have not done it, and with the edge signs you in. Item 3 is
 step 3, so with the edge keep the claim code.
 
-With the edge, linking by address before the claim works only on the server
-or through an SSH tunnel ([networking.md](networking.md#the-first-admin)).
-Setup from an older release, such as v0.10.0, says `aether` where these steps
-say `cloudfield`: the same CLI.
+Setup never leaves a server with neither: the edge is how a person signs in
+when the tailnet does not. Setup from an older release, such as v0.10.0, says
+`aether` where these steps say `cloudfield`: the same CLI.
 
 It worked if `sudo cfd-server edge status` shows `connection  connected since
 <time>`, or without the edge, `systemctl status cloudfield-server` shows `active`.
@@ -214,9 +213,9 @@ prints `Connected to <server>` and your role, such as `Connected to server
 cannot be reached, `cfd status` prints what this computer holds and the
 error, then exits 1.
 
-On a tailnet the server knows you by your tailnet login. Linking by SSH address
-registers your SSH key instead: `~/.ssh/id_ed25519` (created when you have no
-key), a key in your ssh-agent, or `--key <path>` ([networking.md](networking.md)).
+On a tailnet the server knows you by your tailnet login. Everywhere else it
+knows you by the GitHub account you signed in with; SSH keys sign nobody in
+([networking.md](networking.md)).
 
 Optional: set the name and email your agents commit as (otherwise they commit
 as your display name at `<member-id>@aether.local`):
@@ -599,7 +598,8 @@ foreground server with Ctrl-C, then `sudo systemctl start cloudfield-server`.
 | `claim code is wrong`, `claim code expired` or `claim code has no attempts left` | On the server, `sudo cfd-server edge claim-code` prints a new link. |
 | `... refused: server is not connected to the edge (HTTP 503)` | On the server, `sudo cfd-server edge status` says why: the service is stopped, still starting, or cannot reach the edge. |
 | `device "<label>", signed in as <account>, is waiting for approval: this server is older ...` | The server runs a release that still approves each device. Its admin updates it, or runs the command the message prints on the server. |
-| `no Cloudfield member for this key` | No member has this SSH key: someone else linked first, or you joined through the edge. Ask an admin to invite you ([teams.md](teams.md)), or link through the edge. |
+| `ssh: unable to authenticate, attempted methods [none], no supported methods remain`, then `a link by address signs in with your tailnet login alone; ...` | A link by address signs in by tailnet login only, and the server did not get one: this computer is off the server's tailnet, or the server has tailnet sign-in off. Sign in through the edge instead: `cfd login`, then `cfd link '<invite link>'` ([teams.md](teams.md#through-an-edge)). |
+| `this server signs people in with GitHub, not SSH keys or invite codes: ...` | A client from before GitHub sign-in offered an SSH key or invite code. Update it, run `cfd login`, then link with the invite link an admin sends you ([teams.md](teams.md#through-an-edge)). A member who signed in by SSH key before asks a super admin to link them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)). |
 | `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cloudfield workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |
 | `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push aether main`. |
 | `workspace "myproject" not found` or `--workspace is required when more than one workspace exists` | Pass a name that `cfd workspace list` prints. |

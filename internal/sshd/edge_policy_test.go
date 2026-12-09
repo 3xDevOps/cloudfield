@@ -5,8 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,8 +55,7 @@ func TestSignInRegistersDevices(t *testing.T) {
 // would not, and audit text names the connector.
 func TestConnectorIsJudgedByItsDevice(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
 	laptop := newSigner(t)
@@ -68,12 +66,9 @@ func TestConnectorIsJudgedByItsDevice(t *testing.T) {
 	}
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: dev.Member, Device: dev.ID}, "con-test", "ChatGPT",
 		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
-	_, perr := connector.Call(context.Background(), protocol.MethodMemberInvite, json.RawMessage(`{}`))
+	_, perr := connector.Call(context.Background(), protocol.MethodMemberInvitationCreate, json.RawMessage(`{"login":"eve","role":"collaborator"}`))
 	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "ChatGPT connector con-test cannot call this method") {
-		t.Fatalf("invite code from a connector minted on a registered device = %v, want CodeDenied", perr)
-	}
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
-		t.Fatalf("a refused call left %d invite codes", len(left))
+		t.Fatalf("invitation from a connector minted on a registered device = %v, want CodeDenied", perr)
 	}
 	ctx := context.WithValue(context.Background(), connIdentityKey{}, *connector.id)
 	if kind, description := e.srv.connDescription(ctx); kind != "connector" || description != "ChatGPT connector con-test of member "+string(dev.Member) {
@@ -121,17 +116,97 @@ func TestLinkBindsOnSignIn(t *testing.T) {
 	}
 }
 
+// A super admin links a GitHub account to another member, as a member
+// from before GitHub sign-in needs to keep its sessions; an admin and the
+// member's teammates may not, and the link is audited. Signing in with the
+// account named binds it to that member, and no other account accepts it.
+func TestSuperAdminLinksAnotherMember(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
+	var info protocol.ServerInfoResult
+	if err := controlClient(t, e).Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil || !slices.Contains(info.Features, protocol.FeatureLinkMember) {
+		t.Fatalf("server.info features = %v, %v; want %q, which the CLI checks before --member", info.Features, err, protocol.FeatureLinkMember)
+	}
+	_, kay := addKeyMember(t, e, "Kay", domain.RoleCollaborator, false)
+	link := protocol.MemberIdentityLinkParams{Login: "kay", MemberID: string(kay.ID)}
+	adminKey, _ := addMember(t, e, "Ada", domain.RoleAdmin, false)
+	collabKey, _ := addMember(t, e, "Cy", domain.RoleCollaborator, false)
+	for name, key := range map[string]ssh.Signer{"an admin": adminKey, "a collaborator": collabKey} {
+		var pe *protocol.Error
+		if err := controlAs(t, e, key).Call(protocol.MethodMemberIdentityLink, link, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied ||
+			!strings.Contains(pe.Message, "only a super admin links an account to another member") {
+			t.Fatalf("%s linking Kay = %v, want CodeDenied", name, err)
+		}
+	}
+	pending := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Color: "#3cb44b", Role: domain.RoleViewer, Pending: true}
+	if err := e.store.CreateMember(context.Background(), pending); err != nil {
+		t.Fatal(err)
+	}
+	var pe *protocol.Error
+	if err := controlClient(t, e).Call(protocol.MethodMemberIdentityLink, protocol.MemberIdentityLinkParams{Login: "pat", MemberID: string(pending.ID)}, nil); !errors.As(err, &pe) ||
+		pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "is pending") {
+		t.Fatalf("linking a pending member = %v, want CodeInvalidState", err)
+	}
+
+	res := e.invite(t, controlClient(t, e), protocol.MethodMemberIdentityLink, link)
+	if res.Invitation.MemberID != string(kay.ID) || res.Invitation.CreatedBy != string(e.member.ID) {
+		t.Fatalf("link = %+v, want one to Kay by the super admin", res.Invitation)
+	}
+	e.mustRefuseEdge(t, mallory(), newSigner(t), "laptop", "not a member of this server")
+	account := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7007", Login: "kay", IdentityAt: time.Now()}
+	if m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, account, newSigner(t), "laptop"))); m.ID != string(kay.ID) {
+		t.Fatalf("Kay's account signs in as %s, want %s", m.ID, kay.ID)
+	}
+	entries, err := e.db.ListAudit(context.Background(), store.AuditQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(entries, func(a *store.AuditEntry) bool {
+		return a.Method == protocol.MethodMemberIdentityLink && a.Member == e.member.ID && a.Target == string(kay.ID) && a.Code == 0 && a.Security
+	}) {
+		t.Fatalf("audit = %+v, want the super admin's link of Kay", entries)
+	}
+}
+
+// The members who can no longer sign in are those approved with no GitHub
+// account, and with no tailnet login unless tailnet sign-in is on.
+func TestMembersWithoutSignIn(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	_, keyOnly := addKeyMember(t, e, "Kay", domain.RoleCollaborator, false)
+	_, _ = addKeyMember(t, e, "Pat", domain.RoleViewer, true)
+	tailnet := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Color: "#3cb44b", Role: domain.RoleViewer}
+	if err := e.store.CreateMember(ctx, tailnet); err != nil {
+		t.Fatal(err)
+	}
+	for on, want := range map[bool][]domain.MemberID{true: {keyOnly.ID}, false: {keyOnly.ID, tailnet.ID}} {
+		got, err := MembersWithoutSignIn(ctx, e.db, e.db, on)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []domain.MemberID
+		for _, m := range got {
+			ids = append(ids, m.ID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("tailnet sign-in %v: members without sign-in = %v, want %v", on, ids, want)
+		}
+	}
+}
+
 // withDevice is the context of a connection that signed in with dev.
 func withDevice(member domain.MemberID, dev *domain.Device) context.Context {
 	return context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: member, device: dev.ID})
 }
 
 // The methods that raise privilege or admit a credential take a device
-// that signing in registered, as they take a member SSH key: none asks
-// for a device a person approved.
+// that signing in registered: none asks for a device a person approved.
 func TestPrivilegedMethodsTakeASignedInDevice(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = filepath.Join(t.TempDir(), "invites") })
+	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleSuperAdmin})
 	laptop := newSigner(t)
@@ -143,7 +218,6 @@ func TestPrivilegedMethodsTakeASignedInDevice(t *testing.T) {
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	for method, params := range map[string]any{
 		protocol.MethodMemberIdentityLink:  protocol.MemberIdentityLinkParams{Login: "octo-alt"},
-		protocol.MethodMemberInvite:        protocol.MemberInviteParams{},
 		protocol.MethodServerEdgeClaimCode: struct{}{},
 		protocol.MethodMemberMergeStart:    struct{}{},
 	} {
@@ -154,42 +228,6 @@ func TestPrivilegedMethodsTakeASignedInDevice(t *testing.T) {
 	}
 }
 
-// An invite code minted on a device stops admitting anyone once that
-// device is revoked, so an account taken over and recovered leaves no
-// code behind that outlives the device it signed in on.
-func TestInviteCodeEndsWithItsDevice(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
-	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
-	asSuperAdmin(t, e)
-	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleSuperAdmin})
-	laptop := newSigner(t)
-	var minted protocol.MemberInviteResult
-	if err := controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop")).Call(protocol.MethodMemberInvite,
-		protocol.MemberInviteParams{}, &minted); err != nil {
-		t.Fatalf("invite code from a signed-in device: %v", err)
-	}
-	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = controlClient(t, e).Call(protocol.MethodMemberDeviceRevoke,
-		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); err != nil {
-		t.Fatalf("revoke: %v", err)
-	}
-	before, err := e.store.ListMembers(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyLine := string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey()))
-	if m, jerr := e.srv.joinInviteMember(context.Background(), minted.Code, keyLine, "eve"); jerr == nil {
-		t.Fatalf("a revoked device's invite code admitted member %s", m.ID)
-	}
-	if after, err := e.store.ListMembers(context.Background()); err != nil || len(after) != len(before) {
-		t.Fatalf("members after joining with a revoked device's code = %d, %v; want %d", len(after), err, len(before))
-	}
-}
-
 // A connector authorized by signing in at the edge holds no device, so
 // it takes no step that raises privilege or admits a credential.
 func TestPrivilegedMethodsRefuseAnEdgeSignIn(t *testing.T) {
@@ -197,7 +235,7 @@ func TestPrivilegedMethodsRefuseAnEdgeSignIn(t *testing.T) {
 	e := newTestEnv(t, nil)
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	signIn := context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: e.member.ID, connector: "con-x", connectorClient: "ChatGPT", edgeSignIn: true})
-	for _, method := range []string{protocol.MethodMemberIdentityLink, protocol.MethodMemberInvite, protocol.MethodServerEdgeClaimCode,
+	for _, method := range []string{protocol.MethodMemberIdentityLink, protocol.MethodServerEdgeClaimCode,
 		protocol.MethodMemberReviewerLink, protocol.MethodMemberMergeStart, protocol.MethodHostSet} {
 		if _, perr := e.srv.dispatch(signIn, e.member.ID, method, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
 			t.Errorf("%s from a connector authorized by signing in = %v, want CodeDenied", method, perr)

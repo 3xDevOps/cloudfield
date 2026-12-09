@@ -649,7 +649,6 @@ func serveRunSSHAck(t *testing.T, host ssh.Signer, ackKey string) string {
 }
 
 func TestRunSSHAcceptsOnlyTheHostKeyTheLinkVerified(t *testing.T) {
-	disableAgent(t)
 	host, other := newHostKey(t), newHostKey(t)
 	line := func(s ssh.Signer) string { return string(ssh.MarshalAuthorizedKey(s.PublicKey())) }
 	for name, tc := range map[string]struct {
@@ -663,7 +662,7 @@ func TestRunSSHAcceptsOnlyTheHostKeyTheLinkVerified(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			conn, err := Dial(Config{
-				Addr: serveRunSSHAck(t, host, tc.ack), Key: filepath.Join(dir, "missing-key"), KnownHosts: filepath.Join(dir, "known_hosts"),
+				Addr: serveRunSSHAck(t, host, tc.ack), KnownHosts: filepath.Join(dir, "known_hosts"),
 			})
 			if err != nil {
 				t.Fatal(err)

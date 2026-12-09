@@ -12,14 +12,13 @@ You need a running server and a first member, who is its super admin. See
 
 ## Join the server
 
-There are three ways to join. Pick the one that matches how your team reaches
-the server.
+A person joins as a GitHub account, or on a tailnet server by their tailnet
+login. Pick the one that matches how your team reaches the server.
 
 | Method | Use it when | Who approves |
 | --- | --- | --- |
-| Tailnet | Everyone is on your Tailscale network | An admin or super admin, once per person |
 | Edge | People sign in with GitHub through an [edge](edge.md) (a relay that lets people reach the server without sharing a network) | The invitation: the invited account joins by signing in, then reaches the server from every device it signs in on |
-| Invite code | A person has neither, and you can send a code | Nobody: the code is the approval |
+| Tailnet | Everyone is on your Tailscale network | An admin or super admin, once per person |
 
 ### Over a tailnet
 
@@ -139,49 +138,59 @@ close. Revoking one device blocks only that key: the same GitHub account signs
 in again on a new device. To take a person's access away, remove the member or
 unlink the GitHub account ([Remove access](#remove-access)).
 
-### By invite code
+SSH keys and one-time invite codes no longer sign anyone in. A client from
+before GitHub sign-in that offers one is refused with:
 
-For someone with neither a tailnet nor a GitHub sign-in. An admin mints a
-one-time code, and the teammate redeems it, which registers their SSH key.
-The code carries the same `--workspace` grants as an invitation:
-
-```sh
-cfd invite --ttl 3600 --workspace web   # seconds; default 86400
-cfd link my-server:2222 --invite <code> --name "Dana"
 ```
-
-The member is a collaborator at once, because the code was the approval. A code
-stops working when the member who minted it stops being an admin or super admin,
-and a code minted from a device signed in with GitHub stops working when that
-device is revoked.
+this server signs people in with GitHub, not SSH keys or invite codes: run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
+```
 
 ### Link or merge sign-ins
 
-One person can reach the server through a tailnet login, an SSH key and GitHub
-accounts. They join one member only through an explicit step, never by matching
-emails or names. Add a GitHub account to your own member with **Profile →
-Sign-ins → Link a GitHub account** or `cfd member link --github dana`. Open the
-link it prints while signed in with that account: the account is bound to your
-member and the device joins as you. A link binds the account that opens it to
-the member who made it, with no confirmation: open only a link you made
-yourself, and never send your own link to someone else as an invitation.
+One person can reach the server through a tailnet login and GitHub accounts.
+They join one member only through an explicit step, never by matching emails
+or names. Add a GitHub account to your own member with **Profile → Sign-ins →
+Link a GitHub account** or `cfd member link --github dana`. Open the link it
+prints while signed in with that account: the account is bound to your member
+and the device joins as you. A link binds the account that opens it to the
+member it names, with no confirmation: open only a link you made yourself, and
+never send your own link to someone else as an invitation.
 
-For a member who cannot sign in to run that, such as one whose only sign-in is
-an SSH key or a tailnet login, run it on the server:
+A member who signed in only with an SSH key before GitHub sign-in can no
+longer sign in at all. The server lists each one when it starts, `sudo
+cfd-server edge status` lists them too, and a super admin sees them on
+**Members** under **can't sign in**. Link them a GitHub account to keep
+their member, its sessions and workspaces. A super admin does it from any
+sign-in, and **Attach GitHub account** there gives the command:
+
+```sh
+cfd member link --github dana --member <member-id>
+```
+
+A server from before GitHub-only sign-in would link the account to you
+instead, so the CLI stops first with `--member: server <version> links an
+account only to your own member; update the server with cfd server update`.
+
+Or on the server itself, which also works for an admin who can no longer sign
+in:
 
 ```sh
 sudo cfd-server member link <member-id> --github dana
 ```
 
-It prints the same kind of join link, valid for 7 days, and replaces the
-member's open link. The running server sends the link to the edge when it
-next reads the database, within about a minute; until then the edge refuses it
-with `not a member of this server`. Open it while signed in as `dana`: that
-sign-in binds the account to the member. Nothing is bound before it: the server keeps an account by its GitHub user
-id, which the login does not give, and a login can be renamed and taken by
-someone else. The command needs the edge on and refuses while the edge has not
-recorded the server; claim it first with `sudo cfd-server edge claim-code
---admin <member-id>`.
+Both print the same kind of join link, valid for 7 days, and replace the
+member's open link; send it to the member. From a sign-in, only a super admin
+links another member, and the audit history records who made the link and the
+member it names, not the GitHub login. The console command needs root on the
+machine, not a role, and leaves no audit entry. A link from the
+console reaches the edge when the running server next reads the database,
+within about a minute; until then the edge refuses it with `not a member of
+this server`. Open it while signed in as `dana`: that sign-in binds the account
+to the member. Nothing is bound before it: the server keeps an account by its
+GitHub user id, which the login does not give, and a login can be renamed and
+taken by someone else. Both need the edge on, and the console command refuses
+while the edge has not recorded the server; claim it first with `sudo
+cfd-server edge claim-code --admin <member-id>`.
 
 Someone who already became two members can merge them. Run `cfd member merge
 start` on one sign-in, which prints a code valid for 10 minutes. On the other,
@@ -226,7 +235,7 @@ on the server, which checks it on every connection:
   longer joins, and its link stops working.
 - Signing out at the edge (`cfd logout`, or the edge's Devices page) closes
   the device's relayed connections. Its key still reaches the server's direct
-  or tailnet address until it is revoked there.
+  address until it is revoked there.
 
 `cfd member remove` fails with `in use` while sessions or schedules still belong
 to the member. Delete those first. It is also refused while the member owns
@@ -253,13 +262,13 @@ group provisioning](https://tailscale.com/docs/features/user-group-provisioning)
 do it when you deactivate them in Okta, delete them in Microsoft Entra ID, or
 suspend them in Google Workspace.
 
-That closes the tailnet path only. Their SSH key, devices (which also work on
-the direct SSH port), GitHub sign-ins at the edge and ChatGPT or Claude
-connectors stay open. Remove the member to close them all:
+That closes the tailnet path only. Their devices (which also work on the
+direct SSH port), GitHub sign-ins at the edge and ChatGPT or Claude connectors
+stay open. Remove the member to close them all:
 
 ```sh
 cfd member list                 # their member id
-cfd member remove <member-id>   # deletes their SSH key, devices, GitHub sign-ins and connectors
+cfd member remove <member-id>   # deletes their devices, GitHub sign-ins and connectors
 ```
 
 It fails with `in use` until their sessions and schedules are gone
@@ -336,9 +345,8 @@ new version:
   grants or delete. The super admin hands each workspace to its admin with
   `cfd workspace owner <workspace> <member-id>`, and trims access with
   `cfd workspace revoke`.
-- Invitations and invite codes created before the upgrade carry no
-  workspaces: whoever joins with one gets no grants until an owner or super
-  admin grants them.
+- Invitations created before the upgrade carry no workspaces: whoever joins
+  with one gets no grants until an owner or super admin grants them.
 
 A server with no approved admin before the upgrade gets no super admin. Every
 member keeps their access, but nobody can administer the server until you
@@ -737,7 +745,7 @@ whose owner loses it moves off that account. A `git fetch` or `git push` over
 SSH in progress stops when its member loses the workspace, with `cloudfield: git
 receive-pack: stopped: access ended: ...` on stderr.
 
-Invitations and invite codes carry `--workspace` grants
+Invitations carry `--workspace` grants
 ([Join the server](#join-the-server)). The dashboard's **Manage workspaces**,
 in the sidebar above **Members**, shows each workspace's owner, and each row's
 **Access** button opens a searchable list of members to tick or untick; a super

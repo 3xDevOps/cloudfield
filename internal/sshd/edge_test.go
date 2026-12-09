@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -243,29 +241,19 @@ func TestEdgeNoBootstrapOnEmptyStore(t *testing.T) {
 
 func TestEdgeIgnoresInviteCodeUserAndTailnet(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "invites")
 	whois := &fakeWhoIs{}
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "n1"}, nil)
-	e := newFreshTestEnv(t, func(c *Config) {
-		c.InvitesDir = dir
-		c.WhoIs = whois
-	})
-	code, _, err := mintInvite(dir, time.Hour, "", "", nil)
-	if err != nil {
-		t.Fatalf("mint invite: %v", err)
-	}
+	e := newFreshTestEnv(t, func(c *Config) { c.WhoIs = whois })
+	code := strings.Repeat("ab", 16)
 	signer := newSigner(t)
 	_, banner, err := e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, "invite:"+code+":eve")
 	if err == nil || !strings.Contains(banner, "nothing was recorded") {
 		t.Fatalf("relayed invite-code user = %v, banner %q; want refused", err, banner)
 	}
-	if _, err = os.Stat(invitePath(dir, code)); err != nil {
-		t.Fatalf("relayed dial burned the invite code: %v", err)
-	}
 	if members, _ := e.store.ListMembers(context.Background()); len(members) != 0 {
 		t.Fatalf("relayed dial registered %d members through tailnet or invite", len(members))
 	}
-	// A claim connection offers no tailnet, bootstrap or invite route either.
+	// A claim connection offers no tailnet or invite route either.
 	codes := newFakeClaimCode()
 	_, banner, err = e.dialClaim(t, codes, claimGrantFor(octo, signer), signer, "invite:"+code+":eve")
 	if err == nil || !strings.Contains(banner, "must carry the claim code") || len(codes.attempts) != 0 {

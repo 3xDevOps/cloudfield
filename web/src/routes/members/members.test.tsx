@@ -668,7 +668,7 @@ describe('members who cannot sign in', () => {
   const erin: Member = { id: 'mem_erin', display_name: 'Erin', color: '#911eb4', role: 'collaborator' }
   const tess: Member = { id: 'mem_tess', display_name: 'Tess', color: '#46f0f0', role: 'viewer' }
   const reads: Record<string, MemberIdentities> = {
-    [erin.id]: { public_key_fingerprint: 'SHA256:erin', identities: [], devices: [] },
+    [erin.id]: { identities: [], devices: [] },
     [tess.id]: { tailnet_login: 'tess@example.com', identities: [], devices: [] },
   }
   const client = () => api({
@@ -704,10 +704,10 @@ describe('members who cannot sign in', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Attach a GitHub account to Erin' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Erin' }))
-    expect(dialog.getByText("Enter Erin's GitHub username, then run this on the server. It prints a link for Erin to open while signed in to GitHub.")).toBeDefined()
+    expect(dialog.getByText("Enter Erin's GitHub username, then run this from a linked terminal. It prints a link for Erin to open while signed in to GitHub.")).toBeDefined()
     fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'https://github.com/erin-s' } })
 
-    expect(dialog.getByText('sudo cloudfield-server member link mem_erin --github erin-s')).toBeDefined()
+    expect(dialog.getByText('cloudfield member link --github erin-s --member mem_erin')).toBeDefined()
   })
 
   it('opens the link flow for your own member', async () => {

@@ -6,14 +6,17 @@ A client (the `cloudfield` CLI or the dashboard) must reach the server's SSH por
 connection. The server opens no HTTP port unless you set `web-port`
 ([The dashboard](#the-dashboard)). Through an edge it opens no port at all.
 
-How clients reach that port also decides how people prove who they are. Terms
-such as server, member and edge are in the [glossary](README.md#concepts).
+A person is a GitHub account: they sign in with GitHub through an edge, and
+the device they signed in on reaches the server through the edge or at its
+address. A server on a tailnet can also sign people in by their tailnet
+login. Terms such as server, member and edge are in the
+[glossary](README.md#concepts).
 
 ```mermaid
 flowchart LR
-    C[Client] -->|tailnet| T[Tailscale]
+    C[Client] -->|tailnet login| T[Tailscale]
     C -->|GitHub sign-in| E[Edge relay]
-    C -->|SSH key| L["LAN, VPN or public IP"]
+    C -->|signed-in device| L["LAN, VPN or public IP"]
     T --> S["Cloudfield server :2222"]
     E -->|server dials out| S
     L --> S
@@ -23,20 +26,19 @@ flowchart LR
 
 | Path | You need | Who can join | Each person installs | Trade-offs |
 | --- | --- | --- | --- | --- |
-| [Tailscale](#tailscale) | The server on a tailnet | Anyone on the tailnet, once an admin approves | Tailscale and `cloudfield` | No keys or invite codes. Enables the dashboard for phones. Identity is the device owner |
+| [Tailscale](#tailscale) | The server on a tailnet | Anyone on the tailnet, once an admin approves | Tailscale and `cloudfield` | No relay. Enables the dashboard for phones. Identity is the device owner |
 | [An edge](#through-an-edge) | A GitHub account. No open port | Anyone invited by GitHub account | `cloudfield` | Works behind any NAT. A third party relays traffic but cannot read SSH. No server-hosted dashboard |
-| [LAN, VPN or public IP](#plain-lan-vpn-or-a-cloud-box) | A reachable `host:2222` | Anyone with an invite code | `cloudfield` | You manage SSH keys and invite codes. Keep the port behind a firewall |
+| [A direct address](#a-direct-address) | An edge sign-in, and a reachable `host:2222` | Devices already signed in through the edge | `cloudfield` | The shorter path on a LAN or VPN, and the way in while the relay is down. Keep the port behind a firewall |
 
-All paths feed one member list, so a tailnet server can also hand an invite
-code to someone outside the tailnet. With no preference, use Tailscale. When
-neither side can reach the other (a hotel network, a server behind home NAT),
-use an edge.
+All paths feed one member list, so a tailnet server with the edge on can also
+invite a GitHub account from outside the tailnet. With no preference, use
+Tailscale. When neither side can reach the other (a hotel network, a server
+behind home NAT), use an edge.
 
 ## Tailscale
 
 [Tailscale](https://tailscale.com) is a private network between your devices.
-With the server on your tailnet, joining needs no SSH key, `authorized_keys`
-or invite code.
+With the server on your tailnet, joining needs no GitHub account or relay.
 
 1. On the server box, join the tailnet and print its host name:
 
@@ -51,8 +53,8 @@ or invite code.
 2. Run `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
    `sudo cloudfield-server setup` where `cfd-server` is not found. It
    finds tailscaled, names its tailnet and asks `Use Tailscale to reach this
-   server`. Enter answers yes; no turns tailnet sign-in off. Setup ends by
-   printing the host name to link to.
+   server`. Enter answers yes; no writes `tailnet-sign-in = false` and turns
+   the edge on. Setup ends by printing the host name to link to.
 
 3. On each client, join the same tailnet and link from a terminal (the
    desktop app does not link by tailnet name; it signs in with GitHub
@@ -69,7 +71,8 @@ or invite code.
 > [!WARNING]
 > The server looks for the tailscaled socket once, at startup. Start
 > Tailscale before the server, and run `sudo systemctl restart cloudfield-server`
-> if you add it later. Without it the server accepts SSH keys only.
+> if you add it later. Without it nobody signs in by tailnet login; devices
+> signed in through the edge still connect.
 
 ### Who is let in
 
@@ -77,10 +80,7 @@ The server asks the local Tailscale daemon who is on the other end of each
 connection, as Tailscale SSH does. The tailnet login becomes the member, and the
 part before the `@` becomes the display name.
 
-- The first tailnet identity to link a fresh server becomes its super admin. Until
-  then, a first super admin SSH key is taken only over the tailnet or from the
-  server itself, so a port 2222 open beyond the tailnet cannot be used to take
-  super admin first.
+- The first tailnet identity to link a fresh server becomes its super admin.
 - Everyone after that joins as a pending collaborator. `cfd link` prints
   `Connected to <server> as <name> (collaborator, pending).` and `Next: an admin
   runs cloudfield member approve <member-id>`, and every other command fails with `membership
@@ -101,19 +101,44 @@ process or OS user on a tailnet machine can connect as its owner. That is fine
 for a single-user laptop and wrong for a shared box. Two guards:
 
 - A tagged node (CI runners, shared machines) gets no identity. It is refused
-  with `tagged tailnet node; key authentication required` and must use an SSH
-  key.
-- `--tailnet-require-key` demands a registered SSH key on top of the tailnet
-  identity. Use it when you cannot guarantee single-user devices.
+  with ``tagged tailnet node; sign in with GitHub instead: run `cloudfield
+  login` ``: run `cfd login` on it once, then link by server id.
+- `tailnet-sign-in false` turns sign-in by tailnet login off, so people sign in
+  with GitHub through the edge. Use it when you cannot guarantee single-user
+  devices. `cfd-server setup` writes it when you answer no to its tailnet
+  question.
 
-When the lookup fails, the server falls back to SSH keys instead of locking
-anyone out. A member with only a tailnet identity cannot open new connections
+When the lookup fails, a device signed in through the edge still connects with
+its key. A member with only a tailnet identity cannot open new connections
 while tailscaled is down.
 
 | Message on the client | What happened |
 | --- | --- |
-| `tailnet identity unavailable; key authentication required` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections |
-| `tailnet login <x> must also present a registered SSH key` | `--tailnet-require-key` is on, as `cfd-server setup` leaves it when you answer no to its tailnet question. To undo: `sudo cfd-server config set tailnet-require-key false`, then `sudo systemctl restart cloudfield-server` |
+| ``tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login` `` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
+
+`tailnet-require-key`, the option that demanded a member SSH key on top of the
+tailnet login, is gone with SSH key sign-in. A config that still sets it to
+`true` reads as `tailnet-sign-in = false`, so tailnet sign-in stays off after
+the upgrade; the next `cfd-server config set`, or Enter through `cfd-server
+setup --force`, writes the file that way. With `edge-url` empty as well,
+nobody can sign in until you turn on GitHub sign-in through the edge and claim
+the server for an existing admin:
+
+```sh
+sudo cfd-server config set edge-url https://edge.cloudfield.ai
+sudo systemctl restart cloudfield-server
+sudo cfd-server edge claim-code --admin <member-id>
+```
+
+That admin runs the `cfd link --claim <code>` it prints. Then link each other
+member a GitHub account with `sudo cfd-server member link <member-id> --github
+<login>`; `sudo cfd-server edge status` lists who still cannot sign in.
+
+A unit whose `ExecStart` still passes `--tailnet-require-key` does not start:
+`flag provided but not defined: -tailnet-require-key`. Where it was true,
+replace it with `--tailnet-sign-in=false`: deleting it alone turns tailnet
+sign-in on, its default. Edit it with `sudo systemctl edit --full
+cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
 
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
@@ -129,9 +154,9 @@ tagged, at the join and at every connection; an untagged one is refused with
 device. Tag it in your Tailscale ACLs, for example `tag:cloudfield-host`.
 
 The server also gives no tailnet identity to the address a host last
-connected from: a person on that machine gets `tagged tailnet node; key
-authentication required` and must use a key. A server that started without
-tailscaled checks none of this, as for members.
+connected from: a person on that machine gets the tagged-node refusal above
+and signs in with GitHub. A server that started
+without tailscaled checks none of this, as for members.
 
 ## Through an edge
 
@@ -152,8 +177,8 @@ cfd status                       # what this computer is linked to, and the next
 On Windows, run the two `link` lines with `aether`: `cloudfield.cmd` splits a
 link at its `&`.
 
-A bare name such as `my-server` is always an SSH address. Only a server id, a
-claim code or link after `--claim`, or a join link goes through the edge. A
+A bare name such as `my-server` is always a tailnet address. Only a server id,
+a claim code or link after `--claim`, or a join link goes through the edge. A
 claim link or code given without `--claim`, or any other value with `://`,
 fails with the form to use instead of being dialed as an address.
 
@@ -176,83 +201,31 @@ When an edge names a regional relay for a connection, the client also needs
 outbound TCP 443 to that relay's host. If it cannot use the relay, the
 connection goes through the edge and the client says why on stderr.
 
-## Plain LAN, VPN, or a cloud box
+## A direct address
 
-With no tailnet and no edge, SSH keys and invite codes identify people.
-
-### The first admin
-
-```sh
-cfd link 192.168.1.50:2222
-```
-
-The first key to link a fresh server becomes the super admin. Without an edge or
-tailnet sign-in, until that first link any key that reaches port 2222 becomes
-super admin, so link right after the server starts and keep the port closed to the
-internet. With tailnet sign-in, the first key must arrive over the tailnet or
-from loopback.
-
-The CLI offers `~/.ssh/id_ed25519` and any key in your ssh-agent, and creates
-`~/.ssh/id_ed25519` if it finds none. For another key:
+A link by server id can also name the server's address, so the device
+reaches it there before trying the edge:
 
 ```sh
-cfd link 192.168.1.50:2222 --key ~/.ssh/aether_ed25519
+cfd link <server-id> --addr 192.168.1.50:2222
 ```
 
-When the server has an edge, the first super admin's key must come from a loopback
-address: the server itself, or an SSH tunnel to it. Anyone who can reach the
-port could otherwise take super admin before the owner claims the server.
-
-```sh
-ssh -L 2222:127.0.0.1:2222 <user>@<server-host>   # keep it open
-cfd link 127.0.0.1:2222                        # in another terminal
-```
-
-From any other address the handshake fails and the server's message names the
-claim instead: `sudo cloudfield-server edge claim-code` on the server, then
-`cfd login` and `cfd link --claim <code>` on your machine
-([edge.md](edge.md#server-id-and-claiming)). Once you are admin, your key works
-from any address: `cfd link <server-host>:2222`.
-
-`link` saves the path in the client's `config.json` (`~/.config/aether/` on
-Linux, `~/Library/Application Support/aether/` on macOS). `git push aether`
-calls the system `ssh` instead, so add an `IdentityFile` line for the server
-host in `~/.ssh/config`. The CLI never asks for a passphrase: run `ssh-add` on
-a protected key first. Without a usable key the handshake fails with
-`attempted methods [none]`, followed by why the key was rejected.
-
-### Everyone else
-
-An unknown key is refused with `no Cloudfield member for this key`. An admin
-creates a one-time code (`--ttl` is in seconds, default 24 hours):
-
-```sh
-cfd invite --ttl 3600
-```
+The device key from `cfd login` signs in at the address exactly as through
+the edge, and the host key must derive the server id on both paths. This is
+the shorter path on a LAN or VPN, and the way in while the relay is down. The
+address takes no other sign-in: an SSH key, an invite code, or the first key
+to reach a fresh server is refused with
 
 ```
-<invite-code>
-expires <expiry-time>
+this server signs people in with GitHub, not SSH keys or invite codes: run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
 ```
 
-The teammate redeems it once, which registers their key as a collaborator and
-burns the code:
+A client from before GitHub sign-in prints it as the server sent it. A member
+who signed in by SSH key keeps their member and sessions once a super admin links
+them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)).
 
-```sh
-cfd link <server-host> --invite <invite-code> --name "Example"
-```
-
-```
-Connected to <server-host> as Example (collaborator).
-Next: cfd status shows the next setup step
-```
-
-### What an attacker can and cannot do
-
-Every connection is authenticated by key, and a member can run code in
-containers on the host. Keep the port behind a firewall or a VPN, and do not
-open it to the whole internet on a cloud box. Treat invite codes and member
-keys as secrets.
+A member can run code in containers on the host, so keep the port behind a
+firewall or a VPN, and do not open it to the whole internet on a cloud box.
 
 ## The dashboard
 
@@ -286,8 +259,8 @@ question, and `cfd-server install --web-port 443` sets it without questions.
 Requests are identified by the same tailnet lookup as SSH, on every request
 with no session or token. The joining, approval and role rules above apply, and
 the same trust boundary: the lookup names the device owner, and tagged nodes
-are refused. `--tailnet-require-key` and `web-port` exclude each other, because
-a browser cannot present an SSH key. A server with no tailscaled, including
+are refused. `tailnet-sign-in false` and `web-port` exclude each other, because
+the dashboard identifies each request by its tailnet login. A server with no tailscaled, including
 one reached through an edge, has no server-hosted dashboard. The
 [Android app](install.md#android-app) in Tailscale mode wraps this URL and
 cannot receive [notifications](#notifications). Its Edge mode needs no tailnet
@@ -482,7 +455,7 @@ the dashboard by itself.
 | Message | What to do |
 | --- | --- |
 | `the dashboard identifies members by tailnet WhoIs and tailscaled was not running when the server started (no /var/run/tailscale/tailscaled.sock); start Tailscale before the server, or set web-port to 0` | Start tailscaled, then restart the server |
-| `tailnet-require-key demands an SSH key on every tailnet connection and the dashboard cannot present one; set one of tailnet-require-key and web-port off` | Pick one |
+| `tailnet-sign-in is false and the dashboard identifies members by their tailnet login; set tailnet-sign-in to true, or web-port to 0` | Pick one |
 | `tailscaled did not report this node: status has no DNS name` | Enable MagicDNS |
 | `servergw: tailscaled reports no tailnet address for <name>` | The node is not up. Run `tailscale status --self` |
 | `servergw: HTTPS certificate for <name>: <error>; enable MagicDNS and HTTPS certificates for the tailnet in the Tailscale admin console (DNS page), or set web-port to 0` | Enable HTTPS certificates, or run as root or the tailscaled operator |
@@ -490,7 +463,7 @@ the dashboard by itself.
 
 Once it serves, a request it cannot identify is refused with a JSON error:
 `403` `tagged tailnet node; the dashboard identifies members by their tailnet
-login and a tagged node has none` (tagged nodes use a key over SSH), or `503`
+login and a tagged node has none` (a tagged node signs in with GitHub over SSH), or `503`
 `tailnet identity unavailable: <error>` (tailscaled is down, or the source is
 not on the tailnet).
 
@@ -507,7 +480,7 @@ once the tailnet is ready.
 - Tailnet identity names a device owner, not a person.
 - A server without tailscaled, or reached through an edge, has no
   server-hosted dashboard.
-- Any other tunnel that gets a TCP port to the server works, but only Tailscale
-  and the edge bring identity with them.
+- Any other tunnel that gets a TCP port to the server carries a signed-in
+  device, but only Tailscale and the edge bring identity with them.
 
 Next: [Edge](edge.md).

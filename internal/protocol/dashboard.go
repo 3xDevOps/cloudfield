@@ -8,9 +8,9 @@ import (
 
 // Attach transport types for the local gateway (internal/localgw). The
 // gateway's HTTP/WS surface has no login of its own: it is spawned by
-// `aether gui`, which holds the SSH identity and hands the browser a
-// single-process bearer token, so the SSH key stays the only identity
-// system.
+// `aether gui`, which holds the link and hands the browser a
+// single-process bearer token, so the link's sign-in stays the only
+// identity system.
 
 // DashAttachRequest is the header frame of /ws/attach/{run}; the run
 // comes from the path. Write access is opt-in - the zero value is the

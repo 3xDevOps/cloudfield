@@ -53,14 +53,10 @@ type Config struct {
 	// with GIT_SSH_COMMAND set to aether edge-ssh.
 	EdgeURL  string
 	ServerID string
-	// KeyPath is the member's SSH private key file. Empty means the same
-	// discovery the CLI uses: the SSH agent, then the default files under
-	// ~/.ssh.
-	KeyPath string
 	// KnownHostsPath is the OpenSSH known_hosts file used to verify the
 	// server host key.
 	KnownHostsPath string
-	// User is the SSH username; the server authenticates by key only.
+	// User is the SSH username, which the server does not read.
 	User string
 	// RepoPath is the local git repository to sync.
 	RepoPath string
@@ -308,12 +304,10 @@ type sshStream struct {
 
 func (s *sshStream) Close() error { return s.client.Close() }
 
-// connect dials the server and opens the aether-events subsystem. Keys
-// come from the same resolver as the CLI and GUI, so `aether link --key`
-// and automatic discovery behave identically here; the daemon differs
-// only in host-key policy, where an unattended process pins nothing and
-// needs the host already in known_hosts. An edge link is pinned to its
-// server id instead.
+// connect dials the server and opens the aether-events subsystem. A link
+// by address differs from the CLI's only in host-key policy, where an
+// unattended process pins nothing and needs the host already in
+// known_hosts. An edge link is pinned to its server id instead.
 func (d *Daemon) connect(ctx context.Context) (*ssh.Client, io.ReadWriteCloser, error) {
 	client, err := d.dial(ctx)
 	if err != nil {
@@ -345,7 +339,8 @@ func (d *Daemon) connect(ctx context.Context) (*ssh.Client, io.ReadWriteCloser, 
 }
 
 // dial opens the SSH connection. A link through an edge uses the CLI's
-// linked dialer; any other link verifies the host against known_hosts.
+// linked dialer; a link by address verifies the host against known_hosts
+// and offers no key, signing in by tailnet login alone.
 func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 	if d.cfg.ServerID != "" {
 		return cli.DialLinked(ctx, cli.Config{Addr: d.cfg.Server, EdgeURL: d.cfg.EdgeURL, ServerID: d.cfg.ServerID}, d.cfg.User)
@@ -354,14 +349,12 @@ func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("known_hosts (run %s link once, or point --known-hosts at a file listing the server's host key): %w", cli.SelfCommand(), err)
 	}
-	auth := cli.ResolveAuth(cli.Config{Key: d.cfg.KeyPath})
-	defer auth.Close()
+	var signIn cli.AddressSignIn
 	conf := &ssh.ClientConfig{
 		User:            d.cfg.User,
 		ClientVersion:   cli.ClientBanner(),
-		Auth:            auth.Methods(),
 		HostKeyCallback: hostKeys,
-		BannerCallback:  auth.Banner,
+		BannerCallback:  signIn.Banner,
 		Timeout:         dialTimeout,
 	}
 	nc, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", d.cfg.Server)
@@ -374,7 +367,7 @@ func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 	stop()
 	if err != nil {
 		_ = nc.Close()
-		return nil, auth.Explain(fmt.Errorf("ssh handshake with %s: %w", d.cfg.Server, err))
+		return nil, signIn.Explain(fmt.Errorf("ssh handshake with %s: %w", d.cfg.Server, err))
 	}
 	return ssh.NewClient(cc, chans, reqs), nil
 }

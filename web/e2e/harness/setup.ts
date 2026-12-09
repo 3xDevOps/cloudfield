@@ -10,7 +10,7 @@ import path from 'node:path'
 import type { Page } from '@playwright/test'
 
 import type { Member } from '../fixtures'
-import type { InviteResult, RepoPushResult, WorkspaceResult } from './client'
+import type { RepoPushResult, WorkspaceResult } from './client'
 import { repoRoot, scratchDir } from './paths'
 import type { Server } from './server'
 
@@ -18,17 +18,6 @@ import type { Server } from './server'
 export async function memberID(member: Member): Promise<string> {
   const info = await member.api.rpc<{ member: { id: string } }>('server.info')
   return info.member.id
-}
-
-/**
- * Mints an invite code, which only an admin may do. The member it admits is
- * granted every workspace the admin reaches now. Only scenarios about
- * joining by code use it; `join` adds a member otherwise.
- */
-export async function invite(admin: Member): Promise<string> {
-  const { workspaces } = await admin.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-  const workspace_ids = workspaces.map((w) => w.id)
-  return (await admin.api.rpc<InviteResult>('member.invite', { workspace_ids })).code
 }
 
 /**

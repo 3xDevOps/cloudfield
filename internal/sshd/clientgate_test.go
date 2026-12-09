@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +15,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/localgw"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -375,10 +376,15 @@ func TestClientVersionGateStreams(t *testing.T) {
 // verbs, which never need the server, keep working. Not parallel: the
 // client's version is version.Version.
 func TestClientVersionGateGateway(t *testing.T) {
-	home := testhome.Isolate(t)
-	t.Setenv("SSH_AUTH_SOCK", "")
-	keyPath := filepath.Join(home, ".ssh", "id_ed25519")
-	signer := testhome.WriteSSHKey(t, keyPath, testhome.Ed25519Key(t), "")
+	testhome.Isolate(t)
+	dir, err := cli.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := edgeclient.EnsureDeviceKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := newTestEnvWithSigner(t, func(c *Config) { c.release = gateRelease }, signer)
 
 	old := version.Version
@@ -386,7 +392,7 @@ func TestClientVersionGateGateway(t *testing.T) {
 	version.Version = "v0.8.0-alpha.2"
 
 	releases := releasetest.Serve(t, gateFloor, map[string][]byte{"aether-linux-amd64": []byte("binary")})
-	cliCfg := cli.Config{Addr: e.addr, Key: keyPath, KnownHosts: filepath.Join(home, "known_hosts")}
+	cliCfg := cli.Config{Addr: e.addr, ServerID: edgeproto.ServerID(e.srv.HostKey().PublicKey())}
 	conn, err := cli.Dial(cliCfg)
 	if err != nil {
 		t.Fatal(err)

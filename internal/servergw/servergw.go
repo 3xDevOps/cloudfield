@@ -37,7 +37,7 @@ type Gateway struct {
 }
 
 // New refuses a server that cannot identify HTTP callers (no tailscaled at
-// startup, or tailnet-require-key). It binds nothing until Start.
+// startup, or tailnet-sign-in false). It binds nothing until Start.
 func New(cfg Config) (*Gateway, error) {
 	if cfg.SSH == nil {
 		return nil, errors.New("servergw: config requires SSH")

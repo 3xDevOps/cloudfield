@@ -9,8 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// localLinkReset leaves the SSH key under ~/.ssh and the linked clone alone:
-// they are the user's own.
+// localLinkReset leaves the linked clone alone: it is the user's own.
 func (g *Gateway) localLinkReset(*http.Request, []byte) (any, *protocol.Error) {
 	dir, err := cli.Dir()
 	if err != nil {

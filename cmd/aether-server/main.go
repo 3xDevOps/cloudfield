@@ -348,7 +348,7 @@ type serveOptions struct {
 	browserImage         *string
 	agentDefinitions     *string
 	tailnetAutoJoin      *bool
-	tailnetRequireKey    *bool
+	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
 	conflictCoordination *bool
@@ -393,7 +393,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.agentDefinitions = fs.String("agent-definitions", envname.Getenv("AETHER_AGENT_DEFINITIONS"),
 		`JSON object of administrator-owned agent definitions (CLOUDFIELD_AGENT_DEFINITIONS)`)
 	o.tailnetAutoJoin = fs.Bool("tailnet-auto-join", false, "register unknown tailnet identities as approved members instead of pending")
-	o.tailnetRequireKey = fs.Bool("tailnet-require-key", false, "additionally require pubkey verification on tailnet connections")
+	o.tailnetSignIn = fs.Bool("tailnet-sign-in", true, "sign members in by their tailnet login when tailscaled runs on this host (false = GitHub sign-in through the edge only)")
 	o.edgeURL = new(edgeURLValue)
 	fs.Var(o.edgeURL, "edge-url",
 		"edge that relays SSH for members without a direct or tailnet route (empty = off; cloudfield-server setup offers "+edgeagent.DefaultURL+")")
@@ -522,14 +522,14 @@ func serve(args []string) error {
 		stopServe(errors.New("restarting for a server update"))
 	}
 	srv, err := server.New(ctx, server.Config{
-		DataDir:           *o.dataDir,
-		Addr:              *o.addr,
-		WebPort:           *o.webPort,
-		StandardImage:     *o.standardImage,
-		BrowserImage:      *o.browserImage,
-		Harnesses:         harnesses,
-		TailnetAutoJoin:   *o.tailnetAutoJoin,
-		TailnetRequireKey: *o.tailnetRequireKey,
+		DataDir:         *o.dataDir,
+		Addr:            *o.addr,
+		WebPort:         *o.webPort,
+		StandardImage:   *o.standardImage,
+		BrowserImage:    *o.browserImage,
+		Harnesses:       harnesses,
+		TailnetAutoJoin: *o.tailnetAutoJoin,
+		NoTailnetSignIn: !*o.tailnetSignIn,
 
 		EdgeURL:      string(*o.edgeURL),
 		EdgeReviewer: *o.edgeReviewer,

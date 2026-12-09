@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -20,7 +19,6 @@ import (
 func init() {
 	registerMethod(protocol.MethodWorkspaceAdd, (*Server).workspaceAdd)
 	registerMethod(protocol.MethodWorkspaceDelete, (*Server).workspaceDelete)
-	registerMethod(protocol.MethodMemberInvite, (*Server).memberInvite)
 	registerMethod(protocol.MethodMemberRemove, (*Server).memberRemove)
 }
 
@@ -150,39 +148,6 @@ func (s *Server) workspaceDelete(ctx context.Context, member domain.MemberID, pa
 	}
 	s.accessChanged()
 	return protocol.WorkspaceDeleteResult{OK: true}, nil
-}
-
-func (s *Server) memberInvite(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	if err := s.requireAdmin(ctx, member, protocol.MethodMemberInvite); err != nil {
-		return nil, err
-	}
-	if err := refuseEdgeSignIn(ctx, protocol.MethodMemberInvite); err != nil {
-		return nil, err
-	}
-	if s.cfg.InvitesDir == "" {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "invites are not configured"}
-	}
-	p, perr := decodeParams[protocol.MemberInviteParams](params)
-	if perr != nil {
-		return nil, perr
-	}
-	if p.TTLSeconds < 0 {
-		return nil, invalidParams("ttl_seconds must not be negative")
-	}
-	workspaces := make([]domain.WorkspaceID, len(p.WorkspaceIDs))
-	for i, w := range p.WorkspaceIDs {
-		workspaces[i] = domain.WorkspaceID(w)
-	}
-	if perr := s.inviteWorkspaces(ctx, member, workspaces, protocol.MethodMemberInvite); perr != nil {
-		return nil, perr
-	}
-	ttl := time.Duration(p.TTLSeconds) * time.Second
-	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
-	code, expires, err := mintInvite(s.cfg.InvitesDir, ttl, member, id.device, workspaces)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return protocol.MemberInviteResult{Code: code, ExpiresAt: expires.UTC().Format(time.RFC3339)}, nil
 }
 
 func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {

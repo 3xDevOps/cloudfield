@@ -228,7 +228,7 @@ test('administrator onboards a private read-only repository, then adds another i
 
 test('cancelled and rejected device authorization recover, and a failed fetch retries the retained workspace', async ({ page, context, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: 'Alice' })
+  await signInAdmin(alice, aether.server, 'Alice')
   const id = await memberID(alice)
   const home = aether.server.memberHome(id)
   aether.installStubGh(id)
@@ -274,7 +274,7 @@ test('cancelled and rejected device authorization recover, and a failed fetch re
 
 test('collaborators have no repository connection controls and forged administrator RPCs are denied', async ({ page, aether }) => {
   const admin = await aether.member('admin')
-  await admin.api.local('link.apply', { addr: aether.server.addr, name: 'Admin' })
+  await signInAdmin(admin, aether.server, 'Admin')
   const bob = await aether.member('bob')
   await join(admin, bob, aether.server, 'Bob')
   const wizard = await OnboardingWizard.open(page, bob.url)

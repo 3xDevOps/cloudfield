@@ -235,11 +235,6 @@ type MergeAccept struct {
 	ConfirmedBy     string
 	Now             time.Time
 	Archive         func(mergeID string, absorbed domain.MemberID) (path string, undo func() error, err error)
-	// Demoted runs in the transaction when the merged member loses the
-	// admin role either had, to revoke what they issued outside the store;
-	// undo puts it back when the merge then fails, and its error joins the
-	// merge's.
-	Demoted func(a, b domain.MemberID) (undo func() error, err error)
 }
 
 // MemberMerge is the audit record of one merge.
@@ -383,9 +378,6 @@ func planInTx(ctx context.Context, tx *sql.Tx, hash string, minted, proposer dom
 	if a.TailnetLogin != "" && b.TailnetLogin != "" {
 		return nil, refuseMerge("both members have a tailnet login (%s: %s, %s: %s) and a member has at most one; these are two tailnet users, not one person's two sign-ins",
 			a.ID, a.TailnetLogin, b.ID, b.TailnetLogin)
-	}
-	if a.PublicKey != "" && b.PublicKey != "" {
-		return nil, refuseMerge("both members have an SSH public key (%s and %s) and a member has at most one; reach the server with one key and merge the other sign-in", a.ID, b.ID)
 	}
 	if err := refuseLiveWork(ctx, tx, a.ID, b.ID); err != nil {
 		return nil, err
@@ -751,19 +743,6 @@ func (d *DB) AcceptMerge(ctx context.Context, a MergeAccept) (_ *MemberMerge, er
 	}
 	if err = mergeRows(ctx, tx, survivor.Member, absorbed.Member, role, demoted, a.Now); err != nil {
 		return nil, err
-	}
-	if demoted && a.Demoted != nil {
-		undo, derr := a.Demoted(survivor.Member.ID, absorbed.Member.ID)
-		defer func() {
-			if !committed && undo != nil {
-				if uerr := undo(); uerr != nil {
-					err = errors.Join(err, fmt.Errorf("store: merge: reinstate what the demoted admin issued: %w", uerr))
-				}
-			}
-		}()
-		if derr != nil {
-			return nil, fmt.Errorf("store: merge: revoke what the demoted admin issued: %w", derr)
-		}
 	}
 	if a.Archive != nil {
 		var undo func() error

@@ -134,14 +134,7 @@ func newCLIUser(t *testing.T, aether, addr, keyPath string) *cliUser {
 	t.Helper()
 	home := t.TempDir()
 	configDir := filepath.Join(home, "config")
-	if err := os.MkdirAll(filepath.Join(configDir, "aether"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	link, err := json.Marshal(cli.Config{Addr: addr, Key: keyPath, KnownHosts: filepath.Join(home, "known_hosts")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(configDir, "aether", "config.json"), string(link))
+	linkByDevice(t, configDir, addr, keyPath)
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "SSH_AUTH_SOCK=",
 		cli.ConfigDirEnv + "=" + configDir, envname.New(cli.ConfigDirEnv) + "=" + configDir}
 	return &cliUser{sshUser: &sshUser{t: t, aether: aether, env: env}, aether: aether}

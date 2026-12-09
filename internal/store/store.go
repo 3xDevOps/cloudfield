@@ -100,7 +100,6 @@ type Store interface {
 	// GetMember returns the member id. A member a merge absorbed is
 	// ErrNotFound, naming the member it was merged into.
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
-	GetMemberByPublicKey(ctx context.Context, publicKey string) (*domain.Member, error)
 	GetMemberByTailnetLogin(ctx context.Context, login string) (*domain.Member, error)
 	// ApproveMember clears only the member's pending flag on behalf of by:
 	// an approved super admin approves anyone, an approved admin a member

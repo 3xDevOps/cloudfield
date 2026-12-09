@@ -25,8 +25,8 @@ server hosts the connector endpoint and signs you in.
   [edge.md](edge.md#turning-it-on).
 - A server new enough to serve connectors. Otherwise the edge answers HTTP 501:
   `server <name> (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo aether-server update`.
-- A linked CLI (`cfd link`) on a device that signed in through the edge, a
-  member SSH key or a tailnet connection.
+- A linked CLI (`cfd link`) on a device that signed in through the edge, or
+  over a tailnet connection.
 - A ChatGPT or Claude plan that allows custom connectors (see below).
 - The project edge's address is `https://edge.cloudfield.ai`. A server
   enrolled at its older address, `https://edge.onaether.dev`, needs v0.8.7 or
@@ -279,15 +279,15 @@ nobody. [edge.md](edge.md#mcp-connectors) has the details.
 
 The sign-in page lists a server only to the GitHub accounts bound to its
 members. So the app and `cfd mcp` show the universal URL only to a member with a
-GitHub account bound, and `<edge>/mcp/<server id>` to one with only a member
-SSH key or tailnet login. `sudo cfd-server edge status` prints the
+GitHub account bound, and `<edge>/mcp/<server id>` to one with only a tailnet
+login. `sudo cfd-server edge status` prints the
 server's own URL, and the universal URL while the server is connected at
 edge protocol 3 or later.
 
 A connector added without a code stops working when its GitHub account is
 unbound from the member (`cfd member identities`, or deleting the account at
 the edge), or when the member is removed. It has no device, so it cannot mint
-a pairing code, a Slack link code, an invite code or a claim code. Connectors
+a pairing code, a Slack link code or a claim code. Connectors
 added at
 `<edge>/mcp/<server id>` keep working there.
 
@@ -1271,8 +1271,7 @@ A connector also stops working at its next request when:
   address the connector was added at; an `edge move` to another address of
   the same edge keeps it working
 
-A connector whose code was minted over a member SSH key or a tailnet
-connection has no device, so revoking a device never cuts it off. Revoke it
+A connector whose code was minted over a tailnet connection has no device, so revoking a device never cuts it off. Revoke it
 with `cfd mcp revoke`.
 
 ## Troubleshooting

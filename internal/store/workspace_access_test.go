@@ -493,9 +493,8 @@ func TestAcceptingNeedsACreatorWhoGrantsTheRoleNow(t *testing.T) {
 	}
 }
 
-// Accepting an invitation, or joining with a code, creates the member with
-// a grant on each named workspace that still exists and its issuer still
-// administers: any for a super admin, the owned ones for an admin.
+// Accepting an invitation creates the member with a grant on each named
+// workspace that still exists and its issuer still administers.
 func TestJoiningGrantsWhatTheIssuerAdministers(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -503,8 +502,7 @@ func TestJoiningGrantsWhatTheIssuerAdministers(t *testing.T) {
 	now := time.Now().UTC()
 	admin := &domain.Member{DisplayName: "Ada", PublicKey: testKey(t, "ada"), Color: "#e6194b", Role: domain.RoleAdmin}
 	other := &domain.Member{DisplayName: "Bo", PublicKey: testKey(t, "bo"), Color: "#3cb44b", Role: domain.RoleAdmin}
-	super := &domain.Member{DisplayName: "Sam", PublicKey: testKey(t, "sam"), Color: "#ffe119", Role: domain.RoleSuperAdmin}
-	for _, m := range []*domain.Member{admin, other, super} {
+	for _, m := range []*domain.Member{admin, other} {
 		if err := db.CreateMember(ctx, m); err != nil {
 			t.Fatal(err)
 		}
@@ -536,35 +534,6 @@ func TestJoiningGrantsWhatTheIssuerAdministers(t *testing.T) {
 	}
 	if access, aerr := db.MemberWorkspaces(ctx, dana.ID); aerr != nil || len(access.Granted) != 1 || !access.Granted[owned.ID] {
 		t.Fatalf("accepted member's workspaces = %+v, %v; want only the issuer's surviving one", access, aerr)
-	}
-
-	joined := &domain.Member{DisplayName: "Jo", PublicKey: testKey(t, "jo"), Color: "#f58231", Role: domain.RoleCollaborator}
-	if err = db.JoinMember(ctx, joined, []domain.WorkspaceID{owned.ID, others.ID}, super.ID); err != nil {
-		t.Fatal(err)
-	}
-	if access, aerr := db.MemberWorkspaces(ctx, joined.ID); aerr != nil || len(access.Granted) != 2 {
-		t.Fatalf("member a super admin's code admitted has %+v, %v; want both workspaces", access, aerr)
-	}
-	grants, err := db.ListWorkspaceGrants(ctx, others.ID)
-	if err != nil || len(grants) != 1 || grants[0].GrantedBy != super.ID {
-		t.Fatalf("grants on %s = %+v, %v; want one by the super admin", others.ID, grants, err)
-	}
-
-	// A code dies with its issuer's admin role, even when the host command
-	// demotes them after the server checked it.
-	ivy := &domain.Member{DisplayName: "Ivy", PublicKey: testKey(t, "ivy"), Color: "#911eb4", Role: domain.RoleAdmin}
-	if err = db.CreateMember(ctx, ivy); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.SetMemberRole(ctx, ivy.ID, domain.RoleCollaborator, ""); err != nil {
-		t.Fatal(err)
-	}
-	late := &domain.Member{DisplayName: "Late", PublicKey: testKey(t, "late"), Color: "#46f0f0", Role: domain.RoleCollaborator}
-	if err = db.JoinMember(ctx, late, nil, ivy.ID); !errors.Is(err, ErrIssuerDemoted) {
-		t.Fatalf("join through a demoted issuer's code = %v, want ErrIssuerDemoted", err)
-	}
-	if _, err = db.GetMemberByPublicKey(ctx, late.PublicKey); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("member through a demoted issuer's code: %v, want none", err)
 	}
 }
 

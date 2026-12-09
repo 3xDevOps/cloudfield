@@ -67,20 +67,20 @@ func TestMemberIdentityListAndRemove(t *testing.T) {
 	}
 	if len(list.Identities) != 1 || list.Identities[0].Subject != octo.Subject || list.Identities[0].Login != "octo" ||
 		len(list.Devices) != 1 || list.Devices[0].Account != "octo" || list.Devices[0].Provider != "github" ||
-		list.PublicKeyFingerprint != "" || list.TailnetLogin != "" {
+		list.TailnetLogin != "" {
 		t.Fatalf("identity list = %+v", list)
 	}
-	bob, bobMember := addKeyMember(t, e, "Bob", domain.RoleCollaborator, false)
+	bob, bobMember := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	other := controlAs(t, e, bob)
 	var own protocol.MemberIdentityListResult
 	if err := other.Call(protocol.MethodMemberIdentityList, protocol.MemberIdentityListParams{MemberID: string(bobMember.ID)}, &own); err != nil ||
-		own.PublicKeyFingerprint != ssh.FingerprintSHA256(bob.PublicKey()) {
-		t.Fatalf("own identity list = %+v, %v; want the SSH key fingerprint", own, err)
+		len(own.Identities) != 1 || own.Identities[0].Login != "bob" {
+		t.Fatalf("own identity list = %+v, %v; want bob's GitHub account", own, err)
 	}
 	var asAdmin protocol.MemberIdentityListResult
 	if err := controlClient(t, e).Call(protocol.MethodMemberIdentityList, protocol.MemberIdentityListParams{MemberID: string(bobMember.ID)}, &asAdmin); err != nil ||
-		asAdmin.PublicKeyFingerprint != own.PublicKeyFingerprint {
-		t.Fatalf("admin's identity list of bob = %+v, %v; want the SSH key fingerprint", asAdmin, err)
+		len(asAdmin.Identities) != 1 || asAdmin.Identities[0].Subject != own.Identities[0].Subject {
+		t.Fatalf("admin's identity list of bob = %+v, %v; want bob's GitHub account", asAdmin, err)
 	}
 	var pe *protocol.Error
 	for method, params := range map[string]any{

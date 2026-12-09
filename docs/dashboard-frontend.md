@@ -9072,11 +9072,9 @@ A super admin sees **<name> can't sign in**, or **N members can't sign
 in**, above the people list for the members whose sign-ins hold neither a
 GitHub account nor a tailnet login. Each has **Attach GitHub account**: for
 the viewer's own member it opens **Link a GitHub account** (below); for
-another member, a field for their GitHub username and the server console
-command
-`sudo cloudfield-server member link <member-id> --github <login>`
-([teams.md](teams.md#link-or-merge-sign-ins)), since `member.identity.link`
-links only the caller's own member.
+another member, a field for their GitHub username and the command
+`cloudfield member link --github <login> --member <member-id>` to run from
+a linked terminal ([teams.md](teams.md#link-or-merge-sign-ins)).
 
 **Invitations** lists the open invitations: `@login` or the email, the role
 (or **Links to <member>** for a link made in Profile), the workspaces it
@@ -9801,8 +9799,8 @@ Categories:
   finds no daemon.
   **Danger zone** comes last, with a red **Clear local state** button. Its
   confirmation dialog names what goes - `config.json`, the edge device key
-  and tokens, and the dashboard's saved settings - and what stays: the SSH
-  key, the clone and the server's data. Confirming calls `link.reset`,
+  and tokens, and the dashboard's saved settings - and what stays: the clone
+  and the server's data. Confirming calls `link.reset`,
   clears `localStorage` and reloads into onboarding, so the computer can link
   to a different server from scratch. A refusal stays in the dialog.
 - **Server**: the server version and protocol, **Check for updates…** (named
@@ -11457,8 +11455,8 @@ opens a second one.
 contract - `Mod+B` closing the drawer and the palette coming back once it is
 gone - needs a narrow window with a keyboard rather than a phone.
 `sign-ins-merge.spec.ts` gets a merge code as one member and previews it as
-another at phone width; both harness members have an SSH key, so it checks the
-server's refusal verbatim, and `src/routes/members/sign-ins.test.tsx` covers
+another at phone width, both members signed in with GitHub, and
+`src/routes/members/sign-ins.test.tsx` covers
 choosing, proposing and accepting. `board-card`, `run-switch`,
 `run-attach-retry`, `run-provisioning`, `terminal-tools` and the onboarding
 scenarios cover the corresponding real UI transitions, gateway responses and

@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -66,6 +67,12 @@ func Parse(r io.Reader) (map[string]string, error) {
 
 // Load parses the config file at path. A missing file yields an empty map
 // and no error: a default install carries no config file and must still run.
+//
+// tailnet-require-key = true refused a tailnet login without the member's
+// SSH key, which no longer signs anyone in, and setup wrote it for every no
+// to Tailscale. Load reads it as tailnet-sign-in = false, unless the file
+// sets that too, so an upgrade keeps tailnet sign-in off; the next write of
+// the file saves it so.
 func Load(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -78,6 +85,12 @@ func Load(path string) (map[string]string, error) {
 	values, err := Parse(f)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if _, set := values["tailnet-sign-in"]; !set {
+		if on, _ := strconv.ParseBool(values["tailnet-require-key"]); on {
+			delete(values, "tailnet-require-key")
+			values["tailnet-sign-in"] = "false"
+		}
 	}
 	return values, nil
 }
@@ -101,6 +114,9 @@ var retiredOptions = map[string]bool{
 	// Removed with device approval: every server admits a signed-in
 	// member's new device.
 	"edge-access": true,
+	// Removed with SSH key sign-in; Load reads true as tailnet-sign-in
+	// false.
+	"tailnet-require-key": true,
 }
 
 // Apply sets values on set, skipping every flag the operator already passed

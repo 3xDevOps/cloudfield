@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -25,8 +26,8 @@ func init() {
 			"cloudfield member assistant [--auto-approve <on|off>]\n" +
 			"cloudfield member assistant rules [--revoke <rule-id>]\n" +
 			"cloudfield member role <member-id> <super_admin|admin|collaborator|viewer>\n" +
-			"cloudfield member link --github <login>\n" +
-			"cloudfield member link --email <address>\n" +
+			"cloudfield member link --github <login> [--member <member-id>]\n" +
+			"cloudfield member link --email <address> [--member <member-id>]\n" +
 			"cloudfield member link --reviewer <login> <member-id>\n" +
 			"cloudfield member identities <member-id>\n" +
 			"cloudfield member unlink <member-id> <provider>:<subject>\n" +
@@ -137,13 +138,15 @@ func memberRemove(id string) error {
 	})
 }
 
-// memberLink binds a GitHub account at the edge to your own member once
-// that account opens the join link: it then connects through the edge as
-// you, and an admin's can claim this server with a claim code.
+// memberLink binds a GitHub account at the edge to your own member, or a
+// super admin's to another member, once that account opens the join link:
+// it then signs in as that member, and an admin's can claim this server
+// with a claim code.
 func memberLink(args []string) error {
 	fs := newFlagSet("member link")
-	github := fs.String("github", "", "your GitHub login")
-	email := fs.String("email", "", "the verified primary email of your GitHub account")
+	github := fs.String("github", "", "the GitHub login to link")
+	email := fs.String("email", "", "the verified primary email of the GitHub account to link")
+	member := fs.String("member", "", "the member to link it to, for a super admin; default your own")
 	reviewer := fs.String("reviewer", "", "the login in the edge's reviewer account file, bound to <member-id> (admins only)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -161,11 +164,22 @@ func memberLink(args []string) error {
 		})
 	}
 	if (*github == "") == (*email == "") || fs.NArg() != 0 || *reviewer != "" {
-		return errors.New(named("usage: cloudfield member link --github <login> | --email <address>\nlinks a GitHub account to your own member; to join two members you already are, use cloudfield member merge start\n" +
+		return errors.New(named("usage: cloudfield member link --github <login> | --email <address> [--member <member-id>]\n" +
+			"links a GitHub account to your own member, or as a super admin to another's; to join two members you already are, use cloudfield member merge start\n" +
 			"usage: cloudfield member link --reviewer <login> <member-id>\nbinds the edge's reviewer account to a member who is no admin"))
 	}
-	params := protocol.MemberIdentityLinkParams{Login: *github, Email: *email}
+	params := protocol.MemberIdentityLinkParams{Login: *github, Email: *email, MemberID: *member}
 	return withControl(func(c *protocol.Client) error {
+		// An older server drops member_id and binds the account to the caller.
+		if *member != "" {
+			var info protocol.ServerInfoResult
+			if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+				return err
+			}
+			if !slices.Contains(info.Features, protocol.FeatureLinkMember) {
+				return fmt.Errorf("--member: server %s links an account only to your own member; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
+			}
+		}
 		var res protocol.MemberInvitationResult
 		if err := c.Call(protocol.MethodMemberIdentityLink, params, &res); err != nil {
 			return err
@@ -173,6 +187,9 @@ func memberLink(args []string) error {
 		printInvitationLink(res)
 		fmt.Printf("%s can link to member %s until %s: open the link on a device signed in with that account\n",
 			inviteeOf(res.Invitation), res.Invitation.MemberID, res.Invitation.ExpiresAt)
+		if *member != "" {
+			fmt.Println("send the link to that member; signing in through it keeps their sessions")
+		}
 		return nil
 	})
 }
@@ -200,8 +217,8 @@ func memberIdentities(id string) error {
 
 // memberUnlink removes one edge account from a member: its devices are
 // revoked and their connections closed, and the connectors its sign-in
-// authorized are deleted. The member, its role, its other
-// accounts, SSH key and tailnet identity stay.
+// authorized are deleted. The member, its role, its other accounts and
+// its tailnet identity stay.
 func memberUnlink(args []string) error {
 	const usage = "usage: cloudfield member unlink <member-id> <provider>:<subject>\n" +
 		"the identity as cloudfield member identities prints it; the member or an admin"

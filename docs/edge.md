@@ -27,8 +27,8 @@ flowchart LR
 
 The edge splices the two outbound connections. SSH runs end to end between
 client and server, so the edge cannot read it. The edge says who signed in; the
-server alone decides what that person may do. Tailnet identities, member SSH
-keys, invite codes and `cfd gui` keep working beside the edge.
+server alone decides what that person may do. Tailnet identities, a device's
+link to the server's own address, and `cfd gui` keep working beside the edge.
 
 An edge can list [regional relays](#regional-relays): hosts that carry a
 connection in place of the edge when its server chose one. The edge still
@@ -439,8 +439,8 @@ access`:
 the edge did not answer within 15s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page
 ```
 
-On a server that already has members (its first super admin joined with an SSH key or
-over the tailnet), a super admin claims it under **Settings → Remote access → Connect
+On a server that already has members (its first super admin joined over the
+tailnet, or by SSH key before GitHub sign-in), a super admin claims it under **Settings → Remote access → Connect
 my GitHub account**, or from a linked terminal:
 
 ```sh
@@ -517,6 +517,15 @@ connected: ...` when the service has not started since `edge-url` was set. Then
 run `sudo systemctl status aether-server` and `sudo journalctl -u aether-server -n
 50 --no-pager`. A connected server can still be unreachable for a client: only a
 connection opened through the edge tests the whole path.
+
+Below the table it lists the members who can no longer sign in: approved,
+with no GitHub account, and with no tailnet login while tailnet sign-in is on,
+such as one who signed in by SSH key before GitHub sign-in:
+
+```
+cannot sign in, with no GitHub account linked; link each one, which keeps their sessions:
+  Kay (mem-rbekp4h6fx): sudo cloudfield-server member link mem-rbekp4h6fx --github <login>
+```
 
 `edge status` exits 0 when `connection` reads `connected since <time>`, and 3
 when the edge is on but the server is not connected (never connected, stale or
@@ -898,8 +907,8 @@ member of every server on it.
 Each server announces its policy to the edge in its `hello`: `account`. A
 server older than this release may announce `approved-devices` and hold each
 new device until a person approves it on that server; the edge only reports
-the policy. Member SSH keys and tailnet logins do not depend on the edge, and
-`edge-url ""` leaves them working; `sudo cfd-server device review` lists them.
+the policy. Tailnet logins do not depend on the edge, and `edge-url ""`
+leaves them working; `sudo cfd-server device review` lists them.
 
 Upgrading a server that approved each device admits every device a member's
 account left waiting, including one an admin left waiting on purpose: revoke
@@ -916,7 +925,7 @@ revoked, so that account needs a new invitation.
 | The GitHub account an open invitation names, by login or verified email | Joins with the invited role by signing in, until the invitation is used, revoked or expires after 7 days. Whoever holds that login then joins: someone who took it over after a rename, or the stranger a mistyped login names. The server asks for the join link instead only when a member identity or device on it still records that login or email under another GitHub account; removing that member, or deleting their account at the edge, forgets the record |
 | An account an invitation links to an existing member | Refused without the join link: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
 | A compromised edge or its signing key | Forges a grant for any member's account and reaches every server on the edge as that member. Joins through any open invitation that adds a member, with its role and workspaces |
-| A stolen device key | Reaches the direct address like an SSH key until the device is revoked on the server. Through the edge it also needs the token or the edge |
+| A stolen device key | Reaches the direct address until the device is revoked on the server. Through the edge it also needs the token or the edge |
 | A stolen device token | Nothing: the server also requires the device key |
 
 A compromised edge cannot read SSH, impersonate a server to a linked
@@ -928,8 +937,8 @@ a member, at any time before it is used, revoked or expires, by signing a grant
 for the account it names with a fresh confirmation and a GitHub user id of its
 choice. On a server where a super admin signs in through the edge this adds
 nothing, since a grant for that super admin already lets it invite and join
-whoever it likes. Otherwise, for example when the super admin joined by SSH
-key or tailnet and only a plain admin signs in through the edge, it gains the
+whoever it likes. Otherwise, for example when the super admin signs in by
+tailnet and only a plain admin signs in through the edge, it gains the
 role and workspaces of any open invitation, admin and super admin included.
 The real invitee is then refused as not a member, and the device key the edge
 registered also works on the direct port until it is revoked on the server.
@@ -973,7 +982,7 @@ an invitation 7 days and a claim code 30 minutes. If the edge cannot be reached,
 `cfd logout` keeps the token so you can retry. It never deletes the device key
 or a link. With the token revoked, a link fails through the edge with `device
 token revoked`, and its `--addr` path still works with the registered device key.
-SSH keys and tailnet identities are unaffected.
+Tailnet identities are unaffected.
 
 ### During an edge outage
 
@@ -982,8 +991,8 @@ SSH keys and tailnet identities are unaffected.
   [regional relay](#regional-relays) carries when their server next reaches
   the edge, which then holds none of them, or about 90 seconds into an
   outage at the latest. A regional relay keeps no connection up without the
-  edge. Links with `--addr`, tailnet members, member SSH keys,
-  invite codes, `cfd gui` and the tailnet dashboard work as before.
+  edge. Links with `--addr`, tailnet members, `cfd gui` and the tailnet
+  dashboard work as before. Nobody can sign in for the first time.
 - Every revocation made on a server works.
 - `cfd login`, `cfd servers`, `cfd logout` and account deletion fail with
   the edge's error.
@@ -1014,22 +1023,17 @@ expire, and stay on every server until revoked.
    `cfd mcp` lists your connectors: run `cfd mcp revoke <id>` for each you did
    not add.
 4. If the account was an admin's or super admin's, check what they could have
-   done: `cfd member list`, `cfd invite list`, and the SSH keys and tailnet
-   logins `device review` lists. Revoke with `cfd invite revoke <id>` and
-   `cfd member remove <id>`. An invite code minted on one of its devices stops
-   working when that device is revoked; one minted before this release does
-   not. Invite codes have no list command and no upper limit on their lifetime
-   (`cfd invite --ttl <seconds>`). Each open one is a file in the data
-   directory's `invites/`, so this ends every one at once (put your `data-dir`
-   in place of `/var/lib/aether` if you set another):
-
-   ```sh
-   sudo find /var/lib/aether/invites -type f -delete
-   ```
+   done: `cfd member list`, `cfd invite list`, and the tailnet logins
+   `device review` lists. Revoke with `cfd invite revoke <id>` and `cfd member
+   remove <id>`. A super admin's account could also have linked another
+   GitHub account to any member with `cfd member link --member`; the audit
+   history records each link. Invite codes from before GitHub sign-in admit
+   nobody; delete the files they left with `sudo rm -rf /var/lib/aether/invites`
+   (put your `data-dir` in place of `/var/lib/aether` if you set another).
 5. If the account was linked to a member while someone else held it, remove the
    account without removing the member. Its devices are revoked, the
-   connectors its sign-in authorized are deleted, and the member, role, SSH
-   keys and tailnet identity stay:
+   connectors its sign-in authorized are deleted, and the member, role and
+   tailnet identity stay:
 
    ```sh
    cfd member identities <member-id>
@@ -1056,6 +1060,12 @@ code is used up right before the server binds the account, so a claim that is
 refused or stops after that point needs a new code, and the claiming account
 may not be bound to the member yet. Run `claim-code --admin` again with the
 same member id; the person then claims with the new code as before.
+
+On a server that has an owner, or for a member who is not an admin, such as
+one who signed in by SSH key before GitHub sign-in, link the account to the
+member instead: `sudo cfd-server member link <member id> --github <login>`
+prints a join link that binds that login's account to the member when it
+signs in through it ([teams.md](teams.md#link-or-merge-sign-ins)).
 
 ### Ownership and deleting an account
 
@@ -1084,12 +1094,12 @@ delete.
 Transfer ownership of each server the account owns first. Deleting ends the
 account's sign-ins and device tokens, and each server removes that identity and
 its edge devices (when it next connects, if it is offline). No server loses a
-member, role or data. An SSH key or tailnet identity of the same person keeps
-working until an admin removes it, and invitations to the login or email stay
-until revoked. Signing in again creates a new account that no server knows: link
+member, role or data. A tailnet identity of the same person keeps working
+until an admin removes it, and invitations to the login or email stay until
+revoked. Signing in again creates a new account that no server knows: link
 it with `cfd member link`, or an admin invites it, which creates a new member.
 Before deleting the only way a super admin reaches a server, make sure another super admin
-exists or that they also have an SSH key or tailnet identity there.
+exists or that they also have a tailnet identity there.
 Otherwise only the machine's administrator can restore them
 ([Console recovery](#console-recovery)).
 

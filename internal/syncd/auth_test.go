@@ -15,47 +15,34 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
-// The daemon shares the CLI's key discovery: a locked id_ed25519 next to
-// a usable id_rsa connects to a keyless server and to one that admits
-// only the RSA key, without any --key flag.
-func TestConnectDiscoversKeysLikeTheCLI(t *testing.T) {
+// A daemon linked by address offers no key: the server signs it in by
+// the tailnet login it reads from the connection.
+func TestConnectByAddressSignsInWithoutAKey(t *testing.T) {
 	home := testhome.Isolate(t)
-	testhome.WriteSSHKey(t, filepath.Join(home, ".ssh", "id_ed25519"), testhome.Ed25519Key(t), "secret")
-	rsaSigner := testhome.WriteSSHKey(t, filepath.Join(home, ".ssh", "id_rsa"), testhome.RSAKey(t), "")
-	want := string(rsaSigner.PublicKey().Marshal())
-
-	for name, cfg := range map[string]*ssh.ServerConfig{
-		"keyless server": {NoClientAuth: true},
-		"rsa-only server": {PublicKeyCallback: func(_ ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
-			if string(pub.Marshal()) == want {
-				return &ssh.Permissions{}, nil
-			}
-			return nil, errors.New("wrong key")
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			addr, known := serveEvents(t, cfg)
-			d, err := New(Config{Server: addr, RepoPath: home, KnownHostsPath: known})
-			if err != nil {
-				t.Fatal(err)
-			}
-			client, stream, err := d.connect(context.Background())
-			if err != nil {
-				t.Fatalf("connect: %v", err)
-			}
-			_ = stream.Close()
-			_ = client.Close()
-		})
+	addr, known := serveEvents(t, &ssh.ServerConfig{NoClientAuth: true})
+	d, err := New(Config{Server: addr, RepoPath: home, KnownHostsPath: known})
+	if err != nil {
+		t.Fatal(err)
 	}
+	client, stream, err := d.connect(context.Background())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	_ = stream.Close()
+	_ = client.Close()
 }
 
-// An unattended daemon with nothing to offer still explains itself in
-// the reconnect log instead of a bare "attempted methods [none]".
-func TestConnectWithoutUsableKeyIsActionable(t *testing.T) {
+// A daemon the server does not sign in logs what the server said and how
+// to sign in instead, not a bare "attempted methods [none]".
+func TestConnectRefusedExplainsItself(t *testing.T) {
 	home := testhome.Isolate(t)
 	addr, known := serveEvents(t, &ssh.ServerConfig{
+		NoClientAuth: true,
+		NoClientAuthCallback: func(ssh.ConnMetadata) (*ssh.Permissions, error) {
+			return nil, &ssh.BannerError{Err: errors.New("no tailnet"), Message: "tailnet identity unavailable\n"}
+		},
 		PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
-			return nil, errors.New("no member")
+			return nil, errors.New("no device")
 		},
 	})
 	d, err := New(Config{Server: addr, RepoPath: home, KnownHostsPath: known})
@@ -64,9 +51,9 @@ func TestConnectWithoutUsableKeyIsActionable(t *testing.T) {
 	}
 	_, _, err = d.connect(context.Background())
 	if err == nil {
-		t.Fatal("connect succeeded with no usable key")
+		t.Fatal("connect succeeded without a sign-in")
 	}
-	for _, want := range []string{"id_ed25519: not found", "id_rsa: not found", "ssh-add", "--key <private-key>"} {
+	for _, want := range []string{"server said:\n    tailnet identity unavailable", "signs in with your tailnet login alone", " login, then "} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q:\n%v", want, err)
 		}
@@ -78,7 +65,10 @@ func TestConnectWithoutUsableKeyIsActionable(t *testing.T) {
 // returns the address and a known_hosts file already trusting the host.
 func serveEvents(t *testing.T, cfg *ssh.ServerConfig) (addr, knownHosts string) {
 	t.Helper()
-	host := testhome.WriteSSHKey(t, filepath.Join(t.TempDir(), "host_key"), testhome.Ed25519Key(t), "")
+	host, err := ssh.NewSignerFromKey(testhome.Ed25519Key(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg.AddHostKey(host)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

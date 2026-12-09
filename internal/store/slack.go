@@ -10,10 +10,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// SlackLink is the Slack account a member linked to the server's bot with
-// a code from `aether slack link`. Device is the edge device the code was
-// minted on, empty for one minted over a member SSH key or a tailnet
-// connection. Channel is the bot's direct message with the account.
+// SlackLink is the Slack account a member linked to the server's bot with a
+// code from `aether slack link`. Device is the edge device the code was
+// minted on, empty for one minted over a tailnet connection. Channel is the
+// bot's direct message with the account.
 type SlackLink struct {
 	Member    domain.MemberID
 	Device    domain.DeviceID

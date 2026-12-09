@@ -1752,7 +1752,7 @@ export interface AgentDefinition {
 }
 
 // POST /local/v1/<verb> results (internal/localgw/local.go); only a gateway
-// with the user's repository and SSH key serves these.
+// with the user's repository and link serves these.
 
 /** link.status: whether this gateway has a linked server and repository. */
 export interface LinkStatus {
@@ -2018,7 +2018,6 @@ export interface Identity {
  * with the account it signed in as, revoked ones included. */
 export interface MemberIdentities {
   tailnet_login?: string
-  public_key_fingerprint?: string
   identities: Identity[]
   devices: Device[]
 }
@@ -2048,7 +2047,6 @@ export interface MergeMember {
   display_name: string
   role: Member['role']
   tailnet_login?: string
-  public_key_fingerprint?: string
   identities: { provider: string; login: string }[]
   devices: { id: string; label: string; status: Device['status'] }[]
   runs: number
@@ -2123,7 +2121,6 @@ export interface LinkApplyResult {
   addr: string
   user: string
   member: { id: string; display_name: string; role: string; pending?: boolean }
-  key_generated?: string
 }
 
 /** link.repo: the repo just linked and the git remote written into it. */

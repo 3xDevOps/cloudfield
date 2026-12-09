@@ -30,19 +30,19 @@ const side = (id: string, display_name: string, role: MergeMember['role'], extra
   ...extra,
 })
 
-// Alice, an admin with an SSH key, enters a code minted by her GitHub sign-in, a collaborator.
+// Alice, an admin on her tailnet login, enters a code minted by her GitHub sign-in, a collaborator.
 const minted = side('mem_alice_gh', 'Alice on GitHub', 'collaborator', {
   identities: [{ provider: 'github', login: 'alice-gh' }],
   devices: [{ id: 'dev_1', label: 'alice-laptop', status: 'approved' }],
   runs: 2,
 })
-const proposer = side(alice.id, 'Alice', 'admin', { public_key_fingerprint: 'SHA256:alicekey', runs: 5 })
+const proposer = side(alice.id, 'Alice', 'admin', { tailnet_login: 'alice@tailnet', runs: 5 })
 const plan: MergePlan = {
   minted,
   proposer,
   role: 'collaborator',
   role_with_keep_admin: 'admin',
-  sign_ins: ['SSH key SHA256:alicekey', 'github account alice-gh'],
+  sign_ins: ['tailnet login alice@tailnet', 'github account alice-gh'],
   choices: [
     { keep_settings_of: alice.id, absorbed_id: minted.id, discarded: settings('Alice on GitHub', { git_name: 'Alice G', account_shared_with: [bob.id] }) },
     { keep_settings_of: minted.id, absorbed_id: alice.id, discarded: settings('Alice', { home: true, image: 'aether/mem_alice:saved' }) },
@@ -78,7 +78,6 @@ describe('sign-ins', () => {
     const client = fakeApi({
       memberIdentityList: vi.fn(async () => ({
         tailnet_login: 'alice@example.github',
-        public_key_fingerprint: 'SHA256:alicekey',
         identities: [{ provider: 'github', subject: '42', login: 'alice-gh', created_at: '2026-10-01T00:00:00Z' }],
         devices: [laptop, { ...laptop, id: 'dev_2', label: 'old-phone', status: 'revoked' as const }],
       })),
@@ -297,7 +296,7 @@ describe('accept a merge', () => {
     expires_at: '2026-10-14T00:10:00Z',
     plan: {
       ...plan,
-      minted: side(bob.id, 'Bob', 'collaborator', { public_key_fingerprint: undefined, tailnet_login: 'bob@tailnet' }),
+      minted: side(bob.id, 'Bob', 'collaborator', { tailnet_login: 'bob@tailnet' }),
       choices: [{ keep_settings_of: alice.id, absorbed_id: bob.id, discarded: settings('Bob', { git_name: 'Bob B' }) }],
       plan_digest: 'digest-2',
     },
@@ -320,7 +319,7 @@ describe('accept a merge', () => {
     asBob(client)
 
     const banner = within(await screen.findByRole('region', { name: 'Merge proposal from Alice' }))
-    expect(banner.getByText(/Their sign-ins: SSH key SHA256:alicekey/)).toBeDefined()
+    expect(banner.getByText(/Their sign-ins: tailnet login alice@tailnet/)).toBeDefined()
     expect(discarded()).toEqual(['Display name Bob', 'Colour #e6194b', 'Git name Bob B'])
     expect(banner.getByText(/The merged member will be/).textContent).toBe('The merged member will be Admin.')
     expect(banner.queryByRole('checkbox', { name: 'Keep the merged member an admin' })).toBeNull()

@@ -44,11 +44,10 @@ func ParseClaimCode(code string) (normalized, serverID string, err error) {
 	return normalized, serverID, nil
 }
 
-// claimUserPrefix starts the SSH user name of a claim connection, the way
-// "invite:" starts one that carries an invite code. The user name travels
-// inside the encrypted SSH transport, after the client checked the host
-// key against the server id in the code, so the edge relaying the
-// connection never sees the code.
+// claimUserPrefix starts the SSH user name of a claim connection. The user
+// name travels inside the encrypted SSH transport, after the client
+// checked the host key against the server id in the code, so the edge
+// relaying the connection never sees the code.
 const claimUserPrefix = "claim:"
 
 // ClaimUser returns the SSH user name that presents code, as a person

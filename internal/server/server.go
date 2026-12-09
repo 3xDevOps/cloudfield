@@ -48,6 +48,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/servergw"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
 	"github.com/3xDevOps/cloudfield/internal/signing"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -129,9 +130,9 @@ type Config struct {
 	// TailnetAutoJoin registers unknown tailnet identities as approved
 	// members instead of pending ones.
 	TailnetAutoJoin bool
-	// TailnetRequireKey additionally requires pubkey verification on
-	// tailnet connections.
-	TailnetRequireKey bool
+	// NoTailnetSignIn refuses sign-in by tailnet login; serve sets it from
+	// tailnet-sign-in, on by default.
+	NoTailnetSignIn bool
 	// EdgeURL is the edge the server enrolls with (docs/edge.md); empty
 	// keeps the server off every edge.
 	EdgeURL string
@@ -600,31 +601,30 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	workspaces := &workspaceDeletion{store: s.db, runs: s.sched, git: s.git, bus: s.bus, secrets: secrets}
 	sshCfg := sshd.Config{
-		Addr:              cfg.Addr,
-		HostKeyPath:       HostKeyPath(cfg.DataDir),
-		Store:             s.db,
-		RunLimits:         scheduler.ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit}),
-		Bus:               s.bus,
-		Git:               lazyGit{s.git},
-		PTY:               s.pty,
-		Runs:              s.sched,
-		Recovered:         s.sched.RecoveryReady(),
-		Control:           s.control,
-		Homes:             homes,
-		Logins:            logins,
-		LoginSignIns:      s.sched,
-		Signing:           s.signing,
-		Secrets:           secrets,
-		WhoIs:             whois,
-		TailnetAutoJoin:   cfg.TailnetAutoJoin,
-		TailnetRequireKey: cfg.TailnetRequireKey,
-		TailnetHostname:   node.DNSName,
-		InvitesDir:        filepath.Join(cfg.DataDir, "invites"),
-		MergedDir:         filepath.Join(cfg.DataDir, "merged"),
-		Profiles:          prof,
-		Config:            sshd.NewConfigBackend(homes, s.db),
-		AuthorizationMu:   authMu,
-		DeleteWorkspace:   workspaces.Delete,
+		Addr:            cfg.Addr,
+		HostKeyPath:     HostKeyPath(cfg.DataDir),
+		Store:           s.db,
+		RunLimits:       scheduler.ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit}),
+		Bus:             s.bus,
+		Git:             lazyGit{s.git},
+		PTY:             s.pty,
+		Runs:            s.sched,
+		Recovered:       s.sched.RecoveryReady(),
+		Control:         s.control,
+		Homes:           homes,
+		Logins:          logins,
+		LoginSignIns:    s.sched,
+		Signing:         s.signing,
+		Secrets:         secrets,
+		WhoIs:           whois,
+		TailnetAutoJoin: cfg.TailnetAutoJoin,
+		NoTailnetSignIn: cfg.NoTailnetSignIn,
+		TailnetHostname: node.DNSName,
+		MergedDir:       filepath.Join(cfg.DataDir, "merged"),
+		Profiles:        prof,
+		Config:          sshd.NewConfigBackend(homes, s.db),
+		AuthorizationMu: authMu,
+		DeleteWorkspace: workspaces.Delete,
 
 		StagingGitUnconfined: !cfg.GitView,
 	}
@@ -694,6 +694,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.ssh, err = sshd.New(sshCfg); err != nil {
 		return nil, err
 	}
+	warnSignIns(ctx, s.db, cfg.EdgeURL != "", whois != nil && !cfg.NoTailnetSignIn)
 	if err = s.ssh.RecoverMergeArchives(ctx); err != nil {
 		return nil, err
 	}
@@ -734,6 +735,26 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	return s, nil
+}
+
+// warnSignIns logs what keeps people out: no way to sign in at all, and
+// each member who can no longer sign in. The server keeps running, so the
+// console commands each line names are the way back.
+func warnSignIns(ctx context.Context, db *store.DB, edge, tailnet bool) {
+	command := selfupdate.ServerCommand()
+	if !edge && !tailnet {
+		slog.Error("server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or tailscaled was not running at start; "+
+			"only devices that signed in before reach this server, at its address",
+			"fix", "sudo "+command+" config set edge-url "+edgeagent.DefaultURL+" && sudo systemctl restart "+serverunit.RestartName())
+	}
+	locked, err := sshd.MembersWithoutSignIn(ctx, db, db, tailnet)
+	if err != nil {
+		slog.Warn("server: list the members who can no longer sign in", "error", err)
+	}
+	for _, m := range locked {
+		slog.Warn("server: this member can no longer sign in: no GitHub account is linked to it",
+			"member", m.ID, "name", m.DisplayName, "fix", "sudo "+command+" member link "+string(m.ID)+" --github <login>")
+	}
 }
 
 // webFailed reports why the tailnet dashboard is not serving. The

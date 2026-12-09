@@ -28,12 +28,12 @@ func init() {
 	register(command{
 		name:  "link",
 		short: "connect to a server and save local config",
-		usage: "cloudfield link <host:port> [--invite <code>] [--key <path>] [flags]\n" +
+		usage: "cloudfield link <join-link> [flags]\n" +
+			"cloudfield link --claim <link|code> [flags]\n" +
 			"cloudfield link <server-id> [--addr <host[:port]>] [flags]\n" +
-			"cloudfield link <join-link> [flags]\n" +
 			"cloudfield link --from-edge <server-id> [--yes] [flags]\n" +
-			"cloudfield link --claim <link|code> [flags]",
-		example: "cloudfield link devbox.example.com:2222 --invite <code>\n" +
+			"cloudfield link <tailnet-host[:port]> [flags]",
+		example: "cloudfield link '<invite link>'\n" +
 			"cloudfield link --claim <claim-link> --repo ~/src/app\n" +
 			"cloudfield link --from-edge <server-id>",
 		flags: true,
@@ -50,16 +50,14 @@ func absolutePath(path string) (string, error) {
 	return filepath.Abs(path)
 }
 
-// linkOptions is one parsed `aether link` command line. key is the resolved
-// --key path, "auto", or empty (inherit the saved key). addr is the
-// positional argument, or the --from-edge value: an address or a server
-// id. join is the positional argument when it is an invitation's join
-// link. claim, join, fromEdge, yes, edge and direct belong to edge links.
+// linkOptions is one parsed `aether link` command line. addr is the
+// positional argument, or the --from-edge value: a tailnet address or a
+// server id. join is the positional argument when it is an invitation's
+// join link. claim, join, fromEdge, yes, edge and direct belong to edge
+// links.
 type linkOptions struct {
 	addr      string
 	repo      string
-	key       string
-	invite    string
 	name      string
 	workspace string
 	claim     string
@@ -83,19 +81,17 @@ func verbatimCommand() string {
 
 func linkUsage() string {
 	link := verbatimCommand()
-	return named("usage: cloudfield link <addr | server id> [--invite] [--key] [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
-		"       " + link + " link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
-		"       cloudfield link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
-		"       " + link + " link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]")
+	return named("usage: " + link + " link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
+		"       " + link + " link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
+		"       cloudfield link <server id | tailnet address> [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
+		"       cloudfield link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]")
 }
 
 func parseLinkArgs(args []string) (linkOptions, error) {
 	fs := newFlagSet("link")
-	invite := fs.String("invite", "", "one-time invite code")
-	name := fs.String("name", "", "profile label for this link (also the display name when joining via invite)")
+	name := fs.String("name", "", "profile label for this link")
 	repo := fs.String("repo", "", "local git repository to add the git remote for this server to")
 	workspace := fs.String("workspace", "", "workspace name or id for the git remote")
-	keyFlag := fs.String("key", "", "SSH private key to authenticate with (default ~/.ssh/id_ed25519); saved in the config for later commands")
 	claim := fs.String("claim", "", "claim code or claim link printed by cloudfield-server setup; claims the server through the edge and links it")
 	fromEdge := fs.String("from-edge", "", "server id from cloudfield servers to link: shows its name and host key and asks before pinning it")
 	yes := fs.Bool("yes", false, "with --from-edge: skip the confirmation, having compared the id with the one the server's admin gave you")
@@ -118,8 +114,8 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 	_, _, codeErr := edgeproto.ParseClaimCode(addr)
 	switch {
 	case joinErr == nil:
-		if *invite != "" || *keyFlag != "" || *edge != "" {
-			return linkOptions{}, errors.New(named("link: --invite, --key and --edge do not apply to a join link, which names its edge and authenticates with the device key from cloudfield login"))
+		if *edge != "" {
+			return linkOptions{}, errors.New(named("link: --edge does not apply to a join link, which names its edge and authenticates with the device key from cloudfield login"))
 		}
 		join, addr = addr, ""
 	case strings.HasPrefix(strings.ToLower(addr), "cloudfield://claim"), strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
@@ -144,29 +140,13 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 		}
 		*claim, *edge = code, linkEdge
 	}
-	if (*claim != "" || *fromEdge != "") && (*invite != "" || *keyFlag != "") {
-		return linkOptions{}, errors.New(named("link: --invite and --key do not apply to an edge link, which authenticates with the device key from cloudfield login"))
-	}
 	repoPath, err := absolutePath(*repo)
 	if err != nil {
 		return linkOptions{}, err
 	}
-	key := *keyFlag
-	if key != "" && key != cli.AutoKey {
-		if key, err = filepath.Abs(key); err != nil {
-			return linkOptions{}, err
-		}
-		// Fail on the path the user typed, before a handshake turns it into
-		// an authentication failure that names no file.
-		if _, err := os.Stat(key); err != nil {
-			return linkOptions{}, fmt.Errorf("link --key: %w", err)
-		}
-	}
 	return linkOptions{
 		addr:      addr,
 		repo:      repoPath,
-		key:       key,
-		invite:    *invite,
 		name:      *name,
 		workspace: *workspace,
 		claim:     *claim,
@@ -195,7 +175,7 @@ func runLink(args []string) error {
 		if opts.direct != "" || opts.edge != "" {
 			return fmt.Errorf(named("link: --edge and --addr apply to edge links, and %s is not a server id; cloudfield servers lists them"), opts.addr)
 		}
-		linkOpts = cli.LinkOptions{Addr: opts.addr, Key: opts.key, Invite: opts.invite, Name: opts.name}
+		linkOpts = cli.LinkOptions{Addr: opts.addr, Name: opts.name}
 	}
 	result, err := cli.Link(context.Background(), linkOpts, prev)
 	if err != nil {
@@ -228,9 +208,6 @@ func runLink(args []string) error {
 	member := result.Info.Member
 	colors := attribution.ColorsFor(os.Stdout)
 	who := colors.Member(member.Color, member.DisplayName)
-	if result.KeyGenerated != "" {
-		fmt.Printf("created %s\n", result.KeyGenerated)
-	}
 	if member.Pending {
 		fmt.Printf("%s to %s as %s (%s, pending).\nNext: an admin runs %s\n",
 			colors.Done("Connected"), linkTarget(cfg), who, member.Role, colors.Cmd("cloudfield member approve "+member.ID))
@@ -325,7 +302,7 @@ func edgeLinkOptions(opts linkOptions) (cli.LinkOptions, error) {
 	if opts.join != "" {
 		return cli.LinkOptions{Addr: opts.direct, Name: opts.name, Join: opts.join}, nil
 	}
-	if opts.invite != "" || opts.key != "" || !edgeproto.ValidServerID(opts.addr) {
+	if !edgeproto.ValidServerID(opts.addr) {
 		return cli.LinkOptions{}, nil
 	}
 	client, err := edgeClient(opts.edge)

@@ -44,22 +44,6 @@ type WorkspaceDeleteResult struct {
 	OK bool `json:"ok"`
 }
 
-// MemberInviteParams are the params of member.invite (admin only).
-// TTLSeconds defaults to 86400 when zero.
-type MemberInviteParams struct {
-	TTLSeconds int `json:"ttl_seconds,omitempty"`
-	// WorkspaceIDs are granted to the member the code admits. An admin
-	// names at least one, and only workspaces they own.
-	WorkspaceIDs []string `json:"workspace_ids,omitempty"`
-}
-
-// MemberInviteResult is the result of member.invite: the one-time code
-// (shown once) and its expiry.
-type MemberInviteResult struct {
-	Code      string `json:"code"`
-	ExpiresAt string `json:"expires_at"`
-}
-
 // MemberRemoveParams are the params of member.remove (admin only).
 type MemberRemoveParams struct {
 	MemberID string `json:"member_id"`

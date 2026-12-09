@@ -200,8 +200,8 @@ It still prints the `retiring` row when the server stored a notice before:
 a build with notices that connected while the address was retiring.
 The journal (`sudo journalctl -u aether-server`) logs `edge: control
 connection ended; reconnecting` with the same error, and retries. Nobody
-reaches the server through the edge; member SSH keys and tailnet access are
-not affected.
+reaches the server through the edge; links with `--addr` and tailnet access
+are not affected.
 
 `sudo cfd-server edge move https://edge-new.example.com` still moves
 it. When the old address refuses with `410`, the command enrolls at the new
@@ -501,7 +501,7 @@ are these:
    link. For another server, name both: `cfd daemon install --repo
    <path> --server-id <server id> --edge-url https://edge-new.example.com`.
    It writes the whole unit again, so repeat `--workspace`, `--base`,
-   `--remote`, `--user`, `--key` and `--known-hosts` where the old
+   `--remote`, `--user` and `--known-hosts` where the old
    `ExecStart` line has them, and with `--server-id` also `--server`. The
    unit path and the restart command are Linux's; install.md has the macOS
    and Windows ones.
@@ -760,9 +760,7 @@ Nothing made at the old address carries over once it is retired:
   the server has moved, issue new ones with `cfd invite --github
   <login>` or `--email <address>`, with the `--role` and `--workspace` the
   person is to get; each is valid 7 days
-  ([teams.md](teams.md#through-an-edge)). Without `--github` or `--email`
-  the command prints a one-time invite code for a direct link, valid 24
-  hours, not a join link. At a retired address a join link opens a page
+  ([teams.md](teams.md#through-an-edge)). At a retired address a join link opens a page
   that says `This link was made at the retired address and no longer
   works. Ask whoever sent it for a new one.`
 - **Claim links** name it too. A moved server keeps its owner and needs

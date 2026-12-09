@@ -19,12 +19,6 @@ import (
 type Config struct {
 	Addr string `json:"addr"`
 	User string `json:"user,omitempty"`
-	// Key is the private-key file chosen with `aether link --key`. Empty
-	// means automatic discovery: the SSH agent, then the default files
-	// under ~/.ssh (see ResolveAuth). `--key auto` clears it. Only
-	// Aether's own SSH connections use it; git commands run the system
-	// git over OpenSSH, which picks its own keys.
-	Key string `json:"key,omitempty"`
 	// Repo is the clone linked last, the one the dashboard's sync, push
 	// and pull use. A config written before Repos existed has only this.
 	Repo string `json:"repo,omitempty"`
@@ -70,19 +64,9 @@ func WithRepo(cfg Config, workspaceID, path string) Config {
 // NamedLink is one saved server profile. Empty fields fall back to the
 // top-level defaults when the profile is selected.
 type NamedLink struct {
-	Name string `json:"name"`
-	Addr string `json:"addr"`
-	User string `json:"user,omitempty"`
-	// Key is the private-key file this profile was linked with. Empty
-	// without AutoKey is a profile written before `aether link` recorded
-	// a key choice; it inherits the top-level Key like every other empty
-	// field, so those files keep working unchanged.
-	Key string `json:"key,omitempty"`
-	// AutoKey marks a profile linked by automatic discovery (no --key, or
-	// --key auto). Named then ignores the top-level Key: an explicit
-	// default-link key would narrow this profile to one identity its
-	// server may not know.
-	AutoKey    bool   `json:"auto_key,omitempty"`
+	Name       string `json:"name"`
+	Addr       string `json:"addr"`
+	User       string `json:"user,omitempty"`
 	Repo       string `json:"repo,omitempty"`
 	KnownHosts string `json:"known_hosts,omitempty"`
 	// EdgeURL and ServerID are this profile's own and never inherited: a
@@ -108,12 +92,6 @@ func (c Config) Named(name string) (Config, bool) {
 		}
 		if l.User != "" {
 			out.User = l.User
-		}
-		switch {
-		case l.AutoKey:
-			out.Key = ""
-		case l.Key != "":
-			out.Key = l.Key
 		}
 		if l.Repo != "" {
 			out.Repo = l.Repo

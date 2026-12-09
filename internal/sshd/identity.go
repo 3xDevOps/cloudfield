@@ -258,10 +258,11 @@ func (s *Server) checkInvitation(ctx context.Context, inv *domain.Invitation, me
 }
 
 // memberIdentityLink names an edge account to bind to the caller's own
-// member, never another's. Naming it proves nothing: the account is bound
-// only when the join link, which only the member holds, is opened while
-// signed in with it. A new link replaces the member's open one, so no
-// member fills the edge directory.
+// member, or for a super admin to another member, so a member that signed
+// in by SSH key keeps its sessions once it signs in with GitHub. Naming it
+// proves nothing: the account is bound only when the join link, which only
+// the caller gets, is opened while signed in with that account. A new link
+// replaces the member's open one, so no member fills the edge directory.
 func (s *Server) memberIdentityLink(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	if perr := refuseEdgeSignIn(ctx, protocol.MethodMemberIdentityLink); perr != nil {
 		return nil, perr
@@ -282,7 +283,14 @@ func (s *Server) memberIdentityLink(ctx context.Context, member domain.MemberID,
 		return nil, perr
 	}
 	inv.Role, inv.Member = "", member
-	return s.createInvitation(ctx, ids, inv, protocol.MethodMemberIdentityLink)
+	if p.MemberID != "" {
+		inv.Member = domain.MemberID(p.MemberID)
+	}
+	out, perr := s.createInvitation(ctx, ids, inv, protocol.MethodMemberIdentityLink)
+	if perr == nil {
+		noteChange(ctx)
+	}
+	return out, perr
 }
 
 func (s *Server) memberIdentityList(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -310,9 +318,6 @@ func (s *Server) memberIdentityList(ctx context.Context, member domain.MemberID,
 		return nil, rpcError(err)
 	}
 	out := protocol.MemberIdentityListResult{TailnetLogin: m.TailnetLogin, Identities: []protocol.Identity{}, Devices: []protocol.Device{}}
-	if m.PublicKey != "" {
-		out.PublicKeyFingerprint = fingerprintOf(m.PublicKey)
-	}
 	for _, id := range all {
 		if id.Member == target {
 			out.Identities = append(out.Identities, protocol.Identity{Provider: id.Provider, Subject: id.Subject,
@@ -402,9 +407,9 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 }
 
 // createInvitation stores inv while its creator may invite with its role
-// into its workspaces (checkInvitation), or for a link,
-// while its creator is the approved member it links to; a link replaces
-// that member's open one. member.role revokes a demoted admin's
+// into its workspaces (checkInvitation), or for a link, while its creator
+// is approved and is the member it links to or a super admin; a link
+// replaces that member's open one. member.role revokes a demoted admin's
 // invitations under registerMu, so checking under it too keeps any
 // invitation from outliving its creator's role.
 // An invitation the edge directory has no room for is refused here: once
@@ -424,8 +429,8 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 		if perr := s.checkInvitation(ctx, inv, method); perr != nil {
 			return nil, perr
 		}
-	} else if m, err := s.memberFor(ctx, inv.CreatedBy); err != nil || m.Pending || inv.Member != inv.CreatedBy {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a link is to its creator's own member, which must be approved"}
+	} else if perr := s.checkLink(ctx, inv, method); perr != nil {
+		return nil, perr
 	}
 	if err := DirectoryRoom(ctx, ids, s.cfg.Store, inv.Member); err != nil {
 		if errors.Is(err, errDirectoryFull) {
@@ -442,6 +447,29 @@ func (s *Server) createInvitation(ctx context.Context, ids store.IdentityStore, 
 	serverID := edgeproto.ServerID(s.hostKey.PublicKey())
 	return protocol.MemberInvitationResult{Invitation: invitationToWire(inv), ServerID: serverID,
 		Link: edgeproto.JoinLink(edge.Origin(), serverID, string(inv.ID), secret)}, nil
+}
+
+// checkLink refuses a link unless its creator is approved and links its
+// own member, or is a super admin linking another approved member.
+func (s *Server) checkLink(ctx context.Context, inv *domain.Invitation, method string) *protocol.Error {
+	creator, err := s.memberFor(ctx, inv.CreatedBy)
+	if err != nil || creator.Pending {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a link's creator must be an approved member"}
+	}
+	if inv.Member == inv.CreatedBy {
+		return nil
+	}
+	if creator.Role != domain.RoleSuperAdmin {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only a super admin links an account to another member"}
+	}
+	target, err := s.cfg.Store.GetMember(ctx, inv.Member)
+	if err != nil {
+		return rpcError(err)
+	}
+	if target.Pending {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: member %s (%s) is pending; approve them first", method, target.DisplayName, target.ID)}
+	}
+	return nil
 }
 
 func (s *Server) memberInvitationList(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {

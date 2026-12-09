@@ -519,3 +519,25 @@ func TestSliceOutdated(t *testing.T) {
 		})
 	}
 }
+
+// tailnet-require-key = true, which setup wrote for every no to Tailscale,
+// reads as tailnet-sign-in = false, so an upgrade keeps tailnet sign-in
+// off. A file that sets tailnet-sign-in keeps its answer, and false only
+// leaves a retired option.
+func TestLoadReadsTheRetiredKeyRequirementAsTailnetSignInOff(t *testing.T) {
+	for body, want := range map[string]map[string]string{
+		"tailnet-require-key = true\n":                            {"tailnet-sign-in": "false"},
+		"tailnet-require-key = 1\nedge-url = https://e.example\n": {"tailnet-sign-in": "false", "edge-url": "https://e.example"},
+		"tailnet-require-key = true\ntailnet-sign-in = true\n":    {"tailnet-require-key": "true", "tailnet-sign-in": "true"},
+		"tailnet-require-key = false\n":                           {"tailnet-require-key": "false"},
+	} {
+		path := filepath.Join(t.TempDir(), "server.conf")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(path)
+		if err != nil || !maps.Equal(got, want) {
+			t.Errorf("Load(%q) = %v, %v; want %v", body, got, err, want)
+		}
+	}
+}

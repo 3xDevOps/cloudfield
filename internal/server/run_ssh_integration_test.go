@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,9 +21,11 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"golang.org/x/crypto/ssh"
 )
 
 // sshUser is one member's laptop: a linked aether CLI, a home with the ssh
@@ -39,23 +42,16 @@ func newSSHUser(t *testing.T, aether, addr, keyPath string) *sshUser {
 	t.Helper()
 	home := t.TempDir()
 	configDir := filepath.Join(home, "config")
-	if err := os.MkdirAll(filepath.Join(configDir, "aether"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	link, err := json.Marshal(cli.Config{Addr: addr, Key: keyPath, KnownHosts: filepath.Join(home, "known_hosts")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(configDir, "aether", "config.json"), string(link))
+	linkByDevice(t, configDir, addr, keyPath)
 	// A Host * of the member's own, which must not rename the run or send
 	// it somewhere else.
-	if err = os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(home, ".ssh", "config"), "Host *\n  HostName elsewhere.invalid\n  ProxyJump bastion.invalid\n")
 	u := &sshUser{
 		t: t, aether: aether, config: filepath.Join(home, ".ssh", "config"),
-		// No agent: the member's key is the one the link names.
+		// No agent: the member's key is the device key the link uses.
 		env: append(os.Environ(), "HOME="+home, cli.ConfigDirEnv+"="+configDir, "SSH_AUTH_SOCK="),
 	}
 	if stdout, stderr, code := u.run("", aether, "ssh-config"); code != 0 {
@@ -91,6 +87,41 @@ func (u *sshUser) run(stdin, name string, args ...string) (stdout, stderr string
 		u.t.Fatalf("%s %v: %v", name, args, err)
 	}
 	return out.String(), errOut.String(), code
+}
+
+// linkByDevice writes the link to the server at addr into configDir as
+// cloudfield login and a link by server id and address leave it: the
+// server id its host key derives, and keyPath, which signs in as the
+// member's device, as the device key.
+func linkByDevice(t *testing.T, configDir, addr, keyPath string) {
+	t.Helper()
+	var serverID string
+	if c, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Timeout: 10 * time.Second,
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			serverID = edgeproto.ServerID(key)
+			return errors.New("host key read")
+		}}); err == nil {
+		_ = c.Close()
+	}
+	if serverID == "" {
+		t.Fatalf("read the host key of %s", addr)
+	}
+	dir := filepath.Join(configDir, "aether")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link, err := json.Marshal(cli.Config{Addr: addr, ServerID: serverID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "config.json"), string(link))
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "edge-device-key"), key, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func buildCLIBinary(t *testing.T) string {

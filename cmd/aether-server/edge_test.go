@@ -173,7 +173,7 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	admin := &domain.Member{DisplayName: "Ada", PublicKey: deviceKey(t), Color: "#e6194b", Role: domain.RoleAdmin}
+	admin := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleAdmin}
 	viewer := &domain.Member{DisplayName: "Vic", PublicKey: deviceKey(t), Color: "#3cb44b", Role: domain.RoleViewer}
 	for _, m := range []*domain.Member{admin, viewer} {
 		if err := db.CreateMember(ctx, m); err != nil {
@@ -597,7 +597,7 @@ func newDeviceStore(t *testing.T, statuses ...domain.DeviceStatus) (*store.DB, [
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
-	admin := &domain.Member{DisplayName: "Ada", PublicKey: deviceKey(t), Color: "#e6194b", Role: domain.RoleAdmin}
+	admin := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleAdmin}
 	if err = db.CreateMember(ctx, admin); err != nil {
 		t.Fatal(err)
 	}
@@ -655,7 +655,7 @@ func TestDeviceReview(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`"device-0" of Octo`, "signed in as github octo", "registered, key SHA256:", "approved, key SHA256:",
-		"first seen", "last seen never", "revoke or skip? [r/S]", "SSH key SHA256:", "of Ada", "admin", "cloudfield member remove"} {
+		"first seen", "last seen never", "revoke or skip? [r/S]", "tailnet login ada@example.com", "of Ada", "admin", "cloudfield member remove"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("review does not say %q:\n%s", want, out.String())
 		}
@@ -694,6 +694,64 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 		out, err := cmd.Output()
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("aether-server %s = %v, stdout %q, stderr %q; want %q", args, err, out, stderr.String(), want)
+		}
+	}
+}
+
+// edge status lists the members who can no longer sign in, each with the
+// console command that links it a GitHub account; a member with a tailnet
+// login only while tailnet sign-in is off.
+func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
+	t.Setenv("SUDO_USER", "")
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := printWithoutSignIn(&out, dir, true); err != nil || out.Len() != 0 {
+		t.Fatalf("no store: %q, %v; want nothing", out.String(), err)
+	}
+	db, err := store.Open(server.StorePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	key, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := ssh.NewPublicKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kay := &domain.Member{DisplayName: "Kay", PublicKey: string(ssh.MarshalAuthorizedKey(pub)), Role: domain.RoleAdmin}
+	tia := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Role: domain.RoleViewer}
+	for _, m := range []*domain.Member{kay, tia} {
+		if err = db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storetest.GitHubMember(ctx, db, &domain.Member{DisplayName: "Gil", Role: domain.RoleCollaborator}, signer.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	line := func(m *domain.Member) string {
+		return "  " + m.DisplayName + " (" + string(m.ID) + "): cloudfield-server member link " + string(m.ID) + " --github <login>\n"
+	}
+	for tailnet, want := range map[bool]string{true: line(kay), false: line(kay) + line(tia)} {
+		out.Reset()
+		if err := printWithoutSignIn(&out, dir, tailnet); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != "\ncannot sign in, with no GitHub account linked; link each one, which keeps their sessions:\n"+want {
+			t.Errorf("tailnet sign-in %v:\n%s\nwant the lines\n%s", tailnet, out.String(), want)
 		}
 	}
 }

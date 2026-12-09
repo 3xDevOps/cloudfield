@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // multiAgentScript is the multi-member fake agent, committed to the seed
@@ -69,14 +70,14 @@ func (s *stubWhoIs) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
 
 // TestIntegrationMultiMember is the multi-member scenario: three simulated
 // clients on one wired server. Ada bootstraps as admin over a stubbed
-// tailnet identity, Bo joins pending and is approved, Cam joins with an
-// invite code and a key while WhoIs is down - which also proves the auth
-// fallback (key members connect, tailnet-only members are refused with the
-// banner). The workspace is administered over the control channel, then the
-// members collaborate through the fake agent: Cam steers Bo's run, Bo
-// hands it off to Cam, the budget cap refuses a launch until Ada overrides
-// it, and a crashing agent lands failed with its partial work committed as
-// wip.
+// tailnet identity, Bo joins pending and is approved, and Cam, a GitHub
+// member, connects with their device key while WhoIs is down, after an
+// invite code is refused - which also proves the auth fallback (devices
+// connect, tailnet-only members are refused with the banner). The workspace
+// is administered over the control channel, then the members collaborate
+// through the fake agent: Cam steers Bo's run, Bo hands it off to Cam, the
+// budget cap refuses a launch until Ada overrides it, and a crashing agent
+// lands failed with its partial work committed as wip.
 func TestIntegrationMultiMember(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -147,30 +148,30 @@ func TestIntegrationMultiMember(t *testing.T) {
 		t.Fatalf("member.approve: %v", err)
 	}
 
-	// Cam: the invite-code key join, driven while WhoIs is unavailable so
-	// the same dials prove the degradation contract - key members connect,
-	// tailnet-only members are refused with the banner.
-	var invite protocol.MemberInviteResult
-	if err := adaCtrl.Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{}, &invite); err != nil {
-		t.Fatalf("member.invite: %v", err)
-	}
+	// Cam: a GitHub member on a device, driven while WhoIs is unavailable
+	// so the same dials prove the degradation contract - devices connect,
+	// tailnet-only members are refused with the banner. An invite code, as
+	// an older client still offers one, signs nobody in.
 	whois.set(sshd.WhoIsIdentity{}, errors.New("tailscaled unreachable"))
 	camPath, camSigner := writeClientKey(t)
-	joinClient, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
-		User:            "invite:" + invite.Code + ":Cam",
+	var refused strings.Builder
+	if c, derr := ssh.Dial("tcp", addr, &ssh.ClientConfig{
+		User:            "invite:" + strings.Repeat("ab", 16) + ":Cam",
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(camSigner)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		BannerCallback:  func(m string) error { refused.WriteString(m); return nil },
 		Timeout:         10 * time.Second,
-	})
-	if err != nil {
-		t.Fatalf("invite join dial: %v", err)
+	}); derr == nil {
+		_ = c.Close()
+		t.Fatal("an invite code signed in")
 	}
-	// The join lands during connection setup; a control call on the same
-	// connection proves it before the code-less redial below.
-	if got := memberInfo(t, openControl(t, joinClient)); got.DisplayName != "Cam" {
-		t.Fatalf("invite connection member = %+v, want Cam", got)
+	if !strings.Contains(refused.String(), "this server signs people in with GitHub") {
+		t.Fatalf("invite code refusal = %q, want the way in", refused.String())
 	}
-	_ = joinClient.Close()
+	if err := storetest.GitHubMember(ctx, srv.db, &domain.Member{DisplayName: "Cam", Color: "#f58231", Role: domain.RoleCollaborator},
+		camSigner.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
 	camClient := dialSSH(t, addr, camSigner)
 	camCtrl := openControl(t, camClient)
 	cam := memberInfo(t, camCtrl)

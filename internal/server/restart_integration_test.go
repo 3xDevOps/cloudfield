@@ -205,12 +205,18 @@ func (e *soakEnv) start(t *testing.T) {
 	e.waitReady(t)
 }
 
+// waitReady waits for the server to answer SSH: a refused sign-in counts,
+// so a test can link the key of a release's member once this build runs.
 func (e *soakEnv) waitReady(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
-		if c, err := e.dial(); err == nil {
+		c, err := e.dial()
+		if err == nil {
 			_ = c.Close()
+			return
+		}
+		if strings.Contains(err.Error(), "unable to authenticate") {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)

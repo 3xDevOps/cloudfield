@@ -54,10 +54,6 @@ export interface WorkspaceResult {
   workspace: { id: string }
 }
 
-export interface InviteResult {
-  code: string
-}
-
 export interface RepoPushResult {
   state: 'pushed' | 'up-to-date' | 'behind' | 'diverged'
   local_commit: string

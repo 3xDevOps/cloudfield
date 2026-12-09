@@ -147,11 +147,9 @@ It prints `Connected to server <server id> through edge.cloudfield.ai as <name>
 (super_admin).` If the code expired, `sudo cloudfield-server edge claim-code` on the
 server prints a new one.
 
-With Tailscale, the first link becomes admin: `cloudfield link <host>:2222`. Run
-it right after the server starts: until then any SSH key that reaches port 2222
-becomes admin, so that port must stay closed to the internet
-([networking.md](networking.md#the-first-admin)). Ask the human before you
-change a firewall.
+With Tailscale sign-in, the first tailnet login to link becomes admin:
+`cloudfield link <host>:2222`. Run it right after the server starts
+([networking.md](networking.md#who-is-let-in)). An SSH key makes no admin.
 
 ### 4. Add the repository
 
@@ -309,8 +307,7 @@ devices reach the server once they sign in with the same GitHub account.
 
 With Tailscale, the teammate runs `cloudfield link <host>:2222`, which prints
 their member ID; **Human:** run `cloudfield member approve <member-id>` with it.
-Roles and invite codes are in
-[teams.md](teams.md).
+Roles are in [teams.md](teams.md).
 
 ## Add a coding agent
 

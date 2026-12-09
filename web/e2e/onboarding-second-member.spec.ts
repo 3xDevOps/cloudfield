@@ -3,14 +3,14 @@ import { promisify } from 'node:util'
 import type { RepoPushResult, WorkspaceMirrorResult } from '../src/lib/types'
 import { expect, test } from './fixtures'
 import type { WorkspaceResult } from './harness/client'
-import { join, seedWorkspace } from './harness/setup'
+import { join, seedWorkspace, signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 const exec = promisify(execFile)
 
 test('a collaborator seeds an empty local-only workspace without mirror management', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: 'Alice' })
+  await signInAdmin(alice, aether.server, 'Alice')
   const { workspace } = await alice.api.rpc<WorkspaceResult>('workspace.add', {
     name: 'project', base_branch: 'main', environment: {},
   })
