@@ -1197,6 +1197,30 @@ describe('new run', () => {
     expect(within(alert).queryByRole('button')).toBeNull()
   })
 
+  it('launches from the focused task with Ctrl+Enter when Launch is enabled', async () => {
+    const user = userEvent.setup()
+    await open()
+    await user.click(modeSegment('Background'))
+    expect(launchButton().querySelector('kbd')?.textContent).toBe('Ctrl+Enter')
+    const task = screen.getByLabelText<HTMLTextAreaElement>('Task')
+    task.focus()
+
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(api.runLaunch).not.toHaveBeenCalled()
+
+    await user.keyboard('write the changelog{Enter}')
+    expect(task.value).toBe('write the changelog\n')
+    expect(api.runLaunch).not.toHaveBeenCalled()
+    fireEvent.keyDown(task, { key: 'Enter', ctrlKey: true, isComposing: true })
+    fireEvent.keyDown(task, { key: 'Enter', ctrlKey: true, repeat: true })
+    expect(api.runLaunch).not.toHaveBeenCalled()
+
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith({
+      workspace_id: workspace.id, harness: 'claude', task: 'write the changelog', mode: 'headless',
+    })
+  })
+
   it('needs a task for Background and says so', async () => {
     await open()
     await userEvent.click(modeSegment('Background'))
