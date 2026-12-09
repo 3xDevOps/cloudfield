@@ -372,7 +372,8 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 // join secret accepts: of the open invitations it matches now that add a
 // new member, the newest, unless the server has recorded that invitation's
 // login or email on another GitHub account (heldElsewhere). A link to an
-// existing member is never accepted without its secret.
+// existing member is never accepted without its secret, nor is any
+// invitation for an account the server let go (store.AccountRemoved).
 func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, notMember error) (*domain.Invitation, error) {
 	invs, err := matchingInvitations(ctx, ids, account)
 	if err != nil {
@@ -381,8 +382,12 @@ func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore
 	if len(invs) == 0 {
 		return nil, notMember
 	}
+	removed, err := ids.AccountRemoved(ctx, account.Provider, account.Subject)
+	if err != nil {
+		return nil, err
+	}
 	for _, inv := range slices.Backward(invs) {
-		if inv.Member != "" {
+		if removed || inv.Member != "" {
 			continue
 		}
 		held, err := heldElsewhere(ctx, ids, inv, account)

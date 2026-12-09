@@ -127,6 +127,7 @@ export function Roster({ client }: { client: Api }) {
   const setMemberList = useStore((s) => s.setMemberList)
   const presence = useStore((s) => s.presence)
   const self = useStore((s) => s.info?.member)
+  const tailnetSignIn = useStore((s) => !!s.info?.tailnet_identity_auth)
   const caps = useCapability()
   const superAdmin = useIsSuperAdmin()
   const scoped = useWorkspaceAccessServer()
@@ -284,7 +285,7 @@ export function Roster({ client }: { client: Api }) {
             const expanded = open.has(member.id) && devices.length > 0
             const count = workspaceCount(member)
             const editsAccess = canAccess && !you && member.role !== 'super_admin' && (superAdmin || member.role !== 'admin')
-            const stranded = superAdmin && !!signIns[member.id] && cannotSignIn(signIns[member.id])
+            const stranded = superAdmin && !!signIns[member.id] && cannotSignIn(signIns[member.id], tailnetSignIn)
             const meta = [
               github && <span key="login" className="truncate">@{github}</span>,
               !canRole && <span key="role">{roleLabel[member.role]}</span>,

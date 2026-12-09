@@ -46,6 +46,10 @@ type IdentityStore interface {
 	// BindIdentity binds identity to its existing Member; ErrConflict when
 	// the account is bound already.
 	BindIdentity(ctx context.Context, identity *domain.Identity) error
+	// AccountRemoved reports whether the server let (provider, subject) go,
+	// by removing its member, unlinking it or the edge deleting it, and has
+	// not bound it since.
+	AccountRemoved(ctx context.Context, provider, subject string) (bool, error)
 
 	// RemoveIdentity unbinds (provider, subject) from its member, deletes
 	// every device that signed in with that account and every connector
@@ -134,6 +138,10 @@ func insertIdentity(ctx context.Context, q execer, identity *domain.Identity) er
 	); err != nil {
 		return fmt.Errorf("store: bind identity: %w", mapConstraint(err, ErrNotFound))
 	}
+	if _, err := q.ExecContext(ctx, `DELETE FROM removed_accounts WHERE provider = ? AND subject = ?`,
+		identity.Provider, identity.Subject); err != nil {
+		return fmt.Errorf("store: bind identity: %w", err)
+	}
 	identity.CreatedAt = ts
 	return nil
 }
@@ -183,6 +191,9 @@ func (d *DB) RemoveIdentity(ctx context.Context, provider, subject string) (doma
 	if member == "" && len(devices) == 0 {
 		return "", nil, ErrNotFound
 	}
+	if err := recordRemoved(ctx, tx, "account-deleted", `SELECT ? AS provider, ? AS subject`, provider, subject); err != nil {
+		return "", nil, err
+	}
 	if err := removeConnectors(ctx, tx, `(provider = ? AND subject = ?) OR device_id IN (SELECT id FROM member_devices WHERE provider = ? AND subject = ?)`,
 		provider, subject, provider, subject); err != nil {
 		return "", nil, err
@@ -218,6 +229,9 @@ func (d *DB) UnlinkIdentity(ctx context.Context, member domain.MemberID, provide
 			return nil, fmt.Errorf("%w: %s %s is not an identity of member %s", ErrNotFound, provider, subject, member)
 		}
 		return nil, fmt.Errorf("store: unlink identity: %w", err)
+	}
+	if err := recordRemoved(ctx, tx, "unlinked", `SELECT ? AS provider, ? AS subject`, provider, subject); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE member_devices SET status = 'revoked', approval_code = ''
@@ -260,7 +274,54 @@ func (d *DB) BindIdentity(ctx context.Context, identity *domain.Identity) error 
 	if identity.Member == "" {
 		return errors.New("store: bind identity: member is required")
 	}
-	return insertIdentity(ctx, d.db, identity)
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin bind identity: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = insertIdentity(ctx, tx, identity); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit bind identity: %w", err)
+	}
+	return nil
+}
+
+// AccountRemoved reports whether the server let (provider, subject) go and
+// has not bound it since.
+func (d *DB) AccountRemoved(ctx context.Context, provider, subject string) (bool, error) {
+	var n int
+	if err := d.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM removed_accounts WHERE provider = ? AND subject = ?`, provider, subject).Scan(&n); err != nil {
+		return false, fmt.Errorf("store: account removed: %w", err)
+	}
+	return n > 0, nil
+}
+
+// recordMemberRemoved records every account member signed in with, bound
+// or on a device, as let go with the member.
+func recordMemberRemoved(ctx context.Context, tx *sql.Tx, member domain.MemberID) error {
+	return recordRemoved(ctx, tx, "member-removed",
+		`SELECT provider, subject FROM member_identities WHERE member_id = ?
+		 UNION SELECT provider, subject FROM member_devices WHERE member_id = ?`, member, member)
+}
+
+// recordRemoved records the accounts that subjects selects, as provider
+// and subject columns, as let go for reason.
+func recordRemoved(ctx context.Context, tx *sql.Tx, reason, subjects string, args ...any) error {
+	at, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("store: record removed accounts: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO removed_accounts (provider, subject, removed_at, reason)
+		 SELECT provider, subject, ?, ? FROM (`+subjects+`) WHERE true
+		 ON CONFLICT (provider, subject) DO UPDATE SET removed_at = excluded.removed_at, reason = excluded.reason`,
+		append([]any{at, reason}, args...)...); err != nil {
+		return fmt.Errorf("store: record removed accounts: %w", err)
+	}
+	return nil
 }
 
 const invitationCols = `id, provider, login, email, role, member_id, created_by, created_at, expires_at, consumed_at, secret_hash, workspaces`

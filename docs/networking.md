@@ -142,6 +142,16 @@ SSH key beside a tailnet login and let an unknown one join, are retired:
 [Upgrading to GitHub sign-in](install.md#upgrading-to-github-sign-in) says
 what an upgraded config or unit needs.
 
+A release from before SSH key sign-in was removed does not know
+`tailnet-sign-in` and does not start where it is set: `serversetup: unknown
+option "tailnet-sign-in"` from the config file, `flag provided but not
+defined: -tailnet-sign-in` from the unit. Before a downgrade to one, edit the
+file the unit's `--config` names (`/etc/aether/server.conf` in the shipped
+unit) and the unit's `ExecStart`: replace `tailnet-sign-in = false` with
+`tailnet-require-key = true` and `--tailnet-sign-in=false` with
+`--tailnet-require-key`, and delete `tailnet-sign-in = true` or
+`--tailnet-sign-in=true`.
+
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
 --operator=<user>`.

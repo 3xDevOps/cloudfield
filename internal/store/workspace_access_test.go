@@ -49,7 +49,7 @@ func TestWorkspaceAccessMigrationKeepsTodaysAccess(t *testing.T) {
 		"creator": domain.RoleSuperAdmin, "admin2": domain.RoleAdmin,
 		"user": domain.RoleCollaborator, "watcher": domain.RoleViewer,
 	}
-	// Pending and owning nothing, the waiting member is gone by v155.
+	// Pending and owning nothing, the waiting member is gone by v156.
 	if _, gerr := db.GetMember(ctx, "waiting"); !errors.Is(gerr, ErrNotFound) {
 		t.Fatalf("GetMember waiting = %v, want ErrNotFound", gerr)
 	}

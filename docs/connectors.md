@@ -1272,7 +1272,9 @@ A connector also stops working at its next request when:
   the same edge keeps it working
 
 A connector whose code was minted over a tailnet connection has no device, so revoking a device never cuts it off. Revoke it
-with `cfd mcp revoke`.
+with `cfd mcp revoke`. It keeps acting as its member after that member can no
+longer sign in; a super admin finds its id in the VIA column of `cfd audit`
+and runs `cfd mcp revoke <id>`, or removes the member.
 
 ## Troubleshooting
 

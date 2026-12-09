@@ -14,15 +14,18 @@ import { roleLabel } from '@/routes/members/roster'
 import { LinkDialog } from '@/routes/members/sign-ins'
 import { useStore } from '@/store'
 
-// GitHub is how members sign in; a tailnet login still lets one in.
-export const cannotSignIn = (signIns: MemberIdentities) => !signIns.tailnet_login && !signIns.identities.some((i) => i.provider === 'github')
+// GitHub is how members sign in; a tailnet login lets one in only where the
+// server signs members in by it (server.info tailnet_identity_auth).
+export const cannotSignIn = (signIns: MemberIdentities, tailnetSignIn: boolean) =>
+  !(tailnetSignIn && signIns.tailnet_login) && !signIns.identities.some((i) => i.provider === 'github')
 
 export const attachButtonID = (member: Member) => `attach-github-${member.id}`
 
 export function NoGitHubNotice({ client, members, signIns }: { client: Api; members: Member[]; signIns: Record<string, MemberIdentities> }) {
   const self = useStore((s) => s.info?.member)
   const [attaching, setAttaching] = useState<Member | null>(null)
-  const stranded = members.filter((m) => cannotSignIn(signIns[m.id]))
+  const tailnetSignIn = useStore((s) => !!s.info?.tailnet_identity_auth)
+  const stranded = members.filter((m) => cannotSignIn(signIns[m.id], tailnetSignIn))
   if (stranded.length === 0) return null
   return (
     <Callout

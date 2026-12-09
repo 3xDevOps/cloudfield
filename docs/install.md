@@ -1888,8 +1888,9 @@ the [edge](edge.md). After updating the server:
 A downgrade to a release from before GitHub sign-in signs people in by SSH
 key and invite code again: every member key the database still holds, and
 every unexpired code in `<data-dir>/invites/`. Delete that directory before
-such a downgrade. That release also refuses to start on a config file that
-sets `tailnet-sign-in`, with `serversetup: unknown option "tailnet-sign-in"`.
+such a downgrade. That release also does not start where `tailnet-sign-in` is
+set; [networking.md](networking.md#what-an-attacker-can-and-cannot-do) says
+what to edit in the config file and the unit first.
 
 ### Verified releases
 
