@@ -1,6 +1,6 @@
 {{define "device"}}{{template "top" .}}
 <div class="panel">
-<p>Enter the code that <code>cloudfield login</code> or <code>aether login</code> printed in your terminal.</p>
+<p>Enter the code the Cloudfield app, <code>cloudfield login</code> or <code>aether login</code> shows.</p>
 <form method="post" action="/device">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><label>Code <input name="user_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="16" placeholder="BCDF-GHJK" autofocus{{if .Error}} aria-invalid="true" aria-describedby="code-error"{{end}}></label>
@@ -11,7 +11,7 @@
 {{template "bottom" .}}{{end}}
 
 {{define "device_confirm"}}{{template "top" .}}
-<p class="warning">Confirm only if you started this sign-in yourself, just now, and your terminal shows code <strong>{{.Data.UserCode}}</strong>.{{if ne .Data.From .Data.Here}} It came from a different address than this browser.{{end}} If someone sent you this code, deny it: confirming gives that device access to your servers as you.</p>
+<p class="warning">Confirm only if you started this sign-in yourself, just now, and your app or terminal shows code <strong>{{.Data.UserCode}}</strong>.{{if ne .Data.From .Data.Here}} It came from a different address than this browser.{{end}} If someone sent you this code, deny it: confirming gives that device access to your servers as you.</p>
 <div class="panel">
 {{with .Data}}<dl class="details">
 <div class="usercode"><dt>Code</dt><dd>{{.UserCode}}</dd></div>
@@ -34,10 +34,10 @@
 {{define "device_done"}}{{template "head" .}}<div class="empty">
 {{if .Data.Approved}}<span class="tile done">{{template "icon-check"}}</span>
 <h1>{{.Data.Label}} is signed in</h1>
-<p>Return to your terminal.</p>
+<p>Return to the Cloudfield app or your terminal.</p>
 {{else}}<span class="tile failed">{{template "icon-x"}}</span>
 <h1>Sign-in denied</h1>
-<p>{{.Data.Label}} gets no token. Return to your terminal.</p>
+<p>{{.Data.Label}} is not signed in. Return to the Cloudfield app or your terminal.</p>
 {{end}}<a class="button" href="/devices">See your devices</a>
 </div>
 {{template "bottom" .}}{{end}}

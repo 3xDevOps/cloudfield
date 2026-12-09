@@ -1,5 +1,5 @@
 {{define "choose"}}{{template "top" .}}
-<p class="lead">Choose the Cloudfield server to connect to <strong>{{.Data.Client}}</strong>. The connector acts as you on it, with your role there; the server's own page then names you and asks what it may do.</p>
+<p class="lead">Choose the Cloudfield server to connect to <strong>{{.Data.Client}}</strong>. It acts as you there, with your role; the server's next page asks what it may do.</p>
 {{if .Data.Ready}}<ul class="rows choices">
 {{range .Data.Ready}}<li><form method="post" action="{{$.Data.Action}}">
 {{range $.Data.Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
@@ -7,7 +7,7 @@
 <input type="hidden" name="edge_assertion" value="{{.Assertion}}">
 <div class="row-text">
 <p class="name">{{.Name}}</p>
-<p class="meta">{{.Role}} · {{if eq .AccessPolicy "account"}}signing in is enough{{else}}asks for a code from <code>cloudfield mcp</code> or <code>aether mcp</code>{{end}}</p>
+<p class="meta">{{.Role}}{{if ne .AccessPolicy "account"}} · runs an older release, which asks for a code from <code>cloudfield mcp</code> or <code>aether mcp</code>{{end}}</p>
 <p class="meta"><code>{{.ID}}</code></p>
 </div>
 <button type="submit" class="primary" aria-label="Continue with {{.Name}}">Continue</button>

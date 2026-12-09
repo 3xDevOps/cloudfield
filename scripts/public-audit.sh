@@ -141,7 +141,7 @@ stays 'docs/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a
 # Shown only on Windows:
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
 # Run on another machine, whose install may have no cloudfield name yet:
-stays 'internal/edge/service/pages\.go' '(run cloudfield login or aether login again|cloudfield login --edge \%s or aether login --edge \%s")' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
+stays 'internal/edge/service/pages\.go' 'cloudfield login --edge \%s or aether login --edge \%s"' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
 stays 'internal/edge/proto/refused\.go' '(\\n  |")sudo aether-server device (approve |review")' # the refusal of a server older than this client, whose host may predate cloudfield-server
 stays 'docs/edge\.md' '(  sudo aether-server device review|approval code for `sudo aether-server device)$' # people comparing the edge's refusal in refused.go
 # A server known only over the wire, which may predate cloudfield-server (v0.8.7):
