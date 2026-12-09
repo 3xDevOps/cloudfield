@@ -21,6 +21,10 @@ func init() {
 	})
 }
 
+// identityStaleHint answers an edge list that says signing in again would
+// list more servers.
+const identityStaleHint = "an invitation names the GitHub login or email you had at your last sign-in, over 24 hours ago; sign in again to list its server: cloudfield login"
+
 func runServers(args []string) error {
 	fs := newFlagSet("servers")
 	edgeURL := fs.String("edge", "", edgeFlagUsage)
@@ -34,9 +38,13 @@ func runServers(args []string) error {
 	if err != nil {
 		return err
 	}
-	servers, err := client.Servers(context.Background())
+	list, err := client.Servers(context.Background())
 	if err != nil {
 		return err
+	}
+	servers := list.Servers
+	if list.IdentityStale {
+		defer fmt.Println(named(identityStaleHint))
 	}
 	if len(servers) == 0 {
 		c := attribution.ColorsFor(os.Stdout)

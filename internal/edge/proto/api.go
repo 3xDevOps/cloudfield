@@ -289,9 +289,13 @@ type ServerInfo struct {
 	Invited      bool         `json:"invited,omitempty"`
 }
 
-// ServersResponse answers GET PathServers.
+// ServersResponse answers GET PathServers. IdentityStale is set when the
+// account's login and email are older than IdentityMaxAge and an
+// invitation would list another server were they current: signing in
+// again at the edge lists it. An edge before it sends none.
 type ServersResponse struct {
-	Servers []ServerInfo `json:"servers"`
+	Servers       []ServerInfo `json:"servers"`
+	IdentityStale bool         `json:"identity_stale,omitempty"`
 }
 
 // AccountSummary answers GET PathAccount: the signed-in account and what

@@ -58,6 +58,8 @@ export function ServerPicker({
   onLinked: (result: EdgeLinkResult) => void
 }) {
   const [servers, setServers] = useState<EdgeServer[] | null>(null)
+  /** The edge says an invitation lists another server once GitHub confirms the login again. */
+  const [stale, setStale] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [trusting, setTrusting] = useState<string | null>(null)
@@ -67,9 +69,10 @@ export function ServerPicker({
   const load = useCallback(async () => {
     setError(null)
     try {
-      const { servers } = await client.localEdgeServers(edge)
-      setServers(servers)
-      onServers(servers)
+      const list = await client.localEdgeServers(edge)
+      setServers(list.servers)
+      setStale(list.identity_stale === true)
+      onServers(list.servers)
     } catch (err) {
       setError(message(err))
     }
@@ -158,7 +161,18 @@ export function ServerPicker({
         </div>
       )}
       {!retired && notice}
-      {!retired && none && (
+      {!retired && stale && (
+        <div className="flex min-w-0 flex-col items-start gap-2">
+          <p className="text-ui-sm text-muted">
+            An invitation names {login}, which GitHub last confirmed over 24 hours ago. Sign in again to see its server.
+          </p>
+          <Button size="sm" variant="secondary" disabled={signIn.starting} onClick={() => void signIn.signIn()}>
+            <GitHub aria-hidden />
+            Sign in again
+          </Button>
+        </div>
+      )}
+      {!retired && none && !stale && (
         <p className="rounded-panel border border-seam px-3 py-2.5 text-ui text-muted">
           No servers yet. Ask the person who runs your server to invite {login}, or set up your own below.
         </p>

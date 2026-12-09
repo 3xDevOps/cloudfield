@@ -349,11 +349,14 @@ var errNotConfirmed = errors.New("link --from-edge: not linked")
 // it with the id the server's admin gives rules out an edge that lists a
 // false one. Without a terminal to ask on, --yes is required.
 func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID string, yes, interactive bool, in io.Reader, out io.Writer) error {
-	servers, err := client.Servers(ctx)
+	list, err := client.Servers(ctx)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(servers, func(s edgeproto.ServerInfo) bool { return s.ID == serverID })
+	i := slices.IndexFunc(list.Servers, func(s edgeproto.ServerInfo) bool { return s.ID == serverID })
+	if i < 0 && list.IdentityStale {
+		return fmt.Errorf(named("link --from-edge: %s lists no server %s for your account; %s"), client.Host(), serverID, named(identityStaleHint))
+	}
 	if i < 0 {
 		return fmt.Errorf(named("link --from-edge: %s lists no server %s for your account; cloudfield servers lists them"), client.Host(), serverID)
 	}
@@ -361,7 +364,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 	if err != nil {
 		return err
 	}
-	s := servers[i]
+	s := list.Servers[i]
 	_, _ = fmt.Fprintf(out, "server %q\n  id:       %s\n  host key: %s\n  access:   %s\n", s.Name, s.ID, fingerprint, s.AccessPolicy)
 	_, _ = fmt.Fprintf(out, "This id comes from %s. From now on cloudfield accepts only this host key for the link, directly\n"+
 		"and through the edge. An edge that lists a false id can send a first link to another server: compare the\n"+

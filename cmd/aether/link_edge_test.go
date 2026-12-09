@@ -43,7 +43,7 @@ func listingEdge(t *testing.T) (*edgeclient.Client, ssh.Signer) {
 	mux.HandleFunc("GET "+edgeproto.PathServers, func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(edgeproto.ServersResponse{Servers: []edgeproto.ServerInfo{
 			{ID: id, Name: "prod", Online: true, Role: "member"},
-		}})
+		}, IdentityStale: true})
 	})
 	mux.HandleFunc("GET "+edgeproto.PathConnect, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
@@ -125,8 +125,8 @@ func TestLinkFromEdgeShowsWhatItPinsAndAsks(t *testing.T) {
 		t.Fatalf("link with --yes: %v", err)
 	}
 	if err := confirmFromEdge(ctx, client, testServerID, true, false, strings.NewReader(""), &out); err == nil ||
-		!strings.Contains(err.Error(), "lists no server "+testServerID) {
-		t.Fatalf("link of an id the edge does not list = %v", err)
+		!strings.Contains(err.Error(), "lists no server "+testServerID) || !strings.Contains(err.Error(), named(identityStaleHint)) {
+		t.Fatalf("link of an id the edge does not list, while it says signing in again lists more = %v", err)
 	}
 }
 

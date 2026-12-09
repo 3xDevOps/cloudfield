@@ -93,7 +93,10 @@ check its id. They open it and select **Join** in the desktop app, or run
 a link at its `&`).
 
 An invitation expires after 7 days, and an invited login or email matches only
-within 24 hours of the teammate's last GitHub sign-in at the edge. If you see
+within 24 hours of the teammate's last GitHub sign-in at the edge. A teammate
+who signed in earlier does not see the server yet: the app says `An invitation
+names @<login>, which GitHub last confirmed over 24 hours ago` with **Sign in
+again**, and `cfd servers` says to sign in again with `cfd login`. If you see
 `open this edge in a browser to confirm them`, open any edge page to sign in
 again. List and revoke invitations with `cfd invite list` and `cfd invite
 revoke <invitation-id>`. When two open invitations name the same account,

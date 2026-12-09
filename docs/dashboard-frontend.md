@@ -10253,6 +10253,10 @@ that setup prints the claim link, and `sudo cloudfield-server edge
 claim-code`, each command on one line in a block that scrolls sideways
 beside its copy button. A pasted link folds it, since the link's row is
 what to use next.
+When `edge.servers` sets `identity_stale`, the screen says `An invitation
+names @<login>, which GitHub last confirmed over 24 hours ago. Sign in again
+to see its server.` above the list with **Sign in again**, which starts the
+sign-in, and shows no `No servers yet` box.
 
 A link's refusal shows on its row word for word, including the
 `device-pending` text of a server older than this release; nothing retries

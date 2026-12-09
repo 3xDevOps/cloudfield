@@ -1824,8 +1824,9 @@ export interface EdgeServer {
   online: boolean
   role: string
   kind: 'self-hosted' | 'hosted'
-  /** Only an open invitation lists the server: the account has not joined
-   * it. An edge before the field never sets it. */
+  /** An open invitation the account joins by signing in lists the server,
+   * and the account has not joined it. An edge or a server before the
+   * field never sets it. */
   invited?: boolean
 }
 

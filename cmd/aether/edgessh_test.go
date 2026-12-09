@@ -238,7 +238,7 @@ func TestLoginNeverPrintsTheToken(t *testing.T) {
 			{ID: testServerID, Name: "prod", Online: true, Role: "admin"},
 			{ID: testServerID, Name: "solo", Online: true, Role: "admin", AccessPolicy: edgeproto.PolicyAccount},
 			{ID: testServerID, Name: "team", Online: false, Role: "viewer", AccessPolicy: edgeproto.PolicyAccount, Invited: true},
-		}})
+		}, IdentityStale: true})
 	})
 
 	out, err := captureStdout(t, func() error { return runLogin([]string{"--edge", edge.URL, "--label", "ci"}) })
@@ -258,6 +258,7 @@ func TestLoginNeverPrintsTheToken(t *testing.T) {
 	for _, want := range []string{
 		named("cloudfield link <id>"), named("cloudfield link --from-edge <id>"),
 		"You are invited to team; linking it joins: " + named("cloudfield link --from-edge "+testServerID) + "\n",
+		named(identityStaleHint + "\n"),
 	} {
 		if !strings.Contains(listed, want) {
 			t.Fatalf("servers output %q lacks %q", listed, want)

@@ -342,17 +342,17 @@ func (g *Gateway) localEdgeServers(r *http.Request, body []byte) (any, *protocol
 	if perr != nil {
 		return nil, perr
 	}
-	servers, err := client.Servers(r.Context())
+	list, err := client.Servers(r.Context())
 	if err != nil {
 		return nil, edgeError(err)
 	}
-	if servers == nil {
-		servers = []edgeproto.ServerInfo{}
+	if list.Servers == nil {
+		list.Servers = []edgeproto.ServerInfo{}
 	}
 	return struct {
-		Edge    string                 `json:"edge"`
-		Servers []edgeproto.ServerInfo `json:"servers"`
-	}{Edge: client.URL(), Servers: servers}, nil
+		Edge string `json:"edge"`
+		edgeproto.ServersResponse
+	}{Edge: client.URL(), ServersResponse: list}, nil
 }
 
 // edgeLinkParams are the params edge.link and edge.claim share: the

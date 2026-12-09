@@ -350,6 +350,24 @@ describe('the servers an account reaches', () => {
     expect(field.className).toContain('placeholder:font-sans')
   })
 
+  it('says an invitation waits on signing in again when GitHub confirmed the login over a day ago', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [], identity_stale: true })),
+      localEdgeLogin: vi.fn(async () => pending),
+    })
+    render(<SignInScreen client={client} />)
+
+    expect(
+      await screen.findByText('An invitation names @octocat, which GitHub last confirmed over 24 hours ago. Sign in again to see its server.'),
+    ).toBeDefined()
+    expect(screen.queryByText(/No servers yet/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    await vi.waitFor(() => expect(client.localEdgeLogin).toHaveBeenCalled())
+  })
+
   it('claims with a pasted claim link, and says it is one', async () => {
     seed()
     const client = fakeApi({

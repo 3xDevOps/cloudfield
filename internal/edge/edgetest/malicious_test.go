@@ -179,7 +179,8 @@ func TestMaliciousEdgeApprovedDevices(t *testing.T) {
 	h.proxy.closeLinks()
 	h.reenrolled(t, a, from)
 	waitRole(t, ma, a.id, "admin")
-	servers, err := ma.edge.Servers(context.Background())
+	list, err := ma.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil || len(servers) != 1 || servers[0].AccessPolicy != edgeproto.PolicyApprovedDevices {
 		t.Fatalf("mallory's servers = %+v %v; want the altered policy the edge believes", servers, err)
 	}

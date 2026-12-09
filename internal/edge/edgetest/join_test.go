@@ -26,7 +26,8 @@ func (h *harness) linkByID(c *client, s *serverNode) (cli.LinkResult, error) {
 // invitedOn reports whether c's server list marks serverID invited.
 func invitedOn(t *testing.T, c *client, serverID string) bool {
 	t.Helper()
-	servers, err := c.edge.Servers(context.Background())
+	list, err := c.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil {
 		t.Fatal(err)
 	}

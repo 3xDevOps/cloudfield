@@ -93,8 +93,9 @@ func TestAdmissionMatrix(t *testing.T) {
 // Alice signed in while she held the GitHub login "alice", then renamed,
 // and Bob took the login without signing in to this edge. An invitation
 // for "alice" is meant for Bob: a day after GitHub last confirmed Alice's
-// login, her device token no longer matches it, and her next edge page
-// asks GitHub again.
+// login, her device token no longer matches it, her server list says only
+// that signing in again may list more, and her next edge page asks GitHub
+// again.
 func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -116,13 +117,13 @@ func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := relayDirectory{h.svc}
-	listed := func() []edgeproto.ServerInfo {
+	listed := func() edgeproto.ServersResponse {
 		t.Helper()
 		var servers edgeproto.ServersResponse
 		if status, msg := h.apiCall(t, http.MethodGet, edgeproto.PathServers, tok.Token, nil, &servers); status != http.StatusOK {
 			t.Fatalf("servers = %d %s", status, msg)
 		}
-		return servers.Servers
+		return servers
 	}
 	admit := func() error {
 		t.Helper()
@@ -133,12 +134,12 @@ func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 		return dir.Admit(ctx, id, a)
 	}
 
-	if got := listed(); len(got) != 1 || admit() != nil {
+	if got := listed(); len(got.Servers) != 1 || got.IdentityStale || admit() != nil {
 		t.Fatalf("within a day of the sign-in: servers %+v", got)
 	}
 	h.clock.Advance(edgeproto.IdentityMaxAge + time.Minute)
-	if got := listed(); len(got) != 0 {
-		t.Fatalf("a day later, the invitation for alice still lists for the account that held the login: %+v", got)
+	if got := listed(); len(got.Servers) != 0 || !got.IdentityStale {
+		t.Fatalf("a day later, servers %+v; want the invitation for alice unlisted, and the list to say signing in again lists more", got)
 	}
 	if err := admit(); !errors.Is(err, edgeproto.RefusalIdentityStale) {
 		t.Fatalf("a day later, Admit = %v, want %q", err, edgeproto.RefusalIdentityStale)
@@ -151,6 +152,9 @@ func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 	b.signIn(t)
 	if err := admit(); !errors.Is(err, edgeproto.RefusalNotMember) {
 		t.Fatalf("after GitHub reports the new login, Admit = %v, want %q", err, edgeproto.RefusalNotMember)
+	}
+	if got := listed(); len(got.Servers) != 0 || got.IdentityStale {
+		t.Fatalf("after GitHub reports the new login, servers %+v; want none, and no sign-in to ask for", got)
 	}
 }
 

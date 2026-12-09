@@ -742,6 +742,11 @@ under `INVITED` and prints the command that joins the server. An invitation
 that links an account to an existing member, one from a server older than this
 release, and every server on an edge older than this release get no mark: the
 server is listed like any other, and joining it needs the invitation's link.
+An invitation matches only within 24 hours of the account's last GitHub
+sign-in at the edge. When an older sign-in hides a server an invitation would
+list, the list sets `"identity_stale": true`: `cfd servers` and `cfd link
+--from-edge` then say to sign in again with `cfd login`, and the app offers
+**Sign in again**.
 
 `cfd login --json` is for a script or a coding agent that relays the code to
 you: it opens no browser, prints one JSON line, then waits for you to confirm
