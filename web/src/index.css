@@ -608,14 +608,36 @@ div.xterm .xterm-viewport {
     display: grid;
     place-items: center;
     overflow: hidden;
-    background: #181825;
     opacity: 1;
     transition: opacity 260ms cubic-bezier(0.4, 0, 1, 1);
+  }
+
+  /* Its own layer, so landing fades the sky and keeps the lockup. */
+  .launch-splash::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: #181825;
   }
 
   .launch-splash--leaving {
     opacity: 0;
     pointer-events: none;
+  }
+
+  .launch-splash--landing {
+    pointer-events: none;
+  }
+
+  .launch-splash--landing::before,
+  .launch-splash--landing .launch-splash__field {
+    opacity: 0;
+    transition: opacity 360ms var(--ease-standard);
+  }
+
+  /* launch-splash.tsx sets the transform that puts the lockup on the sign-in logo. */
+  .launch-splash--landing .launch-splash__lockup {
+    transition: transform 520ms var(--ease-standard);
   }
 
   .launch-splash__field {
@@ -639,7 +661,11 @@ div.xterm .xterm-viewport {
   .launch-splash--leaving .launch-splash__dash,
   .launch-splash--leaving .launch-splash__dot,
   .launch-splash--leaving .launch-splash__letter,
-  .launch-splash--leaving .launch-splash__letter path {
+  .launch-splash--leaving .launch-splash__letter path,
+  .launch-splash--landing .launch-splash__dash,
+  .launch-splash--landing .launch-splash__dot,
+  .launch-splash--landing .launch-splash__letter,
+  .launch-splash--landing .launch-splash__letter path {
     animation: none;
   }
 
@@ -721,6 +747,39 @@ div.xterm .xterm-viewport {
     }
 
     .launch-splash .launch-splash__lockup * {
+      animation: none;
+    }
+  }
+
+  /* The first screen's headline, sentence and action rise in one after another;
+     while the splash is up they wait, and the logo it lands on stays hidden. */
+  .signin-rise > * {
+    animation: signin-rise 260ms var(--ease-enter) both;
+  }
+
+  .signin-rise > :nth-child(2) {
+    animation-delay: 75ms;
+  }
+
+  .signin-rise > :nth-child(n + 3) {
+    animation-delay: 150ms;
+  }
+
+  :root[data-splash] .signin-rise > *,
+  :root[data-splash] [data-splash-target] {
+    animation: none;
+    opacity: 0;
+  }
+
+  @keyframes signin-rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .signin-rise > * {
       animation: none;
     }
   }

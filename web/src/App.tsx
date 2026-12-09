@@ -19,6 +19,7 @@ import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
 import { serverTooOld } from '@/store/updates'
+import { SignInScreen } from '@/routes/onboarding/sign-in'
 
 // The phone tab bar's height includes the bottom inset.
 const toastOffset = {
@@ -43,7 +44,8 @@ export function App() {
   const resetConnection = useStore((s) => s.resetConnection)
   const dirty = useStore((s) => Object.values(s.drafts).some((draft) => draft.content !== draft.baseContent || draft.saving))
   const onboardingRoute = useStore((s) => s.route.name === 'onboarding')
-  // The Connect step talks to the local gateway, which a dead token or a stopped gateway cannot reach.
+  const unlinked = useStore((s) => s.hydrated && s.linkStatus?.server_configured === false)
+  // The sign-in screen talks to the local gateway, which a dead token or a stopped gateway cannot reach.
   const linkingAnother = useStore((s) => s.route.name === 'onboarding' && s.route.params.link === 'another' && !s.streamDead && s.unreachable !== 'gateway')
   // The server enforces the floor; this only explains it, and it outranks
   // every other screen because the server refuses everything else.
@@ -111,11 +113,12 @@ export function App() {
     useStore.getState().setAssistantCard(query.get('card'))
   }), [])
 
-  // An in-app update restarts the gateway on purpose, so it is not a total failure.
-  // A handed link's Connect step talks only to the local gateway, so a saved
+  // A handed link's sign-in talks only to the local gateway, so a saved
   // server that cannot answer must not hide it. Linking another server is
   // the way out of the error page when no other server is saved.
-  const blocked = !hydrated && hydrationError !== null && !gatewayRestarting && !(handed && onboardingRoute) && !linkingAnother
+  const signingIn = unlinked || linkingAnother || (handed !== null && onboardingRoute)
+  // An in-app update restarts the gateway on purpose, so it is not a total failure.
+  const blocked = !hydrated && hydrationError !== null && !gatewayRestarting && !signingIn
 
   useEffect(() => {
     if (!hydrationError || blocked || gated) return
@@ -153,6 +156,11 @@ export function App() {
           {gated ? (
             <>
               <UpdateGate />
+              {toaster}
+            </>
+          ) : signingIn ? (
+            <>
+              <SignInScreen />
               {toaster}
             </>
           ) : blocked ? (

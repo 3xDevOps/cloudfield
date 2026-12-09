@@ -728,7 +728,7 @@ only `aether-android.apk`. What it stores and sends is in
 
 | Mode | You need | How it works |
 | --- | --- | --- |
-| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. A server that admits only approved devices makes the phone wait for approval ([teams.md](teams.md#through-an-edge)). |
+| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Tap **Sign in with GitHub** and confirm the code in the browser, then **Open** your server, check its ID and tap **Trust and open**. A server that admits only approved devices makes the phone wait for approval ([teams.md](teams.md#through-an-edge)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard; your tailnet login identifies you. |
 
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
@@ -827,10 +827,10 @@ nothing written.
 With the edge on and no owner yet, setup prints a claim link holding a code
 valid for 30 minutes (`sudo cfd-server edge claim-code` prints a new one).
 Setup starts nothing; it ends on `next:`: start the service, then on your
-machine link it. On a tailnet that is `cfd link <MagicDNS name>`, or
-**Tailscale** in the app's Connect step; through the edge, `cfd login` and
-`cfd link --claim <code>`, or **Cloudfield relay** with the claim link; with
-neither, `cfd link <this-host>:2222`. When the edge is not the project's
+machine link it. On a tailnet that is `cfd link <MagicDNS name>`; through
+the edge, `cfd login` and `cfd link --claim <code>`, or **Sign in with
+GitHub** in the app and the claim link; with neither, `cfd link
+<this-host>:2222`. When the edge is not the project's
 at `https://edge.cloudfield.ai`, both client commands carry `--edge <url>`,
 because a claim code names no edge; as of 2026-11-26 the edge's former
 address, `https://edge.onaether.dev`, counts as the project's too.

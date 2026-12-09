@@ -35,7 +35,7 @@ function seed(caps: GatewayCapabilities = localCaps) {
     hydrated: true,
     hydrationError: null,
     route: { name: 'onboarding', params: {} },
-    onboardingStep: 'Connect',
+    onboardingStep: 'Repository',
     onboardingWorkspace: '',
     onboardingRepo: null,
   })
@@ -121,7 +121,6 @@ async function open() {
 }
 
 async function toAgentsStep() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
   fireEvent.click(
     await screen.findByRole('button', { name: `Use ${workspace.name}` }),
   )

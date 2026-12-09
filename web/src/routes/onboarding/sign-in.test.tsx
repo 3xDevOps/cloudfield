@@ -1,0 +1,498 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { ApiError } from '@/lib/api'
+import type { EdgeLogin, EdgeServer, EdgeStatus, GatewayCapabilities, LinkStatus } from '@/lib/types'
+import { bindRouteToUrl, forgetHandedLink } from '@/lib/url-state'
+import { SignInScreen } from '@/routes/onboarding/sign-in'
+import { useStore } from '@/store'
+import { fakeApi, serverInfo, workspace } from '@/test/fixtures'
+
+const edge = 'https://edge.example.test'
+const serverID = 'abcdefghijklmnopqrstuvwxyz'
+const claimCode = `${serverID}-abcdefghijk23456`
+const claimLink = `aether://claim?edge=${encodeURIComponent(edge)}&server=${serverID}#abcdefghijk23456`
+const joinLink = `aether://join?edge=${encodeURIComponent(edge)}&server=${serverID}&invitation=inv-7k2m9q4xbd#abcdefghijk23456`
+
+const localCaps: GatewayCapabilities = {
+  gateway: 'local',
+  methods: ['*'],
+  ws: ['events', 'attach', 'terminal'],
+  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.hostkey', 'edge.link', 'edge.claim', 'edge.join'],
+}
+
+const unlinked: LinkStatus = { server_configured: false, linked: false, addr: '', user: '', repo: '' }
+
+const account = { id: 'acct_aaaaaaaaaaaaaaaaaaaaaaaaaa', provider: 'github', subject: '583231', login: 'octocat' }
+
+const pending: EdgeLogin = {
+  state: 'pending',
+  edge,
+  signin_origin: 'https://auth.example.test',
+  user_code: 'WDJB-MJHT',
+  verification_uri: 'https://auth.example.test/device',
+}
+
+const signedIn: EdgeStatus = { edges: [{ edge, account }] }
+
+const buildBox: EdgeServer = { id: serverID, name: 'build-box', online: true, role: 'admin', access_policy: 'account', kind: 'self-hosted' }
+const oldBox: EdgeServer = { id: 'zyxwvutsrqponmlkjihgfedcba', name: 'old-box', online: false, role: 'viewer', access_policy: 'account', kind: 'self-hosted' }
+
+const linkResult = { server_id: serverID, edge, user: 'aether', member: { id: 'mem_octo', display_name: 'Octo', role: 'admin' } }
+
+function seed(linkStatus: LinkStatus = unlinked) {
+  useStore.setState({
+    workspaces: { [workspace.id]: workspace },
+    activeWorkspace: workspace.id,
+    info: serverInfo,
+    capabilities: localCaps,
+    hydrated: true,
+    hydrationError: null,
+    route: { name: 'onboarding', params: {} },
+    linkStatus,
+    connectionEpoch: 0,
+  })
+}
+
+/** What a desktop shell does with a cloudfield://join or claim link. */
+function handOver(kind: 'join' | 'claim', link: string) {
+  window.history.replaceState(null, '', `/?token=t#${kind}=${encodeURIComponent(link)}`)
+}
+
+async function row(name: string) {
+  return (await within(await screen.findByRole('list', { name: 'Your servers' })).findByText(name)).closest('li')!
+}
+
+async function paste(link: string) {
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Have a claim or invite link?' }), { target: { value: link } })
+  fireEvent.click(screen.getByRole('button', { name: 'Use link' }))
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+  forgetHandedLink()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('the first screen, signed out', () => {
+  it('shows the logo, a headline, one sentence and one GitHub button, and no network words', async () => {
+    seed()
+    const { container } = render(<SignInScreen client={fakeApi()} />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
+    expect(screen.getByText('Every computer you sign in on reaches the same servers.')).toBeDefined()
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['Sign in with GitHub'])
+    expect(buttons[0].querySelector('svg')).not.toBeNull()
+    expect(container.querySelector('[data-splash-target] img')?.getAttribute('src')).toBe('/cloudfield-logo-small.svg')
+    expect(container.textContent).not.toMatch(/relay|edge|tailnet|SSH/i)
+  })
+
+  it('shows the code large with a way to the sign-in page, then the servers once the gateway reports the sign-in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    // The desktop shell refuses a blank window and opens the address itself.
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi
+        .fn<() => Promise<EdgeStatus>>()
+        .mockResolvedValueOnce({ edges: [] })
+        .mockResolvedValueOnce({ edges: [], login: pending })
+        .mockResolvedValue({ ...signedIn, login: { ...pending, state: 'signed_in', account } }),
+      localEdgeLogin: vi.fn(async () => pending),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
+
+    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(open).toHaveBeenLastCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
+    expect(screen.getByRole('status').textContent).toBe('Waiting for you to confirm the code')
+    fireEvent.click(screen.getByRole('button', { name: 'Open the sign-in page' }))
+    expect(open).toHaveBeenLastCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Sign in to Cloudfield')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Your servers' })).toBeDefined()
+    expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === 'Signed in as @octocat')).toBeDefined()
+    expect((await row('build-box')).textContent).toContain('Admin · Online')
+    expect(client.localEdgeServers).toHaveBeenCalledWith(edge)
+  })
+
+  it('stops waiting with a retry when another window replaces the sign-in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi
+        .fn<() => Promise<EdgeStatus>>()
+        .mockResolvedValueOnce({ edges: [] })
+        .mockResolvedValue({ edges: [], login: { ...pending, user_code: 'QXRT-PLMN' } }),
+      localEdgeLogin: vi.fn(async () => pending),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
+    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Sign-in was replaced by another window. Try again.')
+    expect((screen.getByRole('button', { name: 'Sign in with GitHub' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('resumes a sign-in still pending', async () => {
+    seed()
+    const client = fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: pending })) })
+    render(<SignInScreen client={client} />)
+
+    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(client.localEdgeLogin).not.toHaveBeenCalled()
+  })
+
+  it('shows the gateway error word for word when the sign-in cannot start', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    seed()
+    const text = 'edge.login: sign in: Post "https://edge.cloudfield.ai/v1/device": dial tcp: i/o timeout'
+    const client = fakeApi({ localEdgeLogin: vi.fn(() => Promise.reject(new ApiError(503, text))) })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(text)
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+  })
+
+  it('shows why a sign-in failed, word for word', async () => {
+    seed()
+    const text = 'sign in: code WDJB-MJHT expired before it was confirmed; run cloudfield login again'
+    const client = fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: { ...pending, state: 'failed' as const, error: text } })) })
+    render(<SignInScreen client={client} />)
+
+    expect((await screen.findByRole('alert')).textContent).toBe(text)
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+  })
+})
+
+describe('the servers an account reaches', () => {
+  it('opens a listed server only after the person confirms its id', async () => {
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox, oldBox] })),
+      localEdgeLink: vi.fn(async () => linkResult),
+    })
+    useStore.setState({ onboardingStep: 'First session', onboardingFurthest: 'First session' })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
+    const check =within(screen.getByRole('region', { name: 'Check build-box' }))
+    expect(check.getByText(serverID)).toBeDefined()
+    expect(check.getByText('sudo cloudfield-server edge status')).toBeDefined()
+    expect((await row('old-box')).textContent).toContain('Viewer · Offline')
+    expect(client.localEdgeLink).not.toHaveBeenCalled()
+
+    fireEvent.click(check.getByRole('button', { name: 'Trust and open' }))
+
+    await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
+    expect(client.localEdgeLink).toHaveBeenCalledWith(serverID, edge)
+    // A new server starts the wizard at its first step, whatever an earlier walk reached.
+    expect(useStore.getState()).toMatchObject({ route: { name: 'onboarding', params: {} }, onboardingStep: 'Repository' })
+    // Busy until the dashboard moves onto the server.
+    expect(screen.getByRole('button', { name: 'Opening…' })).toBeDefined()
+  })
+
+  it('cancels the check without opening anything', async () => {
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByRole('region', { name: 'Check build-box' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Open build-box' })).toBeDefined()
+    expect(client.localEdgeLink).not.toHaveBeenCalled()
+  })
+
+  it('goes back to the server this computer links without asking again', async () => {
+    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID })
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
+
+    expect(useStore.getState().route.name).toBe('board')
+    expect(client.localEdgeLink).not.toHaveBeenCalled()
+  })
+
+  it('says who to ask when the account reaches no servers, and how to set up one', async () => {
+    seed()
+    render(
+      <SignInScreen
+        client={fakeApi({ localEdgeStatus: vi.fn(async () => signedIn), localEdgeServers: vi.fn(async () => ({ edge, servers: [] })) })}
+      />,
+    )
+
+    expect((await screen.findByText(/^No servers yet/)).textContent).toBe('No servers yet. Ask an admin to invite @octocat.')
+    fireEvent.click(screen.getByRole('button', { name: 'Set up your own server' }))
+    expect(
+      await screen.findByText('curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'),
+    ).toBeDefined()
+    expect(screen.getByText(/Setup ends by printing a claim link/)).toBeDefined()
+  })
+
+  it('claims with a pasted claim link, and says it is one', async () => {
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+      localEdgeClaim: vi.fn(async () => linkResult),
+    })
+    render(<SignInScreen client={client} />)
+
+    await paste(claimLink)
+
+    expect((await row('Your new server')).textContent).toContain('Claim link · makes @octocat its admin')
+    expect(screen.queryByText(/^No servers yet/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Claim' }))
+    await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
+    expect(client.localEdgeClaim).toHaveBeenCalledWith(claimCode, edge)
+  })
+
+  it('joins with a pasted invite link on the row of the server it names', async () => {
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox, oldBox] })),
+      localEdgeJoin: vi.fn(async () => linkResult),
+    })
+    render(<SignInScreen client={client} />)
+
+    await paste(joinLink)
+
+    expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByText('build-box')).toHaveLength(1)
+    expect((await row('build-box')).textContent).toContain('Invite link · Admin')
+    fireEvent.click(screen.getByRole('button', { name: 'Join build-box' }))
+    await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
+    expect(client.localEdgeJoin).toHaveBeenCalledWith(joinLink)
+  })
+
+  it('refuses text that is neither link', async () => {
+    seed()
+    render(<SignInScreen client={fakeApi({ localEdgeStatus: vi.fn(async () => signedIn), localEdgeServers: vi.fn(async () => ({ edge, servers: [] })) })} />)
+
+    await paste('https://example.test/not-a-link')
+
+    expect(screen.getByRole('alert').textContent).toBe('That is not a claim or invite link.')
+  })
+
+  it('signs in where a pasted claim link names another address, then offers the claim', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    seed()
+    const custom = 'https://edge.custom.test:8443'
+    const customLogin = { ...pending, edge: custom }
+    let confirmed = false
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> =>
+        confirmed ? { edges: [{ edge, account }, { edge: custom, account }], login: { ...customLogin, state: 'signed_in', account } } : signedIn,
+      ),
+      localEdgeLogin: vi.fn(async () => customLogin),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+      localEdgeClaim: vi.fn(async () => linkResult),
+    })
+    render(<SignInScreen client={client} />)
+
+    await paste(`aether://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
+
+    expect(await screen.findByText('Sign in with GitHub to claim your new server. You become its admin.')).toBeDefined()
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
+    expect(client.localEdgeLogin).toHaveBeenCalledWith(custom)
+    await screen.findByText('WDJB-MJHT')
+    confirmed = true
+    await vi.advanceTimersByTimeAsync(2000)
+    fireEvent.click(await screen.findByRole('button', { name: 'Claim' }, { timeout: 4000 }))
+    await vi.waitFor(() => expect(client.localEdgeClaim).toHaveBeenCalledWith(claimCode, custom))
+  })
+
+  it('makes the person choose whose servers to list when signed in at two addresses', async () => {
+    seed()
+    const other = 'https://edge.other.test'
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => ({ edges: [{ edge, account }, { edge: other, account: { ...account, login: 'octo-work' } }] })),
+      localEdgeServers: vi.fn(async (e: string) => ({ edge: e, servers: e === other ? [{ ...buildBox, name: 'work-box' }] : [buildBox] })),
+    })
+    render(<SignInScreen client={client} />)
+
+    const choice = within(await screen.findByRole('group', { name: /signed in at 2 addresses/ }))
+    expect(client.localEdgeServers).not.toHaveBeenCalled()
+    fireEvent.click(choice.getByRole('radio', { name: 'edge.other.test as octo-work (GitHub)' }))
+
+    expect(await screen.findByText('work-box')).toBeDefined()
+    expect(client.localEdgeServers).toHaveBeenCalledWith(other)
+    expect(client.localEdgeServers).not.toHaveBeenCalledWith(edge)
+  })
+})
+
+describe('a link handed over by the OS', () => {
+  it('lands filled in, joins in one click, and takes the link off the address', async () => {
+    handOver('join', joinLink)
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+      localEdgeJoin: vi.fn(async () => linkResult),
+    })
+    render(<SignInScreen client={client} />)
+
+    expect(window.location.search).toBe('?token=t')
+    expect(window.location.hash).toBe('')
+    expect((await row(serverID)).textContent).toContain('Invite link')
+    fireEvent.click(await screen.findByRole('button', { name: `Join ${serverID}` }))
+
+    await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
+    expect(client.localEdgeJoin).toHaveBeenCalledWith(joinLink)
+  })
+
+  it('keeps an invite link through the sign-in, so nothing is pasted twice', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    handOver('join', joinLink)
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi
+        .fn<() => Promise<EdgeStatus>>()
+        .mockResolvedValueOnce({ edges: [] })
+        .mockResolvedValue({ ...signedIn, login: { ...pending, state: 'signed_in', account } }),
+      localEdgeLogin: vi.fn(async () => pending),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+    })
+    render(<SignInScreen client={client} />)
+
+    expect(await screen.findByText('Sign in with the GitHub account your invitation names to join its server.')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with GitHub' }))
+    expect(client.localEdgeLogin).toHaveBeenCalledWith(edge)
+    await screen.findByText('WDJB-MJHT')
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(await screen.findByRole('button', { name: 'Join build-box' }, { timeout: 4000 })).toBeDefined()
+  })
+
+  it('shows a refusal to join word for word, and does not ask again by itself', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    handOver('join', joinLink)
+    seed()
+    const text = 'device "laptop", signed in as github account octocat, is waiting for approval. Approve it as an admin:\n  aether device approve ABCD-EFGH'
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+      localEdgeJoin: vi.fn().mockRejectedValue(new ApiError(409, text, undefined, { refusal: { kind: 'device-pending', approval_code: 'ABCD-EFGH' } })),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: `Join ${serverID}` }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(text)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(client.localEdgeJoin).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: `Join ${serverID}` })).toBeDefined()
+  })
+
+  it('offers a new sign-in when the invitation names another account', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    handOver('join', joinLink)
+    seed()
+    const wrong = new ApiError(403, 'this invitation is for octocat, and this device signed in as hubot', undefined, {
+      refusal: { kind: 'join-wrong', user: 'octocat', account: 'hubot' },
+    })
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => ({ edges: [{ edge, account: { ...account, login: 'hubot' } }] })),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+      localEdgeLogin: vi.fn(async () => pending),
+      localEdgeJoin: vi.fn().mockRejectedValue(wrong),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: `Join ${serverID}` }))
+    expect((await screen.findByRole('alert')).textContent).toBe('this invitation is for octocat, and this device signed in as hubot')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with another account' }))
+
+    expect(client.localEdgeLogin).toHaveBeenCalledWith(edge)
+    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+  })
+
+  it('goes back to signing in, saying why, when the saved sign-in was revoked', async () => {
+    handOver('join', joinLink)
+    seed()
+    const text = 'the edge revoked this device token; sign in again'
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+      localEdgeJoin: vi.fn().mockRejectedValue(new ApiError(503, text, undefined, { refusal: { kind: 'token-revoked' } })),
+    })
+    render(<SignInScreen client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: `Join ${serverID}` }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
+    expect(screen.getByRole('alert').textContent).toBe(text)
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+  })
+
+  it('replaces a handed link with one handed over later', async () => {
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+    })
+    render(<SignInScreen client={client} />)
+    useStore.setState({ route: { name: 'board', params: {} } })
+    const unbind = bindRouteToUrl(useStore)
+    expect(await screen.findByText(/^No servers yet/)).toBeDefined()
+
+    handOver('claim', claimLink)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+
+    expect(await screen.findByText('Your new server')).toBeDefined()
+    expect(useStore.getState().route.name).toBe('onboarding')
+    expect(window.location.hash).toBe('')
+    unbind()
+  })
+
+  it('leaves a handed link with Back on a computer that already links a server', async () => {
+    handOver('claim', claimLink)
+    seed({ server_configured: true, linked: true, addr: 'build-box:2222', user: 'aether', repo: '' })
+    render(<SignInScreen client={fakeApi({ localEdgeStatus: vi.fn(async () => signedIn), localEdgeServers: vi.fn(async () => ({ edge, servers: [] })) })} />)
+
+    expect(await screen.findByText('Your new server')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(useStore.getState().route.name).toBe('board')
+  })
+
+  it('shows the command where the dashboard cannot join or claim itself', async () => {
+    handOver('join', joinLink)
+    seed()
+    useStore.setState({ capabilities: { ...localCaps, local: [] } })
+    const client = fakeApi()
+    const view = render(<SignInScreen client={client} />)
+
+    expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`aether link '${joinLink}'`)).toBeDefined()
+    expect(client.localEdgeJoin).not.toHaveBeenCalled()
+    view.unmount()
+
+    const custom = 'https://edge.example.test:8443'
+    handOver('claim', `aether://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
+    render(<SignInScreen client={client} />)
+    expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`aether link --claim ${claimCode} --edge ${custom}`)).toBeDefined()
+  })
+})

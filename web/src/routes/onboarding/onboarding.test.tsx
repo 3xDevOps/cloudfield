@@ -123,8 +123,8 @@ function seed(extra: Partial<RootState> = {}) {
     agentModels: {},
     route: { name: 'onboarding', params: {} },
     onboarded: false,
-    onboardingStep: 'Connect',
-    onboardingFurthest: 'Connect',
+    onboardingStep: 'Repository',
+    onboardingFurthest: 'Repository',
     onboardingWorkspace: '',
     onboardingSource: 'local',
     onboardingRepo: null,
@@ -133,19 +133,14 @@ function seed(extra: Partial<RootState> = {}) {
   })
 }
 
-/** Waits for the Connect step's identity form to take this machine's name. */
+/** Waits for the Repository step's identity form to take this machine's name. */
 async function machineIdentity() {
   await waitFor(() => {
     expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Alice Local')
   })
 }
 
-async function toWorkspaceStep() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
-}
-
 async function toRepoStep() {
-  await toWorkspaceStep()
   fireEvent.click(
     await screen.findByRole('button', { name: `Use ${workspace.name}` }),
   )
@@ -173,15 +168,15 @@ function currentStep() {
 }
 
 describe('onboarding wizard', () => {
-  it('shows four steps, one header, and no step counter', async () => {
+  it('shows three steps after sign-in, one header, and no step counter', async () => {
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
 
     const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
-    expect(steps.map((step) => step.textContent)).toEqual(['1Connect', '2Repository', '3Agent', '4First session'])
+    expect(steps.map((step) => step.textContent)).toEqual(['1Repository', '2Agent', '3First session'])
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(screen.queryByText(/Step \d of \d/)).toBeNull()
-    expect(await screen.findByRole('region', { name: 'Connect' })).toBeDefined()
+    expect(await screen.findByRole('region', { name: 'Repository' })).toBeDefined()
   })
 
   it('starts a hosted member at Repository with the git identity on top, without probing the local machine', async () => {
@@ -203,148 +198,6 @@ describe('onboarding wizard', () => {
     expect(client.localLinkStatus).not.toHaveBeenCalled()
     expect(client.localGitIdentity).not.toHaveBeenCalled()
     expect(useStore.getState().info?.member.git_email).toBe('member@example.test')
-  })
-
-  it('checks link status on mount and steps to the repository choice', async () => {
-    const client = fakeApi()
-    seed()
-    render(<OnboardingRoute params={{}} client={client} />)
-
-    expect(await screen.findByText('host:2222')).toBeDefined()
-    expect(screen.getByText(/as alice/)).toBeDefined()
-    expect(client.localLinkStatus).toHaveBeenCalledTimes(1)
-    expect(useStore.getState().linkStatus?.linked).toBe(true)
-
-    await toWorkspaceStep()
-    const repository = await screen.findByRole('region', { name: 'Repository' })
-    expect(repository.textContent).toContain('A workspace is one repository and base branch, and the sessions started from it.')
-    expect(client.workspaceListFull).toHaveBeenCalled()
-  })
-
-  it('links an unlinked gateway in the app and steps to Repository', async () => {
-    const client = fakeApi({
-      localLinkStatus: vi
-        .fn()
-        .mockResolvedValueOnce({
-          server_configured: false,
-          linked: false,
-          addr: '',
-          user: '',
-          repo: '',
-        })
-        .mockResolvedValue({
-          server_configured: true,
-          linked: true,
-          addr: 'host:2222',
-          user: 'alice',
-          repo: '',
-        }),
-      localLinkApply: vi.fn(async () => ({
-        addr: 'host:2222',
-        user: 'aether',
-        member: { id: 'member_1', display_name: 'Alice', role: 'admin' },
-        key_generated: '/home/alice/.ssh/id_ed25519',
-      })),
-    })
-    seed()
-    render(<OnboardingRoute params={{}} client={client} />)
-
-    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
-    fireEvent.click(await screen.findByRole('radio', { name: 'SSH address' }))
-    fireEvent.change(screen.getByLabelText('Server address'), {
-      target: { value: 'host:2222' },
-    })
-    fireEvent.change(screen.getByLabelText('Invite code'), {
-      target: { value: 'invite-123' },
-    })
-    fireEvent.change(screen.getByLabelText('Your name'), {
-      target: { value: 'Alice' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-
-    expect(client.localLinkApply).toHaveBeenCalledWith({
-      addr: 'host:2222',
-      invite: 'invite-123',
-      name: 'Alice',
-    })
-    const summary = await screen.findByText(/^Linked to/)
-    expect(summary.textContent).toBe('Linked to host:2222 as Alice (admin). Created SSH key /home/alice/.ssh/id_ed25519.')
-    expect(useStore.getState().connectionEpoch).toBe(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(currentStep()).toContain('Repository')
-  })
-
-  it('says a pending member waits for an admin instead of calling the link done', async () => {
-    useStore.setState({ connectionEpoch: 0 })
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => ({ server_configured: false, linked: false, addr: '', user: '', repo: '' })),
-      localLinkApply: vi.fn(async () => ({ addr: 'box:2222', user: 'aether', member: { id: 'mem_sam', display_name: 'Sam', role: 'collaborator', pending: true } })),
-    })
-    seed()
-    render(<OnboardingRoute params={{}} client={client} />)
-
-    fireEvent.change(await screen.findByLabelText("Server's tailnet name"), { target: { value: 'box' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-
-    const callout = (await screen.findByText('Waiting for an admin to approve you')).closest('[data-tone]')
-    expect(callout?.textContent).toContain('Linked to box:2222 as Sam (collaborator, pending).')
-    expect(callout?.textContent).toContain('cloudfield member approve mem_sam')
-    expect(useStore.getState().connectionEpoch).toBe(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(useStore.getState().connectionEpoch).toBe(1)
-  })
-
-  it('links the tailnet host of a pasted dashboard address', async () => {
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => ({ server_configured: false, linked: false, addr: '', user: '', repo: '' })),
-      localLinkApply: vi.fn(async () => ({ addr: 'box.tail1234.ts.net:2222', user: 'aether', member: { id: 'member_1', display_name: 'Alice', role: 'admin' } })),
-    })
-    seed()
-    render(<OnboardingRoute params={{}} client={client} />)
-
-    fireEvent.change(await screen.findByLabelText("Server's tailnet name"), { target: { value: ' https://box.tail1234.ts.net:8443/ ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-
-    expect(client.localLinkApply).toHaveBeenCalledWith({ addr: 'box.tail1234.ts.net' })
-    expect(await screen.findByText(/^Linked to/)).toBeDefined()
-  })
-
-  it('does not call a saved server that is not answering connected', async () => {
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => ({ server_configured: true, linked: false, addr: 'home:2222', user: 'alice', repo: '' })),
-    })
-    seed({ unreachable: 'server' })
-    onTestFinished(() => void useStore.setState({ unreachable: null }))
-    render(<OnboardingRoute params={{ link: 'another' }} client={client} />)
-
-    const callout = (await screen.findByText(/^Linked to/)).closest('[data-slot="callout"]')
-    expect(callout?.textContent).toContain('Linked, but not connected')
-    expect(screen.queryByText('Connected')).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Link another server' })).toBeDefined()
-    // Continue would open the Repository step on the server that is not answering.
-    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-    expect(useStore.getState().route.name).toBe('board')
-  })
-
-  it('shows a configured server without a repository and opens the repository choice', async () => {
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => ({
-        server_configured: true,
-        linked: false,
-        addr: 'host:2222',
-        user: 'alice',
-        repo: '',
-      })),
-    })
-    seed()
-    render(<OnboardingRoute params={{}} client={client} />)
-
-    expect(await screen.findByText('host:2222')).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-    expect(await screen.findByRole('region', { name: 'Repository' })).toBeDefined()
-    expect(screen.queryByLabelText('Repository path')).toBeNull()
   })
 
   it('opens Repository on the workspace choice when the persisted step has no workspace', async () => {
@@ -372,7 +225,6 @@ describe('onboarding wizard', () => {
   it('gives a member who cannot add a workspace an Ask an admin state and a way on to Agent', async () => {
     seed({ info: { ...serverInfo, member: { ...alice, role: 'collaborator' } }, members: { [alice.id]: { ...alice, role: 'collaborator' } } })
     render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)
-    await toWorkspaceStep()
 
     expect(await screen.findByText('Ask an admin to add a workspace')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Create from local clone' })).toBeNull()
@@ -380,41 +232,13 @@ describe('onboarding wizard', () => {
     expect(currentStep()).toContain('Agent')
   })
 
-  it('rechecks link status when the window regains focus', async () => {
-    let status = {
-      server_configured: false,
-      linked: false,
-      addr: '',
-      user: '',
-      repo: '',
-    }
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => status),
-    })
-    seed()
-    render(<OnboardingRoute params={{}} client={client} />)
-    expect(await screen.findByRole('radio', { name: 'Tailscale' })).toBeDefined()
-
-    status = {
-      server_configured: true,
-      linked: true,
-      addr: 'host:2222',
-      user: 'alice',
-      repo: '/src/repo',
-    }
-    window.dispatchEvent(new Event('focus'))
-
-    expect(await screen.findByText('/src/repo')).toBeDefined()
-    expect(client.localLinkStatus).toHaveBeenCalledTimes(2)
-  })
-
-  it('prefills the git identity at the bottom of Connect from this machine and saves it', async () => {
+  it('prefills the git identity at the top of Repository from this machine and saves it', async () => {
     const client = fakeApi()
     seed()
     render(<OnboardingRoute params={{}} client={client} />)
 
-    const connect = await screen.findByRole('region', { name: 'Connect' })
-    expect(await within(connect).findByRole('region', { name: 'Git identity' })).toBeDefined()
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    expect(await within(repository).findByRole('form', { name: 'Git identity' })).toBeDefined()
     await machineIdentity()
     expect(screen.getByLabelText<HTMLInputElement>('Email').value).toBe('alice@example.invalid')
 
@@ -427,7 +251,7 @@ describe('onboarding wizard', () => {
       expect(client.memberGit).toHaveBeenCalledWith('Ada Lovelace', 'alice@example.invalid')
     })
     expect(await screen.findByText('Saved')).toBeDefined()
-    expect(currentStep()).toContain('Connect')
+    expect(currentStep()).toContain('Repository')
   })
 
   it('keeps the identity the member already saved over the machine one', async () => {
@@ -485,7 +309,6 @@ describe('onboarding wizard', () => {
     const client = fakeApi()
     seed()
     render(<OnboardingRoute params={{}} client={client} />)
-    await toWorkspaceStep()
 
     expect(await screen.findByRole('region', { name: 'Repository' })).toBeDefined()
     expect(client.memberGit).not.toHaveBeenCalled()
@@ -527,9 +350,9 @@ describe('onboarding wizard', () => {
     )
   })
 
-  it('shows the saved identity when the user walks back into Connect', async () => {
+  it('shows the saved identity when the user walks back into Repository', async () => {
     const client = fakeApi()
-    seed()
+    seed({ onboardingFurthest: 'Agent' })
     render(<OnboardingRoute params={{}} client={client} />)
     await machineIdentity()
 
@@ -538,14 +361,14 @@ describe('onboarding wizard', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save identity' }))
     await screen.findByText('Saved')
-    await toWorkspaceStep()
-    await screen.findByRole('region', { name: 'Repository' })
+    fireEvent.click(within(screen.getByLabelText('Steps')).getByRole('button', { name: /Agent, visited/ }))
+    await screen.findByRole('region', { name: 'Agent' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
 
     // What the server answered, not the machine's git config: the save
     // refreshed the stored member, so the re-run probe has nothing to fill.
-    await screen.findByRole('region', { name: 'Connect' })
+    await screen.findByRole('region', { name: 'Repository' })
     await waitFor(() => {
       expect(client.localGitIdentity).toHaveBeenCalledTimes(2)
     })
@@ -689,7 +512,6 @@ describe('onboarding wizard', () => {
     const client = fakeApi({ workspaceAdd: vi.fn(async () => created) })
     seed()
     render(<OnboardingRoute params={{}} client={client} />)
-    await toWorkspaceStep()
     fireEvent.click(await screen.findByRole('button', { name: 'Create from local clone' }))
     fireEvent.change(screen.getByLabelText('Workspace name'), { target: { value: created.name } })
     fireEvent.change(screen.getByLabelText('Base branch'), { target: { value: 'trunk' } })
@@ -1605,20 +1427,6 @@ describe('onboarding wizard', () => {
     expect(screen.getByText('/home/alice/code/myproject')).toBeDefined()
   })
 
-  it('keeps the connected clone while Connect is walked through', async () => {
-    const client = fakeApi()
-    seed({ onboardingWorkspace: workspace.id, onboardingRepo: connectedRepo })
-    render(<OnboardingRoute params={{}} client={client} />)
-
-    await toWorkspaceStep()
-
-    expect(
-      await screen.findByRole('region', { name: 'Repository' }),
-    ).toBeDefined()
-    expect(screen.getByText('/home/alice/code/myproject')).toBeDefined()
-    expect(client.memberGit).not.toHaveBeenCalled()
-  })
-
   it('forgets the connected repository when the workspace changes', async () => {
     // A remote points at one workspace. Changing the workspace after
     // connecting leaves that answer stale, and the new one is unseeded.
@@ -1761,7 +1569,7 @@ describe('onboarding wizard', () => {
 
     expect(useStore.getState()).toMatchObject({
       onboarded: true,
-      onboardingStep: 'Connect',
+      onboardingStep: 'Repository',
       onboardingWorkspace: '',
       route: { name: 'board', params: {} },
     })
@@ -1846,15 +1654,15 @@ describe('onboarding wizard', () => {
   })
 
   it('leaves a step it has never reached inert in the header', async () => {
-    seed({ onboardingStep: 'Connect', onboardingFurthest: 'Repository' })
+    seed({ onboardingStep: 'Repository', onboardingFurthest: 'Agent' })
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
 
     const steps = screen.getByLabelText('Steps')
     expect(within(steps).queryByRole('button', { name: /First session/ })).toBeNull()
-    expect(within(steps).getByRole('button', { name: /Repository, visited/ })).toBeDefined()
+    expect(within(steps).getByRole('button', { name: /Agent, visited/ })).toBeDefined()
     fireEvent.click(within(steps).getByText('First session'))
-    expect(useStore.getState().onboardingStep).toBe('Connect')
-    expect(await screen.findByRole('region', { name: 'Connect' })).toBeDefined()
+    expect(useStore.getState().onboardingStep).toBe('Repository')
+    expect(await screen.findByRole('region', { name: 'Repository' })).toBeDefined()
   })
 
   it('drops a draft agent this account no longer has installed', async () => {

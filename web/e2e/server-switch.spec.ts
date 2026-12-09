@@ -57,7 +57,7 @@ test('a stopped server does not lock a person out of their other saved server', 
   }
 })
 
-test('a person whose only server stopped links another from the error page and keeps the first', async ({ page, aether }) => {
+test('a person whose only server stopped opens the sign-in screen from the error page, and a second link keeps the first', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const labDir = scratchDir()
   const lab = await startServer(labDir)
@@ -68,13 +68,14 @@ test('a person whose only server stopped links another from the error page and k
     await page.goto(alice.url)
     await expect(page.getByRole('heading', { name: 'Cannot reach your Cloudfield server' })).toBeVisible()
     await page.getByRole('button', { name: 'Link another server' }).click()
-    await expect(page.getByRole('heading', { name: 'Link another server' })).toBeVisible()
-    await expect(page.getByText('Linked, but not connected')).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeVisible()
+    await page.getByRole('button', { name: 'Back' }).click()
+    await expect(page.getByRole('heading', { name: 'Cannot reach your Cloudfield server' })).toBeVisible()
 
-    await page.getByRole('radio', { name: /SSH address/ }).click()
-    await page.getByLabel('Server address').fill(lab.addr)
-    await page.getByRole('button', { name: 'Link', exact: true }).click()
-    await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+    // Finishing the sign-in needs a relay the suite does not run; the
+    // gateway links the second server as a sign-in would leave it.
+    await alice.api.local('link.apply', { addr: lab.addr })
+    await page.goto(alice.url)
 
     // The stopped server is still saved, so it is one click away once it is back.
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: /^admin, server .*, Live$/ }).click()

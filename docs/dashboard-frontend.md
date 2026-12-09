@@ -506,11 +506,9 @@ top to bottom:
    Choosing another calls `link.switch` and reloads the dashboard; a
    refusal is a toast with the gateway's words, and an unsaved file edit
    refuses the switch before the gateway moves, since the leave warning
-   would stop the reload. **Link another server** opens onboarding's
-   Connect step where the gateway serves `edge.link`; that step is
-   titled **Link another server**, and its callout reads **Linked, but
-   not connected** in place of **Connected** while the linked server is
-   unreachable. A button with more than one saved server
+   would stop the reload. **Link another server** opens the
+   [sign-in screen](#sign-in-screen) where the gateway serves
+   `edge.link`. A button with more than one saved server
    carries the workspace picker's up-down mark. While the server is
    unreachable the group stays in reach wherever the shell does (a saved
    page is painted), because the gateway answers it, not the server.
@@ -1396,6 +1394,17 @@ its end, exposing the shell or the raw connection error and window controls.
 A hydrate that lands before 600ms fades the splash while the opening is still
 playing; the rest of the name appears at once and dissolves with it.
 
+When the [sign-in screen](#sign-in-screen) is what it uncovers, the splash
+lands instead of fading: it waits until the opening has played (1440ms,
+`OPENING_MS`), or the 2500ms cap, then moves its lockup onto the sign-in
+screen's logo, the element marked `data-splash-target`, centre on centre
+and width on width, while the field and its background fade. Pointer input
+passes through from the start; the splash unmounts when the 520ms glide
+ends. While it is up it sets `data-splash` on `<html>`, which keeps the
+sign-in screen's logo and words hidden; removing it lets the logo stand
+where the lockup landed and the words rise in. A browser tab never sets it,
+so there the words rise in at once.
+
 ### URL state
 
 `src/lib/url-state.ts` keeps the route in the query string. A session view is
@@ -1423,7 +1432,8 @@ URL-encoded in the fragment, which never reaches the server
 ([local-gateway.md](local-gateway.md#running-it)).
 `handedLink()` in `src/lib/url-state.ts` takes `join` and `claim` off the
 address on first load, `onHandedLink` does the same on `hashchange` for a
-page already open, and the link is held in memory for the Connect step.
+page already open, and the link is held in memory for the
+[sign-in screen](#sign-in-screen).
 `?run=<id>` opens the session's default view (see [Chat view](#chat-view)). When the first
 hydration does not find the session, the dashboard opens the board instead, or
 onboarding for a member who has not finished it. A `?page=` name with no
@@ -1726,9 +1736,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   failed, and **Use another server** lists the other saved servers with
   **Switch** (`link.switch`, which dials the server it moves to, so the
   stopped one is not asked) and, where the gateway serves `edge.link`,
-  **Link another server**. That opens onboarding's Connect step, which
-  `App` shows without a hydrated server; while nothing new is linked the
-  step offers **Back** to the error page in place of **Continue**. A
+  **Link another server**. That opens the [sign-in screen](#sign-in-screen),
+  which `App` shows without a hydrated server; its **Back** returns to the
+  error page. A
   server the new link replaces stays saved (`linkConfig` in
   `internal/cli/link.go`), so it is in the list once it answers again.
   Neither is offered for an expired dashboard token or a stopped gateway,
@@ -9958,21 +9968,97 @@ Clicking it pushes `?run=<id>` onto the page's history and dispatches
 `popstate`, which `bindRouteToUrl` follows, so the session opens without the
 reload that would discard an unsent message.
 
+## Sign-in screen
+
+`src/routes/onboarding/sign-in.tsx` is the first screen, and it fills the
+window: `App` shows it instead of the shell while the local gateway links
+no server (`link.status` answers `server_configured: false`), for
+**Link another server** (`?page=onboarding` with `link=another`, from the
+profile menu, Settings › This computer and the connection error page), and
+for a join or claim link the shell hands over. On the desktop a bare
+draggable row along its top holds the window controls; once a server is
+linked the row also holds **Back**, which forgets a handed link and returns
+to the board, or to the error page behind it. The column is at most 28rem
+wide, starting 20vh from the top (12vh on a phone), under the
+Cloudfield lockup, `cloudfield-logo-small.svg` at 200px wide: an image in
+the dark theme, a mask in `text` in the light one. The box carries
+`data-splash-target`, which the [launch splash](#launch-splash) lands on.
+
+Signed out it shows **Sign in to Cloudfield**, one line, **Every computer
+you sign in on reaches the same servers.**, and one primary button,
+**Sign in with GitHub** with the GitHub mark. A handed link replaces the
+line: a join link says to sign in with the GitHub account the invitation
+names, a claim link that claiming makes you its admin. The button runs the
+gateway's GitHub sign-in (`src/routes/onboarding/edge-link.tsx`), which
+keeps the device token: it opens the sign-in page, then the same screen
+shows the code in `text-stat` with a copy button, **Open the sign-in page**
+and `Waiting for you to confirm the code` while it polls `edge.status`
+every 2s. A sign-in already pending when the screen opens resumes. Errors,
+from `edge.login`, a failed sign-in or a sign-in another window replaced,
+show word for word above the button.
+
+Signed in, the headline becomes **Your servers** over `Signed in as
+@<login>` with the account's avatar, and `src/routes/onboarding/servers.tsx`
+lists the servers `edge.servers` reports in one `InsetList`, each row with
+its state dot, its name, its role and Online or Offline, and its action:
+
+- **Open** on a server the edge lists. The edge supplies that server id,
+  and an edge that lists a false id could send a first link to another
+  server, so the row first unfolds `Check this server ID with an admin
+  before you open <name> on this computer.` with the id and the command
+  that prints it, and links (`edge.link`, which pins the host key the id
+  derives from) only on **Trust and open**; **Cancel** folds it. The
+  server this computer already links opens the board without a link.
+- **Join** on the row of a join link, named by the listed server it
+  invites to when the edge lists it, else by its server id, with `Invite
+  link` and the role. It sends the link to `edge.join`, which pins the host
+  key the link's server id derives from.
+- **Claim** on a claim link's `Your new server` row (`Claim link · makes
+  @<login> its admin`). It sends the code to `edge.claim` through the edge
+  the link names; the gateway pins the host key the code's server id
+  derives from.
+
+The edge's list does not say which servers the account is only invited
+to, so a listed invitation shows **Open** until its join link is opened or
+pasted. **Have a claim or invite link?** takes either link, or a bare claim
+code, and **Use link** turns it into that row; anything else answers `That
+is not a claim or invite link.` A claim link naming another edge than the
+one signed in to moves the sign-in there, as a handed one does. With no
+servers and no link the list says `No servers yet. Ask an admin to invite
+@<login>.`, and the **Set up your own server** disclosure shows the install
+command (`--role server`) and that setup prints the claim link.
+
+A link's refusal shows on its row word for word, including a server's
+`device-pending` text; nothing retries by itself. `join-wrong` adds **Sign
+in with another account** and `identity-stale` **Sign in again**, which
+start a new sign-in on the same screen; `not-signed-in` and
+`token-revoked` return to signing in with the refusal above the button. A
+row stays busy until the dashboard moves: success forgets the handed link,
+reconnects and routes to the wizard, which opens at Repository. A join or
+claim that could not move the clone's `aether` remote shows the gateway's
+`remote_error` as an error toast; the link stays. A gateway without
+`edge.join` or `edge.claim`, such as the Android app's Tailscale-mode
+dashboard, shows a handed link and the `aether link` command to copy
+instead. Signed in to more than one edge, the screen asks whose servers to
+list first; an edge's retiring notice shows as a callout, and a retired
+edge shows no list. Linking by address is a gateway verb this screen does
+not offer.
+
 ## Onboarding wizard
 
-`src/routes/onboarding/` is the guided first-session path: four steps under one
-header, **Connect**, **Repository**, **Agent** and **First session**. The header is
-the view's `PaneHeader` with the steps as numbered chips in its right-hand
-slot; there is no step counter or second header. A local gateway starts at
-Connect. A hosted gateway, which has no `link.status`, starts at Repository:
-remote import, server-side agent setup and configuration do not require a
-clone or SSH identity on the browser's machine. Only the local clone controls
+`src/routes/onboarding/` is the guided first-session path: three steps under
+one header, **Repository**, **Agent** and **First session**. Signing in comes
+before it, on the [sign-in screen](#sign-in-screen). The header is the view's
+`PaneHeader` with the steps as numbered chips in its right-hand slot; there is
+no step counter or second header. Remote import, server-side agent setup and
+configuration do not require a clone or SSH identity on the browser's
+machine. Only the local clone controls
 require local capabilities, and their hosted replacement names the exact
 desktop/CLI handoff. Each step's action row holds its filled button, so on a
 phone the top bar's **New session** is an icon throughout onboarding.
 
-Each step is a file: `connect-step.tsx` (with `edge-link.tsx`),
-`repository-step.tsx`, `agent-step.tsx` and `first-run-step.tsx`, all built on
+Each step is a file: `repository-step.tsx`, `agent-step.tsx` and
+`first-run-step.tsx`, all built on
 `Step` from `layout.tsx`, which draws the step's `<section aria-label>`, its
 title and lead line, and the sticky action row. Git identity is
 `git-identity.tsx`, a form rather than a step. The shared
@@ -10002,9 +10088,8 @@ guide** reopens it at the furthest step reached; only finishing First session
 starts it over.
 
 Git identity is the name and email the member's commits are authored as,
-saved on the server with `member.git` by **Save identity**. A local gateway
-shows it at the bottom of Connect once the server is linked; a hosted one at
-the top of Repository. Where the gateway serves `git.identity` it prefills
+saved on the server with `member.git` by **Save identity**. Repository shows
+it at the top. Where the gateway serves `git.identity` it prefills
 them from this machine's own `git config`, without overwriting a field the
 user has typed in; what the member already saved wins over both. Moving on
 without saving leaves the server's fallback in place, so it never blocks the
@@ -10126,86 +10211,21 @@ no version before 4 has a furthest step, so the resume point becomes it, or
 the first backward jump would turn every later step inert. Versions before 8
 named the six steps of the old wizard; each maps to the step that absorbed it
 (Link and Git identity to Connect, Workspace to Repository, Agents to Agent).
-Anything it cannot place starts over. Repository without a workspace opens on
+Versions before 15 could stop on Connect, which became the sign-in screen
+ahead of the wizard, so a walk saved there, or on Link or Git identity,
+resumes at Repository. Anything it cannot place starts over. Repository without a workspace opens on
 the workspace list; Agent never needs one; First session without one says so and
 offers **Choose a repository**.
 
 Hydration reads `link.status` first for a local gateway. A linked machine with
 no in-progress workspace is marked onboarded on initial hydration. An
-unlinked local gateway routes here when `onboarded` is false. Hosted onboarding
+unlinked local gateway shows the sign-in screen and routes to the wizard
+behind it. Hosted onboarding
 also resumes after reload when its saved workspace still exists, even after
 the first import. A linked clone must not erase a resumed wizard's workspace
 or draft, and a reconnect must not redirect navigation.
 Authorized session deep links take precedence. Completing the final step or
 navigating elsewhere marks the UI onboarded and clears wizard state.
-
-Connect asks **How does this computer reach your server?** with three
-radio cards (`src/routes/onboarding/connect-step.tsx`): **Tailscale**,
-marked Recommended and chosen by default, **Cloudfield relay**, and **SSH
-address**. On a phone the three share one row and the chosen card's
-one-line description shows below it, so the field below stays above the
-keyboard. A handed link, or **Link
-another server** while an edge link is the default, chooses the relay
-instead. Tailscale shows one **Server's
-tailnet name** field and **Link**, with a line for people without a tailnet;
-SSH address shows **Server address**, **Invite code** and **Your name**,
-which `link.apply` takes as the invite's display name or the saved link's
-profile name. Both send `link.apply`; only SSH address sends the invite and
-name.
-
-Cloudfield relay signs in to an edge (`src/routes/onboarding/edge-link.tsx`):
-**Sign in with GitHub** runs the edge's device flow through the local
-gateway, which keeps the device token, shows the code while it polls
-`edge.status`, then lists the servers the account reaches, each with one
-**Link**. Signed in to more than one edge, it lists them and
-shows nothing to link until one is chosen; the server list, link by id and
-claim then pass that edge to the gateway, as `--edge` does on the command
-line. A server picked from the list opens a **Confirm server** panel with its
-id and the host key fingerprint `edge.hostkey` read, and links only on **Link
-and pin**, because that id comes from the edge. Opened from Settings > This computer > **Link another server**, the step
-starts on this picker with a server already linked; linking a server makes it the default and keeps the
-previous default as a saved server named by its server id, or by its address where it was linked by address. **Claim
-or invite link** takes the claim link or code `cfd-server setup` printed
-and refuses a claim link naming another edge than the one signed in; a join
-link pasted there opens the Join panel below. It shows below the server
-list; **Other ways to link** holds **Server id from your admin**, which the
-edge cannot substitute. While no edge is signed in, below the
-sign-in, **Have an invitation or claim link?** takes either link or a bare claim
-code, and **Open link** opens it as a handed-over link, so a join or claim
-link can be given before signing in; anything else answers
-`That is not an invitation or claim link.` A join or claim link entered in
-the Tailscale or SSH address field opens the same way. A link whose member
-is pending says **Waiting for an admin to approve you** with the `cloudfield
-member approve` command instead of **Connected**, and reconnects only on
-**Continue**, because a pending member's hydration fails. The relay panel
-stays mounted, hidden, while another card is shown, so a link in flight
-keeps its busy state. Connect
-distinguishes no configured server from a linked one, shows **Continue** only
-once a server is configured, and refreshes on Retry and when the window
-regains focus, so a separate `cloudfield link` command appears without
-restarting the GUI.
-
-A link a shell hands over ([URL state](#url-state)) opens
-Connect at any step, on the relay card. A claim link says **Claim link
-received** and fills **Claim or invite link**. A join link replaces the
-sign-in with a **Join** panel:
-`You are invited to the server <server id>.` with the account `edge.status`
-reports for the link's edge, signing in to that edge first if needed, and
-**Join** sends the link to `edge.join`. On a `device-pending` refusal it
-shows `Waiting for an admin of <server> to approve this device` with the
-device label and key fingerprint, or, when the refusal carries an
-`approval_code` because nobody can approve in the app, the refusal's
-message with the console command, and calls
-`edge.join` again every 5 seconds until it links or is refused otherwise;
-a `token-revoked` or `not-signed-in` refusal signs the panel out and offers
-**Sign in**, and a `join-wrong` refusal, an invitation that names another
-account, offers **Sign in with another account**;
-the admin's side is the Needs you card ([Session state](#session-state)). A join
-or claim that succeeds but could not move the clone's `aether` remote
-shows the gateway's `remote_error` as an error toast; the link stays. A
-gateway without `edge.join` or `edge.claim`, such as the Android app's
-Tailscale-mode dashboard, shows the link and the `aether link` command to copy
-instead, with **Continue**.
 
 The Agent step opens with the agent list, **Add agent…** and the extras
 described under [Agents](#agents); each agent's setup starts with the

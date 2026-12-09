@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Opening } from '@/components/launch-splash-opening'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { OPENING_MS, Opening } from '@/components/launch-splash-opening'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { useStore } from '@/store'
@@ -16,6 +16,8 @@ const MIN_VISIBLE_MS = 600
 const MAX_VISIBLE_MS = 2500
 /** The fade in index.css runs 260ms; unmount as it finishes. */
 const FADE_MS = 260
+/** The landing glide in index.css runs 520ms; unmount as it finishes. */
+const LAND_MS = 520
 
 const SHOWN_KEY = 'aether.launchSplashShown'
 
@@ -34,6 +36,19 @@ function firstLaunch(): boolean {
   }
 }
 
+/** Glides the lockup onto `target`, centre on centre and width on width. */
+function land(splash: HTMLElement, target: Element) {
+  splash.classList.add('launch-splash--landing')
+  const lockup = splash.querySelector<HTMLElement>('.launch-splash__lockup')
+  if (!lockup) return
+  const from = lockup.getBoundingClientRect()
+  const to = target.getBoundingClientRect()
+  const x = to.left + to.width / 2 - (from.left + from.width / 2)
+  const y = to.top + to.height / 2 - (from.top + from.height / 2)
+  // The measured box already carries the lockup's own lift, so it is kept.
+  lockup.style.transform = `translate(${x}px, ${y}px) translateY(-3vh) scale(${from.width ? to.width / from.width : 1})`
+}
+
 export function LaunchSplash() {
   // Read at first render, marked in an effect: StrictMode runs both twice, and
   // a claim made while rendering would hide the splash from its own remount.
@@ -43,9 +58,21 @@ export function LaunchSplash() {
   // what the member needs to read, not an opening that never ends.
   const failed = useStore((s) => s.hydrationError !== null)
   const [held, setHeld] = useState(true)
+  const [opened, setOpened] = useState(false)
   const [capped, setCapped] = useState(false)
-  const [leaving, setLeaving] = useState(false)
+  const [leaving, setLeaving] = useState<'fade' | 'land' | null>(null)
   const [removed, setRemoved] = useState(false)
+  const splash = useRef<HTMLDivElement>(null)
+
+  // The sign-in screen keeps its logo and words back while this is set.
+  useLayoutEffect(() => {
+    if (!show || removed) return
+    const root = document.documentElement
+    root.dataset.splash = ''
+    return () => {
+      delete root.dataset.splash
+    }
+  }, [show, removed])
 
   useEffect(() => {
     // The shell session counts as launched whether or not the splash played,
@@ -59,24 +86,41 @@ export function LaunchSplash() {
     }
     if (!show) return
     const hold = window.setTimeout(() => setHeld(false), MIN_VISIBLE_MS)
+    const open = window.setTimeout(() => setOpened(true), OPENING_MS)
     const cap = window.setTimeout(() => setCapped(true), MAX_VISIBLE_MS)
     return () => {
       window.clearTimeout(hold)
+      window.clearTimeout(open)
       window.clearTimeout(cap)
     }
   }, [show])
 
   useEffect(() => {
-    if (!show || held || !(hydrated || failed || capped)) return
-    setLeaving(true)
-    const remove = window.setTimeout(() => setRemoved(true), FADE_MS)
+    if (!show || leaving || held || !(hydrated || failed || capped)) return
+    // The first screen's logo is where the lockup ends, once the opening has played.
+    const target = document.querySelector('[data-splash-target]')
+    if (!target) {
+      setLeaving('fade')
+    } else if (opened || capped) {
+      land(splash.current!, target)
+      setLeaving('land')
+    }
+  }, [show, leaving, held, hydrated, failed, capped, opened])
+
+  useEffect(() => {
+    if (!leaving) return
+    const remove = window.setTimeout(() => setRemoved(true), leaving === 'land' ? LAND_MS : FADE_MS)
     return () => window.clearTimeout(remove)
-  }, [show, held, hydrated, failed, capped])
+  }, [leaving])
 
   if (!show || removed) return null
 
   return (
-    <div className={`launch-splash${leaving ? ' launch-splash--leaving' : ''}`} aria-hidden="true">
+    <div
+      ref={splash}
+      className={`launch-splash${leaving === 'fade' ? ' launch-splash--leaving' : leaving === 'land' ? ' launch-splash--landing' : ''}`}
+      aria-hidden="true"
+    >
       <Opening />
     </div>
   )
