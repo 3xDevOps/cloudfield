@@ -35,7 +35,7 @@ export function NoGitHubNotice({ client, members, signIns }: { client: Api; memb
         {stranded.map((member) => (
           <li key={member.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <Avatar name={member.display_name} color={member.color} size="header" />
-            <span className="min-w-0 flex-1 truncate">{member.display_name}{member.id === self?.id && <span className="text-muted"> (you)</span>}</span>
+            <span className="min-w-0 flex-[1_1_4rem] truncate">{member.display_name}{member.id === self?.id && <span className="text-muted"> (you)</span>}</span>
             <Button id={attachButtonID(member)} variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
               <GitHub aria-hidden />
               Attach GitHub account

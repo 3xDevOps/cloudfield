@@ -715,9 +715,10 @@ Invitations and invite codes carry `--workspace` grants
 ([Join the server](#join-the-server)). The dashboard's **Manage workspaces**,
 in the sidebar above **Members**, shows each workspace's owner, and each row's
 **Access** button opens a searchable list of members to tick or untick; a super
-admin changes the owner there too. On **Members**, a member's workspaces button,
-which shows how many they reach, lists the workspaces you administer to check or
-uncheck for that member.
+admin changes the owner there too. On **Members**, a member's workspaces button
+lists the workspaces you administer to check or uncheck for that member. For a
+super admin it reads how many workspaces the member reaches; for an admin, who
+cannot read every workspace's access, it reads **Workspaces**.
 
 Members see each other through workspaces. A super admin sees every member.
 Anyone else sees themselves, the super admins, and every member who owns, was

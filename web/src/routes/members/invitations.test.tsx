@@ -468,6 +468,27 @@ describe('invitations', () => {
     await waitFor(() => expect(useStore.getState().invitations?.map((i) => i.id)).toEqual(['inv_fresh']))
   })
 
+  it('moves focus to the new row’s Copy link when the new link’s dialog closes, since the old row is gone', async () => {
+    seed()
+    const client = fakeApi({
+      memberInvitationList: vi.fn(async () => [invitation()]),
+      memberInvitationCreate: vi.fn(async () => result(invitation({ id: 'inv_fresh' }), `${joinLink}2`)),
+      memberInvitationRevoke: vi.fn(async () => ({})),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+
+    const copy = await (await section()).findByRole('button', { name: 'Copy link for @octocat' })
+    copy.focus()
+    fireEvent.click(copy)
+    const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
+    await waitFor(() => expect(useStore.getState().invitations?.map((i) => i.id)).toEqual(['inv_fresh']))
+    fireEvent.click(done.getByRole('button', { name: 'Done' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Copy link for @octocat' })))
+    expect(copy.isConnected).toBe(false)
+  })
+
   it('sends a refused new link again from the dialog, and still revokes the old invitation', async () => {
     seed()
     const old = invitation({ role: 'viewer' })

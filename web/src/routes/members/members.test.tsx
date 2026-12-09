@@ -2,10 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import type { Api } from '@/lib/api'
 import { ApiError } from '@/lib/api'
-import type { Device, Member, MemberIdentities, MemberList } from '@/lib/types'
+import type { Device, Invitation, Member, MemberIdentities, MemberList } from '@/lib/types'
 import { MembersRoute } from '@/routes/members'
 import { useStore, type RootState } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
+import { applyEvent } from '@/store/sync'
 import { alice, bob, fakeApi, otherWorkspace, serverInfo, vera, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 
@@ -104,7 +105,7 @@ describe('members page', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    await waitFor(() => expect(within(row('Bob')).getByRole('button', { name: 'Workspaces of Bob' }).textContent).toBe('1 workspace'))
+    await waitFor(() => expect(within(row('Bob')).getByRole('button', { name: '1 workspace of Bob' }).textContent).toBe('1 workspace'))
     expect(within(row('Bob')).getAllByText('1 workspace')).toHaveLength(1)
     expect(within(row('Alice')).getByText('every workspace')).toBeDefined()
   })
@@ -114,7 +115,7 @@ describe('members page', () => {
     const client = api({ memberDeviceRevoke: vi.fn(async () => ({ device: { ...laptop(bob.id), status: 'revoked' as const } })) })
     render(<MembersRoute params={{}} client={client} />)
 
-    const toggle = await within(row('Bob')).findByRole('button', { name: 'Signed-in devices of Bob' })
+    const toggle = await within(row('Bob')).findByRole('button', { name: '1 device of Bob' })
     expect(toggle.textContent).toBe('1 device')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(toggle)
@@ -126,6 +127,79 @@ describe('members page', () => {
     await vi.waitFor(() => expect(vi.mocked(client.memberIdentityList).mock.calls.filter(([id]) => id === bob.id).length).toBeGreaterThan(1))
   })
 
+  it('closes the devices panel once its last device is signed out, and moves focus to the member’s row', async () => {
+    seed()
+    let devices = [laptop(bob.id)]
+    const client = api({
+      memberIdentityList: vi.fn(async (id: string) => ({ ...signIns(id), devices: id === bob.id ? devices : [laptop(id)] })),
+      memberDeviceRevoke: vi.fn(async () => {
+        devices = []
+        return { device: { ...laptop(bob.id), status: 'revoked' as const } }
+      }),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+
+    fireEvent.click(await within(row('Bob')).findByRole('button', { name: '1 device of Bob' }))
+    fireEvent.click(within(screen.getByRole('list', { name: 'Signed-in devices of Bob' })).getByRole('button', { name: 'Sign out laptop' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Sign out laptop of Bob?' })).getByRole('button', { name: 'Sign out' }))
+
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Signed-in devices of Bob' })).toBeNull())
+    expect(within(row('Bob')).queryByRole('button', { name: /device/ })).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(row('Bob')))
+  })
+
+  it('lists who accepted an invitation elsewhere and drops the invitation when their device signs in', async () => {
+    seed()
+    const dana: Member = { id: 'mem_dana', display_name: 'Dana', color: '#911eb4', role: 'collaborator' }
+    const invitation: Invitation = { id: 'inv_dana', provider: 'github', login: 'dana', role: 'collaborator', created_by: alice.id, created_at: '2026-08-14T09:00:00Z', expires_at: '2099-01-01T00:00:00Z' }
+    let accepted = false
+    const client = api({
+      memberList: vi.fn(async () => ({ members: accepted ? [alice, bob, dana] : [alice, bob] })),
+      memberInvitationList: vi.fn(async () => (accepted ? [] : [invitation])),
+      memberDeviceList: vi.fn(async () => (accepted ? [laptop(dana.id)] : [])),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+    expect(await within(await screen.findByRole('region', { name: 'Invitations' })).findByText('@dana')).toBeDefined()
+
+    accepted = true
+    await act(() => applyEvent(useStore, {
+      id: 'evt_device', seq: 0, time: '2026-08-14T10:06:00Z', workspace_id: 'server', run_id: '', actor_id: '',
+      type: 'member.device', payload: { device_id: `dev_${dana.id}`, status: 'registered', member_id: dana.id },
+    }, client))
+
+    expect(await screen.findByRole('listitem', { name: 'Dana' })).toBeDefined()
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull())
+  })
+
+  it('asks an admin only for the sign-ins of themself and the members below admin, as the server allows', async () => {
+    const self: Member = { ...alice, role: 'admin' }
+    const dan: Member = { id: 'mem_dan', display_name: 'Dan', color: '#911eb4', role: 'admin' }
+    const sam: Member = { id: 'mem_sam', display_name: 'Sam', color: '#46f0f0', role: 'super_admin' }
+    seed({ members: { [self.id]: self, [bob.id]: bob, [dan.id]: dan, [sam.id]: sam }, info: { ...serverInfo, member: self } })
+    const client = api({ memberList: vi.fn(async () => ({ members: [self, bob, dan, sam] })) })
+    render(<MembersRoute params={{}} client={client} />)
+
+    expect(await within(row('Bob')).findByText('@mem_bob-gh')).toBeDefined()
+    expect(new Set(vi.mocked(client.memberIdentityList).mock.calls.map(([id]) => id))).toEqual(new Set([self.id, bob.id]))
+  })
+
+  it('names the members whose sign-ins could not be read with the server error, and leaves out a refusal', async () => {
+    seed({ members: { [alice.id]: alice, [bob.id]: bob, [vera.id]: vera } })
+    const client = api({
+      memberList: vi.fn(async () => ({ members: [alice, bob, vera] })),
+      memberIdentityList: vi.fn(async (id: string) => {
+        if (id === bob.id) throw new ApiError(200, 'member.identity.list: database is locked', -32603)
+        if (id === vera.id) throw new ApiError(200, 'member.identity.list: only its own member, a super admin, or an admin for a member below admin may do this', -32001)
+        return signIns(id)
+      }),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Could not read the sign-ins of Bobmember.identity.list: database is locked')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+  })
+
   it('shows a team of one their own row and how to invite, with the same Invite member button', async () => {
     seed({ members: { [alice.id]: alice } })
     render(<MembersRoute params={{}} client={api({ memberList: vi.fn(async () => ({ members: [alice] })) })} />)
@@ -133,7 +207,7 @@ describe('members page', () => {
     expect(await screen.findByRole('heading', { name: 'Invite your team' })).toBeDefined()
     expect(screen.getByText('Teammates sign in with GitHub. Invite them by their GitHub username.')).toBeDefined()
     expect(screen.getAllByRole('button', { name: 'Invite member' })).toHaveLength(1)
-    expect(await within(row('Alice')).findByRole('button', { name: 'Signed-in devices of Alice' })).toBeDefined()
+    expect(await within(row('Alice')).findByRole('button', { name: '1 device of Alice' })).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Invite member' }))
     expect(await screen.findByRole('dialog', { name: 'Invite a member' })).toBeDefined()
   })
@@ -544,8 +618,8 @@ describe('members page', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    expect(within(row('Alice')).queryByRole('button', { name: 'Workspaces of Alice' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces of Bob' }))
+    expect(within(row('Alice')).queryByRole('button', { name: /workspaces? of Alice$/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /workspaces? of Bob$/i }))
     const dialog = within(await screen.findByRole('dialog', { name: "Bob's workspaces" }))
     await waitFor(() => expect(dialog.getByRole('checkbox', { name: 'main-repo' }).getAttribute('aria-checked')).toBe('true'))
     fireEvent.click(dialog.getByRole('checkbox', { name: 'docs-site' }))
@@ -563,7 +637,7 @@ describe('members page', () => {
     const client = api({ workspaceAccessList: vi.fn(async (id: string) => ({ workspace_id: id, owner_member_id: alice.id, grants: [] })) })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Workspaces of Bob' }))
+    fireEvent.click(await screen.findByRole('button', { name: /workspaces? of Bob$/i }))
     const dialog = within(await screen.findByRole('dialog', { name: "Bob's workspaces" }))
     await userEvent.type(dialog.getByRole('searchbox', { name: 'Search workspaces' }), 'd{Enter}')
 
@@ -579,7 +653,7 @@ describe('members page', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces of Bob' }))
+    fireEvent.click(screen.getByRole('button', { name: /workspaces? of Bob$/i }))
     const dialog = within(await screen.findByRole('dialog', { name: "Bob's workspaces" }))
     await waitFor(() => expect(dialog.getByRole('checkbox', { name: /^main-repo/ }).getAttribute('aria-checked')).toBe('true'))
     fireEvent.click(dialog.getByRole('button', { name: 'Select all' }))

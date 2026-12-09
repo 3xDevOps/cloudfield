@@ -16,7 +16,7 @@ test('keyboard focus survives a member row, the invite dialog and the workspace 
   await page.goto(alice.url)
 
   await openFromPalette(page, 'Members')
-  const devices = page.getByRole('button', { name: 'Signed-in devices of admin' })
+  const devices = page.getByRole('button', { name: /^\d+ devices? of admin$/ })
   await devices.focus()
   await page.keyboard.press('Space')
   await expect(page.getByRole('list', { name: 'Your signed-in devices' })).toBeVisible()

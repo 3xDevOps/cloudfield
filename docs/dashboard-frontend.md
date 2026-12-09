@@ -9022,24 +9022,30 @@ cannot change it, how many workspaces they reach when the row has no
 workspaces button (for a super admin, from `workspace.access.list` of
 every workspace; a super admin member reaches **every workspace**), last
 seen (**Online**, "seen 3 days ago" or **Offline**), "shares their agent
-logins with you" when they do, and **N devices**, which opens the member's
-[signed-in devices](#signed-in-devices) directly under that line. On a
-desktop the line stays on one row and a long login ends in an ellipsis
-before the controls; on a phone it wraps, and a line never starts or ends
-with a separator dot. A member who can't sign in (below) shows **Can't
-sign in** in place of last seen, which moves focus to their **Attach
-GitHub account**. The login and devices come from
-`member.identity.list` for each member an admin may read, and for the
-viewer's own row otherwise, read again whenever the devices are (a
-`member.device` event or a wake). The row's controls sit on it in fixed
-columns, all 28px tall: **Can use my agent logins**, a switch that lets
+logins with you" when they do, and **N devices**, which opens the
+member's [signed-in devices](#signed-in-devices) directly under that
+line. Signing out a device there moves focus to the member's row; once
+none is left, the button and the panel go. The line wraps where it runs out of room, a
+login longer than the line ends in an ellipsis, and a line never starts
+or ends with a separator dot. A member who can't sign in (below) shows
+**Can't sign in** in place of last seen, which moves focus to their
+**Attach GitHub account**. The login and devices come from
+`member.identity.list`, asked only for the members the server lets the
+viewer read: every member for a super admin, the members below admin for
+an admin, and the viewer alone otherwise. They, the member list and the
+invitations are read again whenever the devices are: on a
+`member.device` event, which accepting an invitation publishes, or a
+wake. A failed read shows the server's error in a callout naming the
+members; a refusal, from a role changed since the list was read, is
+dropped. The row's controls sit on it in fixed columns, 28px tall but
+for the 16px switch: **Can use my agent logins**, a switch that lets
 that member launch on the viewer's agent account (`account.share`,
-`account.revoke`); the role select (super admins; giving up your own super
-admin role asks first); the workspaces button; and the trash button that
-removes the member (super admins). On a phone the controls go under the
-name, the switch on its own line. What sharing hands over, and the omp
-warning, sit behind **What sharing your agent logins allows** above the
-list.
+`account.revoke`); the role select (super admins; giving up your own
+super admin role asks first); the workspaces button; and the trash
+button that removes the member (super admins). On a phone the controls
+go under the name, the switch on its own line. What sharing hands over,
+and the omp warning, sit behind **What sharing your agent logins
+allows** above the list.
 
 The workspaces button, for an admin on a server that scopes workspaces,
 reads how many workspaces the member reaches (or **Workspaces** when the
@@ -9080,7 +9086,9 @@ returns a join link only once, so an invitation this tab created keeps its
 link in memory and the button copies it; on any other row its hint says
 "Makes a new link; the old one stops working.", and it invites the same
 account with the same role and workspaces, shows the new link in the
-result, and then revokes the old invitation. When the server refuses that
+result, and then revokes the old invitation. Closing that result moves
+focus to the new row's **Copy link**, or to the **Invitations** heading
+when that row is gone. When the server refuses that
 invitation, the form shows the refusal under **Couldn't create the
 invite**, and **Copy a new link** under the field sends it again and still
 revokes the old one. Every row has **Revoke**. An
@@ -9602,8 +9610,8 @@ the query is non-empty the nav lists the results with their category, and a
 polite status reads `N settings` or `No settings match “q”`. Enter opens the
 first result; ArrowDown moves to the results; Escape clears the query, then
 leaves the field. Two results leave the page: **Workspace settings and
-budget** opens the active workspace's settings page, and **Members and
-devices** opens Members.
+budget** opens the active workspace's settings page, and **Members** opens
+Members.
 
 **Phone.** Below 768px the category list is the page. A category shows on its
 own, under a **Settings** back button that returns to the list and focuses

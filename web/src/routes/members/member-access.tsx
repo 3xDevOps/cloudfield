@@ -10,7 +10,6 @@ import { administered, WorkspacePicker } from '@/routes/members/workspace-picker
 import { useStore } from '@/store'
 import { useSelfRole } from '@/store/hooks'
 
-/** Which of the viewer's workspaces one member may use, each change saved at once. */
 export function MemberAccessDialog({ client, member, access, onChanged, onClose }: {
   client: Api
   member: Member

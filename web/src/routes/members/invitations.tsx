@@ -104,7 +104,6 @@ export function createInvitation(client: Api, draft: InviteDraft): Promise<Invit
   )
 }
 
-/** The draft that invites the same account again, for a new link. */
 export function draftOf(invitation: Invitation): InviteDraft {
   return {
     by: invitation.login ? 'login' : 'email',
@@ -125,10 +124,14 @@ function Creating() {
   return usePastDeadline(true) ? stillWaiting : 'Creating…'
 }
 
-function CopyLink({ text, label = 'Copy link', variant }: { text: string; label?: string; variant?: 'secondary' }) {
+const invitationsID = 'invitations'
+const copyLinkID = (invitation: Invitation) => `copy-link-${invitation.id}`
+
+function CopyLink({ id, text, label = 'Copy link', variant }: { id?: string; text: string; label?: string; variant?: 'secondary' }) {
   const [copied, confirm] = useTimedFlag(1800)
   return (
     <Button
+      id={id}
       type="button"
       variant={variant}
       aria-label={copied ? 'Copied' : label}
@@ -146,6 +149,8 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
   const invitations = useStore((s) => s.invitations)
   const workspaces = useStore((s) => s.workspaces)
   const self = useStore((s) => s.info?.member.id)
+  // Accepting an invitation closes it and registers the new member's device.
+  const devices = useStore((s) => s.devices)
   const [error, setError] = useState<string | null>(null)
   const [revoking, setRevoking] = useState<Invitation | null>(null)
   const { failures, run } = useFailure()
@@ -154,13 +159,17 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
     let live = true
     const { invitations: since, readInvitations } = useStore.getState()
     readInvitations(client.memberInvitationList()).then(
-      (list) => live && useStore.getState().setInvitations(list, since),
+      (list) => {
+        if (!live) return
+        setError(null)
+        useStore.getState().setInvitations(list, since)
+      },
       (err: unknown) => live && setError(message(err)),
     )
     return () => {
       live = false
     }
-  }, [client])
+  }, [client, devices])
 
   const revoke = (invitation: Invitation) => {
     const { addInvitation, dropInvitation, setRevokingInvitation } = useStore.getState()
@@ -195,7 +204,7 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
 
   return (
     <section aria-label="Invitations" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h2" className="flex items-center gap-1.5">Invitations <CountBadge>{shown.length}</CountBadge></SectionLabel>
+      <SectionLabel as="h2" id={invitationsID} tabIndex={-1} className="flex items-center gap-1.5 outline-none">Invitations <CountBadge>{shown.length}</CountBadge></SectionLabel>
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
       {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
       {shown.length > 0 && (
@@ -219,7 +228,7 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
                 {!invitation.provisional && (
                   <span className="ml-auto flex shrink-0 items-center gap-2">
                     {invitation.link
-                      ? <CopyLink variant="secondary" text={invitation.link} label={`Copy link for ${invitee(invitation)}`} />
+                      ? <CopyLink id={copyLinkID(invitation)} variant="secondary" text={invitation.link} label={`Copy link for ${invitee(invitation)}`} />
                       : !invitation.member_id && (
                         <Button variant="secondary" aria-label={`Copy link for ${invitee(invitation)}`}
                           hint="Makes a new link; the old one stops working."
@@ -254,7 +263,6 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
   )
 }
 
-/** Why no invitation can be created yet, from the server's edge, or null when one can. */
 function blocked(edge: ServerEdge | null): 'off' | 'unclaimed' | null {
   if (!edge) return null
   if (edge.edge_url === '') return 'off'
@@ -275,7 +283,17 @@ export function InviteDialog({ draft, error, pending = false, created, onClose, 
   const reason = blocked(useStore((s) => s.edge))
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-md" {...returnFocus}>
+      <DialogContent
+        className="sm:max-w-md"
+        {...returnFocus}
+        onCloseAutoFocus={(event) => {
+          returnFocus.onCloseAutoFocus(event)
+          if (event.defaultPrevented) return
+          // A new link revokes the invitation whose Copy link opened the dialog, and that button with it.
+          event.preventDefault()
+          ;((created && document.getElementById(copyLinkID(created.invitation))) || document.getElementById(invitationsID))?.focus()
+        }}
+      >
         {created
           ? <Invited created={created} onClose={onClose} onAnother={onAnother} />
           : reason

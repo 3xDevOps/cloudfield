@@ -12,12 +12,13 @@ import { useIsSuperAdmin } from '@/store/hooks'
 /** Devices that reach the server now: a revoked one does not, and a pending one comes only from a server that still approves each device. */
 export const signedIn = <D extends Pick<Device, 'status'>>(devices: D[]) => devices.filter((d) => d.status === 'registered' || d.status === 'approved')
 
-export function SignedInDevices({ client, devices, owner, onRevoked }: {
+export function SignedInDevices({ client, devices, owner, onRevoked, focusAfter }: {
   client: Api
   devices: Device[]
   /** The member's name, when the viewer is not that member. */
   owner?: string
   onRevoked: () => void
+  focusAfter?: () => void
 }) {
   const superAdmin = useIsSuperAdmin()
   const selfID = useStore((s) => s.info?.member.id)
@@ -59,6 +60,7 @@ export function SignedInDevices({ client, devices, owner, onRevoked }: {
             toast.success(`${revoking.label} signed out`)
             onRevoked()
           }}
+          focusAfter={focusAfter}
           onClose={() => setRevoking(null)}
         />
       )}
