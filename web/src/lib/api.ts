@@ -329,6 +329,7 @@ export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retire
 
 // internal/protocol's error codes.
 export const codeNotFound = -32000
+export const codeDenied = -32001
 export const codeInvalidState = -32002
 export const codeUnavailable = -32004
 export const codeUpgradeRequired = -32005
@@ -966,11 +967,6 @@ export const api = {
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
   sysboxInstall: () =>
     call<SysboxStatus>('server.sysbox.install'),
-  memberInvite: (ttlSeconds?: number, workspaceIDs?: string[]) =>
-    call<{ code: string; expires_at: string }>('member.invite', {
-      ttl_seconds: ttlSeconds,
-      workspace_ids: workspaceIDs,
-    }),
   memberApprove: (memberID: string) =>
     call<{ member: Member }>('member.approve', { member_id: memberID }).then(
       (r) => r.member,

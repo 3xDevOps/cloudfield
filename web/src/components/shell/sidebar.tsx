@@ -271,7 +271,6 @@ function MoreContent() {
   const needsYou = useMemo(() => askingByWorkspace(items), [items])
   const list = surfaces(cap)
     .filter((surface) => surface.place !== 'link')
-    .map((surface) => (surface.name === 'devices' ? { ...surface, label: 'Devices' } : surface))
   return (
     <nav aria-label="More" className="flex min-h-0 flex-col gap-1">
       <div className="flex shrink-0 items-center pr-10">

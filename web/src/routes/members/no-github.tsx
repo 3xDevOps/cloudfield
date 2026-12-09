@@ -1,0 +1,78 @@
+import { useState } from 'react'
+import { CopyableCommand } from '@/components/copyable-command'
+import { GitHub } from '@/components/icons'
+import { Avatar } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FormField } from '@/components/ui/form-field'
+import type { Api } from '@/lib/api'
+import { useReturnFocus } from '@/lib/hooks'
+import type { Member, MemberIdentities } from '@/lib/types'
+import { AtInput, githubLoginOf } from '@/routes/members/invitations'
+import { LinkDialog } from '@/routes/members/sign-ins'
+import { useStore } from '@/store'
+
+// GitHub is how members sign in; a tailnet login still lets one in.
+export const cannotSignIn = (signIns: MemberIdentities) => !signIns.tailnet_login && !signIns.identities.some((i) => i.provider === 'github')
+
+export const attachButtonID = (member: Member) => `attach-github-${member.id}`
+
+export function NoGitHubNotice({ client, members, signIns }: { client: Api; members: Member[]; signIns: Record<string, MemberIdentities> }) {
+  const self = useStore((s) => s.info?.member)
+  const [attaching, setAttaching] = useState<Member | null>(null)
+  const stranded = members.filter((m) => cannotSignIn(signIns[m.id]))
+  if (stranded.length === 0) return null
+  return (
+    <Callout
+      tone="needs-you"
+      role="region"
+      aria-label="Members without a GitHub account"
+      title={stranded.length === 1 ? `${stranded[0].display_name} can't sign in` : `${stranded.length} members can't sign in`}
+    >
+      <p className="text-muted">Members sign in with GitHub, and {stranded.length === 1 ? 'this member has' : 'these members have'} no GitHub account yet.</p>
+      <ul className="mt-2 flex min-w-0 flex-col gap-1.5">
+        {stranded.map((member) => (
+          <li key={member.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <Avatar name={member.display_name} color={member.color} size="header" />
+            <span className="min-w-0 flex-[1_1_4rem] truncate">{member.display_name}{member.id === self?.id && <span className="text-muted"> (you)</span>}</span>
+            <Button id={attachButtonID(member)} variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
+              <GitHub aria-hidden />
+              Attach GitHub account
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {attaching && (attaching.id === self?.id
+        ? <LinkDialog client={client} self={attaching} onClose={() => setAttaching(null)} />
+        : <AttachDialog member={attaching} onClose={() => setAttaching(null)} />)}
+    </Callout>
+  )
+}
+
+/** member.identity.link links only the caller's own member; for anyone else the server console does it. */
+function AttachDialog({ member, onClose }: { member: Member; onClose: () => void }) {
+  const [who, setWho] = useState('')
+  const login = githubLoginOf(who)
+  const returnFocus = useReturnFocus()
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-md" {...returnFocus}>
+        <DialogHeader>
+          <DialogTitle>Attach a GitHub account to {member.display_name}</DialogTitle>
+          <DialogDescription>
+            Enter {member.display_name}&apos;s GitHub username, then run this on the server. It prints a link for {member.display_name} to open while
+            signed in to GitHub.
+          </DialogDescription>
+        </DialogHeader>
+        <FormField label="Their GitHub username" error={who.trim() && !login ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : undefined}>
+          <AtInput value={who} onChange={setWho} />
+        </FormField>
+        {login && <CopyableCommand command={`sudo cloudfield-server member link ${member.id} --github ${login}`} wrap />}
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

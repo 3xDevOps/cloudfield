@@ -16,7 +16,6 @@ async function openMerge(page: Page, phone = false) {
     .getByRole('button', { name: /, (Live|Reconnecting|Offline)$/ }).click()
   await page.getByRole('menuitem', { name: 'Profile' }).click()
   const signIns = page.getByRole('dialog', { name: 'Profile' }).getByRole('region', { name: 'Sign-ins' })
-  await expect(signIns.getByRole('list', { name: 'Your sign-ins' })).toContainText('SSH key')
   await signIns.getByRole('button', { name: 'Merge with another member' }).click()
   return page.getByRole('dialog', { name: 'Merge with another member' })
 }

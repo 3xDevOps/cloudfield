@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -20,7 +20,8 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
  * the deadline it can be closed; the request still finishes, `onDone` learns
  * whether the dialog is still open, and a failure then shows as a toast.
  * After a confirmed action the opener may be gone, so `focusAfter`, when
- * given, picks where focus goes.
+ * given, picks where focus goes. Without `action`, as after a refusal that
+ * retrying cannot change, only Close is left, beside `secondary` when given.
  */
 export function Confirm({
   title,
@@ -31,16 +32,18 @@ export function Confirm({
   onDone,
   focusAfter,
   onClose,
+  secondary,
   children,
 }: {
   title: string
   description: ReactNode
-  action: string
+  action?: string
   pending?: string
   onConfirm: () => Promise<unknown>
   onDone?: (open: boolean) => void
   focusAfter?: () => void
   onClose: () => void
+  secondary?: ReactNode
   children?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
@@ -49,6 +52,10 @@ export function Confirm({
   const closed = useRef(false)
   const confirmed = useRef(false)
   const returnFocus = useReturnFocus()
+  const cancel = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!action) cancel.current?.focus()
+  }, [action])
   const close = () => {
     closed.current = true
     onClose()
@@ -84,16 +91,19 @@ export function Confirm({
         {children}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy && !late}>{late ? 'Close' : 'Cancel'}</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={busy}
-            onClick={(event) => {
-              event.preventDefault()
-              void confirm()
-            }}
-          >
-            {late ? stillWaiting : busy ? pending ?? action : action}
-          </AlertDialogAction>
+          {secondary}
+          <AlertDialogCancel ref={cancel} disabled={busy && !late}>{late || !action ? 'Close' : 'Cancel'}</AlertDialogCancel>
+          {action && (
+            <AlertDialogAction
+              disabled={busy}
+              onClick={(event) => {
+                event.preventDefault()
+                void confirm()
+              }}
+            >
+              {late ? stillWaiting : busy ? pending ?? action : action}
+            </AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

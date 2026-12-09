@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copy, GitHub } from '@/components/icons'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -20,7 +19,7 @@ import { useCountdown } from '@/lib/hooks'
 import { toastFailure } from '@/components/failure'
 import { message, providerName } from '@/lib/format'
 import type { InvitationResult, Member, MemberIdentities, MemberMerge, MergeCode, MergeMember, MergePlan, MergeProposal } from '@/lib/types'
-import { deviceStatus } from '@/routes/devices'
+import { SignedInDevices, signedIn } from '@/routes/members/devices'
 import { acceptOutcome, movedLogins, proposeOutcome, settingsLines, type MergeOutcome, type ProposeForm } from '@/routes/members/merge-plan'
 import { roleLabel } from '@/routes/members/roster'
 import { sameIdentity, useStore } from '@/store'
@@ -170,6 +169,12 @@ export function SignInsSection({ client, self, focus }: { client: Api; self: Mem
       {merged && <MergeRecord merge={merged} />}
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
       {identities && <SignInList identities={identities} />}
+      {identities && signedIn(identities.devices).length > 0 && (
+        <>
+          <SectionLabel>Signed-in devices</SectionLabel>
+          <SignedInDevices client={client} devices={identities.devices} onRevoked={() => void reload()} />
+        </>
+      )}
       <div className="flex flex-wrap gap-2">
         {caps.hasMethod('member.identity.link') && <Button size="sm" variant="secondary" onClick={() => setLinking(true)}><GitHub aria-hidden />Link a GitHub account</Button>}
         {caps.hasMethod('member.merge.start') && <Button size="sm" variant="secondary" onClick={() => setMerging(true)}>Merge with another member</Button>}
@@ -184,40 +189,22 @@ export function SignInsSection({ client, self, focus }: { client: Api; self: Mem
 function SignInList({ identities }: { identities: MemberIdentities }) {
   const rows = [
     identities.tailnet_login && { key: 'tailnet', label: 'Tailnet login', value: identities.tailnet_login },
-    identities.public_key_fingerprint && { key: 'ssh', label: 'SSH key', value: identities.public_key_fingerprint },
     ...identities.identities.map((id) => ({
       key: `${id.provider}:${id.subject}`,
       label: `${providerName[id.provider] ?? id.provider} account`,
       value: id.login ?? id.email ?? id.subject,
     })),
   ].filter((row): row is { key: string; label: string; value: string } => Boolean(row))
+  if (rows.length === 0) return null
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <InsetList aria-label="Your sign-ins">
-        {rows.map((row) => (
-          <InsetListItem key={row.key} className="flex-col items-stretch justify-center gap-0">
-            <span className="text-ui-sm text-muted">{row.label}</span>
-            <span className="break-all font-code text-ui-sm text-text">{row.value}</span>
-          </InsetListItem>
-        ))}
-      </InsetList>
-      {identities.devices.length > 0 && (
-        <InsetList aria-label="Your devices">
-          {identities.devices.map((device) => (
-            <InsetListItem key={device.id} className="flex-col items-stretch justify-center gap-0">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-ui font-medium text-text">{device.label}</span>
-                <Badge tone={deviceStatus[device.status].tone}>{deviceStatus[device.status].label}</Badge>
-              </span>
-              <span className="truncate text-ui-sm text-muted">
-                {device.account} on {providerName[device.provider] ?? device.provider}
-                {' · '}{device.last_seen_at ? <>last seen <RelativeTime at={device.last_seen_at} /></> : 'never seen'}
-              </span>
-            </InsetListItem>
-          ))}
-        </InsetList>
-      )}
-    </div>
+    <InsetList aria-label="Your sign-ins">
+      {rows.map((row) => (
+        <InsetListItem key={row.key} className="flex-col items-stretch justify-center gap-0">
+          <span className="text-ui-sm text-muted">{row.label}</span>
+          <span className="break-all font-code text-ui-sm text-text">{row.value}</span>
+        </InsetListItem>
+      ))}
+    </InsetList>
   )
 }
 
@@ -240,7 +227,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
   )
 }
 
-function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onClose: () => void }) {
+export function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onClose: () => void }) {
   const [login, setLogin] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useActionError()
@@ -263,7 +250,7 @@ function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onCl
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Link a GitHub account</DialogTitle>
-          <DialogDescription>Sign in through the server&apos;s edge with that account as {self.display_name}.</DialogDescription>
+          <DialogDescription>Make a GitHub account you sign in with a sign-in of {self.display_name}.</DialogDescription>
         </DialogHeader>
         {created ? (
           <div className="flex min-w-0 flex-col gap-3">
@@ -643,7 +630,7 @@ function Side({ title, member }: { title: string; member: MergeMember }) {
     ...(member.tailnet_login ? [['Tailnet login', member.tailnet_login] as [string, string]] : []),
     ...(member.public_key_fingerprint ? [['SSH key', member.public_key_fingerprint] as [string, string]] : []),
     ['GitHub', member.identities.length ? member.identities.map((i) => i.login).join(', ') : 'none'],
-    ['Devices', member.devices.length ? member.devices.map((d) => `${d.label} (${deviceStatus[d.status].label.toLowerCase()})`).join(', ') : 'none'],
+    ['Signed-in devices', signedIn(member.devices).map((d) => d.label).join(', ') || 'none'],
     ['Sessions', String(member.runs)],
     ['Schedules', String(member.schedules)],
     ...(member.logins?.length ? [['Added logins', (
