@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Terminal } from '@xterm/xterm'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import {
@@ -95,6 +96,22 @@ describe('terminal image upload', () => {
     render(<Probe terminal={terminal} imageUploadEnabled={false} />)
     fireEvent.click(screen.getByRole('button', { name: 'Paste' }))
     await waitFor(() => expect(terminal.paste).toHaveBeenCalledWith('npm test'))
+    vi.unstubAllGlobals()
+  })
+
+  it('says how to paste an image alone from the Paste item while images are unavailable', async () => {
+    const failed = vi.spyOn(toast, 'error')
+    const shot = { types: ['image/png'], getType: async (type: string) => new Blob([new Uint8Array(4)], { type }) }
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { read: async () => [shot], readText: async () => '' } })
+    const terminal = {
+      textarea: document.createElement('textarea'),
+      paste: vi.fn(),
+      focus: vi.fn(),
+    } as unknown as Terminal
+    render(<Probe terminal={terminal} imageUploadEnabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }))
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Pasting image failed: take control of this terminal and wait for it to connect, then paste again'))
+    expect(terminal.paste).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })
 

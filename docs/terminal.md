@@ -465,9 +465,10 @@ Failures read **Upload failed:** or **Pasting image failed:** with the detail.
 
 **Upload image…** is disabled while the terminal is a read-only mirror,
 connecting, reconnecting or offline, or the session is starting. Take control first.
-While it is disabled, **Tools → Paste** still pastes the clipboard's text (an
-Office copy's text, not its picture). An image alone reads **Pasting image
-failed: this terminal cannot take images right now**.
+While it is disabled, **Tools → Paste** pastes only the clipboard's text (an
+Office copy's text, not its picture), and only once you can type in the
+terminal. An image alone reads **Pasting image failed: take control of this
+terminal and wait for it to connect, then paste again**.
 
 To delete an uploaded file, use the exact generated name and no wildcard:
 

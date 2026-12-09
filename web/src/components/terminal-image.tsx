@@ -175,7 +175,7 @@ export function useTerminalImage({
   const pasteClipboardImages = useCallback(() => {
     if (!terminal) return Promise.resolve()
     if (!canUpload) {
-      return pasteClipboardTextOrImage(terminal, () => Promise.reject(new Error('this terminal cannot take images right now')), { preferText: true })
+      return pasteClipboardTextOrImage(terminal, () => Promise.reject(new Error('take control of this terminal and wait for it to connect, then paste again')), { preferText: true })
     }
     const started = identityRef.current
     const token = generation.current
