@@ -2866,7 +2866,8 @@ or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
 changes, when a `run.pr` event arrives for it, when one of its direct
 subsessions ends or its cleanup state changes, and when the tab returns to the foreground.
-It is one row: "Finished · *fact*" behind a disclosure arrow, then its
+It is one row: "Finished · *fact*" behind an up arrow whose details open
+above the row, then its
 buttons, which wrap to a second line on a narrow screen, lined up with
 "Finished". The fact is what
 the check says of the session's own work: "merged into *branch*" (in
@@ -4615,7 +4616,7 @@ on hover, focus, or touch and need the note's author, the session's owner, or
 an admin; there is no undo. A screen reader hears "Note completed." or "Note
 deleted." once the server accepts. When the Chat pane is below 1248px wide
 (Details or a narrow tile can do that), the rail becomes a strip above
-the composer, "N notes ▾", that expands to the same cards within its own
+the composer, "N notes ▴", that opens the same cards above it within its own
 bounded, scrolling list so expanding it cannot push the composer out of view,
 and Details keeps listing open notes as it always did. At 1248px and over,
 while Chat is the active view, Details drops that list - the rail already shows
