@@ -89,16 +89,15 @@ type MergeDevice struct {
 
 // MergeMember is one side of a merge as it stands.
 type MergeMember struct {
-	ID                   string          `json:"id"`
-	DisplayName          string          `json:"display_name"`
-	Role                 string          `json:"role"`
-	TailnetLogin         string          `json:"tailnet_login,omitempty"`
-	PublicKeyFingerprint string          `json:"public_key_fingerprint,omitempty"`
-	Identities           []MergeIdentity `json:"identities"`
-	Devices              []MergeDevice   `json:"devices"`
-	Runs                 int             `json:"runs"`
-	Schedules            int             `json:"schedules"`
-	Settings             MergeSettings   `json:"settings"`
+	ID           string          `json:"id"`
+	DisplayName  string          `json:"display_name"`
+	Role         string          `json:"role"`
+	TailnetLogin string          `json:"tailnet_login,omitempty"`
+	Identities   []MergeIdentity `json:"identities"`
+	Devices      []MergeDevice   `json:"devices"`
+	Runs         int             `json:"runs"`
+	Schedules    int             `json:"schedules"`
+	Settings     MergeSettings   `json:"settings"`
 	// OwnedWorkspaces and GrantedWorkspaces are the workspaces the member
 	// owns and was granted; the survivor takes both.
 	OwnedWorkspaces   []string `json:"owned_workspaces"`

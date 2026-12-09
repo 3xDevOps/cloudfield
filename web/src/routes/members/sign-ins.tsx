@@ -184,7 +184,6 @@ export function SignInsSection({ client, self, focus }: { client: Api; self: Mem
 function SignInList({ identities }: { identities: MemberIdentities }) {
   const rows = [
     identities.tailnet_login && { key: 'tailnet', label: 'Tailnet login', value: identities.tailnet_login },
-    identities.public_key_fingerprint && { key: 'ssh', label: 'SSH key', value: identities.public_key_fingerprint },
     ...identities.identities.map((id) => ({
       key: `${id.provider}:${id.subject}`,
       label: `${providerName[id.provider] ?? id.provider} account`,
@@ -641,7 +640,6 @@ function Side({ title, member }: { title: string; member: MergeMember }) {
   const rows: [string, ReactNode][] = [
     ['Role', roleLabel[member.role]],
     ...(member.tailnet_login ? [['Tailnet login', member.tailnet_login] as [string, string]] : []),
-    ...(member.public_key_fingerprint ? [['SSH key', member.public_key_fingerprint] as [string, string]] : []),
     ['GitHub', member.identities.length ? member.identities.map((i) => i.login).join(', ') : 'none'],
     ['Devices', member.devices.length ? member.devices.map((d) => `${d.label} (${deviceStatus[d.status].label.toLowerCase()})`).join(', ') : 'none'],
     ['Sessions', String(member.runs)],
@@ -715,7 +713,6 @@ function ProposalToAccept({ client, proposal, onMerged, onFailed }: {
         <p>
           Their sign-ins: {[
             plan.proposer.tailnet_login && `tailnet login ${plan.proposer.tailnet_login}`,
-            plan.proposer.public_key_fingerprint && `SSH key ${plan.proposer.public_key_fingerprint}`,
             ...plan.proposer.identities.map((i) => `${providerName[i.provider] ?? i.provider} account ${i.login}`),
           ].filter(Boolean).join('; ') || 'none'}.
         </p>

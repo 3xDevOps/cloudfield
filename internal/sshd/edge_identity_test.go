@@ -67,7 +67,7 @@ func TestMemberIdentityListAndRemove(t *testing.T) {
 	}
 	if len(list.Identities) != 1 || list.Identities[0].Subject != octo.Subject || list.Identities[0].Login != "octo" ||
 		len(list.Devices) != 1 || list.Devices[0].Account != "octo" || list.Devices[0].Provider != "github" ||
-		list.PublicKeyFingerprint != "" || list.TailnetLogin != "" {
+		list.TailnetLogin != "" {
 		t.Fatalf("identity list = %+v", list)
 	}
 	bob, bobMember := addMember(t, e, "Bob", domain.RoleCollaborator, false)

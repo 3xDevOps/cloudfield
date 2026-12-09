@@ -155,13 +155,11 @@ type MemberIdentityListParams struct {
 // MemberIdentityListResult is the result of member.identity.list: the
 // member's tailnet login when it has one, its identities, and every device
 // of the member with the account it signed in as, revoked ones and those
-// of removed identities included. PublicKeyFingerprint is no longer set:
-// an SSH key signs nobody in.
+// of removed identities included.
 type MemberIdentityListResult struct {
-	TailnetLogin         string     `json:"tailnet_login,omitempty"`
-	PublicKeyFingerprint string     `json:"public_key_fingerprint,omitempty"`
-	Identities           []Identity `json:"identities"`
-	Devices              []Device   `json:"devices"`
+	TailnetLogin string     `json:"tailnet_login,omitempty"`
+	Identities   []Identity `json:"identities"`
+	Devices      []Device   `json:"devices"`
 }
 
 // MemberIdentityRemoveParams are the params of member.identity.remove.

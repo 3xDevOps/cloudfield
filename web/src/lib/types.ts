@@ -2022,7 +2022,6 @@ export interface Identity {
  * with the account it signed in as, revoked ones included. */
 export interface MemberIdentities {
   tailnet_login?: string
-  public_key_fingerprint?: string
   identities: Identity[]
   devices: Device[]
 }
@@ -2052,7 +2051,6 @@ export interface MergeMember {
   display_name: string
   role: Member['role']
   tailnet_login?: string
-  public_key_fingerprint?: string
   identities: { provider: string; login: string }[]
   devices: { id: string; label: string; status: Device['status'] }[]
   runs: number

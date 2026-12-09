@@ -243,9 +243,6 @@ func printMergePlan(out io.Writer, plan protocol.MemberMergePlan) {
 		if m.TailnetLogin != "" {
 			_, _ = fmt.Fprintf(out, "   tailnet login: %s\n", m.TailnetLogin)
 		}
-		if m.PublicKeyFingerprint != "" {
-			_, _ = fmt.Fprintf(out, "   SSH key: %s\n", m.PublicKeyFingerprint)
-		}
 		for _, id := range m.Identities {
 			_, _ = fmt.Fprintf(out, "   %s account: %s\n", id.Provider, id.Login)
 		}

@@ -2919,9 +2919,9 @@ the dashboard calls them through `POST /api/v1/<method>` like any other:
 - `member.merge.start` answers `{"code":"XXXX-XXXX-XXXX-XXXX","expires_at":"..."}`,
   shown once. `member.merge.preview` (`{"code":"..."}`), from the other
   sign-in, answers the plan: `minted` and `proposer`, each with `id`,
-  `display_name`, `role`, `tailnet_login`, `public_key_fingerprint`,
-  `identities` (`provider`, `login`), `devices` (`id`, `label`, `status`),
-  `runs`, `schedules` and `settings`; the merged `role`, with
+  `display_name`, `role`, `tailnet_login`, `identities` (`provider`,
+  `login`), `devices` (`id`, `label`, `status`), `runs`, `schedules` and
+  `settings`; the merged `role`, with
   `role_with_keep_admin` and `keep_admin_required` when one side is an
   admin; `sign_ins`; `choices`, one per `keep_settings_of` with the
   `discarded` settings; and `plan_digest`. It carries no email address,
