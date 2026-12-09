@@ -328,8 +328,9 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 // claim code here, so the code's minutes start when the person can use
 // it; one with members, which refuses a plain claim, is told to claim it
 // for an admin; one whose older database cannot list its members gets no
-// code. A kept config with the edge off turns it on first: the claim goes
-// through it.
+// code, and is told to claim it for an admin once the restart has migrated
+// the database. A kept config with the edge off turns it on first: the claim
+// goes through it.
 func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool) error {
 	c := attribution.ColorsFor(w)
 	cmd := func(s string) string { return "\n       " + c.Cmd(s) }
@@ -368,9 +369,13 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	}
 	last := "Print a claim code here, then use it on your computer.\n" +
 		"     The first GitHub account to claim the server owns it:" + cmd(newCode) + cmd("cloudfield link --claim <code>"+edge)
-	if len(members) > 0 {
-		last = "The server has members, so claim it for one of its admins, " + adminsOf(members) + ":" + cmd(newCode+" --admin <member-id>") +
-			"\n     That admin signs in with GitHub and runs the " + c.Cmd("cloudfield link --claim <code>"+edge) + " it prints."
+	claimFor := "\n     That admin signs in with GitHub and runs the " + c.Cmd("cloudfield link --claim <code>"+edge) + " it prints."
+	switch {
+	case unknown:
+		last = "Once the server has restarted, claim it for one of its admins; " + c.Cmd("cloudfield member list") + " gives their ids:" +
+			cmd(newCode+" --admin <member-id>") + claimFor
+	case len(members) > 0:
+		last = "The server has members, so claim it for one of its admins, " + adminsOf(members) + ":" + cmd(newCode+" --admin <member-id>") + claimFor
 	}
 	if edgeURL != "" {
 		id, err := serverID(dataDir)

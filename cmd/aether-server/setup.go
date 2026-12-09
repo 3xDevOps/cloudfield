@@ -186,9 +186,7 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 
 	members, err := serverMembers(values["data-dir"])
 	unknown := errors.Is(err, errOlderDatabase)
-	if unknown {
-		_, _ = fmt.Fprintln(w, err)
-	} else if err != nil {
+	if err != nil && !unknown {
 		return nil, err
 	}
 	switch {

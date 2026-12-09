@@ -854,12 +854,14 @@ owner, such as one a tailnet team set up, setup issues no code: the last step
 names its admins and claims it for one with `sudo cfd-server edge claim-code
 --admin <member-id>`. A database from a release before 2026-10-14 has no
 member list setup can read until the server migrates it: setup and install
-say so in one line, keep `tailnet-sign-in` as configured, and end on
-`cfd-server edge claim-code` instead of a code. On a server that already has
-an owner, the last step is `cfd link <server id>`. When the edge is not the
-project's at `https://edge.cloudfield.ai`, the client commands carry `--edge
-<url>`, because a claim code names no edge; as of 2026-11-26 the edge's
-former address, `https://edge.onaether.dev`, counts as the project's too.
+say so in one line, keep `tailnet-sign-in` as configured, and end on `sudo
+cfd-server edge claim-code --admin <member-id>` instead of a code, to run
+once the server has restarted, with the ids from `cfd member list`. On a
+server that already has an owner, the last step is `cfd link <server id>`.
+When the edge is not the project's at `https://edge.cloudfield.ai`, the
+client commands carry `--edge <url>`, because a claim code names no edge; as
+of 2026-11-26 the edge's former address, `https://edge.onaether.dev`, counts
+as the project's too.
 
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now aether-server

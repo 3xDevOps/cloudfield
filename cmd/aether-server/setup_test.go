@@ -193,7 +193,8 @@ func olderDatabaseDir(t *testing.T) string {
 // A database too old for the member list query, until the server migrates
 // it on its next start, does not stop setup or install: they say so in one
 // line, keep tailnet-sign-in as configured, asking where tailscaled runs,
-// and issue no claim code, which a server with members would refuse.
+// and issue no claim code, which a server with members would refuse, but
+// say to claim it for an admin after the restart.
 func TestSetupGoesOnWhenAnOlderDatabaseCannotListMembers(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dataDir := olderDatabaseDir(t)
@@ -215,8 +216,8 @@ func TestSetupGoesOnWhenAnOlderDatabaseCannotListMembers(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		asked := strings.Contains(out.String(), "Keep signing in members by their Tailscale login")
-		if values["tailnet-sign-in"] != "true" || asked != (tc.tailscaled != nil) ||
-			strings.Count(out.String(), said) != 1 || !strings.Contains(out.String(), "no such column: merged_into") {
+		// printNextSteps, which setup runs last, says it.
+		if values["tailnet-sign-in"] != "true" || asked != (tc.tailscaled != nil) || strings.Contains(out.String(), said) {
 			t.Errorf("%s: tailnet-sign-in = %q, asked %v:\n%s", name, values["tailnet-sign-in"], asked, out.String())
 		}
 	}
@@ -224,7 +225,10 @@ func TestSetupGoesOnWhenAnOlderDatabaseCannotListMembers(t *testing.T) {
 	if err := printNextSteps(&out, path, optionsOf(t, map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}), true, true); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), said) || !strings.HasSuffix(out.String(), "\n       cloudfield link --claim <code>\n") {
+	if strings.Count(out.String(), said) != 1 || !strings.Contains(out.String(), "no such column: merged_into") ||
+		!strings.Contains(out.String(), "Once the server has restarted, claim it for one of its admins; cloudfield member list gives their ids:\n"+
+			"       cloudfield-server edge claim-code"+configFlag(path)+" --admin <member-id>\n") ||
+		strings.Contains(out.String(), "The first GitHub account") {
 		t.Errorf("next steps:\n%s", out.String())
 	}
 	if _, issued, err := edgeagent.OpenState(dataDir).ClaimCode(); err != nil || issued {
