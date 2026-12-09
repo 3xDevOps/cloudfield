@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { CopyableCommand } from '@/components/copyable-command'
 import { GitHubConnection } from '@/components/github-connection'
+import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -37,6 +38,7 @@ export function GitHubSection({
       </p>
       {connection && <p role="status" className="text-ui text-state-done">Connected as {connection.login}</p>}
       <Button size="sm" variant="secondary" onClick={onOpen}>
+        <GitHub aria-hidden />
         Connect GitHub
       </Button>
     </section>

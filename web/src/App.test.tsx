@@ -136,15 +136,17 @@ describe('App', () => {
     }
   })
 
-  it('keeps a handed link\'s Connect step on screen while the saved server cannot answer', async () => {
+  it('keeps a handed link\'s sign-in screen on screen while the saved server cannot answer', async () => {
     const previous = useStore.getState()
-    window.history.replaceState(null, '', '/?page=onboarding#join=aether%3A%2F%2Fjoin%3Fedge%3Dhttps%253A%252F%252Fedge.example.test')
+    const join = 'aether://join?edge=https%3A%2F%2Fedge.example.test&server=abcdefghijklmnopqrstuvwxyz&invitation=inv-1#abcdefghijk23456'
+    window.history.replaceState(null, '', `/?page=onboarding#join=${encodeURIComponent(join)}`)
     useStore.setState({ route: { name: 'onboarding', params: {} }, hydrated: false, gatewayRestarting: false, paletteDialog: null })
     const app = render(<App />)
 
     try {
       act(() => useStore.setState({ hydrationError: 'dial tcp: connection refused', unreachable: 'server' }))
-      expect(await screen.findByRole('heading', { level: 1, name: 'Onboarding' })).toBeDefined()
+      // This gateway serves no edge.join, so the screen hands the link to the desktop app or the CLI.
+      expect(await screen.findByRole('region', { name: 'Link from a terminal' })).toBeDefined()
       expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
 
       act(() => forgetHandedLink())
@@ -163,7 +165,7 @@ describe('App', () => {
 
     try {
       act(() => useStore.setState({ hydrationError: 'dial tcp: connection refused', unreachable: 'server' }))
-      expect(await screen.findByRole('heading', { level: 1, name: 'Onboarding' })).toBeDefined()
+      expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
       expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
 
       act(() => useStore.setState({ unreachable: 'gateway' }))
@@ -172,6 +174,27 @@ describe('App', () => {
       act(() => useStore.setState({ unreachable: 'server' }))
       act(() => useStore.getState().navigate('board'))
       expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+    } finally {
+      app.unmount()
+      useStore.setState(previous, true)
+    }
+  })
+
+  it('fills the window with the sign-in screen while the gateway links no server', async () => {
+    const previous = useStore.getState()
+    useStore.setState({
+      route: { name: 'onboarding', params: {} },
+      hydrated: true,
+      hydrationError: null,
+      linkStatus: { server_configured: false, linked: false, addr: '', user: '', repo: '' },
+    })
+    const app = render(<App />)
+
+    try {
+      expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
+      expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
     } finally {
       app.unmount()
       useStore.setState(previous, true)

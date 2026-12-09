@@ -5,7 +5,7 @@
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace, signInAdmin } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
@@ -190,9 +190,8 @@ test('a second run never shows the first run output', async ({ page, aether }) =
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
 
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.push().click()

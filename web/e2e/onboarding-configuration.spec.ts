@@ -4,15 +4,15 @@
 
 import { configPrompt } from '../src/lib/config-prompt'
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 test('the Agent step copies the config prompt and opens the uploads in Files', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
 
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.continue().click()

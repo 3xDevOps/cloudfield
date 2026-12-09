@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
+import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { type Api, ApiError } from '@/lib/api'
@@ -178,6 +179,7 @@ function ConnectAccount({ client, edgeURL, serverID }: { client: Api; edgeURL: s
     <div className="flex min-w-0 flex-col items-start gap-2 text-ui-sm">
       {phase.name === 'idle' && (
         <Button size="sm" onClick={() => void connect()}>
+          <GitHub aria-hidden />
           {known ? `Connect my GitHub account (${known.login ?? known.subject})` : 'Connect my GitHub account'}
         </Button>
       )}

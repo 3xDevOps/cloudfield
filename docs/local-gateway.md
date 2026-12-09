@@ -89,7 +89,8 @@ the link and refuses any other shape, then appends the whole link, spelled
 dashboard's server. The dashboard takes the fragment off the address
 (`replaceState`) on first load, or on `hashchange` when the page is
 already open, so the secret stays in neither the address bar nor history,
-and opens onboarding's Connect step with the link.
+and opens the sign-in screen with the link
+([dashboard-frontend.md](dashboard-frontend.md#sign-in-screen)).
 
 Onboarding is an initial landing page, not a reconnect redirect. A gateway that already has a configured server, linked through the edge or through a clone, opens the board instead. Choosing
 **Manage workspaces** during startup keeps that route, and linking a clone
@@ -2807,7 +2808,7 @@ subsequent API and WebSocket requests use the new server without a restart. If
 no SSH key is offered and the server requires one, it may create
 `~/.ssh/id_ed25519` and its `.pub` file.
 
-The `edge.*` verbs let the onboarding wizard, and Settings › Remote
+The `edge.*` verbs let the sign-in screen, and Settings › Remote
 access, reach a server through an [edge](edge.md) without a terminal. Each does what the command beside it
 does, with the same files in the config directory:
 
@@ -2837,10 +2838,9 @@ does, with the same files in the config directory:
   goes only to `edge-tokens.json`, mode `0600`.
 - `edge.hostkey` reads the SSH host key the server presents through the
   edge, refuses one that does not derive `server_id`, and ends the
-  connection before authenticating. The wizard shows its fingerprint, with
-  the server's name and id, before it links a server from the edge's list,
-  and asks for a confirmation; a server id typed from the admin links
-  without one.
+  connection before authenticating. The sign-in screen does not call it: it
+  shows a listed server's id, which the host key `edge.link` pins must
+  derive, and links only once the person confirms it.
 - `edge.link` and `edge.claim` save the link and swap the gateway connection
   in place, as `link.apply` does; under `cfd gui --server <name>` a link
   to the same server (same address or server id) is saved into that named

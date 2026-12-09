@@ -18,9 +18,8 @@ test.skip(!dockerReachable(), 'agent.install and the environment terminal need a
 async function toAgentStep(page: import('@playwright/test').Page, aether: import('./fixtures').Aether) {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.continue().click()

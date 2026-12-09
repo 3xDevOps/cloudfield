@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, render } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { LaunchSplash } from '@/components/launch-splash'
@@ -170,6 +173,50 @@ describe('LaunchSplash', () => {
 
     expect(getByTestId('launch-splash-lockup').querySelector('img')?.getAttribute('src')).toBe('/cloudfield-logo-small.svg')
     vi.doUnmock('../../public/cloudfield-logo-small.svg?raw')
+  })
+
+  it('holds the sign-in screen back while it plays and lands its lockup on that screen\'s logo', () => {
+    const target = document.body.appendChild(document.createElement('div'))
+    target.dataset.splashTarget = ''
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this === target ? new DOMRect(540, 160, 200, 40) : this.classList.contains('launch-splash__lockup') ? new DOMRect(397, 326, 486, 96) : new DOMRect()
+    })
+    useStore.setState({ hydrated: true })
+    try {
+      const { container } = render(<LaunchSplash />)
+      const splash = container.firstElementChild!
+      expect('splash' in document.documentElement.dataset).toBe(true)
+
+      // A fast hydrate does not cut the opening short when there is somewhere to land.
+      act(() => vi.advanceTimersByTime(1439))
+      expect(splash.className).toBe('launch-splash')
+      act(() => vi.advanceTimersByTime(1))
+      expect(splash.classList.contains('launch-splash--landing')).toBe(true)
+      expect(splash.classList.contains('launch-splash--leaving')).toBe(false)
+      const lockup = container.querySelector<HTMLElement>('.launch-splash__lockup')!
+      expect(lockup.style.transform).toMatch(/^translate\(0px, -194px\) translateY\(-3vh\) scale\(0\.4115\d*\)$/)
+
+      act(() => vi.advanceTimersByTime(519))
+      expect(container.firstElementChild).toBe(splash)
+      expect('splash' in document.documentElement.dataset).toBe(true)
+      act(() => vi.advanceTimersByTime(1))
+      expect(container.firstElementChild).toBeNull()
+      expect('splash' in document.documentElement.dataset).toBe(false)
+    } finally {
+      target.remove()
+    }
+  })
+
+  it('marks nothing on the page in a browser tab, so the sign-in screen shows at once', () => {
+    delete shellWindow.aetherDesktop
+    render(<LaunchSplash />)
+    expect('splash' in document.documentElement.dataset).toBe(false)
+  })
+
+  it('keeps the sign-in screen still under reduced motion', () => {
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../index.css'), 'utf8')
+    const reduced = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n {2}\}/g)].map((m) => m[1]).join('\n')
+    expect(reduced).toMatch(/\.signin-rise > \* \{\s*animation: none;/)
   })
 
   it('sleeps until the wake, then stops drawing the field when it unmounts', () => {

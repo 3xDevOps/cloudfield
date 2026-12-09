@@ -13,6 +13,8 @@ const T = {
   wake: 820,
 } as const
 const WAKE_MS = 620
+/** By then the whole name is drawn and the field awake. */
+export const OPENING_MS = T.wake + WAKE_MS
 
 const MIN_STEP = 12
 /** The lattice widens on large windows so a frame never draws more strokes than this. */

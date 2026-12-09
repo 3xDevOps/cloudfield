@@ -6,7 +6,7 @@
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID } from './harness/setup'
+import { memberID, signInAdmin } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
@@ -20,9 +20,8 @@ test('the first run completes', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
 
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   // Every run forks from the workspace's base branch, so the push is what
@@ -84,9 +83,8 @@ test('with no agent installed the first run sends you back to Agent', async ({
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
 
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.continue().click()

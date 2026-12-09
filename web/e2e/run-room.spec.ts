@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { join, memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
@@ -35,25 +35,19 @@ test('two members share notes, moderated messages, and explicit control transfer
   const alice = await aether.member(requestedAliceName)
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server, repo)
-  const invite = await aether.invite(alice)
   const { member: aliceMember } = await alice.api.rpc<{
     member: { display_name: string }
   }>('server.info')
   const aliceDisplayName = aliceMember.display_name
 
   const bob = await aether.member(requestedBobName)
-  // Open Bob's browser before linking so he goes through real onboarding, not
-  // just a gateway config change behind the dashboard.
+  // Signing in with GitHub needs a relay the suite does not run; the rest of
+  // Bob's onboarding is real.
+  await join(alice, bob, aether.server, requestedBobName)
   const bobContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const bobPage = await bobContext.newPage()
   try {
     const wizard = await OnboardingWizard.open(bobPage, bob.url)
-    await wizard.expectStep('Connect')
-    await wizard.connect.link(aether.server.addr, {
-      invite,
-      name: requestedBobName,
-    })
-    await wizard.connect.continue().click()
     await wizard.repository.use('project').click()
     await wizard.expectStep('Repository')
     await wizard.repository.localClone().click()
