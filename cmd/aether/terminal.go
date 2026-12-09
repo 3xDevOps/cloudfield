@@ -159,7 +159,7 @@ func describeTerminalEnd(err error) error {
 		return err
 	}
 	if exit.Status == protocol.AttachExitMembershipRevoked {
-		return errors.New("detached: your membership was removed or is pending approval again")
+		return errors.New("detached: your membership was removed")
 	}
 	return err
 }

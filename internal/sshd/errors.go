@@ -25,7 +25,7 @@ var (
 // errMemberRemoved means the member was deleted since the handshake.
 var errMemberRemoved = errors.New("sshd: member no longer exists")
 
-var errMemberPending = errors.New("sshd: membership pending admin approval")
+var errMemberPending = errors.New("sshd: membership pending, never admitted")
 
 // memberFor re-fetches the authenticated member, mapping a deleted row to
 // errMemberRemoved.

@@ -918,7 +918,7 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 		return nil, rpcError(err)
 	}
 	if recipient.Pending {
-		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: membership is pending admin approval", recipient.DisplayName))
+		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: their membership is pending, never admitted", recipient.DisplayName))
 	}
 	recipientActor := permissions.ActorOf(recipient)
 	if derr := permissions.Check(permissions.Launch, recipientActor, permissions.Target{}); derr != nil {

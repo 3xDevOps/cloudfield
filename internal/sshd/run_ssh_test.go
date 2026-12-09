@@ -507,7 +507,7 @@ func TestRunSSHRefusals(t *testing.T) {
 				signer, _ := addMember(t, e, "Bo", domain.RoleCollaborator, true)
 				return signer, string(e.run.ID)
 			},
-			code: protocol.CodeDenied, message: "membership pending admin approval",
+			code: protocol.CodeDenied, message: "membership pending, never admitted",
 		},
 		{
 			name: "an unknown session",

@@ -437,9 +437,7 @@ are these:
    With `--addr` the line reads `Connected to server <server id> at <addr>,
    then through edge-new.example.com as ...` whichever path answered, since
    the direct address is tried first. To see the relay work, link once
-   without `--addr`, then again with it. A member who waits for approval
-   gets `(<role>, pending).` and `Next: an admin runs cloudfield member
-   approve <member id>`.
+   without `--addr`, then again with it.
 
    Every `link` makes its server the default link, and `--name` also
    writes the saved link of that name. A link that replaces a default link

@@ -1843,7 +1843,7 @@ Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
 refused before dispatch is not audited: the version gate (`-32005`), a
-member still pending approval, or the gateway's busy 503 below.
+member still pending, never admitted, or the gateway's busy 503 below.
 
 `member.signins.export` builds the caller's [sign-ins file](privacy.md#sign-ins),
 encrypted with `passphrase`, of at least 15 characters (`-32602` with

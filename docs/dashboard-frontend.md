@@ -451,7 +451,7 @@ top to bottom:
    its shortcut when the row has room. The **owner filter**
    (`owner-filter.tsx`, a select named **Session owner**) lists
    **Everyone**, you as "<name> (you)", then the other members by name, each
-   with their avatar; members awaiting admin approval are not listed. Until
+   with their avatar; pending members, whom nobody admitted, are not listed. Until
    the chosen member's record has loaded, the button shows the people icon
    and no name. Choosing a person shows only their sessions under Working and
    Finished, here, on [Home](#home-page) and on the phone's Sessions tab,

@@ -78,7 +78,7 @@ func (s *Server) accountShare(ctx context.Context, member domain.MemberID, raw j
 		return nil, rpcError(err)
 	}
 	if target.Pending {
-		return nil, invalidParams("cannot share an account with a member pending admin approval")
+		return nil, invalidParams("cannot share an account with a pending member, never admitted")
 	}
 	shared, err := s.cfg.Store.ShareAccount(ctx, member, grantee)
 	if err != nil {

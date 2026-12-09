@@ -254,8 +254,8 @@ type Workspace struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// Member is the wire form of a member. Pending appears only while the
-// member awaits admin approval.
+// Member is the wire form of a member. Pending appears only on a member a
+// tailnet login left pending, whom nobody admitted.
 type Member struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
