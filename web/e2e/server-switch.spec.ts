@@ -51,7 +51,7 @@ test('a stopped server does not lock a person out of their other saved server', 
   }
 })
 
-test('a person whose only server stopped links another from the error page and keeps the first', async ({ page, aether }) => {
+test('a person whose only server stopped opens the sign-in screen from the error page, and a second link keeps the first', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const labDir = scratchDir()
   const lab = await startServer(labDir)
@@ -61,11 +61,12 @@ test('a person whose only server stopped links another from the error page and k
 
     await page.goto(alice.url)
     await page.getByRole('button', { name: 'Link another server' }).click()
-    await expect(page.getByRole('heading', { name: 'Link another server' })).toBeVisible()
-    await expect(page.getByText('Linked, but not connected')).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeVisible()
+    await page.getByRole('button', { name: 'Back' }).click()
+    await expect(page.getByRole('button', { name: 'Link another server' })).toBeVisible()
 
-    // Linking needs a GitHub sign-in through a relay the suite does not run;
-    // the gateway links the second server as that sign-in leaves it.
+    // Finishing the sign-in needs a relay the suite does not run; the
+    // gateway links the second server as a sign-in would leave it.
     await signInAdmin(alice, lab, 'lab')
     await page.goto(alice.url)
 

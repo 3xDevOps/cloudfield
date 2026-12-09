@@ -1024,7 +1024,7 @@ func (s *serverNode) state() *edgeagent.State { return edgeagent.OpenState(s.dir
 // edgeproto.ClaimCodeTTL.
 func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
 	t.Helper()
-	code, _, err := s.state().IssueClaimCode(s.id, "", issued)
+	code, _, err := s.state().IssueClaimCode(s.id, "", "", issued)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1035,7 +1035,7 @@ func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
 // as `aether-server edge claim-code --admin <member id>` does.
 func (s *serverNode) recoveryCode(t *testing.T, admin domain.MemberID) string {
 	t.Helper()
-	code, _, err := s.state().IssueClaimCode(s.id, string(admin), time.Now())
+	code, _, err := s.state().IssueClaimCode(s.id, string(admin), "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

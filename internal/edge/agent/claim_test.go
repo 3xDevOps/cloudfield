@@ -39,14 +39,14 @@ func issue(t *testing.T, s *State, at time.Time) string {
 
 func issueAdmin(t *testing.T, s *State, admin string, at time.Time) string {
 	t.Helper()
-	code, _, err := s.IssueClaimCode(edgeproto.ServerID(newHostKey(t).PublicKey()), admin, at)
+	code, _, err := s.IssueClaimCode(edgeproto.ServerID(newHostKey(t).PublicKey()), admin, "", at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return code
 }
 
-func claimOK(_ string, admit func() error) error { return admit() }
+func claimOK(_, _ string, admit func() error) error { return admit() }
 
 func wrongCode(code string) string {
 	last := "a"
@@ -61,7 +61,7 @@ func TestClaimCodeAllowsFiveAttempts(t *testing.T) {
 	now := time.Now()
 	code := issue(t, s, now)
 	claims := 0
-	claim := func(string, func() error) error { claims++; return nil }
+	claim := func(string, string, func() error) error { claims++; return nil }
 	for i := 1; i <= edgeproto.ClaimCodeAttempts; i++ {
 		want := edgeproto.RefusalClaimWrong
 		if i == edgeproto.ClaimCodeAttempts {
@@ -99,7 +99,10 @@ func TestClaimCodeExpires(t *testing.T) {
 func TestClaimCodeIsUsedOnce(t *testing.T) {
 	s := pinnedState(t)
 	now := time.Now()
-	code := issueAdmin(t, s, "m-1", now)
+	code, _, err := s.IssueClaimCode(edgeproto.ServerID(newHostKey(t).PublicKey()), "m-1", "dev-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw, err := os.ReadFile(s.path(claimFile))
 	if err != nil {
 		t.Fatal(err)
@@ -107,12 +110,12 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 	if strings.Contains(string(raw), code[edgeproto.ServerIDLength+1:]) {
 		t.Fatal("the claim code's secret is stored in the clear")
 	}
-	var admin string
-	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, func(a string, _ func() error) error { admin = a; return nil }); err != nil {
+	var admin, device string
+	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, func(a, d string, _ func() error) error { admin, device = a, d; return nil }); err != nil {
 		t.Fatalf("right code as a person typed it: %v", err)
 	}
-	if admin != "m-1" {
-		t.Fatalf("the claim ran for admin %q, want the member the code names", admin)
+	if admin != "m-1" || device != "dev-1" {
+		t.Fatalf("the claim ran for admin %q from device %q, want the member and device the code names", admin, device)
 	}
 	if owner, _ := s.Owner(); owner == nil || *owner != testOwner {
 		t.Fatalf("owner = %+v", owner)
@@ -130,7 +133,7 @@ func TestFailedClaimKeepsTheCodeButSpendsTheAttempt(t *testing.T) {
 	now := time.Now()
 	code := issue(t, s, now)
 	boom := errors.New("store is read-only")
-	if err := s.attemptClaim(code, testOwner, now, func(string, func() error) error { return boom }); !errors.Is(err, boom) {
+	if err := s.attemptClaim(code, testOwner, now, func(string, string, func() error) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 	c, ok, _ := s.ClaimCode()
@@ -149,7 +152,7 @@ func TestClaimFailingAfterAdmitSpendsAnAdminCode(t *testing.T) {
 	now := time.Now()
 	code := issueAdmin(t, s, "m-1", now)
 	boom := errors.New("sshd: claim: approve device: database is locked")
-	if err := s.attemptClaim(code, testOwner, now, func(_ string, admit func() error) error {
+	if err := s.attemptClaim(code, testOwner, now, func(_, _ string, admit func() error) error {
 		if err := admit(); err != nil {
 			return err
 		}
@@ -163,7 +166,7 @@ func TestClaimFailingAfterAdmitSpendsAnAdminCode(t *testing.T) {
 	if _, ok, _ := s.ClaimCode(); ok {
 		t.Error("the code was kept after admit")
 	}
-	if err := s.attemptClaim(code, testOwner, now, func(string, func() error) error {
+	if err := s.attemptClaim(code, testOwner, now, func(string, string, func() error) error {
 		t.Fatal("the spent code ran the claim")
 		return nil
 	}); !errors.Is(err, edgeproto.RefusalClaimWrong) {
@@ -216,7 +219,7 @@ func TestClaimRecordsNoOwnerWhenTheCodeRemovalFails(t *testing.T) {
 	s := pinnedState(t)
 	now := time.Now()
 	code := issue(t, s, now)
-	err := s.attemptClaim(code, testOwner, now, func(string, func() error) error {
+	err := s.attemptClaim(code, testOwner, now, func(string, string, func() error) error {
 		if err := os.Remove(s.path(claimFile)); err != nil {
 			return err
 		}
@@ -237,7 +240,7 @@ func TestClaimRefusedWhenTheControlConnectionEndsBeforeAdmit(t *testing.T) {
 	for _, admin := range []string{"", "m-1"} {
 		t.Run("admin="+admin, func(t *testing.T) {
 			edge, sshd, a, ec := enrolled(t)
-			code, _, err := a.state.IssueClaimCode(a.serverID, admin, time.Now())
+			code, _, err := a.state.IssueClaimCode(a.serverID, admin, "", time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,7 +251,7 @@ func TestClaimRefusedWhenTheControlConnectionEndsBeforeAdmit(t *testing.T) {
 			t.Cleanup(func() { _ = data.CloseNow() })
 			c := nextClaim(t, sshd)
 			admitted := false
-			err = c.attempt(code, func(_ string, admit func() error) error {
+			err = c.attempt(code, func(_, _ string, admit func() error) error {
 				a.setLive(nil)
 				if aerr := admit(); aerr != nil {
 					return aerr
@@ -278,7 +281,7 @@ func TestClaimRefusedWhenTheControlConnectionEndsBeforeAdmit(t *testing.T) {
 // the code stays spent.
 func TestAdminClaimRefusedWhenTheControlConnectionEndsDuringTheCodeRemoval(t *testing.T) {
 	edge, sshd, a, ec := enrolled(t)
-	code, _, err := a.state.IssueClaimCode(a.serverID, "m-1", time.Now())
+	code, _, err := a.state.IssueClaimCode(a.serverID, "m-1", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +293,7 @@ func TestAdminClaimRefusedWhenTheControlConnectionEndsDuringTheCodeRemoval(t *te
 	c := nextClaim(t, sshd)
 	a.state.beforeRemovalSync = func() { a.setLive(nil) }
 	admitted := false
-	err = c.attempt(code, func(_ string, admit func() error) error {
+	err = c.attempt(code, func(_, _ string, admit func() error) error {
 		if aerr := admit(); aerr != nil {
 			return aerr
 		}
@@ -388,11 +391,11 @@ func TestClaimOverTheEdge(t *testing.T) {
 	if c.grant.ConnID != connID || c.grant.Kind != edgeproto.KindClaim {
 		t.Fatalf("sshd got claim grant %+v", c.grant)
 	}
-	if err := c.attempt(wrongCode(code), func(string, func() error) error { t.Fatal("a wrong code ran the claim"); return nil }); !errors.Is(err, edgeproto.RefusalClaimWrong) {
+	if err := c.attempt(wrongCode(code), func(string, string, func() error) error { t.Fatal("a wrong code ran the claim"); return nil }); !errors.Is(err, edgeproto.RefusalClaimWrong) {
 		t.Fatalf("wrong code: %v", err)
 	}
 	claimed := false
-	if err := c.attempt(code, func(_ string, admit func() error) error { claimed = true; return admit() }); err != nil || !claimed {
+	if err := c.attempt(code, func(_, _ string, admit func() error) error { claimed = true; return admit() }); err != nil || !claimed {
 		t.Fatalf("right code: %v, claimed %v", err, claimed)
 	}
 	got := expect[edgeproto.Claimed](t, ec)
@@ -439,7 +442,7 @@ func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 	}
 	code := issueFor(t, a)
 	admitted := false
-	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, func(_ string, admit func() error) error {
+	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, func(_, _ string, admit func() error) error {
 		if err := admit(); err != nil {
 			return err
 		}
@@ -759,7 +762,7 @@ func TestTransferTakesOnlyItsOwnAnswer(t *testing.T) {
 
 func issueFor(t *testing.T, a *Agent) string {
 	t.Helper()
-	code, _, err := a.state.IssueClaimCode(a.serverID, "", time.Now())
+	code, _, err := a.state.IssueClaimCode(a.serverID, "", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

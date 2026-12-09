@@ -4,8 +4,8 @@
 
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
-import { signInAdmin } from './harness/setup'
 import { dockerReachable } from './harness/server'
+import { signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker daemon')

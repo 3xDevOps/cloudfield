@@ -31,7 +31,6 @@ import type {
   DaemonStatusResult,
   Device,
   DiskUsage,
-  EdgeHostKey,
   EdgeLinkResult,
   EdgeRefusal,
   EdgeLogin,
@@ -1272,13 +1271,15 @@ export const api = {
   localLinkReset: () => local<{ deleted: string }>('link.reset'),
   /** Starts a sign-in at the edge; edge.status reports how it ends. */
   localEdgeLogin: (edge?: string) => local<EdgeLogin>('edge.login', edge ? { edge } : {}),
+  /** Stops the sign-in edge.login started at `edge`, so its code signs nothing in. */
+  localEdgeLoginCancel: (edge: string) => local<{ edge: string }>('edge.login.cancel', { edge }),
+  /** Revokes this computer's sign-in at `edge` and forgets its token. */
+  localEdgeLogout: (edge: string) => local<{ edge: string }>('edge.logout', { edge }),
   /** With `notices`, the gateway asks each signed-in edge for its retiring
    * notice: only for a screen that shows it, never in a polling loop. */
   localEdgeStatus: (notices = false) => local<EdgeStatus>('edge.status', notices ? { notices } : {}),
   localEdgeServers: (edge: string) =>
     local<{ edge: string; servers: EdgeServer[] }>('edge.servers', { edge }),
-  localEdgeHostKey: (serverID: string, edge: string) =>
-    local<EdgeHostKey>('edge.hostkey', { server_id: serverID, edge }),
   localEdgeLink: (serverID: string, edge: string) =>
     local<EdgeLinkResult>('edge.link', { server_id: serverID, edge }),
   localEdgeClaim: (code: string, edge: string) =>

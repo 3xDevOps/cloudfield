@@ -1092,7 +1092,7 @@ describe('update notice and footer', () => {
       expect(reload).not.toHaveBeenCalled()
     })
 
-    it('opens the Connect step from Link another server', async () => {
+    it('opens the sign-in screen from Link another server', async () => {
       render(<AppShell />)
 
       fireEvent.click((await open()).getByRole('menuitem', { name: 'Link another server' }))

@@ -209,6 +209,30 @@ func TestEdgeLoginReplacesTheOneInProgress(t *testing.T) {
 	}
 }
 
+// A cancelled sign-in leaves edge.status, and confirming its code later
+// does not sign this machine in.
+func TestEdgeLoginCancelForgetsTheCode(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.hold = true
+	g := edgeGateway(t)
+	if rec := do(g, http.MethodPost, "/local/v1/edge.login", `{"edge":"`+edge.URL+`","label":"laptop"}`, true); rec.Code != http.StatusOK {
+		t.Fatalf("edge.login = %d: %s", rec.Code, rec.Body)
+	}
+	awaitLogin(t, g, loginPending)
+	if rec := do(g, http.MethodPost, "/local/v1/edge.login.cancel", `{"edge":"`+edge.URL+`"}`, true); rec.Code != http.StatusOK {
+		t.Fatalf("edge.login.cancel = %d: %s", rec.Code, rec.Body)
+	}
+	edge.mu.Lock()
+	edge.hold = false
+	edge.mu.Unlock()
+	// The fake edge asks for a poll every second, so a sign-in still waiting
+	// would have collected the token by now.
+	time.Sleep(2 * time.Second)
+	if rec := do(g, http.MethodPost, "/local/v1/edge.status", "{}", true); rec.Body.String() != "{\"edges\":[]}\n" {
+		t.Fatalf("edge.status after cancel = %s", rec.Body)
+	}
+}
+
 func TestEdgeLogoutRevokesAndForgets(t *testing.T) {
 	edge := newFakeEdge(t)
 	g := edgeGateway(t)
@@ -243,7 +267,7 @@ func TestEdgeLogoutRevokesAndForgets(t *testing.T) {
 func TestEdgeVerbsRefuseBeforeReachingTheEdge(t *testing.T) {
 	edge := newFakeEdge(t)
 	g := edgeGateway(t)
-	for _, verb := range []string{"edge.claim", "edge.hostkey", "edge.join", "edge.link", "edge.login", "edge.logout", "edge.servers", "edge.status"} {
+	for _, verb := range []string{"edge.claim", "edge.join", "edge.link", "edge.login", "edge.login.cancel", "edge.logout", "edge.servers", "edge.status"} {
 		if rec := do(g, http.MethodPost, "/local/v1/"+verb, `{"edge":"`+edge.URL+`"}`, false); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s without the token = %d, want 401", verb, rec.Code)
 		}
@@ -253,7 +277,7 @@ func TestEdgeVerbsRefuseBeforeReachingTheEdge(t *testing.T) {
 		{"edge.link", `{"edge":"` + edge.URL + `"}`},
 		{"edge.claim", `{"edge":"` + edge.URL + `","code":"wrong"}`},
 		{"edge.join", `{"link":"` + edge.URL + `/join/x/y#z"}`},
-		{"edge.hostkey", `{"edge":"` + edge.URL + `","server_id":"not-an-id"}`},
+		{"edge.login.cancel", `{"edge":"https://edge.example.test/path"}`},
 		{"edge.login", `{"edge":"http://edge.example.test","label":"laptop"}`},
 		{"edge.servers", `{"edge":"https://edge.example.test/path"}`},
 	} {

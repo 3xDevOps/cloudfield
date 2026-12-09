@@ -109,9 +109,9 @@ func (c *Client) Wait(ctx context.Context, l *Login) (Session, error) {
 				return Session{}, ctx.Err()
 			}
 			if lastErr != nil {
-				return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run cloudfield login again; the last poll failed: %w", l.UserCode, lastErr)
+				return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; the last poll failed: %w", l.UserCode, lastErr)
 			}
-			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run cloudfield login again", l.UserCode)
+			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed", l.UserCode)
 		case <-timer.C:
 		}
 		var resp edgeproto.DeviceTokenResponse
@@ -138,7 +138,7 @@ func (c *Client) Wait(ctx context.Context, l *Login) (Session, error) {
 		case refused.Message == edgeproto.DeviceDenied:
 			return Session{}, fmt.Errorf("sign in: code %s was refused at %s", l.UserCode, HostOf(l.SigninOrigin))
 		case refused.Message == edgeproto.DeviceExpired:
-			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run cloudfield login again", l.UserCode)
+			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed", l.UserCode)
 		default:
 			return Session{}, err
 		}

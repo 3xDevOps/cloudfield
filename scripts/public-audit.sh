@@ -133,10 +133,10 @@ stays_line 'packaging/systemd/aether\.slice' 'Documentation=https://github\.com/
 # that moved the hints to cloudfield (#1531 to #1588, "What stays").
 # The argument is or can be an aether:// link:
 stays '(internal/edge/proto/refused\.go|docs/(edge|teams)\.md)' 'or run: aether link <link>' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays 'web/src/routes/(members/sign-ins|onboarding/connect-step|onboarding/edge-link)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'web/src/routes/(members/sign-ins|onboarding/sign-in)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/(agents|teams)\.md' 'aether link`? on Windows' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/edge\.md' 'run `aether link <link>`' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays 'docs/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see edge-link.tsx
+stays 'docs/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see sign-in.tsx
 stays 'docs/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a Windows user: the dashboard's link command, see sign-ins.tsx
 # Shown only on Windows:
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
@@ -149,9 +149,9 @@ stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether li
 stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
 stays 'web/src/routes/settings/notifications\.tsx' 'sudo aether-server slack setup' # an admin at that server's host
-stays 'web/src/(components/(connection-error|shell/connection)|routes/(settings/connectors|onboarding/edge-link))\.tsx' 'aether-server edge (status|claim-code)' # an admin at that server's host
+stays 'web/src/(components/(connection-error|shell/connection)|routes/(settings/connectors|onboarding/servers))\.tsx' 'aether-server edge (status|claim-code)' # an admin at that server's host
 stays 'docs/dashboard-frontend\.md' 'and shows `sudo aether-server$' # an admin at that server's host: the dashboard's command, see connection-error.tsx
-stays 'web/src/routes/onboarding/connect-step\.tsx' 'sudo aether-server setup' # an admin at a server no client gate has checked yet
+stays 'docs/dashboard-frontend\.md' 'over `sudo aether-server edge status`' # an admin at that server's host: the dashboard's command, see servers.tsx
 stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings/connectors\.tsx)' 'aether-server update' # an admin whose server is too old for connectors or this edge address
 stays 'docs/(connectors|edge|edge-retire)\.md' '(an admin first runs `sudo aether-server update`|upgrade it: sudo aether-server update`|runs sudo aether-server update`|aether-server update`, `403 this server|   sudo aether-server update$)' # an admin whose server is too old for connectors or this edge address
 stays 'docs/edge-retire\.md' '`aether-server install` writes' # an admin whose server is too old for this edge address

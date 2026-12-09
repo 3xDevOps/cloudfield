@@ -16,12 +16,10 @@ test('back walks the steps without losing what they settled', async ({
   await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
 
+  // Signing in comes before the wizard, so its first step has nowhere to go back to.
   await wizard.expectStep('Repository')
-  await wizard.back().click()
-  await wizard.expectStep('Connect')
-  await expect(wizard.connect.section).toContainText('Linked to')
+  await expect(wizard.back()).toHaveCount(0)
 
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.continue().click()

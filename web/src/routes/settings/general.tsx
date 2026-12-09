@@ -87,7 +87,7 @@ export function GeneralSections() {
         <SettingsSection title="Setup guide" id="setup-guide">
           <SettingRow
             label="Setup guide"
-            help="Link this computer, add a repository, set up an agent and start a first session. It resumes where you left it."
+            help="Add a repository, set up an agent and start a first session. It resumes where you left it."
             control={<Button size="sm" variant="secondary" onClick={() => navigate('onboarding')}>Open guide</Button>}
           />
         </SettingsSection>

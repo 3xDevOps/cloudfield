@@ -136,11 +136,14 @@ func processRunning(pid int) bool {
 // ClaimCode describes the current claim code. The code itself is shown
 // only when it is issued: the state keeps its hash. Admin, when set, is
 // the existing admin member the claim binds the claiming account to.
+// Device, when set, is the edge device the code was issued from; the
+// server refuses the claim once that device no longer admits.
 type ClaimCode struct {
 	Hash         string    `json:"hash"`
 	ExpiresAt    time.Time `json:"expires_at"`
 	AttemptsLeft int       `json:"attempts_left"`
 	Admin        string    `json:"admin,omitempty"`
+	Device       string    `json:"device,omitempty"`
 }
 
 // Usable reports whether the code can still claim the server at now.
@@ -612,8 +615,9 @@ func (s *State) ClaimCode() (ClaimCode, bool, error) {
 // IssueClaimCode replaces any claim code with a fresh one for serverID,
 // valid from now for ClaimCodeTTL and ClaimCodeAttempts attempts. admin,
 // when not empty, names the existing admin member the claim binds the
-// claiming account to.
-func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, time.Time, error) {
+// claiming account to, and device, when not empty, the edge device it was
+// issued from.
+func (s *State) IssueClaimCode(serverID, admin, device string, now time.Time) (string, time.Time, error) {
 	code, err := edgeproto.NewClaimCode(serverID)
 	if err != nil {
 		return "", time.Time{}, err
@@ -624,7 +628,7 @@ func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, t
 	}
 	defer unlock()
 	c := ClaimCode{Hash: edgeproto.HashToken(code), ExpiresAt: now.Add(edgeproto.ClaimCodeTTL), AttemptsLeft: edgeproto.ClaimCodeAttempts,
-		Admin: admin}
+		Admin: admin, Device: device}
 	if err := s.write(claimFile, c); err != nil {
 		return "", time.Time{}, err
 	}
@@ -635,12 +639,12 @@ func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, t
 func (s *State) RemoveClaimCode() error { return s.remove(claimFile) }
 
 // attemptClaim spends one attempt of the claim code on presented. On a
-// match it calls claim with the admin member the code names and with
-// admit, which destroys a code that names an admin; on claim's success
+// match it calls claim with the admin member and the device the code
+// names and with admit, which destroys a code that names an admin; on claim's success
 // it destroys the code, and only once that succeeded records owner. A
 // code is made unusable when it expires or runs out of attempts. The
 // refusals are the edgeproto claim refusals.
-func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin string, admit func() error) error) error {
+func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin, device string, admit func() error) error) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
@@ -685,7 +689,7 @@ func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time
 		return refusal
 	}
 	spent := false
-	cerr := claim(c.Admin, func() error {
+	cerr := claim(c.Admin, c.Device, func() error {
 		if c.Admin == "" {
 			return nil
 		}

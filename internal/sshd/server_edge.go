@@ -117,7 +117,8 @@ func (s *Server) serverEdgeClaimCode(ctx context.Context, member domain.MemberID
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"%s: this server is already owned at its edge by %s %s; cloudfield member transfer moves ownership", method, owner.Provider, owner.Login)}
 	}
-	code, expires, err := edge.IssueClaimCode(member)
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	code, expires, err := edge.IssueClaimCode(member, id.device)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
 	}

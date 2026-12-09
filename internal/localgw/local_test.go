@@ -294,9 +294,10 @@ func TestLocalLinkStatus(t *testing.T) {
 		User             string `json:"user"`
 		Repo             string `json:"repo"`
 		Links            []struct {
-			Name string `json:"name"`
-			Addr string `json:"addr"`
-			Repo string `json:"repo"`
+			Name    string `json:"name"`
+			Addr    string `json:"addr"`
+			Repo    string `json:"repo"`
+			EdgeURL string `json:"edge_url"`
 		} `json:"links"`
 		Active string `json:"active"`
 	}
@@ -311,7 +312,7 @@ func TestLocalLinkStatus(t *testing.T) {
 	}
 	if len(got.Links) != 3 || got.Links[0].Name != "prod" || got.Links[0].Addr != "host:2222" ||
 		got.Links[1].Name != "staging" || got.Links[1].Addr != "staging:2222" ||
-		got.Links[2].Name != "relay" || got.Links[2].Addr != "srv-1" {
+		got.Links[2].Name != "relay" || got.Links[2].Addr != "srv-1" || got.Links[2].EdgeURL != "https://edge.example.test" || got.Links[0].EdgeURL != "" {
 		t.Errorf("links = %+v", got.Links)
 	}
 	// The wizard suggests a profile's clone, so the folder rides along; a

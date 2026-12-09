@@ -8,7 +8,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 /** The step labels the wizard's header lists, in order. */
-const stepNames = ['Connect', 'Repository', 'Agent', 'First session'] as const
+const stepNames = ['Repository', 'Agent', 'First session'] as const
 
 type StepName = (typeof stepNames)[number]
 
@@ -33,24 +33,6 @@ class Step {
   async expand(caption: string): Promise<void> {
     const trigger = this.section.getByRole('button', { name: new RegExp(`^${caption}`) })
     if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
-  }
-}
-
-class ConnectStep extends Step {
-  constructor(page: Page) {
-    super(page, 'Connect')
-  }
-
-  byAddress(): Locator {
-    return this.section.getByRole('radio', { name: 'SSH address', exact: true })
-  }
-
-  continue(): Locator {
-    return this.button('Continue')
-  }
-
-  get identity(): GitIdentity {
-    return new GitIdentity(this.section)
   }
 }
 
@@ -225,36 +207,27 @@ class FirstRunStep extends Step {
 }
 
 export class OnboardingWizard {
-  readonly connect: ConnectStep
   readonly repository: RepositoryStep
   readonly agent: AgentStep
   readonly firstRun: FirstRunStep
 
   constructor(readonly page: Page) {
-    this.connect = new ConnectStep(page)
     this.repository = new RepositoryStep(page)
     this.agent = new AgentStep(page)
     this.firstRun = new FirstRunStep(page)
   }
 
   /**
-   * Opens the dashboard on the member's tokened URL. An unlinked gateway
-   * routes itself to the wizard; a linked one is already past it, and the
-   * command palette offers no way back, so its address is the way in.
+   * Opens the wizard by its address on the member's tokened URL. The member
+   * must be signed in already (harness/setup.ts): an unlinked gateway shows
+   * the sign-in screen, which the suite cannot finish without a relay.
    */
   static async open(page: Page, url: string): Promise<OnboardingWizard> {
-    const wizard = new OnboardingWizard(page)
-    await page.goto(url)
-    const heading = page.getByRole('heading', { name: 'Onboarding', exact: true })
-    const live = page.getByRole('button', { name: /, Live$/ })
-    await expect(heading.or(live).first()).toBeAttached()
-    if (!(await heading.count())) {
-      const address = new URL(url)
-      address.searchParams.set('page', 'onboarding')
-      await page.goto(address.toString())
-    }
-    await expect(heading).toBeAttached()
-    return wizard
+    const address = new URL(url)
+    address.searchParams.set('page', 'onboarding')
+    await page.goto(address.toString())
+    await expect(page.getByRole('heading', { name: 'Onboarding', exact: true })).toBeAttached()
+    return new OnboardingWizard(page)
   }
 
   /** The step the header marks as current. */

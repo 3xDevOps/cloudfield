@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, render } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { LaunchSplash } from '@/components/launch-splash'
@@ -6,6 +9,26 @@ import { useStore } from '@/store'
 import logoSource from '../../public/cloudfield-logo-small.svg?raw'
 
 const shellWindow = window as Window & { aetherDesktop?: AetherDesktop }
+
+/** Holds the app's idle callbacks back until the returned call runs them. */
+function holdIdle() {
+  const pending: IdleRequestCallback[] = []
+  vi.spyOn(window, 'requestIdleCallback').mockImplementation((callback) => pending.push(callback))
+  return () => act(() => pending.splice(0).forEach((callback) => callback({ didTimeout: false, timeRemaining: () => 0 })))
+}
+
+function fakeCanvas() {
+  const context = {
+    setTransform: () => {},
+    clearRect: vi.fn(),
+    beginPath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    stroke: () => {},
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+  return context
+}
 
 describe('LaunchSplash', () => {
   beforeEach(() => {
@@ -172,18 +195,132 @@ describe('LaunchSplash', () => {
     vi.doUnmock('../../public/cloudfield-logo-small.svg?raw')
   })
 
-  it('sleeps until the wake, then stops drawing the field when it unmounts', () => {
-    const context = {
-      setTransform: () => {},
-      clearRect: vi.fn(),
-      beginPath: () => {},
-      moveTo: () => {},
-      lineTo: () => {},
-      stroke: () => {},
+  /** The sign-in screen's logo, and its words 40px under it; `lockup.box` is where the lockup is drawn. */
+  function landingTarget() {
+    const target = document.body.appendChild(document.createElement('div'))
+    target.dataset.splashTarget = ''
+    const words = target.appendChild(document.createElement('div'))
+    words.className = 'signin-rise'
+    const lockup = { box: new DOMRect(397, 326, 486, 96) }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === target) return new DOMRect(540, 160, 200, 40)
+      if (this === words) return new DOMRect(440, 240, 400, 120)
+      return this.classList.contains('launch-splash__lockup') ? lockup.box : new DOMRect()
+    })
+    return { target, lockup }
+  }
+
+  it('holds the sign-in screen back while it plays and lands its lockup on that screen\'s logo', () => {
+    const { target, lockup: glide } = landingTarget()
+    const idle = holdIdle()
+    const canvas = fakeCanvas()
+    useStore.setState({ hydrated: true })
+    try {
+      const { container } = render(<LaunchSplash />)
+      const splash = container.firstElementChild!
+      expect(document.documentElement.dataset.splash).toBe('')
+
+      // Nothing plays while the app is still busy starting.
+      act(() => vi.advanceTimersByTime(300))
+      expect(splash.className).toBe('launch-splash')
+      idle()
+      expect(splash.className).toBe('launch-splash launch-splash--playing')
+
+      // A fast hydrate does not cut the opening short when there is somewhere to land.
+      act(() => vi.advanceTimersByTime(1439))
+      expect(splash.classList.contains('launch-splash--landing')).toBe(false)
+      act(() => vi.advanceTimersByTime(1))
+      expect(splash.classList.contains('launch-splash--landing')).toBe(true)
+      expect(splash.classList.contains('launch-splash--leaving')).toBe(false)
+      const lockup = container.querySelector<HTMLElement>('.launch-splash__lockup')!
+      expect(lockup.style.transform).toMatch(/^translate\(0px, -194px\) translateY\(-3vh\) scale\(0\.4115\d*\)$/)
+
+      // The field stops drawing for the glide.
+      const drawn = canvas.clearRect.mock.calls.length
+      act(() => vi.advanceTimersByTime(100))
+      expect(canvas.clearRect.mock.calls.length).toBe(drawn)
+
+      // The words rise once the lockup is drawn above them, however late
+      // its frames come; the logo waits for the glide's end.
+      act(() => vi.advanceTimersByTime(400))
+      expect(document.documentElement.dataset.splash).toBe('')
+      glide.box = new DOMRect(430, 200, 420, 82)
+      act(() => vi.advanceTimersByTime(16))
+      expect(document.documentElement.dataset.splash).toBe('')
+      glide.box = new DOMRect(465, 158, 350, 69)
+      act(() => vi.advanceTimersByTime(16))
+      expect(document.documentElement.dataset.splash).toBe('rise')
+      act(() => lockup.querySelector('path')!.dispatchEvent(new Event('transitionend', { bubbles: true })))
+      expect(splash.classList.contains('launch-splash--landed')).toBe(false)
+      // At the glide's end the screen's logo shows under the lockup, which fades out.
+      act(() => lockup.dispatchEvent(new Event('transitionend')))
+      expect(splash.classList.contains('launch-splash--landed')).toBe(true)
+      expect('splash' in document.documentElement.dataset).toBe(false)
+      act(() => vi.advanceTimersByTime(159))
+      expect(container.firstElementChild).toBe(splash)
+      act(() => vi.advanceTimersByTime(1))
+      expect(container.firstElementChild).toBeNull()
+    } finally {
+      target.remove()
     }
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+  })
+
+  it('ends a glide that reports no end 100ms after its 520ms', () => {
+    const { target } = landingTarget()
+    const idle = holdIdle()
+    useStore.setState({ hydrated: true })
+    try {
+      const { container } = render(<LaunchSplash />)
+      idle()
+      act(() => vi.advanceTimersByTime(1440))
+      expect(container.querySelector('.launch-splash--landing')).not.toBeNull()
+      act(() => vi.advanceTimersByTime(619))
+      expect(container.querySelector('.launch-splash--landed')).toBeNull()
+      act(() => vi.advanceTimersByTime(1))
+      expect(container.querySelector('.launch-splash--landed')).not.toBeNull()
+      act(() => vi.advanceTimersByTime(160))
+      expect(container.firstElementChild).toBeNull()
+    } finally {
+      target.remove()
+    }
+  })
+
+  it('glides at 2500ms without playing when the app is never idle', () => {
+    const { target } = landingTarget()
+    holdIdle()
+    useStore.setState({ hydrated: true })
+    try {
+      const { container } = render(<LaunchSplash />)
+      const splash = container.firstElementChild!
+      act(() => vi.advanceTimersByTime(2499))
+      expect(splash.className).toBe('launch-splash')
+      act(() => vi.advanceTimersByTime(1))
+      expect(splash.className).toBe('launch-splash launch-splash--landing')
+    } finally {
+      target.remove()
+    }
+  })
+
+  it('marks nothing on the page in a browser tab, so the sign-in screen shows at once', () => {
+    delete shellWindow.aetherDesktop
+    render(<LaunchSplash />)
+    expect('splash' in document.documentElement.dataset).toBe(false)
+  })
+
+  it('keeps the sign-in screen still under reduced motion', () => {
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../index.css'), 'utf8')
+    const reduced = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n {2}\}/g)].map((m) => m[1]).join('\n')
+    expect(reduced).toMatch(/\.signin-rise > \* \{\s*animation: none;/)
+  })
+
+  it('sleeps until the wake after the app goes idle, then stops drawing the field when it unmounts', () => {
+    const idle = holdIdle()
+    const context = fakeCanvas()
     const { unmount } = render(<LaunchSplash />)
 
+    act(() => vi.advanceTimersByTime(1000))
+    expect(context.clearRect).toHaveBeenCalledTimes(1)
+    idle()
     act(() => vi.advanceTimersByTime(800))
     expect(context.clearRect).toHaveBeenCalledTimes(1)
     act(() => vi.advanceTimersByTime(200))
