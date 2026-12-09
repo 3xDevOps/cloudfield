@@ -1480,10 +1480,12 @@ func TestConfigImportRequiresReadDeadlineSupport(t *testing.T) {
 	}
 }
 
-func TestCapabilitiesAdvertiseRunReposOnlyForAServerWithTheFeature(t *testing.T) {
+func TestCapabilitiesAdvertiseOnlyTheServersFeatures(t *testing.T) {
 	for features, want := range map[string][]string{
-		"":                        {"*"},
-		protocol.FeatureMultiRepo: {"*", protocol.CapabilityRunRepos},
+		"":                         {"*"},
+		protocol.FeatureMultiRepo:  {"*", protocol.CapabilityRunRepos},
+		protocol.FeatureFileOps:    {"*", protocol.CapabilityFileOps},
+		protocol.FeatureFileSearch: {"*", protocol.CapabilityFileSearch},
 	} {
 		backend := &stubBackend{}
 		if features != "" {

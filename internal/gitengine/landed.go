@@ -1,0 +1,191 @@
+package gitengine
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// landedPathLimit is how many changed paths narrow the walk of the base
+// branch; past it every commit of the branch is tried.
+const landedPathLimit = 500
+
+// landedCacheLimit bounds the remembered answers; past it they are
+// dropped and read again.
+const landedCacheLimit = 4096
+
+type landedKey struct{ repo, base, tip string }
+
+// landedSeen is how far along the base branch a tip was tried.
+type landedSeen struct {
+	through string
+	landed  bool
+}
+
+type landedCache struct {
+	mu   sync.Mutex
+	seen map[landedKey]landedSeen
+}
+
+func (c *landedCache) get(key landedKey) landedSeen {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seen[key]
+}
+
+func (c *landedCache) put(key landedKey, seen landedSeen) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen == nil || len(c.seen) >= landedCacheLimit {
+		c.seen = make(map[landedKey]landedSeen)
+	}
+	c.seen[key] = seen
+}
+
+// Landed reports whether branch base of ws holds everything commit tip
+// changed: tip is in its history, or merging tip into one of its commits
+// changes nothing, which is how a squash, a rebase or a merge queue lands
+// it. It reads the server's repository only, so it knows what the last
+// mirror refresh or push brought. A repository, branch or commit the
+// server does not have is not landed.
+//
+// When ctx ends first the answer is false and the next call goes on from
+// where this one stopped.
+func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip string) (bool, error) {
+	ref, err := workspaceBranchRef(base)
+	if err != nil || !isSHA(tip) {
+		return false, nil
+	}
+	repo, err := e.existingRepoPath(ws)
+	if errors.Is(err, ErrRepoNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	baseTip := readRefBestEffort(ctx, e, repo, ref)
+	if baseTip == "" || readRefBestEffort(ctx, e, repo, tip+"^{commit}") == "" {
+		return false, nil
+	}
+	key := landedKey{repo: repo, base: base, tip: tip}
+	seen := e.landed.get(key)
+	if seen.landed || seen.through == baseTip {
+		return seen.landed, nil
+	}
+	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, seen.through)
+	if through != "" {
+		e.landed.put(key, landedSeen{through: through, landed: landed})
+	}
+	if err != nil && ctx.Err() != nil {
+		return false, nil
+	}
+	return landed, err
+}
+
+// errNoMergeTree is Git before 2.38, which has no merge-tree --write-tree
+// and so cannot tell a squash from unmerged work.
+var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
+
+// landedSince tries the tip of the base branch, then its commits after
+// from, oldest first, and returns the last one it tried.
+func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from string) (bool, string, error) {
+	if e.isAncestorGit(ctx, repo, tip, baseTip) {
+		return true, baseTip, nil
+	}
+	fork, err := e.git(ctx, repo, "merge-base", tip, baseTip)
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return false, baseTip, nil
+		}
+		return false, "", err
+	}
+	changed, err := e.git(ctx, repo, "diff", "--no-renames", "--name-only", "-z", fork, tip)
+	if err != nil {
+		return false, "", err
+	}
+	if changed == "" {
+		return true, baseTip, nil
+	}
+	// A base branch rewritten since from starts over at the fork.
+	if from == "" || !e.isAncestorGit(ctx, repo, from, baseTip) {
+		from = fork
+	}
+	// Only a commit that touches what tip changed can change the outcome.
+	args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", from + ".." + baseTip}
+	if paths := strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00"); len(paths) <= landedPathLimit {
+		args = append(append(args, "--"), paths...)
+	}
+	commits, err := e.git(ctx, repo, args...)
+	if err != nil {
+		return false, "", err
+	}
+	baseTree, err := e.git(ctx, repo, "rev-parse", baseTip+"^{tree}")
+	if err != nil {
+		return false, "", err
+	}
+	// The merges are written to a store of their own, so the repository
+	// keeps none of them.
+	scratch, err := os.MkdirTemp("", "cloudfield-landed-")
+	if err != nil {
+		return false, "", err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	objects, err := filepath.Abs(filepath.Join(repo, "objects"))
+	if err != nil {
+		return false, "", err
+	}
+	// An alternates file, not GIT_ALTERNATE_OBJECT_DIRECTORIES, which git
+	// splits on ':', a character a data directory may hold.
+	if err = os.Mkdir(filepath.Join(scratch, "info"), 0o700); err != nil {
+		return false, "", err
+	}
+	if err = os.WriteFile(filepath.Join(scratch, "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+		return false, "", err
+	}
+	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+scratch)
+	holds := func(commit, tree string) (bool, error) {
+		merged, mergeErr := e.gitIn(ctx, repo, env, "merge-tree", "--write-tree", "--no-messages", commit, tip)
+		var exit *exec.ExitError
+		switch {
+		case mergeErr == nil:
+			return merged == tree, nil
+		case !errors.As(mergeErr, &exit) || ctx.Err() != nil:
+			return false, mergeErr
+		case exit.ExitCode() == 1:
+			return false, nil
+		case exit.ExitCode() == 129:
+			return false, errNoMergeTree
+		}
+		return false, mergeErr
+	}
+	// Work merged a moment ago is in the newest commit, the last the walk
+	// would reach.
+	through := from
+	held, err := holds(baseTip, baseTree)
+	for _, line := range strings.Split(commits, "\n") {
+		commit, tree, ok := strings.Cut(line, " ")
+		if held || err != nil {
+			break
+		}
+		if !ok || commit == baseTip {
+			continue
+		}
+		if held, err = holds(commit, tree); err == nil {
+			through = commit
+		}
+	}
+	switch {
+	case held, errors.Is(err, errNoMergeTree):
+		return held, baseTip, nil
+	case err != nil:
+		return false, through, err
+	}
+	return false, baseTip, nil
+}

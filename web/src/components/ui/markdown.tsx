@@ -97,7 +97,7 @@ function dashboardRoute(href: string | undefined): Route | undefined {
   return route.name === 'settings' && watch ? { ...route, params: { ...route.params, watch } } : route
 }
 
-function Link({ href, children }: { href?: string; children?: React.ReactNode }) {
+export function Link({ href, children }: { href?: string; children?: React.ReactNode }) {
   const open = useContext(OpenRoute)
   const route = dashboardRoute(href)
   const className = 'text-accent underline-offset-2 hover:underline'
@@ -180,7 +180,7 @@ function markPaths(parent: Root | Element) {
 
 const rehypePaths = () => markPaths
 
-const Block = memo(function Block({ source, open }: { source: string; open: boolean }) {
+const Block = memo(function Block({ source, open, components }: { source: string; open: boolean; components: Components }) {
   return (
     <Plain.Provider value={open}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypePaths]} components={components}>{source}</ReactMarkdown>
@@ -190,9 +190,10 @@ const Block = memo(function Block({ source, open }: { source: string; open: bool
 
 const blockEnter: Entrance = { motion: { duration: '--duration-270', easing: '--ease-enter' }, blur: true }
 
-/** While `live`, each block that appears after the first render fades in from a blur, and code in the last block stays unhighlighted until another block follows. A `muted` text is the agent's own reasoning. */
-export function Markdown({ text, live = false, muted = false }: { text: string; live?: boolean; muted?: boolean }) {
+/** While `live`, each block that appears after the first render fades in from a blur, and code in the last block stays unhighlighted until another block follows. A `muted` text is the agent's own reasoning. `overrides` replaces how elements render; keep it stable, or every block renders again. */
+export function Markdown({ text, live = false, muted = false, overrides }: { text: string; live?: boolean; muted?: boolean; overrides?: Components }) {
   const blocks = useMemo(() => lexer(text).map((token) => token.raw).filter((raw) => raw.trim()), [text])
+  const merged = useMemo(() => ({ ...components, ...overrides }), [overrides])
   const root = useRef<HTMLDivElement>(null)
   const shown = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -205,7 +206,7 @@ export function Markdown({ text, live = false, muted = false }: { text: string; 
   })
   return (
     <div ref={root} data-slot="markdown" className={cn('markdown break-words', muted ? 'text-ui-sm text-muted' : 'text-prose text-text')}>
-      {blocks.map((raw, index) => <Block key={index} source={raw} open={live && index === blocks.length - 1} />)}
+      {blocks.map((raw, index) => <Block key={index} source={raw} open={live && index === blocks.length - 1} components={merged} />)}
     </div>
   )
 }

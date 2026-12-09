@@ -41,14 +41,19 @@ func (s *scriptedSub) Close() error {
 	return nil
 }
 
-// scriptedBus hands out one scriptedSub and forwards Publish to a real
-// bus so unrelated publishes (presence) still work.
+// scriptedBus hands out one scriptedSub to every subscription that takes
+// the run.status events it scripts, and forwards the rest, and Publish,
+// to a real bus so the server's own followers and unrelated publishes
+// (presence) still work.
 type scriptedBus struct {
 	events.Bus
 	sub *scriptedSub
 }
 
-func (b *scriptedBus) Subscribe(context.Context, events.SubscribeOptions) (events.Subscription, error) {
+func (b *scriptedBus) Subscribe(ctx context.Context, opts events.SubscribeOptions) (events.Subscription, error) {
+	if !opts.Filter.Matches(events.Event{Type: events.TypeRunStatus}) {
+		return b.Bus.Subscribe(ctx, opts)
+	}
 	return b.sub, nil
 }
 

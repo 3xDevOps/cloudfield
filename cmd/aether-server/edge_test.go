@@ -53,9 +53,9 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out.String(), "\n")
-	code := strings.TrimSuffix(strings.TrimPrefix(lines[len(lines)-2], "  aether link --claim "), " --edge https://edge.example")
+	code := strings.TrimSuffix(strings.TrimPrefix(lines[len(lines)-2], "  cloudfield link --claim "), " --edge https://edge.example")
 	zone, _ := time.Now().Zone()
-	if len(lines) != 5 || !strings.HasPrefix(code, id+"-") || lines[2] != "  aether login --edge https://edge.example" ||
+	if len(lines) != 5 || !strings.HasPrefix(code, id+"-") || lines[2] != "  cloudfield login --edge https://edge.example" ||
 		!strings.HasPrefix(lines[0], "claim link: aether://claim?edge=https%3A%2F%2Fedge.example&server="+id+"#"+strings.TrimPrefix(code, id+"-")+" (valid for 30 min, until ") ||
 		!strings.HasSuffix(lines[0], " "+zone+", 5 attempts)") ||
 		lines[1] != "on your computer, paste it into the Cloudfield app: Connect, Cloudfield relay; in a terminal:" {

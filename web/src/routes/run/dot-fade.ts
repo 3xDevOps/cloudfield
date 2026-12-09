@@ -232,8 +232,8 @@ export function useDotFade(ref: RefObject<HTMLElement | null>) {
       schedule()
     }
 
-    // Moves are read on the strip itself: ControlButton captures the pointer during a hold, and a
-    // touch is captured by the element it started on, so a drag's moves still arrive here.
+    // Moves are read on the strip itself: a touch is captured by the element it started on, so a
+    // drag's moves still arrive here.
     const listening = new AbortController()
     const { signal } = listening
     strip.addEventListener('pointermove', move, { signal })

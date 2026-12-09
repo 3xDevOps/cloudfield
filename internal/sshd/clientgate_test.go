@@ -118,7 +118,7 @@ func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 	if client == "" {
 		client = "older than " + gateFloor
 	}
-	wantMessage := "this aether is " + client + " and the server runs " + gateRelease +
+	wantMessage := "this client is " + client + " and the server runs " + gateRelease +
 		"; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
 	if perr.Message != wantMessage {
 		t.Errorf("message = %q\nwant      %q", perr.Message, wantMessage)
@@ -482,7 +482,7 @@ func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
 			if client == "" {
 				client = "older than " + release
 			}
-			want := "this aether is " + client + " and the server runs " + release + "; update this client first: " + c.fix +
+			want := "this client is " + client + " and the server runs " + release + "; update this client first: " + c.fix +
 				" or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
 			if data.Command != protocol.UpdateCommand || perr.Message != want {
 				t.Errorf("command = %q, message = %q\nwant %q, %q", data.Command, perr.Message, protocol.UpdateCommand, want)

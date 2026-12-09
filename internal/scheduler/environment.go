@@ -207,6 +207,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			if loginErr != nil {
 				return nil, loginErr
 			}
+			for i := range logins {
+				logins[i] = s.pinned(logins[i])
+			}
 			plan.Mounts = append(plan.Mounts, logins...)
 		}
 		if purpose == EnvironmentPurposeRun && run != nil && run.AccountMemberID != "" && run.AccountMemberID != member.ID {
@@ -666,13 +669,22 @@ func (s *Scheduler) loginMounts(ctx context.Context, launcher, account domain.Me
 		if prepareErr := s.cfg.Homes.PrepareLoginMountpoint(launcher, login.rel, login.dir); prepareErr != nil {
 			return nil, fmt.Errorf("scheduler: %w", prepareErr)
 		}
-		mounts = append(mounts, runtime.Mount{
-			HostPath:      ownerHome,
-			Subpath:       login.rel,
-			ContainerPath: path.Join(home, login.rel),
-		})
+		m := runtime.Mount{HostPath: ownerHome, Subpath: login.rel, ContainerPath: path.Join(home, login.rel)}
+		if !login.dir {
+			m = s.pinned(m)
+		}
+		mounts = append(mounts, m)
 	}
 	return mounts, nil
+}
+
+// pinned marks a login file mounted over its own path as MountPinned when
+// sessions, and with them every container that mounts it, run in VMs.
+func (s *Scheduler) pinned(m runtime.Mount) runtime.Mount {
+	if s.sessionVMs() {
+		m.Kind = runtime.MountPinned
+	}
+	return m
 }
 
 // accountConfigMounts writes a copy of the launcher's account config,
@@ -1071,7 +1083,7 @@ func (s *Scheduler) pinnedLogins(ctx context.Context, member domain.MemberID, ho
 			if pathErr != nil || dir {
 				continue
 			}
-			pins = append(pins, runtime.Mount{HostPath: homePath, Subpath: rel, ContainerPath: target})
+			pins = append(pins, s.pinned(runtime.Mount{HostPath: homePath, Subpath: rel, ContainerPath: target}))
 		}
 	}
 	return pins, nil

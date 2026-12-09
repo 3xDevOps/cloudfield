@@ -19,7 +19,7 @@ export interface Keybinding {
   when?: (event: KeyboardEvent) => boolean
 }
 
-const mac = parseKeybinding('$mod+a')[0]![0].includes('Meta')
+export const mac = parseKeybinding('$mod+a')[0]![0].includes('Meta')
 
 function inBrowser(event: KeyboardEvent): boolean {
   return event.target instanceof HTMLElement && event.target.closest('[data-browser]') !== null
@@ -155,7 +155,7 @@ const keyLabels: Record<string, string> = { Space: 'Space', Escape: 'Esc', Enter
 export function formatKeys(keys: string): string {
   return parseKeybinding(keys)
     .map(([required, , key]) => {
-      const name = keyLabels[String(key)] ?? (required.length > 0 ? String(key).replace(/^Digit/, '').toUpperCase() : String(key))
+      const name = keyLabels[String(key)] ?? (required.length > 0 ? String(key).replace(/^(Digit|Key)/, '').toUpperCase() : String(key))
       const parts = [...required.map((modifier) => modifierLabels[modifier] ?? modifier), name]
       return mac && parts[0] === '⌘' ? `⌘${parts.slice(1).join('+')}` : parts.join('+')
     })

@@ -19,15 +19,18 @@ func TestPrintSlack(t *testing.T) {
 			return printSlackCode(w, protocol.SlackLinkResult{Code: "ABCD-EFGH", ExpiresAt: now.Add(10 * time.Minute).UTC().Format(time.RFC3339),
 				Bot: "aether", Team: "Acme"}, now)
 		}, "Send this code to aether in Slack workspace Acme in a direct message:\n  ABCD-EFGH   one use, expires in 10 minutes\n"},
-		{"not set up", func(w *strings.Builder) error { return printSlackStatus(w, protocol.SlackStatusResult{}) },
-			"This server has no Slack bot; an admin sets one up with: sudo aether-server slack setup (docs/slack.md)\n"},
+		{"not set up", func(w *strings.Builder) error { return printSlackStatus(w, protocol.SlackStatusResult{}, "v0.10.0") },
+			"This server has no Slack bot; an admin sets one up with: sudo cloudfield-server slack setup (docs/slack.md)\n"},
+		{"not set up, on a host older than cloudfield-server", func(w *strings.Builder) error {
+			return printSlackStatus(w, protocol.SlackStatusResult{}, "v0.8.7-beta.14")
+		}, "This server has no Slack bot; an admin sets one up with: sudo aether-server slack setup (docs/slack.md)\n"},
 		{"not linked", func(w *strings.Builder) error {
-			return printSlackStatus(w, protocol.SlackStatusResult{Configured: true, Error: "slack: auth.test: invalid_auth"})
+			return printSlackStatus(w, protocol.SlackStatusResult{Configured: true, Error: "slack: auth.test: invalid_auth"}, "v0.10.0")
 		}, "Slack bot  (unknown yet) in workspace (unknown yet), not connected: slack: auth.test: invalid_auth\n" +
 			named("Your link  none; link your Slack account with: cloudfield slack link\n")},
 		{"linked", func(w *strings.Builder) error {
 			return printSlackStatus(w, protocol.SlackStatusResult{Configured: true, Connected: true, Bot: "aether", Team: "Acme",
-				Link: &protocol.SlackLink{UserID: "U1", TeamID: "T1", LinkedAt: now.UTC().Format(time.RFC3339)}})
+				Link: &protocol.SlackLink{UserID: "U1", TeamID: "T1", LinkedAt: now.UTC().Format(time.RFC3339)}}, "v0.10.0")
 		}, named("Slack bot  aether in workspace Acme, connected\nYour link  Slack user U1, since 2026-10-25\nUnlink it: cloudfield slack unlink\n")},
 	} {
 		var out strings.Builder

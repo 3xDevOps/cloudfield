@@ -318,11 +318,9 @@ func TestKnowledgeUsageOrSignInRefusalKeepsTheLaunch(t *testing.T) {
 	}
 	t.Run("usage limit", func(t *testing.T) {
 		e, run := launch(t, acpmock.PromptUsageLimit)
-		waitFor(t, "the usage limit", func() bool {
-			e.sched.mu.Lock()
-			defer e.sched.mu.Unlock()
-			return e.sched.runs[run.ID] != nil && e.sched.runs[run.ID].usageLimit != ""
-		})
+		// The usage-limit mark lasts only until the move acts on it; the
+		// move's report stays.
+		waitFor(t, "the usage limit", func() bool { return e.sched.UsageLimited(run.ID) })
 		if items := waitItems(t, e.sched, run.ID, "the session's items", func([]acphost.Item) bool { return true }); sentTaskFailure(items) {
 			t.Fatalf("items %+v, want the launch kept", items)
 		}

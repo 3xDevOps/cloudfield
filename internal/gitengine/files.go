@@ -168,26 +168,9 @@ func (e *Engine) listTreeAt(ctx context.Context, repoPath, rev, dir string, regu
 }
 
 func (e *Engine) listCheckout(ctx context.Context, run domain.RunID, checkout, dir string) ([]TreeEntry, error) {
-	var pathspec []string
-	if dir != "" {
-		pathspec = []string{"--", strings.TrimSuffix(dir, "/") + "/"}
-	}
-	output, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, append([]string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, pathspec...)...)
+	records, err := e.checkoutPaths(ctx, run, checkout, dir)
 	if err != nil {
 		return nil, err
-	}
-	// Ignored files such as an uploaded .env are listed; --directory reports a
-	// wholly ignored folder such as node_modules as one "name/" record, which
-	// is skipped rather than walked.
-	ignored, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}, pathspec...)...)
-	if err != nil {
-		return nil, err
-	}
-	records := strings.Split(output, "\x00")
-	for _, record := range strings.Split(ignored, "\x00") {
-		if !strings.HasSuffix(record, "/") {
-			records = append(records, record)
-		}
 	}
 	root, err := e.openCheckoutRoot(checkout)
 	if err != nil {
@@ -675,6 +658,11 @@ func fileRevision(content []byte) string {
 	sum := sha256.Sum256(content)
 	return fmt.Sprintf("%x", sum[:])
 }
+
+// stagedFilePrefix names the file a save writes beside its target before
+// the rename; earlier releases wrote .aether-file-.
+const stagedFilePrefix = ".cloudfield-file-"
+
 func writeCheckoutFile(e *Engine, checkout, name string, content io.Reader, revision string) (FileRead, error) {
 	root, err := e.openCheckoutRoot(checkout)
 	if err != nil {
@@ -705,7 +693,7 @@ func writeCheckoutFile(e *Engine, checkout, name string, content io.Reader, revi
 		}
 		mode = oldInfo.Mode().Perm()
 	}
-	tmp := ".aether-file-" + rand.Text()
+	tmp := stagedFilePrefix + rand.Text()
 	file, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return FileRead{}, fmt.Errorf("gitengine: stage checkout file: %w", err)
@@ -789,7 +777,7 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 	if err != nil {
 		return FileRead{}, err
 	}
-	scratch, err := os.MkdirTemp("", "aether-file-index-")
+	scratch, err := os.MkdirTemp("", "cloudfield-file-index-")
 	if err != nil {
 		return FileRead{}, fmt.Errorf("gitengine: create file index: %w", err)
 	}
@@ -892,7 +880,7 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	defer cancel()
 
-	dir, err := os.MkdirTemp("", "aether-file-diff-")
+	dir, err := os.MkdirTemp("", "cloudfield-file-diff-")
 	if err != nil {
 		return Patch{}, fmt.Errorf("gitengine: scratch index for session %s: %w", run, err)
 	}

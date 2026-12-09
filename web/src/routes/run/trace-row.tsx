@@ -32,6 +32,7 @@ export interface TraceGeometry {
   /** Pixels per axis millisecond. */
   scale: number
   track: number
+  pane: number
   wide: boolean
 }
 
@@ -119,7 +120,7 @@ function placed(axis: Axis, from: number, to: number | null): React.CSSPropertie
   return { left: `min(${trackX(a0)}, calc(100% - 2px))`, width: `max(2px, calc((${a1} - ${a0}) * var(--trace-scale) * 1px))` }
 }
 
-function Bar({ span, axis, wide }: { span: Span; axis: Axis; wide: boolean }) {
+function Bar({ span, axis }: { span: Span; axis: Axis }) {
   const parent = span.children.length > 0
   return (
     <>
@@ -136,7 +137,7 @@ function Bar({ span, axis, wide }: { span: Span; axis: Axis; wide: boolean }) {
         <span
           key={i}
           aria-hidden
-          className={cn('absolute top-1/2 -translate-y-1/2 rounded-[2px]', wide ? 'h-1.5' : 'h-1', segmentClass[segment.tone])}
+          className={cn('absolute top-1/2 h-1.5 -translate-y-1/2 rounded-[2px]', segmentClass[segment.tone])}
           style={placed(axis, segment.from, segment.to)}
         />
       ))}
@@ -189,7 +190,6 @@ function Duration({ span }: { span: Span }) {
   return <>{spanDuration(span, now)}</>
 }
 
-const indent = 14
 const maxIndentLevel = 6
 
 function Trailing({ row }: { row: TraceRow }) {
@@ -244,9 +244,9 @@ function sameRow(a: RowProps, b: RowProps): boolean {
 
 export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, selected, slowest, fresh, onActivate, onToggle, register }: RowProps) {
   const { span } = row
-  const { wide, axis } = geometry
+  const { wide, axis, pane, track } = geometry
   const duration = span.end === null ? undefined : spanDuration(span, 0)
-  const pad = (Math.min(row.level, maxIndentLevel) - 1) * indent + (wide ? 8 : 10)
+  const pad = (Math.min(row.level, maxIndentLevel) - 1) * (wide ? 14 : 10) + 8
   return (
     <div
       ref={(element) => register(row.key, element)}
@@ -266,28 +266,27 @@ export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, 
       }}
       className={cn(
         focusRingInset,
-        'group/row relative cursor-default hover:bg-hover data-selected:bg-selection',
-        wide ? 'flex h-7.5 coarse:h-11' : 'h-11.5 coarse:h-13',
+        'group/row relative flex h-7.5 cursor-default hover:bg-hover data-selected:bg-selection coarse:h-11',
         fresh && 'animate-entrance motion-reduce:animate-none',
       )}
     >
-      <div className={cn('flex min-w-0 items-center gap-2', wide ? 'h-full w-64 shrink-0 pr-3' : 'h-7 pr-2.5')} style={{ paddingLeft: pad }}>
+      <div className="flex h-full min-w-0 shrink-0 items-center gap-2 pr-3" style={{ width: pane, paddingLeft: pad }}>
         <RowLabel row={row} wide={wide} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <Trailing row={row} />
           {!wide && slowest && <span aria-hidden className="size-1.5 rounded-full bg-icon-faint" />}
           {!wide && span.kind !== 'notice' && (
-            <span className={cn('text-ui-xs tabular-nums', span.status === 'failed' ? 'text-state-failed' : 'text-muted')}>
+            <span className={cn('min-w-11 text-right text-ui-xs tabular-nums', span.status === 'failed' ? 'text-state-failed' : 'text-muted')}>
               {duration ?? <Duration span={span} />}
             </span>
           )}
         </span>
       </div>
-      <div className={cn('absolute overflow-hidden', wide ? 'inset-y-0 left-64 right-4' : 'inset-x-2.5 bottom-2 h-2.5')}>
-        <div className={cn('absolute inset-x-0', wide ? 'top-1/2 h-3.5 -translate-y-1/2' : 'inset-y-0')}>
-          <Bar span={span} axis={axis} wide={wide} />
+      <div className="absolute inset-y-0 overflow-hidden" style={{ left: pane, width: track }}>
+        <div className="absolute inset-x-0 top-1/2 h-3.5 -translate-y-1/2">
+          <Bar span={span} axis={axis} />
         </div>
-        {span.laneError && (
+        {wide && span.laneError && (
           <span className="absolute inset-y-0 left-1.5 flex max-w-[60%] items-center text-ui-xs text-state-failed">
             <span className="truncate">Status history not read: {span.laneError}</span>
           </span>

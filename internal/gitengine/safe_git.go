@@ -442,6 +442,7 @@ func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objec
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.fsmonitor=false",
 		"-c", "core.splitIndex=false",
+		"-c", "core.untrackedCache=false",
 		"-c", "diff.external=",
 		"-c", "diff.ignoreSubmodules=dirty",
 		"-c", "submodule.recurse=false",

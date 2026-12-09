@@ -133,6 +133,9 @@ type Engine struct {
 	watches     map[domain.RunID]watcher
 	registry    map[domain.RunID]runInfo
 	closed      bool
+	// beforeIndexSeed, set by tests only, runs as a staging index is
+	// about to be seeded from the checkout's index.
+	beforeIndexSeed func()
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.
@@ -142,11 +145,16 @@ type Engine struct {
 	fileWriteMu sync.Mutex
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
-	snapshotLocks map[domain.RunID]*sync.Mutex
+	snapshotLocks map[domain.RunID]ctxMutex
+	landed        landedCache
 	// publishLocks run one publish at a time per session. mu guards the map.
 	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
 	runStoreLocks map[domain.RunID]*storeLocks
+	// objectChecks holds, under mu, each run's record of its checkout's
+	// checked packs; checkTurns runs their checks in turn.
+	objectChecks map[domain.RunID]*objectCheck
+	checkTurns   checkTurns
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.
@@ -214,6 +222,13 @@ type Engine struct {
 	// publishIndexing how long it may be indexed once it has arrived.
 	publishIdle     time.Duration
 	publishIndexing time.Duration
+	// vmSnapshot bounds a diff snapshot in a VM.
+	vmSnapshot time.Duration
+	// vmRecordStep bounds each step of the server's record of a VM's
+	// snapshot; the copy of its objects ends only once they stop arriving.
+	vmRecordStep time.Duration
+	// searches holds a token for each files.search reading files.
+	searches chan struct{}
 }
 
 // New validates cfg, applies defaults, and creates the repos and checkouts
@@ -269,7 +284,7 @@ func New(cfg Config) (*Engine, error) {
 		view:               view,
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
-		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		snapshotLocks:      make(map[domain.RunID]ctxMutex),
 		publishLocks:       make(map[domain.RunID]*sync.Mutex),
 		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
 		pushGates:          make(map[domain.WorkspaceID]*pushGate),
@@ -285,9 +300,12 @@ func New(cfg Config) (*Engine, error) {
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
 		prepareNext:        make(map[domain.WorkspaceID]string),
+		searches:           make(chan struct{}, maxSearches),
 		refused:            make(map[domain.RunID]packRefusal),
 		publishIdle:        publishIdleTimeout,
 		publishIndexing:    publishIndexingTimeout,
+		vmSnapshot:         vmSnapshotTimeout,
+		vmRecordStep:       snapshotTimeout,
 	}
 	if err = e.retireCheckoutAlternates(); err != nil {
 		return nil, errors.Join(err, e.Close())

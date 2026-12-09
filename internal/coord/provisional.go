@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	provisionalHeader = "Provisional report: this session ended its turn without `aether-internal report`. " +
+	provisionalHeader = "Provisional report: this session ended its turn without a report. " +
 		"A report from it supersedes this one. Its last message:\n\n"
 	// provisionalStateHeader takes the session's last needs-input, waiting
 	// or answered report, which may be an earlier turn's where the agent

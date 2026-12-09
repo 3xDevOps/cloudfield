@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -42,7 +43,7 @@ var errHostNotLinked = errors.New("the link to the primary is not connected")
 
 func hostCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(hostUsage)
+		return errors.New(named(hostUsage))
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -64,13 +65,13 @@ func hostCmd(args []string) error {
 	var yes, noService *bool
 	if sub == "join" {
 		yes = fset.Bool("yes", false, "join without asking; the code is still read from stdin")
-		noService = fset.Bool("no-service", false, "do not install and start "+serversetup.HostServiceName+".service; run `cloudfield-server host serve` yourself")
+		noService = fset.Bool("no-service", false, "do not install and start "+serversetup.HostServiceName+".service; run `"+selfupdate.ServerCommand()+" host serve` yourself")
 	}
 	if err := fset.Parse(args); err != nil {
 		return err
 	}
 	if fset.NArg() != 0 {
-		return errors.New(hostUsage)
+		return errors.New(named(hostUsage))
 	}
 	dir, err := filepath.Abs(*dataDir)
 	if err != nil {
@@ -79,7 +80,7 @@ func hostCmd(args []string) error {
 	switch sub {
 	case "join":
 		if primary == "" {
-			return errors.New(hostUsage)
+			return errors.New(named(hostUsage))
 		}
 		return hostJoin(context.Background(), os.Stdout, os.Stdin, dir, primary, *yes, *noService)
 	case "serve":
@@ -101,7 +102,7 @@ func hostJoinCodeCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(hostUsage)
+		return errors.New(named(hostUsage))
 	}
 	addr := *address
 	if addr == "" {
@@ -150,7 +151,7 @@ func currentSchema(path string) error {
 		}
 	}
 	if have < want {
-		return fmt.Errorf("the server database at %s is at schema version %d and this binary needs %d. If the server was just started or updated, it is still starting - run this again in a moment; otherwise update the server first (sudo cloudfield-server update), then run this again", path, have, want)
+		return fmt.Errorf("the server database at %s is at schema version %d and this binary needs %d. If the server was just started or updated, it is still starting - run this again in a moment; otherwise update the server first (sudo %s update), then run this again", path, have, want, selfupdate.ServerCommand())
 	}
 	return nil
 }
@@ -211,7 +212,7 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 		return err
 	}
 	if !noService && os.Geteuid() != 0 {
-		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `cloudfield-server host serve` yourself", serversetup.HostServiceName)
+		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
 	}
 	file, isFile := stdin.(*os.File)
 	tty := isFile && term.IsTerminal(int(file.Fd()))
@@ -258,7 +259,7 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 		_, _ = fmt.Fprintf(w, "joined as host %s, mode %s; the server runs %s\n", joined.HostID, joined.Mode, joined.PrimaryRelease)
 	}
 	if noService {
-		_, _ = fmt.Fprintf(w, "keep the link with:\n  cloudfield-server host serve --data-dir %s\n", dataDir)
+		_, _ = fmt.Fprintf(w, "keep the link with:\n  %s host serve --data-dir %s\n", selfupdate.ServerCommand(), dataDir)
 	} else if err := startHostService(w, dataDir); err != nil {
 		return fmt.Errorf("joined, but %w", err)
 	}
@@ -294,7 +295,7 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		start := "sudo systemctl start " + serversetup.HostServiceName
 		if _, err = os.Stat(serversetup.HostUnitPath); err != nil {
-			start = "sudo cloudfield-server host serve --data-dir " + dataDir
+			start = "sudo " + selfupdate.ServerCommand() + " host serve --data-dir " + dataDir
 		}
 		_, _ = fmt.Fprintf(w, "link: host serve has not run yet (start it with: %s)\n", start)
 		return errHostNotLinked

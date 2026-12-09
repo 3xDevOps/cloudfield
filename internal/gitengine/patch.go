@@ -144,7 +144,7 @@ func (e *Engine) livePatch(ctx context.Context, run domain.RunID, checkout, base
 	if err != nil {
 		return Patch{}, err
 	}
-	dir, err := os.MkdirTemp("", "aether-patch-")
+	dir, err := os.MkdirTemp("", "cloudfield-patch-")
 	if err != nil {
 		return Patch{}, fmt.Errorf("gitengine: scratch index for session %s: %w", run, err)
 	}

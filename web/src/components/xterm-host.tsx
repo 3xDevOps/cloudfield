@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { Terminal } from '@xterm/xterm'
+import { type ITheme, Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
@@ -261,27 +261,48 @@ function oklchRgba(color: string): string | undefined {
   return `rgba(${linear.map(channel).join(', ')}, 0.25)`
 }
 
-function primarySelectionBackground(): string | undefined {
-  const root = document.documentElement
-  const raw = getComputedStyle(root).getPropertyValue('--accent-mark').trim()
+function primarySelectionBackground(host: HTMLDivElement): string | undefined {
+  const raw = getComputedStyle(host).getPropertyValue('--accent-mark').trim()
   if (!raw) return undefined
 
   const probe = document.createElement('span')
   probe.style.color = raw
   probe.style.position = 'absolute'
-  const parent = document.body ?? root
+  const parent = document.body ?? document.documentElement
   parent.append(probe)
   const resolved = getComputedStyle(probe).color
   probe.remove()
   return rgba(resolved, 0.25) ?? rgba(raw, 0.25) ?? oklchRgba(raw)
 }
 
+/** Catppuccin Mocha's terminal colors. Bright black is the dark theme's faint
+ * text instead of Mocha's #585b70, which is 2.6:1 on the terminal's surface. */
+const ansiColors: ITheme = {
+  black: '#45475a',
+  red: '#f38ba8',
+  green: '#a6e3a1',
+  yellow: '#f9e2af',
+  blue: '#89b4fa',
+  magenta: '#f5c2e7',
+  cyan: '#94e2d5',
+  white: '#a6adc8',
+  brightBlack: '#7f849c',
+  brightRed: '#f37799',
+  brightGreen: '#89d88b',
+  brightYellow: '#ebd391',
+  brightBlue: '#74a8fc',
+  brightMagenta: '#f2aede',
+  brightCyan: '#6bd7ca',
+  brightWhite: '#bac2de',
+}
+
 function paint(host: HTMLDivElement, terminal: Terminal): void {
   const style = getComputedStyle(host)
   if (!style.backgroundColor || !style.color) return
   try {
-    const selectionBackground = primarySelectionBackground()
+    const selectionBackground = primarySelectionBackground(host)
     terminal.options.theme = {
+      ...ansiColors,
       background: style.backgroundColor,
       foreground: style.color,
       cursor: style.color,

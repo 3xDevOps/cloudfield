@@ -53,6 +53,8 @@ type cleanupRetry struct {
 	finished time.Time
 	attempts int
 	next     time.Time
+	// kept is set once a failure that kept the checkout was noted.
+	kept bool
 }
 
 func (r cleanupRetry) due(finished, now time.Time) bool {
@@ -90,16 +92,36 @@ func (s *Scheduler) cleanupDue(run domain.RunID, finished time.Time) bool {
 	return s.cleanupRetries[run].due(finished, s.cfg.Now())
 }
 
-func (s *Scheduler) cleanupFailed(run domain.RunID, finished time.Time, err error) {
+// cleanupFailed backs off r's next cleanup. The first failure that keeps
+// the checkout for its unpublished commits is noted on the session's
+// timeline, and each kept checkout is r's checkout-kept row.
+func (s *Scheduler) cleanupFailed(ctx context.Context, r *domain.Run, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.cleanupRetries == nil {
 		s.cleanupRetries = make(map[domain.RunID]cleanupRetry)
 	}
-	retry := s.cleanupRetries[run].failed(finished, s.cfg.Now())
-	s.cleanupRetries[run] = retry
-	slog.Warn("scheduler: checkout gc: capture before cleanup", "run", run,
+	retry := s.cleanupRetries[r.ID].failed(*r.FinishedAt, s.cfg.Now())
+	note := !retry.kept && errors.Is(err, gitengine.ErrCheckoutKept)
+	retry.kept = retry.kept || note
+	s.cleanupRetries[r.ID] = retry
+	s.mu.Unlock()
+	slog.Warn("scheduler: checkout gc: capture before cleanup", "run", r.ID,
 		"attempt", retry.attempts, "retry_at", retry.next, "error", err)
+	var kept []domain.PublishRefusal
+	for _, f := range gitengine.FinalFailures(err) {
+		if f.Outcome == domain.PublishCheckoutKept {
+			row := f.PublishRefusal
+			row.Failure = boundedError(f.Err)
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) > 0 {
+		s.recordKeptCheckouts(ctx, r, kept)
+	}
+	// After the rows, so a page that re-reads the session on the note finds them.
+	if note {
+		s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "Cloudfield keeps this session's checkout and tries again later: "+err.Error())
+	}
 }
 
 // captureStoppedVM captures run, whose VM stopped before the session's
@@ -282,7 +304,10 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 	if cleanup != nil {
 		// cleanup removes the checkout: its work must be on the run branch.
 		req.Uncaptured = func(ctx context.Context, refusal error) error {
-			if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil {
+			commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
+			_, commitErr := s.commitAll(commitCtx, run, "wip: "+taskLine(r.Task))
+			cancel()
+			if commitErr != nil {
 				return fmt.Errorf("scheduler: commit uncaptured checkout: %w", commitErr)
 			}
 			// Not the ordinary publish: the session has ended, and a member may
@@ -322,7 +347,10 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		// No retry can capture a checkout that is gone. Extra repositories
 		// may still hold work, so it is published before what remains of
 		// the run is removed.
-		if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil && !onlyCheckoutNotFound(commitErr) {
+		commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
+		_, commitErr := s.commitAll(commitCtx, run, "wip: "+taskLine(r.Task))
+		cancel()
+		if commitErr != nil && !onlyCheckoutNotFound(commitErr) {
 			return fmt.Errorf("scheduler: commit extra repositories: %w", commitErr)
 		}
 		if publishErr := s.cfg.Git.PublishKept(ctx, run); publishErr != nil {

@@ -157,8 +157,10 @@ func (s *Service) Repository(ctx context.Context, member domain.MemberID, fullNa
 // PullRequest is a pull request's state as GitHub reports it: open, closed
 // or merged. MergedAt is nil while it is not merged.
 type PullRequest struct {
-	URL, State string
-	MergedAt   *time.Time
+	URL, State, Title string
+	Draft             bool
+	HeadRef, BaseRef  string
+	MergedAt          *time.Time
 }
 
 // MemberPullRequestSnapshot is PullRequestSnapshot read with member's native
@@ -188,7 +190,15 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 		Number   int        `json:"number"`
 		URL      string     `json:"html_url"`
 		State    string     `json:"state"`
+		Title    string     `json:"title"`
+		Draft    bool       `json:"draft"`
 		MergedAt *time.Time `json:"merged_at"`
+		Head     struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
 	}
 	if _, err = s.get(ctx, token, "/repos/"+fullName+"/pulls/"+strconv.Itoa(number), &record); err != nil {
 		return Account{}, PullRequest{}, err
@@ -196,16 +206,79 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	if record.Number != number || record.State != "open" && record.State != "closed" {
 		return Account{}, PullRequest{}, errors.New("github: API returned invalid pull request metadata")
 	}
-	pr := PullRequest{URL: record.URL, State: record.State, MergedAt: record.MergedAt}
+	pr := PullRequest{URL: record.URL, State: record.State, Title: record.Title, Draft: record.Draft, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
 	if pr.MergedAt != nil {
 		pr.State = "merged"
 	}
 	return account, pr, nil
 }
 
+// SessionPullRequest is a pull request of Repository, an owner/name in
+// lower case, opened at CreatedAt.
+type SessionPullRequest struct {
+	Repository string
+	Number     int
+	CreatedAt  time.Time
+	PullRequest
+}
+
+// SessionPullRequests lists, oldest first, the pull requests member's
+// GitHub login opened whose description has the line agents of run end it
+// with. It is one search; search matches words, so each result is kept
+// only when that login opened it and the line is whole.
+func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberID, run domain.RunID) ([]SessionPullRequest, error) {
+	token, account, err := s.Credentials(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	marker := "Opened from Cloudfield session " + string(run)
+	query := url.Values{
+		"q":        {"is:pr author:" + account.Login + ` in:body "` + marker + `"`},
+		"sort":     {"created"},
+		"order":    {"asc"},
+		"per_page": {strconv.Itoa(pageSize)},
+	}
+	var found struct {
+		Items []struct {
+			Number        int       `json:"number"`
+			URL           string    `json:"html_url"`
+			State         string    `json:"state"`
+			Title         string    `json:"title"`
+			RepositoryURL string    `json:"repository_url"`
+			Body          string    `json:"body"`
+			CreatedAt     time.Time `json:"created_at"`
+			User          struct {
+				Login string `json:"login"`
+			} `json:"user"`
+			PullRequest *struct {
+				MergedAt *time.Time `json:"merged_at"`
+			} `json:"pull_request"`
+		} `json:"items"`
+	}
+	if _, err = s.get(ctx, token, "/search/issues?"+query.Encode(), &found); err != nil {
+		return nil, err
+	}
+	var out []SessionPullRequest
+	for _, item := range found.Items {
+		repository := strings.ToLower(strings.TrimPrefix(item.RepositoryURL, "https://api.github.com/repos/"))
+		marked := slices.ContainsFunc(strings.Split(item.Body, "\n"), func(line string) bool { return strings.TrimSpace(line) == marker })
+		if item.PullRequest == nil || item.Number <= 0 || item.State != "open" && item.State != "closed" || !validFullName(repository) ||
+			!strings.EqualFold(item.User.Login, account.Login) || !marked {
+			continue
+		}
+		pr := SessionPullRequest{Repository: repository, Number: item.Number, CreatedAt: item.CreatedAt,
+			PullRequest: PullRequest{URL: item.URL, State: item.State, Title: item.Title, MergedAt: item.PullRequest.MergedAt}}
+		if pr.MergedAt != nil {
+			pr.State = "merged"
+		}
+		out = append(out, pr)
+	}
+	return out, nil
+}
+
 func parseCredential(data []byte) (string, string, error) {
 	if len(data) == 0 {
-		return "", "", errors.New("github: no native gh login found; run cloudfield github connect")
+		return "", "", fmt.Errorf("%w; run cloudfield github connect", ErrNoLogin)
 	}
 	type user struct {
 		Token string `yaml:"oauth_token"`
