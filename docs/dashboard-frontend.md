@@ -3360,11 +3360,29 @@ The Task textarea grows as text is typed or pasted, up to 12rem; longer tasks
 scroll inside the field. A shared prompt grows without that cap so the whole
 prompt is visible.
 
+The image button under the Task box (`launch-images.tsx`), left of the
+dictation mic, attaches images; pasting or dropping images onto the box does
+the same. It takes up to eight PNG, JPEG, GIF or WebP images of at most 8 MiB
+each, shows them as thumbnails with a remove button in the button's row, and
+says why when it refuses a file. The Task help mentions images while
+they are offered: in Enhanced mode only, where the gateway serves
+`terminal.image` and `run.inject`. A Standard terminal gives the dashboard no
+sign that the agent takes input yet, and a Background session takes none.
+`run.launch` carries no images: the dashboard holds them in memory and the
+session page (`routes/run/launch-images.ts`, in any view) uploads them and
+sends them as a message without text once the task's turn (turn 1 or later)
+is in the session log, steering that turn when it still runs. A message sent
+while the agent starts would reach it ahead of the task. If the send fails, a
+toast shows the error and the images wait in the composer as attachments.
+Leaving the session page before the send holds the images until you return
+to it; reloading the page drops them, since the draft does not keep images.
+
 On desktop, clicking outside the form with a blank or whitespace-only **Task**
 saves the agent, mode and model from an edited or recovered form as launch
-defaults and discards the draft. With task text, active dictation or a launch
-in progress, the outside click slides the form away and leaves a resume
-arrow. The outside click still reaches the view behind the form. **Escape**
+defaults and discards the draft. With task text, attached images, active
+dictation or a launch in progress, the outside click slides the form away and
+leaves a resume arrow.
+The outside click still reaches the view behind the form. **Escape**
 also leaves the arrow, unless a picker handles Escape first. The arrow sits
 at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
 and **New session** restore the draft. **X** and **Cancel** discard the draft
