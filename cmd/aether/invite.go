@@ -72,7 +72,7 @@ func runInvite(args []string) error {
 		inv := res.Invitation
 		colors := attribution.ColorsFor(os.Stdout)
 		fmt.Printf("%s %s as %s until %s (invitation %s, server %s).\n", colors.Done("Invited"), inviteeOf(inv), inv.Role, inv.ExpiresAt, inv.ID, res.ServerID)
-		fmt.Printf("Send them this link. They open it and sign in with GitHub, or run %s then %s:\n  %s\n",
+		fmt.Printf("They can now sign in to Cloudfield with GitHub and join. You can also send them this link; they open it, or run %s then %s:\n  %s\n",
 			colors.Cmd("cloudfield login"), colors.Cmd("cloudfield link '<link>'"), colors.Cmd(res.Link))
 		return nil
 	})
@@ -90,7 +90,7 @@ const inviteUsage = "usage: cloudfield invite [--ttl <seconds>]\n" +
 func parseInviteArgs(args []string) (*protocol.MemberInvitationCreateParams, int, []string, error) {
 	fs := newFlagSet("invite")
 	ttl := fs.Int("ttl", 86400, "lifetime of a one-time invite code in seconds")
-	github := fs.String("github", "", "invite this GitHub login; prints the link they join with")
+	github := fs.String("github", "", "invite this GitHub login, who joins by signing in with GitHub")
 	email := fs.String("email", "", "invite the GitHub account whose verified primary email this is")
 	role := fs.String("role", "collaborator", "role of an invited account: super_admin, admin, collaborator, or viewer")
 	var workspaces stringList

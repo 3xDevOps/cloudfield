@@ -58,6 +58,8 @@ export function ServerPicker({
   onLinked: (result: EdgeLinkResult) => void
 }) {
   const [servers, setServers] = useState<EdgeServer[] | null>(null)
+  /** The edge says an invitation lists another server once GitHub confirms the login again. */
+  const [stale, setStale] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [trusting, setTrusting] = useState<string | null>(null)
@@ -67,9 +69,10 @@ export function ServerPicker({
   const load = useCallback(async () => {
     setError(null)
     try {
-      const { servers } = await client.localEdgeServers(edge)
-      setServers(servers)
-      onServers(servers)
+      const list = await client.localEdgeServers(edge)
+      setServers(list.servers)
+      setStale(list.identity_stale === true)
+      onServers(list.servers)
     } catch (err) {
       setError(message(err))
     }
@@ -108,7 +111,7 @@ export function ServerPicker({
   const join = link?.kind === 'join' ? parseJoin(link.link) : null
   const claim = link?.kind === 'claim' ? parseClaim(link.link) : null
   const invited = join && servers?.find((s) => s.id === join.server)
-  const listed = servers?.filter((s) => s.id !== join?.server) ?? []
+  const listed = servers?.filter((s) => s.id !== join?.server).sort((a, b) => Number(!!b.invited) - Number(!!a.invited)) ?? []
   const login = account.login ? `@${account.login}` : account.email ?? account.name ?? account.subject
   const refusal = (row: string) =>
     refused?.row === row && (
@@ -158,7 +161,16 @@ export function ServerPicker({
         </div>
       )}
       {!retired && notice}
-      {!retired && none && (
+      {!retired && stale && (
+        <div className="flex min-w-0 flex-col items-start gap-2.5 rounded-panel border border-seam px-3 py-2.5 text-ui text-muted">
+          <p>You have an invitation to a server. Your GitHub sign-in is over 24 hours old, so sign in again to see it.</p>
+          <Button size="sm" disabled={signIn.starting} onClick={() => void signIn.signIn()}>
+            <GitHub aria-hidden />
+            Sign in again
+          </Button>
+        </div>
+      )}
+      {!retired && none && !stale && (
         <p className="rounded-panel border border-seam px-3 py-2.5 text-ui text-muted">
           No servers yet. Ask the person who runs your server to invite {login}, or set up your own below.
         </p>
@@ -174,7 +186,11 @@ export function ServerPicker({
           {listed.map((server) => (
             <InsetListItem key={server.id} className="flex-wrap">
               <Presence online={server.online} />
-              <Row name={server.name} muted={!server.online} meta={`${role(server.role)} · ${server.online ? 'Online' : 'Offline'}`} />
+              <Row
+                name={server.name}
+                muted={!server.online}
+                meta={server.invited ? `Invited as ${role(server.role).toLowerCase()}` : `${role(server.role)} · ${server.online ? 'Online' : 'Offline'}`}
+              />
               {current?.server === server.id ? (
                 <Button size="sm" variant="secondary" aria-label={`Open ${server.name}`} onClick={current.open}>
                   Open
@@ -189,12 +205,12 @@ export function ServerPicker({
                       }
                     }}
                     size="sm"
-                    variant="secondary"
+                    variant={server.invited ? 'primary' : 'secondary'}
                     disabled={busy !== null}
-                    aria-label={`Open ${server.name}`}
+                    aria-label={`${server.invited ? 'Join' : 'Open'} ${server.name}`}
                     onClick={() => setTrusting(server.id)}
                   >
-                    {busy === server.id ? 'Opening…' : 'Open'}
+                    {server.invited ? 'Join' : 'Open'}
                   </Button>
                 )
               )}
@@ -216,7 +232,7 @@ export function ServerPicker({
       )}
       {!retired && <LinkField onLink={onLink} />}
       {/* Keyed so a pasted link folds it: the link's row is what to use next. */}
-      {!retired && (servers !== null || error) && <OwnServer key={String(none)} defaultOpen={none} />}
+      {!retired && (servers !== null || error) && <OwnServer key={String(none && !stale)} defaultOpen={none && !stale} />}
     </div>
   )
 }
@@ -248,7 +264,8 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
   return (
     <section aria-label={`Check ${server.name}`} className="flex min-w-0 basis-full flex-col gap-3 rounded-control bg-chrome p-3 text-ui-sm text-muted">
       <p className="text-text">
-        Make sure this is really {server.name}: ask the person who runs it to compare this ID with the one their server shows.
+        Anyone can name a server {server.name}; its ID proves which one it is. Ask the person who runs it to read you the ID their
+        server shows, and {server.invited ? 'join' : 'open it'} only if it matches:
       </p>
       <span className="flex items-center gap-1">
         <code ref={id} className="min-w-0 font-code break-all text-text select-all">{server.id}</code>
@@ -257,16 +274,17 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
           <CopyButton text={server.id} label="Copy server ID" source={id} />
         </span>
       </span>
-      <p>Their server shows it with:</p>
+      <p>They run:</p>
       <CopyableCommand command="sudo aether-server edge status" />
       <div className="flex gap-2">
         <Button ref={trust} size="sm" disabled={busy} onClick={onTrust}>
-          {busy ? 'Opening…' : 'Trust and open'}
+          {busy ? (server.invited ? 'Joining…' : 'Opening…') : server.invited ? 'Trust and join' : 'Trust and open'}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
       </div>
+      {server.invited && <p>Have an invite link from them? Paste it below instead; it skips this check.</p>}
     </section>
   )
 }

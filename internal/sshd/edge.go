@@ -337,34 +337,23 @@ func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Perm
 
 // edgeInvitee handles an account no member holds. One that presents the
 // secret of an open invitation it matches accepts it: it becomes the new
-// member the invitation adds, or is bound to the member a link names.
-// Without the secret nothing is recorded, so an edge that signs a grant
-// for an invited account cannot create a member, bind an account, record
-// a device or use up the invitation, unless it read the secret through
-// its join page.
+// member the invitation adds, or is bound to the member a link names. One
+// that presents no secret accepts the invitation signedInInvitation picks,
+// which only ever adds a new member.
 func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, invitation, secret string) (*domain.Member, error) {
 	notMember := refusal(fmt.Errorf("sshd: %s: %w", accountName(account), edgeproto.RefusalNotMember),
 		&edgeproto.Refused{Kind: edgeproto.RefusedNotMember, Server: s.cfg.Name, Account: accountName(account)})
+	var (
+		inv *domain.Invitation
+		err error
+	)
 	if invitation == "" {
-		invs, err := matchingInvitations(ctx, ids, account)
-		if err != nil {
-			return nil, err
-		}
-		if len(invs) > 0 {
-			return nil, refusal(fmt.Errorf("sshd: %s is invited and presented no join secret", accountName(account)),
-				&edgeproto.Refused{Kind: edgeproto.RefusedInvitationNeedsLink, Server: s.cfg.Name, Account: accountName(account)})
-		}
-		// Another connection of this account may have accepted its
-		// invitation since admitEdge found no member.
-		m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
-		if errors.Is(lookupErr, store.ErrNotFound) {
-			return nil, notMember
-		}
-		return m, lookupErr
+		inv, err = s.signedInInvitation(ctx, ids, account, notMember)
+	} else {
+		inv, err = s.joinedInvitation(ctx, ids, account, invitation, secret)
 	}
-	inv, err := s.joinedInvitation(ctx, ids, account, invitation, secret)
 	if err != nil {
-		// Another connection of this account may have used the
+		// Another connection of this account may have accepted an
 		// invitation since admitEdge found no member.
 		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); lookupErr == nil {
 			return m, nil
@@ -377,6 +366,98 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 		return nil, notMember
 	}
 	return m, err
+}
+
+// signedInInvitation returns the invitation an account that presents no
+// join secret accepts: of the open invitations it matches now that add a
+// new member, the newest, unless the server has recorded that invitation's
+// login or email on another GitHub account (heldElsewhere). A link to an
+// existing member is never accepted without its secret.
+func (s *Server) signedInInvitation(ctx context.Context, ids store.IdentityStore, account edgeproto.Account, notMember error) (*domain.Invitation, error) {
+	invs, err := matchingInvitations(ctx, ids, account)
+	if err != nil {
+		return nil, err
+	}
+	if len(invs) == 0 {
+		return nil, notMember
+	}
+	for _, inv := range slices.Backward(invs) {
+		if inv.Member != "" {
+			continue
+		}
+		held, err := heldElsewhere(ctx, ids, inv, account)
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			return inv, nil
+		}
+	}
+	return nil, refusal(fmt.Errorf("sshd: %s is invited and presented no join secret", accountName(account)),
+		&edgeproto.Refused{Kind: edgeproto.RefusedInvitationNeedsLink, Server: s.cfg.Name, Account: accountName(account)})
+}
+
+// heldElsewhere reports whether the server has recorded inv's login or
+// email on a GitHub account other than account, in a member's identity or
+// a device: the login or email has changed hands since, so only the
+// invitation's link tells who the admin meant.
+func heldElsewhere(ctx context.Context, ids store.IdentityStore, inv *domain.Invitation, account edgeproto.Account) (bool, error) {
+	others, err := recordedAccounts(ctx, ids, func(_ domain.MemberID, _, subject string) bool { return subject != account.Subject })
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	return slices.ContainsFunc(others, func(a edgeproto.Account) bool { return invitationMatches(inv, a, now) }), nil
+}
+
+// recordedAccounts returns the GitHub accounts, as their logins and emails
+// were when recorded, of the member identities and devices keep picks.
+// Each counts as confirmed now, for invitationMatches.
+func recordedAccounts(ctx context.Context, ids store.IdentityStore, keep func(member domain.MemberID, provider, subject string) bool) ([]edgeproto.Account, error) {
+	identities, err := ids.ListIdentities(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("sshd: recorded accounts: %w", err)
+	}
+	devices, err := ids.ListDevices(ctx, "")
+	if err != nil {
+		return nil, fmt.Errorf("sshd: recorded accounts: %w", err)
+	}
+	now := time.Now()
+	var out []edgeproto.Account
+	add := func(member domain.MemberID, provider, subject, login, email string) {
+		if keep(member, provider, subject) {
+			out = append(out, edgeproto.Account{Provider: provider, Subject: subject, Login: login, Email: email, IdentityAt: now})
+		}
+	}
+	for _, id := range identities {
+		add(id.Member, id.Provider, id.Subject, id.Login, id.Email)
+	}
+	for _, d := range devices {
+		add(d.Member, d.Provider, d.Subject, d.Login, d.Email)
+	}
+	return out, nil
+}
+
+// dropInvitations deletes the open invitations that add a new member and
+// that one of accounts matches: left open, one would let an account that is
+// no longer a member's join again by signing in, with no one's say. Call it
+// before the accounts are unbound, or after under registerMu, which
+// acceptInvitation holds.
+func dropInvitations(ctx context.Context, ids store.IdentityStore, accounts []edgeproto.Account) error {
+	invs, err := ids.ListInvitations(ctx)
+	if err != nil {
+		return fmt.Errorf("sshd: drop invitations: %w", err)
+	}
+	now := time.Now()
+	for _, inv := range invs {
+		if inv.Member != "" || !slices.ContainsFunc(accounts, func(a edgeproto.Account) bool { return invitationMatches(inv, a, now) }) {
+			continue
+		}
+		if err := ids.DeleteInvitation(ctx, inv.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("sshd: drop invitation %s: %w", inv.ID, err)
+		}
+	}
+	return nil
 }
 
 // joinedInvitation returns the open invitation id when secret is its join
@@ -681,8 +762,9 @@ func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, membe
 
 // EdgeAccountDeleted handles the edge's notice that the account provider,
 // subject was deleted there: it removes that identity, the devices
-// registered through it and the connectors its sign-in authorized, and
-// closes the devices' connections. The notice is the
+// registered through it, the connectors its sign-in authorized and the
+// invitations it would join through again, and closes the devices'
+// connections. The notice is the
 // edge's assertion, so it may only take access away: it removes no
 // member, changes no role, deletes no data, and leaves the member's SSH
 // keys, tailnet identity and other identities working.
@@ -708,6 +790,13 @@ func (s *Server) EdgeAccountDeleted(ctx context.Context, provider, subject strin
 			"the edge"); serr != nil {
 			slog.Warn("sshd: edge account deleted", "member", owner.ID, "error", serr)
 		}
+	}
+	accounts, err := recordedAccounts(ctx, ids, func(_ domain.MemberID, p, sub string) bool { return p == provider && sub == subject })
+	if err != nil {
+		return fmt.Errorf("sshd: edge account deleted: %w", err)
+	}
+	if err = dropInvitations(ctx, ids, accounts); err != nil {
+		return fmt.Errorf("sshd: edge account deleted: %w", err)
 	}
 	member, devices, err := ids.RemoveIdentity(ctx, provider, subject)
 	if errors.Is(err, store.ErrNotFound) {
@@ -779,7 +868,8 @@ func edgeDirectory(ctx context.Context, ids store.IdentityStore, ml MemberLister
 		}
 		if ok && now.Before(inv.ExpiresAt) {
 			entries = append(entries, edgeproto.DirectoryEntry{Kind: edgeproto.EntryInvitation,
-				Provider: inv.Provider, Login: inv.Login, Email: inv.Email, Role: role, ExpiresAt: inv.ExpiresAt.UTC()})
+				Provider: inv.Provider, Login: inv.Login, Email: inv.Email, Role: role, ExpiresAt: inv.ExpiresAt.UTC(),
+				JoinBySignIn: inv.Member == ""})
 		}
 	}
 	if len(entries) > edgeproto.MaxDirectoryEntries {

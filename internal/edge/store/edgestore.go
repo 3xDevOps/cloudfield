@@ -420,6 +420,8 @@ CREATE TRIGGER origin_pair_history_update AFTER UPDATE ON origin_pairs BEGIN
 END;
 `}, {floor: 1, sql: `
 ALTER TABLE servers ADD COLUMN signs_since INTEGER;
+`}, {floor: 1, sql: `
+ALTER TABLE directory_entries ADD COLUMN join_by_sign_in INTEGER NOT NULL DEFAULT 0;
 `}}
 
 // Schema is a database's schema version and the compat floor recorded

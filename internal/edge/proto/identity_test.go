@@ -72,6 +72,8 @@ func TestDirectoryEntryValidate(t *testing.T) {
 	}{
 		{"member", DirectoryEntry{Kind: EntryMember, Provider: ProviderGitHub, Subject: "1", Role: "admin"}, true},
 		{"login invitation", DirectoryEntry{Kind: EntryInvitation, Provider: ProviderGitHub, Login: "octo", Role: "viewer", ExpiresAt: exp}, true},
+		{"invitation joined by signing in", DirectoryEntry{Kind: EntryInvitation, Provider: ProviderGitHub, Login: "octo", Role: "viewer", ExpiresAt: exp, JoinBySignIn: true}, true},
+		{"member joined by signing in", DirectoryEntry{Kind: EntryMember, Provider: ProviderGitHub, Subject: "1", Role: "admin", JoinBySignIn: true}, false},
 		{"email invitation any provider", DirectoryEntry{Kind: EntryInvitation, Email: "a@example.com", Role: "viewer", ExpiresAt: exp}, true},
 		{"email invitation github", DirectoryEntry{Kind: EntryInvitation, Provider: ProviderGitHub, Email: "a@example.com", Role: "viewer", ExpiresAt: exp}, true},
 		{"email invitation google", DirectoryEntry{Kind: EntryInvitation, Provider: "google", Email: "a@example.com", Role: "viewer", ExpiresAt: exp}, false},

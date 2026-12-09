@@ -359,6 +359,15 @@ func TestEdgeRefusalCarriesTheServersMessage(t *testing.T) {
 	}
 }
 
+// A server older than joining by signing in refuses an invited account
+// that links it by id; the refusal names the invitation's link.
+func TestEdgeRefusalOfAnOlderServerNamesTheInvitationLink(t *testing.T) {
+	err := edgeRefusal(t, (&edgeproto.Refused{Kind: edgeproto.RefusedInvitationNeedsLink, Account: "github account dana"}).Banner())
+	if want := "github account dana is invited to this server; open the invitation link the admin sent, or run: aether link <link>"; err.Error() != want {
+		t.Fatalf("error %q, want %q", err, want)
+	}
+}
+
 // An older server's prose banner is shown line by line, with control
 // characters replaced.
 func TestEdgeRefusalOfAnOlderServerKeepsItsBanner(t *testing.T) {

@@ -124,7 +124,7 @@ describe('invitations', () => {
     expect(list.queryByRole('button', { name: 'Copy link for @bob-gh' })).toBeNull()
   })
 
-  it('invites a GitHub username and shows the link to send, with what happens next', async () => {
+  it('invites a GitHub username and says they can join by signing in, with the link to send too', async () => {
     seed()
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
@@ -136,10 +136,12 @@ describe('invitations', () => {
 
     const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator' })
-    expect(done.getByText('Send them this link. They sign in with GitHub and they are in - no approval step.')).toBeDefined()
+    expect(
+      done.getByText('Tell @octocat to sign in to Cloudfield with GitHub and select Join. Or send them this link: it opens this server directly, with no ID to check.'),
+    ).toBeDefined()
     expect((done.getByLabelText('Invite link') as HTMLInputElement).value).toBe(joinLink)
     expect(done.getByText('Collaborator')).toBeDefined()
-    expect(done.getByText('The link expires in 7 days. It stays under Invitations until they join.')).toBeDefined()
+    expect(done.getByText('The invitation expires in 7 days. It stays under Invitations until they join.')).toBeDefined()
     fireEvent.click(done.getByRole('button', { name: 'Copy link' }))
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(joinLink))
     expect(await done.findByRole('button', { name: 'Copied' })).toBeDefined()
@@ -615,7 +617,7 @@ describe('invitations', () => {
 
     fireEvent.click(await invitations.findByRole('button', { name: 'Revoke invitation for @octocat' }))
     const dialog = within(await screen.findByRole('alertdialog'))
-    expect(dialog.getByText('@octocat can no longer join this server with this link.')).toBeDefined()
+    expect(dialog.getByText('@octocat can no longer join this server.')).toBeDefined()
     expect(client.memberInvitationRevoke).not.toHaveBeenCalled()
 
     fireEvent.click(dialog.getByRole('button', { name: 'Revoke' }))

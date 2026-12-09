@@ -128,7 +128,8 @@ func TestClaimNeedsSignedMessages(t *testing.T) {
 	if left := s.claimAttemptsLeft(t); left != edgeproto.ClaimCodeAttempts {
 		t.Fatalf("%d claim attempts left, want %d: the code reached the server", left, edgeproto.ClaimCodeAttempts)
 	}
-	servers, err := al.edge.Servers(context.Background())
+	list, err := al.edge.Servers(context.Background())
+	servers := list.Servers
 	if err != nil || len(servers) != 1 || servers[0].ID != owned.id {
 		t.Fatalf("alice's servers = %+v %v, want only the one claimed before", servers, err)
 	}

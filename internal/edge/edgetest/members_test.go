@@ -15,7 +15,6 @@ import (
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestInvitations(t *testing.T) {
@@ -27,31 +26,10 @@ func TestInvitations(t *testing.T) {
 	h.claimServer(al, a)
 	ctl := h.control(al, a)
 
-	// By GitHub login: bob sees the server, is refused until he presents
-	// the invitation's link, and joining by it makes him a member with the
-	// invited role and uses the invitation up.
+	// By GitHub login: bob sees the server, and joining by the
+	// invitation's link makes him a member with the invited role and uses
+	// the invitation up.
 	link := inviteLogin(t, ctl, bo, a.id, "super_admin")
-	_, err := h.dial(bo, h.link(a))
-	var refused *edgeproto.Refused
-	if !errors.As(err, &refused) || refused.Kind != edgeproto.RefusedInvitationNeedsLink {
-		t.Fatalf("bob without the link: %v, want %s", err, edgeproto.RefusedInvitationNeedsLink)
-	}
-	ctx := context.Background()
-	if m, gerr := a.db.GetMemberByIdentity(ctx, edgeproto.ProviderGitHub, bob.account().Subject); !errors.Is(gerr, store.ErrNotFound) {
-		t.Fatalf("bob without the link is member %+v, %v; want none", m, gerr)
-	}
-	devs, err := a.db.ListDevices(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range devs {
-		if d.Subject == bob.account().Subject {
-			t.Fatalf("bob without the link recorded device %+v", d)
-		}
-	}
-	if invs, ierr := a.db.ListInvitations(ctx); ierr != nil || len(invs) != 1 || invs[0].Login != bob.Login {
-		t.Fatalf("invitations after bob without the link = %+v, %v; want bob's open", invs, ierr)
-	}
 	if res, jerr := h.joinBy(bo, link); jerr != nil || res.Info.Member.Role != "super_admin" {
 		t.Fatalf("bob joined as %+v, %v", res.Info.Member, jerr)
 	}
@@ -62,7 +40,7 @@ func TestInvitations(t *testing.T) {
 	// By verified email, from either provider.
 	link = invite(t, ctl, protocol.MemberInvitationCreateParams{Email: ca.user.Email, Role: "viewer"}).Link
 	waitRole(t, ca, a.id, "viewer")
-	if _, err = h.joinBy(ca, link); err != nil {
+	if _, err := h.joinBy(ca, link); err != nil {
 		t.Fatalf("carol joins by email: %v", err)
 	}
 
@@ -71,7 +49,7 @@ func TestInvitations(t *testing.T) {
 	waitRole(t, da, a.id, "collaborator")
 	call[struct{}](t, ctl, protocol.MethodMemberInvitationRevoke, protocol.MemberInvitationRevokeParams{InvitationID: revoked.Invitation.ID})
 	waitRole(t, da, a.id, "")
-	_, err = h.joinBy(da, revoked.Link)
+	_, err := h.joinBy(da, revoked.Link)
 	wantRefusal(t, "revoked invitation", err, edgeproto.RefusalNotMember)
 
 	// Its creator demoted: an admin's open invitations go with the role.
@@ -113,6 +91,7 @@ func TestInvitations(t *testing.T) {
 	h.proxy.inject(t, a.id, stale, false)
 	waitRole(t, er, a.id, "collaborator")
 	_, err = h.joinBy(er, link)
+	var refused *edgeproto.Refused
 	if !errors.As(err, &refused) || refused.Kind != edgeproto.RefusedJoinWrong {
 		t.Fatalf("expired invitation at the server: %v, want the server's own refusal", err)
 	}

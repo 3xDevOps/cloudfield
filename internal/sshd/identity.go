@@ -333,8 +333,9 @@ func (s *Server) memberIdentityList(ctx context.Context, member domain.MemberID,
 // when an account was linked while someone else held it. The devices that
 // signed in with it are revoked, not deleted, so their keys stay refused
 // if the account is linked again, and their connections close. The
-// connectors its sign-in authorized are deleted. The member, its role and
-// its other credentials stay.
+// connectors its sign-in authorized are deleted, and so are the open
+// invitations the account would join through again by signing in. The
+// member, its role and its other credentials stay.
 func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodMemberIdentityRemove
 	ids, perr := s.rpcIdentityStore()
@@ -367,6 +368,15 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 	}
 	slackErr := s.endSlackLink(ctx, target, signedIn,
 		fmt.Sprintf("the %s account it was linked through was removed from your member", p.Provider), s.callerText(ctx))
+	accounts, err := recordedAccounts(ctx, ids, func(m domain.MemberID, provider, subject string) bool {
+		return m == target && provider == p.Provider && subject == p.Subject
+	})
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if err = dropInvitations(ctx, ids, accounts); err != nil {
+		return nil, rpcError(err)
+	}
 	revoked, err := ids.UnlinkIdentity(ctx, target, p.Provider, p.Subject)
 	if err != nil {
 		return nil, rpcError(err)

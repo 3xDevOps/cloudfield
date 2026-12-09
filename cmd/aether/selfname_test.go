@@ -145,7 +145,7 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 				"`" + tc.name + " status`\nkeeps naming `cloudfield agent login`",
 				"\n" + tc.name + " agent login claude --as work    # add a login named work\n",
 				"run `cloudfield help agents` (use `aether` wherever",
-				"The teammate runs `cloudfield login`, then\n`cloudfield link '<invite link>'`",
+				"The teammate runs\n`cloudfield login`, then `cloudfield link <server id>` or\n`cloudfield link '<invite link>'`",
 				"## Add another laptop\n\nInstall the CLI there (step 1), then:\n\n```sh\ncloudfield login --json\ncloudfield servers\n",
 				"the teammate runs `cloudfield link <host>:2222`, which prints\ntheir member ID; **Human:** run `" + tc.name + " member approve <member-id>` with it.",
 				"run\n`" + tc.name + " workspace mirror adopt --workspace",

@@ -93,8 +93,9 @@ func TestAdmissionMatrix(t *testing.T) {
 // Alice signed in while she held the GitHub login "alice", then renamed,
 // and Bob took the login without signing in to this edge. An invitation
 // for "alice" is meant for Bob: a day after GitHub last confirmed Alice's
-// login, her device token no longer matches it, and her next edge page
-// asks GitHub again.
+// login, her device token no longer matches it, her server list says only
+// that signing in again may list more, and her next edge page asks GitHub
+// again.
 func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -116,13 +117,13 @@ func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := relayDirectory{h.svc}
-	listed := func() []edgeproto.ServerInfo {
+	listed := func() edgeproto.ServersResponse {
 		t.Helper()
 		var servers edgeproto.ServersResponse
 		if status, msg := h.apiCall(t, http.MethodGet, edgeproto.PathServers, tok.Token, nil, &servers); status != http.StatusOK {
 			t.Fatalf("servers = %d %s", status, msg)
 		}
-		return servers.Servers
+		return servers
 	}
 	admit := func() error {
 		t.Helper()
@@ -133,12 +134,12 @@ func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 		return dir.Admit(ctx, id, a)
 	}
 
-	if got := listed(); len(got) != 1 || admit() != nil {
+	if got := listed(); len(got.Servers) != 1 || got.IdentityStale || admit() != nil {
 		t.Fatalf("within a day of the sign-in: servers %+v", got)
 	}
 	h.clock.Advance(edgeproto.IdentityMaxAge + time.Minute)
-	if got := listed(); len(got) != 0 {
-		t.Fatalf("a day later, the invitation for alice still lists for the account that held the login: %+v", got)
+	if got := listed(); len(got.Servers) != 0 || !got.IdentityStale {
+		t.Fatalf("a day later, servers %+v; want the invitation for alice unlisted, and the list to say signing in again lists more", got)
 	}
 	if err := admit(); !errors.Is(err, edgeproto.RefusalIdentityStale) {
 		t.Fatalf("a day later, Admit = %v, want %q", err, edgeproto.RefusalIdentityStale)
@@ -151,6 +152,57 @@ func TestStaleLoginMatchesNoInvitation(t *testing.T) {
 	b.signIn(t)
 	if err := admit(); !errors.Is(err, edgeproto.RefusalNotMember) {
 		t.Fatalf("after GitHub reports the new login, Admit = %v, want %q", err, edgeproto.RefusalNotMember)
+	}
+	if got := listed(); len(got.Servers) != 0 || got.IdentityStale {
+		t.Fatalf("after GitHub reports the new login, servers %+v; want none, and no sign-in to ask for", got)
+	}
+}
+
+// The server list says where the account is invited and joins by signing
+// in: not where it is a member or the owner, nor where its invitation is
+// one an older server sent or that links it to an existing member, which
+// needs its link. A server it has neither stays unlisted, and only an
+// invited row carries the field.
+func TestServersMarkInvitations(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	b := signedInBrowser(t, h)
+	tok := approvedDevice(t, h, b)
+	me := sessionAccount(t, h, b)
+	owned, member, invited, linked, neither := testServerID(t), testServerID(t), testServerID(t), testServerID(t), testServerID(t)
+	h.claim(t, owned, "owned", me)
+	for _, id := range []string{member, invited, linked, neither} {
+		h.claim(t, id, id, edgeproto.Account{Provider: "github", Subject: "99"})
+	}
+	expires := h.clock.Now().Add(edgeproto.InvitationTTL)
+	for id, entries := range map[string][]edgeproto.DirectoryEntry{
+		member: {
+			{Kind: edgeproto.EntryMember, Provider: me.Provider, Subject: me.Subject, Role: "collaborator"},
+			{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "admin", ExpiresAt: expires, JoinBySignIn: true},
+		},
+		invited: {{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "viewer", ExpiresAt: expires, JoinBySignIn: true}},
+		linked:  {{Kind: edgeproto.EntryInvitation, Provider: "github", Login: me.Login, Role: "admin", ExpiresAt: expires}},
+		neither: {{Kind: edgeproto.EntryInvitation, Provider: "github", Login: "someone-else", Role: "viewer", ExpiresAt: expires}},
+	} {
+		if err := h.svc.ReplaceDirectory(ctx, id, edgeproto.Directory{Entries: entries}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var raw struct {
+		Servers []map[string]any `json:"servers"`
+	}
+	if status, msg := h.apiCall(t, http.MethodGet, edgeproto.PathServers, tok.Token, nil, &raw); status != http.StatusOK {
+		t.Fatalf("servers = %d %s", status, msg)
+	}
+	got := map[string]any{}
+	for _, s := range raw.Servers {
+		got[s["id"].(string)] = s["invited"]
+	}
+	if want := map[string]any{owned: nil, member: nil, invited: true, linked: nil}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("invited by server = %v, want %v", got, want)
+	}
+	if _, page := b.get(t, "/servers"); strings.Count(page, `badge invited`) != 2 || strings.Count(page, "To join, open the Cloudfield app") != 1 {
+		t.Fatalf("Servers page marks %d servers Invited, want 2, one of them joined by signing in:\n%s", strings.Count(page, `badge invited`), page)
 	}
 }
 

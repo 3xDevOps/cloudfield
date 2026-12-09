@@ -221,15 +221,18 @@ const (
 // member is named by Provider and Subject. An invitation names either a
 // GitHub Login or a verified Email, with Provider "github"; an email
 // invitation with an empty Provider matches by email alone. ExpiresAt is
-// set for invitations only.
+// set for invitations only. JoinBySignIn is set on an invitation the
+// account it names joins by signing in, one that adds a new member; a
+// server before it sets none, and its invitations need their links.
 type DirectoryEntry struct {
-	Kind      string    `json:"kind"`
-	Provider  string    `json:"provider,omitempty"`
-	Subject   string    `json:"subject,omitempty"`
-	Login     string    `json:"login,omitempty"`
-	Email     string    `json:"email,omitempty"`
-	Role      string    `json:"role"`
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	Kind         string    `json:"kind"`
+	Provider     string    `json:"provider,omitempty"`
+	Subject      string    `json:"subject,omitempty"`
+	Login        string    `json:"login,omitempty"`
+	Email        string    `json:"email,omitempty"`
+	Role         string    `json:"role"`
+	ExpiresAt    time.Time `json:"expires_at,omitzero"`
+	JoinBySignIn bool      `json:"join_by_sign_in,omitempty"`
 }
 
 // Validate checks an entry's shape.
@@ -239,7 +242,7 @@ func (e DirectoryEntry) Validate() error {
 	}
 	switch e.Kind {
 	case EntryMember:
-		if !validRequiredText(e.Subject, maxShortText) || e.Login != "" || e.Email != "" || !e.ExpiresAt.IsZero() {
+		if !validRequiredText(e.Subject, maxShortText) || e.Login != "" || e.Email != "" || !e.ExpiresAt.IsZero() || e.JoinBySignIn {
 			return errors.New("edgeproto: a member entry has exactly a provider, a subject and a role")
 		}
 		return CheckProvider(e.Provider)

@@ -175,14 +175,15 @@ linked:
 Opening the claim link on your computer opens the same screen with the link
 filled in, so after signing in you only click **Claim**. An invite link from
 an admin works the same way and makes a row with **Join**. A server already
-in the list opens with **Open**; the first time on a computer, the row shows
-the server's ID and opens it only on **Trust and open**, so check that ID
-with the person who runs the server (`sudo cfd-server edge status` prints
-it). With no servers the screen says `No servers yet.`, names the account
-to invite, and shows the install command under **Set up your own server**.
-Signed in with the wrong GitHub account, click **Sign out** beside its name.
-When this computer is already linked through that account, it asks first:
-signing out disconnects that server until you sign in again.
+in the list opens with **Open**, and one an admin invited you to comes first,
+`Invited as <role>`, with **Join**; the first time on a computer, the row shows the
+server's ID and goes on only on **Trust and open** (**Trust and join**), so
+check that ID with the person who runs the server (`sudo cfd-server edge
+status` prints it). With no servers the screen says `No servers yet.`, names
+the account to invite, and shows the install command under **Set up your own
+server**. Signed in with the wrong GitHub account, click **Sign out** beside
+its name. When this computer is already linked through that account, it asks
+first: signing out disconnects that server until you sign in again.
 
 Or in a terminal:
 
