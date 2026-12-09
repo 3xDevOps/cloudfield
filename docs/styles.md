@@ -634,7 +634,7 @@ drawn with `field` so it reads as a search field, and the owner filter's
 chosen it draws `border-accent` over `bg-accent-soft`.
 Session rows carry a shaped `StatusDot`, a 6×7px owner mark (a right-pointing
 triangle in the owner's colour, 4px from the dot and from the title; on a row
-with subsessions it is the fold control, with a 24px hit area centred on it),
+with subsessions it is the fold control, whose hit area also covers the dot),
 the agent's title, a compact age ("15m") in `text-ui-sm` muted tabular figures
 and a monochrome `AgentGlyph`. The people on a session follow as 16px avatars
 overlapping by 6px, the first one whole at the right edge, each ringed in

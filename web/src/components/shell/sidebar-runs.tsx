@@ -480,8 +480,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
                 event.stopPropagation()
                 onToggle?.()
               }}
-              // A 14px box keeps the mark 4px from the dot and the title; the hit area stays 24px (44px on touch).
-              className="-mr-2 size-3.5 after:-inset-1.25 coarse:size-3.5 coarse:after:-inset-3.75"
+              // The box stays 14px so the mark sits where other rows draw it; the hit area grows back over the dot instead.
+              className="-mr-2 size-3.5 after:-inset-y-1.25 after:-left-2.5 coarse:size-3.5 coarse:after:-inset-y-3.75 coarse:after:-left-4.5"
             >
               <span
                 data-slot="owner-mark"

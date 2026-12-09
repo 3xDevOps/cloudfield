@@ -254,7 +254,7 @@ describe('run rows', () => {
 
     const disclosure = runList().getByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('svg')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
     fireEvent.click(disclosure)
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
     expect(runList().queryByText('running check')).toBeNull()
@@ -370,7 +370,7 @@ describe('run rows', () => {
 
     const disclosure = await runList().findByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('svg')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
     expect(runList().getByText('new check')).toBeDefined()
   })
 
