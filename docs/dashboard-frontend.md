@@ -236,10 +236,13 @@ dashboard's own `--canvas` as the SPA paints over it.
 
 The icons in `web/public/icons/` are the Cloudfield logo set's PNG renders,
 copied unchanged from `public/cloudfield/png/` in the website repository
-`3xDevOps/aether-web`: `icon-*.png` and `apple-touch-icon.png` are the square,
-full-bleed icon, `icon-maskable-*.png` keep the mark inside the 80% safe zone,
-and `favicon-16.png`, `favicon-32.png` and `favicon-48.png` are the small
-drawings the layout links as `rel="icon"`. The header mark, the splash
+`3xDevOps/aether-web`: `icon-192.png` and `icon-512.png` are the mark on a
+rounded tile with transparent corners, because a desktop draws an installed
+app's icon as it is; `apple-touch-icon.png` is the square, full-bleed icon,
+because iOS rounds it; `icon-maskable-*.png` keep the mark inside the 80% safe
+zone; and `favicon-16.png`, `favicon-32.png` and `favicon-48.png` are the
+small drawings on the same rounded tile, which the layout links as
+`rel="icon"`. The header mark, the splash
 logo and the session overview's mask are the set's SVG files from
 `public/cloudfield/`, in `web/public/`. The desktop app's icons are the same
 set's files, and the Android app's come from `scripts/android-icons.py`
