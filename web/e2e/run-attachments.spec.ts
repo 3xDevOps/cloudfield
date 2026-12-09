@@ -11,7 +11,7 @@ import { SessionViews } from './pages/session-views'
 
 test('the conversation and composer share one file-drop veil', async ({ page, aether }, testInfo) => {
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const member = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const now = new Date().toISOString()

@@ -135,7 +135,7 @@ test('a failed snapshot says the diff is not current until one succeeds', async 
 test('the diff since a message leaves out what the session had changed before it', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server.addr, repo)
+  await seedWorkspace(alice, aether.server, repo)
   // Writes one file, then a second once a message arrives.
   aether.installAgent(await memberID(alice), 'claude', `sleep 1
 printf 'first\\n' > before.txt

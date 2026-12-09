@@ -74,10 +74,11 @@ test('X keeps the form as a closed draft that New session offers to restore', as
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ colorScheme: 'dark' })
   const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   aether.installClaudeACPMock(await memberID(alice))
   const task = 'Add retry with backoff to the webhook sender and cover the timeout path with a test'
 
+  await keepSavedState(page)
   await page.goto(alice.url)
   const open = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' })
   const dialog = page.getByRole('dialog', { name: 'New session' })
