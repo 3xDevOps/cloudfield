@@ -370,6 +370,41 @@ func TestCheckoutReaderKeepsWhatItCheckedPastItsDeadline(t *testing.T) {
 	t.Fatalf("%d refreshes, each cut short at %s, never finished checking %d loose objects", refreshes, deadline, blobs)
 }
 
+// TestCheckoutReaderKeepsWhatItCheckedWhenItsDeadlineEndsTheCheckIn holds
+// the one check turn until the refresh's deadline has passed: the refresh
+// still checks in what it checked, and the next checks none of it again.
+func TestCheckoutReaderKeepsWhatItCheckedWhenItsDeadlineEndsTheCheckIn(t *testing.T) {
+	const blobs, deadline = 5, 300 * time.Millisecond
+	saved := maxObjectChecks
+	maxObjectChecks = 1
+	t.Cleanup(func() { maxObjectChecks = saved })
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	readerSnapshot(t, e, checkout)
+	writeLooseBlobs(t, filepath.Join(checkout, ".git", "objects"), blobs)
+	linked := 0
+	objectLinked = func(string) { linked++ }
+	t.Cleanup(func() { objectLinked = nil })
+	holder := e.objectCheckOf("run-holder")
+	if err := e.checkTurns.take(t.Context(), holder); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(2*deadline, func() { e.checkTurns.release(holder) })
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	_, err := refreshReader(ctx, e, checkout)
+	cancel()
+	if linked != blobs {
+		t.Fatalf("first refresh checked %d loose objects (err %v), want %d", linked, err, blobs)
+	}
+	linked = 0
+	if _, err = refreshReader(t.Context(), e, checkout); err != nil {
+		t.Fatal(err)
+	}
+	if linked != 0 {
+		t.Fatalf("the refresh after the deadline checked %d loose objects again, want 0", linked)
+	}
+}
+
 // TestCheckoutReaderFreesWhatItNoLongerNeedsFirst leaves an obsolete copy
 // and crash-left files in the reader, then refreshes with no free disk.
 func TestCheckoutReaderFreesWhatItNoLongerNeedsFirst(t *testing.T) {
