@@ -120,7 +120,7 @@ func TestMemberLinkCommand(t *testing.T) {
 	if err != nil || edge != "https://edge.example" || sid != serverID || id != string(inv.ID) || edgeproto.HashToken(secret) != inv.SecretHash {
 		t.Fatalf("join link in %q = %s %s %s, %v; want invitation %s", out, edge, sid, id, err, inv.ID)
 	}
-	if !strings.Contains(out, "github:octocat can link to Sam ("+string(sam.ID)+")") || !strings.Contains(out, "device review") {
+	if !strings.Contains(out, "github:octocat can link to Sam ("+string(sam.ID)+")") || !strings.Contains(out, "within about a minute") || !strings.Contains(out, "device review") {
 		t.Fatalf("output = %q", out)
 	}
 }

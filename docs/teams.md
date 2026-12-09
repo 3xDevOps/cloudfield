@@ -150,8 +150,11 @@ sudo cfd-server member link <member-id> --github dana
 ```
 
 It prints the same kind of join link, valid for 7 days, and replaces the
-member's open link. Open it while signed in as `dana`, then approve the device
-from a super admin's sign-in or with `sudo cfd-server device review`. Nothing
+member's open link. The running server sends the link to the edge when it
+next reads the database, within about a minute; until then the edge refuses it
+with `not a member of this server`. Open it while signed in as `dana`, then
+approve the device from a super admin's sign-in or with `sudo cfd-server
+device review`. Nothing
 is bound before that sign-in: the server keeps an account by its GitHub user
 id, which the login does not give, and a login can be renamed and taken by
 someone else. The command needs the edge on and refuses while the edge has not

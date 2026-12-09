@@ -125,8 +125,8 @@ func memberLink(ctx context.Context, w io.Writer, db *store.DB, id domain.Member
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "join link: %s\n", edgeproto.JoinLink(edgeOrigin, serverID, string(inv.ID), secret))
-	_, _ = fmt.Fprintf(w, "github:%s can link to %s (%s) until %s: open the link on a device signed in with that account, "+
-		"then approve that device from the member's other sign-in, a super admin's, or here: sudo %s device review\n",
+	_, _ = fmt.Fprintf(w, "github:%s can link to %s (%s) until %s: the link works once the running server has sent it to the edge, within about a minute; "+
+		"open it on a device signed in with that account, then approve that device from the member's other sign-in, a super admin's, or here: sudo %s device review\n",
 		inv.Login, m.DisplayName, m.ID, inv.ExpiresAt.Format(time.RFC3339), selfupdate.ServerCommand())
 	return nil
 }
