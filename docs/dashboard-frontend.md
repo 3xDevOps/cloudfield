@@ -1981,7 +1981,9 @@ update.
 The session’s **More → Switch subscription** dialog reads
 `run.subscription.list` when it opens. It shows the current login and waits
 for `run.subscription.switch` to finish before closing. The session owner
-can use it on supported servers from the desktop and phone session headers.
+sees it in the desktop and phone session headers when `server.info` lists
+`subscription-switch` and the gateway serves both `run.subscription.*`
+methods.
 
 Every action the dashboard sends falls in one of two categories:
 

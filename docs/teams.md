@@ -1103,7 +1103,7 @@ move parks or fails with a reason that says why
 
 ### Switch subscriptions mid-session
 
-Open **⋯ → Switch subscription** in a running Claude Code or Codex session,
+Open **More → Switch subscription** in a running Claude Code or Codex session,
 choose a login and confirm. The session owner can switch in Enhanced or Standard
 mode once the agent has a conversation to resume. The picker includes eligible
 subscriptions on your account and accounts shared with you. Cloudfield replaces
