@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft } from '@/components/icons'
+import { UpdateNotice } from '@/components/shell/sidebar-footer'
 import { desktopBridge, WindowControls } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
+import { UpdateCenter } from '@/components/update-banner'
 import { api, type Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { shellQuote } from '@/lib/shell'
@@ -121,6 +123,10 @@ export function SignInScreen({ client = api }: { client?: Api }) {
           <div className="mt-10 flex w-full flex-col items-center">{body}</div>
         </div>
       </main>
+      <div className="flex shrink-0 justify-center pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
+        <UpdateNotice />
+      </div>
+      <UpdateCenter client={client} />
     </div>
   )
 }

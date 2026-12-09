@@ -10090,6 +10090,13 @@ the new state's primary control: **Copy code and open sign-in page** after
 sign-out. `Waiting for you to confirm the code` is a status region that stays
 mounted through every state, so screen readers announce it.
 
+Under the column, at the bottom of the window, the sidebar's
+[notice row](#update-prompts) shows whenever it has a line, such as
+`Cloudfield <version> is available · Update`; **Update** opens the same
+**Updates** dialog as in the app. An out-of-date desktop app can be why
+signing in fails, so it can update before signing in. The row sits outside
+the column, so the logo stays where the splash lands it.
+
 Signed in, the headline becomes **Your servers** over `Signed in as
 @<login>` with the account's avatar and a quiet **Sign out**, which calls
 `edge.logout` for that edge. That revokes this computer at the edge, which
@@ -10384,9 +10391,11 @@ The dashboard tracks three update targets: the **server**, **this client**
 `scheduled`, `channel_wait`, `applying`, `restarting`, `ready_to_restart`,
 `failed` or `rolled_back`. Every surface below renders from those states:
 
-- the sidebar notice row,
+- the sidebar notice row, which the [sign-in screen](#sign-in-screen)
+  also shows,
 - the **Updates** dialog (`UpdateCenter` in
-  `src/components/update-banner.tsx`, mounted by `AppShell`),
+  `src/components/update-banner.tsx`, mounted by `AppShell` and the
+  sign-in screen),
 - the required-update gate (`src/components/update-gate.tsx`, mounted by
   `App`),
 - **Settings › Server**.
@@ -11304,7 +11313,8 @@ while the same static bundle is also usable through the server-hosted
 gateway. `keyboard-focus` checks Escape ordering across an open dialog, the
 footer menu and a session view, confirms that a focused control paints the app
 outline, and drags the sidebar resizer. `window-sizing` exercises the updates
-dialog at the smallest desktop window and below it. `run-deep-link` checks
+dialog at the smallest desktop window and below it, and the sign-in screen's
+update row at the smallest. `run-deep-link` checks
 that the address follows navigation, survives a reload and agrees with back
 and Escape. `run-session` streams an Enhanced session, answers a permission,
 sends a message and stops it with Interrupt, then checks its Trace tab.

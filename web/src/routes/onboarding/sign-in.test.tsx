@@ -4,7 +4,7 @@ import type { EdgeLogin, EdgeServer, EdgeStatus, GatewayCapabilities, LinkStatus
 import { bindRouteToUrl, forgetHandedLink } from '@/lib/url-state'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 import { useStore } from '@/store'
-import { fakeApi, serverInfo, workspace } from '@/test/fixtures'
+import { fakeApi, serverInfo, updateStatus, workspace } from '@/test/fixtures'
 
 const edge = 'https://edge.example.test'
 const serverID = 'abcdefghijklmnopqrstuvwxyz'
@@ -647,5 +647,35 @@ describe('a link handed over by the OS', () => {
     handOver('claim', `aether://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
     render(<SignInScreen client={client} />)
     expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`aether link --claim ${claimCode} --edge ${custom}`)).toBeDefined()
+  })
+})
+
+describe('an update before sign-in', () => {
+  const updating: GatewayCapabilities = { ...localCaps, local: [...localCaps.local!, 'update.check', 'update.apply'] }
+
+  it('offers the sidebar update line at the bottom of an unlinked computer, and its Update opens the same dialog', async () => {
+    seed()
+    useStore.setState({ capabilities: updating, update: updateStatus(), clientApply: { name: 'idle' }, updatesOpen: false })
+    const client = fakeApi()
+    render(<SignInScreen client={client} />)
+    await screen.findByRole('button', { name: 'Sign in with GitHub' })
+
+    const line = screen.getByText('Cloudfield 1.3.0 is available').closest('p')!
+    fireEvent.click(within(line).getByRole('button', { name: 'Update' }))
+
+    expect(useStore.getState().updatesOpen).toBe(true)
+    const dialog = within(await screen.findByRole('dialog', { name: 'Updates' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Update now' }))
+    await vi.waitFor(() => expect(client.localUpdateApply).toHaveBeenCalledOnce())
+  })
+
+  it('shows no update line while this computer is current', async () => {
+    seed()
+    useStore.setState({ capabilities: updating, update: updateStatus({ cli: { ...updateStatus().cli, latest: 'v1.2.3', update_available: false } }), clientApply: { name: 'idle' }, updatesOpen: false })
+    render(<SignInScreen client={fakeApi()} />)
+    await screen.findByRole('button', { name: 'Sign in with GitHub' })
+
+    expect(screen.queryByText(/is available/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
   })
 })
