@@ -34,13 +34,15 @@ export interface PaletteSlice {
   setLaunchDraft: (draft: LaunchDraft | null, persist?: boolean) => string | null
   /** Forms closed with X while they had a task, newest first; New session offers each until restored or discarded. */
   closedLaunchDrafts: LaunchDraft[]
+  /** closedLaunchDrafts may hold drafts browser storage lacks: closed before it could hold them, or whose save failed. */
+  closedLaunchDraftsUnsaved: boolean
   closeLaunchDraft: (draft: LaunchDraft) => string | null
   discardClosedLaunchDraft: (id: string) => string | null
   /** Counts restores, so the launch form remounts with the restored draft. */
   launchDraftRestores: number
   /** Opens closed draft `id` in the form; `replaced`, the form with a task it replaces, joins the closed drafts. */
   restoreClosedLaunchDraft: (id: string, replaced: LaunchDraft | null) => string | null
-  /** Merges the closed drafts held in memory with the stored ones, and stores them, once browser storage may hold them. */
+  /** Reads the closed drafts from browser storage, adding and storing the unsaved ones, once storage may hold them. */
   syncClosedLaunchDrafts: () => void
   clearLaunchDraftError: () => void
   /** A verb that closes a run with close warnings, held until the owner confirms. */
@@ -63,10 +65,20 @@ const storable = (state: RootState) =>
   state.capabilities !== null && !(state.capabilities.local?.includes('link.status') && !state.linkStatus) && !state.linkStatus?.edge_url
 
 export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
+  // Another tab may have changed the stored list, so every change starts from it.
+  const readClosed = () => {
+    const state = get()
+    if (!state.identityKey || !storable(state)) return { drafts: state.closedLaunchDrafts, error: null }
+    const stored = readClosedLaunchDrafts(state.identityKey)
+    const ids = new Set(stored.drafts.map((kept) => kept.id))
+    const unsaved = state.closedLaunchDraftsUnsaved ? state.closedLaunchDrafts.filter((kept) => !ids.has(kept.id)) : []
+    return { drafts: [...unsaved, ...stored.drafts], error: stored.error }
+  }
   const setClosed = (closedLaunchDrafts: LaunchDraft[]) => {
     const state = get()
-    set({ closedLaunchDrafts })
-    return saveClosedLaunchDrafts(state.identityKey, closedLaunchDrafts, storable(state))
+    const error = saveClosedLaunchDrafts(state.identityKey, closedLaunchDrafts, storable(state))
+    set({ closedLaunchDrafts, closedLaunchDraftsUnsaved: !state.identityKey || !storable(state) || error !== null })
+    return error
   }
   return {
   paletteOpen: false,
@@ -89,19 +101,21 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
     return error
   },
   closedLaunchDrafts: [],
+  closedLaunchDraftsUnsaved: false,
   closeLaunchDraft: (draft) => {
     const closed = { ...draft, closedAt: new Date().toISOString() }
-    return setClosed([closed, ...get().closedLaunchDrafts.filter((kept) => kept.id !== draft.id)])
+    return setClosed([closed, ...readClosed().drafts.filter((kept) => kept.id !== draft.id)])
   },
-  discardClosedLaunchDraft: (id) => setClosed(get().closedLaunchDrafts.filter((kept) => kept.id !== id)),
+  discardClosedLaunchDraft: (id) => setClosed(readClosed().drafts.filter((kept) => kept.id !== id)),
   launchDraftRestores: 0,
   restoreClosedLaunchDraft: (id, replaced) => {
     const state = get()
-    const picked = state.closedLaunchDrafts.find((kept) => kept.id === id)
-    if (!picked) return null
+    const { drafts } = readClosed()
+    const picked = drafts.find((kept) => kept.id === id)
+    if (!picked) return setClosed(drafts)
     const { closedAt: _, ...rest } = picked
     const restored = { ...rest, reopened: true as const }
-    const others = state.closedLaunchDrafts.filter((kept) => kept.id !== id)
+    const others = drafts.filter((kept) => kept.id !== id)
     const closedError = setClosed(replaced ? [{ ...replaced, closedAt: new Date().toISOString() }, ...others] : others)
     const openError = state.setLaunchDraft(restored, !state.launchDraftError)
     set((s) => ({ launchDraftRestores: s.launchDraftRestores + 1 }))
@@ -110,11 +124,10 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
   syncClosedLaunchDrafts: () => {
     const state = get()
     if (!state.identityKey || !storable(state)) return
-    const stored = readClosedLaunchDrafts(state.identityKey)
-    const ids = new Set(state.closedLaunchDrafts.map((kept) => kept.id))
-    const added = stored.drafts.filter((kept) => !ids.has(kept.id))
-    if (added.length || state.closedLaunchDrafts.length > stored.drafts.length) setClosed([...state.closedLaunchDrafts, ...added])
-    if (stored.error && !get().launchDraftError) set({ launchDraftError: stored.error })
+    const { drafts, error } = readClosed()
+    if (state.closedLaunchDraftsUnsaved) setClosed(drafts)
+    else set({ closedLaunchDrafts: drafts })
+    if (error && !get().launchDraftError) set({ launchDraftError: error })
   },
   clearLaunchDraftError: () => set({ launchDraftError: null }),
   closeConfirmation: null,

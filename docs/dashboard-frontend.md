@@ -3417,7 +3417,9 @@ trackpad, **Launch** shows that shortcut as a keycap.
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in
 the same browser profile restores a collapsed draft and offers the closed
-ones; another device, browser
+ones. Tabs in that profile share the closed drafts: each change starts from
+the stored list, and a tab shows another tab's changes once it changes the
+list itself or reloads. Another device, browser
 profile or the desktop app has separate storage. Edge-linked gateways keep
 the draft in memory only because another app could serve script from the
 gateway's loopback port. A read error is shown; the current form is kept in

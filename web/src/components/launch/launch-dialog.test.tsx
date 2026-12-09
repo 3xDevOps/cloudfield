@@ -44,6 +44,7 @@ beforeEach(() => {
     paletteLaunchLinear: null,
     launchDraft: null,
     closedLaunchDrafts: [],
+    closedLaunchDraftsUnsaved: false,
     launchDraftError: null,
     linkStatus: null,
     identityKey: null,
@@ -315,6 +316,19 @@ describe('saved launch draft', () => {
     expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
     useStore.getState().setLinkStatus({ linked: false } as never)
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed while pending'])
+  })
+
+  it('keeps the closed drafts another tab stored or removed', () => {
+    allowDraftStorage()
+    useStore.getState().setIdentityKey('server/alice')
+    const key = 'aether.launch-drafts.closed.v1:server%2Falice'
+    localStorage.setItem(key, JSON.stringify([draft({ id: 'other-tab', task: 'closed in another tab', closedAt: '2026-12-01T10:00:00Z' })]))
+    useStore.getState().closeLaunchDraft(draft({ id: 'this-tab', task: 'closed here' }))
+    expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed here', 'closed in another tab'])
+    localStorage.removeItem(key)
+    allowDraftStorage()
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
   })
 
   it('keeps a reopened draft on X and deletes it with Delete draft', async () => {
