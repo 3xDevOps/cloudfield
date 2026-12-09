@@ -271,15 +271,16 @@ one file each (`server`, `agent-models`, `workspaces`, `runs`, `members`, `env-t
 `diff`, `files`, `collaboration`, `local`, `messages`,
 `sessions`, `tiles`, `ui`). A new feature adds a slice file and one spread in
 `createRootStore`. Slices are typed against the whole root state, so a slice
-may read another's data. Only view preferences and local progress (theme,
-text size, sidebar width and collapse state, dock height, Details open,
-terminal zoom, single-key shortcuts, diff wrap, `activeWorkspace`, the
-owner filter (`ownerFilter`), each member's launch defaults and
-[tile layout](#session-tiles) (how the session page is split into panes),
-dismissed update versions, onboarding
-progress) are persisted under the `aether.ui` key; `persistedUi` in
-`store/index.ts` is the list that decides, and the key is written only when
-one of those values changes. Server data is always re-fetched.
+may read another's data. Only view preferences, local progress and the
+current dashboard location (theme, text size, sidebar width and collapse state,
+dock height, Details open, terminal zoom, single-key shortcuts, diff wrap,
+`activeWorkspace`, the owner filter (`ownerFilter`), the current `route`, each
+member's launch defaults and [tile layout](#session-tiles) (how the session
+page is split into panes), dismissed update versions, onboarding progress) are
+persisted under the `aether.ui` key; `persistedUi` in `store/index.ts` is the
+list that decides, and the key is written only when one of those values
+changes. A desktop app relaunch restores the saved route unless the address
+contains an explicit route or deep link. Server data is always re-fetched.
 
 **Selectors return primitives or stable references.** A selector that builds a
 new array or object on every call re-renders its component on every store
