@@ -54,6 +54,24 @@ func feedback(conclusions ...string) protocol.RunPRFeedbackResult {
 	return res
 }
 
+// A recorded pull request's title and branch names stay out of the
+// evidence, which sits outside untrusted.
+func TestRunEvidenceLeavesOutRecordedText(t *testing.T) {
+	f := newFake(t)
+	pr := openPR(2)
+	pr.Title, pr.HeadBranch, pr.BaseBranch = injection+" title", injection+"-head", injection+"-base"
+	f.answers[protocol.MethodRunGet] = returns(runWith("completed", pr))
+	f.answers[protocol.MethodRunPRStatus] = returns(shown(2, "open"))
+	f.answers[protocol.MethodRunPRFeedback] = returns(feedback("SUCCESS"))
+	f.answers[protocol.MethodWorkspaceTimeline] = timeline(t)
+	f.answers[protocol.MethodRunChildren] = returns(protocol.RunChildrenResult{})
+
+	_, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	if dig(t, out, "evidence", "pull_requests", 0, "number") != float64(2) || strings.Contains(trusted(t, out), injection) {
+		t.Errorf("evidence = %v; want pull request 2 without its title or branches", out["evidence"])
+	}
+}
+
 // One run's evidence: its recorded pull requests, GitHub's checks of the
 // open one, its children with their staleness and reports, and the
 // conflict between a success report and failing checks.
