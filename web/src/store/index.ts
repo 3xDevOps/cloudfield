@@ -60,10 +60,12 @@ import {
  */
 const v0OnboardingSteps = ['Link', 'Workspace', 'Repository', 'Agents', 'First run']
 
-/** Before 8 the wizard had six steps; each maps to the step that absorbed it. */
+/** Before 8 the wizard had six steps; each maps to the step that absorbed it.
+ * Link and Git identity went into Connect, which became the sign-in screen
+ * in 15, so they resume where Connect does. */
 const v7OnboardingSteps: Record<string, OnboardingStep> = {
-  Link: 'Connect',
-  'Git identity': 'Connect',
+  Link: 'Repository',
+  'Git identity': 'Repository',
   Workspace: 'Repository',
   Repository: 'Repository',
   Agents: 'Agent',
@@ -199,7 +201,7 @@ export function createRootStore() {
       }),
       {
         name: 'aether.ui',
-        version: 14,
+        version: 15,
         // Before 2 the Repository step record is unusable and is dropped, so
         // the step asks the gateway again. Before 3 the resume point is an
         // index. Before 4 there is no furthest step, so the resume point
@@ -213,6 +215,8 @@ export function createRootStore() {
         // dark default. Before 13 a Mine switch stood where the owner filter
         // is; the filter starts at everyone. Before 14 Changes, Files and the
         // Browser filled a tile; on a desktop they open beside the main view.
+        // Before 15 the wizard opened on Connect, which is now the sign-in
+        // screen ahead of it, so a walk stopped there resumes at Repository.
         migrate: (persisted, version): PersistedState => {
           const state: PersistedState = { ...((persisted ?? {}) as PersistedState) }
           if (version < 2) {
@@ -254,6 +258,11 @@ export function createRootStore() {
           if (version < 12 && state.theme === 'system') delete state.theme
           if (version < 13) delete (state as { mineOnly?: unknown }).mineOnly
           if (version < 14 && !onPhone()) Object.assign(state, panelsFromSavedViews(state.savedRunViews, normalizeSavedTiles(state.savedTiles)))
+          if (version < 15) {
+            const walk = state as { onboardingStep?: string; onboardingFurthest?: string }
+            if (walk.onboardingStep === 'Connect') walk.onboardingStep = 'Repository'
+            if (walk.onboardingFurthest === 'Connect') walk.onboardingFurthest = 'Repository'
+          }
           return state
         },
         // `migrate` only runs on a version change, and xterm does not validate

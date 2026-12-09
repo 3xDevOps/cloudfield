@@ -1,9 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { EdgeStatusNotice, EdgeStatus, GatewayCapabilities, LinkStatus, ServerEdge } from '@/lib/types'
 import { forgetHandedLink } from '@/lib/url-state'
-import { OnboardingRoute } from '@/routes/onboarding'
-import { EdgeSignIn, JoinLink } from '@/routes/onboarding/edge-link'
-import { capability } from '@/lib/capability'
+import { EdgeSignIn } from '@/routes/onboarding/edge-link'
+import { SignInScreen } from '@/routes/onboarding/sign-in'
 import { useStore } from '@/store'
 import { fakeApi, serverInfo, workspace } from '@/test/fixtures'
 
@@ -14,7 +13,7 @@ const localCaps: GatewayCapabilities = {
   gateway: 'local',
   methods: ['*'],
   ws: ['events', 'attach', 'terminal'],
-  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.hostkey', 'edge.link', 'edge.claim', 'edge.join'],
+  local: ['link.status', 'edge.login', 'edge.status', 'edge.servers', 'edge.link', 'edge.claim', 'edge.join'],
 }
 
 const unlinked: LinkStatus = { server_configured: false, linked: false, addr: '', user: '', repo: '' }
@@ -38,12 +37,17 @@ function seed() {
     hydrationError: null,
     route: { name: 'onboarding', params: {} },
     onboarded: false,
-    onboardingStep: 'Connect',
-    onboardingFurthest: 'Connect',
-    onboardingWorkspace: '',
+    linkStatus: unlinked,
     edge: null,
   })
 }
+
+/** The line that says which account the servers are listed for. */
+function signedInAs(login: string) {
+  return screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === `Signed in as @${login}`)
+}
+
+const box = (name: string) => ({ id: serverEdge.server_id, name, role: 'admin', online: true, kind: 'self-hosted' as const })
 
 async function open(retiring?: EdgeStatusNotice, alsoAt: string[] = [], serversError?: Error) {
   const status: EdgeStatus = { edges: [{ edge, account, retiring }, ...alsoAt.map((e) => ({ edge: e, account }))] }
@@ -58,8 +62,7 @@ async function open(retiring?: EdgeStatusNotice, alsoAt: string[] = [], serversE
       state: 'pending' as const, edge: next, signin_origin: next, user_code: 'WDJB-MJHT', verification_uri: `${next}/device`,
     })),
   })
-  render(<OnboardingRoute params={{}} client={client} />)
-  fireEvent.click(await screen.findByRole('radio', { name: 'Cloudfield relay' }))
+  render(<SignInScreen client={client} />)
   if (alsoAt.length === 0) await vi.waitFor(() => expect(client.localEdgeServers).toHaveBeenCalled())
   if (retiring) await vi.waitFor(() => expect(noticeText()).not.toBeNull())
   return client
@@ -121,39 +124,15 @@ describe('a signed-in edge that says its address is retiring', () => {
     const client = fakeApi({
       localLinkStatus: vi.fn(async () => unlinked),
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
-      localEdgeServers: vi.fn(async () => ({
-        edge,
-        servers: [{ id: serverEdge.server_id, name: 'work box', role: 'owner', online: true, kind: 'self-hosted' as const }],
-      })),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [box('work box')] })),
     })
-    render(<OnboardingRoute params={{}} client={client} />)
-    fireEvent.click(await screen.findByRole('radio', { name: 'Cloudfield relay' }))
-    expect(await screen.findByRole('button', { name: 'Link work box' })).toBeDefined()
+    render(<SignInScreen client={client} />)
+    expect(await screen.findByRole('button', { name: 'Open work box' })).toBeDefined()
     vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [{ edge, account, retiring: { state: 'retired', replacement: next } }] })
     window.dispatchEvent(new Event('focus'))
     await vi.waitFor(() => expect(noticeText()).toContain('says it is retired'))
-    expect(screen.queryByRole('button', { name: 'Link work box' })).toBeNull()
-    expect(screen.queryByRole('form', { name: 'Add a server' })).toBeNull()
-  })
-
-  it('asks for notices only once the relay panel is shown', async () => {
-    seed()
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => unlinked),
-      localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
-      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
-    })
-    render(<OnboardingRoute params={{}} client={client} />)
-    const relay = await screen.findByRole('radio', { name: 'Cloudfield relay' })
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    window.dispatchEvent(new Event('focus'))
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    const asked = () => vi.mocked(client.localEdgeStatus).mock.calls.filter(([notices]) => notices).length
-    expect(asked()).toBe(0)
-    vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [{ edge, account, retiring: { state: 'retired', replacement: next } }] })
-    fireEvent.click(relay)
-    await vi.waitFor(() => expect(noticeText()).toContain('says it is retired'))
-    expect(asked()).toBe(1)
+    expect(screen.queryByRole('button', { name: 'Open work box' })).toBeNull()
+    expect(screen.queryByRole('form', { name: 'Have a link to a server?' })).toBeNull()
   })
 
   it('offers the new sign-in beside a retired edge, choosing nothing for the person', async () => {
@@ -172,47 +151,22 @@ describe('a signed-in edge that says its address is retiring', () => {
     ])
   })
 
-  it('keeps a retired mark across a switch to another way and back, when the refetch fails', async () => {
-    seed()
-    const client = fakeApi({
-      localLinkStatus: vi.fn(async () => unlinked),
-      localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
-      localEdgeServers: vi.fn(async () => ({
-        edge,
-        servers: [{ id: serverEdge.server_id, name: 'work box', role: 'owner', online: true, kind: 'self-hosted' as const }],
-      })),
-    })
-    render(<OnboardingRoute params={{}} client={client} />)
-    fireEvent.click(await screen.findByRole('radio', { name: 'Cloudfield relay' }))
-    expect(await screen.findByRole('button', { name: 'Link work box' })).toBeDefined()
-    vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [{ edge, account, retiring: { state: 'retired', replacement: next } }] })
-    window.dispatchEvent(new Event('focus'))
-    await vi.waitFor(() => expect(noticeText()).toContain('says it is retired'))
-    vi.mocked(client.localEdgeStatus).mockRejectedValue(new Error('edge.status: the gateway is restarting'))
-    fireEvent.click(screen.getByRole('radio', { name: /^Tailscale/ }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Cloudfield relay' }))
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(screen.queryByRole('button', { name: 'Link work box' })).toBeNull()
-    expect(noticeText()).toContain('says it is retired')
-  })
-
   it('reloads the server list when the same edge is now signed in as another account', async () => {
     seed()
     const bob = { ...account, id: 'acct_bbbbbbbbbbbbbbbbbbbbbbbbbb', login: 'bob' }
-    const box = (name: string) => ({ id: serverEdge.server_id, name, role: 'owner', online: true, kind: 'self-hosted' as const })
     const client = fakeApi({
       localLinkStatus: vi.fn(async () => unlinked),
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [box('alice box')] })),
     })
-    render(<OnboardingRoute params={{}} client={client} />)
-    fireEvent.click(await screen.findByRole('radio', { name: 'Cloudfield relay' }))
-    expect(await screen.findByRole('button', { name: 'Link alice box' })).toBeDefined()
+    render(<SignInScreen client={client} />)
+    expect(await screen.findByRole('button', { name: 'Open alice box' })).toBeDefined()
     vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [{ edge, account: bob }] })
     vi.mocked(client.localEdgeServers).mockResolvedValue({ edge, servers: [box('bob box')] })
     window.dispatchEvent(new Event('focus'))
-    expect(await screen.findByRole('button', { name: 'Link bob box' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Link alice box' })).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Open bob box' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Open alice box' })).toBeNull()
+    expect(signedInAs('bob')).toBeDefined()
   })
 
   it('goes back to signing in when the chosen edge was signed out elsewhere, and on once signed in again', async () => {
@@ -227,7 +181,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     const login = { edge: next, signin_origin: next, user_code: 'WDJB-MJHT', verification_uri: `${next}/device` }
     vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [{ edge: next, account }], login: { ...login, state: 'signed_in', account } })
     await vi.advanceTimersByTimeAsync(2000)
-    await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to new\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
+    await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined(), { timeout: 5000 })
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).toBeNull()
   })
@@ -246,13 +200,13 @@ describe('a signed-in edge that says its address is retiring', () => {
       }),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
-    render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
+    render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(answers).toBe(2), { timeout: 5000 })
     expect(screen.getByText('WDJB-MJHT')).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
-    await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
+    await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined(), { timeout: 5000 })
   })
 
   it('takes a sign-in at another spelling of the new address for none', async () => {
@@ -298,8 +252,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     const refusal = await screen.findByText(/refused: retired \(HTTP 410\)/)
     expect(refusal.compareDocumentPosition(noticeCallout()!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-    expect(screen.queryByRole('form', { name: 'Add a server' })).toBeNull()
-    expect(screen.queryByText('Other ways to link')).toBeNull()
+    expect(screen.queryByRole('form', { name: 'Have a link to a server?' })).toBeNull()
   })
 
   it('shows the notice of an edge signed in to just now, without a remount', async () => {
@@ -315,7 +268,7 @@ describe('a signed-in edge that says its address is retiring', () => {
       ),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
-    render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
+    render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     done = true
     await vi.advanceTimersByTimeAsync(2000)
@@ -335,24 +288,11 @@ describe('a signed-in edge that says its address is retiring', () => {
       }),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
-    render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
+    render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     done = true
     await vi.advanceTimersByTimeAsync(2000)
-    await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
-  })
-
-  it('asks for no notices on a join link', async () => {
-    const client = fakeApi({
-      localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
-      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
-    })
-    const link = `${edge}/join/${serverEdge.server_id}/inv-7k2m9q4xbd#abcdefghijklmnop`
-    render(<JoinLink client={client} caps={capability(localCaps)} link={link} onLinked={vi.fn()} />)
-    await vi.waitFor(() => expect(client.localEdgeStatus).toHaveBeenCalled())
-    window.dispatchEvent(new Event('focus'))
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(vi.mocked(client.localEdgeStatus).mock.calls.every(([notices]) => !notices)).toBe(true)
+    await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined(), { timeout: 5000 })
   })
 
   it('keeps waiting while a finished sign-in has no entry yet', async () => {
@@ -369,13 +309,13 @@ describe('a signed-in edge that says its address is retiring', () => {
       }),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
-    render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
+    render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(answers).toBe(2), { timeout: 5000 })
     expect(screen.getByText('WDJB-MJHT')).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
-    await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
+    await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined(), { timeout: 5000 })
   })
 
   it('finds the gateway\'s sign-in for a claim that spells its edge differently, on entering', async () => {
@@ -384,15 +324,15 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
-    render(<EdgeSignIn client={client} claim={claim} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
-    await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined())
+    render(<EdgeSignIn client={client} link={{ kind: 'claim', link: claim }} onLink={vi.fn()} onLinked={vi.fn()} />)
+    await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined())
     expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).toBeNull()
   })
 
   it('keeps an explicit port in a claim\'s edge', async () => {
     const claim = `aether://claim?edge=${encodeURIComponent(edge + ':8443')}&server=${serverEdge.server_id}#abcdefghijklmnop`
     const client = fakeApi({ localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })) })
-    render(<EdgeSignIn client={client} claim={claim} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
+    render(<EdgeSignIn client={client} link={{ kind: 'claim', link: claim }} onLink={vi.fn()} onLinked={vi.fn()} />)
     expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
   })
 
@@ -411,13 +351,13 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeLogin: vi.fn(async () => ({ ...login, state: 'pending' as const })),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
-    render(<EdgeSignIn client={client} claim={claim} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
+    render(<EdgeSignIn client={client} link={{ kind: 'claim', link: claim }} onLink={vi.fn()} onLinked={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     done = true
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(noticeText()).not.toBeNull(), { timeout: 5000 })
-    expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined()
+    expect(signedInAs('octocat')).toBeDefined()
   })
 
   it('finds a sign-in at the new address while a handed claim names the old one', async () => {
@@ -428,7 +368,7 @@ describe('a signed-in edge that says its address is retiring', () => {
       })),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
-    render(<EdgeSignIn client={client} claim={claim} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
+    render(<EdgeSignIn client={client} link={{ kind: 'claim', link: claim }} onLink={vi.fn()} onLinked={vi.fn()} />)
     await vi.waitFor(() => expect(noticeText()).toContain('You are already signed in at https://new.example.test.'))
     expect(screen.queryByRole('radio')).toBeNull()
   })

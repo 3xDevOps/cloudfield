@@ -1453,11 +1453,13 @@ a GitHub identity and the gateway's device key, approved. The gateway then
 links by server id and the server's direct address, with an edge address
 nothing listens on. `join` also grants the admin's workspaces, as an
 invitation does. A link by address alone signs in only by tailnet login, which
-the suite's server does not have. A page linked through an edge keeps no
-saved state and no unfinished New session form across a reload
-([privacy.md](privacy.md#what-the-app-stores-on-the-phone)), so specs about
-those call `keepSavedState(page)`, which shows the page its link without the
-edge.
+the suite's server does not have. The sign-in screen is driven only as far as
+the gateway answers: `unreachableClaimLink` is a claim link through that edge
+address, so **Sign in with GitHub** shows the gateway's own refusal. A page
+linked through an edge keeps no saved state and no unfinished New session form
+across a reload ([privacy.md](privacy.md#what-the-app-stores-on-the-phone)),
+so specs about those call `keepSavedState(page)`, which shows the page its
+link without the edge.
 
 `aether.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a

@@ -79,7 +79,7 @@ export interface OnboardingRepo {
 
 /** The resume point is persisted by name, not position, so inserting a step
  * never relocates someone mid-wizard. */
-export const onboardingSteps = ['Connect', 'Repository', 'Agent', 'First session'] as const
+export const onboardingSteps = ['Repository', 'Agent', 'First session'] as const
 
 export type OnboardingStep = (typeof onboardingSteps)[number]
 
@@ -94,8 +94,8 @@ const emptyFirstRun: OnboardingFirstRun = { harness: '', task: '' }
 
 /** What leaving the wizard clears: the walk, not the member's preferences. */
 const wizardReset = {
-  onboardingStep: 'Connect',
-  onboardingFurthest: 'Connect',
+  onboardingStep: 'Repository',
+  onboardingFurthest: 'Repository',
   onboardingWorkspace: '',
   onboardingSource: 'remote',
   onboardingRepo: null,
@@ -296,8 +296,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   diffWrap: null,
   editorWrap: false,
   onboarded: false,
-  onboardingStep: 'Connect',
-  onboardingFurthest: 'Connect',
+  onboardingStep: 'Repository',
+  onboardingFurthest: 'Repository',
   onboardingWorkspace: '',
   onboardingSource: 'remote',
   onboardingRepo: null,

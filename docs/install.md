@@ -739,14 +739,14 @@ only `aether-android.apk`. What it stores and sends is in
 
 | Mode | You need | How it works |
 | --- | --- | --- |
-| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. An invited GitHub account reaches the server from the phone with no approval ([teams.md](teams.md#through-an-edge)). |
+| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Tap **Sign in with GitHub** and confirm the code in the browser, then **Open** your server, check its ID and tap **Trust and open**. An invited GitHub account reaches the server from the phone with no approval ([teams.md](teams.md#through-an-edge)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard; your tailnet login identifies you. |
 
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
 bytes.
 The app keeps a device key and edge tokens in private storage, excluded from
 backups. Uninstalling the app or clearing its storage deletes the key, so the
-phone signs in as a new device and may need approval again. To switch mode or
+phone signs in as a new device. To switch mode or
 check for updates, long-press the app icon and choose **Connection**.
 
 **Share** text or a link to Cloudfield's **New session** from any app and the
@@ -764,8 +764,8 @@ old app, built from the same source, shows a **Cloudfield moved to a new
 app** banner at the bottom, hidden while the keyboard is open, with
 **Download the new app**, which opens
 `cloudfield-android.apk` from the release the old app is running. Install it
-and set it up again: in **Cloudfield Edge** mode it signs in as a new device,
-which may need approval; in **Tailscale** mode type the server's MagicDNS name
+and set it up again: in **Cloudfield Edge** mode it signs in as a new device;
+in **Tailscale** mode type the server's MagicDNS name
 again. Once it is installed the banner
 offers **Remove this app**, which opens the old app's App info. The old app
 keeps checking for updates against its own `aether-android.apk`; the new app
@@ -838,11 +838,10 @@ steps under `Next:` ([quickstart](quickstart.md#2-start-the-server) shows
 them): start the service; on your computer install Cloudfield and run
 `cfd login`; then claim the server with `cfd link --claim <code>`. With the
 edge on and no owner yet, the last step holds a claim code valid for 30
-minutes, its claim link for the app's **Cloudfield relay**, and
-`sudo cfd-server edge claim-code`, which prints a new one. On a tailnet
+minutes, its claim link to paste into the app after **Sign in with GitHub**,
+and `sudo cfd-server edge claim-code`, which prints a new one. On a tailnet
 without the edge, the second step only installs Cloudfield and the last is
-`cfd link <MagicDNS name>`, or that name under **Tailscale** in the app's
-Connect step. Without the edge or a tailnet sign-in (no Tailscale,
+`cfd link <MagicDNS name>`. Without the edge or a tailnet sign-in (no Tailscale,
 `tailnet-sign-in = false`, or SSH bound to an address off the tailnet), the first step turns the edge on
 with `cfd-server config set edge-url https://edge.cloudfield.ai` and the last
 prints the code with `cfd-server edge claim-code`. On a server that already has an owner, the last step is

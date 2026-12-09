@@ -30,10 +30,10 @@ var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *prot
 	"daemon.install":      (*Gateway).localDaemonInstall,
 	"daemon.status":       (*Gateway).localDaemonStatus,
 	"edge.claim":          (*Gateway).localEdgeClaim,
-	"edge.hostkey":        (*Gateway).localEdgeHostKey,
 	"edge.join":           (*Gateway).localEdgeJoin,
 	"edge.link":           (*Gateway).localEdgeLink,
 	"edge.login":          (*Gateway).localEdgeLogin,
+	"edge.login.cancel":   (*Gateway).localEdgeLoginCancel,
 	"edge.logout":         (*Gateway).localEdgeLogout,
 	"edge.servers":        (*Gateway).localEdgeServers,
 	"edge.status":         (*Gateway).localEdgeStatus,
@@ -231,9 +231,10 @@ func decodeParams(body []byte, v any) *protocol.Error {
 // for a switcher to list and for the onboarding wizard to suggest the
 // profile's own clone, nothing secret.
 type linkRef struct {
-	Name string `json:"name"`
-	Addr string `json:"addr"`
-	Repo string `json:"repo,omitempty"`
+	Name    string `json:"name"`
+	Addr    string `json:"addr"`
+	Repo    string `json:"repo,omitempty"`
+	EdgeURL string `json:"edge_url,omitempty"`
 }
 
 // namedLinks projects cfg.Links for link.status; nil when none are saved
@@ -245,7 +246,7 @@ func namedLinks(cfg cli.Config) []linkRef {
 	}
 	links := make([]linkRef, len(cfg.Links))
 	for i, l := range cfg.Links {
-		links[i] = linkRef{Name: l.Name, Addr: cmp.Or(l.Addr, l.ServerID), Repo: l.Repo}
+		links[i] = linkRef{Name: l.Name, Addr: cmp.Or(l.Addr, l.ServerID), Repo: l.Repo, EdgeURL: l.EdgeURL}
 	}
 	return links
 }
@@ -275,7 +276,7 @@ func defaultLink() *linkRef {
 	if err != nil {
 		return nil
 	}
-	return &linkRef{Addr: cmp.Or(saved.Addr, saved.ServerID), Repo: saved.Repo}
+	return &linkRef{Addr: cmp.Or(saved.Addr, saved.ServerID), Repo: saved.Repo, EdgeURL: saved.EdgeURL}
 }
 
 func (g *Gateway) localLinkApply(_ *http.Request, body []byte) (any, *protocol.Error) {

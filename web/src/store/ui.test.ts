@@ -394,7 +394,7 @@ describe('a persisted store from an older release', () => {
 
   it('maps every old index to the step that absorbed the one it named', () => {
     for (const version of [0, 1, 2]) {
-      expect(resumeFrom(version, 0)).toBe('Connect')
+      expect(resumeFrom(version, 0)).toBe('Repository')
       expect(resumeFrom(version, 1)).toBe('Repository')
       expect(resumeFrom(version, 2)).toBe('Repository')
       expect(resumeFrom(version, 3)).toBe('Agent')
@@ -403,16 +403,33 @@ describe('a persisted store from an older release', () => {
   })
 
   it('starts over on a value the wizard cannot place', () => {
-    expect(resumeFrom(0, 9)).toBe('Connect')
-    expect(resumeFrom(0, -1)).toBe('Connect')
-    expect(resumeFrom(0, 'Repository')).toBe('Connect')
-    expect(resumeFrom(0, undefined)).toBe('Connect')
-    expect(resumeFrom(7, 'Somewhere')).toBe('Connect')
+    expect(resumeFrom(0, 9)).toBe('Repository')
+    expect(resumeFrom(0, -1)).toBe('Repository')
+    expect(resumeFrom(0, 'Repository')).toBe('Repository')
+    expect(resumeFrom(0, undefined)).toBe('Repository')
+    expect(resumeFrom(7, 'Somewhere')).toBe('Repository')
+  })
+
+  it('resumes a walk saved on Connect at Repository, now that signing in comes before the wizard', () => {
+    window.localStorage.setItem(
+      'aether.ui',
+      JSON.stringify({ state: { onboardingStep: 'Connect', onboardingFurthest: 'Connect' }, version: 14 }),
+    )
+    const migrated = createRootStore().getState()
+    expect(migrated.onboardingStep).toBe('Repository')
+    expect(migrated.onboardingFurthest).toBe('Repository')
+
+    window.localStorage.setItem(
+      'aether.ui',
+      JSON.stringify({ state: { onboardingStep: 'Connect', onboardingFurthest: 'Agent' }, version: 14 }),
+    )
+    expect(createRootStore().getState().onboardingFurthest).toBe('Agent')
+    window.localStorage.removeItem('aether.ui')
   })
 
   it('maps each of the six old step names to the step that absorbed it', () => {
-    expect(resumeFrom(7, 'Link')).toBe('Connect')
-    expect(resumeFrom(7, 'Git identity')).toBe('Connect')
+    expect(resumeFrom(7, 'Link')).toBe('Repository')
+    expect(resumeFrom(7, 'Git identity')).toBe('Repository')
     expect(resumeFrom(7, 'Workspace')).toBe('Repository')
     expect(resumeFrom(7, 'Repository')).toBe('Repository')
     expect(resumeFrom(7, 'Agents')).toBe('Agent')

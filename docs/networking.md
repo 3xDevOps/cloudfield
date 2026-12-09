@@ -56,8 +56,9 @@ With the server on your tailnet, joining needs no GitHub account or relay.
    server`. Enter answers yes; no writes `tailnet-sign-in = false` and turns
    the edge on. Setup ends by printing the host name to link to.
 
-3. On each client, join the same tailnet and link: in the desktop app's
-   Connect step choose **Tailscale** and enter that name, or run:
+3. On each client, join the same tailnet and link from a terminal (the
+   desktop app does not link by tailnet name; it signs in with GitHub
+   through the edge):
 
    ```sh
    sudo tailscale up

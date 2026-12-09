@@ -87,6 +87,62 @@ func TestServerEdgeClaimCode(t *testing.T) {
 	}
 }
 
+// A claim code issued from a device stops claiming once that device is
+// revoked, so an account taken over and recovered leaves no code behind
+// that outlives the device it signed in on. A code from the console,
+// issued from no device, still claims.
+func TestClaimCodeEndsWithItsDevice(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	edge := &fakeEdgeOwner{state: edgeproto.StateClaimed}
+	e.srv.SetEdgeOwner(edge)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleSuperAdmin})
+	laptop := newSigner(t)
+	var res protocol.ServerEdgeClaimCodeResult
+	if err := controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop")).Call(protocol.MethodServerEdgeClaimCode,
+		struct{}{}, &res); err != nil {
+		t.Fatalf("claim code from a signed-in device: %v", err)
+	}
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge.mu.Lock()
+	admin, from := edge.issuedFor, edge.issuedFrom
+	edge.mu.Unlock()
+	if admin != dev.Member || from != dev.ID {
+		t.Fatalf("code issued for %q from %q, want %s from %s", admin, from, dev.Member, dev.ID)
+	}
+	if err = controlClient(t, e).Call(protocol.MethodMemberDeviceRevoke,
+		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+
+	eve := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "3003", Login: "eve"}
+	phone := newSigner(t)
+	codes := newFakeClaimCode()
+	codes.admin, codes.device = string(admin), string(from)
+	if _, banner, cerr := e.dialClaim(t, codes, claimGrantFor(eve, phone), phone, claimUser(t, res.Code, eve)); cerr == nil ||
+		!strings.Contains(banner, "no longer admits") {
+		t.Fatalf("claim with a revoked device's code = %v, banner %q", cerr, banner)
+	}
+	if _, gerr := identities(t, e).GetMemberByIdentity(context.Background(), eve.Provider, eve.Subject); gerr == nil {
+		t.Fatal("a revoked device's claim code bound an account")
+	}
+
+	console := newFakeClaimCode()
+	console.admin = string(admin)
+	c, banner, err := e.dialClaim(t, console, claimGrantFor(eve, phone), phone, claimUser(t, res.Code, eve))
+	if err != nil {
+		t.Fatalf("claim with a console code: %v (banner %q)", err, banner)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if m, err := identities(t, e).GetMemberByIdentity(context.Background(), eve.Provider, eve.Subject); err != nil || m.ID != admin {
+		t.Fatalf("console claim bound eve to %+v, %v; want %s", m, err, admin)
+	}
+}
+
 // server.edge carries the notice the edge signed for the server's own
 // address, to any member, and nothing for another address or none.
 func TestServerEdgeNotice(t *testing.T) {

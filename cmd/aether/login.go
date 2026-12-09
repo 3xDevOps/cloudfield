@@ -73,7 +73,7 @@ func runLogin(args []string) error {
 		return err
 	}
 	if *jsonOut {
-		return loginJSON(ctx, os.Stdout, client, login)
+		return loginAgain(loginJSON(ctx, os.Stdout, client, login))
 	}
 	c := attribution.ColorsFor(os.Stdout)
 	fmt.Printf("Sign in with GitHub: open %s and enter the code %s\n", c.Cmd(login.VerificationURI), c.Cmd(login.UserCode))
@@ -81,7 +81,7 @@ func runLogin(args []string) error {
 	fmt.Println("Waiting for you to confirm the code...")
 	session, err := client.Wait(ctx, login)
 	if err != nil {
-		return err
+		return loginAgain(err)
 	}
 	name := cli.SelfCommand()
 	fmt.Printf("%s as %s on %s. This device is %q.\n", c.Done("Signed in"), accountName(session.Account.Account), client.Host(), session.Device.Label)
@@ -90,6 +90,15 @@ func runLogin(args []string) error {
 		fmt.Printf("Next: %s or %s\n", c.Cmd(name+" link --claim <code>"), c.Cmd(name+" link '<invite link>'"))
 	}
 	return nil
+}
+
+// loginAgain says what to run after a sign-in that did not finish. The
+// edge client's error names no command: the dashboard shows it too.
+func loginAgain(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	return fmt.Errorf("%w; run %s login again", err, cli.SelfCommand())
 }
 
 // loginLine's fields are those of the gateway's edge.login answer, plus

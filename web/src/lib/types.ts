@@ -1766,9 +1766,9 @@ export interface LinkStatus {
    * Named server profiles from `aether link --name`; absent when none.
    * `repo` is the profile's own clone, absent when it has none.
    */
-  links?: { name: string; addr: string; repo?: string }[]
+  links?: { name: string; addr: string; repo?: string; edge_url?: string }[]
   /** The top-level link, present when one is configured. */
-  default?: { name: ''; addr: string; repo?: string }
+  default?: { name: ''; addr: string; repo?: string; edge_url?: string }
   /** The profile this gateway runs on; empty on the top-level link. */
   active?: string
   /** The edge and server id of a link through an edge; absent otherwise. */
@@ -1824,14 +1824,6 @@ export interface EdgeServer {
   online: boolean
   role: string
   kind: 'self-hosted' | 'hosted'
-}
-
-/** edge.hostkey: the host key a server presents through the edge, checked
- * against its id, read without authenticating. */
-export interface EdgeHostKey {
-  edge: string
-  server_id: string
-  fingerprint: string
 }
 
 /** A refusal on the edge path, as internal/edge/proto's Refused carries

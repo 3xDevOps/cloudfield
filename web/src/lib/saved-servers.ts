@@ -2,8 +2,8 @@ import type { Api } from '@/lib/api'
 import type { LinkStatus } from '@/lib/types'
 import { useStore } from '@/store'
 
-/** `name` is what link.switch takes; `addr` is empty when the label already is the address. */
-export type SavedServer = { name: string; label: string; addr: string; active: boolean }
+/** `name` is what link.switch takes; `addr` is empty when the label already is the address; `edge` is the edge a link goes through. */
+export type SavedServer = { name: string; label: string; addr: string; edge?: string; active: boolean }
 
 /**
  * Every server this computer has linked to, once each and in a fixed order.
@@ -16,11 +16,12 @@ export function savedServers(link: LinkStatus | null): SavedServer[] {
   const top = link?.default?.addr
   const twin = top ? links.find((l) => l.addr === top && l.name === active) ?? links.find((l) => l.addr === top) : undefined
   return [
-    ...(top && !twin ? [{ name: '', label: top, addr: '', active: active === '' }] : []),
+    ...(top && !twin ? [{ name: '', label: top, addr: '', edge: link?.default?.edge_url, active: active === '' }] : []),
     ...links.map((l) => ({
       name: l === twin && active === '' ? '' : l.name,
       label: l.name,
       addr: l.addr === l.name ? '' : l.addr,
+      edge: l.edge_url,
       active: l.name === active || (l === twin && active === ''),
     })),
   ]

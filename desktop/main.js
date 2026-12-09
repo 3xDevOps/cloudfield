@@ -561,7 +561,7 @@ function main() {
   // <scheme>://run/<id> focuses the window on that run: the SPA reads
   // &run=<id> off the gateway URL and opens that run's terminal once it has
   // hydrated (docs/local-gateway.md). <scheme>://join?… and
-  // <scheme>://claim?… open the Connect step with that link as #join= or
+  // <scheme>://claim?… open the sign-in screen with that link as #join= or
   // #claim=.
   function handleDeepLink(raw) {
     const suffix = deepLinkSuffix(raw)
