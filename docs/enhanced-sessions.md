@@ -500,8 +500,9 @@ as a path in the container. If the agent does not advertise image support, remov
 the image before sending.
 An image sent while the agent starts shows **Not sent** if the agent turns out
 not to take images. Images attached in **New session** go to the agent as the
-first message after the task, once the agent has taken it
-([the forms](dashboard-frontend.md#the-forms)).
+first message after the task, sent from the session page once the agent has
+taken it. Leaving that page first holds them until you return, and a reload
+drops them ([the forms](dashboard-frontend.md#the-forms)).
 
 From the CLI, `cfd message` queues a message sent during a turn, and
 `cfd message --steer <session-id> "<text>"` is **Steer**. `--steer`

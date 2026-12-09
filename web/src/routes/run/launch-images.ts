@@ -10,17 +10,15 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 import { sessionLease } from '@/store/session-stream'
 
 /**
- * Sends the images picked in the New session dialog once the agent has
- * taken the task: a message sent while an Enhanced agent starts is
- * delivered ahead of the task, and turn 0 holds only what the agent reports
- * as it starts. A refused send leaves them in the composer.
+ * Sends an Enhanced session the images picked in the New session dialog
+ * once the agent has taken the task: a message sent while the agent starts
+ * is delivered ahead of the task, and turn 0 holds only what the agent
+ * reports as it starts. A refused send leaves them in the composer.
  */
-export function useLaunchImages(run: RunRecord) {
+export function useSendLaunchImages(run: RunRecord) {
   const session = useStore((s) => (run.acp ? s.acpSessions[run.id] : undefined))
   const running = run.status !== 'queued' && run.status !== 'provisioning' && !isTerminal(run.status)
-  const ready = run.acp
-    ? running && session?.stream === 'live' && !session.starting && (!run.task || session.turns.some((turn) => turn.turn > 0))
-    : running
+  const ready = running && session?.stream === 'live' && !session.starting && (!run.task || session.turns.some((turn) => turn.turn > 0))
   const steer = session?.state?.turn_in_flight ?? false
   useEffect(() => {
     if (!ready || !hasLaunchImages(run.id)) return

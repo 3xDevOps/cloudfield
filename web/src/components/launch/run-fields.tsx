@@ -157,7 +157,6 @@ export function RunFields({
   account?: React.ReactNode
   owner?: string
   picked?: PickedLogin
-  /** Offers image attachments on the task. */
   images?: LaunchImages
 }) {
   const { agents, lastAgents, harness, mode, noAgents } = choice
@@ -208,7 +207,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
   const headless = mode === 'headless'
   const characters = [...task].length
   const lines = task.split('\n').length
-  const offersImages = Boolean(images) && !headless
+  const offersImages = Boolean(images) && mode === 'acp'
   const help = brief
     ? (headless ? 'Required in Background mode.' : offersImages ? 'Optional. Images too.' : 'Optional.')
     : (headless ? 'Required. A Background session starts with this task and takes no input.' : `Optional. Leave it blank to open the agent with no prompt${offersImages ? ', or paste images' : ''}.`)

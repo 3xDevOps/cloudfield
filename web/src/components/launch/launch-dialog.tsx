@@ -388,7 +388,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     rememberChoice(harness, mode, chosenModel)
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
-    if (imagesOffered && mode !== 'headless') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
+    if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
     if (useStore.getState().launchDraft?.id === draftID) discard()
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
     const lowered = asked && given ? loweredText(asked, given) : ''

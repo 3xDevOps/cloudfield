@@ -80,7 +80,7 @@ export function LaunchImageButton({ images, disabled }: { images: LaunchImages; 
         size="icon-sm"
         variant="ghost"
         label="Attach images"
-        hint="Attach images: the agent gets them with the task. You can also paste or drop them."
+        hint="Attach images: the session page sends them right after the agent takes the task. You can also paste or drop them."
         className="text-text"
         disabled={disabled || images.images.length >= maxAttachments}
         onClick={() => input.current?.click()}

@@ -114,7 +114,6 @@ async function startUploads(runID: string, notice?: string) {
   }
 }
 
-/** Adds files to the run's composer draft and uploads them to the run. */
 export async function uploadDraftFiles(runID: string, files: File[]) {
   const draft = composerDraft(runID)
   if (!files.length || draft.busy || draft.uploading) return

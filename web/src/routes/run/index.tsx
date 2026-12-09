@@ -35,7 +35,7 @@ import { SubagentInspector } from '@/routes/run/subagent-inspector'
 import { TerminalView } from '@/routes/run/terminal-view'
 import { TraceView } from '@/routes/run/trace-view'
 import { defaultView, isRunView, mainViews, offeredViews, runViewLabel, type RunView } from '@/routes/run/views'
-import { useLaunchImages } from '@/routes/run/launch-images'
+import { useSendLaunchImages } from '@/routes/run/launch-images'
 import { useStore } from '@/store'
 import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
@@ -136,7 +136,7 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
-  useLaunchImages(run)
+  useSendLaunchImages(run)
   const { panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
   const open = panelOrder.filter((item) => panels.includes(item))
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!

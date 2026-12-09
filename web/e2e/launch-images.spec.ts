@@ -1,7 +1,8 @@
 // Images attached in the New session dialog against a real gateway and
-// server. Starting a sandbox needs Docker, so run.launch answers with a run
-// the server never started, added to run.list and run.get; the session page
-// then uploads the images and sends them as the message after the task.
+// server. Starting a sandbox needs Docker, so run.launch answers with an
+// Enhanced run the server never started, added to run.list and run.get, and
+// its session stream is answered in the browser with the task's turn running;
+// the session page then uploads the images and steers that turn with them.
 
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
@@ -20,15 +21,15 @@ test('images attached at launch reach the new session as its next message', asyn
   const run = {
     id: runID, workspace_id: workspaces[0].id, member_id: id, account_member_id: id,
     task: 'match the header to this screenshot', title: 'Match the header to this screenshot',
-    harness: 'claude', mode: 'tui', status: 'running', state: 'working', status_seq: 1,
+    harness: 'claude', mode: 'acp', acp: true, status: 'running', state: 'working', status_seq: 1,
     branch: `aether/${runID}`, created_at: now, started_at: now, finished_at: null,
   }
 
   let launched = false
   const launches: Record<string, unknown>[] = []
   const uploads: string[] = []
-  const injects: { message: string; attachments?: string[] }[] = []
-  await page.route('**/api/v1/agent.list', (route) => route.fulfill({ json: { agents: [{ name: 'claude', display_name: 'Claude Code', source: 'shipped', installed: true, login_found: true, default_mode: 'tui' }] } }))
+  const injects: { message: string; steer?: boolean; attachments?: string[] }[] = []
+  await page.route('**/api/v1/agent.list', (route) => route.fulfill({ json: { agents: [{ name: 'claude', display_name: 'Claude Code', source: 'shipped', installed: true, login_found: true, enhanced: 'adapter', enhanced_installed: true, default_mode: 'acp' }] } }))
   await page.route('**/api/v1/run.launch', async (route) => {
     launches.push(route.request().postDataJSON())
     launched = true
@@ -41,6 +42,19 @@ test('images attached at launch reach the new session as its next message', asyn
   await page.route('**/api/v1/run.get', async (route) => {
     if (route.request().postDataJSON()?.run_id !== runID) return route.fallback()
     await route.fulfill({ json: { run } })
+  })
+  await page.routeWebSocket(new RegExp(`/ws/acp/${runID}`), (ws) => {
+    let opened = false
+    ws.onMessage(() => {
+      if (opened) return
+      opened = true
+      const head = {
+        ok: true, seq: 1, replay: 1, epoch: 0, live: true, has_control: true, control_generation: 1,
+        state: { turn_in_flight: true, queued: 0, pending: [], last_activity: now, prompt_images: true },
+      }
+      const start = { seq: 1, item: { seq: 1, epoch: 0, time: now, turn: 1, kind: 'turn_start' } }
+      ws.send([head, start].map((frame) => JSON.stringify(frame)).join('\n'))
+    })
   })
   await page.route('**/api/v1/terminal.image', async (route) => {
     uploads.push(route.request().postDataJSON().run_id)
@@ -72,8 +86,8 @@ test('images attached at launch reach the new session as its next message', asyn
 
   await dialog.getByRole('button', { name: 'Launch' }).click()
   await expect.poll(() => injects.length).toBe(1)
-  expect(launches[0]).toMatchObject({ task: run.task })
+  expect(launches[0]).toMatchObject({ task: run.task, mode: 'acp' })
   expect(launches[0]).not.toHaveProperty('attachments')
   expect(uploads).toEqual([runID, runID])
-  expect(injects[0]).toMatchObject({ message: '', attachments: ['/home/alice/.aether/terminal-images/1.png', '/home/alice/.aether/terminal-images/2.png'] })
+  expect(injects[0]).toMatchObject({ message: '', steer: true, attachments: ['/home/alice/.aether/terminal-images/1.png', '/home/alice/.aether/terminal-images/2.png'] })
 })

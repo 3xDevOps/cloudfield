@@ -2232,11 +2232,17 @@ describe('images', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume new session draft' })).toBeTruthy())
   })
 
-  it('offers no images to a Background session, which takes no input', async () => {
+  it('offers images only in Enhanced mode and hands none to a launch in another mode', async () => {
     offerImages()
     await open()
-    expect(screen.getByRole('button', { name: 'Attach images' })).toBeDefined()
+    const user = userEvent.setup()
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
     fireEvent.click(modeSegment('Background'))
     expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+    fireEvent.click(modeSegment('Standard'))
+    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+    await user.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    expect(takeLaunchImages(run().id)).toEqual([])
   })
 })
