@@ -330,7 +330,9 @@ const reportQuestionsUsage = `
 questions for your owner, each {"text", "options": [{"id", "label"}], "pick",
 "reason", "default", "deadline_minutes", "urgency", "in_person"} as for
 ask --owner; each is listed until answered, and the result's question_ids
-names them. A question written only in the summary reaches nobody.
+names them. A question written only in the summary reaches nobody. Once your
+owner answers one another way, such as in your terminal, close it with
+ask --withdraw <question-id>.
 `
 
 // optInUsage is the help a command has beyond today's where coord.status

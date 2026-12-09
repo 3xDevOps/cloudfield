@@ -1516,6 +1516,9 @@ otherwise closed with `CodeConflict`:
 `coord.withdraw: question q-… is already answered; read your inbox for what
 closed it`. A person's answer that loses to the withdrawal is refused with
 `question q-… is already withdrawn …: the session withdrew it`.
+`report --help` names `ask --withdraw` wherever `coord.status` lists
+`coord.report.questions`, so a session that mail does not wake, which
+files questions only with a report, learns it there.
 
 A text answer arrives as written, line breaks and spaces kept, after the
 attribution. The mail holds 4 KiB, so an answer that would not fit with its
