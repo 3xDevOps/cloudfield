@@ -236,10 +236,13 @@ dashboard's own `--canvas` as the SPA paints over it.
 
 The icons in `web/public/icons/` are the Cloudfield logo set's PNG renders,
 copied unchanged from `public/cloudfield/png/` in the website repository
-`3xDevOps/aether-web`: `icon-*.png` and `apple-touch-icon.png` are the square,
-full-bleed icon, `icon-maskable-*.png` keep the mark inside the 80% safe zone,
-and `favicon-16.png`, `favicon-32.png` and `favicon-48.png` are the small
-drawings the layout links as `rel="icon"`. The header mark, the splash
+`3xDevOps/aether-web`: `icon-192.png` and `icon-512.png` are the mark on a
+rounded tile with transparent corners, because a desktop draws an installed
+app's icon as it is; `apple-touch-icon.png` is the square, full-bleed icon,
+because iOS rounds it; `icon-maskable-*.png` keep the mark inside the 80% safe
+zone; and `favicon-16.png`, `favicon-32.png` and `favicon-48.png` are the
+small drawings on the same rounded tile, which the layout links as
+`rel="icon"`. The header mark, the splash
 logo and the session overview's mask are the set's SVG files from
 `public/cloudfield/`, in `web/public/`. The desktop app's icons are the same
 set's files, and the Android app's come from `scripts/android-icons.py`
@@ -539,7 +542,10 @@ the All workspaces list, the session header and its tab show the same time
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
-members' working rows recede: their title is in the muted colour.
+members' working rows recede: their title, workspace prefix and time are in
+`text-recede`. Every other row's title is weight 500 in `text-unread`, 3:1
+darker than a receding title in light and 2:1 brighter in dark. A selected
+or dragged row keeps its usual colors.
 
 **Who is on a session** is every member with a terminal or an Enhanced session
 attached to it, the viewer included: the `watching` lists of
@@ -601,7 +607,7 @@ session), and `u` opens the next session that needs you, oldest first.
 
 A Finished or Failed row does not recede while no member has opened its session
 since it finished (`finish_unopened`, see [Session state](#session-state)): its title
-keeps the text colour and its accessible name says "Not opened yet" before
+stays `text-unread` at weight 500 and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
 An interrupted session, or a failed one with no report from its agent, is
@@ -3354,11 +3360,29 @@ The Task textarea grows as text is typed or pasted, up to 12rem; longer tasks
 scroll inside the field. A shared prompt grows without that cap so the whole
 prompt is visible.
 
+The image button under the Task box (`launch-images.tsx`), left of the
+dictation mic, attaches images; pasting or dropping images onto the box does
+the same. It takes up to eight PNG, JPEG, GIF or WebP images of at most 8 MiB
+each, shows them as thumbnails with a remove button in the button's row, and
+says why when it refuses a file. The Task help mentions images while
+they are offered: in Enhanced mode only, where the gateway serves
+`terminal.image` and `run.inject`. A Standard terminal gives the dashboard no
+sign that the agent takes input yet, and a Background session takes none.
+`run.launch` carries no images: the dashboard holds them in memory and the
+session page (`routes/run/launch-images.ts`, in any view) uploads them and
+sends them as a message without text once the task's turn (turn 1 or later)
+is in the session log, steering that turn when it still runs. A message sent
+while the agent starts would reach it ahead of the task. If the send fails, a
+toast shows the error and the images wait in the composer as attachments.
+Leaving the session page before the send holds the images until you return
+to it; reloading the page drops them, since the draft does not keep images.
+
 On desktop, clicking outside the form with a blank or whitespace-only **Task**
 saves the agent, mode and model from an edited or recovered form as launch
-defaults and discards the draft. With task text, active dictation or a launch
-in progress, the outside click slides the form away and leaves a resume
-arrow. The outside click still reaches the view behind the form. **Escape**
+defaults and discards the draft. With task text, attached images, active
+dictation or a launch in progress, the outside click slides the form away and
+leaves a resume arrow.
+The outside click still reaches the view behind the form. **Escape**
 also leaves the arrow, unless a picker handles Escape first. The arrow sits
 at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
 and **New session** restore the draft. **X** and **Cancel** discard the draft
@@ -4155,8 +4179,7 @@ The actions, in order:
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
    alone in control ([Multiplayer controls](#multiplayer-controls)),
-   **Captures…** and
-   **Raw events…**, then **Close
+   **Captures…**, **Raw events…** and **Copy session ID**, then **Close
    session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
    and **Free sandbox…** confirm first. Where the server offers
    `run.children.allow`, the owner of a live session also gets
@@ -4966,7 +4989,13 @@ for inside a field, so the textarea answers it itself through `isPress`; the
 binding stays registered so the shortcuts reference lists it. A key still composing in an input method
 never sends. The shared upload state in
 `composer-images.tsx` accepts file selection, native file paste and drops,
-enforces the eight-file limit, and uploads PNG, JPEG, GIF and WebP through
+and attaches again the images of a message copied from the transcript: each
+thumbnail has an empty alt, so the copy carries no "Attached image" text, and
+a `data-message-image` attribute naming its run, message and index, which the
+paste downloads through `api.roomImage`. Images without that attribute, such
+as ones copied from other sites, are ignored, and a failed download shows
+"Could not paste the copied image:" with the error. It enforces the
+eight-file limit and uploads PNG, JPEG, GIF and WebP through
 `terminal.image` and every other file through `terminal.file`, one at a time
 and stopping at the first failure. A file over its limit (8 MiB for an image,
 64 MiB for anything else) is refused before it joins the draft, naming the

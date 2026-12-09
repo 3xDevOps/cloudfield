@@ -298,6 +298,8 @@ div.xterm .xterm-viewport {
   --control-border: #797c8f;
   --text: #303246;
   --text-muted: #5c5f77;
+  --text-recede: #5c5f77;
+  --text-unread: #11111b;
   --icon-faint: #7c7f93;
   --accent-fill: #a44007;
   --accent-mark: #0375a3;
@@ -361,6 +363,8 @@ div.xterm .xterm-viewport {
   --control-border: #8c91a8;
   --text: #cdd6f4;
   --text-muted: #a6adc8;
+  --text-recede: #9095ad;
+  --text-unread: #cdd6f4;
   --icon-faint: #7f849c;
   --accent-fill: #fab387;
   --accent-mark: #89dceb;
@@ -499,6 +503,8 @@ div.xterm .xterm-viewport {
   --color-action-hover: color-mix(in srgb, var(--accent-fill) 88%, black);
   --text-color-accent: var(--accent-text);
   --text-color-muted: var(--text-muted);
+  --text-color-recede: var(--text-recede);
+  --text-color-unread: var(--text-unread);
   --color-scrim: var(--scrim);
   --color-scrim-strong: var(--scrim-strong);
 

@@ -624,9 +624,10 @@ A connector's grant and tokens are bound to the URL it was added at, so it
 cannot be moved: you add it again at the new address and revoke the old one.
 
 Check: the app's connector settings show the URL you added. In the
-dashboard, **Settings → ChatGPT and Claude** shows `Universal URL` for a
-connector at `/mcp` and `This server’s own URL, <url>` for one at
-`/mcp/<server id>`; `cfd mcp` prints `universal URL` and `at <url>`.
+dashboard, **Settings → Connections → ChatGPT and Claude** shows
+`Universal URL` for a connector at `/mcp` and `This server’s own URL,
+<url>` for one at `/mcp/<server id>`; `cfd mcp` prints `universal URL`
+and `at <url>`.
 
 The server reads the state of an address from the notices its edge signs
 ([Moving a server](#moving-a-server)). From those it marks each of your
@@ -656,9 +657,9 @@ you. Each text below drops ` on <date>` when the operator set none.
   edge sign-in, it adds `Reconnecting one at the server's own URL asks for a
   code: cloudfield mcp code`. When no code can be minted, it prints this list
   before the error.
-- **Settings → ChatGPT and Claude** shows the connector as `Added at <url>`
-  under the title `This address is retiring on <date>` or `This address is
-  retired`. With a new URL named, the text is `Add it again in <client
+- **Settings → Connections → ChatGPT and Claude** shows the connector as
+  `Added at <url>` under the title `This address is retiring on <date>`
+  or `This address is retired`. With a new URL named, the text is `Add it again in <client
   name> at this URL and check that it works, then remove the old connector
   in <client name> and select Revoke on this row.` (for a retired address,
   `This connector no longer works. Add it again in <client name> at this
