@@ -43,7 +43,7 @@ func setup(args []string) error {
 		return err
 	}
 	docker := checkDocker(os.Stdout)
-	values, sysbox, tailnetHost, err := askSetup(*configPath, docker)
+	values, sysbox, node, err := askSetup(*configPath, docker)
 	if err != nil {
 		return err
 	}
@@ -51,15 +51,15 @@ func setup(args []string) error {
 		_, _ = fmt.Fprintln(os.Stdout, "nothing written")
 		return nil
 	}
-	return writeSetup(os.Stdout, *unitPath, *configPath, values, *force, sysbox, docker, tailnetHost)
+	return writeSetup(os.Stdout, *unitPath, *configPath, values, *force, sysbox, docker, node)
 }
 
 // askSetup asks whether to go on without Docker when docker is false, then
 // setup's questions, and whether to install Sysbox. It also returns this
-// host's MagicDNS name, or "" without a tailnet.
+// host on the tailnet, or zero without one.
 // A signal at a prompt ends setup with nothing written; the handler ends
 // with the questions so that installSysbox can take Ctrl-C for itself.
-func askSetup(configPath string, docker bool) (map[string]string, bool, string, error) {
+func askSetup(configPath string, docker bool) (map[string]string, bool, reachability.Node, error) {
 	// Notify overrides inherited ignored signals while a prompt is blocked.
 	signals := make(chan os.Signal, 1)
 	done := make(chan struct{})
@@ -84,7 +84,7 @@ func askSetup(configPath string, docker bool) (map[string]string, bool, string, 
 	p := newPrompter(os.Stdout, os.Stdin)
 	if !docker {
 		if err := askWithoutDocker(p); err != nil {
-			return nil, false, "", err
+			return nil, false, reachability.Node{}, err
 		}
 	}
 	var tailscaled *reachability.Tailscale
@@ -93,17 +93,17 @@ func askSetup(configPath string, docker bool) (map[string]string, bool, string, 
 	}
 	values, err := askServerOptions(p, configPath, tailscaled)
 	if values == nil || err != nil {
-		return nil, false, "", err
+		return nil, false, reachability.Node{}, err
 	}
-	tailnetHost := ""
+	var node reachability.Node
 	if tailscaled != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if node, err := tailscaled.Self(ctx); err == nil {
-			tailnetHost = node.DNSName
+		if self, err := tailscaled.Self(ctx); err == nil {
+			node = self
 		}
 	}
-	return values, askSysbox(p, docker), tailnetHost, nil
+	return values, askSysbox(p, docker), node, nil
 }
 
 func askWithoutDocker(p *prompter) error {
@@ -120,7 +120,7 @@ func askWithoutDocker(p *prompter) error {
 // writeSetup issues the claim code after the slow Sysbox install, so the
 // code's 30 minutes start when the person can use it. Without Docker the
 // server cannot start, so it issues none and Next: says how to get one.
-func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool, tailnetHost string) error {
+func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool, node reachability.Node) error {
 	_, _, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
@@ -139,7 +139,7 @@ func writeSetup(w io.Writer, unitPath, configPath string, values map[string]stri
 	if err != nil {
 		return err
 	}
-	return printNextSteps(w, configPath, options, docker, docker, tailnetHost)
+	return printNextSteps(w, configPath, options, docker, docker, node)
 }
 
 func askSysbox(p *prompter, docker bool) bool {

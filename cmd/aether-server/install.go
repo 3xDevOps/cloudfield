@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -22,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -135,7 +137,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 		return err
 	}
 	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
-	return printNextSteps(w, configPath, options, docker, false, "")
+	return printNextSteps(w, configPath, options, docker, false, reachability.Node{})
 }
 
 // installsVMs reports whether the config file install leaves behind, the
@@ -296,9 +298,9 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 // - render and tell). docker is whether the Docker daemon answered; with
 // claim set, a server with the edge on and no owner gets its claim code
 // here, so the code's minutes start when the person can use it.
-// tailnetHost is this host's MagicDNS name, or "": a server setup put on
-// the tailnet without the edge is linked by that name.
-func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool, tailnetHost string) error {
+// node is this host on the tailnet, or zero without one: a server setup put
+// on the tailnet without the edge is linked by its MagicDNS name.
+func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool, node reachability.Node) error {
 	c := attribution.ColorsFor(w)
 	cmd := func(s string) string { return "\n       " + c.Cmd(s) }
 	server := sudoPrefix() + selfupdate.ServerCommand()
@@ -307,18 +309,18 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	newCode := server + " edge claim-code" + configFlag(configPath)
 
 	tailnet := ""
-	if edgeURL == "" && tailnetHost != "" && options.Lookup("tailnet-require-key").Value.String() == "false" {
+	if edgeURL == "" && node.DNSName != "" && options.Lookup("tailnet-require-key").Value.String() == "false" {
 		addr := options.Lookup("addr").Value.String()
 		listen, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return fmt.Errorf("addr %q: %w", addr, err)
 		}
-		// SSH bound to one address does not answer on the MagicDNS name.
-		if ip := net.ParseIP(listen); listen == "" || ip != nil && ip.IsUnspecified() {
+		// The MagicDNS name resolves only to the node's own tailnet addresses.
+		if ip, err := netip.ParseAddr(listen); listen == "" || err == nil && (ip.IsUnspecified() || slices.Contains(node.Addrs, ip)) {
 			// aether link gives a bare name the port 2222.
-			tailnet = tailnetHost
+			tailnet = node.DNSName
 			if port != "2222" {
-				tailnet = net.JoinHostPort(tailnetHost, port)
+				tailnet = net.JoinHostPort(node.DNSName, port)
 			}
 		}
 	}
@@ -372,9 +374,9 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 		last = "Link it from your computer, on the same tailnet:" + cmd("cloudfield link "+tailnet) +
 			"\n     or enter " + tailnet + " in the app's Connect step, under Tailscale"
 		if web := options.Lookup("web-port").Value.String(); web != "0" {
-			url := "https://" + tailnetHost + "/"
+			url := "https://" + node.DNSName + "/"
 			if web != "443" {
-				url = "https://" + net.JoinHostPort(tailnetHost, web) + "/"
+				url = "https://" + net.JoinHostPort(node.DNSName, web) + "/"
 			}
 			last += "\n     or, with nothing installed, open " + url + " in a browser there"
 		}

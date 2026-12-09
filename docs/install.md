@@ -851,7 +851,7 @@ minutes, its claim link for the app's **Cloudfield relay**, and
 without the edge, the second step only installs Cloudfield and the last is
 `cfd link <MagicDNS name>`, or that name under **Tailscale** in the app's
 Connect step. Without the edge or a tailnet sign-in (no Tailscale, a key
-required too, or SSH bound to one address), the first step turns the edge on
+required too, or SSH bound to an address off the tailnet), the first step turns the edge on
 with `cfd-server config set edge-url https://edge.cloudfield.ai` and the last
 prints the code with `cfd-server edge claim-code`. On a server that already has an owner, the last step is
 `cfd link <server id>`. When the edge is not the project's at

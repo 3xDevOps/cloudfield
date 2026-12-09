@@ -112,12 +112,14 @@ Next:
 In a terminal the commands are orange, `Done:` is green and the deadline is
 yellow. `NO_COLOR=1` or `TERM=dumb` turns color off.
 
-On a tailnet without the edge, item 2 only installs Cloudfield and item 3 is
-`cloudfield link <tailnet name>`, this host's MagicDNS name, plus the
-dashboard's `https://` address when setup turned it on. Without the edge or a
-tailnet, item 1 first turns the edge on with
-`cloudfield-server config set edge-url https://edge.cloudfield.ai`, and item 3
-prints a claim code with `cloudfield-server edge claim-code` before using it.
+On a tailnet without the edge or a key requirement, item 2 only installs
+Cloudfield and item 3 is `cloudfield link <tailnet name>`, this host's
+MagicDNS name, plus the dashboard's `https://` address when setup turned it
+on. Any other setup without the edge (no tailnet, a key required too, or SSH
+bound to an address off the tailnet) gets an item 1 that first turns the edge
+on with `cloudfield-server config set edge-url https://edge.cloudfield.ai`,
+and an item 3 that prints a claim code with `cloudfield-server edge claim-code`
+before using it.
 
 > [!WARNING]
 > Whoever uses the claim link first becomes the server's super admin. It is
@@ -125,8 +127,8 @@ prints a claim code with `cloudfield-server edge claim-code` before using it.
 > prints a new one until someone has joined.
 
 Item 1 starts the server: run it now, on the server. Item 2 is step 1 on your
-computer, if you have not done it, and signs you in. Item 3 is step 3, so keep
-the claim code.
+computer, if you have not done it, and with the edge signs you in. Item 3 is
+step 3, so with the edge keep the claim code.
 
 With the edge, linking by address before the claim works only on the server
 or through an SSH tunnel ([networking.md](networking.md#the-first-admin)).

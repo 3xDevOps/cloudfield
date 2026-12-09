@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -738,7 +739,7 @@ func TestWriteSetupWithoutDockerStartsNextOnDocker(t *testing.T) {
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
 	configPath := filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
-	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), configPath, values, false, false, false, ""); err != nil {
+	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), configPath, values, false, false, false, reachability.Node{}); err != nil {
 		t.Fatal(err)
 	}
 	want := "  1. Start the server here, once Docker runs (https://docs.docker.com/engine/install/):\n" +
@@ -788,7 +789,7 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 	dataDir := filepath.Join(dir, "data")
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "edge-access": string(edgeproto.PolicyApprovedDevices)}
 	var out bytes.Buffer
-	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true, ""); err != nil {
+	if err := writeSetup(&out, filepath.Join(dir, "aether-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true, reachability.Node{}); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -848,10 +849,15 @@ func optionsOf(t *testing.T, values map[string]string) *flag.FlagSet {
 	return fs
 }
 
+// tailnetBox is this host as tailscaled reports it.
+var tailnetBox = reachability.Node{DNSName: "box.tail1234.ts.net",
+	Addrs: []netip.Addr{netip.MustParseAddr("100.101.102.103"), netip.MustParseAddr("fd7a:115c:a1e0::1")}}
+
 // Enter at each setup question on a tailnet host writes Tailscale on and
 // the edge off, so the steps install the client and link by this host's
 // MagicDNS name, with the port only when cloudfield link would not assume
-// it, and the dashboard's address when the server serves it.
+// it, and the dashboard's address when the server serves it. SSH bound to
+// one of this host's tailnet addresses answers on that name too.
 func TestPrintNextStepsLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	for _, tc := range []struct{ addr, web, link, open string }{
@@ -859,10 +865,12 @@ func TestPrintNextStepsLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
 		{":2300", "0", "box.tail1234.ts.net:2300", ""},
 		{"0.0.0.0:2222", "443", "box.tail1234.ts.net", "     or, with nothing installed, open https://box.tail1234.ts.net/ in a browser there\n"},
 		{":2222", "8443", "box.tail1234.ts.net", "     or, with nothing installed, open https://box.tail1234.ts.net:8443/ in a browser there\n"},
+		{"100.101.102.103:2222", "0", "box.tail1234.ts.net", ""},
+		{"[fd7a:115c:a1e0::1]:2300", "0", "box.tail1234.ts.net:2300", ""},
 	} {
 		var out bytes.Buffer
 		o := optionsOf(t, map[string]string{"addr": tc.addr, "web-port": tc.web, "edge-url": "", "tailnet-require-key": "false"})
-		if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, true, "box.tail1234.ts.net"); err != nil {
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, true, tailnetBox); err != nil {
 			t.Fatal(err)
 		}
 		want := "  1. Start the server here:\n       " + serversetup.ActivateCommand + "\n" +
@@ -876,8 +884,9 @@ func TestPrintNextStepsLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
 }
 
 // Without the edge, a server a tailnet login cannot link - no tailnet, a
-// key required too, or SSH bound to one address - is told to turn on sign
-// in with GitHub, and no step names an SSH address or a tailnet name.
+// key required too, or SSH bound to an address off the tailnet - is told to
+// turn on sign in with GitHub, and no step names an SSH address or a
+// tailnet name.
 func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	want := "  1. Turn on sign in with GitHub and start the server here:\n" +
@@ -885,19 +894,19 @@ func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 		"       " + serversetup.ActivateCommand + "\n" +
 		installStep + strings.ReplaceAll(claimCodeStep(""), "sudo ", "")
 	for _, tc := range []struct {
-		host   string
+		node   reachability.Node
 		values map[string]string
 	}{
-		{"", map[string]string{"addr": ":2300", "edge-url": "", "web-port": "443"}},
-		{"box.tail1234.ts.net", map[string]string{"addr": ":2300", "edge-url": "", "tailnet-require-key": "true"}},
-		{"box.tail1234.ts.net", map[string]string{"addr": "192.168.1.10:2300", "edge-url": ""}},
+		{reachability.Node{}, map[string]string{"addr": ":2300", "edge-url": "", "web-port": "443"}},
+		{tailnetBox, map[string]string{"addr": ":2300", "edge-url": "", "tailnet-require-key": "true"}},
+		{tailnetBox, map[string]string{"addr": "192.168.1.10:2300", "edge-url": ""}},
 	} {
 		var out bytes.Buffer
-		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, tc.values), true, true, tc.host); err != nil {
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, tc.values), true, true, tc.node); err != nil {
 			t.Fatal(err)
 		}
 		if got := nextSteps(t, out.String()); got != want || strings.Contains(out.String(), "2300") || strings.Contains(out.String(), "box.") {
-			t.Errorf("%v on %q: next steps:\n%s\nwant:\n%s", tc.values, tc.host, got, want)
+			t.Errorf("%v on %q: next steps:\n%s\nwant:\n%s", tc.values, tc.node.DNSName, got, want)
 		}
 	}
 }
@@ -911,7 +920,7 @@ func TestPrintNextStepsPrefixesSudoForASudoUser(t *testing.T) {
 	} {
 		t.Setenv("SUDO_USER", sudoUser)
 		var out bytes.Buffer
-		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2300"}), true, true, ""); err != nil {
+		if err := printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"addr": ":2300"}), true, true, reachability.Node{}); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "\n       cloudfield link --claim <code>\n") {
@@ -927,7 +936,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
 	var out bytes.Buffer
 	o := optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": edgeagent.DefaultURL})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, "box.tail1234.ts.net"); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, tailnetBox); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), installStep+claimCodeStep("")) {
@@ -935,7 +944,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := printNextSteps(&out, "/srv/it's here/server.conf", o, true, false, ""); err != nil {
+	if err := printNextSteps(&out, "/srv/it's here/server.conf", o, true, false, reachability.Node{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), claimCodeStep(` --config '/srv/it'\''s here/server.conf'`)) {
@@ -944,7 +953,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 
 	out.Reset()
 	o = optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": "https://edge.onaether.dev"})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, ""); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, reachability.Node{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), installStep+claimCodeStep("")) {
@@ -953,7 +962,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 
 	out.Reset()
 	o = optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": "https://edge.example"})
-	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, ""); err != nil {
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, true, false, reachability.Node{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "\n       cloudfield login --edge https://edge.example\n") ||
