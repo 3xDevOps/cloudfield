@@ -413,16 +413,7 @@ func recoveryAdmin(dataDir string, id domain.MemberID) (*domain.Member, error) {
 // refuseClaimWithMembers refuses a claim code without --admin on a server
 // that has members, so no code is issued that the server would refuse.
 func refuseClaimWithMembers(dataDir string) error {
-	path := server.StorePath(dataDir)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	db, err := store.Open(path)
-	if err != nil {
-		return err
-	}
-	defer db.Close() //nolint:errcheck // read only
-	members, err := db.ListMembers(context.Background())
+	members, err := serverMembers(dataDir)
 	if err != nil || len(members) == 0 {
 		return err
 	}
@@ -430,6 +421,20 @@ func refuseClaimWithMembers(dataDir string) error {
 		"name the admin to connect: %s edge claim-code --admin <member id>; the admins are: %s; "+
 		"an admin reaches the same result from the dashboard: Settings › Remote access › Connect my GitHub account, or cloudfield edge connect",
 		selfupdate.ServerCommand(), adminsOf(members))
+}
+
+// serverMembers lists the members of the server at dataDir, none before
+// its database exists. It only reads, so the server may be running.
+func serverMembers(dataDir string) ([]*domain.Member, error) {
+	db, err := store.OpenReadOnly(server.StorePath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close() //nolint:errcheck // opened for reading
+	return db.ListMembers(context.Background())
 }
 
 func adminsOf(members []*domain.Member) string {

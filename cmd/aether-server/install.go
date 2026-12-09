@@ -324,9 +324,11 @@ func configuredOptions(configPath string) (*flag.FlagSet, error) {
 // them. It never runs systemctl itself: installing must not restart a live
 // server as a side effect (this is the `aether daemon install` convention
 // - render and tell). docker is whether the Docker daemon answered; with
-// claim set, a server with the edge on and no owner gets its claim code
-// here, so the code's minutes start when the person can use it. A kept
-// config with the edge off turns it on first: the claim goes through it.
+// claim set, a server with the edge on, no owner and no member gets its
+// claim code here, so the code's minutes start when the person can use
+// it; one with members, which refuses a plain claim, is told to claim it
+// for an admin. A kept config with the edge off turns it on first: the
+// claim goes through it.
 func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docker, claim bool) error {
 	c := attribution.ColorsFor(w)
 	cmd := func(s string) string { return "\n       " + c.Cmd(s) }
@@ -351,10 +353,18 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	start += cmd(strings.ReplaceAll(serversetup.ActivateCommand, "systemctl", sudoPrefix()+"systemctl"))
 
 	done := c.Done("Done:") + " the server is set up."
+	dataDir := options.Lookup("data-dir").Value.String()
+	members, err := serverMembers(dataDir)
+	if err != nil {
+		return err
+	}
 	last := "Print a claim code here, then use it on your computer.\n" +
 		"     The first GitHub account to claim the server owns it:" + cmd(newCode) + cmd("cloudfield link --claim <code>"+edge)
+	if len(members) > 0 {
+		last = "The server has members, so claim it for one of its admins, " + adminsOf(members) + ":" + cmd(newCode+" --admin <member-id>") +
+			"\n     That admin signs in with GitHub and runs the " + c.Cmd("cloudfield link --claim <code>"+edge) + " it prints."
+	}
 	if edgeURL != "" {
-		dataDir := options.Lookup("data-dir").Value.String()
 		id, err := serverID(dataDir)
 		if err != nil {
 			return err
@@ -367,7 +377,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 			return err
 		case owner != nil:
 			last = "Link it on your computer, signed in as " + describeAccount(*owner) + ":" + cmd("cloudfield link "+id+edge)
-		case claim:
+		case claim && len(members) == 0:
 			now := time.Now()
 			code, link, expires, err := issueClaimCode(w, state, edgeURL, id, "", now)
 			if err != nil {

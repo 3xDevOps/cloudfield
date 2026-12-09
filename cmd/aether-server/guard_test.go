@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // TestRefusedStartWritesNothing starts serve under systemd, a command
@@ -77,8 +78,12 @@ func TestRefusedStartWritesNothing(t *testing.T) {
 		}
 	}
 
-	if err := os.WriteFile(filepath.Join(root, "var/lib/cloudfield/aether.db"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	db, dbErr := store.Open(filepath.Join(root, "var/lib/cloudfield/aether.db"))
+	if dbErr != nil {
+		t.Fatal(dbErr)
+	}
+	if dbErr = db.Close(); dbErr != nil {
+		t.Fatal(dbErr)
 	}
 	for name, write := range map[string]func() error{"setup, edge on": setup, "install": install} {
 		key := filepath.Join(root, "var/lib/cloudfield/ssh/host_ed25519_key")

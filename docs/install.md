@@ -835,8 +835,9 @@ nothing written.
 Setup turns the edge on without asking, since people sign in with GitHub
 through it, and prints what it sees. On a server whose config has the edge
 off, set up with Tailscale alone by an earlier release, it says what turning
-it on changes and that the tailnet logins signing in today keep working; the
-summary shows the new `edge-url`, and declining it writes nothing.
+it on changes and that the tailnet logins and devices signing in today keep
+working; the summary shows the new `edge-url`, which only `--force` writes
+over the existing file, and declining it writes nothing.
 
 Setup starts nothing. It ends on a `Done:` line with the server id and three
 steps under `Next:` ([quickstart](quickstart.md#2-start-the-server) shows
@@ -847,8 +848,11 @@ link for the app's **Cloudfield relay**, and `sudo cfd-server edge
 claim-code`, which prints a new one. A kept config with the edge off gets a
 first step that turns it on with `cfd-server config set edge-url
 https://edge.cloudfield.ai`, and a last that prints the code with
-`cfd-server edge claim-code`. On a server that already has an owner, the last
-step is `cfd link <server id>`. When the edge is not the project's at
+`cfd-server edge claim-code`. On a server that already has members but no
+owner, such as one a tailnet team set up, setup issues no code: the last step
+names its admins and claims it for one with `sudo cfd-server edge claim-code
+--admin <member-id>`. On a server that already has an owner, the last step is
+`cfd link <server id>`. When the edge is not the project's at
 `https://edge.cloudfield.ai`, the client commands carry `--edge <url>`,
 because a claim code names no edge; as of 2026-11-26 the edge's former
 address, `https://edge.onaether.dev`, counts as the project's too.

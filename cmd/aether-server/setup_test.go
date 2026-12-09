@@ -18,11 +18,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/sysbox"
 )
 
@@ -349,8 +352,9 @@ func TestAskServerOptionsRerunOnATailnetOnlyServer(t *testing.T) {
 	if !maps.Equal(values, want) {
 		t.Errorf("values = %v, want %v", values, want)
 	}
-	for _, say := range []string{"This server has the edge off, so only members with a tailnet login sign in, and nobody\nnew can join.",
-		"so people sign in and join with GitHub. Tailnet logins that sign in today keep working.",
+	for _, say := range []string{"This server has the edge off, so nobody new can join.",
+		"with --force it writes edge-url here, and without it keeps this file and ends on the\ncommand that sets it. " +
+			"Tailnet logins and devices that sign in today keep working.",
 		"edge-url = " + edgeagent.DefaultURL + "\n", "Write it (yes/no) [yes]: "} {
 		if !strings.Contains(out.String(), say) {
 			t.Errorf("setup does not say %q:\n%s", say, out.String())
@@ -801,6 +805,40 @@ func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 		}
 		if got := nextSteps(t, out.String()); got != want || strings.Contains(out.String(), "2300") || strings.Contains(out.String(), "ts.net") {
 			t.Errorf("%v: next steps:\n%s\nwant:\n%s", values, got, want)
+		}
+	}
+}
+
+// A server whose members signed in by tailnet login refuses a plain claim,
+// so setup rerun there issues no claim code: with the edge on or still to
+// turn on, the last step claims the server for one of its admins.
+func TestPrintNextStepsClaimsAServerWithMembersForAnAdmin(t *testing.T) {
+	t.Setenv("SUDO_USER", "")
+	dataDir := t.TempDir()
+	db, err := store.Open(server.StorePath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tia := &domain.Member{DisplayName: "Tia", TailnetLogin: "tia@example.com", Role: domain.RoleSuperAdmin}
+	if err = db.CreateMember(context.Background(), tia); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := "  3. The server has members, so claim it for one of its admins, " + string(tia.ID) + " (Tia):\n" +
+		"       cloudfield-server edge claim-code --admin <member-id>\n" +
+		"     That admin signs in with GitHub and runs the cloudfield link --claim <code> it prints.\n"
+	for _, edgeURL := range []string{edgeagent.DefaultURL, ""} {
+		var out bytes.Buffer
+		if err = printNextSteps(&out, serversetup.DefaultConfigPath, optionsOf(t, map[string]string{"data-dir": dataDir, "edge-url": edgeURL}), true, true); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(out.String(), want) {
+			t.Errorf("edge-url %q: next steps:\n%s\nwant them to end on:\n%s", edgeURL, out.String(), want)
+		}
+		if _, issued, err := edgeagent.OpenState(dataDir).ClaimCode(); err != nil || issued {
+			t.Fatalf("edge-url %q: a claim code was issued (%v, %v)", edgeURL, issued, err)
 		}
 	}
 }

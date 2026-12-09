@@ -278,8 +278,9 @@ func dashboardBlocked(tailscaled *reachability.Tailscale, port int) error {
 
 // turnOnEdge sets edge-url, since people sign in with GitHub through the
 // edge, and says what that discloses. An edge-url the config already names
-// is kept. A server whose config has the edge off signs in only the
-// members with a tailnet login, so setup says what turning it on changes.
+// is kept. Nobody new joins a server whose config has the edge off, so
+// setup says what turning it on changes, and that a kept file gets it
+// from the last steps.
 func turnOnEdge(w io.Writer, current map[string]string, values map[string]string) {
 	edgeURL := cmp.Or(current["edge-url"], edgeagent.DefaultURL)
 	operator := ""
@@ -287,9 +288,10 @@ func turnOnEdge(w io.Writer, current map[string]string, values map[string]string
 		operator = ", run by the Cloudfield project"
 	}
 	if len(current) > 0 && current["edge-url"] == "" {
-		_, _ = fmt.Fprintf(w, "\nThis server has the edge off, so only members with a tailnet login sign in, and nobody\n"+
-			"new can join. Setup turns on the edge, Cloudfield's relay at %s%s,\n"+
-			"so people sign in and join with GitHub. Tailnet logins that sign in today keep working.\n", edgeURL, operator)
+		_, _ = fmt.Fprintf(w, "\nThis server has the edge off, so nobody new can join. Setup turns on the edge,\n"+
+			"Cloudfield's relay at %s%s, so people sign in and join with GitHub:\n"+
+			"with --force it writes edge-url here, and without it keeps this file and ends on the\n"+
+			"command that sets it. Tailnet logins and devices that sign in today keep working.\n", edgeURL, operator)
 	} else {
 		_, _ = fmt.Fprintf(w, "\nPeople sign in with GitHub through the edge, Cloudfield's relay at\n%s%s. Setup turns it on.\n", edgeURL, operator)
 	}
