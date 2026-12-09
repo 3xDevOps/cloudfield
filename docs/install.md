@@ -1716,6 +1716,12 @@ that existed before the downgrade keeps the record this release last wrote,
 so what the earlier release changed is lost: a VM it put to sleep starts
 from its disks, and a VM it booted is seen as it was before the downgrade.
 
+A release from before GitHub-only sign-in signs people in by SSH key and
+invite code again: every member key the database still holds, and every
+unexpired code in `<data-dir>/invites/`. Delete that directory before such a
+downgrade. That release also refuses to start on a config file that sets
+`tailnet-sign-in`, with `serversetup: unknown option "tailnet-sign-in"`.
+
 ### Update a client
 
 ```sh

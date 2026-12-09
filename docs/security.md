@@ -1432,11 +1432,17 @@ is a member.
 - Linking a GitHub account to a member needs a link the member made from a
   connection they already have, or one a super admin or the machine's
   administrator made for that member, opened by the account it names; the
-  account is bound on its first sign-in. A super admin's link to another
-  member is recorded in the audit history. Merging two members needs proof from both
+  account is bound on its first sign-in. Merging two members needs proof from both
   sign-ins and a person's approval. A merged member keeps the lower role. Do
   not enter a merge code you did not ask for.
-- A link binds the account that opens it to the member who made it, with no
+- A super admin can link a GitHub account they control to any approved member,
+  another super admin included, and then sign in as that member with that
+  member's role. The audit history records the link with the super admin who
+  made it and the member it names, but not the GitHub login: only the server
+  log line `sshd: invitation created` has that. `sudo cfd-server member link`
+  on the machine does the same for any approved member, needs no sign-in, and
+  leaves no audit entry or log line.
+- A link binds the account that opens it to the member it names, with no
   confirmation: open only a link you made yourself, and never send your own
   link to someone else as an invitation.
 - `sudo cfd-server edge claim-code --admin <member-id>` recovers access for

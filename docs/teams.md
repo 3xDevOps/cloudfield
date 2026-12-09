@@ -150,8 +150,10 @@ sudo cfd-server member link <member-id> --github dana
 ```
 
 Both print the same kind of join link, valid for 7 days, and replace the
-member's open link; send it to the member. Only a super admin links another
-member, and the server records each link in the audit history. A link from the
+member's open link; send it to the member. From a sign-in, only a super admin
+links another member, and the audit history records who made the link and the
+member it names, not the GitHub login. The console command needs root on the
+machine, not a role, and leaves no audit entry. A link from the
 console reaches the edge when the running server next reads the database,
 within about a minute; until then the edge refuses it with `not a member of
 this server`. Open it while signed in as `dana`: that sign-in binds the account

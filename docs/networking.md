@@ -118,7 +118,26 @@ while tailscaled is down.
 `tailnet-require-key`, the option that demanded a member SSH key on top of the
 tailnet login, is gone with SSH key sign-in. A config that still sets it to
 `true` reads as `tailnet-sign-in = false`, so tailnet sign-in stays off after
-the upgrade; the next `cfd-server config set` writes the file that way.
+the upgrade; the next `cfd-server config set`, or Enter through `cfd-server
+setup --force`, writes the file that way. With `edge-url` empty as well,
+nobody can sign in until you turn on GitHub sign-in through the edge and claim
+the server for an existing admin:
+
+```sh
+sudo cfd-server config set edge-url https://edge.cloudfield.ai
+sudo systemctl restart cloudfield-server
+sudo cfd-server edge claim-code --admin <member-id>
+```
+
+That admin runs the `cfd link --claim <code>` it prints. Then link each other
+member a GitHub account with `sudo cfd-server member link <member-id> --github
+<login>`; `sudo cfd-server edge status` lists who still cannot sign in.
+
+A unit whose `ExecStart` still passes `--tailnet-require-key` does not start:
+`flag provided but not defined: -tailnet-require-key`. Where it was true,
+replace it with `--tailnet-sign-in=false`: deleting it alone turns tailnet
+sign-in on, its default. Edit it with `sudo systemctl edit --full
+cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
 
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
