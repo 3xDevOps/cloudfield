@@ -596,10 +596,6 @@ Windows runs only the client. It keeps its config and device key in
   `replace <path>: the new build does not start, so the previous build was
   restored: <Windows error>`.
 
-For a passphrase-protected key, start the Windows OpenSSH agent, which is
-stopped by default (as admin: `Start-Service ssh-agent` and
-`Set-Service ssh-agent -StartupType Automatic`), then `ssh-add` your key.
-
 ### Windows Defender and SmartScreen
 
 Cloudfield's Windows binaries and locally built desktop apps are not
