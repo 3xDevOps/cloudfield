@@ -750,7 +750,7 @@ func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
 		if err := printWithoutSignIn(&out, dir, tailnet); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(out.String(), "link each a GitHub account, which keeps their sessions:\n"+want) {
+		if out.String() != "\ncannot sign in, with no GitHub account linked; link each one, which keeps their sessions:\n"+want {
 			t.Errorf("tailnet sign-in %v:\n%s\nwant the lines\n%s", tailnet, out.String(), want)
 		}
 	}

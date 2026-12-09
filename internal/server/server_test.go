@@ -124,7 +124,7 @@ func TestWarnSignInsNamesTheFixes(t *testing.T) {
 	for _, want := range []string{
 		"server: nobody can sign in: edge-url is empty",
 		"config set edge-url https://edge.cloudfield.ai && sudo systemctl restart",
-		"server: this member can no longer sign in",
+		"server: this member can no longer sign in: no GitHub account is linked to it",
 		"member=" + string(kay.ID) + " name=Kay fix=\"sudo cloudfield-server member link " + string(kay.ID) + " --github <login>\"",
 	} {
 		if !strings.Contains(logs.String(), want) {

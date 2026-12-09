@@ -752,7 +752,7 @@ func warnSignIns(ctx context.Context, db *store.DB, edge, tailnet bool) {
 		slog.Warn("server: list the members who can no longer sign in", "error", err)
 	}
 	for _, m := range locked {
-		slog.Warn("server: this member can no longer sign in: SSH keys no longer sign anyone in; give them a GitHub account",
+		slog.Warn("server: this member can no longer sign in: no GitHub account is linked to it",
 			"member", m.ID, "name", m.DisplayName, "fix", "sudo "+command+" member link "+string(m.ID)+" --github <login>")
 	}
 }

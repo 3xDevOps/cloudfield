@@ -318,7 +318,7 @@ func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
 	if err != nil || len(locked) == 0 {
 		return err
 	}
-	_, _ = fmt.Fprintln(w, "\ncannot sign in: SSH keys no longer sign anyone in; link each a GitHub account, which keeps their sessions:")
+	_, _ = fmt.Fprintln(w, "\ncannot sign in, with no GitHub account linked; link each one, which keeps their sessions:")
 	for _, m := range locked {
 		_, _ = fmt.Fprintf(w, "  %s (%s): %s%s member link %s --github <login>\n", m.DisplayName, m.ID, sudoPrefix(), selfupdate.ServerCommand(), m.ID)
 	}

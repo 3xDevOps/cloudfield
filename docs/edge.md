@@ -523,7 +523,7 @@ with no GitHub account, and with no tailnet login while tailnet sign-in is on,
 such as one who signed in by SSH key before GitHub sign-in:
 
 ```
-cannot sign in: SSH keys no longer sign anyone in; link each a GitHub account, which keeps their sessions:
+cannot sign in, with no GitHub account linked; link each one, which keeps their sessions:
   Kay (mem-rbekp4h6fx): sudo cloudfield-server member link mem-rbekp4h6fx --github <login>
 ```
 
