@@ -145,7 +145,7 @@ func TestLeaveDuringAReconnect(t *testing.T) {
 
 	dir := t.TempDir()
 	state := edgeagent.OpenState(dir)
-	if _, _, err := state.IssueClaimCode(s.id, "", time.Now()); err != nil {
+	if _, _, err := state.IssueClaimCode(s.id, "", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	leaver, err := edgeagent.New(edgeagent.Config{EdgeURL: h.relayURL, DataDir: dir, HostKey: s.signer})

@@ -22,12 +22,12 @@ import (
 // and records the owner: a claim the edge never heard of would leave the
 // edge unclaimed, and the server would forget the owner at its next
 // enrollment.
-func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, claim func(admin string, admit func() error) error) error {
-	return func(code string, claim func(admin string, admit func() error) error) error {
+func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, claim func(admin, device string, admit func() error) error) error {
+	return func(code string, claim func(admin, device string, admit func() error) error) error {
 		var reports uint64
-		err := a.state.attemptClaim(code, grant.Account, time.Now(), func(admin string, spend func() error) error {
+		err := a.state.attemptClaim(code, grant.Account, time.Now(), func(admin, device string, spend func() error) error {
 			var s *session
-			if err := claim(admin, func() error {
+			if err := claim(admin, device, func() error {
 				if _, _, err := a.liveSession(); err != nil {
 					return err
 				}
@@ -89,9 +89,10 @@ func (a *Agent) TransferOwner(owner edgeproto.Account) (err error) {
 }
 
 // IssueClaimCode replaces any claim code with a fresh one whose claim
-// binds the claiming account to the existing admin member admin.
-func (a *Agent) IssueClaimCode(admin domain.MemberID) (string, time.Time, error) {
-	return a.state.IssueClaimCode(a.serverID, string(admin), time.Now())
+// binds the claiming account to the existing admin member admin, issued
+// from device when not empty.
+func (a *Agent) IssueClaimCode(admin domain.MemberID, device domain.DeviceID) (string, time.Time, error) {
+	return a.state.IssueClaimCode(a.serverID, string(admin), string(device), time.Now())
 }
 
 // Owner returns this server's owner at the edge, nil when it has none.
