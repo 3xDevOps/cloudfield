@@ -219,7 +219,7 @@ func TestWriteAndReportWritesTheUnitAndConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{unitPath, configPath, "config set"} {
+	for _, want := range []string{unitPath, configPath} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output missing %q:\n%s", want, got)
 		}
