@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/distribution/reference"
 )
 
@@ -98,5 +101,39 @@ func TestForwardRunTitleIgnoresNonRunSession(t *testing.T) {
 	forwardRunTitle(spy, ptyhost.RunSession("run-1"), "run title")
 	if spy.calls != 1 || spy.run != "run-1" || spy.title != "run title" {
 		t.Fatalf("run title forwarding = %#v, want one call for run-1", spy)
+	}
+}
+
+// A server that no person can sign in to logs the fix, and each member a
+// key alone signed in logs the command that gives it a GitHub account.
+func TestWarnSignInsNamesTheFixes(t *testing.T) {
+	var logs strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	kay := &domain.Member{DisplayName: "Kay", TailnetLogin: "kay@example.com", Role: domain.RoleSuperAdmin}
+	if err = db.CreateMember(context.Background(), kay); err != nil {
+		t.Fatal(err)
+	}
+	warnSignIns(context.Background(), db, false, false)
+	for _, want := range []string{
+		"server: nobody can sign in: edge-url is empty",
+		"config set edge-url https://edge.cloudfield.ai && sudo systemctl restart",
+		"server: this member can no longer sign in",
+		"member=" + string(kay.ID) + " name=Kay fix=\"sudo cloudfield-server member link " + string(kay.ID) + " --github <login>\"",
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+	logs.Reset()
+	warnSignIns(context.Background(), db, true, true)
+	if logs.Len() != 0 {
+		t.Errorf("a server with the edge and a tailnet member logged:\n%s", logs.String())
 	}
 }

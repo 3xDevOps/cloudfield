@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace, signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker daemon')
@@ -14,9 +14,8 @@ const imageDigest = '431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f2
 test('uploads a chosen image and verifies it from the target shell', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.continue().click()

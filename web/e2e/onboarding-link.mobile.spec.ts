@@ -8,6 +8,7 @@
 
 import { expect, shrinkToKeyboardHeight, test } from './mobile'
 import { OnboardingWizard } from './pages/wizard'
+import { signInAdmin } from './harness/setup'
 
 test('the Connect step stays usable at the height a keyboard leaves', async ({
   page,
@@ -19,7 +20,7 @@ test('the Connect step stays usable at the height a keyboard leaves', async ({
   await wizard.connect.byAddress().tap()
   const address = wizard.connect.section.getByLabel('Server address')
   await address.tap()
-  const restoreViewport = await shrinkToKeyboardHeight(page)
+  await shrinkToKeyboardHeight(page)
 
   await expect(address).toBeFocused()
   await expect(address).toBeInViewport({ ratio: 1 })
@@ -42,13 +43,8 @@ test('the Connect step stays usable at the height a keyboard leaves', async ({
   await link.scrollIntoViewIfNeeded()
   await expect(link).toBeInViewport({ ratio: 1 })
   await link.tap()
-  await expect(wizard.connect.section).toContainText('(super_admin)')
-
-  await restoreViewport()
-  const next = wizard.connect.continue()
-  await next.scrollIntoViewIfNeeded()
-  await next.tap()
-  await wizard.expectStep('Repository')
+  // The suite's server has no tailnet, and an address signs in with nothing else.
+  await expect(wizard.connect.section).toContainText('a link by address signs in with your tailnet login alone')
 })
 
 test('the repository page keeps its content inside the phone after a Git push', async ({
@@ -57,7 +53,7 @@ test('the repository page keeps its content inside the phone after a Git push', 
 }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  await signInAdmin(alice, aether.server)
   await alice.api.rpc('workspace.add', {
     name: 'project',
     base_branch: 'main',

@@ -39,7 +39,6 @@ const (
 	MethodWorkspaceGet          = "workspace.get"
 	MethodMemberList            = "member.list"
 	MethodMemberApprove         = "member.approve"
-	MethodMemberInvite          = "member.invite"
 	MethodMemberRemove          = "member.remove"
 	MethodMemberColor           = "member.color"
 	MethodMemberRename          = "member.rename"
@@ -222,11 +221,6 @@ const UpdateCommand = "aether update"
 // UpdateCommand: an older updater, or install.sh before v0.9.0-beta.3,
 // leaves such a client with only aether.
 const CloudfieldUpdateCommand = "cloudfield update"
-
-// FirstAdminRefusal opens the SSH banner a fresh server with an edge sends
-// when it refuses a first admin key from a remote address. The banner says
-// how to claim the server, so the CLI adds no SSH key advice after it.
-const FirstAdminRefusal = "this server has an edge and no admin yet"
 
 // UpgradeRequiredData is the Data of a CodeUpgradeRequired error.
 // ClientVersion is empty for a client whose SSH banner names no version.

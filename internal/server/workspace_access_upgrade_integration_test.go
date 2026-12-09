@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // preAccessSchemaVersion is the last schema without workspace-scoped
@@ -124,6 +125,21 @@ func seedPreAccess(t *testing.T, dataDir string, members []*preAccessMember, wor
 	}
 }
 
+// linkPreAccess gives each member that signed in with an SSH key before
+// the upgrade a GitHub identity and that key as its device, as a member
+// link and a sign-in through it do now that a key signs nobody in.
+func linkPreAccess(ctx context.Context, t *testing.T, srv *Server, members []*preAccessMember) {
+	t.Helper()
+	for _, m := range members {
+		if m.key == nil {
+			continue
+		}
+		if err := storetest.GitHubDevice(ctx, srv.db, &domain.Member{ID: domain.MemberID(m.id), DisplayName: m.id}, m.key.PublicKey()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // startUpgraded runs a server on dataDir, which migrates it.
 func startUpgraded(ctx context.Context, t *testing.T, dataDir string) (*Server, string) {
 	t.Helper()
@@ -216,7 +232,8 @@ func sameReach(a, b reach) bool {
 // reaches exactly that. The earliest approved admin, not the earlier
 // pending one nor a merged one, is super admin and owns every workspace;
 // the other admins stay admins. A member pending at the upgrade, and one
-// invited after it, reach nothing until granted.
+// invited after it, reach nothing until granted. Each member that signed
+// in with an SSH key is linked a GitHub account first, which keeps it.
 func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -245,6 +262,7 @@ func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 	}
 
 	srv, addr := startUpgraded(ctx, t, dataDir)
+	linkPreAccess(ctx, t, srv, members)
 	st := srv.Store()
 	clients, ctrl := map[string]*ssh.Client{}, map[string]*protocol.Client{}
 	for _, m := range members {
@@ -359,23 +377,16 @@ func TestIntegrationWorkspaceAccessUpgrade(t *testing.T) {
 	assertNewcomer(ctx, t, srv, addr, ada, workspaces)
 }
 
-// assertNewcomer invites a member after the upgrade with no workspace:
-// they see no workspace, session, template, note, event or workspace
-// data of members until granted one, and then exactly that one.
+// assertNewcomer adds a member after the upgrade, as an invitation with
+// no workspace does: they see no workspace, session, template, note, event
+// or workspace data of members until granted one, and then exactly that
+// one.
 func assertNewcomer(ctx context.Context, t *testing.T, srv *Server, addr string, admin *protocol.Client, workspaces []string) {
 	t.Helper()
-	var invite protocol.MemberInviteResult
-	if err := admin.Call(protocol.MethodMemberInvite, protocol.MemberInviteParams{}, &invite); err != nil {
-		t.Fatalf("member.invite with no workspace: %v", err)
-	}
 	_, key := writeClientKey(t)
-	join, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "invite:" + invite.Code + ":nia", Auth: []ssh.AuthMethod{ssh.PublicKeys(key)},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second})
-	if err != nil {
-		t.Fatalf("invite join: %v", err)
+	if err := storetest.GitHubMember(ctx, srv.db, &domain.Member{DisplayName: "nia", Color: "#3cb44b", Role: domain.RoleCollaborator}, key.PublicKey()); err != nil {
+		t.Fatal(err)
 	}
-	_ = memberInfo(t, openControl(t, join))
-	_ = join.Close()
 	client := dialSSH(t, addr, key)
 	nia := openControl(t, client)
 	id := memberInfo(t, nia).ID
@@ -453,6 +464,7 @@ func TestIntegrationWorkspaceAccessUpgradeWithoutAdmin(t *testing.T) {
 	workspaces := []string{"ws-one", "ws-two"}
 	seedPreAccess(t, dataDir, members, workspaces)
 	srv, addr := startUpgraded(ctx, t, dataDir)
+	linkPreAccess(ctx, t, srv, members)
 	st := srv.Store()
 	ctrl := map[string]*protocol.Client{}
 	for _, m := range members {
@@ -513,6 +525,7 @@ func TestIntegrationWorkspaceAccessLastSuperAdmin(t *testing.T) {
 	}
 	seedPreAccess(t, dataDir, members, []string{"ws-one"})
 	srv, addr := startUpgraded(ctx, t, dataDir)
+	linkPreAccess(ctx, t, srv, members)
 	ada := openControl(t, dialSSH(t, addr, adaKey))
 	if err := ada.Call(protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: "m-pat", Role: string(domain.RoleSuperAdmin)}, nil); err != nil {
 		t.Fatalf("make pending m-pat super admin: %v", err)

@@ -18,9 +18,9 @@ const (
 	// MethodMemberInvitationRevoke revokes an open invitation: its
 	// creator or an admin.
 	MethodMemberInvitationRevoke = "member.invitation.revoke"
-	// MethodMemberIdentityLink names an edge account the caller signs in
-	// with, as an invitation bound to the caller's own member, which
-	// signing in with it accepts: any approved member, for themself only.
+	// MethodMemberIdentityLink names an edge account to sign in with, as an
+	// invitation bound to a member, which signing in with it accepts: any
+	// approved member for themself, a super admin for any approved member.
 	MethodMemberIdentityLink = "member.identity.link"
 	// MethodMemberIdentityList lists a member's edge identities and the
 	// devices that signed in with each: the member or an admin.
@@ -106,10 +106,12 @@ type MemberInvitationCreateParams struct {
 }
 
 // MemberIdentityLinkParams are the params of member.identity.link, shaped
-// like an invitation without a role.
+// like an invitation without a role. MemberID is the member to link, empty
+// for the caller's own; only a super admin names another.
 type MemberIdentityLinkParams struct {
-	Login string `json:"login,omitempty"`
-	Email string `json:"email,omitempty"`
+	Login    string `json:"login,omitempty"`
+	Email    string `json:"email,omitempty"`
+	MemberID string `json:"member_id,omitempty"`
 }
 
 // MemberInvitationResult is the result of member.invitation.create and
@@ -147,9 +149,10 @@ type MemberIdentityListParams struct {
 }
 
 // MemberIdentityListResult is the result of member.identity.list: the
-// member's tailnet login and SSH key fingerprint when it has them, its
-// identities, and every device of the member with the account it signed
-// in as, revoked ones and those of removed identities included.
+// member's tailnet login when it has one, its identities, and every device
+// of the member with the account it signed in as, revoked ones and those
+// of removed identities included. PublicKeyFingerprint is no longer set:
+// an SSH key signs nobody in.
 type MemberIdentityListResult struct {
 	TailnetLogin         string     `json:"tailnet_login,omitempty"`
 	PublicKeyFingerprint string     `json:"public_key_fingerprint,omitempty"`

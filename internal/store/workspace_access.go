@@ -40,9 +40,6 @@ type WorkspaceAccessStore interface {
 	// owner is not an approved admin, or by, unless empty, is not an
 	// approved super admin.
 	SetWorkspaceOwner(ctx context.Context, ws domain.WorkspaceID, owner, by domain.MemberID) (domain.MemberID, error)
-	// JoinMember creates m, which has a public key, with a grant on each
-	// of workspaces that still exists and issuer administers.
-	JoinMember(ctx context.Context, m *domain.Member, workspaces []domain.WorkspaceID, issuer domain.MemberID) error
 }
 
 func (d *DB) MemberWorkspaces(ctx context.Context, member domain.MemberID) (domain.WorkspaceAccess, error) {
@@ -279,41 +276,6 @@ func (d *DB) SetWorkspaceOwner(ctx context.Context, ws domain.WorkspaceID, owner
 		return "", fmt.Errorf("store: commit set workspace owner: %w", err)
 	}
 	return previous, nil
-}
-
-// ErrIssuerDemoted refuses an invite code whose issuer is no longer an
-// admin or super admin when it is redeemed.
-var ErrIssuerDemoted = errors.New("the invite's issuer is no longer an admin")
-
-func (d *DB) JoinMember(ctx context.Context, m *domain.Member, workspaces []domain.WorkspaceID, issuer domain.MemberID) error {
-	if m.PublicKey == "" {
-		return errors.New("store: join member: a public key is required")
-	}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: begin join member: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if issuer != "" {
-		var admin bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM members WHERE id = ?
-			AND role IN ('admin', 'super_admin') AND pending = 0 AND merged_into = '')`, issuer).Scan(&admin); err != nil {
-			return fmt.Errorf("store: join member: read the role of %s: %w", issuer, err)
-		}
-		if !admin {
-			return fmt.Errorf("store: join member: %s: %w", issuer, ErrIssuerDemoted)
-		}
-	}
-	if err := insertMember(ctx, tx, m); err != nil {
-		return err
-	}
-	if err := grantAdministered(ctx, tx, m.ID, issuer, workspaces, time.Now()); err != nil {
-		return fmt.Errorf("store: join member: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit join member: %w", err)
-	}
-	return nil
 }
 
 // grantAdministered grants member each of workspaces that still exists and

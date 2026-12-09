@@ -570,7 +570,6 @@ var noReplay = map[string]bool{
 	protocol.MethodWorkspaceMirrorAdopt:     true,
 	protocol.MethodWorkspaceMirrorDisable:   true,
 
-	protocol.MethodMemberInvite:           true,
 	protocol.MethodMemberRemove:           true,
 	protocol.MethodHostRemove:             true,
 	protocol.MethodMemberDeviceRevoke:     true,

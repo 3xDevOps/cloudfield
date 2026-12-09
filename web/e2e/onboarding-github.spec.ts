@@ -8,7 +8,7 @@ import type { BrowserContext, Locator, Page } from '@playwright/test'
 import type { GitHubOAuthResult, Workspace, WorkspaceMirrorResult } from '../src/lib/types'
 import { expect, test, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID } from './harness/setup'
+import { join, memberID, signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 const nativeImage = process.env.AETHER_E2E_STANDARD_IMAGE ?? 'aether-standard:ci'
@@ -102,8 +102,9 @@ async function pending(member: Member, workspace: Workspace) {
 
 test('administrator onboards a private read-only repository, then adds another in Settings without logging in again', async ({ page, context, aether }) => {
   const alice = await aether.member('alice')
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
+  await wizard.back().click()
   await wizard.connect.identity.save('Ada Lovelace', 'ada@example.invalid')
   await wizard.connect.continue().click()
   const id = await memberID(alice)
@@ -229,7 +230,7 @@ test('administrator onboards a private read-only repository, then adds another i
 
 test('cancelled and rejected device authorization recover, and a failed fetch retries the retained workspace', async ({ page, context, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: 'Alice' })
+  await signInAdmin(alice, aether.server, 'Alice')
   const id = await memberID(alice)
   const home = aether.server.memberHome(id)
   aether.installStubGh(id)
@@ -275,12 +276,10 @@ test('cancelled and rejected device authorization recover, and a failed fetch re
 
 test('collaborators have no repository connection controls and forged administrator RPCs are denied', async ({ page, aether }) => {
   const admin = await aether.member('admin')
-  await admin.api.local('link.apply', { addr: aether.server.addr, name: 'Admin' })
+  await signInAdmin(admin, aether.server, 'Admin')
   const bob = await aether.member('bob')
+  await join(admin, bob, aether.server, 'Bob')
   const wizard = await OnboardingWizard.open(page, bob.url)
-  await wizard.connect.link(aether.server.addr, { invite: await aether.invite(admin), name: 'Bob' })
-  await expect(wizard.connect.section).toContainText('(collaborator)')
-  await wizard.connect.continue().click()
   await wizard.expectStep('Repository')
   await expect(wizard.repository.button('Add GitHub repository')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'GitHub connection' })).toHaveCount(0)

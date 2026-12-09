@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // upgradeFromEnv names a published aether-server binary older than this
@@ -28,7 +29,8 @@ const upgradeFromEnv = "AETHER_UPGRADE_FROM"
 // TestIntegrationUpgradeFromReleaseMidTurn updates a published release to
 // this build while an Enhanced turn streams. The release creates and
 // migrates its own database, and its first SSH key becomes the super admin,
-// as on a fresh install. The agent holds the turn partway until this build
+// as on a fresh install. This build signs in no SSH key, so once it runs
+// that admin is linked a GitHub account with the key as its device. The agent holds the turn partway until this build
 // answers, so the rest of the turn streams through it. The update is a
 // SIGTERM of the release and a start of this build on the same files; the
 // release's own update path, its systemd stop and the staged trial and
@@ -132,6 +134,15 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	}
 	copyExecutable(t, e.binB, e.installed)
 	e.start(t)
+	db, err := store.Open(StorePath(e.dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = storetest.GitHubDevice(ctx, db, &domain.Member{ID: domain.MemberID(before.Member.ID), DisplayName: before.Member.DisplayName}, e.signer.PublicKey())
+	_ = db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if after := serverInfo(); after.ServerVersion != newVersion {
 		t.Fatalf("the server runs %q after the update, want %q", after.ServerVersion, newVersion)
 	}

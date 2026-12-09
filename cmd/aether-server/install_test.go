@@ -208,3 +208,41 @@ func TestInstallLinksByTheTailnetNameWithoutTheEdge(t *testing.T) {
 		t.Errorf("next steps:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// Install refuses a config nobody could sign in through, naming the fix:
+// the relay's flag for a file it writes, config set for one it keeps.
+func TestInstallRequiresAWayToSignIn(t *testing.T) {
+	t.Setenv("SUDO_USER", "ubuntu")
+	for name, tc := range map[string]struct {
+		values           map[string]string
+		tailscaled, kept bool
+		want             string
+	}{
+		"the edge":            {map[string]string{"edge-url": "https://edge.example"}, false, false, ""},
+		"tailnet sign-in":     {nil, true, false, ""},
+		"neither":             {nil, false, false, "; nothing was written. To sign people in with GitHub through Cloudfield's relay, add --edge-url https://edge.cloudfield.ai"},
+		"tailnet sign-in off": {map[string]string{"tailnet-sign-in": "false"}, true, false, "add --edge-url https://edge.cloudfield.ai"},
+		"a kept file":         {nil, false, true, "run sudo cloudfield-server config set edge-url https://edge.cloudfield.ai"},
+	} {
+		err := requireSignIn(optionsOf(t, tc.values), tc.tailscaled, tc.kept, serversetup.ConfigFile())
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// A config from before sign-in by SSH key went keeps tailnet sign-in off
+// for the server that reads it.
+func TestARetiredKeyRequirementKeepsTailnetSignInOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := os.WriteFile(path, []byte("tailnet-require-key = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options, err := configuredOptions(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options.Lookup("tailnet-sign-in").Value.String(); got != "false" {
+		t.Fatalf("tailnet-sign-in = %s, want false", got)
+	}
+}

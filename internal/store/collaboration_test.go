@@ -752,7 +752,6 @@ func TestRoomMessageSurvivesActorRemovalWithDisplaySnapshot(t *testing.T) {
 	if err := db.CreateRoomMessage(ctx, msg); err != nil {
 		t.Fatalf("CreateRoomMessage: %v", err)
 	}
-	originalKey := actor.PublicKey
 	actor.DisplayName = "Renamed participant"
 	if err := db.UpdateMember(ctx, actor); err != nil {
 		t.Fatalf("UpdateMember: %v", err)
@@ -763,9 +762,6 @@ func TestRoomMessageSurvivesActorRemovalWithDisplaySnapshot(t *testing.T) {
 	}
 	if _, err := db.GetMember(ctx, actor.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("GetMember after removal: %v, want ErrNotFound", err)
-	}
-	if _, err := db.GetMemberByPublicKey(ctx, originalKey); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("GetMemberByPublicKey after removal: %v, want ErrNotFound", err)
 	}
 
 	got, err := db.GetRoomMessage(ctx, msg.ID)

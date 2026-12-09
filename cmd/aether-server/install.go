@@ -50,7 +50,32 @@ func install(args []string) error {
 			return err
 		}
 	}
-	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox, tailnetNode(localTailscaled()))
+	options, kept, err := installedOptions(*configPath, values, *force)
+	if err != nil {
+		return err
+	}
+	tailscaled := localTailscaled()
+	if err := requireSignIn(options, tailscaled != nil, kept, *configPath); err != nil {
+		return err
+	}
+	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox, tailnetNode(tailscaled))
+}
+
+// requireSignIn refuses a config nobody could sign in through: no edge,
+// and no tailnet sign-in on a host with tailscaled, as setup never writes.
+// Install writes only the options it is given, so it refuses rather than
+// turn on the relay, which sees this host's name and address, by itself.
+// kept is whether install keeps the existing config file.
+func requireSignIn(options *flag.FlagSet, tailscaled, kept bool, configPath string) error {
+	if options.Lookup("edge-url").Value.String() != "" || tailscaled && options.Lookup("tailnet-sign-in").Value.String() == "true" {
+		return nil
+	}
+	fix := "add --edge-url " + edgeagent.DefaultURL
+	if kept {
+		fix = "run " + sudoPrefix() + selfupdate.ServerCommand() + " config set edge-url " + edgeagent.DefaultURL + configFlag(configPath)
+	}
+	return fmt.Errorf("nobody could sign in to this server: edge-url is empty, and Tailscale is not running here or tailnet-sign-in is false; nothing was written. "+
+		"To sign people in with GitHub through Cloudfield's relay, %s; or start Tailscale and run install again", fix)
 }
 
 // Install keeps an existing config file, so an option a rerun names and
@@ -137,20 +162,27 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	return printNextSteps(w, configPath, options, docker, false, node)
 }
 
-// installsVMs reports whether the config file install leaves behind, the
-// kept one or the one written from values, runs sessions in VMs, and which
-// guest kernel and data directory it names.
+// installsVMs reports whether the config file install leaves behind runs
+// sessions in VMs, and which guest kernel and data directory it names.
 func installsVMs(configPath string, values map[string]string, force bool) (vm bool, kernel, dataDir string, err error) {
-	options := serveFlagSet()
-	if _, err := os.Stat(configPath); err == nil && !force {
-		if options, err = configuredOptions(configPath); err != nil {
-			return false, "", "", err
-		}
-	} else if _, err := serversetup.Apply(options, values); err != nil {
+	options, _, err := installedOptions(configPath, values, force)
+	if err != nil {
 		return false, "", "", err
 	}
 	value := func(name string) string { return options.Lookup(name).Value.String() }
 	return value("session-runtime") == server.SessionRuntimeVM, value("vm-kernel"), value("data-dir"), nil
+}
+
+// installedOptions are the options of the config file install leaves
+// behind: the kept one, as kept says, or the one written from values.
+func installedOptions(configPath string, values map[string]string, force bool) (*flag.FlagSet, bool, error) {
+	if _, statErr := os.Stat(configPath); statErr == nil && !force {
+		options, err := configuredOptions(configPath)
+		return options, true, err
+	}
+	options := serveFlagSet()
+	_, err := serversetup.Apply(options, values)
+	return options, false, err
 }
 
 // The least a run needs to start, from internal/scheduler/capacity.go: 2
@@ -296,7 +328,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	newCode := server + " edge claim-code" + configFlag(configPath)
 
 	tailnet := ""
-	if edgeURL == "" && node.DNSName != "" && options.Lookup("tailnet-require-key").Value.String() == "false" {
+	if edgeURL == "" && node.DNSName != "" && options.Lookup("tailnet-sign-in").Value.String() == "true" {
 		addr := options.Lookup("addr").Value.String()
 		listen, port, err := net.SplitHostPort(addr)
 		if err != nil {

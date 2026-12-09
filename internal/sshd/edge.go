@@ -69,8 +69,7 @@ func (s *Server) identityStore() (store.IdentityStore, error) {
 //
 // The relayed transport has its own ssh.ServerConfig and its own pre-auth
 // handshake budget. It offers public key authentication only: no "none"
-// method, no tailnet WhoIs, no first-key bootstrap, no invite-code or
-// claim user names. The key offered must be the grant's device key. nc's
+// method, no tailnet WhoIs, no claim or host join user names. The key offered must be the grant's device key. nc's
 // RemoteAddr is whatever the relay put there and is never read.
 func (s *Server) ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto.Grant) {
 	if grant.Kind != edgeproto.KindSSH {
@@ -522,8 +521,8 @@ func displayNameOf(a edgeproto.Account) string {
 // server with no member it creates that member, a super admin. On a server with members,
 // the account must already be an admin's identity (a repeated claim), or
 // match an admin's open link from member.identity.link, which it then
-// consumes: an admin who joined by key or tailnet links the account
-// first, then claims. A code the machine's administrator issued for an
+// consumes: an admin who joined by tailnet, or by SSH key before GitHub
+// sign-in, links the account first, then claims. A code the machine's administrator issued for an
 // existing admin binds the account to that admin instead (recoverAdmin).
 // Anything else is refused with edgeproto.RefusalClaimed. It runs under
 // registerMu, which member.role and member.remove also hold, so the admin
@@ -809,6 +808,32 @@ func DirectoryRoom(ctx context.Context, ids store.IdentityStore, ml MemberLister
 		return fmt.Errorf("the edge directory already holds %d members and open invitations, %w", len(entries), errDirectoryFull)
 	}
 	return nil
+}
+
+// MembersWithoutSignIn are the approved members who can no longer sign in:
+// no GitHub identity, and no tailnet login, or tailnet is false because
+// tailnet sign-in is off. A member that signed in with an SSH key alone is
+// one of them until a link gives it a GitHub account.
+func MembersWithoutSignIn(ctx context.Context, ids store.IdentityStore, ml MemberLister, tailnet bool) ([]*domain.Member, error) {
+	members, err := ml.ListMembers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bound, err := ids.ListIdentities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	signsIn := make(map[domain.MemberID]bool, len(bound))
+	for _, id := range bound {
+		signsIn[id.Member] = true
+	}
+	var out []*domain.Member
+	for _, m := range members {
+		if !m.Pending && !signsIn[m.ID] && (!tailnet || m.TailnetLogin == "") {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // EdgeDirectoryChanged signals after any change that can alter

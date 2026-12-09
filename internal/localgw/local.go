@@ -24,7 +24,7 @@ import (
 )
 
 // localHandlers is the /local/v1 surface: verbs that need the user's
-// repository and SSH key, so only the local gateway offers them. The
+// repository and link, so only the local gateway offers them. The
 // capabilities endpoint advertises exactly the verbs dispatched here.
 var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *protocol.Error){
 	"daemon.install":      (*Gateway).localDaemonInstall,

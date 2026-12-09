@@ -39,7 +39,7 @@ var ErrConnectorCode = errors.New("sshd: no such connector code")
 
 // ConnectorGrant is whom a connector is authorized for: the member who
 // minted its pairing code and the edge device they minted it on, empty
-// over a member SSH key or a tailnet connection; or, for a connector
+// over a tailnet connection; or, for a connector
 // authorized by signing in at the edge instead of a code, the member and
 // the edge account (Provider, Subject) that signed in.
 type ConnectorGrant struct {
@@ -291,7 +291,7 @@ func refuseEdgeSignIn(ctx context.Context, method string) *protocol.Error {
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-		"%s needs a device, a member SSH key or a tailnet connection; %s was authorized by signing in at the edge, with no device",
+		"%s needs a device or a tailnet connection; %s was authorized by signing in at the edge, with no device",
 		method, ConnectorLabel(id.connectorClient, id.connector))}
 }
 

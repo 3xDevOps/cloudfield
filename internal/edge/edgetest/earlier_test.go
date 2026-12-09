@@ -17,7 +17,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // TestServerVerifiesGrants plays a compromised or buggy edge that sends
@@ -193,7 +192,7 @@ func TestEnrollmentSignatureIsNotAHostSignature(t *testing.T) {
 
 // A server nobody claimed takes no member from the relay: the honest edge
 // refuses to connect to it, and a forged grant, even with an invite code
-// in the SSH user name, creates no member and spends no invite.
+// in the SSH user name, creates no member.
 func TestNoBootstrapOverTheRelay(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -216,7 +215,7 @@ func TestNoBootstrapOverTheRelay(t *testing.T) {
 
 	a := h.newServer()
 	h.claimServer(al, a)
-	code := call[protocol.MemberInviteResult](t, h.control(al, a), protocol.MethodMemberInvite, protocol.MemberInviteParams{}).Code
+	code := strings.Repeat("ab", 16)
 	nc, err = h.forge(t, a, forgery{kind: edgeproto.KindSSH, account: mallory.account(), key: attacker.PublicKey()})
 	if err != nil {
 		t.Fatal(err)

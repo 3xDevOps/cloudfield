@@ -360,10 +360,11 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newTestEnv(t, func(c *Config) {
 				c.revalidateInterval = 50 * time.Millisecond
+				c.WhoIs = &fakeWhoIs{err: errors.New("not on the tailnet")}
 			})
 			listener := startForwardEchoBackend(t)
 			e.runs.setTerminalAddr("127.0.0.1")
-			signer, member := addKeyMember(t, e, "Terminal user", domain.RoleCollaborator, false)
+			signer, member := signInByTailnet(t, e, "Terminal user", domain.RoleCollaborator, false)
 			watch := watchMemberRevocation(e, member.ID, tc.revoked)
 			ch := openDirectTCPIPChannel(t, e, signer, forwardTestPayload{
 				DestHost: "terminal",
@@ -387,10 +388,11 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) {
 		c.revalidateInterval = 50 * time.Millisecond
+		c.WhoIs = &fakeWhoIs{err: errors.New("not on the tailnet")}
 	})
 	listener := startForwardEchoBackend(t)
 	e.runs.setAddr("127.0.0.1")
-	signer, member := addKeyMember(t, e, "Run user", domain.RoleCollaborator, false)
+	signer, member := signInByTailnet(t, e, "Run user", domain.RoleCollaborator, false)
 	watch := watchMemberRevocation(e, member.ID, func(m *domain.Member, err error) bool {
 		return err == nil && m.Role == domain.RoleViewer
 	})

@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // fakeWhoIs is a switchable WhoIsResolver: tests point it at the identity
@@ -219,8 +220,8 @@ func TestTailnetSecondIdentityPendingThenApproved(t *testing.T) {
 	}
 }
 
-// Acceptance 3: with tailscaled down (resolver errors) key members still
-// connect; tailnet-only members are refused with a clear banner.
+// Acceptance 3: with tailscaled down (resolver errors) signed-in devices
+// still connect; tailnet-only members are refused with a clear banner.
 func TestTailnetResolverErrorFallsBackToKeys(t *testing.T) {
 	t.Parallel()
 	whois := &fakeWhoIs{err: errors.New("tailscaled unreachable")}
@@ -252,8 +253,8 @@ func TestTailnetResolverErrorFallsBackToKeys(t *testing.T) {
 	}
 }
 
-// Acceptance 4: a tagged node is never mapped through WhoIs - a
-// registered key authenticates it, no key produces the clear banner.
+// Acceptance 4: a tagged node is never mapped through WhoIs - a signed-in
+// device's key authenticates it, no key produces the clear banner.
 func TestTailnetTaggedNodeRequiresKey(t *testing.T) {
 	t.Parallel()
 	whois := &fakeWhoIs{id: WhoIsIdentity{NodeID: "node-ci", Tagged: true}}
@@ -282,7 +283,7 @@ func TestTailnetTaggedNodeRequiresKey(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("tagged node connected with an unregistered key")
 	}
-	if !strings.Contains(banner.String(), "no Cloudfield member for this key") {
+	if !strings.Contains(banner.String(), "this server signs people in with GitHub") {
 		t.Errorf("banner = %q, want the unknown-key rejection", banner.String())
 	}
 }
@@ -312,205 +313,48 @@ func TestTailnetSameNodeTwoOSUsers(t *testing.T) {
 	}
 }
 
-// Acceptance 5b: with tailnet_require_key on, a tailnet connection
-// without a registered key is refused; with the key it authenticates.
-func TestTailnetRequireKey(t *testing.T) {
+// With tailnet sign-in off, as tailnet-require-key = true now reads, a
+// tailnet login signs nobody in and registers nothing; a signed-in device
+// still connects.
+func TestTailnetSignInOff(t *testing.T) {
 	t.Parallel()
 	whois := &fakeWhoIs{id: WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}}
 	e := newTestEnv(t, func(c *Config) {
 		c.WhoIs = whois
-		c.TailnetRequireKey = true
+		c.NoTailnetSignIn = true
 	})
-
-	var banner strings.Builder
-	if c, err := e.dialAs("ada", &banner); err == nil {
+	if c, err := e.dialAs("ada", nil); err == nil {
 		_ = c.Close()
-		t.Fatal("require_key on: keyless tailnet connection succeeded")
+		t.Fatal("a tailnet login signed in with tailnet sign-in off")
 	}
-	if !strings.Contains(banner.String(), "must also present a registered SSH key") {
-		t.Errorf("banner = %q, want the require-key explanation", banner.String())
+	if m, err := e.store.GetMemberByTailnetLogin(context.Background(), "ada@example.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("tailnet login with sign-in off registered %+v, %v", m, err)
 	}
-
 	client, err := e.dialAs("ada", nil, ssh.PublicKeys(e.signer))
 	if err != nil {
-		t.Fatalf("require_key on, key dial: %v", err)
+		t.Fatalf("signed-in device with tailnet sign-in off: %v", err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	if got := serverInfoMember(t, controlClientOn(t, client)).ID; got != string(e.member.ID) {
-		t.Errorf("require_key identity = %q, want the key member %q", got, e.member.ID)
+		t.Errorf("device identity = %q, want %q", got, e.member.ID)
 	}
 }
 
-// First key to contact a fresh server bootstraps as admin (key-path
-// bootstrap parity with the tailnet path).
-func TestKeyBootstrapAdminOnFreshServer(t *testing.T) {
-	// Not parallel: captureLogs swaps the process-wide slog default.
-	logs := captureLogs(t)
+// No key makes a fresh server's first admin, even from the server itself:
+// the claim code from server setup does.
+func TestFreshServerTakesNoFirstAdminByKey(t *testing.T) {
+	t.Parallel()
 	e := newFreshTestEnv(t, nil)
-
-	client, err := e.dialAs("ada", nil, ssh.PublicKeys(e.signer))
-	if err != nil {
-		t.Fatalf("fresh-server key dial: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	m := serverInfoMember(t, controlClientOn(t, client))
-	if m.Role != string(domain.RoleSuperAdmin) || m.Pending {
-		t.Errorf("key bootstrap member = %+v, want approved super admin", m)
-	}
-	if !strings.Contains(logs.String(), "bootstrap") {
-		t.Errorf("bootstrap audit log missing: %q", logs.String())
-	}
-
-	// Second unknown key is rejected as before.
 	var banner strings.Builder
-	if c, err := e.dialAs("eve", &banner, ssh.PublicKeys(newSigner(t))); err == nil {
+	if c, err := e.dialAs("ada", &banner, ssh.PublicKeys(e.signer)); err == nil {
 		_ = c.Close()
-		t.Fatal("second unknown key accepted after bootstrap")
+		t.Fatal("the first key on a fresh server signed in")
 	}
-	if !strings.Contains(banner.String(), "no Cloudfield member for this key") {
-		t.Errorf("banner = %q, want the unknown-key rejection", banner.String())
+	if !strings.Contains(banner.String(), "this server signs people in with GitHub") {
+		t.Errorf("banner = %q, want the way in", banner.String())
 	}
-}
-
-type remoteConn struct {
-	net.Conn
-	addr net.Addr
-}
-
-func (c remoteConn) RemoteAddr() net.Addr { return c.addr }
-
-// With an edge, a fresh server takes its first admin key only from
-// loopback, and tells anyone else how to claim it instead.
-func TestKeyBootstrapWithAnEdgeNeedsLoopback(t *testing.T) {
-	t.Parallel()
-	public := &net.TCPAddr{IP: net.ParseIP("203.0.113.7"), Port: 50122}
-	dialFrom := func(e *testEnv, addr net.Addr) (*ssh.Client, string, error) {
-		return dialRelayed(t, func(nc net.Conn) {
-			if !e.srv.beginHandler() {
-				return
-			}
-			defer e.srv.wg.Done()
-			e.srv.handleConn(context.Background(), remoteConn{nc, addr})
-		}, e.signer, "ada")
-	}
-
-	noEdge := newFreshTestEnv(t, nil)
-	client, _, err := dialFrom(noEdge, public)
-	if err != nil {
-		t.Fatalf("first key from %s without an edge: %v", public, err)
-	}
-	if m := serverInfoMember(t, controlClientOn(t, client)); m.Role != string(domain.RoleSuperAdmin) {
-		t.Fatalf("first key without an edge joined as %q, want super_admin", m.Role)
-	}
-
-	e := newFreshTestEnv(t, nil)
-	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
-	_, banner, err := dialFrom(e, public)
-	if err == nil {
-		t.Fatalf("first key from %s with an edge was admitted", public)
-	}
-	for _, want := range []string{
-		"`sudo cloudfield-server edge claim-code`",
-		"`aether login --edge https://edge.example`",
-		"`aether link --claim <code> --edge https://edge.example`",
-		"`aether link 127.0.0.1:",
-	} {
-		if !strings.Contains(banner, want) {
-			t.Errorf("banner = %q, want %s", banner, want)
-		}
-	}
-	if members, lerr := e.store.ListMembers(context.Background()); lerr != nil || len(members) != 0 {
-		t.Fatalf("members after the refused first key = %d, %v; want none", len(members), lerr)
-	}
-	client, _, err = dialFrom(e, &net.TCPAddr{IP: net.IPv6loopback, Port: 50122})
-	if err != nil {
-		t.Fatalf("first key from loopback with an edge: %v", err)
-	}
-	if m := serverInfoMember(t, controlClientOn(t, client)); m.Role != string(domain.RoleSuperAdmin) {
-		t.Fatalf("first key from loopback joined as %q, want super_admin", m.Role)
-	}
-}
-
-// Without an edge, a fresh tailnet server takes its first admin key over
-// the tailnet or from loopback, never from an address outside it.
-func TestKeyBootstrapOnATailnetNeedsTheTailnet(t *testing.T) {
-	t.Parallel()
-	public := &net.TCPAddr{IP: net.ParseIP("203.0.113.7"), Port: 50122}
-	tailnet := &net.TCPAddr{IP: net.ParseIP("100.64.0.7"), Port: 50122}
-	for name, tc := range map[string]struct {
-		addr  net.Addr
-		id    WhoIsIdentity
-		whois error
-		admit bool
-	}{
-		"outside the tailnet":        {public, WhoIsIdentity{}, errors.New("no such peer"), false},
-		"over the tailnet":           {tailnet, WhoIsIdentity{Login: "ada@example.com", NodeID: "n1"}, nil, true},
-		"a tagged node on a tailnet": {tailnet, WhoIsIdentity{NodeID: "n2", Tagged: true}, nil, true},
-		"from loopback":              {&net.TCPAddr{IP: net.IPv6loopback, Port: 50122}, WhoIsIdentity{}, errors.New("no such peer"), true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			whois := &fakeWhoIs{}
-			whois.set(tc.id, tc.whois)
-			e := newFreshTestEnv(t, func(c *Config) { c.WhoIs = whois; c.TailnetRequireKey = true })
-			client, banner, err := dialRelayed(t, func(nc net.Conn) {
-				if !e.srv.beginHandler() {
-					return
-				}
-				defer e.srv.wg.Done()
-				e.srv.handleConn(context.Background(), remoteConn{nc, tc.addr})
-			}, e.signer, "ada")
-			if !tc.admit {
-				if err == nil || !strings.Contains(banner, "link it from a device on the tailnet") {
-					t.Fatalf("first key from %s: err %v, banner %q; want refused with the tailnet hint", tc.addr, err, banner)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("first key from %s: %v", tc.addr, err)
-			}
-			if m := serverInfoMember(t, controlClientOn(t, client)); m.Role != string(domain.RoleSuperAdmin) {
-				t.Fatalf("first key from %s joined as %q, want super_admin", tc.addr, m.Role)
-			}
-		})
-	}
-}
-
-// The publickey callback also fires for unsigned acceptability probes,
-// so on a fresh server it must not create the admin row - an attacker
-// could otherwise wedge bootstrap with a key nobody holds. The callback
-// only tags the permissions; the store write happens post-handshake.
-func TestKeyBootstrapProbeIsSideEffectFree(t *testing.T) {
-	t.Parallel()
-	e := newFreshTestEnv(t, nil)
-	key := newSigner(t).PublicKey()
-
-	perms, err := e.srv.authenticate(nil, key)
-	if err != nil {
-		t.Fatalf("probe callback on fresh server: %v", err)
-	}
-	if perms.Extensions[memberIDExtension] != "" {
-		t.Error("probe callback minted a member ID before signature proof")
-	}
-	if got := perms.Extensions[bootstrapKeyExtension]; got != string(ssh.MarshalAuthorizedKey(key)) {
-		t.Errorf("bootstrap extension = %q, want the offered key", got)
-	}
-	members, err := e.store.ListMembers(context.Background())
-	if err != nil {
-		t.Fatalf("list members: %v", err)
-	}
-	if len(members) != 0 {
-		t.Fatalf("probe created %d member(s); bootstrap is wedged", len(members))
-	}
-
-	// A signed handshake still bootstraps normally afterwards.
-	client, err := e.dialAs("ada", nil, ssh.PublicKeys(e.signer))
-	if err != nil {
-		t.Fatalf("signed bootstrap dial: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	if m := serverInfoMember(t, controlClientOn(t, client)); m.Role != string(domain.RoleSuperAdmin) {
-		t.Errorf("bootstrap role = %q, want super_admin", m.Role)
+	if members, err := e.store.ListMembers(context.Background()); err != nil || len(members) != 0 {
+		t.Fatalf("members after a key on a fresh server = %d, %v; want none", len(members), err)
 	}
 }
 

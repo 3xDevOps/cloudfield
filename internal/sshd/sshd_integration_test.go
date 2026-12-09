@@ -118,7 +118,7 @@ func TestIntegrationUnknownKeyRejectedOverRealSSH(t *testing.T) {
 	if err := cmd.Run(); err == nil {
 		t.Fatal("ssh with an unregistered key succeeded")
 	}
-	if !strings.Contains(stderr.String(), "no Cloudfield member for this key") {
+	if !strings.Contains(stderr.String(), "this server signs people in with GitHub") {
 		t.Errorf("stderr = %q, want the rejection banner", stderr.String())
 	}
 }

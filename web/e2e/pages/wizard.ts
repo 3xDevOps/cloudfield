@@ -45,14 +45,6 @@ class ConnectStep extends Step {
     return this.section.getByRole('radio', { name: 'SSH address', exact: true })
   }
 
-  async link(addr: string, options: { invite?: string; name?: string } = {}): Promise<void> {
-    await this.byAddress().click()
-    await this.section.getByLabel('Server address').fill(addr)
-    if (options.invite) await this.section.getByLabel('Invite code').fill(options.invite)
-    if (options.name) await this.section.getByLabel('Your name').fill(options.name)
-    await this.button('Link').click()
-  }
-
   continue(): Locator {
     return this.button('Continue')
   }
@@ -247,8 +239,8 @@ export class OnboardingWizard {
 
   /**
    * Opens the dashboard on the member's tokened URL. An unlinked gateway
-   * routes itself to the wizard; a linked one is already past it, so the
-   * command palette is the way back in.
+   * routes itself to the wizard; a linked one is already past it, and the
+   * command palette offers no way back, so its address is the way in.
    */
   static async open(page: Page, url: string): Promise<OnboardingWizard> {
     const wizard = new OnboardingWizard(page)
@@ -257,9 +249,9 @@ export class OnboardingWizard {
     const live = page.getByRole('button', { name: /, Live$/ })
     await expect(heading.or(live).first()).toBeAttached()
     if (!(await heading.count())) {
-      await page.getByRole('button', { name: 'Search', exact: true }).first().click()
-      await page.getByRole('combobox').fill('Onboarding')
-      await page.getByRole('option', { name: 'Onboarding', exact: true }).click()
+      const address = new URL(url)
+      address.searchParams.set('page', 'onboarding')
+      await page.goto(address.toString())
     }
     await expect(heading).toBeAttached()
     return wizard

@@ -284,9 +284,6 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	}
 	accept := store.MergeAccept{ProposalID: p.ProposalID, Caller: member, Digest: p.PlanDigest, KeepAdmin: p.KeepAdmin,
 		Policy: policy, Now: time.Now().UTC(), Archive: s.archiveHome}
-	if s.cfg.InvitesDir != "" {
-		accept.Demoted = func(a, b domain.MemberID) (func() error, error) { return revokeInvitesBy(s.cfg.InvitesDir, a, b) }
-	}
 	accept.ConfirmedByKind, accept.ConfirmedBy = s.connDescription(ctx)
 	if edge := s.currentEdgeOwner(); edge != nil {
 		owner, oerr := edge.Owner()
@@ -678,9 +675,6 @@ func (s *Server) planToWire(plan *store.MergePlan) (protocol.MemberMergePlan, *p
 		if m.TailnetLogin != "" {
 			out.SignIns = append(out.SignIns, "tailnet login "+m.TailnetLogin)
 		}
-		if m.PublicKey != "" {
-			out.SignIns = append(out.SignIns, "SSH key "+fingerprintOf(m.PublicKey))
-		}
 		for _, id := range side.Identities {
 			out.SignIns = append(out.SignIns, fmt.Sprintf("%s account %s at the edge", id.Provider, id.Login))
 		}
@@ -711,9 +705,6 @@ func snapshotToWire(snap store.MergeSnapshot, home, full bool) protocol.MergeMem
 	}
 	for _, w := range snap.GrantedWorkspaces {
 		out.GrantedWorkspaces = append(out.GrantedWorkspaces, string(w))
-	}
-	if m.PublicKey != "" {
-		out.PublicKeyFingerprint = fingerprintOf(m.PublicKey)
 	}
 	for _, id := range snap.Identities {
 		out.Identities = append(out.Identities, protocol.MergeIdentity{Provider: id.Provider, Login: id.Login})

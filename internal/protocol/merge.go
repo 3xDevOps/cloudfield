@@ -3,8 +3,8 @@ package protocol
 // Member merge methods: one person who signed in two ways, and became two
 // members, makes them one. A code minted on one sign-in, the minter, is
 // entered on the other, the proposer, which proposes the merge; the minter
-// accepts it. Every step needs an approved device, a member SSH key or a
-// tailnet connection.
+// accepts it. Every step needs a signed-in device or a tailnet
+// connection.
 const (
 	// MethodMemberMergeStart mints a merge code for the caller's member,
 	// replacing its open one.

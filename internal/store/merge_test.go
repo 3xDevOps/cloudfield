@@ -446,8 +446,8 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	}
 }
 
-// A merge that fails after the absorbed member's home was moved and the
-// demoted admin's codes revoked puts both back and changes no row.
+// A merge that fails after the absorbed member's home was moved puts it
+// back and changes no row.
 func TestFailedMergeRestoresTheArchivedHome(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -476,19 +476,14 @@ func TestFailedMergeRestoresTheArchivedHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, db, `CREATE TRIGGER fail_merge BEFORE INSERT ON member_merges BEGIN SELECT RAISE(ABORT, 'injected'); END`)
-	var moved, restored, revoked, reinstated bool
+	var moved, restored bool
 	_, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now,
 		Archive: func(string, domain.MemberID) (string, func() error, error) {
 			moved = true
 			return "/merged/x", func() error { restored = true; return nil }, nil
-		},
-		Demoted: func(domain.MemberID, domain.MemberID) (func() error, error) {
-			revoked = true
-			return func() error { reinstated = true; return nil }, nil
 		}})
-	if err == nil || !moved || !restored || !revoked || !reinstated {
-		t.Fatalf("AcceptMerge = %v; home moved %v, restored %v; codes revoked %v, reinstated %v; want a failure that undoes both",
-			err, moved, restored, revoked, reinstated)
+	if err == nil || !moved || !restored {
+		t.Fatalf("AcceptMerge = %v; home moved %v, restored %v; want a failure that puts it back", err, moved, restored)
 	}
 	if m, err := db.GetMember(ctx, b.ID); err != nil || m.ID != b.ID || m.TailnetLogin != "b@" {
 		t.Fatalf("absorbed member after the failed merge = %+v, %v", m, err)

@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -180,8 +178,7 @@ func TestClaimKeepsTheDirectoryPushedWithIt(t *testing.T) {
 	cs := h.login(alice, bob)
 	al, bo := cs[0], cs[1]
 	ctx := context.Background()
-	admin := &domain.Member{DisplayName: "Admin", Color: "#3cb44b", Role: domain.RoleSuperAdmin,
-		PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey()))}
+	admin := &domain.Member{DisplayName: "Admin", Color: "#3cb44b", Role: domain.RoleSuperAdmin}
 	if err := a.db.CreateMember(ctx, admin); err != nil {
 		t.Fatal(err)
 	}

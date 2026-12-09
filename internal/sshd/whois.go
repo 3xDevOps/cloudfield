@@ -122,9 +122,9 @@ func memberColorsOf(members []*domain.Member) []string {
 // resolver is configured: resolve the remote address to a tailnet login
 // and map it to a member, auto-registering unknown logins. WhoIs runs at
 // most once per connection ("none" is the first auth attempt every
-// client sends). Every failure falls back to the publickey path; tagged
-// nodes, resolver failures, and TailnetRequireKey carry a banner
-// explaining why a key is required.
+// client sends). Every failure falls back to the publickey path, a
+// signed-in device's key; tagged nodes and resolver failures carry a
+// banner explaining why a key is required.
 func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, error) {
 	if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
 		return nil, errors.New("sshd: a host signs in with its key, never by tailnet identity")
@@ -143,12 +143,6 @@ func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, err
 		return nil, &ssh.BannerError{
 			Err:     err,
 			Message: "tailnet identity unavailable; key authentication required\n",
-		}
-	}
-	if s.cfg.TailnetRequireKey {
-		return nil, &ssh.BannerError{
-			Err:     errors.New("sshd: tailnet identity requires a key"),
-			Message: "tailnet login " + id.Login + " must also present a registered SSH key\n",
 		}
 	}
 	m, err := s.tailnetMember(ctx, id)
@@ -220,8 +214,8 @@ func (s *Server) WebIdentity() error {
 	if s.cfg.WhoIs == nil {
 		return errors.New("the dashboard identifies members by tailnet WhoIs and tailscaled was not running when the server started (no " + DefaultTailscaledSocket + "); start Tailscale before the server, or set web-port to 0")
 	}
-	if s.cfg.TailnetRequireKey {
-		return errors.New("tailnet-require-key demands an SSH key on every tailnet connection and the dashboard cannot present one; set one of tailnet-require-key and web-port off")
+	if s.cfg.NoTailnetSignIn {
+		return errors.New("tailnet-sign-in is false and the dashboard identifies members by their tailnet login; set tailnet-sign-in to true, or web-port to 0")
 	}
 	return nil
 }

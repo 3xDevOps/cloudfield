@@ -621,9 +621,6 @@ func (d *DB) ListHarnessDefinitions(ctx context.Context, member domain.MemberID)
 // Members
 
 func (d *DB) CreateMember(ctx context.Context, m *domain.Member) error {
-	if m.PublicKey == "" && m.TailnetLogin == "" {
-		return errors.New("store: create member: a public key or a tailnet login is required")
-	}
 	return insertMember(ctx, d.db, m)
 }
 
@@ -631,9 +628,8 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// insertMember inserts m with whatever identity it has; a caller creating
-// a member with neither key nor tailnet login inserts its edge identity in
-// the same transaction.
+// insertMember inserts m. public_key signs nobody in any more; it stays so
+// an earlier release still opens the database.
 func insertMember(ctx context.Context, q execer, m *domain.Member) error {
 	if !m.Role.Valid() {
 		return fmt.Errorf("store: create member: invalid role %q", m.Role)
@@ -721,22 +717,6 @@ type extraScan struct {
 }
 
 func (e extraScan) Scan(dest ...any) error { return e.row.Scan(append(dest, e.extra)...) }
-
-func (d *DB) GetMemberByPublicKey(ctx context.Context, publicKey string) (*domain.Member, error) {
-	key, err := normalizePublicKey(publicKey)
-	if err != nil {
-		return nil, fmt.Errorf("store: get member by public key: %w", err)
-	}
-	m, err := scanMember(d.db.QueryRowContext(ctx,
-		`SELECT `+memberCols+` FROM members WHERE public_key = ?`, key))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("store: get member by public key: %w", err)
-	}
-	return m, nil
-}
 
 func (d *DB) GetMemberByTailnetLogin(ctx context.Context, login string) (*domain.Member, error) {
 	if login == "" {

@@ -195,7 +195,7 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	values["data-dir"] = p.ask("data-dir", "Data directory", def("data-dir"))
 
 	// Each config a yes writes has the edge off, a web-port or auto-join on,
-	// except one requiring a key with the edge on, which is what a no writes.
+	// and a no writes none of them.
 	_, webPort := current["web-port"]
 	autoJoin, _ := strconv.ParseBool(current["tailnet-auto-join"])
 	wasTailnet := len(current) > 0 && (current["edge-url"] == "" || webPort || autoJoin)
@@ -205,46 +205,35 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	}
 	switch {
 	case tailnet:
-		saved := func(key string) bool {
-			on, _ := strconv.ParseBool(def(key))
-			return on
-		}
+		autoJoin, _ := strconv.ParseBool(def("tailnet-auto-join"))
+		values["tailnet-sign-in"] = "true"
 		values["tailnet-auto-join"] = strconv.FormatBool(p.confirm(
-			"\nLet anyone on the tailnet join without an admin approving them", saved("tailnet-auto-join")))
-		// A keyed tailnet server's config can match what a no writes, so a
-		// saved key requirement is offered back: Enter never drops it.
-		required := p.confirm("Also require a registered SSH key, for tailnet devices more than one person uses",
-			saved("tailnet-require-key"))
-		values["tailnet-require-key"] = strconv.FormatBool(required)
+			"\nLet anyone on the tailnet join without an admin approving them", autoJoin))
 
-		// The dashboard cannot present a key, so it is only offered where it
-		// could start: tailscaled on this host and no key requirement. Only a
-		// first run probes for the default: on a live server the dashboard
-		// itself holds the port.
-		if !required {
-			if host == "" {
-				host = "<this host's MagicDNS name>"
-			}
-			_, _ = fmt.Fprintf(w, "\nThe server can serve the dashboard at https://%s/ to phones and\nbrowsers on the tailnet, which needs MagicDNS and HTTPS certificates on.\n", host)
-			webDefault := def("web-port")
-			if _, ok := current["web-port"]; !ok {
-				webDefault = strconv.Itoa(dashboardPort)
-				if err := dashboardBlocked(tailscaled, dashboardPort); err != nil {
-					webDefault = "0"
-					_, _ = fmt.Fprintf(w, "Defaulting to 0: %v, then run: sudo %s config set web-port %d\n", err, selfupdate.ServerCommand(), dashboardPort)
-				}
-			}
-			values["web-port"] = p.ask("web-port", "Dashboard HTTPS port (0 = off)", webDefault)
+		// Only a first run probes for the default: on a live server the
+		// dashboard itself holds the port.
+		if host == "" {
+			host = "<this host's MagicDNS name>"
 		}
+		_, _ = fmt.Fprintf(w, "\nThe server can serve the dashboard at https://%s/ to phones and\nbrowsers on the tailnet, which needs MagicDNS and HTTPS certificates on.\n", host)
+		webDefault := def("web-port")
+		if _, ok := current["web-port"]; !ok {
+			webDefault = strconv.Itoa(dashboardPort)
+			if err := dashboardBlocked(tailscaled, dashboardPort); err != nil {
+				webDefault = "0"
+				_, _ = fmt.Fprintf(w, "Defaulting to 0: %v, then run: sudo %s config set web-port %d\n", err, selfupdate.ServerCommand(), dashboardPort)
+			}
+		}
+		values["web-port"] = p.ask("web-port", "Dashboard HTTPS port (0 = off)", webDefault)
 	case tailscaled != nil:
 		values["tailnet-auto-join"] = "false"
-		// Without a key requirement a tailnet login still registers, and the
+		// With tailnet sign-in on, a tailnet login still registers, and the
 		// first one on a fresh server becomes its admin.
-		values["tailnet-require-key"] = "true"
+		values["tailnet-sign-in"] = "false"
 	default:
 		values["tailnet-auto-join"] = "false"
-		if v, ok := current["tailnet-require-key"]; ok {
-			values["tailnet-require-key"] = v
+		if v, ok := current["tailnet-sign-in"]; ok {
+			values["tailnet-sign-in"] = v
 		}
 	}
 
@@ -274,7 +263,7 @@ func askTailnet(p *prompter, tailscaled *reachability.Tailscale, def bool) (bool
 	}
 	_, _ = fmt.Fprintf(p.w, "\nThis host is on the tailnet %s.\n", node.Tailnet)
 	_, _ = fmt.Fprintln(p.w, "With Tailscale, people on it link by this host's name and sign in with their")
-	_, _ = fmt.Fprintln(p.w, "tailnet login: no keys, invite codes or relay. Answer no to use Cloudfield's relay")
+	_, _ = fmt.Fprintln(p.w, "tailnet login, with no relay. Answer no to use Cloudfield's relay and GitHub sign-in")
 	_, _ = fmt.Fprintln(p.w, "instead, such as when your computer is not on this tailnet.")
 	return p.confirm("Use Tailscale to reach this server", def), node.DNSName
 }
@@ -321,18 +310,12 @@ func dashboardBlocked(tailscaled *reachability.Tailscale, port int) error {
 
 // askEdge sets edge-url, the one place the edge is turned on. Without a
 // tailnet - no tailscaled, or a no to askTailnet - the edge is the only
-// route a laptop or phone has to the server, so it is on and setup says
-// what that discloses; on a tailnet it is offered, off unless the config
-// already has it on, and the disclosure follows a yes. An edge-url the operator already set is kept or
-// offered as the answer. An empty one is kept only without tailscaled:
-// with tailscaled it is what declining the offer wrote.
+// way a person signs in, so it is on, even over an empty edge-url, and
+// setup says what that discloses; on a tailnet it is offered, off unless
+// the config already has it on, and the disclosure follows a yes. An
+// edge-url the operator already set is kept or offered as the answer.
 func askEdge(p *prompter, current map[string]string, tailscaled, tailnet bool, values map[string]string) {
-	configured, set := current["edge-url"]
-	if set && configured == "" && !tailscaled {
-		_, _ = fmt.Fprintf(p.w, "\nThe edge is off (edge-url is empty) and Tailscale is not installed, so members\nreach this server only by SSH to %s.\n", values["addr"])
-		values["edge-url"] = ""
-		return
-	}
+	configured := current["edge-url"]
 	edgeURL := configured
 	if edgeURL == "" {
 		edgeURL = edgeagent.DefaultURL

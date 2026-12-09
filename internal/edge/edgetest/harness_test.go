@@ -912,7 +912,7 @@ func (s *serverNode) start() {
 	srv, err := sshd.New(sshd.Config{
 		Addr: "127.0.0.1:0", HostKeyPath: hostKeyPath, Store: db, Bus: bus,
 		Git: noGit{}, PTY: noPTY{}, Runs: runs,
-		InvitesDir: filepath.Join(s.dir, "invites"), EdgeReviewer: s.reviewer, Services: services,
+		EdgeReviewer: s.reviewer, Services: services,
 	})
 	if err != nil {
 		t.Fatal(err)

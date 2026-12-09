@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // mainSchemaVersion is the schema version of a database written by main,
@@ -164,8 +165,10 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // configuration and a database at main's schema version. This build
 // starts on both as that installation did: it opens no connection to any
 // edge and writes no edge state, keeps every row through the edge
-// identities migration, and its SSH key and tailnet members sign in as
-// before, the key member, its earliest admin, now as super admin.
+// identities migration, and its tailnet member signs in as before. Its
+// SSH key member, its earliest admin and now super admin, is refused by
+// key with the way in, and signs in as itself once linked a GitHub account
+// with that key as its device.
 func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -190,8 +193,21 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	go func() { done <- srv.Run(runCtx) }()
 	addr := waitSSHAddr(t, srv)
 
+	var banner strings.Builder
+	if c, derr := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second,
+		BannerCallback: func(m string) error { banner.WriteString(m); return nil }}); derr == nil {
+		_ = c.Close()
+		t.Fatal("the SSH key member signed in by key")
+	}
+	if !strings.Contains(banner.String(), "this server signs people in with GitHub") {
+		t.Fatalf("key refusal = %q, want the way in", banner.String())
+	}
+	if err = storetest.GitHubDevice(ctx, srv.db, &domain.Member{ID: "m-key", DisplayName: "Ada"}, signer.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
 	if m := memberInfo(t, openControl(t, dialSSH(t, addr, signer))); m.ID != "m-key" || m.Role != string(domain.RoleSuperAdmin) {
-		t.Fatalf("the SSH key member signs in as %+v, want m-key, super admin", m)
+		t.Fatalf("the linked key member signs in as %+v, want m-key, super admin", m)
 	}
 	whois.set(sshd.WhoIsIdentity{Login: "bo@example.com", NodeID: "node-bo"}, nil)
 	tailnet, err := dialNoAuth(addr, "bo", nil)

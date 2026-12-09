@@ -22,13 +22,12 @@ import { type Gateway, startGateway } from './harness/gateway'
 import { cloneRepo, seedRepo } from './harness/git'
 import { repoRoot, scratchDir } from './harness/paths'
 import { dockerReachable, type Server, type ServerOptions, standardImage, startServer } from './harness/server'
-import { invite } from './harness/setup'
 
 export interface Member {
   name: string
   /** The tokened dashboard URL this member's browser opens. */
   url: string
-  /** This member's machine: SSH key, known_hosts, agent configuration. */
+  /** This member's machine: git identity and agent configuration. */
   home: string
   /** AETHER_CONFIG_DIR of this member's gateway: link config and device key. */
   configDir: string
@@ -43,11 +42,6 @@ export interface Aether {
   /** A repository with one commit on `main` and the fake agent's script. */
   seedRepo: (name: string) => Promise<string>
   cloneRepo: (source: string, name: string) => Promise<string>
-  /**
-   * Mints an invite code, which only an admin may do. The member it admits
-   * is granted every workspace the admin reaches now.
-   */
-  invite: (admin: Member) => Promise<string>
   /**
    * Puts an executable in a member's environment home on the server. That
    * directory is bind-mounted into their environment container, and it is
@@ -225,7 +219,6 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
       member,
       seedRepo: (name) => seedRepo(path.join(dir, 'repos'), name),
       cloneRepo: (source, name) => cloneRepo(path.join(dir, 'repos'), source, name),
-      invite,
       giveGitIdentity: (member, name, email) => {
         writeFileSync(
           path.join(member.home, '.gitconfig'),

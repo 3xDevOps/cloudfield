@@ -3,6 +3,7 @@
 // connected.
 
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 test('back walks the steps without losing what they settled', async ({
@@ -12,9 +13,8 @@ test('back walks the steps without losing what they settled', async ({
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
 
+  await signInAdmin(alice, aether.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
-  await wizard.connect.link(aether.server.addr, { name: 'Alice' })
-  await wizard.connect.continue().click()
 
   await wizard.expectStep('Repository')
   await wizard.back().click()

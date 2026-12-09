@@ -3,28 +3,24 @@ import { promisify } from 'node:util'
 import type { RepoPushResult, WorkspaceMirrorResult } from '../src/lib/types'
 import { expect, test } from './fixtures'
 import type { WorkspaceResult } from './harness/client'
-import { seedWorkspace } from './harness/setup'
+import { join, seedWorkspace, signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 const exec = promisify(execFile)
 
 test('a collaborator seeds an empty local-only workspace without mirror management', async ({ page, aether }) => {
   const alice = await aether.member('alice')
-  await alice.api.local('link.apply', { addr: aether.server.addr, name: 'Alice' })
+  await signInAdmin(alice, aether.server, 'Alice')
   const { workspace } = await alice.api.rpc<WorkspaceResult>('workspace.add', {
     name: 'project', base_branch: 'main', environment: {},
   })
   const repo = await aether.seedRepo('project')
-  const code = await aether.invite(alice)
 
   const bob = await aether.member('bob')
+  await join(alice, bob, aether.server, 'Bob')
   const clone = await aether.cloneRepo(repo, 'project-clone')
   const commit = (await exec('git', ['-C', clone, 'rev-parse', 'HEAD'])).stdout.trim()
   const wizard = await OnboardingWizard.open(page, bob.url)
-
-  await wizard.connect.link(aether.server.addr, { invite: code, name: 'Bob' })
-  await expect(wizard.connect.section).toContainText('(collaborator)')
-  await wizard.connect.continue().click()
 
   // The workspace is already there, so this step picks rather than creates,
   // and a collaborator is offered no way to add one.
@@ -74,18 +70,14 @@ test('a collaborator links a mirrored workspace without pushing or managing its 
     workspace_id: workspaceID, source_url: sourceURL, branch: 'main', auth: 'public',
   })
   expect(source.enabled).toBe(true)
-  const code = await aether.invite(alice)
   const bob = await aether.member('bob')
+  await join(alice, bob, aether.server, 'Bob')
   const clone = await aether.cloneRepo(repo, 'project-clone')
   const pushes: string[] = []
   page.on('request', (request) => {
     if (request.url().endsWith('/local/v1/repo.push')) pushes.push(request.url())
   })
   const wizard = await OnboardingWizard.open(page, bob.url)
-
-  await wizard.connect.link(aether.server.addr, { invite: code, name: 'Bob' })
-  await expect(wizard.connect.section).toContainText('(collaborator)')
-  await wizard.connect.continue().click()
   await wizard.expectStep('Repository')
   await wizard.repository.use('project').click()
 

@@ -713,21 +713,6 @@ func (w *wsaEnv) assertAdminActions(t *testing.T) {
 	denied("A sets wsA's owner to B", owner(w.wsA, B.id))
 	assertLikeMissing(t, "A sets wsB's owner", owner(w.wsB, A.id), owner(missing, A.id), w.wsB, missing)
 
-	invite := func(ws string) outcome {
-		return call(A.ctrl, protocol.MethodMemberInvite, protocol.MemberInviteParams{WorkspaceIDs: []string{ws}})
-	}
-	f = invite(w.wsB)
-	if !f.refused() {
-		t.Errorf("A invited into wsB: %+v", f)
-	}
-	assertLikeMissing(t, "A invites into wsB", f, invite(missing), w.wsB, missing)
-	if o := call(A.ctrl, protocol.MethodMemberInvite, protocol.MemberInviteParams{}); !o.refused() {
-		t.Errorf("A invited into no workspace: %+v", o)
-	}
-	if o := invite(w.wsA); o.refused() {
-		t.Errorf("A invites into owned wsA refused: %+v", o)
-	}
-
 	denied("A promotes U to admin", call(A.ctrl, protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: U.id, Role: string(domain.RoleAdmin)}))
 	denied("A demotes S", call(A.ctrl, protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: S.id, Role: string(domain.RoleCollaborator)}))
 	denied("A removes U", call(A.ctrl, protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: U.id}))
