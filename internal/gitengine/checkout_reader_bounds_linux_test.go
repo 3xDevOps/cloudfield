@@ -232,6 +232,26 @@ func TestLinkingObjectsRefusesAFileAtTheLinkLimit(t *testing.T) {
 	}
 }
 
+// writeLooseBlobs writes files distinct blobs as loose objects under objects.
+func writeLooseBlobs(t *testing.T, objects string, files int) {
+	t.Helper()
+	for i := range files {
+		body := fmt.Sprintf("made-up blob %d\n", i)
+		var data bytes.Buffer
+		z := zlib.NewWriter(&data)
+		_, _ = fmt.Fprintf(z, "blob %d\x00%s", len(body), body)
+		_ = z.Close()
+		sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(body), body))) //nolint:gosec // git's object id.
+		id := hex.EncodeToString(sum[:])
+		if err := os.MkdirAll(filepath.Join(objects, id[:2]), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(objects, id[:2], id[2:]), data.Bytes(), 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestCheckoutReaderStopsAtItsDeadline gives a refresh a checkout with many
 // loose objects, many other entries in its objects folder, then a reader
 // with many objects the checkout no longer holds, and each a short deadline;
@@ -251,31 +271,12 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 			}
 		}
 	}
-	// loose writes files distinct blobs as loose objects under objects.
-	loose := func(t *testing.T, objects string, files int) {
-		t.Helper()
-		for i := range files {
-			body := fmt.Sprintf("made-up blob %d\n", i)
-			var data bytes.Buffer
-			z := zlib.NewWriter(&data)
-			_, _ = fmt.Fprintf(z, "blob %d\x00%s", len(body), body)
-			_ = z.Close()
-			sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(body), body))) //nolint:gosec // git's object id.
-			id := hex.EncodeToString(sum[:])
-			if err := os.MkdirAll(filepath.Join(objects, id[:2]), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(objects, id[:2], id[2:]), data.Bytes(), 0o444); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	for _, c := range []struct {
 		name  string
 		plant func(t *testing.T, e *Engine, checkout string)
 	}{
 		{"loose objects", func(t *testing.T, _ *Engine, checkout string) {
-			loose(t, filepath.Join(checkout, ".git", "objects"), files/6)
+			writeLooseBlobs(t, filepath.Join(checkout, ".git", "objects"), files/6)
 		}},
 		{"entries beside the object folders", func(t *testing.T, _ *Engine, checkout string) {
 			plant(t, filepath.Join(checkout, ".git", "objects"), files)
@@ -336,6 +337,71 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 			}
 			t.Fatalf("10 refreshes after the cut-short one never finished: %v", err)
 		})
+	}
+}
+
+// TestCheckoutReaderKeepsWhatItCheckedPastItsDeadline gives a checkout loose
+// objects that take several deadlines to check: each refresh cut short keeps
+// what it checked, so the refreshes after it finish.
+func TestCheckoutReaderKeepsWhatItCheckedPastItsDeadline(t *testing.T) {
+	const blobs, perObject, deadline, refreshes = 40, 25 * time.Millisecond, 300 * time.Millisecond, 40
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	readerSnapshot(t, e, checkout)
+	writeLooseBlobs(t, filepath.Join(checkout, ".git", "objects"), blobs)
+	objectLinked = func(string) { time.Sleep(perObject) }
+	t.Cleanup(func() { objectLinked = nil })
+	cut := 0
+	for range refreshes {
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		_, err := refreshReader(ctx, e, checkout)
+		cancel()
+		if err == nil {
+			if cut < 2 {
+				t.Fatalf("the refreshes finished after %d cut short, want a walk longer than one deadline", cut)
+			}
+			return
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("refresh %d: %v", cut+1, err)
+		}
+		cut++
+	}
+	t.Fatalf("%d refreshes, each cut short at %s, never finished checking %d loose objects", refreshes, deadline, blobs)
+}
+
+// TestCheckoutReaderKeepsWhatItCheckedWhenItsDeadlineEndsTheCheckIn holds
+// the one check turn until the refresh's deadline has passed: the refresh
+// still checks in what it checked, and the next checks none of it again.
+func TestCheckoutReaderKeepsWhatItCheckedWhenItsDeadlineEndsTheCheckIn(t *testing.T) {
+	const blobs, deadline = 5, 300 * time.Millisecond
+	saved := maxObjectChecks
+	maxObjectChecks = 1
+	t.Cleanup(func() { maxObjectChecks = saved })
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	readerSnapshot(t, e, checkout)
+	writeLooseBlobs(t, filepath.Join(checkout, ".git", "objects"), blobs)
+	linked := 0
+	objectLinked = func(string) { linked++ }
+	t.Cleanup(func() { objectLinked = nil })
+	holder := e.objectCheckOf("run-holder")
+	if err := e.checkTurns.take(t.Context(), holder); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(2*deadline, func() { e.checkTurns.release(holder) })
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	_, err := refreshReader(ctx, e, checkout)
+	cancel()
+	if linked != blobs {
+		t.Fatalf("first refresh checked %d loose objects (err %v), want %d", linked, err, blobs)
+	}
+	linked = 0
+	if _, err = refreshReader(t.Context(), e, checkout); err != nil {
+		t.Fatal(err)
+	}
+	if linked != 0 {
+		t.Fatalf("the refresh after the deadline checked %d loose objects again, want 0", linked)
 	}
 }
 
