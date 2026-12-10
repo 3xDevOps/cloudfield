@@ -224,7 +224,7 @@ describe('needs you conditions', () => {
   })
 
   it("words a Standard session's conversation row as its agent not running, for its owner while it is not paused", () => {
-    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    const exited = 'the agent exited with code 0'
     const shell = record({ status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true })
     const owner = stateContext()
     const hit = needsYou(shell, owner)

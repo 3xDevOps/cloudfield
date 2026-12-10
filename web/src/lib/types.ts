@@ -1294,6 +1294,8 @@ export interface RunSleepPayload {
   wake_error_since?: string
   conversation_error?: string
   conversation_resumable?: boolean
+  /** Set for a Standard session only: its agent stopped, or runs again. */
+  agent?: 'stopped' | 'running'
 }
 export interface RunProtectedPayload {
   protected: boolean

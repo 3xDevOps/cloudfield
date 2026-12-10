@@ -1379,7 +1379,7 @@ describe('applyEvent', () => {
   it("takes whether Resume can bring a Standard session's conversation back from run.sleep, and clears it once the agent runs", async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
-    const shell = { conversation_error: 'the agent exited with code 0; its terminal runs a shell', conversation_resumable: true }
+    const shell = { conversation_error: 'the agent exited with code 0', conversation_resumable: true }
     await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: shell }), fakeApi())
     expect(store.getState().runs.run_1).toMatchObject(shell)
     await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: {} }), fakeApi())

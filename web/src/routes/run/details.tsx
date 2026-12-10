@@ -607,14 +607,15 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   const primary = usePrimaryAction(run, shown, agent, nav)
   if (!condition) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
   const lost = condition === 'conversation'
+  const shell = agentNotRunning(run)
   return (
     <RequestCard
       tone={stateTone[presented.state]}
-      title={lost ? (agentNotRunning(run) ? 'Agent not running' : 'Conversation not restored') : presented.reason}
-      description={lost && <p className="font-code">{run.conversation_error}</p>}
+      title={lost ? (shell ? 'Agent not running' : 'Conversation not restored') : presented.reason}
+      description={lost && <p className={cn(!shell && 'font-code')}>{run.conversation_error}</p>}
       footer={primary && (
         <RequestFooter>
-          <RequestActions><RequestAction label={primary.label} onClick={primary.act} /></RequestActions>
+          <RequestActions><RequestAction label={primary.label} disabled={primary.disabled} onClick={primary.act} /></RequestActions>
         </RequestFooter>
       )}
     />

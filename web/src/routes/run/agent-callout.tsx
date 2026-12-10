@@ -103,7 +103,7 @@ function useMaySteer(run: RunRecord): boolean {
 
 /**
  * The header's one filled action for a Standard session whose agent is not running: Resume where Cloudfield can bring the
- * conversation back or the session is paused, else Start a new conversation, which a paused session's server refuses.
+ * conversation back or the session is paused, else New conversation, which a paused session's server refuses.
  */
 export function useAgentAction(run: RunRecord): { label: string; act: () => void; disabled: boolean } | null {
   const maySteer = useMaySteer(run)
@@ -112,18 +112,19 @@ export function useAgentAction(run: RunRecord): { label: string; act: () => void
   if (!maySteer || !agentNotRunning(run) || isTerminal(run.status)) return null
   return run.conversation_resumable || paused
     ? { label: 'Resume', act: () => void startAgent(run.id, 'resume'), disabled: busy }
-    : { label: 'Start a new conversation', act: () => useAsked.setState({ runID: run.id }, true), disabled: busy }
+    : { label: 'New conversation', act: () => useAsked.setState({ runID: run.id }, true), disabled: busy }
 }
 
-function ConfirmNewConversation({ open, onOpenChange, onConfirm }: { open: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void }) {
+function ConfirmNewConversation({ open, resumable, onOpenChange, onConfirm }: { open: boolean; resumable: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Start a new conversation?</AlertDialogTitle>
           <AlertDialogDescription>
-            The agent starts a new conversation in place of the shell and is not told what the earlier one did. The session's
-            timeline notes the earlier conversation's id, so the agent's own resume command can still open it from a shell.
+            This ends the shell in the agent's terminal, with any jobs it runs, and starts the agent on a new conversation. The
+            agent is not told what the earlier one did. Your files stay.
+            {resumable && " The session's timeline keeps the earlier conversation's id, which the agent's own resume command can open from a shell."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -141,6 +142,7 @@ export function HeaderNewConversation({ run }: { run: RunRecord }) {
   return (
     <ConfirmNewConversation
       open={open}
+      resumable={run.conversation_resumable === true}
       onOpenChange={(next) => useAsked.setState(next ? { runID: run.id } : {}, true)}
       onConfirm={() => void startAgent(run.id, 'new')}
     />
@@ -159,8 +161,8 @@ const failedTitle: Record<AgentStart, string> = {
 
 /**
  * A Standard session whose terminal runs a login shell, not the agent: why, and the ways to start the agent again. Resume
- * shows where Cloudfield can bring the recorded conversation back, and also stands in for Wake while asleep and for the
- * un-pause while paused, where the server refuses a new conversation until the session resumes.
+ * shows where Cloudfield can bring the recorded conversation back, and also stands in for the un-pause while paused, where
+ * the server refuses a new conversation until the session resumes.
  */
 export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: RunRecord; maySteer: boolean; paused: boolean; opensUp: boolean; onWake: () => void }) {
   const now = useClock()
@@ -171,7 +173,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
       <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label={busyWords[action].slice(0, -1)} />
-          <span className="min-w-0 flex-1 break-words">{busyWords[action]}</span>
+          <span className="min-w-0 flex-1 break-words">{busyWords[action]}{action === 'resume' && run.asleep_since && ' Waking the session, then starting the agent'}</span>
         </p>
       </Callout>
     )
@@ -180,19 +182,18 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
   const since = run.asleep_since
   const resumable = run.conversation_resumable === true
   const resume = maySteer && (paused || resumable)
-  const wake = maySteer && !paused && Boolean(since) && !resumable
+  const wake = maySteer && !paused && Boolean(since)
   const fresh = maySteer && !paused
+  const at = since && <time dateTime={since}>{clockTime(since, now)}</time>
   const choices = paused
     ? resumable ? 'Resume resumes the session and starts the agent on the conversation it records.' : 'Resume resumes the session; Start a new conversation then starts the agent.'
-    : resumable
-      ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records; Start a new conversation starts it on a new one.`
-      : `${since ? 'Wake wakes the session as it was. ' : ''}Start a new conversation starts the agent on a new one.`
+    : `${resumable ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records. ` : ''}${since ? 'Wake wakes the session to its shell; the agent stays stopped. ' : ''}Start a new conversation starts the agent on a new one.`
   return (
     <>
       <CalloutRow
-        tone="needs-you"
+        tone={maySteer ? 'needs-you' : 'paused'}
         title={failed ? failedTitle[failed] : 'Agent not running'}
-        inline={error ?? why}
+        inline={<>{error?.replace(/^invalid session state transition: /, '') ?? why}{at && <> · asleep since {at}</>}</>}
         opensUp={opensUp}
         actions={(resume || wake || fresh) && (
           <>
@@ -200,14 +201,14 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
               <Button
                 size="sm"
                 variant="secondary"
-                hint={paused ? (resumable ? 'Resumes the session and starts the agent on its recorded conversation' : 'Resumes the session')
-                  : since ? 'Wakes the session and starts the agent on its recorded conversation' : 'Starts the agent on the conversation this session records'}
+                hint={paused && !resumable ? 'Resumes the session'
+                  : `${paused ? 'Resumes the session and starts the agent on its recorded conversation' : since ? 'Wakes the session and starts the agent on its recorded conversation' : 'Starts the agent on the conversation this session records'}; ends the shell`}
                 onClick={() => void startAgent(run.id, 'resume')}
               >
                 Resume
               </Button>
             )}
-            {wake && <Button size="sm" variant="secondary" hint="Wakes the session; its terminal still runs a shell" onClick={onWake}>Wake</Button>}
+            {wake && <Button size="sm" variant="secondary" hint="Wakes the session to its shell; the agent stays stopped" onClick={onWake}>Wake</Button>}
             {fresh && (
               <Button size="sm" variant="secondary" hint={since ? 'Wakes the session and starts the agent on a new conversation' : 'Starts the agent on a new conversation in place of the shell'} onClick={() => setConfirm(true)}>
                 Start a new conversation
@@ -216,17 +217,19 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
           </>
         )}
       >
-        {error && <p className="font-code break-words">{error}</p>}
-        <p className={cn('font-code break-words', error && 'mt-1')}>{why}</p>
+        {error && <p className="break-words">{error}</p>}
+        <p className={cn('break-words', error && 'mt-1')}>{why}</p>
         <p className="mt-1 text-muted">
-          {since && <>Asleep since <time dateTime={since}>{clockTime(since, now)}</time>. </>}
+          {at && <>Asleep since {at}. </>}
           The agent's terminal runs a login shell in /workspace, so a message sent now waits until the agent starts. An agent
           you start by hand in that shell gets no status and no messages from Cloudfield.
-          {!resumable && " Cloudfield cannot reopen a conversation here by itself; the agent's own resume command in the shell opens earlier ones."}
-          {maySteer ? ` ${choices}` : ' A member who may steer the session can start the agent again.'}
+          {!resumable && ' If the agent recorded a conversation, its own resume command in the shell can open it.'}
+          {maySteer
+            ? ` Resume and Start a new conversation end this shell and any jobs it runs in the background. ${choices}`
+            : ' A member who may steer the session can start the agent again.'}
         </p>
       </CalloutRow>
-      <ConfirmNewConversation open={confirm} onOpenChange={setConfirm} onConfirm={() => void startAgent(run.id, 'new')} />
+      <ConfirmNewConversation open={confirm} resumable={resumable} onOpenChange={setConfirm} onConfirm={() => void startAgent(run.id, 'new')} />
     </>
   )
 }

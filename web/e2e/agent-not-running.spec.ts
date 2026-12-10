@@ -3,7 +3,8 @@
 // Start a new conversation in Chat, above the terminal and in the header, on
 // a desktop and on a phone. A message sent meanwhile waits and reaches no
 // shell; Resume starts the agent on its recorded conversation and hands it
-// the message once.
+// the message once. A session with no recorded conversation offers only a
+// new one.
 
 import { execFileSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
@@ -52,7 +53,7 @@ while IFS= read -r line; do
   echo "agent received: $line"
 done`
 
-const notRunning = 'the agent exited with code 0; its terminal runs a shell'
+const notRunning = 'the agent exited with code 0'
 const message = 'carry on from the parser fix'
 
 type View = 'Chat' | 'Terminal'
@@ -105,10 +106,11 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   await expectWaysBack(page, 'Chat')
   const box = page.getByRole('textbox', { name: 'Message the agent' })
   await expect(box).toHaveAccessibleDescription('The agent is not running, so the message waits until it starts.')
+  await expect(box).toHaveAttribute('placeholder', 'Your message waits until the agent runs again')
   await box.fill(message)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   const row = page.getByRole('log', { name: 'Chat' }).getByRole('article').filter({ hasText: message })
-  await expect(row).toContainText('Queued: the agent is not running')
+  await expect(row).toContainText('Sends when the agent runs again')
   await expect.poll(async () => (await sent())?.agent_delivery).toBe('queued')
 
   // The shell answers the person, and the message never reached it.
@@ -130,7 +132,7 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
       await expectWaysBack(small, 'Chat')
       if (width === 390) {
         const queued = small.getByRole('log', { name: 'Chat' }).getByRole('article').filter({ hasText: message })
-        await expect(queued).toContainText('Queued: the agent is not running')
+        await expect(queued).toContainText('Sends when the agent runs again')
         await queued.scrollIntoViewIfNeeded()
         await small.screenshot({ path: testInfo.outputPath('queued-message-390.png'), animations: 'disabled' })
       }
@@ -157,4 +159,44 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   await expect(row).not.toContainText('Queued')
   const received = execFileSync('docker', ['exec', runContainer(run.id), 'cat', '/tmp/agent-received'], { encoding: 'utf8', timeout: 15_000 })
   expect(received.split('\n').filter((line) => line === message)).toHaveLength(1)
+})
+
+test('a Standard session with no recorded conversation offers a new one, and New conversation beside its title on a phone', async ({ page, browser, aether }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('project')
+  await seedWorkspace(alice, aether.server, repo)
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  // The fake agent reports no conversation and ends on the first line typed into its terminal.
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', mode: 'tui', task: 'say done' })
+  const read = async () => (await alice.api.rpc<{ run: { conversation_error?: string; conversation_resumable?: boolean } }>('run.get', { run_id: run.id })).run
+
+  await page.goto(`${alice.url}&run=${run.id}`)
+  await new SessionViews(page).show('Terminal')
+  const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+  await expect(terminal).toContainText('agent-ready', { timeout: 3 * 60 * 1000 })
+  await expect(page.getByRole('status', { name: 'Restoring terminal history' })).toBeHidden()
+  await page.locator('.xterm-screen:not([data-aether-frozen-view] *)').click()
+  await page.keyboard.type('done\n')
+  await expect(terminal).toContainText('[cloudfield] the agent exited with code 0')
+  await expect.poll(async () => (await read()).conversation_error ?? '').toMatch(/^the agent exited with code 0; /)
+  expect((await read()).conversation_resumable).toBeFalsy()
+
+  const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  try {
+    const small = await phone.newPage()
+    await small.goto(`${alice.url}&run=${run.id}`)
+    const row = callout(small, 'Terminal')
+    await expect(row).toContainText(notRunning)
+    await expect(row.getByRole('button', { name: 'Start a new conversation', exact: true })).toBeInViewport()
+    await expect(row.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0)
+    const header = small.locator('[data-slot="pane-header"]')
+    await expect(header.getByRole('button', { name: 'New conversation', exact: true })).toBeInViewport()
+    // The title shows whole beside the button.
+    expect(await header.locator('h1 span').first().evaluate((title) => title.clientWidth > 0 && title.scrollWidth <= title.clientWidth)).toBe(true)
+    expect(await small.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+    await small.screenshot({ path: testInfo.outputPath('not-resumable-390.png'), animations: 'disabled' })
+  } finally {
+    await phone.close()
+  }
 })

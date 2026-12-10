@@ -73,7 +73,8 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
     : saved
       ? 'Cloudfield saved the idle session to disk.' + kept
       : 'Cloudfield stopped the idle container. The conversation, files and checkout are kept; running processes are not.')
-    + (maySteer ? (inMemory ? ' Send a message or press Wake to wake it.' : saved ? ' Send a message or press Wake to restore it.' : ' Send a message or press Wake to start it.') : '')
+    // A message to an agent that is not running waits without a wake.
+    + (maySteer ? `${agentNotRunning(run) ? ' Press Wake' : ' Send a message or press Wake'} to ${inMemory ? 'wake' : saved ? 'restore' : 'start'} it.` : '')
   const wakeButton = (variant: 'link' | 'secondary') => maySteer && (
     <Button size="sm" variant={variant} hint={inMemory ? 'Wakes the session from memory' : saved ? 'Restores the saved session' : 'Starts the container and restores the conversation'} onClick={() => void wake()}>
       Wake
