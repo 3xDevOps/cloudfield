@@ -24,11 +24,12 @@ func runConversation(args []string) error {
 }
 
 func openConversation(c *protocol.Client, w io.Writer, runID, action string) error {
-	if err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: runID, Action: action}, nil); err != nil {
+	var res protocol.RunConversationResult
+	if err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: runID, Action: action}, &res); err != nil {
 		return runNotFound(runID, err)
 	}
 	done := "session %s restored its conversation\n"
-	if action == protocol.RunConversationNew {
+	if action == protocol.RunConversationNew || res.Opened == protocol.RunConversationNew {
 		done = "session %s started a new conversation\n"
 	}
 	_, err := fmt.Fprintf(w, done, runID)
@@ -44,14 +45,18 @@ func conversationCommands(run string) []string {
 	}
 }
 
-// printConversation says why r's agent did not restore its conversation and
-// how to open one; it prints nothing while r has its conversation open.
-func printConversation(w io.Writer, r protocol.Run) error {
+// printConversation says why r's agent did not restore its conversation and,
+// with commands, how to open one; it prints nothing while r has its
+// conversation open.
+func printConversation(w io.Writer, r protocol.Run, commands bool) error {
 	if r.ConversationError == "" {
 		return nil
 	}
 	if _, err := fmt.Fprintf(w, "conversation not restored: %s\n", printable(r.ConversationError)); err != nil {
 		return err
+	}
+	if !commands {
+		return nil
 	}
 	for _, line := range conversationCommands(r.ID) {
 		if _, err := fmt.Fprintln(w, "  "+line); err != nil {

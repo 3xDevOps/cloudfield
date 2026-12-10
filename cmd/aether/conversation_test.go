@@ -35,6 +35,15 @@ func TestResumeNamesTheTwoChoicesForAConversationNotRestored(t *testing.T) {
 	if err := resumeRun(c, &out, "r1"); err == nil || !strings.Contains(err.Error(), "session is not paused") || out.String() != want {
 		t.Fatalf("refused resume printed %q (%v), want the refusal and\n%s", out.String(), err, want)
 	}
+
+	// Both commands need the same permission resume was refused.
+	resume.mu.Lock()
+	resume.err = &protocol.Error{Code: protocol.CodeDenied, Message: "run.resume: permission denied: session is protected: only its owner or an admin may steer"}
+	resume.mu.Unlock()
+	out.Reset()
+	if err := resumeRun(c, &out, "r1"); err == nil || !strings.Contains(err.Error(), "session is protected") || out.String() != "conversation not restored: "+lostConversation+"\n" {
+		t.Fatalf("denied resume printed %q (%v), want the denial and the agent's error without the commands", out.String(), err)
+	}
 }
 
 func TestSessionConversationSendsTheChoice(t *testing.T) {
@@ -52,10 +61,30 @@ func TestSessionConversationSendsTheChoice(t *testing.T) {
 			t.Fatalf("run.conversation params = %s", got)
 		}
 	}
+	call.answer(protocol.RunConversationResult{Opened: protocol.RunConversationNew})
+	var out bytes.Buffer
+	if err := openConversation(c, &out, "r1", protocol.RunConversationRetry); err != nil || out.String() != "session r1 started a new conversation\n" {
+		t.Fatalf("a retry that opened a new conversation printed %q (%v), want it named a new one", out.String(), err)
+	}
 	for _, args := range [][]string{{"r1"}, {"r1", "again"}, {"r1", "retry", "now"}} {
 		if err := runConversation(args); err == nil || err.Error() != named(runConversationUsage) {
 			t.Errorf("session conversation %v = %v, want the usage", args, err)
 		}
+	}
+}
+
+// A message to a session with no conversation open waits for a person's
+// choice, not for a turn to end.
+func TestMessageToAConversationNotRestoredSaysItIsHeld(t *testing.T) {
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunInject: {result: protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "m1", State: protocol.RoomMessageSent, AgentDelivery: "queued", AwaitsConversation: true}}},
+	})
+	want := "message m1 sent to session r1, held until a conversation opens\n" +
+		named("  cloudfield session conversation r1 retry    # asks the agent to restore it again\n") +
+		named("  cloudfield session conversation r1 new    # starts another in its place; the earlier one cannot be continued\n")
+	var out bytes.Buffer
+	if err := sendMessage(c, &out, "r1", "hi", nil, false, "k-1"); err != nil || out.String() != want {
+		t.Fatalf("message printed %q (%v), want\n%s", out.String(), err, want)
 	}
 }
 

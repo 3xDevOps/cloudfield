@@ -32,10 +32,13 @@ func runResume(args []string) error {
 func resumeRun(c *protocol.Client, w io.Writer, runID string) error {
 	r, err := actOnRun(c, w, protocol.MethodRunResume, runID)
 	if err != nil {
+		// The commands need the permission to steer, the same as resume.
+		var perr *protocol.Error
+		denied := errors.As(err, &perr) && perr.Code == protocol.CodeDenied
 		if got, getErr := getRun(c, runID); getErr == nil {
-			_ = printConversation(w, got)
+			_ = printConversation(w, got, !denied)
 		}
 		return err
 	}
-	return printConversation(w, r)
+	return printConversation(w, r, true)
 }
