@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -947,10 +948,12 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		return "", s.movingError(ctx, run)
 	}
 	live := entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention)
-	// A shell takes no message, and none wakes the sandbox it runs in.
-	if live && entry.shellLocked() {
+	// A shell takes no message, and none wakes the sandbox it runs in. A
+	// session with no sandbox keeps one for the agent its next sandbox
+	// starts; the sender's call starts that sandbox, not the message.
+	if live && (entry.gone || entry.shellLocked()) {
 		s.mu.Unlock()
-		if held, err := s.holdPrompt(ctx, entry, actor, prompt, delivered); held || err != nil {
+		if held, err := s.holdPrompt(ctx, entry, actor, prompt, steer, delivered); held || err != nil {
 			return acphost.OutcomeQueued, err
 		}
 		// The agent started meanwhile.
@@ -1039,10 +1042,10 @@ func (s *Scheduler) creditSteer(ctx context.Context, workspace domain.WorkspaceI
 	s.RecordSteer(recordCtx, run, actor)
 }
 
-// holdPrompt keeps a person's prompt for a Standard session whose agent is
-// not running until it runs again, without waking the session's sandbox,
-// and reports whether it did.
-func (s *Scheduler) holdPrompt(ctx context.Context, entry *supervised, actor domain.MemberID, prompt domain.AgentPrompt, delivered func(error)) (bool, error) {
+// holdPrompt keeps a person's prompt for a session with no sandbox, or a
+// Standard one whose agent is not running, until its agent can take it,
+// without waking or starting a sandbox, and reports whether it did.
+func (s *Scheduler) holdPrompt(ctx context.Context, entry *supervised, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (bool, error) {
 	m, err := s.cfg.Store.GetMember(ctx, actor)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
@@ -1051,11 +1054,13 @@ func (s *Scheduler) holdPrompt(ctx context.Context, entry *supervised, actor dom
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
-	p := parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, delivered: delivered}
-	if !s.park(p, func() bool { return s.agentNotRunning(r.ID) }) {
+	p := parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}
+	if !s.park(p, func() bool { return s.awaits(r.ID) != "" }) {
 		return false, nil
 	}
-	s.creditSteer(ctx, r.WorkspaceID, r.ID, actor, prompt)
+	if !collab.Redelivered(ctx) {
+		s.creditSteer(ctx, r.WorkspaceID, r.ID, actor, prompt)
+	}
 	return true, nil
 }
 

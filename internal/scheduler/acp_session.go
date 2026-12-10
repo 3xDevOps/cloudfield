@@ -409,10 +409,21 @@ var errACPBusy = errors.New("scheduler: the Enhanced agent is busy")
 // idle enhanced session, a Standard Codex terminal attached to its
 // app-server, a Standard session woken by typing, or a Standard session VM
 // asleep or waking. A Standard session whose agent is not running has no
-// agent to prompt, and no wake starts one.
+// agent to prompt, and no wake starts one. Nothing prompts a session a
+// person paused. A session with no sandbox is prompted by building one,
+// which the server does on its own once: not after a start that failed, and
+// for a Standard session only when the boot starts its agent again.
 func (s *Scheduler) Wakeable(run domain.RunID) bool {
-	if s.agentNotRunning(run) {
+	s.mu.Lock()
+	entry := s.runs[run]
+	stored := entry != nil && (entry.shellLocked() || entry.personPaused || entry.gone && entry.startErr != "")
+	rebuilt := entry != nil && entry.gone && entry.launchMode == domain.LaunchTUI
+	s.mu.Unlock()
+	switch {
+	case stored:
 		return false
+	case rebuilt:
+		return s.bootStartsAgent(entry)
 	}
 	if s.asleepStandardVM(run) || s.TypedWake(run) {
 		return true
@@ -421,6 +432,21 @@ func (s *Scheduler) Wakeable(run domain.RunID) bool {
 		return s.appServer.connected(run) != nil
 	}
 	return s.IdleEnhanced(run)
+}
+
+// bootStartsAgent reports whether the sandbox built next for entry's
+// Standard session boots its agent on the conversation the session records,
+// and not a login shell.
+func (s *Scheduler) bootStartsAgent(entry *supervised) bool {
+	ctx, cancel := context.WithTimeout(s.superCtx, terminalReadTimeout)
+	defer cancel()
+	run, profile, session, err := s.recordedConversation(ctx, entry)
+	if err != nil {
+		slog.Warn("scheduler: read whether a new sandbox would start the session's agent", "run", entry.runID, "error", err)
+		return false
+	}
+	returns, _ := conversationReturns(profile, run.Harness, session, s.wentWithSandbox(run, profile))
+	return returns
 }
 
 // wakeNamed is prompt naming the command run's container has. Prompts name
@@ -453,6 +479,12 @@ func (s *Scheduler) RunCLI(ctx context.Context, run domain.RunID) string {
 func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) error {
 	if s.agentNotRunning(run) {
 		return errors.New("scheduler: wake dropped: the agent is not running and its terminal runs a shell")
+	}
+	s.mu.Lock()
+	gone := s.runs[run] != nil && s.runs[run].gone
+	s.mu.Unlock()
+	if gone && !s.Wakeable(run) {
+		return errors.New("scheduler: wake dropped: the session has no sandbox, and none starts for it until a person resumes it")
 	}
 	reminder := strings.HasPrefix(prompt, coordhooks.ReportReminderLead)
 	typed := s.TypedWake(run)
@@ -497,14 +529,21 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 }
 
 // asleepStandardVM reports an open Standard session whose VM is saved,
-// being saved or being woken. A wake clears asleepSince before it posts its
+// being saved or being woken, or which has no sandbox: its agent takes mail
+// once the sandbox runs. A wake clears asleepSince before it posts its
 // notice, so a prompt let in on asleepSince alone could reach the agent
 // first.
 func (s *Scheduler) asleepStandardVM(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.retained || (!entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil) {
+	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.retained {
+		return false
+	}
+	if entry.gone {
+		return true
+	}
+	if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil {
 		return false
 	}
 	_, saving := s.saver(entry.containerID)
@@ -530,15 +569,16 @@ func (s *Scheduler) attachedAppServer(run domain.RunID) bool {
 	return entry != nil && entry.appServer && !entry.paused
 }
 
-// IdleEnhanced counts a sleeping open Enhanced session as idle: a prompt
-// wakes it.
+// IdleEnhanced counts an open Enhanced session that sleeps or has no
+// sandbox as idle: a prompt wakes it, or builds its sandbox. One a person
+// paused is never idle.
 func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	s.mu.Lock()
 	entry := s.runs[run]
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
-	owed := entry != nil && (entry.moving || entry.accountSwap != nil && entry.accountSwap.Continuation != "")
-	asleep := entry != nil && entry.launchMode == domain.LaunchACP && !entry.retained && (entry.sleeping || !entry.asleepSince.IsZero())
+	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "")
+	asleep := entry != nil && entry.launchMode == domain.LaunchACP && !entry.retained && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()
 	if owed {

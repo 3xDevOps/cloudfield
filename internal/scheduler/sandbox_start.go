@@ -316,7 +316,12 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		reopened gitengine.Reopened
 		open     *standardOpen
 		line     string
+		// rode is told whether the held message that rides the boot command
+		// as its prompt (riding) reached an agent that kept running.
+		rode   = func(bool) {}
+		riding bool
 	)
+	defer func() { rode(false) }()
 	defer func() {
 		if err == nil {
 			return
@@ -397,16 +402,24 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	switch {
 	case run.ACP:
 	case run.Mode == domain.LaunchTUI:
-		var shell string
-		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, ""); err != nil {
+		// A terminal agent is told nothing it was not asked: the line is for
+		// the person, in the terminal and on the timeline, and reaches the
+		// agent only in front of a message a person sent it.
+		note := s.newSandboxLine(run, reopened, false)
+		line = strings.TrimPrefix(note, fromCloudfield)
+		var prompt, shell string
+		if profile.ResumeTakesPrompt() {
+			if prompt, rode = s.bootPrompt(run.ID); prompt != "" {
+				prompt = note + "\n\n" + prompt
+			}
+		}
+		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, prompt); err != nil {
 			return err
 		}
+		riding = prompt != "" && argv != nil
 		if open != nil {
 			run.MemberID = open.run.MemberID
 		}
-		// A terminal agent is told nothing it was not asked: the line is for
-		// the person, in the terminal and on the timeline.
-		line = strings.TrimPrefix(s.newSandboxLine(run, reopened, false), fromCloudfield)
 		notice := bootNotice{text: line}
 		if shell != "" {
 			notice = bootNotice{text: shell + " " + line, shell: true}
@@ -435,9 +448,10 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	cid := entry.containerID
 	s.mu.Unlock()
 	started := err
-	if err == nil && open.carried() {
+	if err == nil && (open.carried() || riding) {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
+	rode(riding && started == nil)
 	s.finishStandard(ctx, entry, open, started)
 	open = nil
 	if err != nil {
@@ -465,6 +479,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	s.startSupervision(entry)
 	s.syncWoken(ctx, entry)
+	// An Enhanced agent takes the messages held for it once its
+	// conversation has opened.
+	s.acp.afterOpening(run.ID, func() { s.unpark(run.ID) })
 	if err := s.reopenDevelopment(ctx, run.ID); err != nil {
 		slog.Warn("scheduler: reopen the session's terminals in its new sandbox", "run", run.ID, "error", err)
 	}

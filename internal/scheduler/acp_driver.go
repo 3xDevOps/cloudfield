@@ -1146,7 +1146,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if how == openTakeUp && (!kept || fresh || replaced) {
 		return errors.New("the session records no agent under a keeper to reattach to")
 	}
-	if how == openHeld || (how == openRestore || how == openWake || how == openSent || how == openTakeUp) && kept && !fresh && !replaced {
+	// A keeper started ahead of this open, in a sandbox just built, holds no
+	// conversation to adopt, and attaching to it again would cut that start
+	// off.
+	if how == openHeld || ahead == nil && (how == openRestore || how == openWake || how == openSent || how == openTakeUp) && kept && !fresh && !replaced {
 		reach := ctx
 		if how == openWake {
 			var stop context.CancelFunc
