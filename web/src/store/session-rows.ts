@@ -3,7 +3,7 @@ import type { SessionItem, SessionRequest, SessionToolCall } from '@/lib/session
 import { toolTenses } from '@/store/activity'
 import { segmentTurn, type Part, type Step, type WorkItem, type WorkStatus } from '@/store/session-steps'
 
-export type Delivery = 'Queued' | 'Sent' | 'Not sent' | 'Delivery uncertain' | 'Denied' | 'Cancelled'
+export type Delivery = 'Queued' | 'Waits for a conversation' | 'Sent' | 'Not sent' | 'Delivery uncertain' | 'Denied' | 'Cancelled'
 
 export interface MessageImageRef {
   messageID: string

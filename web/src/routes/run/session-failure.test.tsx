@@ -147,12 +147,12 @@ describe('refused sign-in', () => {
 
 describe('a launched session whose agent failed to start', () => {
   const ack = { ok: true as const, seq: 0, replay: 0, epoch: 0, has_control: false }
-  const failed = (description: string) => {
+  const failed = (description: string, title = 'Enhanced agent failed') => {
     useStore.setState({ acpSessions: {}, agentList: null, info: serverInfo })
     const store = useStore.getState()
     store.acpAck('run_1', { ...ack, live: false, starting: true })
     store.acpAck('run_1', { ...ack, seq: 1, replay: 1, live: false })
-    store.acpFrames('run_1', [{ seq: 1, item: { seq: 1, epoch: 0, time: '2026-11-27T10:00:00Z', turn: 0, kind: 'notice', notice: { severity: 'error', title: 'Enhanced agent failed', description } } }])
+    store.acpFrames('run_1', [{ seq: 1, item: { seq: 1, epoch: 0, time: '2026-11-27T10:00:00Z', turn: 0, kind: 'notice', notice: { severity: 'error', title, description } } }])
     return useStore.getState().acpSessions.run_1!
   }
 
@@ -165,11 +165,11 @@ describe('a launched session whose agent failed to start', () => {
 
   it('leaves a conversation the agent did not restore to its own form, and keeps the sign-in steps there', () => {
     const lost = 'open the agent conversation: restore conversation sess-1: Session not found'
-    const view = renderCallout(failed(lost), { conversation_error: lost })
+    const view = renderCallout(failed(lost, 'Conversation not restored'), { conversation_error: lost })
     expect(view.container.textContent).toBe('')
     view.unmount()
     const refused = 'open the agent conversation: restore conversation sess-1: Authentication required'
-    renderCallout(failed(refused), { conversation_error: refused })
+    renderCallout(failed(refused, 'Conversation not restored'), { conversation_error: refused })
     expect(screen.getByText('The agent is not signed in')).toBeDefined()
     expect(screen.getByText(/then choose Retry\./)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Retry Enhanced' })).toBeNull()

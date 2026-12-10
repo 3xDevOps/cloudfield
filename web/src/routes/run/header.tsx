@@ -26,7 +26,7 @@ import { useClock } from '@/lib/clock'
 import { useElementSize, useReducedMotion } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
 import { needsYou, terminalAction } from '@/lib/needs-you'
-import { runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
+import { headerStateName, runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
 import { FrameFocusContext } from '@/routes/run/agent-context'
@@ -92,6 +92,9 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
   // Chat answers a pending request on its card, which is the tile's one filled button.
   if (action.kind === 'reply') return requested && shown.includes('session') ? null : { label: action.label, act: nav.focusComposer }
   switch (condition.target) {
+    // Chat and Terminal show the form that answers it.
+    case 'chat':
+      return shown.includes('session') || shown.includes('terminal') ? null : { label: action.label, act: () => nav.go('session', { remember: false }) }
     case 'changes':
       return shown.includes('changes') ? null : { label: action.label, act: () => nav.go('changes', { remember: false }) }
     case 'notes': {
@@ -154,10 +157,11 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   )
   const since = useRunSince(run, state)
   const words = stateWords(presentation, since, useClock())
+  const name = headerStateName(run, presentation)
   const detail = [
     subagents > 0 && !chip && `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running`,
     words.label !== stateName(presentation) && words.label,
-    words.detail,
+    words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2) : words.detail,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -179,7 +183,6 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   // Under its 96px floor the reason goes whole, so that it and not the state's label gives way.
   const short = reason.width > 0 && reason.width < 96
   const bare = narrow || (short && !squeeze)
-  const name = stateName(presentation)
   return (
     <>
       {chip ? (

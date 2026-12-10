@@ -45,7 +45,7 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const [open, setOpen] = useState(defaultOpen)
   const panelID = useId()
   const { text } = toneClasses(tone)
-  const summary = <span className="line-clamp-2"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> · {inline}</>}</span>
+  const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> · {inline}</>}</span>
   const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
   return (
     <Callout tone={tone} className="@container rounded-control border border-transparent px-2 py-0 coarse:pt-1">

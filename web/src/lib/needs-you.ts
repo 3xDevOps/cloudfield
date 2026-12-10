@@ -36,7 +36,7 @@ export interface StateContext {
   now: number
 }
 
-export type NeedsYouTarget = 'request' | 'run' | 'terminal' | 'changes' | 'notes' | 'question'
+export type NeedsYouTarget = 'request' | 'run' | 'chat' | 'terminal' | 'changes' | 'notes' | 'question'
 
 /** A session's question to the viewer as Needs you lists it: the server's words, and the question's id. */
 export interface AskItem {
@@ -312,11 +312,11 @@ export const needsYouConditions: NeedsYouCondition[] = [
   condition({
     id: 'conversation',
     state: 'disconnected',
-    target: 'run',
+    target: 'chat',
     holds: (run) => Boolean(run.conversation_error),
     resolvers: (run) => [run.member_id],
     reason: (run) => `Conversation not restored: ${run.conversation_error}`,
-    action: () => openAction,
+    action: () => ({ kind: 'open', label: 'Open chat' }),
   }),
   condition({
     id: 'disconnected',
