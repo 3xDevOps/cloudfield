@@ -847,7 +847,8 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 
 // copyAgentCosts hands the cost an older server kept in each session's
 // record to the store, before anything reads a session's cost. A record
-// with no cost is a session that server had charged nothing.
+// with no cost is a session that server had charged nothing, unless this
+// server wrote that the cost is not known.
 func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
 	files, err := os.ReadDir(s.cfg.StateDir)
 	if err != nil {
@@ -859,7 +860,7 @@ func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
 			continue
 		}
 		run := domain.RunID(strings.TrimSuffix(f.Name(), ".json"))
-		if sc, err := s.readSidecar(run); err == nil {
+		if sc, err := s.readSidecar(run); err == nil && !sc.AgentCostUnknown {
 			costs[run] = sc.AgentCost
 		}
 	}
@@ -2270,6 +2271,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		resumable:          sc.Resumable,
 		conversationChosen: sc.ConversationChosen,
 		ownConversation:    sc.OwnConversation,
+		agentCost:          sc.AgentCost,
+		agentCostUnknown:   sc.AgentCostUnknown,
 		agentExec:          sc.AgentExec,
 		agentKeeper:        sc.AgentKeeper,
 		switchIntent:       sc.Switch,

@@ -39,6 +39,9 @@ func TestRunAgentCostMigrationFromV156(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ctx := context.Background()
+	if cost, known, err := db.RunAgentCost(ctx, "r-charged"); err != nil || known || cost != 0 {
+		t.Fatalf("a session before the copy: cost %v, known %v, %v; want not known", cost, known, err)
+	}
 	for _, costs := range []map[domain.RunID]float64{
 		{"r-charged": 12.5, "r-first-turn": 0, "missing": 3},
 		{"r-old": 9, "r-charged": 1, "r-first-turn": 1},
