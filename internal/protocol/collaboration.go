@@ -96,6 +96,12 @@ type RoomMessage struct {
 	// running turn, whatever its age, when the agent can take it into that
 	// turn: only then does that repeat of run.inject deliver it now.
 	BehindTurnSteerable bool `json:"behind_turn_steerable,omitempty"`
+	// AwaitsConversation is set on a steer queued for the agent
+	// (agent_delivery queued) of an Enhanced session with no conversation
+	// open: no turn runs, and it reaches the agent once run.conversation
+	// opens one. A Standard session's, held while its agent is not running,
+	// carries none: the run's mode and conversation_error say that.
+	AwaitsConversation bool `json:"awaits_conversation,omitempty"`
 }
 
 type EvidenceTrigger string

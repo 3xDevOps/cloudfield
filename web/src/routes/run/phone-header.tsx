@@ -12,7 +12,7 @@ import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { useKeyboardUp } from '@/lib/keyboard-inset'
 import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
 import { cn } from '@/lib/utils'
-import { runLabel, stateName, toneOf } from '@/lib/status'
+import { headerStateName, runLabel, toneOf } from '@/lib/status'
 import { historyDepth, redirectRoute, sessionEntry } from '@/lib/url-state'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useAutoAllowSupported } from '@/routes/run/auto-allow-status'
@@ -79,7 +79,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
     { id: 'search', label: 'Search…', Icon: Search, onSelect: () => useStore.getState().togglePalette(true) },
     ...(assistant ? [{ id: 'assistant', label: 'Assistant', Icon: Sparkles, onSelect: () => useStore.getState().setAssistantOpen(true) }] : []),
   ]
-  const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : stateName(shown)
+  const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : headerStateName(run, shown)
   const account = useRunAccountLine(run)
   const payer = useRunPayer(run)
 

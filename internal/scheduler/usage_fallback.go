@@ -239,6 +239,9 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	if !held {
 		return false, nil
 	}
+	// The hand-over of the prompts parked for the conversation stopped at
+	// the claim.
+	s.unpark(entry.runID)
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ExitProbeTimeout)
 	st, err := s.cfg.Runtime.Wait(ctx, cid)
 	cancel()
@@ -1174,6 +1177,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			slog.Warn("scheduler: stop the killed run's new container", "run", run.ID, "error", err)
 		}
 	}
+	s.unpark(run.ID)
 	if run.ACP {
 		if err := s.acp.openError(run.ID); err != nil {
 			if s.superCtx.Err() != nil {

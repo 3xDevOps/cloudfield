@@ -118,8 +118,8 @@ func (launcher) SettleSleep(context.Context, domain.RunID) error              { 
 func (launcher) DefaultMode(context.Context, domain.MemberID, domain.MemberID, string) (domain.LaunchMode, error) {
 	return domain.LaunchACP, nil
 }
-func (launcher) OpenConversation(context.Context, domain.RunID, domain.MemberID, bool) error {
-	return nil
+func (launcher) OpenConversation(context.Context, domain.RunID, domain.MemberID, bool) (bool, error) {
+	return false, nil
 }
 func (launcher) LoginProblem(domain.MemberID, domain.MemberID, string, agentharness.Profile) (string, bool, error) {
 	return "", false, nil

@@ -21,6 +21,7 @@ import (
 // internal/scheduler/wait.go, and the blocked and needs-input prefixes.
 // The labels are the dashboard's (web/src/lib/needs-you.ts).
 var disconnects = []struct{ prefix, label string }{
+	{"enhanced session failed: open the agent conversation: restore conversation ", "Conversation not restored: restore conversation "},
 	{"enhanced session failed: ", "Enhanced could not start: "},
 	{"enhanced session ended: ", "Agent disconnected: "},
 }

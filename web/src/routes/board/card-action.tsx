@@ -49,7 +49,7 @@ let sends = 0
 
 export const noLongerAnswers = 'A message no longer answers what this session needs. Open it instead.'
 
-const targetView: Partial<Record<NeedsYouTarget, RunView>> = { changes: 'changes', terminal: 'terminal' }
+const targetView: Partial<Record<NeedsYouTarget, RunView>> = { chat: 'session', changes: 'changes', terminal: 'terminal' }
 
 // The view that shows a request depends on the run's mode, unknown until its record loads.
 export function targetRoute(run: Pick<RunRecord, 'id'> | RunRecord, target: NeedsYouTarget | undefined): Route {
@@ -61,7 +61,7 @@ export function targetRoute(run: Pick<RunRecord, 'id'> | RunRecord, target: Need
 }
 
 export function openCard(card: BoardCard, navigate: UiSlice['navigate']) {
-  const route = targetRoute(card.run, conditionOf(card)?.target)
+  const route = targetRoute(card.run, conditionOf(card)?.target(card.run))
   navigate(route.name, route.params, { remember: false })
 }
 

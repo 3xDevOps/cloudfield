@@ -308,6 +308,11 @@ func (m modeSwitch) recordIntent(intent *switchIntent) error {
 	defer m.s.mu.Unlock()
 	previous := m.entry.switchIntent
 	m.entry.switchIntent = intent
+	if intent != nil && intent.Mode == domain.LaunchTUI {
+		// From here the agent's terminal may take turns the item log
+		// does not show.
+		m.entry.ownConversation = ""
+	}
 	if err := m.s.writeSidecar(m.entry.sidecar()); err != nil {
 		m.entry.switchIntent = previous
 		return fmt.Errorf("persist the switch: %w", err)

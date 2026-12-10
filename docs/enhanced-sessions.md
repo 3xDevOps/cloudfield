@@ -993,7 +993,8 @@ Two cases park the session instead, and it still records its conversation:
 ### A conversation not restored
 
 Every time Cloudfield starts a session's agent again, it reopens the
-conversation the session records and never starts another in its place:
+conversation the session records and starts another in its place only in
+the cases at the end of this section:
 after a restart above, a server restart, a wake, a resume of a paused
 session, **Relaunch**, a move to another account and a switch to Enhanced.
 A switch to Enhanced that the agent refuses fails with the agent's error and
@@ -1013,18 +1014,22 @@ buttons, Needs you lists the session, and `run.get` carries the error as
 
 - **Retry** asks the agent to restore the same conversation again. Only the
   conversation opens; the sandbox stays as it is. A refusal shows the
-  agent's new error.
+  agent's new error. After a new conversation that failed to open, the
+  session records none, so **Retry** starts a new one too.
 - **Start a new conversation** asks first, since the earlier conversation
-  cannot be continued after it. Cloudfield forgets the earlier conversation,
+  cannot be restored after it. Cloudfield forgets the earlier conversation,
   writes its id to the session's timeline (`started a new conversation; the
   earlier one was <id>`) and starts a new one in the same sandbox. Its first
   prompt carries a brief, not shown in the Chat view: the task as work
   already given, the last report, the newest 10 messages people sent the
   agent, the branch and its last published commit. The brief asks for
-  nothing and says what it cut.
+  nothing and says what it cut. The task is never sent again, also when the
+  agent ran it in Standard before a switch to Enhanced.
 
 From a terminal, `cfd resume <session-id>` and `cfd sessions <session-id>`
-print the error and both commands:
+print the error. Both commands follow it in `cfd resume` for a member who may
+steer the session and in `cfd sessions` for its owner, under Needs you.
+`cfd message` prints them under `held until a conversation opens`:
 
 ```sh
 cfd session conversation <session-id> retry
@@ -1033,21 +1038,25 @@ cfd session conversation <session-id> new
 
 Both call `run.conversation`
 ([local-gateway.md](local-gateway.md#enhanced-session-methods)), which needs the
-permission to steer the session. No connector may call it, and the
-assistant cannot, so the choice is always a person's.
+permission to steer the session. Each prints which conversation opened:
+`restored its conversation` or `started a new conversation`. No connector
+may call it, and the assistant cannot, so the choice is always a person's.
 
 `conversation_error` also carries why a Standard session's agent is not
 running, with `conversation_resumable` true when **Resume** can bring its
 conversation back ([When the agent exits](terminal.md#when-the-agent-exits)).
 
-A message sent while no conversation is open is answered as queued and
-reaches the agent, in the order sent, once one opens. If the session closes,
+A message sent while no conversation is open is answered as `sent` with
+`agent_delivery: "queued"` and `awaits_conversation`: no turn runs, and it
+reaches the agent, in the order sent, once one opens. A move to another
+account keeps it for the conversation the move restores. If the session closes,
 stops or switches to Standard first, or the server restarts, the message
 reads **Not sent**: send it again. The session does not fall asleep while it
 waits.
 
 A new conversation starts with nobody's choice only when restoring is
-impossible by design, and the session's timeline says which:
+impossible by design or the earlier one held nothing, and the session's
+timeline says which:
 
 - The agent's ACP server declared neither `session/resume` nor
   `session/load` when it started: `started a new conversation: the agent
@@ -1055,8 +1064,18 @@ impossible by design, and the session's timeline says which:
   conversation**.
 - The session had a turn but recorded no conversation:
   `started a new conversation: the session recorded none to restore`.
+- The conversation never had a message, and the agent refused to restore
+  it after a wake, a restart of the agent or the server, or **Retry**:
+  `started a new conversation: <id> never had a message, and the agent did
+  not restore it`. Claude Code stores a conversation only with its first
+  prompt, so it refuses every one that never had a message. Cloudfield
+  counts a conversation as never having had a message only when its
+  Enhanced host started it, the agent's terminal never held it (a switch to
+  Standard ends that) and the session's log records no turn since it
+  started; the log records a turn before the prompt is sent.
 
-Both new conversations get the brief. A Background session has nobody to
+The first two get the brief, and so does the third when the session had a
+turn before it. A Background session has nobody to
 choose, so a failed restore ends it as failed with the agent's error.
 
 If the agent refuses a turn with `Authentication required`, Cloudfield shows

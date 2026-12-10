@@ -67,12 +67,13 @@ func (s *Scheduler) unpark(run domain.RunID) {
 }
 
 // shut reports whether run's conversation is not open to a parked prompt:
-// it waits for a person, or a mode switch is replacing its agent.
+// it waits for a person, or a mode switch or a move to another account is
+// replacing its agent.
 func (s *Scheduler) shut(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && (entry.conversationErr != "" || entry.switching != "")
+	return entry != nil && (entry.conversationErr != "" || entry.switching != "" || entry.moving)
 }
 
 // deliverParked hands p's prompts to run's agent in order. Those left when

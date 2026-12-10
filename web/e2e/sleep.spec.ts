@@ -83,12 +83,16 @@ test.describe('a conversation the agent did not restore', () => {
     const lost = path.join(aether.server.memberHome(aliceID), '.acp-mock-lost')
     writeFileSync(lost, '')
     execFileSync('docker', ['exec', runContainer(run.id), 'pkill', 'claude-agent'], { timeout: 15_000 })
-    const form = page.locator('[data-slot="callout"]').filter({ hasText: 'Conversation not restored', visible: true })
+    // The row's title names the click that failed once one has.
+    const form = page.locator('[data-slot="callout"]').filter({ hasText: /Conversation not restored|Retry failed/, visible: true })
     await expect(form).toBeVisible({ timeout: 60_000 })
     await expect(form).toContainText('Session not found')
+    const box = page.getByRole('combobox', { name: 'Message the agent' })
+    await expect(box).toHaveAttribute('placeholder', 'Your message waits until a conversation opens', { timeout: 30_000 })
     const waiting = await read()
     expect(waiting.status).toBe('needs-attention')
     expect(waiting.conversation_error).toMatch(/^open the agent conversation: restore conversation .+: .*Session not found/)
+    await expect(page.getByRole('button', { name: 'Session tree: Conversation not restored' })).toBeVisible()
     for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
       await page.setViewportSize({ width, height: 900 })
       await expect(form.getByRole('button', { name: 'Start a new conversation' })).toBeInViewport()
@@ -97,8 +101,9 @@ test.describe('a conversation the agent did not restore', () => {
 
     // A retry the agent refuses again shows its error and both choices again.
     await page.setViewportSize({ width: 1440, height: 900 })
-    await form.getByRole('button', { name: 'Retry' }).click()
-    await expect(form.getByRole('button', { name: 'Retry' })).toBeEnabled({ timeout: 60_000 })
+    await form.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(form.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled({ timeout: 60_000 })
+    await expect(form).toContainText('Retry failed')
     await expect(form).toContainText('Session not found')
     await expect(form.getByRole('button', { name: 'Start a new conversation' })).toBeVisible()
 
@@ -106,7 +111,7 @@ test.describe('a conversation the agent did not restore', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await form.getByRole('button', { name: 'Start a new conversation' }).click()
     const confirm = page.getByRole('alertdialog', { name: 'Start a new conversation?' })
-    await expect(confirm).toContainText('The earlier one cannot be continued after this')
+    await expect(confirm).toContainText('cannot be restored after this')
     await page.screenshot({ path: testInfo.outputPath('start-a-new-conversation-390.png'), animations: 'disabled' })
     await confirm.getByRole('button', { name: 'Start a new conversation' }).click()
     await expect(form).toBeHidden({ timeout: 60_000 })
@@ -114,7 +119,6 @@ test.describe('a conversation the agent did not restore', () => {
     rmSync(lost)
     // The brief of the earlier conversation rides with this first prompt, so
     // the mock answers with its recorded turn, not with the one "demo" names.
-    const box = page.getByRole('combobox', { name: 'Message the agent' })
     await box.fill('ping')
     await box.press('Enter')
     await expect(log.getByText('pong', { exact: true })).toBeVisible({ timeout: 60_000 })

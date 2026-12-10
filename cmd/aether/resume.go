@@ -41,7 +41,7 @@ func resumeRun(c *protocol.Client, w io.Writer, runID string) error {
 	r, err := actOnRun(c, w, protocol.MethodRunResume, runID)
 	if err != nil {
 		if got, getErr := getRun(c, runID); getErr == nil {
-			_ = printConversation(w, got)
+			_ = printConversation(w, got, !denied(err))
 		}
 		return err
 	}
@@ -60,5 +60,5 @@ func resumeRun(c *protocol.Client, w io.Writer, runID string) error {
 			return err
 		}
 	}
-	return printConversation(w, r)
+	return printConversation(w, r, true)
 }

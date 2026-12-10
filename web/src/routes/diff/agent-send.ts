@@ -60,6 +60,6 @@ export function receipt(sent: RoomMessage, what: string, agentName: string): { t
     case 'cancelled':
       return { text: `Delivery of your ${what} was cancelled. The text is in the chat.`, tone: 'failed' }
     default:
-      return { text: `Sent ${what} to ${agentName}${sent.agent_delivery === 'queued' ? ', queued behind its current turn' : ''}.`, tone: 'done' }
+      return { text: `Sent ${what} to ${agentName}${sent.awaits_conversation ? ', held until a conversation opens' : sent.agent_delivery === 'queued' ? ', queued behind its current turn' : ''}.`, tone: 'done' }
   }
 }

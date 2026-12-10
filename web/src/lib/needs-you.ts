@@ -36,7 +36,7 @@ export interface StateContext {
   now: number
 }
 
-export type NeedsYouTarget = 'request' | 'run' | 'terminal' | 'changes' | 'notes' | 'question'
+export type NeedsYouTarget = 'request' | 'run' | 'chat' | 'terminal' | 'changes' | 'notes' | 'question'
 
 /** A session's question to the viewer as Needs you lists it: the server's words, and the question's id. */
 export interface AskItem {
@@ -75,7 +75,8 @@ export interface NeedsYouCondition {
   waitsOn: (run: RunRecord, ctx: StateContext) => string | undefined
   reason: (run: RunRecord, ctx: StateContext) => string
   since: (run: RunRecord, ctx: StateContext) => string
-  target: NeedsYouTarget
+  /** Where the row opens; `run` is undefined until its record loads. */
+  target: (run: RunRecord | undefined) => NeedsYouTarget
   action: (run: RunRecord) => PrimaryAction
 }
 
@@ -94,7 +95,7 @@ interface Spec {
   always?: boolean
   reason: (run: RunRecord, ctx: StateContext) => string
   since?: (run: RunRecord, ctx: StateContext) => string | undefined
-  target: NeedsYouTarget
+  target: NeedsYouTarget | ((run: RunRecord | undefined) => NeedsYouTarget)
   action: (run: RunRecord) => PrimaryAction
 }
 
@@ -109,7 +110,7 @@ function condition(spec: Spec): NeedsYouCondition {
   return {
     id: spec.id,
     state: (run) => (typeof spec.state === 'function' ? spec.state(run) : spec.state ?? 'needs-you'),
-    target: spec.target,
+    target: (run) => (typeof spec.target === 'function' ? spec.target(run) : spec.target),
     action: spec.action,
     reason: spec.reason,
     since: (run, ctx) => spec.since?.(run, ctx) ?? run.stateChangedAt,
@@ -317,11 +318,12 @@ export const needsYouConditions: NeedsYouCondition[] = [
   condition({
     id: 'conversation',
     state: (run) => (agentNotRunning(run) ? 'not-running' : 'disconnected'),
-    target: 'run',
+    // A Standard session's page offers Resume and Start a new conversation in its header.
+    target: (run) => (run && agentNotRunning(run) ? 'run' : 'chat'),
     holds: (run) => Boolean(run.conversation_error),
     resolvers: (run) => [run.member_id],
     reason: (run) => `${agentNotRunning(run) ? 'Agent not running' : 'Conversation not restored'}: ${run.conversation_error}`,
-    action: () => openAction,
+    action: (run) => (agentNotRunning(run) ? openAction : { kind: 'open', label: 'Open chat' }),
   }),
   condition({
     id: 'disconnected',

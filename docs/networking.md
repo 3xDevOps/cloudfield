@@ -347,7 +347,7 @@ and to every admin when a workspace's spend rises past its
 | reports that it is blocked | `Blocked: <summary>` |
 | asks you with `report --outcome needs-input` | the question |
 | needs you another way | `Waiting for your reply`, or the usage-limit reason |
-| loses its Enhanced session | `Enhanced could not start: <error>` or `Agent disconnected: <cause>` |
+| loses its Enhanced session | `Enhanced could not start: <error>`, `Conversation not restored: <error>` or `Agent disconnected: <cause>` |
 | fails a turn or reports failure | `Turn failed: <error>`, `Agent failed` or `Agent reported failure, review the result`; never for an attached subsession |
 | reports success | `Finished: review the result`, once and quietly; never for an attached [subsession](teams.md#subsessions), whose outcome is for its parent agent |
 | ends `failed` with a result nobody has seen | `Failed, review the result` |

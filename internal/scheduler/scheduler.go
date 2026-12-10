@@ -664,6 +664,14 @@ type supervised struct {
 	// conversationLeft says a person chose to leave the conversation the
 	// session recorded, as the timeline says, until another opens.
 	conversationLeft bool
+	// conversationChosen says a person once started a conversation in place
+	// of one the session recorded. The earlier one may hold turns the item
+	// log does not show, as a task the agent's terminal ran.
+	conversationChosen bool
+	// ownConversation is agentSessionID while it names a conversation the
+	// Enhanced host started and the agent's terminal never held: the item
+	// log shows every prompt it was sent.
+	ownConversation string
 	// agentCost is the agent's running cost the session was last charged,
 	// which each Enhanced open reads from the session's row.
 	// agentCostUnknown says the row has none, from before the server

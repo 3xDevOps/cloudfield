@@ -54,7 +54,7 @@ const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', 
 function useOpen(item: AttentionItem, run: RunRecord | undefined) {
   const navigate = useStore((s) => s.navigate)
   return () => {
-    const route = targetRoute(run ?? { id: item.run_id }, needsYouConditions.find((c) => c.id === item.kind)?.target)
+    const route = targetRoute(run ?? { id: item.run_id }, needsYouConditions.find((c) => c.id === item.kind)?.target(run))
     navigate(route.name, route.params, { remember: false })
   }
 }

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { vi } from 'vitest'
-import { InjectDialog } from '@/components/palette/inject-dialog'
+import { deliveryLabel, InjectDialog } from '@/components/palette/inject-dialog'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -69,6 +69,13 @@ describe('inject dialog idempotency', () => {
 })
 
 describe('inject dialog receipts', () => {
+  it('words a message held for a conversation as held, not as queued', () => {
+    const held = roomMessage({ state: 'sent', agent_delivery: 'queued' })
+    expect(deliveryLabel({ message: held })).toBe('queued')
+    expect(deliveryLabel({ message: { ...held, awaits_conversation: true } })).toBe('held until a conversation opens')
+  })
+
+
   it.each([
     ['queued', 'success', 'queued'],
     ['sent', 'success', 'Sent'],

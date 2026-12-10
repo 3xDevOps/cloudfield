@@ -281,6 +281,8 @@ describe('plainReason', () => {
     ['agent reported success; retained container', 'Agent reported success'],
     ['closed; retained container', 'Closed'],
     ['agent exited; results committed', 'Agent exited and its changes were committed'],
+    ['enhanced session failed: open the agent conversation: restore conversation sess-1: Session not found', 'Conversation not restored: restore conversation sess-1: Session not found'],
+    ['enhanced session failed: open the agent conversation: Authentication required', 'Enhanced could not start: open the agent conversation: Authentication required'],
     ['agent exited 1: relation "invoices" does not exist', 'Agent exited with code 1: relation "invoices" does not exist'],
     ['agent not running: no conversation was recorded', 'Agent not running: no conversation was recorded'],
     ['retained container expired', 'Its sandbox was removed when it expired'],

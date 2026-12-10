@@ -407,7 +407,7 @@ func TestStartANewConversationOfASleepingSessionBootsNoRecordedOne(t *testing.T)
 	}
 	// What the supervisor of a boot with no command writes.
 	e.sup.setState("shell\n")
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
 		t.Fatalf("Start a new conversation: %v", err)
 	}
 	if command := e.sr.command(cid); len(command) == 0 || strings.Contains(strings.Join(command, " "), "--resume") {
@@ -433,7 +433,7 @@ func TestResumeIsRefusedWhileAProgramHoldsTheTerminal(t *testing.T) {
 	if err := e.sched.Resume(t.Context(), run, e.member.ID); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Resume beside a person's editor = %v, want it refused with the program's name", err)
 	}
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), want) {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Start a new conversation beside a person's editor = %v, want it refused with the program's name", err)
 	}
 	if ran := e.sup.ran(); len(ran) != 0 || e.sched.Sleep(run).ConversationError == "" {
@@ -503,12 +503,12 @@ func TestStartANewConversationInATerminalKeepsTheRecordUntilTheAgentReports(t *t
 	t.Parallel()
 	e := newSwitchEnv(t)
 	run := e.launchTerminal(t, "omp", true)
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "the agent is running") {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "the agent is running") {
 		t.Fatalf("Start a new conversation over an agent that runs = %v, want it left alone", err)
 	}
 	e.agentExits(t, run, "0")
 	sub := e.subscribe(t)
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
 		t.Fatalf("Start a new conversation: %v", err)
 	}
 	ran := e.sup.ran()
@@ -569,13 +569,13 @@ func TestEveryStartClearsAgentNotRunning(t *testing.T) {
 			}
 		},
 		"Start a new conversation": func(t *testing.T, e *terminalEnv, run domain.RunID) {
-			if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
-				t.Fatal(err)
+			if restored, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil || restored {
+				t.Fatalf("Start a new conversation = restored %v, %v, want a new one", restored, err)
 			}
 		},
 		"the retry of run.conversation": func(t *testing.T, e *terminalEnv, run domain.RunID) {
-			if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); err != nil {
-				t.Fatal(err)
+			if restored, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); err != nil || !restored {
+				t.Fatalf("the retry = restored %v, %v, want the recorded conversation", restored, err)
 			}
 		},
 		"the boot": func(t *testing.T, e *terminalEnv, run domain.RunID) {
@@ -623,7 +623,7 @@ func TestEveryStartClearsAgentNotRunning(t *testing.T) {
 
 // A move to another account starts the agent in a new container on the
 // conversation the session records, so what the old one's terminal ran no
-// longer holds.
+// longer holds, and the agent it starts takes the messages held meanwhile.
 func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 	t.Parallel()
 	e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
@@ -648,6 +648,10 @@ func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the session to say its agent is not running", func() bool { return e.sched.Sleep(run.ID).ConversationError != "" })
+	var d delivery
+	if outcome, sendErr := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "held"}, false, d.of("held")); sendErr != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("a message to a session whose agent is not running = %q, %v, want it queued", outcome, sendErr)
+	}
 	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
 	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
 		t.Fatal(err)
@@ -657,6 +661,13 @@ func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 		got, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && e.sched.Sleep(run.ID).ConversationError == "" && !strings.HasPrefix(got.Reason, agentNotRunningReason)
 	})
+	waitFor(t, "the held message typed to the moved session's agent", func() bool {
+		heard, told := d.got("held")
+		return told && heard == nil
+	})
+	if typed := e.pty.injected(); len(typed) != 1 || typed[0].message != "held" {
+		t.Fatalf("typed %+v, want the held message once", typed)
+	}
 }
 
 // A switch to Enhanced that fails starts the terminal's agent again. The
@@ -780,7 +791,8 @@ func TestTheTypedWakeComesBackAfterResume(t *testing.T) {
 			if err := e.sched.Resume(t.Context(), run, e.member.ID); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "Cloudfield has no resume command for gemini; start a new conversation instead") {
 				t.Errorf("Resume of an agent with no resume command = %v, want the reason and the way out", err)
 			}
-			return e.sched.OpenConversation(t.Context(), run, e.member.ID, true)
+			_, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true)
+			return err
 		},
 	} {
 		t.Run(agent, func(t *testing.T) {

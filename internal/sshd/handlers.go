@@ -698,10 +698,15 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 	if p.Action != protocol.RunConversationRetry && p.Action != protocol.RunConversationNew {
 		return nil, invalidParams(`action must be "retry" or "new"`)
 	}
-	if err := s.cfg.Runs.OpenConversation(ctx, domain.RunID(p.RunID), member, p.Action == protocol.RunConversationNew); err != nil {
+	restored, err := s.cfg.Runs.OpenConversation(ctx, domain.RunID(p.RunID), member, p.Action == protocol.RunConversationNew)
+	if err != nil {
 		return nil, rpcError(err)
 	}
-	return struct{}{}, nil
+	opened := protocol.RunConversationNew
+	if restored {
+		opened = protocol.RunConversationRestored
+	}
+	return protocol.RunConversationResult{Opened: opened}, nil
 }
 
 func (s *Server) runAct(ctx context.Context, member domain.MemberID, params json.RawMessage, act func(context.Context, domain.RunID, domain.MemberID) error) (any, *protocol.Error) {
@@ -782,7 +787,7 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	}
 	out := roomMutationResult(result)
 	marked := []protocol.RoomMessage{out.Message}
-	s.markBehindTurn(marked, time.Now())
+	s.markBehindTurn(ctx, marked, time.Now())
 	out.Message = marked[0]
 	var posted time.Time
 	if result.Message != nil {

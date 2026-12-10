@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -112,6 +113,9 @@ func waitsForAPerson(t *testing.T, e *testEnv, rt *acpRuntime, s *Scheduler, run
 			t.Fatalf("the notice %q says the conversation was restored", it.Notice.Description)
 		}
 	}
+	if !noticed("Conversation not restored", "restore conversation "+conversation)(page.Items) || noticeTitled("Enhanced agent failed")(page.Items) {
+		t.Fatal("the transcript does not name the failed restore Conversation not restored alone")
+	}
 }
 
 func TestAFailedRestoreKeepsTheRecordedConversation(t *testing.T) {
@@ -185,6 +189,24 @@ func TestAFailedRestoreKeepsTheRecordedConversation(t *testing.T) {
 			}
 			return e.sched
 		}},
+		// A session launched Standard and switched to Enhanced closes with
+		// its sandbox frozen, not stopped.
+		{"a relaunch of a frozen sandbox", nil, func(t *testing.T, e *testEnv, _ *acpRuntime, run domain.RunID) *Scheduler {
+			c := e.container(t, run)
+			c.mu.Lock()
+			delete(c.spec.Env, coordtransport.EnhancedEnv)
+			c.mu.Unlock()
+			if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
+				t.Fatal(err)
+			}
+			if state := containerState(c); state != "paused" {
+				t.Fatalf("the closed sandbox is %s, want paused", state)
+			}
+			if _, err := e.sched.Relaunch(t.Context(), run, e.member.ID); err != nil {
+				t.Fatalf("the relaunch: %v, want the sandbox up with its conversation waiting", err)
+			}
+			return e.sched
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -228,7 +250,7 @@ func TestABackgroundSessionWhoseRestoreFailsEndsWithTheAgentsError(t *testing.T)
 	if !strings.Contains(got.Reason, "restore conversation "+conversation) {
 		t.Fatalf("the session failed with %q, want the failed restore of conversation %s", got.Reason, conversation)
 	}
-	waitItems(t, s, run.ID, "the agent's own error in the transcript", noticed("Enhanced agent failed", "Session not found"))
+	waitItems(t, s, run.ID, "the agent's own error in the transcript", noticed("Conversation not restored", "Session not found"))
 	if n := startedAnew(rt); n != 1 || got.HarnessSessionID != conversation {
 		t.Fatalf("%d agents were asked for a new conversation and the session records %q, want the launch's alone and %s", n, got.HarnessSessionID, conversation)
 	}
@@ -265,7 +287,7 @@ func TestASubscriptionSwitchBetweenTurnsKeepsTheConversation(t *testing.T) {
 				}
 				waitsForAPerson(t, e.testEnv, rt, e.sched, run.ID, conversation)
 				lose.Store(false)
-				if err = e.sched.OpenConversation(ctx, run.ID, e.member.ID, false); err != nil {
+				if _, err = e.sched.OpenConversation(ctx, run.ID, e.member.ID, false); err != nil {
 					t.Fatalf("the retry on the new login: %v", err)
 				}
 			} else if err != nil {
@@ -285,6 +307,136 @@ func TestASubscriptionSwitchBetweenTurnsKeepsTheConversation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A move to another login stops the agent and restores the same
+// conversation, so a message that waited for it is still owed to it.
+func TestAMessageHeldForTheConversationOutlivesAMoveToAnotherLogin(t *testing.T) {
+	t.Parallel()
+	for _, refused := range []bool{false, true} {
+		t.Run(map[bool]string{false: "restored", true: "refused"}[refused], func(t *testing.T) {
+			t.Parallel()
+			e, rt, _, _, second := newLoginMoveEnv(t, enhancedClaude)
+			lose := new(atomic.Bool)
+			rt.fixture.LoseSessions = lose
+			ctx := t.Context()
+			run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+			conversation := e.sched.acp.session(run.ID).SessionID()
+			lose.Store(true)
+			killAgent(t, rt.all()[0])
+			waitsForAPerson(t, e.testEnv, rt, e.sched, run.ID, conversation)
+			delivered := e.holdPrompt(t, run.ID, "carry on")
+
+			lose.Store(refused)
+			err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow)
+			if refused {
+				if err == nil || !strings.Contains(err.Error(), "Session not found") {
+					t.Fatalf("the switch: %v, want the agent's own error", err)
+				}
+				waitsForAPerson(t, e.testEnv, rt, e.sched, run.ID, conversation)
+				select {
+				case err = <-delivered:
+					t.Fatalf("the held message was settled as %v while the conversation still waits", err)
+				default:
+				}
+				lose.Store(false)
+				_, err = e.sched.OpenConversation(ctx, run.ID, e.member.ID, false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err = <-delivered:
+				if err != nil {
+					t.Fatalf("the held message was settled as %v, want it delivered", err)
+				}
+			case <-time.After(waitTimeout):
+				t.Fatal("the held message was never settled")
+			}
+			execs := rt.all()
+			if sent := textOf(execs[len(execs)-1].wire.prompts(t)[0]); !slices.Equal(sent, []string{"carry on"}) {
+				t.Fatalf("the conversation on the new login was sent %q, want the held message alone", sent)
+			}
+		})
+	}
+}
+
+// A move that claims the session while its held messages are being handed
+// over stops the hand-over. One that then lets go without replacing the
+// sandbox, as a refused switch does, hands over the rest.
+func TestAMessageHeldForTheConversationOutlivesAMoveThatLetsGo(t *testing.T) {
+	t.Parallel()
+	e, rt, _, _, _ := newLoginMoveEnv(t, enhancedClaude)
+	lose := new(atomic.Bool)
+	rt.fixture.LoseSessions = lose
+	ctx := t.Context()
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	conversation := e.sched.acp.session(run.ID).SessionID()
+	lose.Store(true)
+	killAgent(t, rt.all()[0])
+	waitsForAPerson(t, e.testEnv, rt, e.sched, run.ID, conversation)
+
+	// The first message's hand-over waits until the move holds the session.
+	first, claimed := make(chan error, 1), make(chan struct{})
+	outcome, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, func(err error) {
+		first <- err
+		<-claimed
+	})
+	if err != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("Inject = %q, %v; want it held as queued", outcome, err)
+	}
+	second := e.holdPrompt(t, run.ID, "carry on")
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lose.Store(false)
+	if _, err = e.sched.OpenConversation(ctx, run.ID, e.member.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err = <-first:
+		if err != nil {
+			t.Fatalf("the first held message was settled as %v, want it delivered", err)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the first held message was never settled")
+	}
+	// The move waits for this lock before it is refused.
+	mu := e.sched.usageFallbackSeam().AuthorizationMu
+	mu.Lock()
+	switched := make(chan error, 1)
+	go func() { switched <- e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, row.Account(), admitNow) }()
+	waitFor(t, "the move's claim", func() bool { return e.sched.moving(run.ID) })
+	close(claimed)
+	waitFor(t, "the hand-over to stop at the move", func() bool {
+		e.sched.parkedMu.Lock()
+		defer e.sched.parkedMu.Unlock()
+		p := e.sched.parked[run.ID]
+		return p != nil && !p.draining
+	})
+	mu.Unlock()
+	if err = <-switched; !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "already on that subscription") {
+		t.Fatalf("the switch to the login the session is on: %v, want it refused", err)
+	}
+	select {
+	case err = <-second:
+		if err != nil {
+			t.Fatalf("the message left held was settled as %v, want it delivered", err)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the message left held when the move let go was never delivered")
 	}
 }
 
@@ -337,7 +489,7 @@ func TestRetryOpensOnlyTheConversation(t *testing.T) {
 	t.Parallel()
 	e, rt, lose := newLosingEnv(t, hostMemoryAvailable(16<<30))
 	run, conversation := e.launchTalked(t)
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); !errors.Is(err, ErrInvalidTransition) {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("a retry of an open conversation: %v, want ErrInvalidTransition", err)
 	}
 	lose.Store(true)
@@ -350,7 +502,7 @@ func TestRetryOpensOnlyTheConversation(t *testing.T) {
 	if err != nil || outcome != acphost.OutcomeQueued {
 		t.Fatalf("a message while the conversation waits: %q, %v, want it queued", outcome, err)
 	}
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); err == nil || !strings.Contains(err.Error(), "Session not found") {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); err == nil || !strings.Contains(err.Error(), "Session not found") {
 		t.Fatalf("a retry the agent refuses again: %v, want the agent's own error", err)
 	}
 	waitsForAPerson(t, e, rt, e.sched, run, conversation)
@@ -359,8 +511,8 @@ func TestRetryOpensOnlyTheConversation(t *testing.T) {
 	}
 
 	lose.Store(false)
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); err != nil {
-		t.Fatalf("the retry: %v", err)
+	if restored, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); err != nil || !restored {
+		t.Fatalf("the retry restored the conversation: %t, %v", restored, err)
 	}
 	sess := e.sched.acp.session(run)
 	if sess == nil || sess.SessionID() != conversation {
@@ -405,7 +557,7 @@ func TestStartANewConversationWritesTheOldIdToTheTimeline(t *testing.T) {
 
 	sub := e.subscribe(t)
 	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"second"}`)
-	if err = e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
+	if _, err = e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
 		t.Fatalf("starting a new conversation: %v", err)
 	}
 	ev := waitTimelineEvent(t, sub, run, events.TimelineNote)
@@ -459,6 +611,28 @@ func TestStartANewConversationWritesTheOldIdToTheTimeline(t *testing.T) {
 	}
 }
 
+// A new conversation that did not open leaves none recorded, so the retry
+// that follows starts one and says so.
+func TestARetryWithNoConversationRecordedSaysItStartedANewOne(t *testing.T) {
+	t.Parallel()
+	e, rt, lose := newLosingEnv(t, hostMemoryAvailable(16<<30))
+	run, conversation := e.launchTalked(t)
+	lose.Store(true)
+	killAgent(t, rt.all()[0])
+	waitsForAPerson(t, e, rt, e.sched, run, conversation)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	if err := e.sched.forgetConversation(t.Context(), entry, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"second"}`)
+	restored, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false)
+	if sess := e.sched.acp.session(run); err != nil || restored || sess == nil || sess.SessionID() != "second" {
+		t.Fatalf("the retry restored a conversation: %t, %v, want the new one open and no restore", restored, err)
+	}
+}
+
 // The brief is owed until the new conversation answers a prompt, whatever
 // restarts in between.
 func TestTheBriefOutlivesAServerRestartBeforeItsFirstPrompt(t *testing.T) {
@@ -469,7 +643,7 @@ func TestTheBriefOutlivesAServerRestartBeforeItsFirstPrompt(t *testing.T) {
 	killAgent(t, rt.all()[0])
 	waitsForAPerson(t, e, rt, e.sched, run, conversation)
 	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"second"}`)
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
 		t.Fatalf("starting a new conversation: %v", err)
 	}
 	lose.Store(false)
@@ -511,15 +685,7 @@ func TestAClosedSessionStopsAskingForItsConversation(t *testing.T) {
 	if sc, err := e.sched.readSidecar(run); err != nil || sc.ConversationError != "" || sc.AgentSessionID != conversation {
 		t.Fatalf("the sidecar holds conversation %q with error %q, %v, want %s and none", sc.AgentSessionID, sc.ConversationError, err, conversation)
 	}
-	for told := false; !told; {
-		select {
-		case ev := <-sub.Events():
-			p, ok := ev.Payload.(events.RunSleepPayload)
-			told = ok && ev.RunID == run && p.ConversationError == ""
-		case <-time.After(waitTimeout):
-			t.Fatal("no sleep event said the closed session asks for no conversation")
-		}
-	}
+	e.noAwakeEvent(t, sub, run)
 	select {
 	case err := <-delivered:
 		if !errors.Is(err, acphost.ErrClosed) {
@@ -528,12 +694,58 @@ func TestAClosedSessionStopsAskingForItsConversation(t *testing.T) {
 	case <-time.After(waitTimeout):
 		t.Fatal("the message that waited for the conversation was never settled")
 	}
-	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); !errors.Is(err, ErrInvalidTransition) {
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("a new conversation for a closed session: %v, want ErrInvalidTransition", err)
 	}
 	if row, err := e.db.GetRun(t.Context(), run); err != nil || row.HarnessSessionID != conversation {
 		t.Fatalf("the closed session records conversation %q, %v, want %s untouched", row.HarnessSessionID, err, conversation)
 	}
+}
+
+// noAwakeEvent fails when the scheduler published a sleep event that says
+// run is awake since sub opened, which the Activity feed would list as the
+// session waking.
+func (e *testEnv) noAwakeEvent(t *testing.T, sub events.Subscription, run domain.RunID) {
+	t.Helper()
+	const last = "no awake event before this"
+	e.sched.publishTimeline(t.Context(), e.ws.ID, run, "", events.TimelineNote, last)
+	for {
+		select {
+		case ev := <-sub.Events():
+			switch p := ev.Payload.(type) {
+			case events.RunSleepPayload:
+				if ev.RunID == run && p.AsleepSince == nil {
+					t.Fatalf("the ending session published the sleep state %+v", p)
+				}
+			case events.TimelinePayload:
+				if p.Message == last {
+					return
+				}
+			}
+		case <-time.After(waitTimeout):
+			t.Fatal("the events of the ending session never arrived")
+		}
+	}
+}
+
+func TestAKilledSessionThatWaitedIsNotPublishedAwake(t *testing.T) {
+	t.Parallel()
+	e, rt, lose := newLosingEnv(t, hostMemoryAvailable(16<<30))
+	run, conversation := e.launchTalked(t)
+	lose.Store(true)
+	killAgent(t, rt.all()[0])
+	waitsForAPerson(t, e, rt, e.sched, run, conversation)
+
+	sub := e.subscribe(t)
+	if err := e.sched.Kill(t.Context(), run, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the killed session to leave the scheduler", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.runs[run] == nil
+	})
+	e.noAwakeEvent(t, sub, run)
 }
 
 // The earlier conversation's id is on the timeline whenever the session's
@@ -552,7 +764,7 @@ func TestTheEarlierConversationReachesTheTimelineWhenTheSidecarCannotBeSaved(t *
 	if err := os.Chmod(e.cfg.StateDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true)
+	_, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true)
 	if cerr := os.Chmod(e.cfg.StateDir, 0o700); cerr != nil {
 		t.Fatal(cerr)
 	}

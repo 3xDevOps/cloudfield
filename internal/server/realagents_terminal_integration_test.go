@@ -86,16 +86,22 @@ func (r *realAgents) terminalCases(ctx context.Context, t *testing.T) {
 			r.exitAgent(ctx, t, a)
 			requests := len(a.model.bodies(a.marker))
 			lines := strings.Count(a.transcript(), supervisorExitLine)
+			// run.resume returns the agent's exit only when it comes within
+			// the settle time. Codex, which starts through its app-server,
+			// can take longer to refuse: then the supervisor reports it.
 			resume := a.ctrl.Call(protocol.MethodRunResume, protocol.RunIDParams{RunID: a.run.ID}, nil)
-			if resume == nil || !strings.Contains(resume.Error(), "as it started; the Terminal tab shows its output") {
-				t.Fatalf("run.resume of a conversation whose file is gone = %v, want the agent's exit", resume)
+			if resume != nil && !strings.Contains(resume.Error(), "as it started; the Terminal tab shows its output") {
+				t.Fatalf("run.resume of a conversation whose file is gone = %v, want the agent's exit or none", resume)
 			}
 			a.waitFor(ctx, t, "the shell the failed resume left", func() bool {
 				return strings.Count(a.transcript(), supervisorExitLine) > lines
 			})
-			got := a.get(t)
-			if domain.RunStatus(got.Status).Terminal() || !strings.HasPrefix(got.ConversationError, "the agent exited with code ") || !got.ConversationResumable {
-				t.Fatalf("the session is %s with %q, want it open and saying its agent is not running", got.Status, got.ConversationError)
+			a.waitFor(ctx, t, "the session to say again that its agent is not running", func() bool {
+				got := a.get(t)
+				return strings.HasPrefix(got.ConversationError, "the agent exited with code ") && got.ConversationResumable
+			})
+			if got := a.get(t); domain.RunStatus(got.Status).Terminal() {
+				t.Fatalf("the session is %s, want it open", got.Status)
 			}
 			if after, err := a.srv.srv.db.GetRun(ctx, domain.RunID(a.run.ID)); err != nil || after.HarnessSessionID != row.HarnessSessionID {
 				t.Fatalf("the recorded conversation is %q (%v), want %s kept", after.HarnessSessionID, err, row.HarnessSessionID)

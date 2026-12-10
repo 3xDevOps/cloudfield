@@ -622,7 +622,7 @@ func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
 	taken := queued("taken")
 	taken.AgentDelivery = "delivered"
 	messages := []protocol.RoomMessage{queued("long"), queued("recent"), queued("unsteerable"), taken, queued("no-turn")}
-	srv.markBehindTurn(messages, now)
+	srv.markBehindTurn(t.Context(), messages, now)
 	want := map[string]protocol.RoomMessage{
 		"long":        {BehindTurnSince: collaborationTime(turn), BehindTurnSteerable: true},
 		"recent":      {BehindTurnSteerable: true},
@@ -635,6 +635,38 @@ func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
 	}
 	if runs.behindReads != 1 {
 		t.Errorf("the run's queue was read %d times for one page, want once", runs.behindReads)
+	}
+}
+
+// A message queued for the agent of an Enhanced session with no conversation
+// open is behind no turn: it is marked as waiting for the conversation. One
+// a Standard session holds while its agent is not running is not.
+func TestRoomListMarksAMessageThatWaitsForAConversation(t *testing.T) {
+	e := newTestEnv(t, nil)
+	shell := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	waits := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	for _, run := range []*domain.Run{shell, waits} {
+		if err := e.store.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.runs.mu.Lock()
+	e.runs.conversationErrs = map[domain.RunID]string{
+		waits.ID: "restore conversation c1: Session not found",
+		shell.ID: "the agent exited with code 0; its terminal runs a shell",
+	}
+	e.runs.mu.Unlock()
+	queued := func(id string, run domain.RunID) protocol.RoomMessage {
+		return protocol.RoomMessage{ID: id, RunID: string(run), State: protocol.RoomMessageSent, AgentDelivery: "queued"}
+	}
+	taken := queued("taken", waits.ID)
+	taken.AgentDelivery = "delivered"
+	messages := []protocol.RoomMessage{queued("held", waits.ID), taken, queued("behind", e.run.ID), queued("shell", shell.ID)}
+	e.srv.markBehindTurn(t.Context(), messages, time.Now())
+	for _, m := range messages {
+		if m.AwaitsConversation != (m.ID == "held") {
+			t.Errorf("%s: awaits_conversation %v", m.ID, m.AwaitsConversation)
+		}
 	}
 }
 

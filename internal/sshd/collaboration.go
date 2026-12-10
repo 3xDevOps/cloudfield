@@ -205,7 +205,7 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 			msg.Body, msg.Attachments = "", nil
 		}
 		messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}
-		s.markBehindTurn(messages, time.Now())
+		s.markBehindTurn(ctx, messages, time.Now())
 		return protocol.RoomMessageListResult{Messages: messages, ByKey: true}, nil
 	}
 	page, err := rooms.List(ctx, domain.WorkspaceID(p.WorkspaceID), domain.RunID(p.RunID), p.Before, p.Limit)
@@ -213,7 +213,7 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 		return nil, collaborationRPCError(err)
 	}
 	result := protocol.RoomMessagePageFromStore(page)
-	s.markBehindTurn(result.Messages, time.Now())
+	s.markBehindTurn(ctx, result.Messages, time.Now())
 	return result, nil
 }
 
@@ -221,8 +221,11 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 // running turn: behind_turn_steerable when the agent can take it into that
 // turn now, and behind_turn_since once it has waited there for
 // collab.QueuedBehindTurnAfter at now, by the session's clock as the notice
-// goes. It reads each run's queue once.
-func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) {
+// goes. It reads each run's queue once. One queued in an Enhanced session
+// with no conversation open is behind no turn: it is marked
+// awaits_conversation. A Standard session's, held while its agent is not
+// running, is not: the run's mode and conversation_error say that.
+func (s *Server) markBehindTurn(ctx context.Context, messages []protocol.RoomMessage, now time.Time) {
 	queues := map[string]map[string]acphost.Behind{}
 	for i := range messages {
 		m := &messages[i]
@@ -239,6 +242,10 @@ func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) 
 		}
 		behind, ok := queue[m.ID]
 		if !ok {
+			if id := domain.RunID(m.RunID); s.cfg.Runs.Sleep(id).ConversationError != "" {
+				run, err := s.cfg.Store.GetRun(ctx, id)
+				m.AwaitsConversation = err == nil && run.Mode != domain.LaunchTUI
+			}
 			continue
 		}
 		m.BehindTurnSteerable = behind.Steerable

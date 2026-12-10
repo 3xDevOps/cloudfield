@@ -398,7 +398,7 @@ export function agentQueued(m: RoomMessage): boolean {
 export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'behindTurnSince' | 'failure'> {
   const queued = agentQueued(m)
   return {
-    delivery: queued ? 'Queued' : deliveryWord[m.state],
+    delivery: m.awaits_conversation ? 'Waits for a conversation' : queued ? 'Queued' : deliveryWord[m.state],
     deliverAfter: m.state === 'queued' ? m.deliver_after : undefined,
     behindTurnSince: queued ? m.behind_turn_since : undefined,
     failure: m.failure?.message,

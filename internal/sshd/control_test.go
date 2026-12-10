@@ -263,9 +263,13 @@ func TestRunConversationRetriesOrStartsANewConversation(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	c := controlClient(t, e)
-	for _, action := range []string{protocol.RunConversationRetry, protocol.RunConversationNew} {
-		if err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: string(e.run.ID), Action: action}, nil); err != nil {
-			t.Fatalf("run.conversation %s: %v", action, err)
+	for action, opened := range map[string]string{
+		protocol.RunConversationRetry: protocol.RunConversationRestored,
+		protocol.RunConversationNew:   protocol.RunConversationNew,
+	} {
+		var res protocol.RunConversationResult
+		if err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: string(e.run.ID), Action: action}, &res); err != nil || res.Opened != opened {
+			t.Fatalf("run.conversation %s opened %q, %v, want %q as the controller reported", action, res.Opened, err, opened)
 		}
 	}
 	err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: string(e.run.ID), Action: "replace"}, nil)
@@ -274,7 +278,7 @@ func TestRunConversationRetriesOrStartsANewConversation(t *testing.T) {
 		t.Fatalf("run.conversation with an unknown action = %v, want CodeInvalidParams naming the two", err)
 	}
 	prefix := "conversation:" + string(e.run.ID) + ":" + string(e.member.ID)
-	if got, want := e.runs.Calls(), []string{prefix + ":false", prefix + ":true"}; !slices.Equal(got, want) {
+	if got, want := e.runs.Calls(), []string{prefix + ":false", prefix + ":true"}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
 		t.Fatalf("controller calls = %v, want %v", got, want)
 	}
 }

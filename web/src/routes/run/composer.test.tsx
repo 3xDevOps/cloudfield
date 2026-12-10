@@ -105,6 +105,12 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
   })
 })
 
+it('says a message waits while the agent did not restore the conversation', () => {
+  mount({ mode: 'acp', acp: true, conversation_error: 'open the agent conversation: restore conversation sess-1: Session not found' })
+  act(() => useStore.getState().acpStream('run_1', 'live'))
+  expect(screen.getByRole('combobox', { name: 'Message the agent' }).getAttribute('placeholder')).toBe('Your message waits until a conversation opens')
+})
+
 describe('a launched Enhanced session whose agent is still starting', () => {
   const ack = { ok: true as const, seq: 0, replay: 0, epoch: 0, has_control: false }
 

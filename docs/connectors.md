@@ -597,7 +597,10 @@ now, at most once
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)); a repeat
 that cannot answers that the message is still queued, with the server's
 reason under `not_delivered`. After ten minutes queued behind that turn the
-answer gives `behind_turn_since`, the turn's start. `deliver_after`
+answer gives `behind_turn_since`, the turn's start. A queued message to an
+Enhanced session with no conversation open has `awaits_conversation`: no turn runs,
+and it reaches the agent once a person chooses **Retry** or **Start a new
+conversation**. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
 `agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless

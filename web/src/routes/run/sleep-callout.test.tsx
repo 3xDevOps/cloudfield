@@ -119,25 +119,37 @@ describe('a conversation the agent did not restore', () => {
   const lost = 'open the agent conversation: restore conversation sess-1: Internal error: Session not found'
   const waiting = (fields: Parameters<typeof run>[0] = {}) => record({ state: 'disconnected', conversation_error: lost, ...fields })
 
-  it("shows the agent's own error with Retry and Start a new conversation", () => {
+  it("folds to the cause, and keeps the agent's whole error with Retry and Start a new conversation", () => {
     render(<SleepCallout run={waiting()} opensUp />)
-    const row = screen.getByRole('button', { name: 'Conversation not restored · restore conversation sess-1: Internal error: Session not found' })
+    const row = screen.getByRole('button', { name: 'Conversation not restored · Internal error: Session not found' })
+    expect(row.querySelector('.line-clamp-2')!.classList.contains('@max-xl:line-clamp-3')).toBe(true)
     fireEvent.click(row)
     expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain(lost)
     for (const name of ['Retry', 'Start a new conversation']) expect(screen.getByRole('button', { name })).toBeDefined()
   })
 
-  it('shows the retry running, then the real error and both buttons again when it fails', async () => {
+  it('shows the retry running, then says it failed with the real error and both buttons again', async () => {
     let refuse!: (err: Error) => void
     const retry = vi.spyOn(api, 'runConversation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
-    render(<SleepCallout run={waiting()} />)
+    const view = render(<SleepCallout run={waiting()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(retry).toHaveBeenCalledWith('run_1', 'retry')
     expect(await screen.findByText('Retrying… Asking the agent to restore the conversation.')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Start a new conversation' })).toBeNull()
     refuse(new Error('restore conversation sess-1: Internal error: Session not found again'))
-    expect(await screen.findByRole('button', { name: 'Conversation not restored · restore conversation sess-1: Internal error: Session not found again' })).toBeDefined()
+    expect(await screen.findByRole('button', { name: 'Retry failed · Internal error: Session not found again' })).toBeDefined()
     for (const name of ['Retry', 'Start a new conversation']) expect(screen.getByRole('button', { name })).toBeDefined()
+    // The server's record of the same failure can land after the refusal.
+    view.rerender(<SleepCallout run={waiting({ conversation_error: 'open the agent conversation: restore conversation sess-1: Internal error: Session not found again' })} />)
+    expect(screen.getByRole('button', { name: 'Retry failed · Internal error: Session not found again' })).toBeDefined()
+  })
+
+  it('says a new conversation that did not open failed', async () => {
+    vi.spyOn(api, 'runConversation').mockRejectedValue(new Error('open the agent conversation: Authentication required'))
+    render(<SleepCallout run={waiting()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Start a new conversation' }))
+    expect(await screen.findByRole('button', { name: 'New conversation failed · Authentication required' })).toBeDefined()
   })
 
   it('starts a new conversation only once the person confirms it replaces this one for good', async () => {
@@ -145,7 +157,7 @@ describe('a conversation the agent did not restore', () => {
     render(<SleepCallout run={waiting()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
-    expect(dialog.textContent).toContain('The earlier one cannot be continued after this')
+    expect(within(dialog).getByText('The agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.')).toBeDefined()
     expect(open).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
@@ -185,9 +197,10 @@ describe('a Standard session whose agent is not running', () => {
   const exited = 'the agent exited with code 0; its terminal runs a shell'
   const shell = (fields: Parameters<typeof run>[0] = {}) =>
     record({ mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true, ...fields })
-  const actions = () => screen.queryAllByRole('button').map((button) => button.textContent).filter((name) => !name?.startsWith('Agent not running'))
+  const rowName = /^(Agent not running|Resume failed|New conversation failed)/
+  const actions = () => screen.queryAllByRole('button').map((button) => button.textContent).filter((name) => !rowName.test(name ?? ''))
   const details = () => {
-    const row = screen.getByRole('button', { name: /^Agent not running/ })
+    const row = screen.getByRole('button', { name: rowName })
     fireEvent.click(row)
     return document.getElementById(row.getAttribute('aria-controls')!)!.textContent
   }
@@ -230,7 +243,7 @@ describe('a Standard session whose agent is not running', () => {
     expect(actions()).toEqual([])
     const refusal = "invalid session state transition: vim runs in the agent's terminal, and starting the agent would end it; quit it there first"
     await act(async () => refuse(new Error(`scheduler: ${refusal}`)))
-    expect(screen.getByRole('button', { name: `Agent not running · ${refusal}` })).toBeDefined()
+    expect(screen.getByRole('button', { name: `Resume failed · ${refusal}` })).toBeDefined()
     expect(actions()).toEqual(['Resume', 'Start a new conversation'])
     expect(details()).toContain(exited)
   })

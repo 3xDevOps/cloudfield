@@ -31,6 +31,8 @@ interface Start {
   before?: string
   answered?: boolean
   error?: string
+  /** The start that error refused. */
+  failed?: AgentStart
   /** A failure belongs to one sleep. */
   asleep?: string
 }
@@ -76,7 +78,7 @@ async function startAgent(runID: string, action: AgentStart): Promise<void> {
     const current = now.runs[runID]
     put(runID, settled(answered, current, current !== undefined && isPaused(current, now)) ? undefined : answered)
   } catch (err) {
-    put(runID, { error: errorSentence(err), asleep: useStore.getState().runs[runID]?.asleep_since })
+    put(runID, { error: errorSentence(err), failed: action, asleep: useStore.getState().runs[runID]?.asleep_since })
   }
 }
 
@@ -150,6 +152,11 @@ const busyWords: Record<AgentStart, string> = {
   new: 'Starting a new conversation…',
 }
 
+const failedTitle: Record<AgentStart, string> = {
+  resume: 'Resume failed',
+  new: 'New conversation failed',
+}
+
 /**
  * A Standard session whose terminal runs a login shell, not the agent: why, and the ways to start the agent again. Resume
  * shows where Cloudfield can bring the recorded conversation back, and also stands in for Wake while asleep and for the
@@ -157,7 +164,7 @@ const busyWords: Record<AgentStart, string> = {
  */
 export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: RunRecord; maySteer: boolean; paused: boolean; opensUp: boolean; onWake: () => void }) {
   const now = useClock()
-  const { action, error } = useStarts((starts) => starts[run.id]) ?? {}
+  const { action, error, failed } = useStarts((starts) => starts[run.id]) ?? {}
   const [confirm, setConfirm] = useState(false)
   if (action) {
     return (
@@ -184,7 +191,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
     <>
       <CalloutRow
         tone="needs-you"
-        title="Agent not running"
+        title={failed ? failedTitle[failed] : 'Agent not running'}
         inline={error ?? why}
         opensUp={opensUp}
         actions={(resume || wake || fresh) && (

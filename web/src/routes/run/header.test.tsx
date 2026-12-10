@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { Tabs } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
+import { headerStateName } from '@/lib/status'
 import { HeaderNewConversation } from '@/routes/run/agent-callout'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { StateLine, usePrimaryAction } from '@/routes/run/header'
@@ -8,7 +9,7 @@ import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { WorkflowChip } from '@/routes/run/workflow-panel'
 import { useStore } from '@/store'
 import { diffSnapshot } from '@/store/diff'
-import { alice, run, runRecords } from '@/test/fixtures'
+import { alice, run, runRecords, serverInfo } from '@/test/fixtures'
 
 describe('the header state of a launched Enhanced session', () => {
   const ack = { ok: true as const, seq: 0, replay: 0, epoch: 0, has_control: false }
@@ -57,6 +58,55 @@ describe('the header state of a launched Enhanced session', () => {
 
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: true }))
     expect(screen.getByRole('status').textContent).toBe('Running')
+  })
+})
+
+describe('the header state of a session whose conversation the agent did not restore', () => {
+  const record = runRecords(run({
+    id: 'run_1', status: 'needs-attention', state: 'disconnected', mode: 'acp', acp: true,
+    reason: 'enhanced session failed: open the agent conversation: restore conversation sess-1: Session not found',
+    conversation_error: 'open the agent conversation: restore conversation sess-1: Session not found',
+  })).run_1!
+
+  it('names what is missing in place of Disconnected, once', () => {
+    render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·restore conversation sess-1: Session not found·Claude Code · Enhanced')
+  })
+
+  describe('for its owner, whom it asks', () => {
+    beforeEach(() => useStore.setState({ info: { ...serverInfo, member: alice } }))
+    afterEach(() => useStore.setState({ info: null }))
+
+    it('names it on the session tree chip that stands in for the state', () => {
+      render(<WorkflowChip run={record} open={false} onToggle={vi.fn()} />)
+      expect(screen.getByRole('button', { name: 'Session tree: Conversation not restored' })).toBeDefined()
+    })
+
+    it('follows it with the agent\'s error alone', () => {
+      render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls chip={<WorkflowChip run={record} open={false} onToggle={vi.fn()} />} />)
+      expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
+      expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·restore conversation sess-1: Session not found·Claude Code · Enhanced')
+    })
+  })
+
+  it('names it on a phone', () => {
+    const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+    render(
+      <Tabs value="session">
+        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+      </Tabs>,
+    )
+    expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
+  })
+
+  it('keeps Agent not running for a Standard session, once', () => {
+    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    const shell = { ...record, mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited } as const
+    render(<StateLine run={shell} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Agent not running')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).not.toContain('Agent not running')
+    expect(headerStateName(shell, { state: 'disconnected' })).toBe('Disconnected')
   })
 })
 
