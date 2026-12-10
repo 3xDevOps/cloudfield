@@ -178,7 +178,8 @@ func TestTheCostBaselineSurvivesALostSidecar(t *testing.T) {
 // an older server kept it in, at the first start after that server: a record
 // with no cost there is a session not charged yet. A record this server
 // wrote has none either, so on a later start the agent's first total is
-// taken as what the session was charged, and charges nothing.
+// taken as what the session was charged: its tokens are published at no
+// cost.
 func TestACostTheRowDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -215,9 +216,7 @@ func TestACostTheRowDoesNotKnow(t *testing.T) {
 			})
 			waitFor(t, "the restored session", func() bool { return s2.acp.session(run.ID) != nil })
 			s2.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.25})
-			if tc.first != 0 {
-				charged(t, sub, run.ID, "the first total after the restart", 1, tc.first)
-			}
+			charged(t, sub, run.ID, "the first total after the restart", 1, tc.first)
 			e.savedCost(t, run.ID, 30.25)
 			s2.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.5})
 			charged(t, sub, run.ID, "the next total", 1, 0.25)
