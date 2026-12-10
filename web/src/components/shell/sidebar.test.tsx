@@ -655,6 +655,30 @@ describe('run rows', () => {
     expect(rows[1].tabIndex).toBe(-1)
   })
 
+  it('opens a session\'s menu at a right-click on its row, the closing verbs first', async () => {
+    atViewport(1280)
+    useStore.setState({ pausedRuns: { run_1: false } })
+    render(<AppShell />)
+    const row = runList().getAllByRole('button').find((b) => b.hasAttribute('data-run-row') && b.textContent?.includes(runs[0].task))!
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+
+    expect(fireEvent.contextMenu(row, { button: 2, shiftKey: true })).toBe(true)
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    expect(fireEvent.contextMenu(row, { button: 2, clientX: 40, clientY: 200 })).toBe(false)
+    const menu = within(await screen.findByRole('menu', { name: 'Session actions' }))
+    const items = menu.getAllByRole('menuitem').map((item) => item.textContent)
+    expect(items.slice(0, 4)).toEqual(['Close session…', 'Kill session', 'Delete session', 'Open to the side'])
+    expect(items).toContain('Send a message to the agent…')
+    expect(items.at(-1)).toBe('Copy session ID')
+    expect(useStore.getState().route.name).toBe('board')
+
+    fireEvent.click(menu.getByRole('menuitem', { name: 'Delete session' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(row))
+  })
+
   it('opens a Needs you row on the last chosen view', () => {
     useStore.setState({ runViewMemory: { run_3: 'session' } })
     render(<AppShell />)

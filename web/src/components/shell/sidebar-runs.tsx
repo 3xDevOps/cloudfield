@@ -2,11 +2,12 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { reopen } from '@/components/failure'
 import { openToSide } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
+import { RunActions, type MenuPoint } from '@/components/run-actions'
 import { RunDetails, RunDetailsGroup } from '@/components/shell/run-details'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { ChevronRight, Columns2, Network } from '@/components/icons'
+import { ChevronRight, Columns2, Copy, Network } from '@/components/icons'
 import { CountBadge } from '@/components/ui/count-badge'
 import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
@@ -15,6 +16,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
+import { copyText } from '@/lib/clipboard'
 import { timeAgo } from '@/lib/format'
 import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
@@ -393,6 +395,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const mergedInto = useStore((s) => s.mergedInto)
   const people = useRunPeople(run)
   const exactTime = useId()
+  // Undefined until the first right-click, so a row that never opens its menu mounts none.
+  const [menuAt, setMenuAt] = useState<MenuPoint | null>()
   const name = (id: string) => memberName({ members, mergedInto }, id)
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
@@ -428,6 +432,16 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     </span>
   )
   return (
+    <>
+    <div
+      className="contents"
+      onContextMenu={mobile ? undefined : (event) => {
+        // Shift and a right-click keeps the browser's own menu; Shift+F10 is the keyboard's way to this one.
+        if ((event.shiftKey && event.button === 2) || (event.nativeEvent as PointerEvent).pointerType === 'touch') return
+        event.preventDefault()
+        setMenuAt({ x: event.clientX, y: event.clientY, returnTo: event.currentTarget.querySelector<HTMLElement>('[data-run-row]') })
+      }}
+    >
     <RunDetails run={run} state={state} waiting={waiting} reason={reason} next={next} cause={cause} wait={wait} since={since} counts={counts} people={people} label={label}>
       <ListRow
         data-run-row=""
@@ -435,7 +449,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         aria-describedby={exactTime}
         aria-current={selected ? 'page' : undefined}
         selected={selected}
-        className={cn(shown && !mobile && 'rounded-l-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent')}
+        className={cn(menuAt && !selected && 'bg-hover-chrome', shown && !mobile && 'rounded-l-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent')}
         onClick={() => navigate('run', { runId: run.id })}
         onPointerDown={beside ? dragFrom({ runId: run.id }) : undefined}
         onKeyDown={beside ? (event) => {
@@ -495,6 +509,18 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>
       </ListRow>
     </RunDetails>
+    </div>
+    {menuAt !== undefined && (
+      <RunActions
+        run={run}
+        row
+        at={menuAt}
+        onAtClose={() => setMenuAt(null)}
+        views={beside ? [{ id: 'open-side', label: 'Open to the side', Icon: Columns2, onSelect: () => openToSide(run.id) }] : []}
+        extra={[{ id: 'copy-id', label: 'Copy session ID', Icon: Copy, onSelect: () => void copyText(run.id, null) }]}
+      />
+    )}
+    </>
   )
 }
 

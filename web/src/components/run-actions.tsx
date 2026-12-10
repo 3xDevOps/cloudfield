@@ -32,7 +32,7 @@ export interface MenuPoint {
   returnTo: HTMLElement | null
 }
 
-export function RunActions({ run, views = [], extra = [], compact = false, at, onAtClose }: {
+export function RunActions({ run, views = [], extra = [], compact = false, at, onAtClose, row = false }: {
   run: RunRecord
   /** Places to go, listed above the commands under their own label. */
   views?: ExtraItem[]
@@ -41,6 +41,8 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   /** Opens the same menu at this viewport point, as a right-click does. */
   at?: MenuPoint | null
   onAtClose?: () => void
+  /** A session's row in a list: no More button, the closing verbs first, and Send a message, which the session's own page leaves to its composer. */
+  row?: boolean
 }) {
   const paused = useStore((s) => s.pausedRuns[run.id])
   const predicting = useStore((s) => Boolean(s.predicting[run.id]))
@@ -58,10 +60,11 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   const [running, setRunning] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
   const openingDialog = useRef(false)
 
   const context: RunCommandContext = { run, paused, cap, members, self, steerOthers, predicting, stale }
-  const commands = runCommands(context).filter((command) => !replaced.has(command.id))
+  const commands = runCommands(context).filter((command) => row || !replaced.has(command.id))
   const handoffs = handoffCommands(context)
   const everyday = commands.filter((command) => !closing.has(command.id))
   const ending = commands.filter((command) => closing.has(command.id))
@@ -82,7 +85,8 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
 
   const restoreFocus = (event: Event) => {
     event.preventDefault()
-    trigger.current?.focus()
+    const to = trigger.current ?? returnTo.current
+    if (to?.isConnected) to.focus()
   }
 
   const extraItem = (entry: ExtraItem) => (
@@ -131,9 +135,11 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
         </MenuItem>
       )}
       {stale && <MenuItem disabled>Reconnect to act</MenuItem>}
+      {row && ending.map(item)}
+      {row && ending.length > 0 && <MenuSeparator />}
       {views.length > 0 && (
         <>
-          <MenuLabel>Views</MenuLabel>
+          {!row && <MenuLabel>Views</MenuLabel>}
           {views.map(extraItem)}
           <MenuSeparator />
         </>
@@ -154,13 +160,14 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       )}
       {extra.length > 0 && (everyday.length > 0 || handoffs.length > 0) && <MenuSeparator />}
       {extra.map(extraItem)}
-      {ending.length > 0 && <MenuSeparator />}
-      {ending.map(item)}
+      {!row && ending.length > 0 && <MenuSeparator />}
+      {!row && ending.map(item)}
     </>
   )
 
   return (
     <>
+      {!row && (
       <Menu
         open={menuOpen}
         onOpenChange={(open) => {
@@ -185,9 +192,19 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
           {items}
         </MenuContent>
       </Menu>
+      )}
 
       {at && (
-        <Menu key={`${at.x},${at.y}`} open modal={false} onOpenChange={(open) => !open && onAtClose?.()}>
+        <Menu
+          key={`${at.x},${at.y}`}
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (open) return
+            returnTo.current = at.returnTo
+            onAtClose?.()
+          }}
+        >
           <MenuTrigger asChild>
             <span aria-hidden className="pointer-events-none fixed size-0" style={{ left: at.x, top: at.y }} />
           </MenuTrigger>
