@@ -454,6 +454,29 @@ update of its own into the home all your sessions share. The variable also
 stops Claude Code's automatic plugin updates in sessions; `claude` in
 `cfd terminal` still makes them.
 
+Claude Code deletes conversations older than its `cleanupPeriodDays`, 30
+days by default, including ones a session may still resume. Every session's
+container or VM, `cfd terminal`, a sign-in and the update container get one
+file, `/etc/claude-code/managed-settings.d/cloudfield.json`, that sets
+`cleanupPeriodDays` to 3650; the server keeps it in
+`<data dir>/scheduler/claude-code`. Docker mounts it read-only. A session VM
+writes it as root at every cold boot: a mount there would not fit the
+kernel command line of a session with 17 repositories
+([vm-guest.md](vm-guest.md#kernel-command-line)). Claude Code merges
+`managed-settings.json` first, then each `managed-settings.d/*.json` in
+alphabetical order, the later file winning for a single value. So an
+image's own `managed-settings.json` and drop-in files keep everything they
+set except `cleanupPeriodDays`, which only a drop-in file sorted after
+`cloudfield.json` overrides. A managed setting wins over the same key in
+`~/.claude/settings.json` and in a repository's `.claude/settings.json`.
+Two cases keep the 30 days, or the period the member or image set: a
+container or VM made before the server set this, until it is made again,
+and a login whose organization delivers server-managed settings, which
+Claude Code applies in place of every file in `/etc/claude-code` unless
+they set `managedSourcesBehavior` to `merge`.
+[privacy.md](privacy.md#agents-conversation-files) says when Cloudfield
+deletes a conversation's files.
+
 Claude Code reruns a model call that ends without text, adding the hidden
 prompt `[Your previous response had no visible output...]`. A turn whose
 agent writes nothing after its report would be rerun, so every `claude` session gets
@@ -860,9 +883,14 @@ there; the server's updates do.
 Agents whose shared databases can move get a copy of their own in each
 session, mounted over the one in the home. The copy is on a 1 GiB disk of the
 session's own, `<data dir>/scheduler/vm-databases/<session id>/disk.img`, so
-SQLite runs on a local filesystem in the VM, not over the file service. The
-disk is kept across a move to another account and removed with the session's
-VM. Before its VM is replaced, the guest writes out what it holds; a guest that
+SQLite runs on a local filesystem in the VM, not over the file service. The disk
+numbers its directories, and `dirs.json` beside it lists the home directory
+each number holds. A directory keeps its number when a later server
+reorders the agent's list, a directory new to the list takes the next unused
+number, and one the list drops is no longer mounted but stays on the disk.
+The disk lasts as long as the session: a relaunch and a
+move to another account find it again, and deleting the session removes it.
+Before its VM is replaced, the guest writes out what it holds; a guest that
 does not answer within 5 seconds loses its last database writes. When the disk
 fills, the agent fails with SQLite's `database or disk is full`.
 Their logins and other files stay shared:

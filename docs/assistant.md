@@ -31,7 +31,8 @@ Your sessions and your [environment](environments.md) (the persistent sandbox
 - `/etc/claude-code` and `/etc/codex`, where the agents read managed
   settings, are read-only and hold only what the server writes there:
   `/etc/claude-code/managed-settings.json` denies Claude Code's
-  `ScheduleWakeup` and `CronCreate` tools, and `/etc/codex` is empty. The
+  `ScheduleWakeup` and `CronCreate` tools and sets `cleanupPeriodDays` to
+  3650, and `/etc/codex` is empty. The
   server also rejects a Claude Code permission request for either tool and
   records no timer from a call that completes anyway. The conversation
   shows why: `ScheduleWakeup is refused: the Assistant has no timers of its
