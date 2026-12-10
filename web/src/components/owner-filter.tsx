@@ -21,26 +21,37 @@ function Choice({ icon, label }: { icon: React.ReactNode; label: string }) {
   )
 }
 
-export function OwnerFilter({ className }: { className?: string }) {
-  const owner = useOwnerFilter()
-  const setOwnerFilter = useStore((s) => s.setOwnerFilter)
+/** Everyone or one member, the viewer first; `value` '' is everyone. */
+export function MemberSelect({
+  value,
+  onValueChange,
+  label,
+  tip,
+  className,
+}: {
+  value: string
+  onValueChange: (member: string) => void
+  label: string
+  tip: string
+  className?: string
+}) {
   const members = useStore((s) => s.members)
   const self = useStore((s) => s.info?.member.id)
   const viewer = self ? members[self] : undefined
   const others = Object.values(members)
     .filter((member) => member.id !== self && !member.pending)
     .sort((a, b) => a.display_name.localeCompare(b.display_name))
-  const chosen = members[owner]
+  const chosen = members[value]
 
   return (
-    <Select value={owner || everyone} onValueChange={(value) => setOwnerFilter(value === everyone ? '' : value)}>
-      <Tooltip content="Show one person's sessions. Needs you always lists what needs you.">
-        <SelectTrigger aria-label="Session owner" className={cn('w-auto min-w-0', owner && 'border-accent bg-accent-soft', className)}>
+    <Select value={value || everyone} onValueChange={(next) => onValueChange(next === everyone ? '' : next)}>
+      <Tooltip content={tip}>
+        <SelectTrigger aria-label={label} className={cn('w-auto min-w-0', value && 'border-accent bg-accent-soft', className)}>
           <SelectValue>
             {chosen ? (
               <Choice icon={<Avatar name={chosen.display_name} color={chosen.color} />} label={chosen.display_name} />
             ) : (
-              <Choice icon={<Users className="size-4 text-muted" />} label={owner ? '' : 'Everyone'} />
+              <Choice icon={<Users className="size-4 text-muted" />} label={value ? '' : 'Everyone'} />
             )}
           </SelectValue>
         </SelectTrigger>
@@ -50,15 +61,29 @@ export function OwnerFilter({ className }: { className?: string }) {
           <Choice icon={<Users className="size-4 text-muted" />} label="Everyone" />
         </SelectItem>
         {[viewer, ...others].filter((member) => member !== undefined).map((member) => {
-          const label = member === viewer ? `${member.display_name} (you)` : member.display_name
+          const name = member === viewer ? `${member.display_name} (you)` : member.display_name
           return (
-            <SelectItem key={member.id} value={member.id} textValue={label}>
-              <Choice icon={<Avatar name={member.display_name} color={member.color} />} label={label} />
+            <SelectItem key={member.id} value={member.id} textValue={name}>
+              <Choice icon={<Avatar name={member.display_name} color={member.color} />} label={name} />
             </SelectItem>
           )
         })}
       </SelectContent>
     </Select>
+  )
+}
+
+export function OwnerFilter({ className }: { className?: string }) {
+  const owner = useOwnerFilter()
+  const setOwnerFilter = useStore((s) => s.setOwnerFilter)
+  return (
+    <MemberSelect
+      value={owner}
+      onValueChange={setOwnerFilter}
+      label="Session owner"
+      tip="Show one person's sessions. Needs you always lists what needs you."
+      className={className}
+    />
   )
 }
 

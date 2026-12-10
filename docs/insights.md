@@ -16,8 +16,8 @@ blocks of tiles, each with a daily chart:
 **Team statistics** counts every member's, with each member's color in the
 chart. The **Member** selector beside Team statistics narrows it to one
 member's sessions in the workspaces you can see; **Everyone** shows them all.
-`cfd cost --runs` lists the same spend per member and session from a
-terminal ([teams.md](teams.md#work-together)). Below them:
+`cfd cost --runs` lists one workspace's all-time spend per member and
+session from a terminal ([teams.md](teams.md#work-together)). Below them:
 
 | Section | What it shows |
 | --- | --- |

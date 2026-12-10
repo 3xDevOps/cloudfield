@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { MemberSelect } from '@/components/owner-filter'
 import { PageBody } from '@/components/ui/page-body'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -34,22 +35,6 @@ function WorkspaceSelect({ workspace, onWorkspace }: { workspace: string; onWork
       <SelectContent>
         <SelectItem value={all}>All workspaces</SelectItem>
         {workspaces.map((w) => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)}
-      </SelectContent>
-    </Select>
-  )
-}
-
-function MemberSelect({ member, onMember }: { member: string; onMember: (id: string) => void }) {
-  const members = useStore(useShallow((s) => Object.values(s.members).filter((m) => !m.pending)))
-  const sorted = [...members].sort((a, b) => a.display_name.localeCompare(b.display_name))
-  return (
-    <Select value={member || all} onValueChange={(value) => onMember(value === all ? '' : value)}>
-      <SelectTrigger aria-label="Member" className="w-40 max-w-full">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={all}>Everyone</SelectItem>
-        {sorted.map((m) => <SelectItem key={m.id} value={m.id}>{m.display_name}</SelectItem>)}
       </SelectContent>
     </Select>
   )
@@ -208,7 +193,7 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
               <StatsSection title="My statistics" load={waiting ? { kind: 'loading' } : mine.load} onRetry={() => void mine.read()} team={false} agentNames={agentNames} />
               <StatsSection
                 title="Team statistics"
-                actions={memberFilter ? <MemberSelect member={member} onMember={setMember} /> : undefined}
+                actions={memberFilter ? <MemberSelect value={member} onValueChange={setMember} label="Member" tip="Show one member's statistics in the workspaces you can see." /> : undefined}
                 load={waiting ? { kind: 'loading' } : team.load}
                 onRetry={() => void team.read()}
                 team
