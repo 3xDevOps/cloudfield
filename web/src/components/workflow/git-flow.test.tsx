@@ -144,6 +144,18 @@ it('offers no merge on another member’s protected run', async () => {
   expect(card.queryByRole('button', { name: 'Squash and merge' })).toBeNull()
 })
 
+it('stops reading the branch once the session falls asleep, and drops the error its sandbox gave', async () => {
+  vi.mocked(api.runGitLog).mockRejectedValue(new Error('run.git.log: scheduler: the session has no live environment: the sandbox is stopping, gone or paused'))
+  const record = renderCard()
+  const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
+  await card.findByRole('alert')
+  const reads = vi.mocked(api.runGitLog).mock.calls.length
+  useStore.getState().patchRun(record.id, { asleep_since: '2026-10-20T11:00:00Z' })
+  await waitFor(() => expect(card.queryByRole('alert')).toBeNull())
+  useStore.setState((s) => ({ gitSeq: { ...s.gitSeq, [record.id]: (s.gitSeq[record.id] ?? 0) + 1 } }))
+  expect(vi.mocked(api.runGitLog).mock.calls.length).toBe(reads)
+})
+
 it('shows the server’s error for the branch verbatim', async () => {
   vi.mocked(api.runGitLog).mockRejectedValue(new Error('run.git.log: fatal: ambiguous argument \'main\': unknown revision'))
   renderCard()

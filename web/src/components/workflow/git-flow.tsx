@@ -24,7 +24,7 @@ import {
   checkCounts, chooseAction, headRow, layoutGraph, prTone, prWord, readiness, resolvePrompt,
   type ActionKind, type GitGraph, type HeadRow, type Readiness,
 } from '@/store/git-flow'
-import { useCapability, useSelf } from '@/store/hooks'
+import { useAwake, useCapability, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
 type AgentSend = ReturnType<typeof useAgentSend>
@@ -86,8 +86,9 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const caps = useCapability()
   const self = useSelf(run.workspace_id)
   const live = run.status === 'running' || run.status === 'needs-attention'
-  const tracked = usePullRequest(run, live && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback'))
-  const reads = live && caps.hasMethod('run.git.log')
+  const awake = useAwake(run)
+  const tracked = usePullRequest(run, awake && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback'))
+  const reads = awake && caps.hasMethod('run.git.log')
   const logged = useGitLog(run.id, reads)
   const [expanded, setExpanded] = useState(false)
   const [open, setOpen] = useState(false)
@@ -120,7 +121,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const conflicted = ready.items.find((entry) => entry.key === 'conflicts' && entry.state === 'blocked')
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   // The server checks steering as well as push before a merge, as for the agent's own checkout.
-  const publish = live && allowed('push', self) && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const publish = awake && allowed('push', self) && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const action = chooseAction(current, pr, ready, {
     publish,
     create: caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.create'),
@@ -142,9 +143,10 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
     acting === 'merge' ? `Merging #${pr?.number} into ${base}…`
       : acting === 'resolve' ? `Sending the conflict list to ${agentName}…`
         : queued && pr?.state === 'open' ? queued
-          : said?.text ?? (logged.reading && !log ? 'Reading the branch…' : summary || (live ? 'Not checked yet' : 'The session is not live; its branch is not read.'))
+          : said?.text ?? (logged.reading && !log ? 'Reading the branch…' : summary || (awake ? 'Not checked yet' : live ? `The session is ${run.asleep_since ? 'asleep' : 'paused'}; its branch is read when it runs again.` : 'The session is not live; its branch is not read.'))
   const announced = useAnnounced(status)
-  const errors = [logged.error, tracked.error, feedback?.error].filter((entry): entry is string => !!entry)
+  // A read that failed as the session paused or fell asleep is about the sandbox, not the branch.
+  const errors = awake ? [logged.error, tracked.error, feedback?.error].filter((entry): entry is string => !!entry) : []
 
   if (!reads && !log && !pr && !errors.length) return null
 
