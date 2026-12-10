@@ -71,3 +71,25 @@ func TestSweepScratchRemovesOnlyOrphans(t *testing.T) {
 		t.Errorf("account config of a removed sidecar = %v, want it removed", err)
 	}
 }
+
+func TestTheScratchSweepKeepsAStateDiskWhoseRowExists(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ended := createStatusRun(t, e, domain.RunMerged)
+	old := time.Now().Add(-2 * scratchOrphanAge)
+	for _, run := range []domain.RunID{ended.ID, "run-gone", "run-young"} {
+		disk := e.makeStateDisk(t, run)
+		if run != "run-young" {
+			if err := os.Chtimes(disk, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	e.sched.sweepScratch(t.Context())
+	for run, want := range map[domain.RunID]bool{ended.ID: true, "run-gone": false, "run-young": true} {
+		_, err := os.Stat(filepath.Join(e.sched.vmDatabasesRoot(), string(run)))
+		if (err == nil) != want {
+			t.Errorf("state disk of %s exists = %v, want %v", run, err == nil, want)
+		}
+	}
+}

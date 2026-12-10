@@ -760,8 +760,9 @@ A closed session has ended but keeps its container, and so the login, for
 [Standard](harnesses.md#modes-and-what-the-session-container-does) session's
 container on a Docker host. **Free
 sandbox…** on the session in the dashboard removes it sooner;
-`cloudfield delete <session-id>` does too, with the session's checkout and
-transcript. For teammates' sessions, `cloudfield agent logins share <name>
+`cloudfield delete <session-id>` does too, with the session's checkout,
+transcript and the agent's own files of its conversation
+([privacy.md](privacy.md#agents-conversation-files)). For teammates' sessions, `cloudfield agent logins share <name>
 off` moves their running ones off the login; their kept containers wait for
 someone who may stop those sessions to free them
 ([who can act](security.md#who-can-see-and-act-on-a-session)), or for the

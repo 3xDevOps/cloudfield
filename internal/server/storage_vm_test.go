@@ -38,7 +38,7 @@ func TestVMStorageOwners(t *testing.T) {
 	want := []struct{ ownerKind, ownerID, reason string }{
 		{"run", string(run.ID), "Active session"},
 		{"run", string(run.ID), "Memory file of a session VM that has slept, which a woken VM keeps running from; deleted when the VM stops or is deleted"},
-		{"run", string(run.ID), "Agent databases of a session VM; deleted with the session's VM, kept across an account move"},
+		{"run", string(run.ID), "Agent databases of a session VM; kept across its VMs, deleted with the session"},
 		{"member", string(admin.ID), "Environment VM disks, with what the member installed; deleted when the environment is removed"},
 		{"member", string(admin.ID), "VM that installs the assistant's agent; deleted when the install ends"},
 		{"member", string(admin.ID), "Assistant VM disks; deleted when the member's assistant is removed"},
