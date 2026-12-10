@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
@@ -154,14 +156,18 @@ func removeCarried(home *os.Root, created []string) error {
 	return errors.Join(errs...)
 }
 
-// RemoveConversation removes from member's home what patterns match once
-// placeholder in them is id. A pattern is home-relative, as path.Match
-// takes it. Nothing matching is not an error, and nothing reached through a
-// symlink is removed. The id names what is deleted, so it must be one an
-// agent that could write this home reported.
-func (m *Manager) RemoveConversation(member domain.MemberID, patterns []string, placeholder, id string) error {
+// RemoveConversation removes from member's home what the agent's
+// ConversationFiles match once SessionPlaceholder in them is id, leaving
+// anything made before since. Nothing matching is not an error, and nothing
+// reached through a symlink is removed. The id names what is deleted, so it
+// must be one an agent that could write this home reported; one the agent's
+// ConversationID does not match removes nothing.
+func (m *Manager) RemoveConversation(member domain.MemberID, agent harness.Profile, id string, since time.Time) error {
 	if !domain.ValidAgentSessionID(id) {
 		return fmt.Errorf("memberhome: %q is not a conversation id", id)
+	}
+	if agent.ConversationID == nil || !agent.ConversationID.MatchString(id) {
+		return nil
 	}
 	home, err := m.openExistingHome(member)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -172,13 +178,13 @@ func (m *Manager) RemoveConversation(member domain.MemberID, patterns []string, 
 	}
 	defer func() { _ = home.Close() }()
 	defer m.lock(string(member))()
-	for _, pattern := range patterns {
-		matches, err := fs.Glob(home.FS(), strings.ReplaceAll(pattern, placeholder, id))
+	for _, pattern := range agent.ConversationFiles {
+		matches, err := fs.Glob(home.FS(), strings.ReplaceAll(pattern, harness.SessionPlaceholder, id))
 		if err != nil {
 			return fmt.Errorf("memberhome: conversation pattern %q: %w", pattern, err)
 		}
 		for _, match := range matches {
-			if err := removeUnlinked(home, match); err != nil {
+			if err := removeUnlinked(home, match, since); err != nil {
 				return fmt.Errorf("memberhome: remove %s of conversation %s from member %s: %w", match, id, member, err)
 			}
 		}
@@ -186,7 +192,7 @@ func (m *Manager) RemoveConversation(member domain.MemberID, patterns []string, 
 	return nil
 }
 
-func removeUnlinked(home *os.Root, rel string) error {
+func removeUnlinked(home *os.Root, rel string, since time.Time) error {
 	parent, err := rootfs.OpenRoot(home, path.Dir(rel))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, rootfs.ErrWrongType) {
 		return nil
@@ -195,5 +201,9 @@ func removeUnlinked(home *os.Root, rel string) error {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
+	old, err := bornBefore(parent, path.Base(rel), since)
+	if err != nil || old {
+		return err
+	}
 	return parent.RemoveAll(path.Base(rel))
 }

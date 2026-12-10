@@ -484,7 +484,11 @@ account owner's home, whose `~/.omp/agent` the session mounts:
 Deleting a session (`cloudfield delete <session-id>`) deletes the files of
 the conversation it recorded, for these four agents, unless another session
 records the same conversation: a person can open any of their conversations
-from the agent's own resume list. An oh-my-pi conversation on Docker is
+from the agent's own resume list. It deletes only files and folders named by
+an id of the form the agent gives conversations, a UUID, and made after the
+session was created, by their birth time. A conversation begun before the
+session, such as one it resumed, stays, as does everything on a file system
+that records no birth time. An oh-my-pi conversation on Docker is
 deleted from the home of the account the session is on when it is deleted:
 one written before the session moved to another account stays in the home
 of the account it was written on. Files every conversation shares keep what
