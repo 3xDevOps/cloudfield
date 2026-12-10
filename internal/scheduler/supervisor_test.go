@@ -17,6 +17,61 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
+// Under go test the staged server binary a supervisor starts its children
+// through is this test binary.
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == TerminalChildCommand {
+		fmt.Fprintln(os.Stderr, TerminalChild(os.Args[2:]))
+		os.Exit(1)
+	}
+}
+
+// withoutBash makes the supervisor's login shell /bin/sh, as on an image
+// that has no bash.
+func withoutBash(argv []string) []string {
+	argv = slices.Clone(argv)
+	argv[2] = strings.ReplaceAll(argv[2], "/bin/bash", "/no/bash")
+	return argv
+}
+
+// Ctrl-C stops a command typed in the login shell, and the shell reads the
+// next line.
+func TestSupervisorShellCommandStopsAtCtrlC(t *testing.T) {
+	t.Parallel()
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range []string{"bash", "sh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			state := filepath.Join(dir, "state")
+			argv := supervisorCommand(filepath.Join(dir, "next-command"), state, testBinary, "", nil)
+			if shell == "sh" {
+				argv = withoutBash(argv)
+			}
+			p := startTestPTYProcess(t, argv)
+			defer func() {
+				_ = p.cmd.Process.Kill()
+				_ = p.master.Close()
+			}()
+			if _, err := p.master.Write([]byte("sleep 3607\n")); err != nil {
+				t.Fatal(err)
+			}
+			job := terminalJobCommand(state)
+			waitFor(t, "the command to hold the terminal", func() bool {
+				out, _ := exec.Command(job[0], job[1:]...).Output()
+				return strings.TrimSpace(string(out)) == "sleep"
+			})
+			if _, err := p.master.Write([]byte("\x03printf 'after-%s\\n' interrupt\n")); err != nil {
+				t.Fatal(err)
+			}
+			p.waitForOutput(t, "after-interrupt")
+		})
+	}
+}
+
 // TestSupervisorSwapsItsChild drives the real supervisor script on a PTY
 // through the swaps a mode switch asks for: the agent for a resumed command,
 // that command's exit, a login shell, and a child that ignores SIGTERM.
@@ -163,35 +218,49 @@ func TestSupervisorLeavesAShellWhenTheResumeFailsAtOnce(t *testing.T) {
 
 // Resume starts the agent over the login shell an exit left. That shell
 // took the terminal's foreground, and the command that replaces it must
-// read what is typed next.
+// read what is typed next. bash gives the foreground back as the swap ends
+// it; sh, the login shell of an image with no bash, does not.
 func TestSupervisorGivesTheTerminalToACommandStartedOverTheShell(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
-	p := startTestPTYProcess(t, supervisorCommand(next, state, "", "", []string{"/bin/sh", "-c", "exit 0"}))
-	defer func() {
-		_ = p.cmd.Process.Kill()
-		_ = p.master.Close()
-	}()
-	p.waitForOutput(t, "[cloudfield] the agent exited with code 0.")
-	if _, err := p.master.Write([]byte("printf 'shell-%s\\n' up\n")); err != nil {
+	testBinary, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	p.waitForOutput(t, "shell-up")
-	body := "printf 'agent-%s\\n' back; IFS= read -r line; printf 'agent-got:%s\\n' \"$line\"; exec sleep 3606\n"
-	if err := os.WriteFile(next, []byte("# n1\n"+body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.cmd.Process.Signal(syscall.SIGALRM); err != nil {
-		t.Fatal(err)
-	}
-	p.waitForOutput(t, "agent-back")
-	if _, err := p.master.Write([]byte("typed-to-the-agent\n")); err != nil {
-		t.Fatal(err)
-	}
-	p.waitForOutput(t, "agent-got:typed-to-the-agent")
-	if got, _ := os.ReadFile(state); string(got) != "n1 started\n" {
-		t.Fatalf("state once the command runs = %q", got)
+	for _, shell := range []string{"bash", "sh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+			argv := supervisorCommand(next, state, testBinary, "", []string{"/bin/sh", "-c", "exit 0"})
+			if shell == "sh" {
+				argv = withoutBash(argv)
+			}
+			p := startTestPTYProcess(t, argv)
+			defer func() {
+				_ = p.cmd.Process.Kill()
+				_ = p.master.Close()
+			}()
+			p.waitForOutput(t, "[cloudfield] the agent exited with code 0.")
+			if _, err := p.master.Write([]byte("printf 'shell-%s\\n' up\n")); err != nil {
+				t.Fatal(err)
+			}
+			p.waitForOutput(t, "shell-up")
+			body := "printf 'agent-%s\\n' back; IFS= read -r line; printf 'agent-got:%s\\n' \"$line\"; exec sleep 3606\n"
+			if err := os.WriteFile(next, []byte("# n1\n"+body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.cmd.Process.Signal(syscall.SIGALRM); err != nil {
+				t.Fatal(err)
+			}
+			p.waitForOutput(t, "agent-back")
+			if _, err := p.master.Write([]byte("typed-to-the-agent\n")); err != nil {
+				t.Fatal(err)
+			}
+			p.waitForOutput(t, "agent-got:typed-to-the-agent")
+			if got, _ := os.ReadFile(state); string(got) != "n1 started\n" {
+				t.Fatalf("state once the command runs = %q", got)
+			}
+		})
 	}
 }
 
@@ -223,13 +292,18 @@ func TestSupervisorRecordsThatItsAgentExited(t *testing.T) {
 	})
 }
 
-// testReporter is a stand-in for the staged server binary that appends its
-// arguments to the file it returns, one call a line.
+// testReporter is a stand-in for the staged server binary that appends the
+// arguments of each report to the file it returns, one call a line.
 func testReporter(t *testing.T) (command, calls string) {
 	t.Helper()
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	command, calls = filepath.Join(dir, "reporter"), filepath.Join(dir, "calls")
-	if err := os.WriteFile(command, []byte("#!/bin/sh\necho \"$*\" >> "+shellquote.QuoteAlways(calls)+"\n"), 0o755); err != nil {
+	script := "#!/bin/sh\n[ \"$1\" != " + TerminalChildCommand + " ] || exec " + shellquote.QuoteAlways(testBinary) + " \"$@\"\necho \"$*\" >> " + shellquote.QuoteAlways(calls) + "\n"
+	if err := os.WriteFile(command, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return command, calls

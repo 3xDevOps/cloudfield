@@ -3,10 +3,16 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -55,6 +61,9 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 // A command that exits on its own, with any status, is followed by a login
 // shell: the supervisor calls the staged server binary, which tells the
 // server to read the state, and prints one line.
+//
+// Every child is started through the staged server binary's TerminalChild
+// where that binary has it, which one run of true through it tells.
 const supervisorScript = `exec 3<&0
 rm -f "$state_file"
 nl='
@@ -108,6 +117,11 @@ trap 'request_shutdown USR1 0' USR1
 trap 'request_shutdown USR2 1' USR2
 trap request_swap ALRM
 
+terminal_child=
+if "$reporter" "` + TerminalChildCommand + `" true </dev/null >/dev/null 2>&1; then
+	terminal_child=1
+fi
+
 run_child() {
 	child_signal=$1
 	shift
@@ -115,6 +129,7 @@ run_child() {
 	if [ -n "$pending_signal" ]; then
 		exit "$pending_status"
 	fi
+	[ -z "$terminal_child" ] || set -- "$reporter" "` + TerminalChildCommand + `" "$@"
 	"$@" <&3 &
 	child=$!
 	if [ -n "$pending_signal" ]; then
@@ -187,6 +202,37 @@ do
 		run_child HUP /bin/sh -l
 	fi
 done`
+
+// TerminalChildCommand is the staged server binary's subcommand that runs
+// TerminalChild.
+const TerminalChildCommand = "terminal-child"
+
+// TerminalChild replaces this process with argv, as a terminal emulator
+// starts a program: SIGINT and SIGQUIT at their defaults and its process
+// group in the foreground of the terminal on stdin. The supervisor's shell
+// has no job control, so it can do neither: it starts a child ignoring both
+// signals, which a login shell passes on to every command typed in it, and
+// a login shell that a swap killed may have kept the foreground for its own
+// group, which stops the next child at its first read.
+//
+// exec resets a caught signal to its default and keeps an ignored one, so
+// catching the three is what clears them.
+func TerminalChild(argv []string) error {
+	if len(argv) == 0 {
+		return fmt.Errorf("usage: %s <command> [argument...]", TerminalChildCommand)
+	}
+	file, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	// Taking the foreground from a background group raises SIGTTOU, which
+	// stops the whole group unless it is ignored. Stdin is not a terminal
+	// for a run with none, and then there is no foreground to take.
+	signal.Ignore(unix.SIGTTOU)
+	_ = unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, unix.Getpgrp())
+	signal.Notify(make(chan os.Signal, 1), unix.SIGINT, unix.SIGQUIT, unix.SIGTTOU)
+	return fmt.Errorf("start %s: %w", file, syscall.Exec(file, argv, os.Environ()))
+}
 
 // PID 1 is Docker's init, which forwards the signal to the supervisor. The
 // state file is written before the signal, by cat, whose error names the
@@ -274,7 +320,7 @@ for stat in /proc/[0-9]*/stat; do
 	set -- ${line##*) }
 	[ "$5" = "$tty" ] && [ "$6" -gt 0 ] 2>/dev/null && [ "$3" = "$6" ] || continue
 	case $comm in
-	bash | sh | dash | zsh | fish | ash | ksh | mksh) ;;
+	bash | sh | dash | zsh | fish | ash | ksh | mksh | aether-server) ;;
 	*) printf '%s\n' "$comm"; exit 0 ;;
 	esac
 done`

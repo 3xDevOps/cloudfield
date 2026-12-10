@@ -50,6 +50,7 @@ func running(ps, cmd string) bool {
 // a real container, under busybox's sh and, with AETHER_ACP_IMAGE set,
 // under the standard image's, and swaps its child through the swap exec.
 func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
+	server := buildStatic(t, "./cmd/aether-server", "aether-server")
 	images := []string{"busybox:1.36"}
 	if image := os.Getenv("AETHER_ACP_IMAGE"); image != "" {
 		images = append(images, image)
@@ -65,8 +66,11 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 			defer cancel()
 			cid, err := docker.Create(ctx, runtime.Spec{
 				Name: "switch-" + strings.ToLower(rand.Text()[:8]), Image: image, TTY: true,
-				Command:     wrapTUICommand(coordtransport.MountDir, []string{"sleep", "3601"}),
-				Mounts:      []runtime.Mount{{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true}},
+				Command: wrapTUICommand(coordtransport.MountDir, []string{"sleep", "3601"}),
+				Mounts: []runtime.Mount{
+					{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true},
+					{HostPath: server, ContainerPath: coordtransport.BinaryPath, ReadOnly: true},
+				},
 				CreationKey: rand.Text(),
 			})
 			if err != nil {
@@ -153,8 +157,8 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFor(t, "the program in the terminal to be named", func() bool { return job() == "sleep" })
-			end := `for f in /proc/[0-9]*/cmdline; do p=${f#/proc/}; if [ "$(tr '\0' ' ' < "$f")" = "/bin/sleep 3605 " ]; then kill "${p%/cmdline}"; fi; done`
-			if _, _, _, err := docker.Exec(ctx, cid, []string{"/bin/sh", "-c", end}, ""); err != nil {
+			// Ctrl-C stops it, as in any terminal.
+			if _, err := att.Stdin().Write([]byte("\x03")); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "the shell back at its prompt", func() bool { return job() == "" })
@@ -162,18 +166,16 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 			// must read what is typed next. bash, as it ends, gives the
 			// terminal back to the supervisor's process group; busybox's
 			// sh does not.
-			if code, _, _, err := docker.Exec(ctx, cid, []string{"test", "-x", "/bin/bash"}, ""); err == nil && code == 0 {
-				if err := swap("n4b", "IFS= read -r line; printf '%s' \"$line\" > /tmp/typed; exec sleep 3604\n", time.Second); err != nil {
-					t.Fatalf("swap to a command over the login shell: %v", err)
-				}
-				if _, err := att.Stdin().Write([]byte("typed-to-the-agent\n")); err != nil {
-					t.Fatal(err)
-				}
-				waitFor(t, "the command started over the shell to read the terminal", func() bool {
-					_, typed, _, err := docker.Exec(ctx, cid, []string{"cat", "/tmp/typed"}, "")
-					return err == nil && typed == "typed-to-the-agent"
-				})
+			if err := swap("n4b", "IFS= read -r line; printf '%s' \"$line\" > /tmp/typed; exec sleep 3604\n", time.Second); err != nil {
+				t.Fatalf("swap to a command over the login shell: %v", err)
 			}
+			if _, err := att.Stdin().Write([]byte("typed-to-the-agent\n")); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the command started over the shell to read the terminal", func() bool {
+				_, typed, _, err := docker.Exec(ctx, cid, []string{"cat", "/tmp/typed"}, "")
+				return err == nil && typed == "typed-to-the-agent"
+			})
 			if err := swap("n5", "", 0); err != nil {
 				t.Fatalf("swap to a login shell: %v", err)
 			}

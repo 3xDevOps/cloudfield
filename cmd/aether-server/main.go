@@ -57,6 +57,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "dev-exec" {
 		os.Exit(devExec(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == scheduler.TerminalChildCommand {
+		exitOn(scheduler.TerminalChild(os.Args[2:]))
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == acpkeeper.Command {
 		os.Exit(acpKeeper(os.Args[2:]))
 	}
