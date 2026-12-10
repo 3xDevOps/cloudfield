@@ -455,14 +455,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
           </>
         )}
         leadingAction={subsessions > 0 && (
-          <span className="flex shrink-0 items-center gap-2 pl-2">
+          <span className="flex shrink-0 items-center pl-2">
             <StatusDot tone={toneOf({ state, wait })} />
-            <span
-              data-slot="owner-mark"
-              aria-hidden
-              style={{ backgroundColor: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
-              className="-mx-1 h-1.75 w-1.5 shrink-0 bg-icon-faint [clip-path:polygon(0_0,100%_50%,0_100%)]"
-            />
             <Button
               variant="ghost"
               size="icon-sm"
@@ -472,9 +466,15 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
                 event.stopPropagation()
                 onToggle?.()
               }}
-              className="-mr-2"
+              // The box stays 14px so the mark sits where other rows draw it; the hit area grows back over the dot instead.
+              className="-mr-2 size-3.5 after:-inset-y-1.25 after:-left-2.5 coarse:size-3.5 coarse:after:-inset-y-3.75 coarse:after:-left-4.5"
             >
-              <ChevronRight className={cn(chevronTurn, expanded && 'rotate-90')} />
+              <span
+                data-slot="owner-mark"
+                aria-hidden
+                style={{ backgroundColor: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
+                className={cn('h-1.75 w-1.5 bg-icon-faint [clip-path:polygon(0_0,100%_50%,0_100%)]', chevronTurn, expanded && 'rotate-90')}
+              />
             </Button>
           </span>
         )}
