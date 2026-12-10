@@ -221,7 +221,8 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 // running turn: behind_turn_steerable when the agent can take it into that
 // turn now, and behind_turn_since once it has waited there for
 // collab.QueuedBehindTurnAfter at now, by the session's clock as the notice
-// goes. It reads each run's queue once.
+// goes. It reads each run's queue once. One queued in a session with no
+// conversation open is behind no turn: it is marked awaits_conversation.
 func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) {
 	queues := map[string]map[string]acphost.Behind{}
 	for i := range messages {
@@ -239,6 +240,7 @@ func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) 
 		}
 		behind, ok := queue[m.ID]
 		if !ok {
+			m.AwaitsConversation = s.cfg.Runs.Sleep(domain.RunID(m.RunID)).ConversationError != ""
 			continue
 		}
 		m.BehindTurnSteerable = behind.Steerable

@@ -160,6 +160,9 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	if m.BehindTurnSince != "" {
 		row["behind_turn_since"] = m.BehindTurnSince
 	}
+	if m.AwaitsConversation {
+		row["awaits_conversation"] = true
+	}
 	out["message"] = row
 	untrusted := map[string]any{}
 	summary := fmt.Sprintf("Your message to session %s with that idempotency_key is %s.", r.ID, m.State)
@@ -172,6 +175,8 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			summary += fmt.Sprintf(" It is queued behind a turn running since %s.", m.BehindTurnSince)
 		}
 		switch {
+		case m.AwaitsConversation:
+			summary += " The session has no conversation open, since its agent did not restore the last one: the message reaches the agent once a person chooses Retry or Start a new conversation on the session's page. Do not send it again."
 		case m.BehindTurnSteerable:
 			summary += " While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true delivers it into that turn now; only its sender can, and a new key would send it twice."
 		case m.BehindTurnSince != "":

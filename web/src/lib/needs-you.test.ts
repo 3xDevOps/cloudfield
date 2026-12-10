@@ -231,6 +231,8 @@ describe('needs you conditions', () => {
     expect(hit?.id).toBe('conversation')
     expect(hit?.reason(shell, owner)).toBe(`Agent not running: ${exited}`)
     expect(hit?.state(shell)).toBe('not-running')
+    expect(hit?.target(shell)).toBe('run')
+    expect(hit?.action(shell).label).toBe('Open')
     expect(needsYou(shell, stateContext({ viewerID: bob.id, viewerRole: bob.role }))).toBeUndefined()
     expect(needsYou({ ...shell, paused: true }, owner)).toBeUndefined()
   })

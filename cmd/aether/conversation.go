@@ -28,11 +28,12 @@ func runConversation(args []string) error {
 // openConversation says what action did. After a refusal it says why the
 // session has no conversation open and how to open one.
 func openConversation(c *protocol.Client, w io.Writer, runID, action string) error {
-	err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: runID, Action: action}, nil)
+	var res protocol.RunConversationResult
+	err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: runID, Action: action}, &res)
 	r, getErr := getRun(c, runID)
 	if err != nil {
 		if getErr == nil {
-			_ = printConversation(w, r)
+			_ = printConversation(w, r, !denied(err))
 		}
 		return runNotFound(runID, err)
 	}
@@ -40,12 +41,13 @@ func openConversation(c *protocol.Client, w io.Writer, runID, action string) err
 		return fmt.Errorf("%s session %s succeeded; reading its status failed: %w", protocol.MethodRunConversation, runID, getErr)
 	}
 	done := "session %s restored its conversation\n"
+	anew := action == protocol.RunConversationNew || res.Opened == protocol.RunConversationNew
 	switch {
-	case standardRun(r) && action == protocol.RunConversationNew:
+	case standardRun(r) && anew:
 		done = "session %s started its agent on a new conversation\n"
 	case standardRun(r):
 		done = "session %s started its agent on the conversation it records\n"
-	case action == protocol.RunConversationNew:
+	case anew:
 		done = "session %s started a new conversation\n"
 	}
 	_, err = fmt.Fprintf(w, done, runID)
@@ -76,9 +78,16 @@ func conversationCommands(r protocol.Run) []string {
 		fmt.Sprintf(named("cloudfield attach %s    # opens its terminal: the agent's last output, then a shell"), r.ID))
 }
 
-// printConversation says why r has no conversation open and how to open
-// one; it prints nothing while r has its conversation open.
-func printConversation(w io.Writer, r protocol.Run) error {
+// denied reports a refusal for want of a permission. The commands that open
+// a conversation need the one to steer, so they are not printed after it.
+func denied(err error) bool {
+	var perr *protocol.Error
+	return errors.As(err, &perr) && perr.Code == protocol.CodeDenied
+}
+
+// printConversation says why r has no conversation open and, with commands,
+// how to open one; it prints nothing while r has its conversation open.
+func printConversation(w io.Writer, r protocol.Run, commands bool) error {
 	if r.ConversationError == "" {
 		return nil
 	}
@@ -88,6 +97,9 @@ func printConversation(w io.Writer, r protocol.Run) error {
 	}
 	if _, err := fmt.Fprintf(w, "%s: %s\n", state, printable(r.ConversationError)); err != nil {
 		return err
+	}
+	if !commands {
+		return nil
 	}
 	for _, line := range conversationCommands(r) {
 		if _, err := fmt.Fprintln(w, "  "+line); err != nil {

@@ -978,6 +978,18 @@ type RunConversationParams struct {
 	Action string `json:"action"`
 }
 
+// RunConversationRestored is RunConversationResult.Opened when the
+// conversation the session recorded is open again.
+const RunConversationRestored = "restored"
+
+// RunConversationResult.Opened is RunConversationRestored or
+// RunConversationNew: a retry starts a new conversation too when the
+// session records none to restore. A server from before the field sends
+// none.
+type RunConversationResult struct {
+	Opened string `json:"opened"`
+}
+
 // RunSeenParams: run.seen is open to any member who may view the run.
 type RunSeenParams struct {
 	RunID string `json:"run_id"`

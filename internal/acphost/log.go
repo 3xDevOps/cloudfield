@@ -605,6 +605,31 @@ func LoggedRequestRPCs(log *Log) (ids map[string]bool, ok bool) {
 	}
 }
 
+// Unprompted reports whether the log shows that no turn started since its
+// last reset. A turn's start is logged before its prompt is sent, so the
+// conversation opened there was sent none. It is false when the log cannot
+// be read that far back.
+func Unprompted(log *Log) bool {
+	for before := int64(math.MaxInt64); ; {
+		page, err := log.History(before, 512)
+		if err != nil {
+			return false
+		}
+		if len(page.Items) == 0 {
+			return !page.TruncatedBefore
+		}
+		for i := len(page.Items) - 1; i >= 0; i-- {
+			switch page.Items[i].Kind {
+			case KindReset:
+				return true
+			case KindTurnStart:
+				return false
+			}
+		}
+		before = page.Items[0].Seq
+	}
+}
+
 // Answered reports whether the agent answered a prompt since the log's last
 // reset other than by failing it, as it does when it refuses one.
 func Answered(log *Log) bool {

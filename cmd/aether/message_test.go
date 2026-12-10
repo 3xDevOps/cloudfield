@@ -64,7 +64,7 @@ func TestAHeldMessageSaysWhyItIsQueued(t *testing.T) {
 		}
 		var want bytes.Buffer
 		want.WriteString("message m1 sent to session r1, queued until " + until + "\n")
-		if err := printConversation(&want, r); err != nil {
+		if err := printConversation(&want, r, true); err != nil {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer

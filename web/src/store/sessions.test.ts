@@ -2,7 +2,7 @@ import type { Event } from '@/lib/types'
 import { createRootStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { workSummary } from '@/store/session-steps'
-import { readSessionLog, rowsForRun, type SessionRow } from '@/store/sessions'
+import { deliveryOf, readSessionLog, rowsForRun, type SessionRow } from '@/store/sessions'
 import { alice, bob, fakeApi, roomMessage, run } from '@/test/fixtures'
 
 let seq = 0
@@ -19,6 +19,13 @@ function rows(over: Parameters<typeof rowsForRun>[0]): Omit<SessionRow, 'id' | '
 }
 
 describe('session rows', () => {
+  it('words a message held for a conversation as waiting for one, not as queued', () => {
+    const held = roomMessage({ id: 'msg_1', kind: 'steer_request', state: 'sent', agent_delivery: 'queued' })
+    expect(deliveryOf(held).delivery).toBe('Queued')
+    expect(deliveryOf({ ...held, awaits_conversation: true }).delivery).toBe('Waits for a conversation')
+  })
+
+
   it('folds consecutive tool calls into one closed block of verb-first steps', () => {
     const events = [
       event('run.agent', { kind: 'tool_call', tool: 'Bash', tool_use_id: 't1', detail: 'go test ./...' }, '2026-08-14T10:03:00Z'),

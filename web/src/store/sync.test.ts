@@ -1386,6 +1386,17 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1).toMatchObject({ conversation_error: undefined, conversation_resumable: undefined })
   })
 
+  it('drops why a conversation was not restored when the session ends, for a page that missed its clear', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: { conversation_error: 'restore conversation sess-1: Session not found' } }), fakeApi())
+    await applyEvent(store, statusEvent({ seq: 7, payload: { from: 'needs-attention', to: 'needs-attention', reason: 'plan review', status_seq: 90 } }), fakeApi())
+    expect(store.getState().runs.run_1?.conversation_error).toBeDefined()
+    await applyEvent(store, statusEvent({ seq: 8, payload: { from: 'needs-attention', to: 'completed', status_seq: 91 } }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject({ status: 'completed' })
+    expect(store.getState().runs.run_1?.conversation_error).toBeUndefined()
+  })
+
   it('drops a run.wait.changed reread answered after its connection was replaced', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

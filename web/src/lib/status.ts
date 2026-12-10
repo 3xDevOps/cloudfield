@@ -245,6 +245,11 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
   return state === 'ended' && cause === 'wait-expired' ? 'Stale wait' : stateLabel[state]
 }
 
+/** A session header's state name: its sandbox is fine when only the conversation is missing. */
+export function headerStateName(run: Pick<RunRecord, 'conversation_error'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
+  return run.conversation_error && shown.state === 'disconnected' ? 'Conversation not restored' : stateName(shown)
+}
+
 export function toneOf({ state, wait }: Pick<RunPresentation, 'state' | 'wait'>): Tone {
   if (state !== 'needs-you' && wait?.kind === 'source_unknown') return 'wait-unknown'
   if (state !== 'needs-you' && wait?.kind === 'system_fault') return 'wait-fault'

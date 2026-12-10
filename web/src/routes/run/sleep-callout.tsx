@@ -124,12 +124,19 @@ const opening: Record<ConversationAction, string> = {
   new: 'Starting a new conversation…',
 }
 
+const failedTitle: Record<ConversationAction, string> = {
+  retry: 'Retry failed',
+  new: 'New conversation failed',
+}
+
 /** The agent's error for the conversation it did not restore, Retry, and Start a new conversation once the person confirms it. */
 function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: RunRecord; error: string; maySteer: boolean; opensUp: boolean }) {
   const [busy, setBusy] = useState<ConversationAction>()
   const [error, setError] = useState<string>()
+  const [failed, setFailed] = useState<ConversationAction>()
   const [confirm, setConfirm] = useState(false)
   // A newer failure replaces what the last click showed; an open conversation unmounts this.
+  // The title keeps the click that failed: the server's record of that failure can land after the refusal.
   useEffect(() => {
     setBusy(undefined)
     setError(undefined)
@@ -137,10 +144,12 @@ function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: Run
   const act = async (action: ConversationAction) => {
     setBusy(action)
     setError(undefined)
+    setFailed(undefined)
     try {
       await api.runConversation(run.id, action)
     } catch (err) {
       setError(errorSentence(err))
+      setFailed(action)
       setBusy(undefined)
     }
   }
@@ -159,8 +168,8 @@ function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: Run
     <>
       <CalloutRow
         tone="failed"
-        title="Conversation not restored"
-        inline={failure.replace(/^open the agent conversation: /, '')}
+        title={failed ? failedTitle[failed] : 'Conversation not restored'}
+        inline={failure.replace(/^(?:open the agent conversation: )?(?:restore conversation \S+: )?/, '')}
         opensUp={opensUp}
         actions={maySteer && (
           <>
@@ -186,7 +195,7 @@ function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: Run
           <AlertDialogHeader>
             <AlertDialogTitle>Start a new conversation?</AlertDialogTitle>
             <AlertDialogDescription>
-              The agent starts a new conversation in this sandbox and gets a brief of what the session did, not the earlier conversation. The earlier one cannot be continued after this; the session's timeline keeps its id.
+              The agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

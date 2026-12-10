@@ -638,6 +638,24 @@ func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
 	}
 }
 
+// A message queued for the agent of a session with no conversation open is
+// behind no turn: it is marked as waiting for the conversation.
+func TestRoomListMarksAMessageThatWaitsForAConversation(t *testing.T) {
+	srv := &Server{cfg: Config{Runs: &fakeRuns{conversationErrs: map[domain.RunID]string{"waits": "restore conversation c1: Session not found"}}}}
+	queued := func(id, run string) protocol.RoomMessage {
+		return protocol.RoomMessage{ID: id, RunID: run, State: protocol.RoomMessageSent, AgentDelivery: "queued"}
+	}
+	taken := queued("taken", "waits")
+	taken.AgentDelivery = "delivered"
+	messages := []protocol.RoomMessage{queued("held", "waits"), taken, queued("behind", "open")}
+	srv.markBehindTurn(messages, time.Now())
+	for _, m := range messages {
+		if m.AwaitsConversation != (m.ID == "held") {
+			t.Errorf("%s: awaits_conversation %v", m.ID, m.AwaitsConversation)
+		}
+	}
+}
+
 // A message the member's assistant sends into a session or posts to its room
 // is stored under the member with the assistant's via, which the call cannot
 // name; the dashboard's carries none. A connector named exactly as the mark

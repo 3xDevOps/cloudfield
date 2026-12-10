@@ -29,7 +29,7 @@ import type { AcpSession } from '@/store/sessions'
 import { sessionLease } from '@/store/session-stream'
 import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
-const adapterFailed = ['Enhanced agent failed', 'Enhanced agent exited']
+const adapterFailed = ['Enhanced agent failed', 'Enhanced agent exited', 'Conversation not restored']
 const authError = /authentication required|authrequired|not logged in|not signed in/i
 
 type SessionFailure =
