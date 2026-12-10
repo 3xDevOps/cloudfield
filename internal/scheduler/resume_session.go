@@ -452,7 +452,7 @@ func (s *Scheduler) resumeKept(ctx context.Context, old *domain.Run, entry *supe
 // attention until its agent's next turn.
 func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 	open := *r
-	open.Status, open.Reason, open.Activity = domain.RunNeedsAttention, "", domain.ActivityIdle
+	open.Status, open.Reason, open.Activity = domain.RunNeedsAttention, "", domain.ActivityWaiting
 	open.StartedAt, open.FinishedAt, open.StatusChangedAt = &now, nil, &now
 	if open.Review != "" {
 		open.Review, open.ReviewChangedAt = "", &now

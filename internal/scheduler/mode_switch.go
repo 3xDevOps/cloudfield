@@ -95,9 +95,17 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	}
 	s.mu.Lock()
 	entry := s.runs[run]
+	var refusal error
+	if entry != nil {
+		refusal = entry.noSandboxRefusal()
+	}
 	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("%w: the session has no live sandbox", ErrInvalidTransition)
+	}
+	// Answered before the wait for the lock a build holds.
+	if refusal != nil {
+		return refusal
 	}
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return err
@@ -166,6 +174,8 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 
 func (s *Scheduler) switchableLocked(entry *supervised, mode domain.LaunchMode) error {
 	switch {
+	case s.runs[entry.runID] == entry && entry.noSandbox():
+		return entry.noSandboxRefusal()
 	case s.runs[entry.runID] != entry || entry.containerID == "" || entry.retained || entry.destroyPending ||
 		entry.finalizing || entry.exitObserved || entry.killRequested:
 		return fmt.Errorf("%w: the session's sandbox is not live", ErrInvalidTransition)

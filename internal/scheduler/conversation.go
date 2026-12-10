@@ -115,9 +115,17 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	s.mu.Lock()
 	entry := s.runs[run]
 	asleep := entry != nil && entry.launchMode == domain.LaunchTUI && entry.spare == nil && !entry.asleepSince.IsZero() && !entry.retained
+	var refusal error
+	if entry != nil {
+		refusal = entry.noSandboxRefusal()
+	}
 	s.mu.Unlock()
 	if entry == nil {
 		return false, fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
+	}
+	// Answered before the wait for the lock a build holds.
+	if refusal != nil {
+		return false, refusal
 	}
 	if asleep {
 		wakeCtx := ctx
@@ -135,9 +143,10 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	}
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
-	var refusal error
 	standard := false
 	switch {
+	case s.runs[run] == entry && entry.noSandbox():
+		refusal = entry.noSandboxRefusal()
 	case s.runs[run] != entry || entry.containerID == "" || entry.status.Terminal() || entry.retained || entry.destroyPending || entry.finalizing:
 		refusal = fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	case !entry.asleepSince.IsZero():

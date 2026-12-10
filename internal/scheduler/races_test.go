@@ -156,7 +156,7 @@ func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 		if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
 			t.Fatal("release destroyed the relaunched container")
 		}
-		e.waitStoreStatus(t, run.ID, domain.RunRunning)
+		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
 	}
 }
 

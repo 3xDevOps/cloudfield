@@ -92,6 +92,27 @@ func TestBusyDoesNotCountAPausedRun(t *testing.T) {
 	}
 }
 
+// A session with no sandbox has nothing a restart would cut short. One whose
+// sandbox is being built does: the build.
+func TestARecordWithNoSandboxDoesNotHoldAnUpdateBack(t *testing.T) {
+	t.Parallel()
+	e, rt, run := noSandboxEnv(t)
+	if got := e.sched.Busy(t.Context()); !got.Idle() || got.Paused != 1 || got.Runs != 0 {
+		t.Fatalf("busy with only a session that has no sandbox = %+v; want idle, the session counted with the paused ones", got)
+	}
+	reached, release := rt.holdStart()
+	resumed := make(chan error, 1)
+	go func() { resumed <- e.sched.Resume(t.Context(), run.ID, e.member.ID) }()
+	<-reached
+	if got := e.sched.Busy(t.Context()); got.Idle() || got.Starting == 0 {
+		t.Fatalf("busy while the session's sandbox is built = %+v; want the update to wait for the start", got)
+	}
+	release()
+	if err := <-resumed; err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+}
+
 // An interactive shell has no container to reattach to after a restart, so
 // it holds an update back the way a working run does. The counter's next
 // producer is the member terminal (Step 2); workspace shells are gone.

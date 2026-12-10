@@ -49,9 +49,9 @@ func endedWithNoSandbox(t *testing.T) (*testEnv, *domain.Run) {
 	return e, e.waitStoreStatus(t, run.ID, domain.RunMerged)
 }
 
-func waitSandbox(t *testing.T, s *Scheduler, run domain.RunID, state string) {
+func waitAwake(t *testing.T, s *Scheduler, run domain.RunID) {
 	t.Helper()
-	waitFor(t, "the sandbox of "+string(run)+" to be "+state, func() bool { return s.Sandbox(run).State == state })
+	waitFor(t, "the sandbox of "+string(run)+" to be awake", func() bool { return s.Sandbox(run).State == protocol.SandboxAwake })
 }
 
 // failedStart resumes ended session run on a runtime that starts nothing,
@@ -80,10 +80,10 @@ func TestResumeOfAnEndedSessionBuildsOnItsBranchTip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResumeSession: %v", err)
 	}
-	if reopened.Status != domain.RunNeedsAttention || reopened.FinishedAt != nil || reopened.Branch != ended.Branch || reopened.BaseCommit != ended.BaseCommit {
+	if reopened.Status != domain.RunNeedsAttention || reopened.Activity != domain.ActivityWaiting || reopened.FinishedAt != nil || reopened.Branch != ended.Branch || reopened.BaseCommit != ended.BaseCommit {
 		t.Fatalf("resumed row = %+v; want it open on the branch and fork point it had", reopened)
 	}
-	waitSandbox(t, e.sched, ended.ID, protocol.SandboxAwake)
+	waitAwake(t, e.sched, ended.ID)
 	e.git.mu.Lock()
 	did := slices.Clone(e.git.reopened)
 	e.git.mu.Unlock()
@@ -271,7 +271,7 @@ func TestTheIntentIsOnDiskBeforeTheRowIsClaimed(t *testing.T) {
 		if _, err := e.sched.ResumeSession(ctx, ended.ID, e.member.ID, ResumeOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		waitSandbox(t, e.sched, ended.ID, protocol.SandboxAwake)
+		waitAwake(t, e.sched, ended.ID)
 		e.sched.mu.Lock()
 		sc := e.sched.runs[ended.ID].sidecar()
 		e.sched.mu.Unlock()

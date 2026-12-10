@@ -48,6 +48,8 @@ func (s *Scheduler) tickUpdates(ctx context.Context) {
 //
 // A paused run is frozen. It survives restart like any other container but
 // has nothing running inside it, so it does not hold a deployment back.
+// Neither does a session with no sandbox, which counts with the paused ones;
+// one whose sandbox is being built holds it back as a start does.
 // A live needs-attention run is conservatively working: its agent can
 // resume, and its container and PTY remain available. Completed runs are
 // runtime-terminal and are absent from the active list.
@@ -168,7 +170,7 @@ func (s *Scheduler) working(ctx context.Context) domain.ServerBusy {
 	for _, r := range active {
 		switch {
 		case r.Spare:
-		case s.runs[r.ID] != nil && s.runs[r.ID].paused:
+		case s.runs[r.ID] != nil && (s.runs[r.ID].paused || s.runs[r.ID].noSandbox() && s.runs[r.ID].starting == nil):
 			out.Paused++
 		default:
 			out.Runs++
