@@ -112,10 +112,11 @@ test.describe('a conversation the agent did not restore', () => {
     await expect(form).toBeHidden({ timeout: 60_000 })
     await expect.poll(async () => (await read()).conversation_error ?? '', { timeout: 30_000 }).toBe('')
     rmSync(lost)
-    const answered = await answer.count()
+    // The brief of the earlier conversation rides with this first prompt, so
+    // the mock answers with its recorded turn, not with the one "demo" names.
     const box = page.getByRole('combobox', { name: 'Message the agent' })
-    await box.fill('demo')
+    await box.fill('ping')
     await box.press('Enter')
-    await expect(answer).toHaveCount(answered + 1, { timeout: 60_000 })
+    await expect(log.getByText('pong', { exact: true })).toBeVisible({ timeout: 60_000 })
   })
 })
