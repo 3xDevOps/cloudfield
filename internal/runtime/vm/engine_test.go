@@ -377,7 +377,9 @@ func TestASessionsDatabaseDiskOutlivesItsVM(t *testing.T) {
 	if args = strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "serial=state") {
 		t.Errorf("the replacement VM lacks the database disk:\n%s", args)
 	}
-	// A guest whose vCPUs stopped cannot sync when it is destroyed later.
+	// A guest whose vCPUs stopped cannot sync when it is destroyed later, so
+	// a halt or pause writes its data first, and keeps the page cache its
+	// wake carries on with.
 	for i, stopVCPUs := range []func(context.Context, string) error{h.engine.halt, h.engine.pause} {
 		if i > 0 {
 			h.createStarted("run-a", spec)
@@ -388,8 +390,8 @@ func TestASessionsDatabaseDiskOutlivesItsVM(t *testing.T) {
 		if err := h.engine.destroy(t.Context(), "run-a"); err != nil {
 			t.Fatal(err)
 		}
-		if g := h.guest("run-a"); g.syncs != 2+i {
-			t.Errorf("VM %d: the guest synced %d times by its destroy, want %d", i, g.syncs, 2+i)
+		if g := h.guest("run-a"); g.flushes != 1+i || g.syncs != 1 {
+			t.Errorf("VM %d: by its destroy the guest wrote its data keeping its cache %d times and dropping it %d times, want %d and 1", i, g.flushes, g.syncs, 1+i)
 		}
 	}
 

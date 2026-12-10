@@ -33,8 +33,9 @@ service Guest {
   // the state. The helper and its git service run outside the session.
   rpc FreezeSession(FreezeSessionRequest) returns (FreezeSessionReply);
   // Sync writes every filesystem's dirty data to its disk, then drops the
-  // page cache, before a save. Asked to, it then lists the page frames the
-  // kernel holds free; a list it cannot make is not a failed Sync.
+  // page cache, before a save, or keeps it when asked to. Asked to, it then
+  // lists the page frames the kernel holds free; a list it cannot make is
+  // not a failed Sync.
   rpc Sync(SyncRequest) returns (SyncReply);
   // CacheUse counts what the cache volume has free. A session that leaves
   // both counts as it found them added nothing to its caches.
@@ -239,6 +240,8 @@ message FreezeSessionReply {}
 
 message SyncRequest {
   bool report_free_frames = 1;
+  // A helper older than the field drops the page cache.
+  bool keep_cache = 2;
 }
 
 message SyncReply {

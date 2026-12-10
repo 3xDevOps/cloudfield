@@ -692,6 +692,7 @@ type fakeHelper struct {
 	bootHangs bool
 	syncErr   error
 	syncs     int
+	flushes   int
 	// onSync, when set, runs during each Sync.
 	onSync func()
 	// free is what a Sync asked for the free frames returns, and asked the
@@ -930,6 +931,16 @@ func (g *fakeHelper) Sync(_ context.Context, frameBytes int) (guest.FreeFrames, 
 		free = guest.FreeFrames{}
 	}
 	return free, g.syncErr
+}
+
+func (g *fakeHelper) Flush(context.Context) error {
+	if g.unresponsive {
+		return context.DeadlineExceeded
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.flushes++
+	return g.syncErr
 }
 
 func (g *fakeHelper) CacheUse(context.Context) (guest.CacheUse, error) {

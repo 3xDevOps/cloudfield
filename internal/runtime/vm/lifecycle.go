@@ -337,10 +337,20 @@ func (e *engine) removeSeeds(ctx context.Context, rec *record) {
 
 // syncState writes the guest's unwritten data to the session's state disk
 // before its vCPUs stop: a destroy cannot sync a paused guest, and the disk
-// outlives the VM.
+// outlives the VM. The guest keeps its page cache, which its wake carries
+// on with.
 func (e *engine) syncState(ctx context.Context, rec *record) {
-	if rec.State.Path != "" && !e.frozen(rec.Key) {
-		e.syncGuest(ctx, rec.Key, 0)
+	if rec.State.Path == "" || e.frozen(rec.Key) {
+		return
+	}
+	h, err := e.helper(rec.Key)
+	if err == nil {
+		flushCtx, cancel := context.WithTimeout(ctx, syncTimeout)
+		err = h.Flush(flushCtx)
+		cancel()
+	}
+	if err != nil {
+		slog.Warn("vm runtime: write the guest's data to the session's disk before its vCPUs stop", "vm", rec.Key, "error", err)
 	}
 }
 

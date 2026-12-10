@@ -207,7 +207,8 @@ disk until a later VM of the session boots, or the disk is deleted.
 
 A guest whose vCPUs stop cannot write to the disk when its VM is deleted
 later, so a session Pause of a VM without checkout disks and an idle halt
-call `Sync` first, as a save does.
+call `Sync` first. Unlike a save's, that `Sync` asks the guest to keep its
+page cache, so the wake carries on warm.
 
 ## Memory the guest returns
 
@@ -1321,7 +1322,8 @@ A restored VM's clock stopped while it was saved. The server calls
 `SetClock`, through `guest.Client.SyncClock`, after every restore. Before a
 save it calls `Sync`, which writes every filesystem's dirty data to its
 disk, so the cache disk of a saved VM that is deleted without a restore
-holds what the session wrote. `Sync` then drops the guest's page cache.
+holds what the session wrote. A save's `Sync` then drops the guest's page
+cache.
 `CacheUse` returns how many blocks and inodes the cache volume has free
 (`statfs`). The server asks before `Boot` on a new cache disk, after the
 `Sync` of a save and before `PowerOff`, and promotes the cache only when a
