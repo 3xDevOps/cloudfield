@@ -1,5 +1,5 @@
 import { bareOrigin, edgeNotice, needsYou, needsYouConditions, waitingOn, type AttentionState, type NeedsYouID } from '@/lib/needs-you'
-import { groupOf, presentRun } from '@/lib/status'
+import { groupOf, presentRun, stateWords } from '@/lib/status'
 import type { Run, ServerEdge } from '@/lib/types'
 import { createRootStore } from '@/store'
 import { toRecord, type RunRecord } from '@/store/runs'
@@ -221,6 +221,21 @@ describe('needs you conditions', () => {
     expect(hit?.id).toBe(id)
     expect(hit?.reason(r, context)).toBe(reason)
     expect(presentRun(r, context)).toMatchObject({ state, reason })
+  })
+
+  it("says a Standard session's agent is not running to every viewer, and asks its owner to start it", () => {
+    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    const shell = record({ status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true })
+    const owner = stateContext()
+    expect(needsYou(shell, owner)?.id).toBe('conversation')
+    const shown = presentRun(shell, owner)
+    expect(shown).toMatchObject({ state: 'not-running', reason: `Agent not running: ${exited}`, next: 'Its page starts the agent again.' })
+    expect(stateWords(shown)).toEqual({ label: 'Agent not running', detail: exited })
+    expect(groupOf(shown)).toBe('needs-you')
+    const teammate = stateContext({ viewerID: bob.id, viewerRole: bob.role })
+    expect(needsYou(shell, teammate)).toBeUndefined()
+    expect(presentRun(shell, teammate)).toMatchObject({ state: 'not-running', reason: `Agent not running: ${exited}` })
+    expect(presentRun({ ...shell, paused: true }, owner)).toMatchObject({ state: 'paused' })
   })
 
   it('marks a queued message or a question an assistant sent', () => {

@@ -25,13 +25,14 @@ import type { AgentInfo } from '@/lib/types'
 import { useClock } from '@/lib/clock'
 import { useElementSize, useReducedMotion } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
-import { needsYou, terminalAction } from '@/lib/needs-you'
+import { agentNotRunning, needsYou, terminalAction } from '@/lib/needs-you'
 import { runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
 import { FrameFocusContext } from '@/routes/run/agent-context'
 import { modeLabel } from '@/routes/run/agent-name'
 import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
+import { startAgent, useAgentStart } from '@/routes/run/agent-callout'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
@@ -66,6 +67,7 @@ export interface RunNavigation {
 interface FrameAction {
   label: string
   act: () => void
+  disabled?: boolean
 }
 
 /** The needs-you table names the action; the frame performs it in place. `shown` are the views on screen in the frame. */
@@ -76,6 +78,7 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
   const selfID = useStore((s) => s.info?.member.id)
   const presented = useRunPresentation(run)
   const requested = useStore((s) => Boolean(s.acpSessions[run.id]?.pending.length))
+  const starting = useAgentStart(run.id).action !== undefined
   // A finished run asks nothing of anyone, so Review is not a needs-you action.
   if (!condition) {
     return presented.state === 'ready' && run.member_id === selfID && !shown.includes('changes')
@@ -113,7 +116,7 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
       return question ? { label: action.label, act: () => useStore.getState().navigate('needs-you', { question }) } : null
     }
     case 'run':
-      return null
+      return agentNotRunning(run) && run.conversation_resumable ? { label: 'Resume', act: () => void startAgent(run.id, 'resume'), disabled: starting } : null
   }
 }
 
@@ -564,7 +567,7 @@ export function RunHeader({
         {/* It holds the row's end padding, which Chromium leaves out of an overflowing row's scrollWidth. */}
         <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1 pr-2">
           {pullRequestShown && !pullRequestFolded && pullRequest.status}
-          {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
+          {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
           {toggles}
           {/* Held in every tile, so the press that moves the controls here does not move the switches out from under it. */}
           <div aria-hidden={!controls || undefined} inert={!controls} className={cn('flex items-center gap-1', !controls && 'invisible')}>

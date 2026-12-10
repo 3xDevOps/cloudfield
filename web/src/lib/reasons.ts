@@ -39,6 +39,8 @@ const plainReasons: [RegExp, (...groups: string[]) => string][] = [
   [/^enhanced session ended: (.*)$/s, (why) => `Agent disconnected: ${why}`],
   [/^enhanced turn failed: (.*)$/s, (why) => `Turn failed: ${why}`],
   [/^agent exited (-?\d+)(.*)$/s, (code, rest) => `Agent exited with code ${code}${rest}`],
+  // Mirrors agentNotRunningReason in internal/scheduler/terminal_agent.go.
+  [/^agent not running: (.*)$/s, (why) => `Agent not running: ${why}`],
   [/^worker finished$/, () => 'Subsession finished'],
   [/^closed$/, () => 'Closed'],
   [/^killed$/, () => 'Stopped'],

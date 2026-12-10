@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -11,7 +12,7 @@ import (
 func init() {
 	register(command{
 		name:    "resume",
-		short:   "resume a paused session",
+		short:   "resume a paused session, or start a Standard session's agent that is not running",
 		usage:   "cloudfield resume <session-id>",
 		example: "cloudfield resume run-d6ay38tj8j",
 		run:     runResume,
@@ -27,15 +28,26 @@ func runResume(args []string) error {
 	})
 }
 
-// resumeRun resumes or wakes runID and says when its agent did not restore
-// its conversation, which no resume opens, and how to open one.
+// resumeRun resumes or wakes runID, which starts a Standard session's
+// agent where its terminal ran a shell, and says what it did. With the
+// server's refusal, or when no conversation is open after it, it says why
+// and how to open one.
 func resumeRun(c *protocol.Client, w io.Writer, runID string) error {
+	before, err := getRun(c, runID)
+	if err != nil {
+		return err
+	}
 	r, err := actOnRun(c, w, protocol.MethodRunResume, runID)
 	if err != nil {
 		if got, getErr := getRun(c, runID); getErr == nil {
 			_ = printConversation(w, got)
 		}
 		return err
+	}
+	if standardRun(before) && before.ConversationError != "" && r.ConversationError == "" {
+		if _, err := fmt.Fprintln(w, "its agent runs again on the conversation the session records"); err != nil {
+			return err
+		}
 	}
 	return printConversation(w, r)
 }

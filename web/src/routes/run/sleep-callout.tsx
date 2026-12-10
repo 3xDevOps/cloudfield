@@ -16,16 +16,18 @@ import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, errorSentence } from '@/lib/format'
-import { isPaused } from '@/lib/needs-you'
+import { agentNotRunning, isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { focusRingShown } from '@/lib/utils'
+import { AgentCallout } from '@/routes/run/agent-callout'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 /**
  * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
- * or an awake one whose agent did not restore its conversation, and the two ways to open one.
+ * or an awake one whose agent did not restore its conversation, and the two ways to open one; or a Standard one whose
+ * terminal runs a shell, asleep, paused or awake, and the ways to start its agent again.
  */
 export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp?: boolean }) {
   const now = useClock()
@@ -42,10 +44,12 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   useEffect(() => setError(undefined), [since])
   // A closed session reopens through Relaunch, which its composer offers.
   if (isTerminal(run.status)) return null
-  // A paused session's Resume restores the conversation itself.
-  if (!since) return run.conversation_error && !paused ? <ConversationCallout run={run} error={run.conversation_error} maySteer={maySteer} opensUp={opensUp} /> : null
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error
+  // A wake under way or failed keeps its own row.
+  if (agentNotRunning(run) && !(since && (waking || failure !== undefined))) return <AgentCallout run={run} maySteer={maySteer} paused={paused} opensUp={opensUp} />
+  // A paused session's Resume restores the conversation itself.
+  if (!since) return run.conversation_error && !paused ? <ConversationCallout run={run} error={run.conversation_error} maySteer={maySteer} opensUp={opensUp} /> : null
   const wake = async () => {
     setBusy(true)
     setError(undefined)

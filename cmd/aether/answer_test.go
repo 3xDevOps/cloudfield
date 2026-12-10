@@ -110,6 +110,9 @@ func TestAnswerRepliesToATeammatesQuestion(t *testing.T) {
 	}
 }
 
+// dated is a session from a server that dates the requests it waits on.
+var dated = protocol.Run{NeedsYouSince: new("2026-11-26T10:00:00Z")}
+
 func TestNeedLinesNameTheAnswer(t *testing.T) {
 	standard := protocol.AttentionItem{Kind: protocol.AttentionKindQuestion, RunID: "r2", Reason: "Question: answer in the terminal",
 		Request: &protocol.AttentionRequest{ID: "q-2", Kind: "question"}}
@@ -118,7 +121,7 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 		Reason: "Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue"}
 	var lines []string
 	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled} {
-		lines = append(lines, needLines(it, true)...)
+		lines = append(lines, needLines(it, dated)...)
 	}
 	want := "r1 permission req-1: Run rm -rf build\n" +
 		named("  cloudfield answer r1 req-1 allow-1    # Allow once\n") +
@@ -136,10 +139,10 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 
 	asked := permissionItem()
 	asked.Since = "2026-11-26T10:40:00Z"
-	if got := needLines(asked, true)[1]; got != "  since 2026-11-26T10:40:00Z" {
+	if got := needLines(asked, dated)[1]; got != "  since 2026-11-26T10:40:00Z" {
 		t.Errorf("a request's second line = %q, want when it was asked", got)
 	}
-	if got := strings.Join(needLines(asked, false), "\n"); strings.Contains(got, "since") {
+	if got := strings.Join(needLines(asked, protocol.Run{}), "\n"); strings.Contains(got, "since") {
 		t.Errorf("need lines = %q, want no time for a request from a server that does not date requests", got)
 	}
 }
@@ -158,7 +161,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	tool := permissionItem()
 	tool.Request.ToolKind = "execute"
 	c, _ = answerControl(t, []protocol.AttentionItem{tool}, respond)
-	if lines := strings.Join(needLines(tool, true), "\n"); !strings.Contains(lines, named("cloudfield answer r1 req-1 allow-1 --always    # Allow once, and every later request to use a tool in this session and every subsession under it")) {
+	if lines := strings.Join(needLines(tool, dated), "\n"); !strings.Contains(lines, named("cloudfield answer r1 req-1 allow-1 --always    # Allow once, and every later request to use a tool in this session and every subsession under it")) {
 		t.Fatalf("a tool request's lines do not offer --always: %s", lines)
 	}
 	multiline := permissionItem()
@@ -168,7 +171,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 		named("  cloudfield answer r1 req-1 allow-1    # Allow once\n") +
 		"  the request has line breaks or control characters shown here as spaces; read it in the Cloudfield dashboard before allowing with --always\n" +
 		named("  cloudfield answer r1 req-1 reject-1    # Reject")
-	if got := strings.Join(needLines(multiline, true), "\n"); got != want {
+	if got := strings.Join(needLines(multiline, dated), "\n"); got != want {
 		t.Fatalf("a multi-line tool request's lines = %q\nwant %q", got, want)
 	}
 	if err := answer(c, &out, nil, "r1", "req-1", "reject-1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option") {
@@ -313,7 +316,7 @@ func TestNeedLinesOfferNoCommandForAControlCharacterID(t *testing.T) {
 	want := "r1 permission req-1: Run rm -rf build\n" +
 		"  the option Allow once has an id with control characters; decide it in the Cloudfield dashboard\n" +
 		named("  cloudfield answer r1 req-1 reject-1    # Reject")
-	if got := strings.Join(needLines(it, true), "\n"); got != want {
+	if got := strings.Join(needLines(it, dated), "\n"); got != want {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
 	}
 }
@@ -349,7 +352,7 @@ func TestAnswerAnswersASessionsQuestion(t *testing.T) {
 		named("  cloudfield answer r1 q-1 merge    # Merge now"),
 		named(`  cloudfield answer r1 q-1 "<answer>"`),
 	}
-	if got := needLines(item, true); !slices.Equal(got, want) {
+	if got := needLines(item, dated); !slices.Equal(got, want) {
 		t.Fatalf("need lines = %q, want %q", got, want)
 	}
 	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnswered}}

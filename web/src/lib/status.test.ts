@@ -252,10 +252,11 @@ describe('run presentation', () => {
     expect(Object.values(stateLabel)).toEqual([
       'Working', 'Waiting for agents', 'Waiting for CI', 'Waiting for process', 'Turn ended', 'Waiting', 'Answered', 'Needs you', 'Finished: review',
       'Failed', 'Disconnected', 'Completed', 'Finished: reported to its parent', 'Merged', 'Closed', 'Interrupted', 'Paused', 'Running', 'Possibly stalled',
+      'Agent not running',
     ])
     expect(stateTone).toMatchObject({
       'waiting-agents': 'waiting', 'waiting-ci': 'waiting', 'waiting-tools': 'waiting', ended: 'ended', waiting: 'ended',
-      'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting',
+      'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting', 'not-running': 'disconnected',
     })
   })
 })
@@ -266,6 +267,7 @@ describe('plainReason', () => {
     ['closed; retained container', 'Closed'],
     ['agent exited; results committed', 'Agent exited and its changes were committed'],
     ['agent exited 1: relation "invoices" does not exist', 'Agent exited with code 1: relation "invoices" does not exist'],
+    ['agent not running: the agent exited with code 0; its terminal runs a shell', 'Agent not running: the agent exited with code 0; its terminal runs a shell'],
     ['retained container expired', 'Its sandbox was removed when it expired'],
     ['server restarted: container exited 143', 'Its sandbox had stopped with exit code 143 when the server restarted'],
     ['stalled: no output or file changes for 10m0s', 'No output or file changes for 10m0s'],

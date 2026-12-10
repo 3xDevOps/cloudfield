@@ -1,5 +1,6 @@
 import type { Tone } from '@/components/ui/status-dot'
 import {
+  agentNotRunning,
   awaitsCompletion,
   isPaused,
   memberName,
@@ -26,9 +27,10 @@ type Outcome = 'completed' | 'merged' | 'closed' | 'interrupted'
 /**
  * A live run's state, a finished run's outcome, or Paused. `stalled` is the wire's `waiting` parked by a
  * stall whose reason names the turn's phase: the turn may still be in flight, so it did not end.
+ * `not-running` is a Standard session whose terminal runs a login shell, not the agent Cloudfield started.
  */
 /** `reported` is a subsession's success, which is for its parent agent only (outcomeHeld). */
-export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported'
+export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'not-running'
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
 
@@ -109,12 +111,14 @@ const stateNext: Partial<Record<PresentationState, string>> = {
   'waiting-tools': resumes,
   ready: 'Mark it complete, or send a message to keep going.',
   stalled: "It returns to Working with the agent's next update.",
+  'not-running': 'Its page starts the agent again.',
 }
 
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
+  if (agentNotRunning(run)) return { state: 'not-running', reason: `Agent not running: ${run.conversation_error}` }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state)
   const waiter = waitingOn(run, ctx)
   if (waiter !== undefined) {
@@ -336,6 +340,7 @@ export const stateLabel: Record<PresentationState, string> = {
   paused: 'Paused',
   running: 'Running',
   stalled: 'Possibly stalled',
+  'not-running': 'Agent not running',
 }
 
 /** Each state's dot: the tone picks both its colour and its shape. */
@@ -359,6 +364,7 @@ export const stateTone: Record<PresentationState, Tone> = {
   paused: 'paused',
   running: 'neutral',
   stalled: 'waiting',
+  'not-running': 'disconnected',
 }
 
 export const groupLabel: Record<RunGroup, string> = {

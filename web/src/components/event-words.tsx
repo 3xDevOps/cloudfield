@@ -50,6 +50,12 @@ function MemberRenamed({ member, actor, name }: { member: unknown; actor: unknow
   return <><Who id={actor} /> renamed {whom}{text(name) && <> to <Quote>{bounded(name, 80)}</Quote></>}</>
 }
 
+/** Why a session has no conversation open: a Standard session's terminal runs a shell; an Enhanced agent did not restore it. */
+function ConversationShut({ runID, why }: { runID: string; why: unknown }) {
+  const standard = useStore((s) => s.runs[runID]?.mode === 'tui')
+  return <>{standard ? 'Agent not running' : 'Conversation not restored'}: {bounded(why, 160)}</>
+}
+
 function AccountOf({ id }: { id: unknown }) {
   const self = useStore((s) => s.info?.member.id)
   const name = useStore((s) => (resolveMember(s, text(id)).member ? memberName(s, text(id)) : undefined))
@@ -325,8 +331,8 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'run.usage_limit': (p) => (text(p.message) ? `Usage limit reached: ${bounded(p.message, 160)}` : 'Usage limit reached'),
   'run.model': (p) => (text(p.model) ? <>Model set to <Quote>{bounded(p.model, 160)}</Quote></> : "Model refused, so the agent's default runs"),
   'run.effort': (p) => <>Effort set to <Quote>{bounded(p.effort, 160)}</Quote></>,
-  // The event also says when an awake session's conversation is not restored, and when one opens again: it carries the state, not what changed.
-  'run.sleep': (p) => p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: kept in memory with every process' : p.asleep_saved ? 'Asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : p.conversation_error ? <>Conversation not restored: {bounded(p.conversation_error, 160)}</> : 'Awake',
+  // The event also says when an awake session's conversation is not open, and when one opens again: it carries the state, not what changed.
+  'run.sleep': (p, e) => p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: kept in memory with every process' : p.asleep_saved ? 'Asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : p.conversation_error ? <ConversationShut runID={e.run_id} why={p.conversation_error} /> : 'Awake',
   'run.archived': (p, e) => <><Who id={e.actor_id} fallback="Cloudfield" /> {p.archived_at ? 'archived the session' : 'restored the session'}</>,
   'run.outcome_seen': (_, e) => <><Who id={e.actor_id} fallback="The owner" /> opened the finished session</>,
   'run.finish_opened': (_, e) => <><Who id={e.actor_id} fallback="A member" /> opened the finished session</>,

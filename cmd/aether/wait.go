@@ -308,7 +308,7 @@ func printWaited(w io.Writer, v runView, r protocol.Run, items []protocol.Attent
 	case waitNeedsYou:
 		for _, it := range items {
 			if it.RunID == r.ID {
-				return printNeeds(w, r.ID, items, r.NeedsYouSince != nil)
+				return printNeeds(w, r, items)
 			}
 		}
 		_, err := fmt.Fprintf(w, named("  it waits on another member; cloudfield sessions %s shows its state\n"), r.ID)

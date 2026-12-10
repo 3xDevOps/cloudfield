@@ -176,7 +176,7 @@ func TestSessionSaysItsAgentIsNotRunning(t *testing.T) {
 		r.ConversationError, r.ConversationResumable = "the agent exited with code 0; its terminal runs a shell", resumable
 		f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 		text, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
-		if !strings.Contains(text, "Its agent is not running and its terminal runs a shell (untrusted.conversation_error), so a message waits until the agent starts: a person chooses "+choice+" on its page.") ||
+		if !strings.Contains(text, "Its agent is not running and its terminal runs a shell (untrusted.conversation_error), so a message waits until the agent starts: a person chooses "+choice+" on its page. Cloudfield follows only the agent it started, not one a person runs by hand in that shell.") ||
 			strings.Contains(text, "did not restore") || out["untrusted"].(map[string]any)["conversation_error"] != r.ConversationError {
 			t.Fatalf("aether_get_session = %q %v, want the state, its reason under untrusted and %s", text, out, choice)
 		}
