@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
@@ -813,6 +814,11 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		var g *guest.Git
 		if gitErr == nil {
 			g, gitErr = e.gitClient(rec.Key)
+		}
+		for _, c := range checkouts {
+			if gitErr == nil && c.Head != "" {
+				gitErr = e.cfg.CheckoutDisks.InstallVMCheckoutHead(upCtx, domain.RunID(c.Key), g)
+			}
 		}
 		if gitErr == nil {
 			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 )
@@ -86,5 +87,25 @@ func TestPartsLogAfterTheSteps(t *testing.T) {
 	want := regexp.MustCompile(`msg="launch steps" total_ms=\S+ first_ms=\S+ second_ms=1\d\d\S*\n.*msg="agent start" total_ms=\S+ first_ms=2\d\d\S* second_ms=1\d\d\S* inside_ms=\d?\d(\.\d)? count=2 next_ms=1\d\d\S*\n$`)
 	if !want.Match(out.Bytes()) {
 		t.Errorf("logged %q, want it to match %s", out.String(), want)
+	}
+}
+
+// An observer hears every step as it ends, in order, also one that ended
+// before the last and one in a context that times no steps; a field within
+// a step and a part are no steps.
+func TestAStepObserverHearsEachStepAsItEnds(t *testing.T) {
+	var heard []string
+	observe := func(name string) { heard = append(heard, name) }
+	untimed := WithStepObserver(context.Background(), observe)
+	Step(untimed, "untimed")
+	ctx := WithParts(WithSteps(WithStepObserver(context.Background(), observe)))
+	Step(ctx, "first")
+	StepAt(ctx, "earlier", time.Now().Add(-time.Hour))
+	Within(ctx, "inner", time.Millisecond)
+	Part(ctx, "part")
+	Step(WithSteps(ctx), "second")
+	Step(WithSteps(context.Background()), "unobserved")
+	if want := []string{"untimed", "first", "earlier", "second"}; !slices.Equal(heard, want) {
+		t.Errorf("heard %q, want %q", heard, want)
 	}
 }

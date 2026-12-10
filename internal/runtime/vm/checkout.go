@@ -24,6 +24,9 @@ type CheckoutDisks interface {
 	// VMCheckout is who the checkout key is now. ok is false for one the
 	// server records no longer.
 	VMCheckout(key domain.RunID, uid, gid int) (checkout guest.Checkout, ok bool, err error)
+	// InstallVMCheckoutHead brings g the objects of the Head the checkout
+	// key's first boot puts its branch at, before Setup.
+	InstallVMCheckoutHead(ctx context.Context, key domain.RunID, g *guest.Git) error
 }
 
 // checkoutDisk is a worktree mount whose checkout lives on its own disk.

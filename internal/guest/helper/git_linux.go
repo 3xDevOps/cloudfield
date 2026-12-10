@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -270,7 +269,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 	for _, c := range checkouts {
 		id := guest.Checkout{
 			Key: c.GetKey(), Workspace: c.GetWorkspace(), Branch: c.GetBranch(), Base: c.GetBase(),
-			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(),
+			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(), Head: c.GetHead(),
 		}
 		if !guest.ValidCheckoutKey(id.Key) {
 			return fmt.Errorf("checkout key %q is invalid", id.Key)
@@ -282,7 +281,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 		if !ok {
 			dir = filepath.Join(s.dir, id.Key)
 		}
-		if err := prepareBranch(dir, id); err != nil {
+		if err := prepareBranch(ctx, dir, id); err != nil {
 			return fmt.Errorf("checkout %s: %w", id.Key, err)
 		}
 		if err := s.engine.AdoptCheckout(id); err != nil {
@@ -313,32 +312,21 @@ func ownCheckout(dir string, uid, gid int) error {
 }
 
 // prepareBranch turns a checkout still on its prepared disk's branch into
-// the run's, as the checkout's owner, so every file git writes stays the
-// session's. A checkout that booted before keeps whatever the session made
-// of it.
-func prepareBranch(dir string, id guest.Checkout) error {
+// the run's, at id.Head when it is set, as the checkout's owner, so every
+// file git writes stays the session's. A checkout that booted before keeps
+// whatever the session made of it.
+func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	head, err := os.ReadFile(filepath.Join(dir, ".git", "HEAD"))
 	if err != nil || string(head) != preparedHead {
 		return err
 	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		return err
-	}
-	st := info.Sys().(*syscall.Stat_t)
-	git := func(args ...string) error {
-		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
-		cmd.Env = []string{"PATH=" + defaultPath, "HOME=/", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "LC_ALL=C"}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: true}}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			text := fmt.Sprintf("git %v: %v: %s", args, err, out)
-			// The origin may hold a credential, and this error becomes the session's failure reason.
-			if id.Origin != "" {
-				text = strings.ReplaceAll(text, id.Origin, "<origin>")
-			}
-			return errors.New(text)
+	git := func(args ...string) (string, error) {
+		out, gitErr := ownerGitOutput(ctx, dir, nil, args...)
+		// The origin may hold a credential, and this error becomes the session's failure reason.
+		if gitErr != nil && id.Origin != "" {
+			gitErr = errors.New(strings.ReplaceAll(gitErr.Error(), id.Origin, "<origin>"))
 		}
-		return nil
+		return strings.TrimSpace(out), gitErr
 	}
 	steps := [][]string{
 		{"config", "cloudfield.base", id.Base},
@@ -354,15 +342,29 @@ func prepareBranch(dir string, id guest.Checkout) error {
 	if id.Spare {
 		steps = append(steps, []string{"update-index", "-q", "--refresh"})
 	}
-	// The rename comes last: until it, the next boot sets the checkout up
-	// again.
-	steps = append(steps, []string{"branch", "-m", gitengine.PreparedBranch, id.Branch})
 	for _, args := range steps {
-		if err := git(args...); err != nil {
+		if _, err = git(args...); err != nil {
 			return err
 		}
 	}
-	return nil
+	// The branch comes last: until it, the next boot sets the checkout up
+	// again.
+	if id.Head == "" {
+		_, err = git("branch", "-m", gitengine.PreparedBranch, id.Branch)
+		return err
+	}
+	changed, err := git("diff", "--name-only", "--no-renames", "-z", "HEAD", id.Head)
+	if err != nil {
+		return err
+	}
+	if _, err = git("checkout", "--quiet", "-B", id.Branch, id.Head); err != nil {
+		return err
+	}
+	if _, err = reconvert(git, changed, id.Head); err != nil {
+		return err
+	}
+	_, err = git("branch", "-D", gitengine.PreparedBranch)
+	return err
 }
 
 func (s *gitService) workspace(key string) (domain.WorkspaceID, error) {

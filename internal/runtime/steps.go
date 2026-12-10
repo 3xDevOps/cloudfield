@@ -39,8 +39,16 @@ func WithSteps(ctx context.Context) context.Context {
 	return context.WithValue(ctx, stepsKey{}, &steps{began: now, last: now})
 }
 
+type observerKey struct{}
+
+// WithStepObserver returns a context in which every step calls observe with
+// its name as it ends, whether or not the context times steps.
+func WithStepObserver(ctx context.Context, observe func(name string)) context.Context {
+	return context.WithValue(ctx, observerKey{}, observe)
+}
+
 // Step records name as everything done since the step before it ended. It
-// does nothing in a context WithSteps did not make.
+// records nothing in a context WithSteps did not make.
 func Step(ctx context.Context, name string) {
 	StepAt(ctx, name, time.Now())
 }
@@ -49,6 +57,9 @@ func Step(ctx context.Context, name string) {
 // as from a file's modification time. A time before the last step's end
 // records nothing.
 func StepAt(ctx context.Context, name string, at time.Time) {
+	if observe, _ := ctx.Value(observerKey{}).(func(string)); observe != nil {
+		observe(name)
+	}
 	s, _ := ctx.Value(stepsKey{}).(*steps)
 	if s == nil {
 		return

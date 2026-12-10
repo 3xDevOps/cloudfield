@@ -80,6 +80,8 @@ const unpackLimit = 100
 
 // Install adds the objects of the pack the server streams to the checkout,
 // applies the ref updates in one transaction and installs the commit index.
+// A mounted checkout Setup has not reached takes the objects alone: those of
+// the head its setup moves it to.
 func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallChunk, guestpb.InstallReply]) error {
 	ctx := stream.Context()
 	first, err := stream.Recv()
@@ -88,7 +90,9 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 	}
 	key := first.GetKey()
 	if _, err = s.workspace(key); err != nil {
-		return err
+		if _, mounted := s.targets[key]; !mounted || len(first.GetUpdates()) > 0 || first.GetIndex() != "" {
+			return err
+		}
 	}
 	dir := s.target(key)
 	// A commit's tree was staged into the service's own store; the

@@ -182,7 +182,11 @@ type Checkout struct {
 	// spare marks a spare session's checkout. Its first boot refreshes its
 	// index, whose stat data are the server's, so that Switch's check of a
 	// claim reads no file.
-	Spare         bool `protobuf:"varint,9,opt,name=spare,proto3" json:"spare,omitempty"`
+	Spare bool `protobuf:"varint,9,opt,name=spare,proto3" json:"spare,omitempty"`
+	// head, when set, is the commit the first boot puts the run branch at in
+	// place of the commit the disk was cut at, as for a session reopened on a
+	// new disk. Install brings its objects first; base stays the fork point.
+	Head          string `protobuf:"bytes,10,opt,name=head,proto3" json:"head,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -278,6 +282,13 @@ func (x *Checkout) GetSpare() bool {
 		return x.Spare
 	}
 	return false
+}
+
+func (x *Checkout) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
 }
 
 type SetupReply struct {
@@ -2666,7 +2677,7 @@ const file_git_proto_rawDesc = "" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xd9\x01\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xed\x01\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -2677,7 +2688,9 @@ const file_git_proto_rawDesc = "" +
 	"\x06origin\x18\x06 \x01(\tR\x06origin\x12\x10\n" +
 	"\x03uid\x18\a \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\b \x01(\rR\x03gid\x12\x14\n" +
-	"\x05spare\x18\t \x01(\bR\x05spare\"\f\n" +
+	"\x05spare\x18\t \x01(\bR\x05spare\x12\x12\n" +
+	"\x04head\x18\n" +
+	" \x01(\tR\x04head\"\f\n" +
 	"\n" +
 	"SetupReply\"\x8e\x01\n" +
 	"\bWatchAck\x12\x10\n" +
