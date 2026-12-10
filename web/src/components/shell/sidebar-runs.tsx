@@ -30,6 +30,7 @@ import { useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStateContext
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
+import { openedSinceStart } from '@/store/opened-runs'
 import { onScreen } from '@/store/tiles'
 import type { Route } from '@/store/ui'
 import type { RunWait } from '@/lib/types'
@@ -382,7 +383,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const title = runLabel(run)
   const unopened = run.finish_unopened === true && (state === 'ready' || groupOf({ state }) === 'finished')
   const active = state === 'working' || state === 'waiting-agents' || state === 'waiting-ci' || state === 'waiting-tools'
-  const opened = useStore((s) => s.openedRuns[run.id] === run.started_at)
+  const opened = useStore((s) => openedSinceStart(s.openedRuns, run))
   const recedes = !waiting && !unopened && (!active || run.member_id !== self || opened)
   const quiet = recedes && !selected && !lifted
   const members = useStore((s) => s.members)

@@ -271,6 +271,10 @@ describe('run rows', () => {
     expect(muted('rewrite the checkout flow')).toBe(true)
     expect(muted('trim the logs')).toBe(false)
 
+    update({ started_at: '2026-08-14T10:02:00.437Z' })
+    expect(muted('rewrite the checkout flow')).toBe(true)
+    expect(useStore.getState().openedRuns.run_1).toBe('2026-08-14T10:02:00.437Z')
+
     update({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which schema?' })
     expect(muted('rewrite the checkout flow')).toBe(false)
     update({})
