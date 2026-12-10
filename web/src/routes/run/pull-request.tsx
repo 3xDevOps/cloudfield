@@ -14,7 +14,7 @@ import type { RunNavigation } from '@/routes/run/header'
 import { byRank, joinPullRequests, leadPullRequest, useRecordedPullRequests, type SessionPullRequest } from '@/routes/run/session-pull-requests'
 import { pullRequestTarget, isLive, watchRoute } from '@/lib/watches'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useAwake, useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
 export interface RunPullRequest {
@@ -45,7 +45,7 @@ export interface RepoPullRequests {
  */
 export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentName: string, nav: RunNavigation): RunPullRequest {
   const caps = useCapability()
-  const watch = (run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
+  const watch = useAwake(run) && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
   const extra = useRepoRuns(run)
   const entries: { repo?: RunRepo; run: ScopedRecord }[] = extra.length > 0 ? extra : [{ run }]
   const tracked = usePullRequestList(entries.map((entry) => entry.run), watch)

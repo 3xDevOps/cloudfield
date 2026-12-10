@@ -106,6 +106,12 @@ export function useRun(runID: string): RunRecord | undefined {
   return useStore((s) => s.runs[runID])
 }
 
+/** The run's sandbox answers `run.git.*` and `run.pr.*`: a paused or asleep session refuses them until it runs again. */
+export function useAwake(run: Pick<RunRecord, 'id' | 'status' | 'paused' | 'asleep_since'>): boolean {
+  const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
+  return (run.status === 'running' || run.status === 'needs-attention') && !paused && !run.asleep_since
+}
+
 /** Who is on a run, in the order `runPeople` gives; stable while that list is. */
 export function useRunPeople(run: RunRecord): string[] {
   return useStore(useShallow((s) => runPeople(run, runWatchers(s.presence, run.id), s)))

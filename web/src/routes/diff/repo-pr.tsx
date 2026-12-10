@@ -8,11 +8,11 @@ import { PRFeedback } from '@/routes/diff/publish-feedback'
 import { refreshPullRequest, repoParam, stateLabel, summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
 import type { ScopedRecord } from '@/routes/diff/repos'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
-import { useCapability } from '@/store/hooks'
+import { useAwake, useCapability } from '@/store/hooks'
 
 export function RepoPR({ run, agent, agentName }: { run: ScopedRecord; agent: AgentTerminal; agentName: string }) {
   const caps = useCapability()
-  const watch = (run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
+  const watch = useAwake(run) && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
   const tracked = usePullRequest(run, watch)
   const [open, setOpen] = useState(false)
   const [merging, setMerging] = useState(false)
