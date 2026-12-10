@@ -12,6 +12,7 @@ import type { PatchFile } from '@/routes/diff/parse'
 import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { ChangedFileRow, FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
+import { LeftOutNotice } from '@/routes/diff/left-out'
 import { collapsedByDefault, Counts, FilePatch } from '@/routes/diff/patch-view'
 import { PublishDialog } from '@/routes/diff/publish-dialog'
 import { RepoPR } from '@/routes/diff/repo-pr'
@@ -106,6 +107,7 @@ function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: Scop
         <span className="ml-auto"><RepoPR run={run} agent={agent} agentName={agentName} /></span>
       </div>
       {patch.error && <Callout tone="failed" role="alert" className="m-2">{patch.error}</Callout>}
+      <LeftOutNotice files={patch.leftOut} />
       {patch.loading && !patch.error && <DiffSkeleton className="p-3" />}
       {!patch.loading && !patch.error && patch.files.length === 0 && <p className="p-3 text-ui text-muted">No changes yet.</p>}
       {patch.files.slice(0, listed).map((file) => (
@@ -194,6 +196,7 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
         </div>
         <Unplaced runID={key} files={files} scope="" />
         {data.error && <Callout tone="failed" role="alert" className="m-2">{data.error}</Callout>}
+        <LeftOutNotice files={data.leftOut} />
         {data.truncated && (
           <Callout tone="needs-you" className="m-2">The server returned an incomplete diff. Refresh it or fetch the session branch to read the complete change.</Callout>
         )}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,8 +107,8 @@ func randomFile(t *testing.T, path string, size int) {
 
 // TestVMSessionsCountOnlyNewContent checks that a session in a VM counts
 // only content the workspace repository lacks: a merged main reports, while
-// new content past a limit is refused and no disk keeps a tree or an object
-// of it.
+// an untracked file past the snapshot limit is left out, with no disk
+// keeping a tree or an object of it, and refused once tracked.
 func TestVMSessionsCountOnlyNewContent(t *testing.T) {
 	t.Run("evidence of a merged main over the evidence limit reports", func(t *testing.T) {
 		p := newGitPair(t, nil)
@@ -146,6 +147,13 @@ func TestVMSessionsCountOnlyNewContent(t *testing.T) {
 		if err := os.Rename(partial, filepath.Join(p.checkout, "results.bin")); err != nil {
 			t.Fatal(err)
 		}
+		leftOut := []events.DiffLeftOut{{Path: "results.bin", Size: gitengine.MaxSnapshotInputBytes + (2 << 20)}}
+		if diff := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.LeftOut != nil }); diff.Tree == "" || !slices.Equal(diff.LeftOut, leftOut) {
+			t.Fatalf("snapshot beside an untracked file over %d bytes = tree %q, left out %+v", gitengine.MaxSnapshotInputBytes, diff.Tree, diff.LeftOut)
+		}
+		p.keptNothing(t, before, "results.bin")
+
+		runGit(t, p.checkout, "add", "results.bin")
 		var diff events.RunDiffPayload
 		for diff.NotCurrent == nil {
 			select {
@@ -156,9 +164,8 @@ func TestVMSessionsCountOnlyNewContent(t *testing.T) {
 			}
 		}
 		if diff.Tree != "" || !strings.Contains(diff.NotCurrent.Reported, "exceeds storage limit") {
-			t.Fatalf("snapshot over %d bytes = tree %q, not current %+v", gitengine.MaxSnapshotInputBytes, diff.Tree, diff.NotCurrent)
+			t.Fatalf("snapshot of a tracked file over %d bytes = tree %q, not current %+v", gitengine.MaxSnapshotInputBytes, diff.Tree, diff.NotCurrent)
 		}
 		p.host.StopDiffWatch(testRun)
-		p.keptNothing(t, before, "results.bin")
 	})
 }

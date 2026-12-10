@@ -16,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
@@ -90,22 +91,27 @@ func (e *Engine) snapshotLock(run domain.RunID) ctxMutex {
 // read for the next capture of run; only a caller holding run's snapshot
 // lock sets it, so a checkout removal, which deletes them under that lock,
 // cannot race a write.
-func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, checkout, index string, held heldContent, limit uint64, limitErr error, keepIDs bool) error {
+//
+// At ErrSnapshotStorageLimit, once the sum passes limit, the files that
+// alone pass it and that the checkout's own index does not track are taken
+// out of the sum unread and returned: the caller stages without them
+// (stageCheckout).
+func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, checkout, index string, held heldContent, limit uint64, limitErr error, keepIDs bool) ([]treeEntry, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if got, err := e.checkoutRunID(checkout); err != nil {
-		return err
+		return nil, err
 	} else if got != run {
-		return fmt.Errorf("gitengine: checkout %s does not match session %s", checkout, run)
+		return nil, fmt.Errorf("gitengine: checkout %s does not match session %s", checkout, run)
 	}
 	free, err := disk.Free(checkout)
 	if err != nil {
-		return fmt.Errorf("%w: cannot inspect free disk", limitErr)
+		return nil, fmt.Errorf("%w: cannot inspect free disk", limitErr)
 	}
 	root, err := e.openCheckoutRoot(checkout)
 	if err != nil {
-		return fmt.Errorf("gitengine: open checkout for session %s: %w", run, err)
+		return nil, fmt.Errorf("gitengine: open checkout for session %s: %w", run, err)
 	}
 	defer func() { _ = root.Close() }()
 	listingLimit := int(limit) + (1 << 20)
@@ -114,14 +120,14 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		listing, over, listErr := e.gitCheckoutBounded(ctx, run, checkout, listingLimit,
 			"ls-files", "-z", "--cached", "--others", "--exclude-standard")
 		if listErr != nil {
-			return fmt.Errorf("gitengine: list evidence input for session %s: %w", run, listErr)
+			return nil, fmt.Errorf("gitengine: list evidence input for session %s: %w", run, listErr)
 		}
 		if over {
-			return fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
+			return nil, fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
 		}
 		paths = strings.Split(listing, "\x00")
 	} else if paths, err = e.changedFiles(ctx, run, root, checkout, index, listingLimit, limitErr); err != nil {
-		return err
+		return nil, err
 	}
 	var total uint64
 	var files []treeEntry
@@ -131,55 +137,69 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 			continue
 		}
 		if err = ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		if _, ok := seen[path]; ok {
 			continue
 		}
 		seen[path] = struct{}{}
 		if err = checkStagedPath(path); err != nil {
-			return err
+			return nil, err
 		}
 		info, statErr := root.Lstat(filepath.FromSlash(path))
 		if errors.Is(statErr, os.ErrNotExist) || statErr != nil && underNonDirectory(root, path) {
 			continue
 		}
 		if statErr != nil {
-			return fmt.Errorf("gitengine: inspect staged file %q: %w", path, statErr)
+			return nil, fmt.Errorf("gitengine: inspect staged file %q: %w", path, statErr)
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
 		info, statErr = regularFile(root, path)
 		if statErr != nil {
-			return statErr
+			return nil, statErr
 		}
 		if info == nil {
 			continue
 		}
 		size := uint64(info.Size())
 		if held.none() && size > limit-total {
-			return fmt.Errorf("%w: retained Git input exceeds %d bytes", limitErr, limit)
+			return nil, fmt.Errorf("%w: retained Git input exceeds %d bytes", limitErr, limit)
 		}
 		total += size
 		files = append(files, treeEntry{path: path, size: size, stat: statOf(info)})
 	}
+	var leftOut []treeEntry
+	if limitErr == ErrSnapshotStorageLimit && total > limit {
+		leave, leaveErr := e.untrackedOver(ctx, run, checkout, files, limit)
+		if leaveErr != nil {
+			return nil, leaveErr
+		}
+		files = slices.DeleteFunc(files, func(file treeEntry) bool {
+			if leave[file.path] {
+				leftOut = append(leftOut, file)
+				total -= file.size
+			}
+			return leave[file.path]
+		})
+	}
 	if total > free {
-		return fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
+		return nil, fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
 	}
 	if total <= limit {
-		return nil
+		return leftOut, nil
 	}
 	e.mu.Lock()
 	known := e.captureIDs[run]
 	e.mu.Unlock()
 	format, err := e.checkoutObjectFormat(checkout)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	need, found, ids, err := e.newFileBytes(ctx, root, held, format, files, limit, known)
 	if err != nil {
-		return unanswered(err, limitErr, limit)
+		return nil, unanswered(err, limitErr, limit)
 	}
 	if keepIDs {
 		e.mu.Lock()
@@ -187,9 +207,9 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		e.mu.Unlock()
 	}
 	if need > limit {
-		return newContentError(limitErr, held, need, limit, found, true)
+		return nil, newContentError(limitErr, held, need, limit, found, true)
 	}
-	return nil
+	return leftOut, nil
 }
 
 // regularFile stats the regular file at path in root; nil for a missing
@@ -444,36 +464,37 @@ func (w *treeBoundWriter) fail(err error) {
 }
 
 func (e *Engine) writeSnapshotTreeLocked(ctx context.Context, run domain.RunID, checkout string) (string, error) {
-	tree, _, err := e.stageSnapshotTreeLocked(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
+	tree, _, _, err := e.stageSnapshotTreeLocked(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
 	return tree, err
 }
 
 // stageSnapshotTreeLocked stages the checkout into the run's snapshot store
 // and retains the tree, refusing with limitErr when the content the
 // workspace repository lacks passes limit; fresh reports that the tree had
-// no history ref before. The caller holds the run's snapshot lock.
-func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, checkout string, limit uint64, limitErr error) (result string, fresh bool, resultErr error) {
+// no history ref before, and leftOut the files checkCaptureBounds left out
+// of it. The caller holds the run's snapshot lock.
+func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, checkout string, limit uint64, limitErr error) (result string, fresh bool, leftOut []treeEntry, resultErr error) {
 	held, err := e.heldRepo(run)
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	if held.none() {
 		// Counting every file needs no staging index, so a refusal leaves
 		// the store untouched.
-		if err = e.checkCaptureBounds(ctx, run, checkout, "", held, limit, limitErr, false); err != nil {
-			return "", false, err
+		if _, err = e.checkCaptureBounds(ctx, run, checkout, "", held, limit, limitErr, false); err != nil {
+			return "", false, nil, err
 		}
 	}
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	if err = e.initSnapshotStore(ctx, run, checkout, store); err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	index, err := e.scratchIndex(ctx, store, checkout, run)
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	defer func() {
 		if resultErr == nil {
@@ -488,33 +509,33 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	// Every writer holds snapshotLock, so an index lock here is stale:
 	// left by a git killed at the snapshot timeout or by a server crash.
 	if rmErr := os.Remove(index + ".lock"); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-		return "", false, fmt.Errorf("gitengine: clear stale index lock for session %s: %w", run, rmErr)
+		return "", false, nil, fmt.Errorf("gitengine: clear stale index lock for session %s: %w", run, rmErr)
 	}
 	if !held.none() {
-		if err = e.checkCaptureBounds(ctx, run, checkout, index, held, limit, limitErr, true); err != nil {
-			return "", false, err
+		if leftOut, err = e.checkCaptureBounds(ctx, run, checkout, index, held, limit, limitErr, true); err != nil {
+			return "", false, nil, err
 		}
 	}
 	before, err := storeLooseObjects(store)
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
-	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {
-		return "", false, addErr
+	if err = e.stageCheckout(ctx, checkout, index, leftOut); err != nil {
+		return "", false, nil, err
 	}
 	// A tree id is 64 bytes at most; the cap only keeps a surprising reply
 	// from being kept whole.
 	out, _, err := e.gitStaged(ctx, checkout, index, 256, "write-tree")
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	copied, err := e.copiedBytes(ctx, store, held, before)
 	if err != nil {
-		return "", false, unanswered(err, limitErr, limit)
+		return "", false, nil, unanswered(err, limitErr, limit)
 	}
 	tree := strings.TrimSpace(out)
 	if !validObjectID(tree) {
-		return "", false, fmt.Errorf("gitengine: git write-tree for session %s returned %q, not an object id", run, tree)
+		return "", false, nil, fmt.Errorf("gitengine: git write-tree for session %s returned %q, not an object id", run, tree)
 	}
 	// Container evidence is copied by retainNewObjects, which charges every
 	// blob the workspace repository lacks, symlinks included; counting the
@@ -522,12 +543,12 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	// VM's tree again the same way.
 	everyBlob := held.relay != "" || held.repo != "" && limitErr == ErrEvidenceStorageLimit
 	if err = e.checkStagedTree(ctx, checkout, store, held, tree, limit, limitErr, !everyBlob, copied); err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	if fresh, err = e.retainSnapshot(ctx, store, tree); err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
-	return tree, fresh, nil
+	return tree, fresh, leftOut, nil
 }
 
 // storeLooseObjects is the size of each loose object in store, by id.
@@ -623,10 +644,17 @@ func (e *Engine) lastSnapshotTree(run domain.RunID) string {
 // base, when set, is the commit the interval's stats are measured against;
 // its tree is pinned with the interval and becomes refs/aether/upstream in
 // the same transaction that publishes the tree, so the two never split.
-func (e *Engine) writeWatchSnapshot(ctx context.Context, run domain.RunID, checkout, base string, publish func(string) error) (string, error) {
+// publish is given the largest files staging left out of the tree; none for
+// a recovered inflight tree, which no staging made this time.
+func (e *Engine) writeWatchSnapshot(ctx context.Context, run domain.RunID, checkout, base string, publish func(string, []events.DiffLeftOut) error) (string, error) {
+	var leftOut []events.DiffLeftOut
 	return e.recordWatchSnapshot(ctx, 0, run, base, func() (string, bool, error) {
-		return e.stageSnapshotTreeLocked(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
-	}, publish)
+		tree, fresh, files, err := e.stageSnapshotTreeLocked(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
+		for _, file := range largest(files) {
+			leftOut = append(leftOut, events.DiffLeftOut{Path: file.path, Size: int64(file.size)})
+		}
+		return tree, fresh, err
+	}, func(tree string) error { return publish(tree, leftOut) })
 }
 
 // recordWatchSnapshot is writeWatchSnapshot with the tree of the interval

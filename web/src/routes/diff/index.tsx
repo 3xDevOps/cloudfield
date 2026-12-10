@@ -15,6 +15,7 @@ import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
 import { Land } from '@/routes/diff/land'
+import { LeftOutNotice } from '@/routes/diff/left-out'
 import { parsePatch, type PatchFile } from '@/routes/diff/parse'
 import { collapsedByDefault, FilePatch } from '@/routes/diff/patch-view'
 import { PublishHosts } from '@/routes/diff/publish-dialog'
@@ -109,7 +110,8 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const loading = !answered || state.status === 'loading'
   const truncated = answered && state.truncated
   const historyNotice = comparison.kind === 'all' ? state.snapshots.find((entry) => entry.historyGap || entry.snapshotError) : undefined
-  const notCurrent = (state.snapshots[0] ?? state.persisted)?.notCurrent
+  const newest = state.snapshots[0] ?? state.persisted
+  const notCurrent = newest?.notCurrent
   const scope = comparisonScope(comparison)
   const against = `${run?.base_branch || 'the base branch'}${state.base ? ` @ ${state.base.slice(0, 7)}` : ''}`
   const review = useMemo(() => ({ runID, scope }), [runID, scope])
@@ -225,6 +227,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               <SessionReported text={notCurrent.reported} />
             </Callout>
           )}
+          <LeftOutNotice files={newest?.leftOut} />
           {failed && (
             <Callout tone="failed" role="alert" className="m-2">
               {state.error ?? 'The diff could not be loaded.'}

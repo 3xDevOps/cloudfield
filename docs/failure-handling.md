@@ -2564,6 +2564,20 @@ The count stops once it passes the limit, so `<n>` can be lower than the
 total; a refusal that counted the whole staged tree says `holds <n> bytes`
 instead.
 
+A diff snapshot, a live patch and a Files diff do not refuse for a file
+that alone is over 128 MiB and that the checkout's own index does not track:
+they leave it out, never read it, and stage everything else. Such a file is
+left out even when the workspace repository already holds its content, and
+it counts toward neither the limit nor the free disk. The snapshot's tree
+drops it even if an earlier snapshot held it. Each `run.diff` whose
+snapshot left files out names the largest three in `left_out`
+([`GET /api/v1/run/<run_id>/patch`](local-gateway.md#get-apiv1runrun_idpatch)).
+The first snapshot after the file is deleted, moved out of the checkout or
+ignored (`.gitignore` or `.git/info/exclude`) publishes without `left_out`.
+A tracked file over the limit, smaller files that pass it together, and an
+evidence capture are still refused with the text above, and so is such a
+file in a session VM whose guest predates `left_out`.
+
 When a session VM's guest and the server differ in version, as described
 below, a count the guest makes covers every file of the checkout, held or
 not: 64 MiB for evidence and 128 MiB for a snapshot, refused with

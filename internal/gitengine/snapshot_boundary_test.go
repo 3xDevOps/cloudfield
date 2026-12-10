@@ -74,7 +74,7 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var published string
-	publish := func(tree string) error {
+	publish := func(tree string, _ []events.DiffLeftOut) error {
 		_, err := bus.Publish(ctx, events.Event{
 			WorkspaceID: "ws1", RunID: "run1",
 			Payload: events.RunDiffPayload{ParentTree: published, Tree: tree, HistoryGap: true},

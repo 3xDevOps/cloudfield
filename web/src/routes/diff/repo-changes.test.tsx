@@ -163,6 +163,41 @@ it('groups every repo\'s changes under All repos and opens a file in its repo', 
   expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', file: 'guide.md', repo: docs.id, main: 'session' })
 })
 
+const MiB = 1024 * 1024
+const leftOutIn = (scope: HTMLElement) => within(scope).queryByText('Left out of the diff')?.closest('[role=status]')?.textContent
+
+function leftOut(byRepo: Record<string, string>) {
+  vi.mocked(api.runPatch).mockImplementation(async (runID, _range, repo) => ({
+    run_id: runID, base: 'basesha0', patch: repo === docs.id ? docsPatch : primaryPatch, truncated: false,
+    ...(byRepo[repo ?? ''] && { left_out: [{ path: byRepo[repo ?? '']!, size: 200 * MiB }] }),
+  }))
+}
+
+it('names what an extra repo\'s patch left out until a refetched one leaves nothing out', async () => {
+  leftOut({ [docs.id]: 'data/dump.sql' })
+  seed({ repo: docs.id })
+  useStore.setState({ connection: 'live' })
+  renderDiff()
+  await waitFor(() => expect(leftOutIn(document.body)).toContain('data/dump.sql\u00a0· 200 MiB'))
+
+  leftOut({})
+  act(() => useStore.getState().noteRepoDiff(multi.id))
+  await waitFor(() => expect(leftOutIn(document.body)).toBeUndefined())
+  expect(api.workspaceTimeline).not.toHaveBeenCalled()
+})
+
+it('names under All repos what each repo\'s patch left out', async () => {
+  leftOut({ '': 'main.bin', [docs.id]: 'docs.bin' })
+  seed({ repo: 'all' })
+  useStore.setState({ connection: 'live' })
+  renderDiff()
+
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'main-repo' }))).toBe('Left out of the diffmain.bin\u00a0· 200 MiBUntracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice.'))
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('docs.bin\u00a0· 200 MiB'))
+  expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).not.toContain('main.bin')
+  expect(api.workspaceTimeline).not.toHaveBeenCalled()
+})
+
 it('scrolls a file opened in a cached repo below the toolbar measured after mount', async () => {
   seed({ repo: 'all' })
   renderDiff()

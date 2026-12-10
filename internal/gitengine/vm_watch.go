@@ -59,6 +59,8 @@ type vmWatch struct {
 	notCurrent *events.DiffNotCurrent
 	kept       bool
 	unlisted   bool
+	// leftOut is the files the VM claimed the last published tree left out.
+	leftOut []events.DiffLeftOut
 	// held answers the VM's held events of one count; the next count's
 	// first event starts a new budget of ids. heldIDs and heldAt bound them
 	// all to the watch's snapshot rate: one count's ids per snapshot.
@@ -378,7 +380,11 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		}
 		return payload.Tree, fresh, nil
 	}, func(tree string) error {
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) {
+		leftOut := payload.LeftOut
+		if tree != payload.Tree {
+			leftOut = nil
+		}
+		if tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		files, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
@@ -404,10 +410,11 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		}
 		shown := payload
 		shown.Base, shown.Tree, shown.ParentTree, shown.HistoryGap = base, tree, w.lastTree, w.historyGap
-		shown.Files, shown.Truncated = files, false
+		shown.Files, shown.Truncated, shown.LeftOut = files, false, leftOut
 		if publishErr := w.e.publishRunDiff(next(), w.run, shown); publishErr != nil {
 			return publishErr
 		}
+		w.leftOut = leftOut
 		return nil
 	})
 	if tree != "" {
@@ -533,9 +540,21 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, string, error) {
 		}
 		p.HeadSubject = p.HeadSubject[:cut]
 	}
+	// json.Unmarshal has already made each path valid UTF-8.
+	claimed := p.LeftOut
+	p.LeftOut = nil
+	for _, file := range claimed {
+		if file.Path != "" && len(file.Path) <= maxLeftOutPathBytes && file.Size >= 0 && len(p.LeftOut) < largestNewFiles {
+			p.LeftOut = append(p.LeftOut, file)
+		}
+	}
 	p.Repo = ""
 	return p, sessionText(reported), nil
 }
+
+// maxLeftOutPathBytes bounds a path the server takes from a VM's left-out
+// files: Linux's PATH_MAX.
+const maxLeftOutPathBytes = 4096
 
 // maxSessionTextBytes bounds what sessionText keeps.
 const maxSessionTextBytes = 1024

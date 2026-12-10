@@ -1458,6 +1458,9 @@ export interface RunDiffPayload {
   /** A snapshot failed: since when the diff has not been current, and the
    * latest failure's error. The event carries no files or trees. */
   not_current?: NotCurrent
+  /** Untracked files the snapshot left out because each alone is over its
+   * size limit, largest first. A VM session's paths are its own claim. */
+  left_out?: { path: string; size: number }[]
 }
 
 export interface NotCurrent {
@@ -1570,6 +1573,8 @@ export interface RunPatch {
   /** The tree of the commit the run forked from; present on renders without
    * `from`. Passed as `from` it diffs the run's current state against its start. */
   fork_tree?: string
+  /** On renders without `to`, the `left_out` of the checkout's newest `run.diff`. */
+  left_out?: RunDiffPayload['left_out']
 }
 
 /** One immediate child returned by files.tree or home.tree. Only home.tree

@@ -401,6 +401,10 @@ type RunDiffPayload struct {
 	HistoryGap bool `json:"history_gap,omitempty"`
 	// SnapshotError is a bounded, path-free explanation of missing history.
 	SnapshotError string `json:"snapshot_error,omitempty"`
+	// LeftOut names, largest first, at most three of the files Tree leaves
+	// out because each is untracked and alone over the snapshot limit. In a
+	// VM session they are the session's own claim.
+	LeftOut []DiffLeftOut `json:"left_out,omitempty"`
 	// NotCurrent is set, by the server's watch alone, when a snapshot
 	// failed: the event carries no stats or trees, and the previous
 	// snapshot no longer shows the checkout. The next snapshot that
@@ -417,6 +421,12 @@ type DiffNotCurrent struct {
 	// Reported is the error a session's VM reported for its failed
 	// snapshot, as plain text, shown as the session's own words.
 	Reported string `json:"reported,omitempty"`
+}
+
+// DiffLeftOut is a file a snapshot left out and its size in bytes.
+type DiffLeftOut struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 func (RunDiffPayload) EventType() Type { return TypeRunDiff }

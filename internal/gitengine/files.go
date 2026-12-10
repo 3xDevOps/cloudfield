@@ -893,11 +893,12 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 	if err != nil {
 		return Patch{}, err
 	}
-	if err = e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false); err != nil {
+	leftOut, err := e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false)
+	if err != nil {
 		return Patch{}, err
 	}
-	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {
-		return Patch{}, addErr
+	if err = e.stageCheckout(ctx, checkout, index, leftOut); err != nil {
+		return Patch{}, err
 	}
 	if err = e.checkStagedBounds(ctx, run, checkout, index); err != nil {
 		return Patch{}, err

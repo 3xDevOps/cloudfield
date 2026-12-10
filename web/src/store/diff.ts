@@ -19,6 +19,7 @@ export interface DiffSnapshot {
   snapshotError?: string
   /** Set when a snapshot failed: this entry has no files, and the one before it is out of date. */
   notCurrent?: NotCurrent
+  leftOut?: RunDiffPayload['left_out']
 }
 
 export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
@@ -30,6 +31,7 @@ export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
     historyGap: p.history_gap,
     snapshotError: p.snapshot_error,
     notCurrent: p.not_current,
+    leftOut: p.left_out,
   }
 }
 

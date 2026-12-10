@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,6 +119,8 @@ type diffWatch struct {
 	// notCurrent is the not-current state last published; nil while the
 	// published diff is current.
 	notCurrent *events.DiffNotCurrent
+	// leftOut is the files the last published tree left out.
+	leftOut []events.DiffLeftOut
 }
 
 // startDiffWatch begins diff-snapshot watching for a run's checkout,
@@ -207,6 +210,9 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	if data, readErr := os.ReadFile(filepath.Join(checkout+snapshotStoreSuffix, notCurrentFile)); readErr == nil {
 		w.notCurrent = new(events.DiffNotCurrent)
 		_ = json.Unmarshal(data, w.notCurrent)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(checkout+snapshotStoreSuffix, leftOutFile)); readErr == nil {
+		_ = json.Unmarshal(data, &w.leftOut)
 	}
 	// A durable unacknowledged gap, stats published against another base, or
 	// a diff published as not current needs a retry even in a quiet checkout.
@@ -922,17 +928,35 @@ func (w *diffWatch) snapshot() {
 		return nil
 	}
 	attempted := false
-	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string) error {
+	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string, leftOut []events.DiffLeftOut) error {
 		// Only a durable unchanged boundary suppresses publication. A failed
 		// append must retry even if the checkout has not changed again.
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil {
+		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		attempted = true
-		return publish(events.RunDiffPayload{
+		if err := publish(events.RunDiffPayload{
 			Files: files, Truncated: truncated, Base: base, Head: head, HeadSubject: headSubject,
-			Tree: tree, ParentTree: w.lastTree, HistoryGap: w.historyGap,
-		})
+			Tree: tree, ParentTree: w.lastTree, HistoryGap: w.historyGap, LeftOut: leftOut,
+		}); err != nil {
+			return err
+		}
+		if !slices.Equal(leftOut, w.leftOut) {
+			// A restarted watch reads it back, so the snapshot that clears the
+			// list publishes even over an unchanged tree.
+			path := filepath.Join(w.checkout+snapshotStoreSuffix, leftOutFile)
+			data, err := json.Marshal(leftOut)
+			if len(leftOut) == 0 {
+				err = os.Remove(path)
+			} else if err == nil {
+				err = os.WriteFile(path, data, 0o600)
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				w.warnSnapshot(err)
+			}
+		}
+		w.leftOut = leftOut
+		return nil
 	})
 	// Acknowledgement cleanup can fail after both the event and ref pair
 	// committed. Keep the in-memory parent aligned with that durable pair.
@@ -1022,8 +1046,11 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 }
 
 // notCurrentFile, in a run's snapshot store, holds the not-current state its
-// watch last published.
-const notCurrentFile = "not-current"
+// watch last published, and leftOutFile the left-out files.
+const (
+	notCurrentFile = "not-current"
+	leftOutFile    = "left-out"
+)
 
 // publishRunDiff publishes run.diff for the checkout key under the scope
 // its watch registered.

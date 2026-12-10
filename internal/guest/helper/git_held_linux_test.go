@@ -320,6 +320,8 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 		}
 		huge := filepath.Join(p.checkout, "huge.bin")
 		bigFile(t, huge, gitengine.MaxSnapshotInputBytes+1<<20, "pinned")
+		// Tracked, so the guest counts it rather than leave it out.
+		runGit(t, p.checkout, "add", "huge.bin")
 		blob := runGit(t, p.checkout, "hash-object", "huge.bin")
 		limit := fmt.Sprintf("over the limit of %d bytes", gitengine.MaxSnapshotInputBytes)
 		deadline := time.After(30 * time.Second)
@@ -367,6 +369,13 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(p.checkout, "small.txt"), []byte("small\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if patch, err := p.host.RunPatch(ctx, testRun, gitengine.PatchRequest{}); err != nil || !strings.Contains(patch.Text, "+small") || strings.Contains(patch.Text, "huge.bin") {
+			t.Fatalf("live patch beside an untracked file over the limit = %q, %v; want small.txt alone", patch.Text, err)
+		}
+		if diff, err := p.host.FileDiff(ctx, testRun, "small.txt"); err != nil || !strings.Contains(diff.Text, "+small") {
+			t.Fatalf("file diff beside an untracked file over the limit = %q, %v", diff.Text, err)
+		}
+		runGit(t, p.checkout, "add", "huge.bin")
 		_, err := p.host.RunPatch(ctx, testRun, gitengine.PatchRequest{})
 		wantRefusal(t, err, gitengine.ErrSnapshotStorageLimit, gitengine.MaxSnapshotInputBytes, "huge.bin")
 		_, err = p.host.FileDiff(ctx, testRun, "small.txt")
@@ -507,11 +516,14 @@ func TestVMCountAcrossVersions(t *testing.T) {
 		if _, err := p.git.Stage(ctx, stage); err == nil || !strings.Contains(err.Error(), "update the Cloudfield server") {
 			t.Fatalf("evidence past the limit for an old server = %v, want a refusal naming the update", err)
 		}
-		// The guest's own diff watch, too, counts every blob rather than ask.
+		// The guest's own diff watch, too, counts every blob rather than ask,
+		// but leaves out an untracked file over the limit with no question.
 		bigFile(t, filepath.Join(p.guestDir, "snapshot.part"), gitengine.MaxSnapshotInputBytes+1<<20, "old server snapshot")
 		if err := os.Rename(filepath.Join(p.guestDir, "snapshot.part"), filepath.Join(p.checkout, "snapshot.bin")); err != nil {
 			t.Fatal(err)
 		}
+		p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.LeftOut != nil })
+		runGit(t, p.checkout, "add", "snapshot.bin")
 		gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.NotCurrent != nil })
 		if !strings.Contains(gap.NotCurrent.Reported, "exceeds storage limit") {
 			t.Fatalf("snapshot past the limit for an old server = %+v, want the diff not current for its size", gap.NotCurrent)

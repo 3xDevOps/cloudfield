@@ -2465,8 +2465,9 @@ deletion. Published interval refs change atomically, and in-flight pins protect
 delivered endpoints across ref or event-publication failures.
 Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
 workspace repository does not already hold (evidence keeps its 64 MiB bound,
-counted the same way); in a VM session both bound every file. These limits do
-not evict history.
+counted the same way), and leave out, unread, any untracked file over 128 MiB
+([What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)).
+These limits do not evict history.
 A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
 minutes, which include waiting for the server to record it, and the VM
 computes no file stats: the server computes them from the tree. The
@@ -2502,6 +2503,17 @@ line cut to 200 bytes. A `head` that differs from the previous snapshot's means
 a commit landed between the two. The subject is read by the server from its
 own object store, never by running Git in the checkout.
 
+`left_out` lists, largest first, at most three of the files the snapshot
+left out of `tree` because each is untracked and alone over 128 MiB, each as
+`{"path": "<path>", "size": <bytes>}`. It is absent once none is left out,
+and a change in it publishes even when the tree has not changed; a
+`left-out` file in the session's snapshot store carries the last list
+across a server restart. A
+container session's `files` still lists such a file; a VM session's, which
+the server computes from the tree, does not. In a VM session the paths are
+the session's claim: the server keeps at most three entries whose path is
+at most 4,096 bytes and whose size is not negative, and drops the rest.
+
 `run.diff` may include `history_gap:true` and a bounded, path-free
 `snapshot_error` when an interval could not be recorded. The next successful
 interval also advertises a gap if it spans missed work. Clients must not show
@@ -2513,6 +2525,8 @@ Staging refusal returns unavailable with
 `run.patch: current diff input exceeds 128 MiB or available disk headroom`;
 `files.diff` uses the same explanation with its own method name. It does not
 claim the checkout was removed, and it never returns a partial complete diff.
+Both leave out the files a snapshot leaves out, which the session's
+`run.diff` names in `left_out`.
 
 When the server cannot read a session's stats at all, its watch publishes a
 `run.diff` with `not_current: {"since": "<RFC 3339 time>", "error": "<the
@@ -2562,6 +2576,13 @@ verified file list while its diff is not current.
   any render that names one.
 - `fork_tree` is the fork-point commit's tree, present on renders without
   `from`.
+- `left_out`, on renders without `to`, is the `left_out` of the newest
+  recorded `run.diff` without `not_current` of the checkout `repo` names:
+  the untracked files that snapshot, and so this patch, left out. It is
+  absent when that `run.diff` names none. A failure to read it is a `500`
+  with `-32603` and
+  `run.patch: read what the latest snapshot left out:` followed by the
+  store's error.
 - `patch` contains the complete rendered diff up to 64 MiB. An oversized
   response sets `truncated:true` and ends at a whole line. The dashboard
   renders the response inline; it does not serve repositories.
