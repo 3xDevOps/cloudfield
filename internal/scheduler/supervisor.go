@@ -61,7 +61,10 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 //
 // A command that exits on its own, with any status, is followed by a login
 // shell: the supervisor calls the staged server binary, which tells the
-// server to read the state, and prints one line.
+// server to read the state, drains the terminal's input through
+// TerminalChild, and prints one line just before the shell starts, so that
+// what a person types after reading it reaches the shell. The drain follows
+// every exit of the agent, a swap's included.
 //
 // Every child is started through the staged server binary's TerminalChild
 // where that binary has it, which one run of true through it tells.
@@ -162,12 +165,19 @@ run_child() {
 
 agent_exited() {
 	"$reporter" report terminal </dev/null >/dev/null 2>&1 &
+	exited=$1
+}
+
+say_exited() {
 	how='Resume or Start a new conversation on the session page'
 	run=${CLOUDFIELD_RUN_ID:-$AETHER_RUN_ID}
 	[ -z "$run" ] || how="$how, or cloudfield resume $run on your own machine"
 	printf '\n[cloudfield] the agent exited with code %s. This terminal is now a shell in %s. To start the agent again: %s. An agent you start here by hand gets no messages or status from Cloudfield.\n' "$1" "$PWD" "$how"
 }
 
+exited=
+after_agent=
+[ "$#" = 0 ] || after_agent=1
 [ -z "$notice" ] || printf '[cloudfield] %s\n' "$notice"
 if [ "$#" -gt 0 ]; then
 	run_child TERM "$@"
@@ -201,16 +211,46 @@ do
 	if [ -n "$body" ]; then
 		run_child TERM /bin/sh -c "$body"
 		status=$?
+		after_agent=1
 		if [ -z "$swap" ]; then
 			printf '%s exited %s\n' "$nonce" "$status" > "$state_file"
 			agent_exited "$status"
 		fi
-	elif [ -x /bin/bash ]; then
-		run_child HUP /bin/bash -l
 	else
-		run_child HUP /bin/sh -l
+		if [ -n "$after_agent" ]; then
+			export ` + discardInputEnv + `=1
+			run_child HUP /bin/sh -c :
+			unset ` + discardInputEnv + `
+			if [ -n "$swap" ]; then
+				exited=
+				continue
+			fi
+			after_agent=
+		fi
+		[ -z "$exited" ] || say_exited "$exited"
+		exited=
+		if [ -x /bin/bash ]; then
+			run_child HUP /bin/bash -l
+		else
+			run_child HUP /bin/sh -l
+		fi
 	fi
 done`
+
+// discardInputEnv, set for the step after the agent's exit, has
+// TerminalChild drain the terminal's input before it runs its command: the
+// state file already says a shell runs, so what arrives until then was
+// typed for the agent. A staged binary without it just runs the command.
+const discardInputEnv = "CLOUDFIELD_TERMINAL_DISCARD_INPUT"
+
+// The drain ends after drainQuiet with no input, longer than the pause
+// between a paste and its Enter (ptyhost submitAfterPaste), or after
+// drainLimit, the longest one write to a terminal waits (ptyhost
+// stdinWriteTimeout).
+const (
+	drainQuiet = 750 * time.Millisecond
+	drainLimit = 5 * time.Second
+)
 
 // TerminalChildCommand is the staged server binary's subcommand that runs
 // TerminalChild.
@@ -239,6 +279,20 @@ func TerminalChild(argv []string) error {
 	// for a run with none, and then there is no foreground to take.
 	signal.Ignore(unix.SIGTTOU)
 	_ = unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, unix.Getpgrp())
+	if os.Getenv(discardInputEnv) != "" {
+		_ = os.Unsetenv(discardInputEnv)
+		// A swap ends this process with SIGHUP or SIGTERM: the drain
+		// restores the terminal's settings before it goes.
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, unix.SIGHUP, unix.SIGTERM)
+		_ = drainTerminalInput(drainQuiet, drainLimit, stop)
+		signal.Reset(unix.SIGHUP, unix.SIGTERM)
+		select {
+		case sig := <-stop:
+			os.Exit(128 + int(sig.(syscall.Signal)))
+		default:
+		}
+	}
 	signal.Notify(make(chan os.Signal, 1), unix.SIGINT, unix.SIGQUIT, unix.SIGTTOU)
 	return fmt.Errorf("start %s: %w", file, syscall.Exec(file, argv, os.Environ()))
 }
