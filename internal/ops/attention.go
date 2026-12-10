@@ -102,7 +102,7 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindQuestion:      "The agent asks a question",
 	protocol.AttentionKindQueuedMessage: "A message awaits your approval to deliver",
 	protocol.AttentionKindRoomQuestion:  "A teammate asked a question",
-	protocol.AttentionKindConversation:  "The agent did not restore the session's conversation: a person chooses Retry or Start a new conversation on its page",
+	protocol.AttentionKindConversation:  "The session's agent has no conversation open, for the reason given, and messages wait: a person chooses Retry, Resume or Start a new conversation on its page",
 	protocol.AttentionKindDisconnected:  "Agent disconnected",
 	protocol.AttentionKindBlocked:       "The agent reports it is blocked",
 	protocol.AttentionKindNeedsInput:    "The agent needs your input",

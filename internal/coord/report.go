@@ -29,6 +29,8 @@ const maxReportReason = 256
 type ReportSink interface {
 	ReportAgentState(ctx context.Context, run domain.RunID, report agentstatus.Report) error
 	HoldTurnEnd(ctx context.Context, run domain.RunID, message string) (string, error)
+	// TerminalChanged has the sink read what run's terminal runs.
+	TerminalChanged(ctx context.Context, run domain.RunID) error
 }
 
 // OutcomeSink receives an ordinary run's published coord.report. Success and
@@ -271,6 +273,25 @@ func (s *Service) applyRunOutcome(ctx context.Context, report *store.CoordReport
 		return fmt.Errorf("report outcome: %w", err)
 	}
 	return nil
+}
+
+// Terminal answers run.terminal for run. Any process in the session can
+// send it, so it says nothing the server acts on: the sink reads the
+// terminal. It answers with coordination off too, which the terminal's
+// state does not depend on.
+func (s *Service) Terminal(ctx context.Context, run domain.RunID) (struct{}, *protocol.Error) {
+	const method = protocol.MethodRunTerminal
+	if !s.enterRun(run) {
+		return struct{}{}, runClosing(method)
+	}
+	defer s.leaveRun(run)
+	if s.cfg.Reports == nil {
+		return struct{}{}, internalError(method, ErrNoReportSink)
+	}
+	if err := s.cfg.Reports.TerminalChanged(ctx, run); err != nil {
+		return struct{}{}, internalError(method, err)
+	}
+	return struct{}{}, nil
 }
 
 // Report answers run.report for run with independent execution and input updates.

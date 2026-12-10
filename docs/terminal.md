@@ -241,6 +241,122 @@ Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
 are stored under `$HOME/.aether/terminal-images/` and
 `$HOME/.aether/terminal-files/`, and the agent receives their path.
 
+## When the agent exits
+
+A Standard session's terminal lasts as long as its sandbox. It runs the agent
+Cloudfield started, or, once that agent exits with any code, a login shell in
+`/workspace`:
+
+```text
+[cloudfield] the agent exited with code 0. This terminal is now a shell in /workspace. To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume <session-id> on your own machine. An agent you start here by hand gets no messages or status from Cloudfield.
+```
+
+The shell is yours to use. The session reads **Agent not running** with the
+reason, `the agent exited with code 0`, or `the terminal runs a shell` where
+no exit was recorded, and Needs you lists it. Where **Resume** is not offered,
+the reason ends with why, such as `the agent exited with code 0; Cloudfield
+has no resume command for pi`. Cloudfield does not restart the agent on its
+own: a session the server un-paused by itself, as after the
+[disk guard](failure-handling.md#recover-from-disk-pressure), keeps its
+shell. The session's page starts the agent in place of the shell, in a
+container or a VM:
+
+- **Resume** starts it on the conversation the session records, and first
+  wakes a sleeping session or un-pauses a paused one. It is offered only when
+  Cloudfield can bring that conversation back: the agent reported a
+  conversation id, and Cloudfield has a resume command for that agent
+  ([After the sandbox starts again](#after-the-sandbox-starts-again)). A
+  paused session offers it in any case, and then only un-pauses one whose
+  conversation Cloudfield cannot bring back, leaving its shell and jobs
+  running. On a sleeping session, **Wake** next to these buttons wakes it to
+  its shell. A wake that has to start the session's VM from its disk, as
+  after a host reboot, runs the agent's resume command when Cloudfield can
+  bring the conversation back; otherwise the agent stays stopped.
+- **Start a new conversation** starts the agent with no conversation and
+  writes the earlier id, when the session recorded one, to the session's
+  timeline: `started a new conversation; the earlier one was <id>`. The session records the new
+  conversation once the agent reports it. Where **Resume** is not offered,
+  the session header offers it as **New conversation**.
+
+From your own terminal:
+
+```sh
+cfd resume <session-id>
+cfd session conversation <session-id> new
+```
+
+`cfd resume` prints what it did: woke the session, un-paused it, or started
+its agent on the conversation it records. `cfd resume`, `cfd sessions
+<session-id>` and `cfd sessions --needs-you` print the reason the agent is
+not running and the commands that apply. On a paused session, `cfd message`
+and a refused `cfd session conversation` name `cfd resume` alone, since the
+server refuses `cfd session conversation` until the session is un-paused.
+
+Both are refused, changing nothing, while the agent already runs, while
+another member controls the session, since the shell may be theirs (ask
+them, or take control first), and while a program other than a shell holds
+the terminal, since the start would end it:
+
+```text
+cloudfield: rpc error -32002: scheduler: invalid session state transition: vim runs in the agent's terminal, and starting the agent would end it; quit it there first
+```
+
+The start ends the shell, and with it the jobs you started there in the
+background with `&`: run those in a [session shell](#session-shells). An
+agent that exits as it starts, for example because its conversation was
+deleted, leaves its own error on the terminal and the shell under it, and the
+session keeps the conversation it recorded. **Resume** or **Start a new
+conversation** then answers `the agent's terminal exited with code <n> as it
+started; the Terminal tab shows its output`.
+
+Nothing is typed into the terminal while the agent is not running. A message
+is answered as queued, wakes nothing, and reaches the agent, in the order
+sent, once it runs; `cfd message` prints `queued until its agent runs` with
+the reason and the commands, and the chat shows it with **Sends when the
+agent runs again**. If the session closes or the server restarts
+first, the message reads **Not sent**: send it again. Mail from other
+sessions waits in the inbox and starts no turn until the agent runs.
+
+Cloudfield does not track an agent you start by hand, in that shell, in a
+session shell or over `ssh`: it gets no status reports and no messages, its
+conversation is not recorded, and the session still reads **Agent not
+running**. Quit it before you choose **Resume**.
+
+### After the sandbox starts again
+
+When a session's VM starts again from its disk, as at **Relaunch**
+([failure-handling.md](failure-handling.md#relaunching-a-closed-session)),
+its terminal runs the agent's resume command when Cloudfield can bring the
+conversation back. Otherwise it runs a login shell under one line, and the
+session reads **Agent not running** with that line's `<reason>`:
+
+```text
+[cloudfield] no agent was started: <reason>. The recorded conversation is <id>. <agent>'s own resume command opens earlier conversations.
+```
+
+An agent that reported no conversation, such as one that never got a
+prompt, comes back as a shell too. A Standard session's container on a Docker
+host keeps its processes through **Relaunch**, so its terminal comes back as
+it was.
+
+| Agent | Comes back | To open a conversation by id in the shell |
+| --- | --- | --- |
+| Claude Code | In its conversation | `claude --dangerously-skip-permissions --resume <id>` |
+| Codex | In its conversation | `codex resume <id>` |
+| oh-my-pi | In its conversation | `omp --auto-approve --resume=<id>` |
+| OpenCode | As a shell: Cloudfield records no conversation id for it | `opencode --session=<id>`, with the id from its own session list |
+| pi | As a shell whose line names the recorded id: Cloudfield has no resume command for pi | `pi --session <id>`, pi's own command, not tested by Cloudfield |
+| GitHub Copilot CLI | As a shell | `copilot --resume` lists its conversations; its own command, not tested by Cloudfield |
+| Gemini CLI | As a shell | `gemini --resume <id>`, its own command, not tested by Cloudfield |
+| Antigravity CLI | As a shell | `agy --conversation <id>`, its own command, not tested by Cloudfield |
+| Cursor CLI | As a shell | Not verified |
+| A custom agent | As a shell | Its own CLI's command |
+
+Every session you launch mounts your home ([environment-home.md](environment-home.md))
+and works in `/workspace`, so an agent's "continue the latest" and its
+conversation picker can list your other sessions' conversations too. Open a
+conversation by its id.
+
 ## Session shells
 
 A session shell is an extra shell in the session's sandbox, started by a person or by

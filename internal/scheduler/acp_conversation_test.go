@@ -421,9 +421,9 @@ func TestAMessageHeldForTheConversationOutlivesAMoveThatLetsGo(t *testing.T) {
 	waitFor(t, "the move's claim", func() bool { return e.sched.moving(run.ID) })
 	close(claimed)
 	waitFor(t, "the hand-over to stop at the move", func() bool {
-		e.sched.acp.mu.Lock()
-		defer e.sched.acp.mu.Unlock()
-		p := e.sched.acp.parked[run.ID]
+		e.sched.parkedMu.Lock()
+		defer e.sched.parkedMu.Unlock()
+		p := e.sched.parked[run.ID]
 		return p != nil && !p.draining
 	})
 	mu.Unlock()

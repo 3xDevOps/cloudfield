@@ -77,6 +77,7 @@ var repeatableMethods = map[string]bool{
 	protocol.MethodDevBrowserInspect: true, protocol.MethodDevBrowserConsole: true,
 	protocol.MethodDevBrowserNetwork: true, protocol.MethodDevControlStatus: true,
 	protocol.MethodDevArtifactList: true, protocol.MethodDevArtifactGet: true, protocol.MethodDevPortList: true,
+	protocol.MethodRunTerminal: true,
 }
 
 // ambiguous is the failure of a request that was sent, then lost its

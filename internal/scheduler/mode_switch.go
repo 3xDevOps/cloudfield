@@ -148,7 +148,13 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	s.mu.Unlock()
 	if now == domain.LaunchACP {
 		s.acp.wakeIdle(run)
+	} else if _, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {
+		// A wait for the Enhanced agent to open the conversation ended
+		// with it: the terminal opens it with its own command, or runs a
+		// shell and says so.
+		slog.Warn("scheduler: read the terminal after the switch", "run", run, "error", syncErr)
 	}
+	s.unpark(run)
 	done := events.RunModePayload{Mode: now, Previous: from}
 	if err != nil {
 		err = fmt.Errorf("switch to %s: %w", modeName(mode), err)
@@ -202,7 +208,7 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	// pack it had before the switch. The notice is owed before the
 	// rollback records its own pack, which inherits it or, reaching the
 	// agent, retires it.
-	open, nonce, reporter, idleWake, err := m.writeTerminal(ctx)
+	open, nonce, reporter, idleWake, err := m.writeTerminal(ctx, m.resume)
 	back := func(err error, restore func(context.Context) error) error {
 		m.s.finishStandard(ctx, m.entry, open, err)
 		m.s.reopenNotice(ctx, open)
@@ -214,6 +220,7 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	if err = m.recordIntent(&switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake}); err != nil {
 		return back(err, m.reopenEnhanced)
 	}
+	m.s.agentStarted(m.entry)
 	if err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle); err != nil {
 		return back(err, m.restoreEnhanced)
 	}
@@ -282,8 +289,9 @@ func (m modeSwitch) reopenEnhanced(ctx context.Context) error {
 }
 
 func (m modeSwitch) restoreStandard(ctx context.Context) error {
-	open, nonce, _, _, err := m.writeTerminal(ctx)
+	open, nonce, _, _, err := m.writeTerminal(ctx, m.resume)
 	if err == nil {
+		m.s.agentStarted(m.entry)
 		err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle)
 	}
 	m.s.finishStandard(ctx, m.entry, open, err)
@@ -312,11 +320,19 @@ func (m modeSwitch) recordIntent(intent *switchIntent) error {
 	return nil
 }
 
-// writeTerminal returns the open whose pack the terminal's command
-// carries, which the caller finishes once that command started or failed,
-// even when writeTerminal fails, the next-command file's nonce, the reporter the command gives the run
-// and whether it loads an idle wake.
-func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, harness.Reporter, bool, error) {
+// resume is the command that reopens the session's conversation in the
+// agent's terminal.
+func (m modeSwitch) resume(model, effort string) []string {
+	return m.profile.ResumeCommand(m.session, model, effort)
+}
+
+// writeTerminal writes the next-command file that runs argv, given the
+// session's model and effort, as its Standard agent. It returns the open
+// whose pack the terminal's command carries, which the caller finishes once
+// that command started or failed, even when writeTerminal fails, the
+// next-command file's nonce, the reporter the command gives the run and
+// whether it loads an idle wake.
+func (m modeSwitch) writeTerminal(ctx context.Context, argv func(model, effort string) []string) (*standardOpen, string, harness.Reporter, bool, error) {
 	current, err := m.s.cfg.Store.GetRun(ctx, m.entry.runID)
 	if err != nil {
 		return nil, "", 0, false, fmt.Errorf("load the session's model: %w", err)
@@ -334,7 +350,7 @@ func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, h
 	var reporter harness.Reporter
 	var idleWake bool
 	if err = m.s.standingPack(ctx, open); err == nil {
-		script, files, reporter, idleWake, err = m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+		script, files, reporter, idleWake, err = m.terminalScript(ctx, open, nonce, argv(current.Model, current.Effort), current.Model)
 	}
 	if err == nil {
 		files[coordtransport.NextCommandName] = script
@@ -424,11 +440,6 @@ func (s *Scheduler) commitMode(ctx context.Context, entry *supervised, mode doma
 	err := s.cfg.Store.SetRunMode(ctx, entry.runID, mode, acp)
 	if err != nil {
 		err = fmt.Errorf("record the session's mode: %w", err)
-	}
-	if !acp {
-		// The wait was for the Enhanced agent to open the conversation;
-		// the agent's terminal opens it with its own command.
-		s.setConversationError(entry, "")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

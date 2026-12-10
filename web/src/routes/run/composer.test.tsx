@@ -111,6 +111,11 @@ it('says a message waits while the agent did not restore the conversation', () =
   expect(screen.getByRole('combobox', { name: 'Message the agent' }).getAttribute('placeholder')).toBe('Your message waits until a conversation opens')
 })
 
+it("says a message waits while a Standard session's agent is not running", () => {
+  mount({ mode: 'tui', acp: false, status: 'needs-attention', conversation_error: 'the agent exited with code 0' })
+  expect(screen.getByRole('textbox', { name: 'Message the agent' }).getAttribute('placeholder')).toBe('Your message waits until the agent runs again')
+})
+
 describe('a launched Enhanced session whose agent is still starting', () => {
   const ack = { ok: true as const, seq: 0, replay: 0, epoch: 0, has_control: false }
 

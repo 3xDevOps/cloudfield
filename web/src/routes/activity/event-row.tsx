@@ -13,9 +13,9 @@ import type { Visit } from '@/routes/activity/visits'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 
-function statusTone({ to, state }: Partial<RunStatusPayload>): Tone | undefined {
+function statusTone({ to, state, reason }: Partial<RunStatusPayload>): Tone | undefined {
   if (!to) return undefined
-  if (to === 'running' || to === 'needs-attention') return stateTone[liveStateOf(to, state)]
+  if (to === 'running' || to === 'needs-attention') return stateTone[liveStateOf(to, state, reason)]
   const outcome = outcomeState(to)
   return outcome ? stateTone[outcome] : 'working'
 }

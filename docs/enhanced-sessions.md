@@ -1036,11 +1036,19 @@ cfd session conversation <session-id> retry
 cfd session conversation <session-id> new
 ```
 
+On a paused session, a refused `cfd session conversation` names
+`cfd resume <session-id>` in their place: both are refused until the session
+is un-paused.
+
 Both call `run.conversation`
 ([local-gateway.md](local-gateway.md#enhanced-session-methods)), which needs the
 permission to steer the session. Each prints which conversation opened:
 `restored its conversation` or `started a new conversation`. No connector
 may call it, and the assistant cannot, so the choice is always a person's.
+
+`conversation_error` also carries why a Standard session's agent is not
+running, with `conversation_resumable` true when **Resume** can bring its
+conversation back ([When the agent exits](terminal.md#when-the-agent-exits)).
 
 A message sent while no conversation is open is answered as `sent` with
 `agent_delivery: "queued"` and `awaits_conversation`: no turn runs, and it

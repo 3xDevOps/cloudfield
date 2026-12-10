@@ -241,7 +241,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	}
 	// The hand-over of the prompts parked for the conversation stopped at
 	// the claim.
-	s.acp.unpark(entry.runID)
+	s.unpark(entry.runID)
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ExitProbeTimeout)
 	st, err := s.cfg.Runtime.Wait(ctx, cid)
 	cancel()
@@ -1163,6 +1163,12 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	s.mu.Unlock()
 	s.publishAccount(ctx, run.ID, from)
 	s.startSupervision(entry)
+	if run.Mode == domain.LaunchTUI {
+		// The new container runs the agent, or the shell it left.
+		if _, err := s.syncTerminalNow(ctx, entry); err != nil {
+			slog.Warn("scheduler: read the moved session's terminal", "run", run.ID, "error", err)
+		}
+	}
 	if err := s.reopenDevelopment(ctx, run.ID); err != nil {
 		slog.Warn("scheduler: reopen the run's terminals", "run", run.ID, "error", err)
 	}
@@ -1171,8 +1177,8 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			slog.Warn("scheduler: stop the killed run's new container", "run", run.ID, "error", err)
 		}
 	}
+	s.unpark(run.ID)
 	if run.ACP {
-		s.acp.unpark(run.ID)
 		if err := s.acp.openError(run.ID); err != nil {
 			if s.superCtx.Err() != nil {
 				return usageShutdown, ""

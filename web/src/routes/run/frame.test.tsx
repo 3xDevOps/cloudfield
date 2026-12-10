@@ -1249,6 +1249,23 @@ describe('run details', () => {
     expect(useStore.getState().route.params.view).toBe('session')
   })
 
+  it("shows a Standard session whose agent is not running as its card: the state, why in plain words, and Resume, held while it runs", async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    vi.mocked(api.runResume).mockReturnValue(new Promise(() => {}))
+    const exited = 'the agent exited with code 0'
+    open({ mode: 'tui', status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true }, 'trace')
+    const section = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = section.getByRole('group', { name: 'Agent not running' })
+    expect(within(card).getByText(exited).classList.contains('font-code')).toBe(false)
+    const resume = within(card).getByRole('button', { name: 'Resume' })
+    expect(section.queryByText(/Conversation not restored|Open chat/)).toBeNull()
+    fireEvent.click(resume)
+    expect(api.runResume).toHaveBeenCalledWith('run_1')
+    await waitFor(() => expect(within(section.getByRole('group', { name: 'Agent not running' })).getByRole('button', { name: 'Resume' }).hasAttribute('disabled')).toBe(true))
+    // The agent runs, which ends the start.
+    act(() => useStore.getState().patchRun('run_1', { conversation_error: undefined, conversation_resumable: undefined }))
+  })
+
   it('shows a Failed run that needs review as its card', async () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
     open({ status: 'needs-attention', state: 'failed', reason: 'enhanced turn failed: EOF', outcome_unseen: true }, 'terminal')

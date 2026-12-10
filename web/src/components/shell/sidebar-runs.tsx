@@ -42,7 +42,7 @@ function onScreen(s: RootState, runID: string): boolean {
 }
 
 export function needsYouRoute(run: RunRecord, ctx: StateContext): Route {
-  return targetRoute(run, needsYou(run, ctx)?.target)
+  return targetRoute(run, needsYou(run, ctx)?.target(run))
 }
 
 function childRunCounts({ counts }: TreeSummary): string {

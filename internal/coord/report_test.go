@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,8 @@ type fakeSink struct {
 	runs []domain.RunID
 	hold func() (string, error)
 	held string
+	// terminals are the runs whose terminal the sink was told to read.
+	terminals []domain.RunID
 }
 
 func (f *fakeSink) HoldTurnEnd(_ context.Context, _ domain.RunID, message string) (string, error) {
@@ -31,6 +34,13 @@ func (f *fakeSink) HoldTurnEnd(_ context.Context, _ domain.RunID, message string
 	}
 	f.held = message
 	return f.hold()
+}
+
+func (f *fakeSink) TerminalChanged(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.terminals = append(f.terminals, run)
+	return nil
 }
 
 func (f *fakeSink) ReportAgentState(_ context.Context, run domain.RunID, r agentstatus.Report) error {
@@ -92,6 +102,26 @@ func TestRunReportRejectsInvalidStatesAndSanitizesReason(t *testing.T) {
 	var perr *protocol.Error
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeMethodNotFound {
 		t.Errorf("run.kill = %v, want method not found", err)
+	}
+}
+
+// run.terminal carries nothing an agent could use to say what its terminal
+// runs: the sink is told only which run to read, the socket's own.
+func TestRunTerminalHasTheSinkReadTheRunsTerminal(t *testing.T) {
+	sink := &fakeSink{}
+	h := newHarness(t, 2, func(c *Config) { c.Reports = sink })
+	h.start()
+	run := h.run(1)
+	if _, err := h.svc.Provision(context.Background(), run, nil); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if err := h.dial(t, run).Call(protocol.MethodRunTerminal, map[string]string{"run_id": string(h.run(0)), "state": "started"}, nil); err != nil {
+		t.Fatalf("run.terminal: %v", err)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if !slices.Equal(sink.terminals, []domain.RunID{run}) || len(sink.got) != 0 {
+		t.Fatalf("the sink read %v and got %d reports, want the socket's run %s read and no report", sink.terminals, len(sink.got), run)
 	}
 }
 
@@ -248,6 +278,8 @@ type reportFileSink struct {
 func (reportFileSink) HoldTurnEnd(context.Context, domain.RunID, string) (string, error) {
 	return "", nil
 }
+
+func (reportFileSink) TerminalChanged(context.Context, domain.RunID) error { return nil }
 
 func (s reportFileSink) ReportAgentState(_ context.Context, _ domain.RunID, report agentstatus.Report) error {
 	data, err := json.Marshal(report)

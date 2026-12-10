@@ -61,7 +61,7 @@ export function targetRoute(run: Pick<RunRecord, 'id'> | RunRecord, target: Need
 }
 
 export function openCard(card: BoardCard, navigate: UiSlice['navigate']) {
-  const route = targetRoute(card.run, conditionOf(card)?.target)
+  const route = targetRoute(card.run, conditionOf(card)?.target(card.run))
   navigate(route.name, route.params, { remember: false })
 }
 

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { TimelineRow, type RowContext } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
 import type { SessionRow } from '@/store/session-rows'
-import { alice, bob, serverInfo } from '@/test/fixtures'
+import { alice, bob, roomMessage, run, serverInfo } from '@/test/fixtures'
 
 it('shows a held mail wake as an event that the member in control types now or dismisses', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice }, roomActionError: {} })
@@ -92,4 +92,17 @@ it('shows why a teammate message was not approved or denied on its row', () => {
   expect(screen.queryByRole('alert')).toBeNull()
   act(() => useStore.getState().setRoomActionError(held.id, 'room message already resolved with a different outcome'))
   expect(screen.getByRole('alert').textContent).toBe('room message already resolved with a different outcome')
+})
+
+it('says a message held for a Standard session whose agent is not running sends when the agent runs again, with nothing to approve', () => {
+  const held = roomMessage({ id: 'held', kind: 'steer_request', state: 'sent', agent_delivery: 'queued', actor_id: alice.id, body: 'rebase first' })
+  useStore.setState({ info: serverInfo, members: { [alice.id]: alice }, roomActionError: {}, roomMessages: { run_1: [held] } })
+  useStore.getState().upsertRun(run({ id: 'run_1', mode: 'tui', status: 'needs-attention', state: 'waiting', conversation_error: 'the agent exited with code 0' }))
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {}, steer: { decide: vi.fn(async () => {}) } }
+  const row: SessionRow = { kind: 'user', id: 'held', at: '2026-08-14T10:00:00Z', body: 'rebase first', authorID: alice.id, delivery: 'Queued' }
+  render(<TimelineRow item={{ kind: 'row', key: row.id, row, open: false }} ctx={ctx} />)
+  expect(screen.getByText('Sends when the agent runs again')).toBeDefined()
+  expect(screen.queryByRole('button', { name: /Approve|Deliver now|decide/ })).toBeNull()
+  act(() => useStore.getState().patchRun('run_1', { conversation_error: undefined }))
+  expect(screen.queryByText('Sends when the agent runs again')).toBeNull()
 })

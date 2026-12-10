@@ -387,15 +387,14 @@ Every later open of a Standard session records its own pack, resolved
 for the owner the session has then, on the route the agent's launch
 gave it. An open that starts the agent's command again gives the pack
 in that command, as a launch does: a switch from Enhanced, a move to
-another account, and a VM started again from its disk, whose command
-that reopens the conversation and command that starts a new one when
-that fails carry the one pack it resolved. That pack is given once the
+another account, **Resume** or **Start a new conversation** in a terminal
+whose agent is not running, and a VM started again from its disk with the
+command that reopens the conversation. That pack is given once the
 command started, and not given, with the error, when it failed first.
-For a switch, a VM started from its disk, and a Standard terminal's
-move, started means the agent still runs 3 seconds after its command
-began (6 for a VM's command that reopens the conversation, which falls
-back to a new one); an agent that exited by then, leaving a login shell,
-is not given:
+For a switch, **Resume**, **Start a new conversation**, a VM started from
+its disk, and a Standard terminal's move, started means the agent still
+runs 3 seconds after its command began; an agent that exited by then,
+leaving a login shell, is not given:
 `the agent's terminal exited with code <n> as it started; the Terminal tab shows its output`.
 A background session's move runs the agent as the container's own
 process, so its start is the container's. A purge after the command

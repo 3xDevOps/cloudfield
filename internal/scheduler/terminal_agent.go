@@ -1,0 +1,374 @@
+package scheduler
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+)
+
+// agentNotRunningReason leads the reason of a Standard session parked
+// because its terminal runs a login shell and not the agent.
+const agentNotRunningReason = "agent not running: "
+
+const terminalReadTimeout = 10 * time.Second
+
+// shellWake marks the context of a wake whose caller starts the agent
+// itself: a Standard session it starts from its disk boots a login shell.
+type shellWake struct{}
+
+// conversationReturns reports whether Cloudfield can bring the conversation
+// a Standard session of agent records back by itself, and why not: the
+// agent has a resume command and session is an id that command takes.
+func conversationReturns(profile harness.Profile, agent, session string) (bool, string) {
+	switch {
+	case session == "":
+		return false, "no conversation was recorded"
+	case len(profile.ResumeArgs) == 0:
+		return false, "Cloudfield has no resume command for " + agent
+	case !domain.ValidAgentSessionID(session):
+		return false, "the recorded conversation id is not one a command takes"
+	}
+	return true, ""
+}
+
+// shellNotice is the line the supervisor prints above the login shell of a
+// Standard session that boots with no agent.
+func shellNotice(agent, session, why string) string {
+	notice := "no agent was started: " + why + "."
+	if domain.ValidAgentSessionID(session) {
+		notice += " The recorded conversation is " + session + "."
+	}
+	return notice + " " + agent + "'s own resume command opens earlier conversations."
+}
+
+// recordedConversation is entry's row, its agent's profile and the
+// conversation id the agent last reported.
+func (s *Scheduler) recordedConversation(ctx context.Context, entry *supervised) (*domain.Run, harness.Profile, string, error) {
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return nil, harness.Profile{}, "", fmt.Errorf("load session: %w", err)
+	}
+	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return nil, harness.Profile{}, "", err
+	}
+	s.mu.Lock()
+	session := cmp.Or(entry.agentSessionID, run.HarnessSessionID)
+	s.mu.Unlock()
+	return run, profile, session, nil
+}
+
+// agentStarted stamps a start of entry's agent command by the server. Its
+// terminal takes no typed input until the command has run for the settle
+// time.
+func (s *Scheduler) agentStarted(entry *supervised) {
+	s.mu.Lock()
+	entry.agentStartedAt = time.Now()
+	s.mu.Unlock()
+}
+
+// syncTerminal brings the record of a Standard session in step with what
+// its terminal runs, as the supervisor's state file says now, and reports
+// whether that is the agent's command. A shell sets "agent not running"
+// with its reason, parks the session as needing attention and closes the
+// agent's open requests. The agent's command clears it and hands on the
+// messages held meanwhile. It fails, changing nothing, where the terminal
+// cannot be read or is about to be replaced: a session that is not
+// Standard, is switching mode, moving account or ending, or whose sandbox
+// does not run. Caller holds entry.lifecycleMu.
+func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, error) {
+	s.mu.Lock()
+	cid, recorded, agent := entry.containerID, entry.conversationErr, entry.harness
+	var unread string
+	switch {
+	case s.runs[entry.runID] != entry || cid == "" || entry.status.Terminal() || entry.retained || entry.destroyPending || entry.exitObserved:
+		unread = "the session has no live sandbox"
+	case entry.launchMode != domain.LaunchTUI || entry.spare != nil:
+		unread = "the session is not Standard"
+	case entry.switching != "":
+		unread = "the session is switching mode"
+	case entry.moving || entry.finalizing:
+		unread = "the session is moving account or ending"
+	case entry.paused || entry.sleeping || !entry.asleepSince.IsZero():
+		unread = "the session is paused or asleep"
+	}
+	s.mu.Unlock()
+	if unread != "" {
+		return false, fmt.Errorf("the agent's terminal is not read: %s", unread)
+	}
+	readCtx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
+	state, err := s.supervisorState(readCtx, cid)
+	cancel()
+	if err != nil {
+		return false, fmt.Errorf("read what the agent's terminal runs: %w", err)
+	}
+	if agentRuns(state) {
+		if recorded != "" {
+			s.setConversationError(entry, "", false)
+			// An agent that reports nothing before its first prompt would
+			// leave the row saying it is not running.
+			if err := s.reportAgentStateIf(ctx, entry.runID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, func(e *supervised) bool {
+				return strings.HasPrefix(e.agentReport.Reason, agentNotRunningReason)
+			}); err != nil {
+				slog.Warn("scheduler: report the started agent idle", "run", entry.runID, "error", err)
+			}
+		}
+		s.unpark(entry.runID)
+		return true, nil
+	}
+	returns, whyNot := false, ""
+	if _, profile, session, loadErr := s.recordedConversation(ctx, entry); loadErr != nil {
+		slog.Warn("scheduler: read whether the session's conversation can be brought back", "run", entry.runID, "error", loadErr)
+	} else {
+		returns, whyNot = conversationReturns(profile, agent, session)
+	}
+	// A reason recorded with no exit, as a boot's, is whole as it stands.
+	why := recorded
+	if code, exited := agentExit(state); exited {
+		why = fmt.Sprintf("the agent exited with code %d", code)
+	} else if why == "" {
+		why = "the terminal runs a shell"
+	} else {
+		whyNot = ""
+	}
+	if whyNot != "" {
+		why += "; " + whyNot
+	}
+	s.setConversationError(entry, why, returns)
+	if err := s.ReportAgentState(ctx, entry.runID, agentstatus.Report{
+		State: agentstatus.Idle, Reason: agentNotRunningReason + why, SessionEnd: true,
+		InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}},
+	}); err != nil {
+		slog.Warn("scheduler: report that the agent is not running", "run", entry.runID, "error", err)
+	}
+	return false, nil
+}
+
+// syncTerminalNow is syncTerminal for a caller that does not hold entry's
+// lifecycle lock.
+func (s *Scheduler) syncTerminalNow(ctx context.Context, entry *supervised) (bool, error) {
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return false, err
+	}
+	defer entry.lifecycleMu.Unlock()
+	return s.syncTerminal(ctx, entry)
+}
+
+// TerminalChanged is the supervisor of run's terminal saying its agent's
+// command exited. The call carries nothing: the server reads the terminal
+// itself, off the caller's path, which the supervisor does not wait for.
+// Any process in the sandbox can make the call, so a session has one reader
+// at most: a call while it waits for the session's lifecycle lock adds
+// nothing, and calls while it reads make it read once more.
+func (s *Scheduler) TerminalChanged(_ context.Context, run domain.RunID) error {
+	s.mu.Lock()
+	entry := s.runs[run]
+	if entry == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("scheduler: terminal report for %s: the session has no live sandbox", run)
+	}
+	reading := entry.terminalReading
+	entry.terminalReading, entry.terminalChanged = true, true
+	s.mu.Unlock()
+	if reading {
+		return nil
+	}
+	s.goMove(func() {
+		for {
+			if err := entry.lockLifecycle(s.superCtx); err != nil {
+				return
+			}
+			s.mu.Lock()
+			entry.terminalChanged = false
+			s.mu.Unlock()
+			_, err := s.syncTerminal(s.superCtx, entry)
+			entry.lifecycleMu.Unlock()
+			if err != nil {
+				slog.Info("scheduler: read a terminal whose agent exited", "run", run, "error", err)
+			}
+			s.mu.Lock()
+			again := entry.terminalChanged
+			entry.terminalReading = again
+			s.mu.Unlock()
+			if !again {
+				return
+			}
+		}
+	})
+	return nil
+}
+
+// agentNotRunning reports a Standard session whose record says its terminal
+// runs a shell.
+func (s *Scheduler) agentNotRunning(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && entry.shellLocked()
+}
+
+// shellLocked reports a Standard session whose record says its terminal
+// runs a shell. The caller must hold s.mu.
+func (e *supervised) shellLocked() bool {
+	return e.launchMode == domain.LaunchTUI && e.conversationErr != ""
+}
+
+// takesTyped reports whether entry's terminal may take typed input now. For
+// a Standard session it waits until the agent's command has run for the
+// settle time since the server last started it, then reads the supervisor's
+// state: only the agent's command takes it. A read that disagrees with the
+// record brings the record in step first. A paused sandbox cannot be read
+// and cannot change, so its record answers. The caller must not hold
+// entry.lifecycleMu.
+func (s *Scheduler) takesTyped(ctx context.Context, entry *supervised) (bool, error) {
+	s.mu.Lock()
+	standard := entry.launchMode == domain.LaunchTUI
+	wait := time.Until(entry.agentStartedAt.Add(s.cfg.agentSettle))
+	s.mu.Unlock()
+	if !standard {
+		return true, nil
+	}
+	if wait > 0 {
+		select {
+		case <-ctx.Done():
+			return false, fmt.Errorf("wait for the agent to start: %w", ctx.Err())
+		case <-time.After(wait):
+		}
+	}
+	s.mu.Lock()
+	cid, paused, shell := entry.containerID, entry.paused, entry.conversationErr != ""
+	s.mu.Unlock()
+	if paused {
+		return !shell, nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
+	state, err := s.supervisorState(readCtx, cid)
+	cancel()
+	if err != nil {
+		return false, fmt.Errorf("read what the agent's terminal runs: %w", err)
+	}
+	if runs := agentRuns(state); runs != shell {
+		return runs, nil
+	}
+	return s.syncTerminalNow(ctx, entry)
+}
+
+// ControlHeldError refuses a start of a Standard session's agent while
+// Holder, a member other than the caller, controls the session: the start
+// ends the login shell its terminal runs, which may be theirs.
+type ControlHeldError struct{ Holder domain.MemberID }
+
+func (e *ControlHeldError) Error() string {
+	return "session control is held by " + string(e.Holder)
+}
+
+// startAgent starts entry's Standard agent in place of the login shell its
+// terminal runs: on the conversation the session records, or, anew, on a
+// new one, which the record follows once that agent reports its own. It is
+// refused while the agent runs, while a member other than actor controls
+// the session, and while a program other than a shell holds the terminal's
+// foreground, which the start would end. A start that
+// fails leaves the shell and the recorded conversation. Caller holds
+// entry.lifecycleMu.
+func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor domain.MemberID, anew bool) error {
+	c := s.coordinationSeam()
+	if c == nil || c.svc == nil {
+		return fmt.Errorf("%w: starting the agent needs the session directory, and coordination is not configured", ErrInvalidTransition)
+	}
+	runs, err := s.syncTerminal(ctx, entry)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrInvalidTransition, err)
+	case runs:
+		return fmt.Errorf("%w: the agent is running", ErrInvalidTransition)
+	}
+	if s.cfg.Control != nil {
+		// Control taken after this is not seen, as after a mode switch's.
+		if err = s.cfg.Control.AdmitSnapshot(string(entry.runID), func(holder control.Snapshot, held bool) error {
+			if held && holder.MemberID != actor {
+				return &ControlHeldError{Holder: holder.MemberID}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	run, profile, session, err := s.recordedConversation(ctx, entry)
+	if err != nil {
+		return err
+	}
+	fresh, _, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
+	if err != nil {
+		return err
+	}
+	if returns, why := conversationReturns(profile, run.Harness, session); !anew && !returns {
+		return fmt.Errorf("%w: %w: %s; start a new conversation instead", ErrInvalidTransition, errNoReturn, why)
+	}
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	job, err := s.terminalJob(ctx, cid)
+	switch {
+	case err != nil:
+		return err
+	case job != "":
+		return fmt.Errorf("%w: %s runs in the agent's terminal, and starting the agent would end it; quit it there first", ErrInvalidTransition, job)
+	}
+	sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid, session: session}
+	open, nonce, reporter, idleWake, err := sw.writeTerminal(ctx, func(model, effort string) []string {
+		if anew {
+			return fresh
+		}
+		return profile.ResumeCommand(session, model, effort)
+	})
+	if err == nil {
+		// A caller that leaves once the supervisor has its signal must
+		// not leave the record saying the shell still runs. The swap and
+		// the reads after it bound themselves.
+		ctx = context.WithoutCancel(ctx)
+		if anew {
+			// Before the agent can report its own conversation, which the
+			// record then follows.
+			note := "started a new conversation"
+			if session != "" {
+				note += "; the earlier one was " + session
+			}
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, actor, events.TimelineNote, note)
+		}
+		s.agentStarted(entry)
+		err = s.swapChild(ctx, cid, nonce, tuiSettle)
+	}
+	s.finishStandard(ctx, entry, open, err)
+	if err != nil {
+		if _, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {
+			slog.Warn("scheduler: read the terminal after the agent failed to start", "run", entry.runID, "error", syncErr)
+		}
+		return err
+	}
+	s.mu.Lock()
+	entry.reporter, entry.idleWake = reporter, idleWake
+	// The started agent's wake is first tried now.
+	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
+	appServer := entry.appServer
+	werr := s.writeSidecar(entry.sidecar())
+	s.mu.Unlock()
+	if werr != nil {
+		slog.Warn("scheduler: record the started agent", "run", entry.runID, "error", werr)
+	}
+	if appServer {
+		s.appServer.connect(entry, nil)
+	}
+	if _, err := s.syncTerminal(ctx, entry); err != nil {
+		return fmt.Errorf("the agent started, but its terminal was not read: %w", err)
+	}
+	return nil
+}

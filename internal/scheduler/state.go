@@ -546,10 +546,13 @@ type sidecar struct {
 	// exec of a driver that hosts the agent outside the primary PTY, which
 	// every reattach stops before starting a fresh one.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
-	// ConversationError is why the agent did not restore the conversation
-	// AgentSessionID names. None is open until a person retries the restore
-	// or starts a new conversation.
+	// ConversationError is why the conversation AgentSessionID names is
+	// not open: an Enhanced agent did not restore it, or a Standard
+	// session's terminal runs a shell. None is open until a person opens
+	// one. Resumable says Cloudfield can bring a Standard session's back
+	// by itself.
 	ConversationError string `json:"conversation_error,omitempty"`
+	Resumable         bool   `json:"conversation_resumable,omitempty"`
 	// ConversationChosen says a person once started a conversation in place
 	// of one the session recorded: the session had its task, whatever the
 	// item log shows.
@@ -675,6 +678,7 @@ func (e *supervised) sidecar() sidecar {
 		GitAuthorEmail:      e.gitAuthorEmail,
 		AgentSessionID:      e.agentSessionID,
 		ConversationError:   e.conversationErr,
+		Resumable:           e.resumable,
 		ConversationChosen:  e.conversationChosen,
 		OwnConversation:     e.ownConversation,
 		AgentCost:           e.agentCost,

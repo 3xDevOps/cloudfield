@@ -33,6 +33,10 @@ const (
 	MethodCoordWithdraw   = "coord.withdraw"
 	MethodCoordReport     = "coord.report"
 	MethodRunReport       = "run.report"
+	// MethodRunTerminal is the supervisor of a session's terminal saying
+	// the agent's command exited. It has no params: the server reads the
+	// terminal's state itself.
+	MethodRunTerminal = "run.terminal"
 )
 
 // Coordination caps, enforced by the server and published here so a bridge

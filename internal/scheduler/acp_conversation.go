@@ -86,96 +86,19 @@ func (d *acpDriver) claimBrief(run domain.RunID, sess *acphost.Session) (string,
 	}
 }
 
-// parked are the prompts sent to a run while its conversation waited for a
-// person's choice, in the order they came.
-type parked struct {
-	prompts []parkedPrompt
-	// draining says deliverParked is handing them to the agent.
-	draining bool
-}
-
-type parkedPrompt struct {
-	ctx       context.Context
-	run       *domain.Run
-	prompt    domain.AgentPrompt
-	steer     bool
-	delivered func(error)
-}
-
 // park keeps prompt for the conversation that opens next and reports
 // whether it did: while the run's conversation waits for a person's choice,
-// or behind prompts parked then that the agent does not have yet. The
-// prompt reaches the agent after them; delivered then gets what became of
-// it.
+// or behind prompts parked then that the agent does not have yet.
 func (d *acpDriver) park(ctx context.Context, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) bool {
-	waits := d.s.conversationWaits(run.ID)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	p := d.parked[run.ID]
-	if p == nil {
-		if r := d.runs[run.ID]; !waits || r != nil && r.session != nil {
+	return d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, prompt: prompt, steer: steer, delivered: delivered}, func() bool {
+		if !d.s.conversationWaits(run.ID) {
 			return false
 		}
-		p = &parked{}
-		d.parked[run.ID] = p
-	}
-	p.prompts = append(p.prompts, parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, prompt: prompt, steer: steer, delivered: delivered})
-	return true
-}
-
-// unpark starts handing the prompts parked for run to the conversation that
-// opened, unless that is under way.
-func (d *acpDriver) unpark(run domain.RunID) {
-	d.mu.Lock()
-	p := d.parked[run]
-	start := p != nil && !p.draining
-	if start {
-		p.draining = true
-	}
-	d.mu.Unlock()
-	if start {
-		d.s.goMove(func() { d.deliverParked(run, p) })
-	}
-}
-
-// deliverParked hands p's prompts to run's agent in order. Those left when
-// the conversation again waits for a person's choice, or a move to another
-// account begins, stay parked.
-func (d *acpDriver) deliverParked(run domain.RunID, p *parked) {
-	for {
-		waits := d.s.conversationWaits(run) || d.s.moving(run)
 		d.mu.Lock()
-		if len(p.prompts) == 0 || waits {
-			p.draining = false
-			if len(p.prompts) == 0 && d.parked[run] == p {
-				delete(d.parked, run)
-			}
-			d.mu.Unlock()
-			return
-		}
-		next := p.prompts[0]
-		p.prompts = p.prompts[1:]
-		d.mu.Unlock()
-		d.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
-	}
-}
-
-// unsentParked tells the senders of the prompts parked for run that no
-// agent took them. The caller holds the run's op lock.
-func (d *acpDriver) unsentParked(run domain.RunID) {
-	d.mu.Lock()
-	var prompts []parkedPrompt
-	if p := d.parked[run]; p != nil {
-		prompts, p.prompts = p.prompts, nil
-		delete(d.parked, run)
-	}
-	d.mu.Unlock()
-	for _, q := range prompts {
-		if q.delivered != nil {
-			q.delivered(acphost.ErrClosed)
-		}
-		d.notice(run, "error", "Message not delivered: agent connection closed", q.prompt.Text)
-	}
+		defer d.mu.Unlock()
+		r := d.runs[run.ID]
+		return r == nil || r.session == nil
+	})
 }
 
 // deliverHeld sends a prompt kept while run had no session to take it to

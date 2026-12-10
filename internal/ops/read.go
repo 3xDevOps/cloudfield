@@ -472,7 +472,16 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(row.WaitingUntil) > 0 {
 		summary += " Waiting until " + strings.Join(row.WaitingUntil, " or ") + "."
 	}
-	if r.ConversationError != "" {
+	switch {
+	case r.ConversationError == "":
+	case r.Mode == string(domain.LaunchTUI):
+		untrusted["conversation_error"] = clip(r.ConversationError, maxReport)
+		choice := "Start a new conversation"
+		if r.ConversationResumable {
+			choice = "Resume or " + choice
+		}
+		summary += " Its agent is not running and its terminal runs a shell (untrusted.conversation_error), so a message waits until the agent starts: a person chooses " + choice + " on its page."
+	default:
 		untrusted["conversation_error"] = clip(r.ConversationError, maxReport)
 		summary += " Its agent did not restore its conversation (untrusted.conversation_error), so none is open and a message waits until one opens: a person chooses Retry or Start a new conversation on its page."
 	}

@@ -31,7 +31,7 @@ older release, such as v0.10.0, `aether-server`
 | An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cfd sessions` shows `(asleep)`. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
 | A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. After `--vm-unload-after` (1 hour) asleep, or sooner when the host is short of memory, saves it to disk, freeing its memory. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
-| A Standard agent exits | The session stays live and its terminal shows a login shell. | Opens a shell in place of the agent. It never restarts the agent. | Start the agent again in that shell, or close the session. |
+| A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent and lists the session under Needs you. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
 | The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
 | The owner of the session's shared account revokes the share | `account share revoked: <owner> revoked access to their account; ...` when it cannot continue. | Moves the session to another account the launcher may use, or fails it and removes its container. | [Account sharing](security.md#account-sharing). |
@@ -47,7 +47,7 @@ older release, such as v0.10.0, `aether-server`
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
 | A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
 | A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and relaunching (`cfd reopen <session-id>`) also clears the zombies when the session's VM, or the container of a session launched and closed as Enhanced, starts again ([Relaunching a closed session](#relaunching-a-closed-session)), but a relaunched container keeps the server binary it was created with, so on such a kernel its zombies come back. Any other interactive session's container on a Docker host keeps its processes through a relaunch, and a Background session cannot be relaunched. |
-| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
+| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
 | The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cfd-server update` prints `cfd-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
@@ -643,8 +643,11 @@ not a session, such as an environment terminal, is only logged (`a VM that is
 not a session is filling the data filesystem`). Once free space is back above
 the growth line plus 4 GiB, the sessions it paused resume and note `Resumed: the
 server has disk space again.`; one you paused, resumed, closed or woke
-yourself is yours, and the guard leaves it. When a resume fails, the
-timeline notes `Could not resume this session now that the server has disk
+yourself is yours, and the guard leaves it. A Standard session whose agent
+was not running resumes with its shell, and the agent stays stopped until
+you choose **Resume** or **Start a new conversation**
+([When the agent exits](terminal.md#when-the-agent-exits)). When a resume
+fails, the timeline notes `Could not resume this session now that the server has disk
 space again. ... Error: <error>` and the guard tries again 5 seconds later,
 doubling the wait after each failure. After the eighth failed try, about 10
 minutes in, it notes `Stopped trying to resume this session, ... Resume it
@@ -2089,7 +2092,10 @@ composer or send one, change its model, mail reaches it, you type in its
 terminal, open a shell tab, use its Browser view,
 start `cfd ssh` or a port forward to it, run `cfd resume <session-id>`,
 or choose **Wake** in the Chat view. Opening the session or its Browser view
-without acting does not wake it. A port forward wakes the session, but a server
+without acting does not wake it. Neither does a message or mail to a Standard
+session whose agent is not running: it waits until **Resume** or **Start a
+new conversation** starts the agent
+([When the agent exits](terminal.md#when-the-agent-exits)). A port forward wakes the session, but a server
 that ran detached, such as one started with `nohup`, stopped with the sleep:
 the connection is refused until you start it again. The request that woke it waits while the
 container starts and the agent restores its conversation, then goes through.
@@ -3000,11 +3006,14 @@ disks:
 - The agent reopens its conversation: an Enhanced session through its ACP
   server, a Standard one with the agent's resume command, such as `claude
   --resume <id>` or `codex resume <id>`.
-- An agent that cannot reopen its conversation starts a new one in the same
-  files: an Enhanced agent whose ACP server refuses to restore it, or a
-  Standard agent that has no resume command, reported no conversation, or
-  whose resume command fails within 2 to 3 seconds of starting, as it does
-  when the conversation was deleted. The Chat view or the terminal says so, and the
+- An Enhanced agent whose ACP server refuses to restore its conversation
+  leaves the session with **Conversation not restored**
+  ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+  A Standard agent that has no resume command or reported no conversation
+  is not started: the terminal is a login shell under a line that says why.
+  One whose resume command fails, as it does when the conversation was
+  deleted, leaves its error and a shell. Both read **Agent not running**
+  ([When the agent exits](terminal.md#when-the-agent-exits)), and the
   earlier transcript stays in the session.
 
 A relaunch that fails returns the server's error, shown above the

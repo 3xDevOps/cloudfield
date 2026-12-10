@@ -597,8 +597,8 @@ now, at most once
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)); a repeat
 that cannot answers that the message is still queued, with the server's
 reason under `not_delivered`. After ten minutes queued behind that turn the
-answer gives `behind_turn_since`, the turn's start. A queued message to a
-session with no conversation open has `awaits_conversation`: no turn runs,
+answer gives `behind_turn_since`, the turn's start. A queued message to an
+Enhanced session with no conversation open has `awaits_conversation`: no turn runs,
 and it reaches the agent once a person chooses **Retry** or **Start a new
 conversation**. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
@@ -802,6 +802,12 @@ open, with the agent's error under `untrusted.conversation_error`, and
 the restore or starts a new conversation, from the dashboard or
 `cloudfield session conversation`; no connector can
 ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+For a Standard session whose agent is not running it says so, with the
+reason under `untrusted.conversation_error`, and lists it the same way.
+`aether_resume_session` starts that agent again on the conversation the
+session records, where Cloudfield can bring it back, unless another member
+controls the session; only a person starts a new conversation
+([When the agent exits](terminal.md#when-the-agent-exits)).
 
 ### Progress evidence
 

@@ -428,7 +428,8 @@ it types one line that points at the inbox, never a message:
    seconds first and can type it at once or dismiss it; mail to a subsession
    they control [waits for them to let go](#subsessions) instead. Each set
    of new unread messages is typed for once.
-   Nothing is typed after the agent exits to its login shell.
+   Nothing is typed after the agent exits to its login shell, until
+   **Resume** or **Start a new conversation** starts it again.
    The conditions and what they cannot see are in
    [harnesses.md](harnesses.md#typed-wake).
 

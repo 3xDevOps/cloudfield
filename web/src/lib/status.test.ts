@@ -1,6 +1,6 @@
 import { awaitingReview } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
-import { backgroundReason, clipLabel, groupLabel, groupOf, presentRun, runLabel, stateDetail, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
+import { backgroundReason, clipLabel, groupLabel, groupOf, liveStateOf, presentRun, runLabel, stateDetail, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
 import { clockTime } from '@/lib/format'
 import type { RunActivity, RunWait } from '@/lib/types'
 import { isTerminal, toRecord } from '@/store/runs'
@@ -111,6 +111,21 @@ describe('run presentation', () => {
     expect(stateTone[legacy.state]).toBe('ended')
     expect(Object.values(stateLabel).join(' ')).not.toMatch(/idle/i)
     expect(plainReason('agent idle')).toBe('Turn ended without a report')
+  })
+
+  it('reads a Standard session whose agent exited as Agent not running, never Turn ended, and lists it in its owner\'s Needs you', () => {
+    const exited = 'the agent exited with code 0'
+    const fields = { status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited } as const
+    const owner = shown(fields)
+    expect(owner).toMatchObject({ state: 'not-running', reason: `Agent not running: ${exited}` })
+    expect(stateLine(owner)).toBe(`Agent not running · ${exited}`)
+    expect(groupOf(owner)).toBe('needs-you')
+    const teammate = presentRun(toRecord(run(fields)), stateContext({ viewerID: bob.id, viewerRole: bob.role }))
+    expect(teammate).toMatchObject({ state: 'not-running', reason: `Agent not running: ${exited}` })
+    expect(stateLine(teammate)).toBe(`Agent not running · ${exited}`)
+    expect(liveStateOf('needs-attention', 'waiting', fields.reason)).toBe('not-running')
+    expect(liveStateOf('needs-attention', 'waiting')).toBe('ended')
+    expect(shown({ ...fields, paused: true }).state).toBe('paused')
   })
 
   it('gives each waiting state the reason the agent reported and what happens next', () => {
@@ -252,10 +267,11 @@ describe('run presentation', () => {
     expect(Object.values(stateLabel)).toEqual([
       'Working', 'Waiting for agents', 'Waiting for CI', 'Waiting for process', 'Turn ended', 'Waiting', 'Answered', 'Needs you', 'Finished: review',
       'Failed', 'Disconnected', 'Completed', 'Finished: reported to its parent', 'Merged', 'Closed', 'Interrupted', 'Paused', 'Running', 'Possibly stalled',
+      'Agent not running',
     ])
     expect(stateTone).toMatchObject({
       'waiting-agents': 'waiting', 'waiting-ci': 'waiting', 'waiting-tools': 'waiting', ended: 'ended', waiting: 'ended',
-      'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting',
+      'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting', 'not-running': 'disconnected',
     })
   })
 })
@@ -268,6 +284,7 @@ describe('plainReason', () => {
     ['enhanced session failed: open the agent conversation: restore conversation sess-1: Session not found', 'Conversation not restored: restore conversation sess-1: Session not found'],
     ['enhanced session failed: open the agent conversation: Authentication required', 'Enhanced could not start: open the agent conversation: Authentication required'],
     ['agent exited 1: relation "invoices" does not exist', 'Agent exited with code 1: relation "invoices" does not exist'],
+    ['agent not running: no conversation was recorded', 'Agent not running: no conversation was recorded'],
     ['retained container expired', 'Its sandbox was removed when it expired'],
     ['server restarted: container exited 143', 'Its sandbox had stopped with exit code 143 when the server restarted'],
     ['stalled: no output or file changes for 10m0s', 'No output or file changes for 10m0s'],

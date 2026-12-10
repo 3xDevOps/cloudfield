@@ -674,6 +674,13 @@ var isolatedProcRoot string
 
 // TestMain keeps the admission tests off the host's real procfs and cgroups.
 func TestMain(m *testing.M) {
+	// Under go test the server binary staged into a session's sandbox is
+	// this test binary. The session's supervisor runs it as `report
+	// terminal` when its agent exits, which must not run the tests again
+	// inside the sandbox.
+	if len(os.Args) > 1 && os.Args[1] == "report" {
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "procfs")
 	if err != nil {
 		panic(err)

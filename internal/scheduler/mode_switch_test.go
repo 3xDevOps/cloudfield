@@ -46,6 +46,14 @@ type fakeSupervisor struct {
 	bodies []string
 	// state is what the supervisor's state file holds.
 	state string
+	// job is the program that holds the foreground of the terminal.
+	job string
+}
+
+func (f *fakeSupervisor) setState(state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.state = state
 }
 
 func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) {
@@ -53,6 +61,11 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return 0, f.state, nil
+	}
+	if len(argv) == 5 && argv[3] == "aether-terminal-job" {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return 0, f.job, nil
 	}
 	if len(argv) < 6 || argv[3] != "aether-swap" {
 		return 0, "", nil
@@ -83,6 +96,9 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 	defer f.mu.Unlock()
 	f.bodies = append(f.bodies, body)
 	f.state = argv[4] + " started\n"
+	if body == "" {
+		f.state = argv[4] + " shell\n"
+	}
 	if fault == "lost" {
 		return 0, "", errors.New("docker: connection reset")
 	}
@@ -802,7 +818,7 @@ func TestStandardCodexCommandRunsTheContainersServerPath(t *testing.T) {
 	command := func() string {
 		t.Helper()
 		sw := modeSwitch{s: e.sched, c: e.sched.coordinationSeam(), entry: entry, run: run, profile: profile, cid: cid, session: "thread-1"}
-		if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
+		if _, _, _, _, err := sw.writeTerminal(t.Context(), sw.resume); err != nil {
 			t.Fatal(err)
 		}
 		return e.coord.fileBody(run.ID, coordtransport.NextCommandName)
@@ -846,7 +862,7 @@ func TestStandardCommandKeepsTheOpenCodeConfig(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
 	sw := modeSwitch{s: e.sched, c: e.sched.coordinationSeam(), entry: entry, run: run, profile: profile, session: "ses_1"}
-	if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
+	if _, _, _, _, err := sw.writeTerminal(t.Context(), sw.resume); err != nil {
 		t.Fatal(err)
 	}
 	var config string

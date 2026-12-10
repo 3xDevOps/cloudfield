@@ -1350,7 +1350,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.mode.switch` | `{run_id, mode, control_session_id, control_generation}`; `mode` is `tui` (Standard) or `acp` (Enhanced); the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the switch is done; see [Switching a running agent](enhanced-sessions.md#switching-a-running-agent) |
 | `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
 | `run.subscription.switch` | `{run_id, account_member_id, login, control_session_id, control_generation}`; empty `login` selects the account's default, and the lease may be omitted while nobody holds control | `{run: {...}}` once the session owner has moved the session to the selected login |
-| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for a session that records none. `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). Refused with the reason while the session is asleep, paused, ended, Standard, switching or moving, or has its conversation open; an agent that refuses again answers with its own error |
+| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session is asleep, while the session is paused, ended, switching or moving, has its conversation open or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
 
@@ -1426,7 +1426,10 @@ only the ones it set, with the caller as the event's `actor_id`.
 `run.inject` takes `steer: true` to add a message to the agent's running
 turn, and `control_session_id`/`control_generation` to deliver it at once
 rather than after the room's moderation delay; its result's `outcome` is
-`sent`, `queued` or `injected` for an enhanced session. A `queued` message
+`sent`, `queued` or `injected` for an enhanced session. A Standard session
+whose agent is not running (`conversation_error` on the run) answers
+`queued` too: the message wakes nothing and is delivered once the agent runs
+([When the agent exits](terminal.md#when-the-agent-exits)). A `queued` message
 carries `agent_delivery: "queued"` until the agent takes it
 (`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused`,
 `agent_disconnected` (the agent's connection closed while it still waited, or
@@ -1454,9 +1457,10 @@ unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
 this way, and `behind_turn_since`, the turn's start, once it has waited there
-ten minutes. They give a message queued for the agent of a session with no
-conversation open `awaits_conversation`: no turn runs, and it reaches the
-agent once `run.conversation` opens one.
+ten minutes. They give a message queued for the agent of an Enhanced session
+with no conversation open `awaits_conversation`: no turn runs, and it reaches
+the agent once `run.conversation` opens one. One a Standard session holds
+while its agent is not running carries none.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
@@ -3787,9 +3791,9 @@ The shell starts in `/workspace`. When it exits, the socket closes normally
 with **1000** and the tab name is free to reopen with a fresh shell.
 Closing the socket only detaches: the shell keeps running, still counts
 toward that limit, and reconnecting the same tab name reattaches to
-it. Every shell ends with the session's sandbox. An unsuccessful initial TUI
-agent exit returns the session to a login shell, so another installed agent
-can use the same session checkout. A session shell can only be opened while the
+it. Every shell ends with the session's sandbox. When a Standard session's
+agent exits, its own terminal runs a login shell
+([When the agent exits](terminal.md#when-the-agent-exits)). A session shell can only be opened while the
 container is live; finished sessions expose their recorded terminal output but do
 not create new shell tabs.
 

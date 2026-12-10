@@ -392,7 +392,7 @@ func TestRunViewCarriesTheLoginASessionIsOn(t *testing.T) {
 			}
 		}
 		buf.Reset()
-		if err := printRunView(&buf, v, nil, ""); err != nil {
+		if err := printRunView(&buf, v, ""); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(buf.String(), tc.line) {
@@ -423,7 +423,7 @@ func TestRunViewShowsUnpublishedBranches(t *testing.T) {
 		t.Fatalf("sessions r1 --json publish_refusals = %+v, %v", got.PublishRefusals, err)
 	}
 	buf.Reset()
-	if err := printRunView(&buf, v, nil, ""); err != nil {
+	if err := printRunView(&buf, v, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
@@ -442,7 +442,7 @@ func TestRunViewShowsUnpublishedBranches(t *testing.T) {
 
 	buf.Reset()
 	v.PublishRefusals = []protocol.PublishRefusal{kept}
-	if err := printRunView(&buf, v, nil, ""); err != nil || strings.Contains(buf.String(), "republish") {
+	if err := printRunView(&buf, v, ""); err != nil || strings.Contains(buf.String(), "republish") {
 		t.Fatalf("sessions r1 with only a kept checkout =\n%s\n%v; want no command that would not try it", buf.String(), err)
 	}
 }

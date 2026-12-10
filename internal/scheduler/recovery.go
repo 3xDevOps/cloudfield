@@ -320,6 +320,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	rollback := func(cause error) error {
 		s.cfg.Git.StopDiffWatch(run)
 		_ = s.entryDriver(entry).Stop(context.WithoutCancel(ctx), run)
+		// A boot that started no agent said so on the record of a session
+		// that is closed again.
+		s.acp.ended(run)
 		mustPause := resumed || !paused
 		var pauseErr error
 		switch {
@@ -552,6 +555,13 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	s.publishRetentionLocked(run)
 	s.mu.Unlock()
 	s.acp.reportOpenError(run)
+	s.syncWoken(ctx, entry)
+	// A terminal that came back as a shell parked the session since.
+	if s.agentNotRunning(run) {
+		if shown, gerr := s.cfg.Store.GetRun(ctx, run); gerr == nil {
+			runningRow = *shown
+		}
+	}
 	// A restore the agent refused set its error while the session was still
 	// closed, which publishes nothing.
 	if asleep || s.conversationWaits(run) {
@@ -2017,6 +2027,8 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		}
 		s.startSupervision(entry)
 		s.resumeUsageMove(entry)
+		// An agent that exited while no server ran told nobody.
+		s.syncWoken(ctx, entry)
 		if sc.KillRequested {
 			if serr := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); serr != nil {
 				slog.Warn("scheduler: re-issue persisted kill during recovery", "run", r.ID, "error", serr)
@@ -2228,6 +2240,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		gitAuthorEmail:     sc.GitAuthorEmail,
 		agentSessionID:     sc.AgentSessionID,
 		conversationErr:    sc.ConversationError,
+		resumable:          sc.Resumable,
 		conversationChosen: sc.ConversationChosen,
 		ownConversation:    sc.OwnConversation,
 		agentCost:          sc.AgentCost,

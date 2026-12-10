@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -63,18 +64,30 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatal("no pty session recorded")
 	}
 	waitFor(t, "harness exit", func() bool {
-		return strings.Contains(sess.output(), "[cloudfield] harness exited with code 0")
+		return strings.Contains(sess.output(), "[cloudfield] the agent exited with code 0")
 	})
-	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "printf 'scheduler-login-shell-ready\\n'"}, false, nil); err != nil {
-		t.Fatalf("Inject login-shell probe: %v", err)
+	// No supervisor's call reaches a scheduler with no coordination: the
+	// message's own read of the terminal finds the shell, so it is held
+	// for the agent and never typed there, where a person still types.
+	outcome, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "printf 'typed-into-%s\\n' the-shell"}, false, nil)
+	if err != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("a message to the shell an exited agent left = %q, %v; want it queued", outcome, err)
+	}
+	if _, err := sess.att.Stdin().Write([]byte("printf 'scheduler-login-%s\\n' shell-ready\n")); err != nil {
+		t.Fatalf("type into the login shell: %v", err)
 	}
 	waitFor(t, "login shell probe", func() bool {
 		return strings.Contains(sess.output(), "scheduler-login-shell-ready")
 	})
+	if strings.Contains(sess.output(), "typed-into-the-shell") {
+		t.Fatalf("the held message was typed into the shell: %q", sess.output())
+	}
+	const exited = "the agent exited with code 0; no conversation was recorded"
 	if active, err := e.db.GetRun(ctx, run.ID); err != nil {
-		t.Fatalf("GetRun after harness exit: %v", err)
-	} else if active.Status != domain.RunRunning {
-		t.Fatalf("run status after harness exit = %s, want running", active.Status)
+		t.Fatalf("GetRun after the agent's exit: %v", err)
+	} else if active.Status != domain.RunNeedsAttention || active.Reason != agentNotRunningReason+exited || e.sched.Sleep(run.ID).ConversationError != exited {
+		t.Fatalf("run after the agent's exit = %s %q, conversation error %q; want it open with its agent not running",
+			active.Status, active.Reason, e.sched.Sleep(run.ID).ConversationError)
 	}
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)

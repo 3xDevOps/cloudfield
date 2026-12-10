@@ -22,9 +22,10 @@ import { join, memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'the environment terminal and the session need a reachable Docker daemon')
 
-/** What the owner's `claude` shim runs: the seed repository's script, then
- * the login at the harness's login path. */
-const agentShim = `sh /workspace/agent.sh
+/** What the owner's `claude` shim runs: the seed repository's script, given
+ * no input so it ends after its work, then the login at the harness's login
+ * path. */
+const agentShim = `sh /workspace/agent.sh </dev/null
 printf 'login-seen:%s\\n' "$(cat "$HOME/.claude/.credentials.json")"`
 const ownerLogin = '{"claudeAiOauth":{"accessToken":"fixture-access","owner":"alice-e2e"}}'
 const task = 'a session on a shared account'

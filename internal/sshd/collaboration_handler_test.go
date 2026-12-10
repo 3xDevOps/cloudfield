@@ -345,6 +345,43 @@ func TestRoomStatusAndLegacyInjectAndProtect(t *testing.T) {
 	}
 }
 
+// A message wakes a sleeping session for its agent to take it. A Standard
+// session whose agent is not running holds the message, so nothing wakes.
+func TestAMessageWakesNoSessionWhoseAgentIsNotRunning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode  domain.LaunchMode
+		why   string
+		wakes bool
+	}{
+		"the agent runs":                 {domain.LaunchTUI, "", true},
+		"a terminal that runs a shell":   {domain.LaunchTUI, "the agent exited with code 0", false},
+		"an Enhanced conversation waits": {domain.LaunchACP, "restore conversation sess-1: Session not found", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestEnv(t, nil)
+			run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: tc.mode, ACP: tc.mode == domain.LaunchACP, Status: domain.RunRunning}
+			if err := e.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			e.runs.mu.Lock()
+			e.runs.conversationErrs = map[domain.RunID]string{run.ID: tc.why}
+			e.runs.mu.Unlock()
+			e.srv.cfg.Services.Rooms = &handlerRoomService{postResult: collab.Result{Message: handlerRoomMessage("room-steer", e.ws.ID, run.ID, e.member.ID)}}
+			if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunInject, protocol.RunInjectParams{
+				RunID: string(run.ID), Message: "carry on", IdempotencyKey: "wake-test",
+			}, nil); err != nil {
+				t.Fatalf("run.inject: %v", err)
+			}
+			e.runs.mu.Lock()
+			woke := slices.Contains(e.runs.woken, run.ID)
+			e.runs.mu.Unlock()
+			if woke != tc.wakes {
+				t.Fatalf("the message woke the session: %v, want %v", woke, tc.wakes)
+			}
+		})
+	}
+}
+
 func controlSnapshot(member domain.MemberID) control.Snapshot {
 	return control.Snapshot{MemberID: member, AcquiredAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Minute), SessionID: "private", Generation: 99}
 }
@@ -585,7 +622,7 @@ func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
 	taken := queued("taken")
 	taken.AgentDelivery = "delivered"
 	messages := []protocol.RoomMessage{queued("long"), queued("recent"), queued("unsteerable"), taken, queued("no-turn")}
-	srv.markBehindTurn(messages, now)
+	srv.markBehindTurn(t.Context(), messages, now)
 	want := map[string]protocol.RoomMessage{
 		"long":        {BehindTurnSince: collaborationTime(turn), BehindTurnSteerable: true},
 		"recent":      {BehindTurnSteerable: true},
@@ -601,17 +638,31 @@ func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
 	}
 }
 
-// A message queued for the agent of a session with no conversation open is
-// behind no turn: it is marked as waiting for the conversation.
+// A message queued for the agent of an Enhanced session with no conversation
+// open is behind no turn: it is marked as waiting for the conversation. One
+// a Standard session holds while its agent is not running is not.
 func TestRoomListMarksAMessageThatWaitsForAConversation(t *testing.T) {
-	srv := &Server{cfg: Config{Runs: &fakeRuns{conversationErrs: map[domain.RunID]string{"waits": "restore conversation c1: Session not found"}}}}
-	queued := func(id, run string) protocol.RoomMessage {
-		return protocol.RoomMessage{ID: id, RunID: run, State: protocol.RoomMessageSent, AgentDelivery: "queued"}
+	e := newTestEnv(t, nil)
+	shell := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	waits := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	for _, run := range []*domain.Run{shell, waits} {
+		if err := e.store.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
 	}
-	taken := queued("taken", "waits")
+	e.runs.mu.Lock()
+	e.runs.conversationErrs = map[domain.RunID]string{
+		waits.ID: "restore conversation c1: Session not found",
+		shell.ID: "the agent exited with code 0",
+	}
+	e.runs.mu.Unlock()
+	queued := func(id string, run domain.RunID) protocol.RoomMessage {
+		return protocol.RoomMessage{ID: id, RunID: string(run), State: protocol.RoomMessageSent, AgentDelivery: "queued"}
+	}
+	taken := queued("taken", waits.ID)
 	taken.AgentDelivery = "delivered"
-	messages := []protocol.RoomMessage{queued("held", "waits"), taken, queued("behind", "open")}
-	srv.markBehindTurn(messages, time.Now())
+	messages := []protocol.RoomMessage{queued("held", waits.ID), taken, queued("behind", e.run.ID), queued("shell", shell.ID)}
+	e.srv.markBehindTurn(t.Context(), messages, time.Now())
 	for _, m := range messages {
 		if m.AwaitsConversation != (m.ID == "held") {
 			t.Errorf("%s: awaits_conversation %v", m.ID, m.AwaitsConversation)

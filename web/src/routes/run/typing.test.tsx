@@ -170,6 +170,7 @@ describe('useWakeOnTyping', () => {
     ['an awake session', asleep({ asleep_since: undefined }), true],
     ['a closed session', asleep({ status: 'merged' }), true],
     ['a member who cannot steer', asleep(), false],
+    ['a Standard session whose agent is not running', asleep({ mode: 'tui', conversation_error: 'the agent exited with code 0' }), true],
   ])('leaves %s alone', (_, record, maySteer) => {
     render(<Field record={record} maySteer={maySteer} />)
     type('h')

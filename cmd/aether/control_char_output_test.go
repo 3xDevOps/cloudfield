@@ -40,9 +40,18 @@ func TestNeedLinesStripControlCharacters(t *testing.T) {
 			URL:     "https://x\x1b]0;spoof\x07",
 			Options: []protocol.AttentionOption{{ID: "allow\x1b[2J", Label: "Allow", Kind: "allow_once"}},
 		},
-	}, true)
+	}, dated)
 	if out := strings.Join(lines, "\n"); len(lines) < 2 || strings.ContainsAny(out, "\x1b\x07") {
 		t.Fatalf("control bytes reached the terminal output: %q", out)
+	}
+}
+
+// A server's error may quote what a process in a sandbox wrote.
+func TestAnErrorIsPrintedWithoutControlCharacters(t *testing.T) {
+	var b bytes.Buffer
+	printError(&b, &protocol.Error{Code: protocol.CodeInternal, Message: "signal the session supervisor: exit 1: kill: \x1b]52;c;aGk=\x07\u009b2J\nsecond line"})
+	if got := b.String(); strings.ContainsAny(got, "\x1b\x07\u009b") || !strings.HasSuffix(got, "kill:  ]52;c;aGk=  2J\nsecond line\n") {
+		t.Fatalf("the error was printed as %q", got)
 	}
 }
 

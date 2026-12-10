@@ -29,10 +29,11 @@ const restartWakeGrace = 2 * time.Minute
 const behindTurnAfter = 30 * time.Minute
 
 // mailWakesLocked reports a run whose idle agent mail starts a turn in:
-// coordination is on and its agent takes a wake. Caller holds s.mu.
+// coordination is on and its agent takes a wake, which a Standard session
+// whose agent is not running has none to. Caller holds s.mu.
 func (s *Scheduler) mailWakesLocked(e *supervised) bool {
 	return s.coordination != nil && s.coordination.enabled &&
-		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer))
+		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer) && !e.shellLocked())
 }
 
 // MailWakes reports whether mail starts a turn in run's idle agent.

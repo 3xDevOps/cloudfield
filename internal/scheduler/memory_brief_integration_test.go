@@ -27,7 +27,9 @@ func TestIntegrationBriefReachesTheAgentDocker(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
 		cfg.RunContainerTTL = -time.Second
-		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\n")
+		// As a server binary with no terminal-child does, the stand-in
+		// fails the supervisor's probe, so the agent starts without it.
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\n[ \"$1\" != "+TerminalChildCommand+" ]\n")
 		// The prompt is an argument, never shell text: the brief holds
 		// backticks and quotes.
 		cfg.Harnesses = map[string]HarnessSpec{

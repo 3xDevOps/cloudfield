@@ -94,6 +94,16 @@ describe('inject dialog receipts', () => {
     expect(toastMocks[toastKind]).toHaveBeenCalledWith(label)
   })
 
+  it('says a message held for a Standard session whose agent is not running is queued for that cause', async () => {
+    useStore.setState({ runs: { run_1: toRecord(run({ id: 'run_1', mode: 'tui', status: 'needs-attention', conversation_error: 'the agent exited with code 0' })) } })
+    injectMocks.runInject.mockResolvedValue({ message: roomMessage({ state: 'sent', agent_delivery: 'queued' }), receipt: 'sent', outcome: 'queued' })
+    render(<InjectDialog />)
+
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'rebase first' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('Queued: the agent is not running'))
+  })
+
   it('keeps a refused message in the dialog with the server reason, and resends it under a fresh key', async () => {
     const moving = 'ptyhost: no terminal for session: scheduler: the session is moving to another account or login; send the message when it finishes'
     injectMocks.runInject.mockResolvedValueOnce({

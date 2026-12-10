@@ -240,7 +240,7 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	if text, out := send(protocol.RunRoomPostResult{Message: steerable}, false); out["state"] != "sent" || out["agent_delivery"] != "queued" || !strings.Contains(text, "has not recorded taking it") || !strings.Contains(text, "idempotency_key and steer: true delivers it into that turn now") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, out)
 	}
-	if text, _ := send(protocol.RunRoomPostResult{Message: queued}, false); strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the running turn ends.") {
+	if text, _ := send(protocol.RunRoomPostResult{Message: queued}, false); strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the running turn ends, or, while the agent is not running, once it starts again.") {
 		t.Fatalf("a message held behind the turn of an agent without steering = %q", text)
 	}
 	// No turn runs in a session with no conversation open: the message

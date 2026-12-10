@@ -14,7 +14,7 @@ test('Insights › System measures a running run and opens it from the list', as
   await seedWorkspace(alice, aether.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const task = 'hold the system fixture'
-  // An interactive run keeps its supervised shell after the fake agent exits, so its container stays up.
+  // The fake agent of an interactive run waits for input, so its container stays up.
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
     harness: 'fake',

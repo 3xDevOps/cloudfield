@@ -18,6 +18,7 @@ export interface StatusChange {
   from?: RunStatus
   to: RunStatus
   state?: string
+  reason?: string
 }
 
 export const segmentLabel: Record<SegmentState, string> = {
@@ -34,16 +35,16 @@ export function statusChanges(events: Event[]): Map<string, StatusChange[]> {
     if (event.type !== 'run.status' || !event.run_id || isReread(event)) continue
     const p = event.payload as RunStatusPayload
     const list = byRun.get(event.run_id) ?? []
-    list.push({ t: Date.parse(event.time), from: p.from, to: p.to, state: p.state || undefined })
+    list.push({ t: Date.parse(event.time), from: p.from, to: p.to, state: p.state || undefined, reason: p.reason })
     byRun.set(event.run_id, list)
   }
   return byRun
 }
 
-function stateOf(status: RunStatus, state?: string): SegmentState {
+function stateOf(status: RunStatus, state?: string, reason?: string): SegmentState {
   if (status === 'queued' || status === 'provisioning') return 'starting'
   if (status === 'running' || status === 'needs-attention') {
-    const live = liveStateOf(status, state)
+    const live = liveStateOf(status, state, reason)
     return live === 'needs-you' ? 'needed-attention' : live
   }
   return outcomeState(status) ?? 'running'
@@ -88,7 +89,7 @@ export function runSegments({ run, shown, since, changes, now, floor }: SegmentI
     const next = inside.find((change) => change.t > started)
     points.push({ t: started, state: next?.from ? stateOf(next.from) : live ? served : 'running' })
   }
-  for (const change of inside) points.push({ t: clamp(change.t), state: stateOf(change.to, change.state) })
+  for (const change of inside) points.push({ t: clamp(change.t), state: stateOf(change.to, change.state, change.reason) })
   const changedAt = clamp(Date.parse(run.stateChangedAt))
   if (live && (asked === undefined || inside.length === 0)) points.push({ t: Math.max(changedAt, inside.at(-1)?.t ?? created), state: served })
   if (asked !== undefined) points = [...points.filter((point) => point.t < asked), { t: asked, state: current }]

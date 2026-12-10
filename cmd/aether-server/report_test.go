@@ -276,6 +276,30 @@ func TestReportJSONDoesNotReadStdin(t *testing.T) {
 	}
 }
 
+// The supervisor's call names no state: the server reads the terminal. It
+// reads no stdin, which is the terminal a person may be typing into.
+func TestReportTerminalAsksTheServerToReadTheTerminal(t *testing.T) {
+	sock := newFakeCoordSocket(t)
+	withStdin(t, "", false)
+	stderr := capture(t, &os.Stderr)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		report([]string{"terminal", "--socket", sock.path})
+	}()
+	select {
+	case <-done:
+	case <-time.After(reportBudget / 2):
+		t.Fatal("the reporter waited on the terminal's stdin")
+	}
+	if msg := stderr(); msg != "" {
+		t.Fatalf("stderr = %q, want a successful call", msg)
+	}
+	if req := <-sock.requests; req.Method != protocol.MethodRunTerminal || len(req.Params) != 0 && string(req.Params) != "null" {
+		t.Fatalf("request = %s %s, want run.terminal with no params", req.Method, req.Params)
+	}
+}
+
 // TestReportRefusesAMalformedInvocation: the callback shapes are not
 // interchangeable, and a harness that got one wrong is told so rather than
 // reporting something nobody meant.
@@ -289,6 +313,7 @@ func TestReportRefusesAMalformedInvocation(t *testing.T) {
 		{"pi", "--json", "{"},
 		{"claude", "extra"},
 		{"cursor", "--event", "idle"},
+		{"terminal", "--json", `{"state":"waiting"}`},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			sock := newFakeCoordSocket(t)

@@ -50,8 +50,9 @@ printf 'hello-from-agent\n' > result.txt
 // wired server: bare repo seeded via git push over the SSH transport, a
 // TUI run launched over the control channel with the fake harness, live PTY
 // output observed over a real SSH attach, an injection round-tripped
-// through the agent and reusable login shell, the run explicitly closed and
-// fetched back over SSH, and the bus traffic matching the lifecycle table.
+// through the agent, the login shell its exit leaves, where a message is
+// held and a person types, the run explicitly closed and fetched back over
+// SSH, and the bus traffic matching the lifecycle table.
 func TestIntegrationEndToEnd(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -68,6 +69,8 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	srv, err := New(ctx, Config{
 		DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: rt,
 		RunContainerTTL: -time.Second,
+		// The session's supervisor runs it to say its agent exited.
+		ServerBinary: buildServerBinary(t),
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -177,22 +180,37 @@ func TestIntegrationEndToEnd(t *testing.T) {
 		t.Errorf("attach output missing inject banner: %q", att.output())
 	}
 
-	// A clean TUI harness exit leaves the supervisor's login shell alive;
-	// it does not complete the run automatically. Prove the shell is usable
-	// before asking the scheduler to close the run.
-	att.waitOutput(t, "[cloudfield] harness exited with code 0")
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: run.ID, Message: "printf 'e2e-login-shell-ready\\n'", IdempotencyKey: "integration-login",
-	}, nil); err != nil {
-		t.Fatalf("run.inject login-shell probe: %v", err)
-	}
-	att.waitOutput(t, "e2e-login-shell-ready")
+	// A clean TUI agent exit leaves the supervisor's login shell and does
+	// not complete the run: the supervisor tells the server, and the
+	// session says its agent is not running.
+	att.waitOutput(t, "[cloudfield] the agent exited with code 0. This terminal is now a shell in /workspace.")
+	waitEvent(t, sub, &seen, "run.status needs-attention", statusOf(domain.RunNeedsAttention))
+	const exited = "the agent exited with code 0; no conversation was recorded"
 	var active protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &active); err != nil {
-		t.Fatalf("run.get after harness exit: %v", err)
+		t.Fatalf("run.get after the agent's exit: %v", err)
 	}
-	if active.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("run status after harness exit = %q, want running", active.Run.Status)
+	if r := active.Run; r.Status != string(domain.RunNeedsAttention) || r.Reason != "agent not running: "+exited || r.ConversationError != exited || r.ConversationResumable {
+		t.Fatalf("run after the agent's exit = %s %q, conversation error %q, resumable %v; want it open with its agent not running and no conversation to resume",
+			r.Status, r.Reason, r.ConversationError, r.ConversationResumable)
+	}
+	// A message waits for the agent and is never typed into the shell,
+	// where a person still types.
+	var held protocol.RunRoomPostResult
+	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+		RunID: run.ID, Message: "printf 'e2e-typed-into-%s\\n' the-shell", IdempotencyKey: "integration-held",
+	}, &held); err != nil {
+		t.Fatalf("run.inject to a session whose agent is not running: %v", err)
+	}
+	if held.Outcome != "queued" || held.Message.AgentDelivery != string(store.AgentQueued) {
+		t.Fatalf("run.inject to a session whose agent is not running = outcome %q, delivery %q; want it queued", held.Outcome, held.Message.AgentDelivery)
+	}
+	if _, err := att.stdin.Write([]byte("printf 'e2e-login-%s\\n' shell-ready\n")); err != nil {
+		t.Fatalf("type into the login shell: %v", err)
+	}
+	att.waitOutput(t, "e2e-login-shell-ready")
+	if strings.Contains(att.output(), "e2e-typed-into-the-shell") {
+		t.Fatalf("the held message was typed into the shell: %q", att.output())
 	}
 
 	var closed protocol.RunResult
@@ -282,7 +300,7 @@ func assertLifecycle(t *testing.T, seen []events.Event, run domain.RunID, actor 
 			banner = true
 		}
 	}
-	want := []domain.RunStatus{domain.RunProvisioning, domain.RunRunning, domain.RunMerged}
+	want := []domain.RunStatus{domain.RunProvisioning, domain.RunRunning, domain.RunNeedsAttention, domain.RunMerged}
 	if len(statuses) != len(want) {
 		t.Fatalf("run.status transitions = %v, want %v", statuses, want)
 	}

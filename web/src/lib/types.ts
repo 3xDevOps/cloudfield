@@ -463,8 +463,13 @@ export interface Run {
   wake_error?: string
   /** When the wakes that failed without a break began. */
   wake_error_since?: string
-  /** Why the agent did not restore the session's conversation; set while the awake sandbox has none open and run.conversation waits for a person's Retry or Start a new conversation. */
+  /**
+   * Why no conversation is open, until a person's choice opens one: an Enhanced agent did not restore it (Retry or Start a
+   * new conversation), or a Standard session's terminal runs a shell, not the agent (Resume or Start a new conversation).
+   */
   conversation_error?: string
+  /** A Standard session's Resume can start its agent on the conversation it records. */
+  conversation_resumable?: boolean
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -1096,7 +1101,7 @@ export interface RoomMessage {
   behind_turn_since?: string
   /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
   behind_turn_steerable?: boolean
-  /** Set on a steer queued for the agent of a session with no conversation open: it is delivered once one opens. */
+  /** Set on a steer queued for the agent of an Enhanced session with no conversation open: it is delivered once one opens. */
   awaits_conversation?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
@@ -1288,6 +1293,9 @@ export interface RunSleepPayload {
   wake_error?: string
   wake_error_since?: string
   conversation_error?: string
+  conversation_resumable?: boolean
+  /** Set for a Standard session only: its agent stopped, or runs again. */
+  agent?: 'stopped' | 'running'
 }
 export interface RunProtectedPayload {
   protected: boolean

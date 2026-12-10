@@ -66,7 +66,7 @@ export interface PrimaryAction {
 export const openAction: PrimaryAction = { kind: 'open', label: 'Open' }
 
 /** How a row in Needs you is labelled: a request, or a run that needs intervention. */
-export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'interrupted'
+export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'interrupted' | 'not-running'
 
 export interface NeedsYouCondition {
   id: NeedsYouID
@@ -75,7 +75,8 @@ export interface NeedsYouCondition {
   waitsOn: (run: RunRecord, ctx: StateContext) => string | undefined
   reason: (run: RunRecord, ctx: StateContext) => string
   since: (run: RunRecord, ctx: StateContext) => string
-  target: NeedsYouTarget
+  /** Where the row opens; `run` is undefined until its record loads. */
+  target: (run: RunRecord | undefined) => NeedsYouTarget
   action: (run: RunRecord) => PrimaryAction
 }
 
@@ -94,7 +95,7 @@ interface Spec {
   always?: boolean
   reason: (run: RunRecord, ctx: StateContext) => string
   since?: (run: RunRecord, ctx: StateContext) => string | undefined
-  target: NeedsYouTarget
+  target: NeedsYouTarget | ((run: RunRecord | undefined) => NeedsYouTarget)
   action: (run: RunRecord) => PrimaryAction
 }
 
@@ -109,7 +110,7 @@ function condition(spec: Spec): NeedsYouCondition {
   return {
     id: spec.id,
     state: (run) => (typeof spec.state === 'function' ? spec.state(run) : spec.state ?? 'needs-you'),
-    target: spec.target,
+    target: (run) => (typeof spec.target === 'function' ? spec.target(run) : spec.target),
     action: spec.action,
     reason: spec.reason,
     since: (run, ctx) => spec.since?.(run, ctx) ?? run.stateChangedAt,
@@ -125,6 +126,11 @@ function condition(spec: Spec): NeedsYouCondition {
 
 function isEnhanced(run: Pick<Run, 'acp'>): boolean {
   return run.acp === true
+}
+
+/** A Standard session whose terminal runs a login shell, not the agent Cloudfield started. */
+export function agentNotRunning(run: Pick<Run, 'mode' | 'conversation_error'>): boolean {
+  return run.mode === 'tui' && Boolean(run.conversation_error)
 }
 
 export const terminalAction: PrimaryAction = { kind: 'open', label: 'Open terminal' }
@@ -311,12 +317,13 @@ export const needsYouConditions: NeedsYouCondition[] = [
   // Mirrors the conversation row in internal/sshd/attention.go.
   condition({
     id: 'conversation',
-    state: 'disconnected',
-    target: 'chat',
+    state: (run) => (agentNotRunning(run) ? 'not-running' : 'disconnected'),
+    // A Standard session's page offers Resume and Start a new conversation in its header.
+    target: (run) => (run && agentNotRunning(run) ? 'run' : 'chat'),
     holds: (run) => Boolean(run.conversation_error),
     resolvers: (run) => [run.member_id],
-    reason: (run) => `Conversation not restored: ${run.conversation_error}`,
-    action: () => ({ kind: 'open', label: 'Open chat' }),
+    reason: (run) => `${agentNotRunning(run) ? 'Agent not running' : 'Conversation not restored'}: ${run.conversation_error}`,
+    action: (run) => (agentNotRunning(run) ? openAction : { kind: 'open', label: 'Open chat' }),
   }),
   condition({
     id: 'disconnected',

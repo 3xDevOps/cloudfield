@@ -1,6 +1,10 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { Tabs } from '@/components/ui/tabs'
-import { StateLine } from '@/routes/run/header'
+import { api } from '@/lib/api'
+import { headerStateName } from '@/lib/status'
+import { HeaderNewConversation } from '@/routes/run/agent-callout'
+import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { StateLine, usePrimaryAction } from '@/routes/run/header'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { WorkflowChip } from '@/routes/run/workflow-panel'
 import { useStore } from '@/store'
@@ -95,6 +99,15 @@ describe('the header state of a session whose conversation the agent did not res
     )
     expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
   })
+
+  it('keeps Agent not running for a Standard session, once', () => {
+    const exited = 'the agent exited with code 0'
+    const shell = { ...record, mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited } as const
+    render(<StateLine run={shell} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Agent not running')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).not.toContain('Agent not running')
+    expect(headerStateName(shell, { state: 'disconnected' })).toBe('Disconnected')
+  })
 })
 
 describe('the phone Changes tab', () => {
@@ -119,5 +132,75 @@ describe('the phone Changes tab', () => {
     act(() => useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:07:00Z', { files: [{ path: 'a.ts', additions: 4, deletions: 1 }] })))
     expect(tab.textContent).not.toContain('not current')
     expect(tab.textContent).toContain('+4')
+  })
+})
+
+describe('the header of a Standard session whose agent is not running', () => {
+  const exited = 'the agent exited with code 0'
+  const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+  const agent = { hasAgentTerminal: true } as AgentTerminal
+  let identity = 0
+
+  beforeEach(() => {
+    useStore.setState({ info: { member: { id: alice.id, role: 'collaborator' } }, pausedRuns: {} } as never)
+    nav.go.mockClear()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    act(() => useStore.setState({ identityKey: `header-${++identity}` }))
+  })
+
+  const seed = (fields: Parameters<typeof run>[0] = {}) => act(() => useStore.getState().upsertRun(run({
+    id: 'run_1', mode: 'tui', status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`,
+    conversation_error: exited, conversation_resumable: true, ...fields,
+  })))
+  const primary = (shown: Parameters<typeof usePrimaryAction>[1] = ['terminal']) =>
+    renderHook(() => usePrimaryAction(useStore((s) => s.runs.run_1)!, shown, agent, nav))
+
+  it('reads Agent not running and offers Resume, which shows the terminal from another view and is held while it runs', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockReturnValue(new Promise(() => {}))
+    seed()
+    render(<StateLine run={useStore.getState().runs.run_1!} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Agent not running')
+    const header = primary(['changes'])
+    expect(header.result.current).toMatchObject({ label: 'Resume', disabled: false })
+    act(() => header.result.current!.act())
+    expect(nav.go).toHaveBeenCalledWith('terminal', { remember: false })
+    expect(resume).toHaveBeenCalledWith('run_1')
+    await waitFor(() => expect(header.result.current).toMatchObject({ label: 'Resume', disabled: true }))
+  })
+
+  it('offers New conversation where Cloudfield cannot bring the conversation back, after the person confirms it', async () => {
+    const start = vi.spyOn(api, 'runConversation').mockResolvedValue({})
+    seed({ conversation_resumable: undefined })
+    const header = primary()
+    expect(header.result.current?.label).toBe('New conversation')
+    render(<HeaderNewConversation run={useStore.getState().runs.run_1!} />)
+    act(() => header.result.current!.act())
+    expect(nav.go).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    expect(dialog.textContent).toContain("This ends the shell in the agent's terminal")
+    expect(dialog.textContent).not.toContain('timeline')
+    expect(start).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start a new conversation' }))
+    await waitFor(() => expect(start).toHaveBeenCalledWith('run_1', 'new'))
+  })
+
+  it("offers Resume on a paused session, whose server refuses a new conversation, and nothing to a member who cannot steer", () => {
+    seed({ conversation_resumable: undefined, paused: true })
+    expect(primary().result.current?.label).toBe('Resume')
+    useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
+    expect(primary().result.current).toBeNull()
+  })
+
+  it('puts the action on the phone header, held while it runs', () => {
+    seed()
+    render(
+      <Tabs value="terminal">
+        <PhoneRunHeader run={useStore.getState().runs.run_1!} view="terminal" views={['terminal', 'session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={{ label: 'Resume', act: vi.fn(), disabled: true }} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+      </Tabs>,
+    )
+    expect(screen.getByRole('status').textContent).toBe('Agent not running')
+    expect(screen.getByRole('button', { name: 'Resume' }).hasAttribute('disabled')).toBe(true)
   })
 })

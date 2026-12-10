@@ -408,8 +408,12 @@ var errACPBusy = errors.New("scheduler: the Enhanced agent is busy")
 // Wakeable reports whether the server can prompt run's agent session: an
 // idle enhanced session, a Standard Codex terminal attached to its
 // app-server, a Standard session woken by typing, or a Standard session VM
-// asleep or waking.
+// asleep or waking. A Standard session whose agent is not running has no
+// agent to prompt, and no wake starts one.
 func (s *Scheduler) Wakeable(run domain.RunID) bool {
+	if s.agentNotRunning(run) {
+		return false
+	}
 	if s.asleepStandardVM(run) || s.TypedWake(run) {
 		return true
 	}
@@ -447,6 +451,9 @@ func (s *Scheduler) RunCLI(ctx context.Context, run domain.RunID) string {
 // its guards pass: they refuse every second while a notice is overdue, and
 // the name can cost a container inspect.
 func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) error {
+	if s.agentNotRunning(run) {
+		return errors.New("scheduler: wake dropped: the agent is not running and its terminal runs a shell")
+	}
 	reminder := strings.HasPrefix(prompt, coordhooks.ReportReminderLead)
 	typed := s.TypedWake(run)
 	if !typed {

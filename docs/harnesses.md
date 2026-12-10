@@ -503,10 +503,12 @@ with its exit status and the end of its log, `/tmp/aether-codex/app-server.log`.
 If Cloudfield cannot reach the app-server, the session shows **Needs you** with a reason
 starting `codex app-server unavailable:` and the real error.
 
-The app-server ends with the Codex terminal. In the login shell that follows,
-`codex resume <session>` continues the session, but without Cloudfield's status
-reports and message delivery. The `codex --remote ... resume` command Codex
-prints on exit no longer works.
+The app-server ends with the Codex terminal. **Resume** on the session's page
+starts Codex again on the same conversation, with its app-server, status
+reports and message delivery
+([When the agent exits](terminal.md#when-the-agent-exits)). `codex resume
+<session>` typed in the login shell that follows continues it without them.
+The `codex --remote ... resume` command Codex prints on exit no longer works.
 
 #### pi
 
@@ -797,8 +799,11 @@ account out of credit ends a turn with one of them.
 installed on the launch's account, and Standard otherwise.
 
 - Standard runs the agent's terminal UI in a persistent PTY. `cfd attach
-  <session>` puts you in it. After the agent exits, the container opens a login
-  shell, and the session stays open until you Close, Kill or Delete it.
+  <session>` puts you in it. After the agent exits, its terminal runs a login
+  shell and the session reads **Agent not running** until **Resume** or
+  **Start a new conversation** starts the agent again
+  ([When the agent exits](terminal.md#when-the-agent-exits)). The session
+  stays open until you Close, Kill or Delete it.
 - Enhanced runs the agent over ACP next to a login shell. Close and reopen work
   like Standard.
 - Background runs the agent once. On exit Cloudfield commits and publishes
@@ -1295,14 +1300,15 @@ What the server cannot see:
 
 Nothing is typed once the agent exits and its terminal shows a login shell.
 Mail then starts no turn in that session, also not in an agent you start in
-the shell by hand.
+the shell by hand. **Resume** or **Start a new conversation** starts the
+agent again, and the typed wake with it.
 
 Antigravity, a custom agent, an agent whose command an administrator overrode
 and a session with `--conflict-coordination=false` are never typed into.
 A session launched by a server that had no typed wake is typed into only
-after its VM starts again from its disk
-([failure-handling.md](failure-handling.md#sessions-in-vms)), which starts
-its agent anew. Otherwise launch a new one.
+once Cloudfield starts its agent anew: when its VM starts again from its disk
+with the agent ([failure-handling.md](failure-handling.md#sessions-in-vms)),
+or at **Resume** or **Start a new conversation**. Otherwise launch a new one.
 
 ## Status reporting
 

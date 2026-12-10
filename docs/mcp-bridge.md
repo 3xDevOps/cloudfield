@@ -257,6 +257,12 @@ create a coordination report or evidence receipt. See
 Agent callbacks are hidden lifecycle plumbing, not commands for an operator to run. The callback exits promptly even when status reporting is
 unavailable so it cannot block the agent.
 
+The supervisor of a Standard session's terminal runs one more shape,
+`/opt/aether/aether-server report terminal`, when the agent's command exits.
+It invokes wire method `run.terminal`, which takes no parameters: the server
+then reads what the terminal runs from the supervisor's own state file, never
+from the caller.
+
 ## Staging, retention, and shutdown
 
 The staged binary is content-addressed. A session keeps the exact verified bytes

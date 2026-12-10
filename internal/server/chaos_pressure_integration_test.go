@@ -235,11 +235,9 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	waitOutput(t, retainedAtt, "got:finish")
 	// A clean harness exit enters the supervisor's reusable login-shell loop;
 	// it does not complete the TUI run.
-	waitOutput(t, retainedAtt, "[cloudfield] harness exited with code 0")
-	if err := env.ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: retained.Run.ID, Message: "printf 'pressure-login-shell-ready\\n'", IdempotencyKey: "pressure-retained-login",
-	}, nil); err != nil {
-		t.Fatalf("run.inject in retained login shell: %v", err)
+	waitOutput(t, retainedAtt, "[cloudfield] the agent exited with code 0")
+	if _, err := retainedAtt.stdin.Write([]byte("printf 'pressure-login-shell-ready\\n'\n")); err != nil {
+		t.Fatalf("type in the retained login shell: %v", err)
 	}
 	waitOutput(t, retainedAtt, "pressure-login-shell-ready")
 	retainedAtt.close()
@@ -248,8 +246,8 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	if err := env.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: retained.Run.ID}, &active); err != nil {
 		t.Fatalf("run.get after retained harness exit: %v", err)
 	}
-	if active.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("retained fixture after harness exit = %q, want running in the login-shell loop",
+	if domain.RunStatus(active.Run.Status).Terminal() {
+		t.Fatalf("retained fixture after the agent's exit = %q, want it open in the login-shell loop",
 			active.Run.Status)
 	}
 
@@ -511,7 +509,7 @@ func (e *pressureEnv) retainedTUIFallback(t *testing.T, task string) {
 			}
 			_ = os.WriteFile(filepath.Join(c.spec.WorktreeHostPath, "result.txt"),
 				[]byte("hello-from-agent\n"), 0o644)
-			c.output("[cloudfield] harness exited with code 0\r\n")
+			c.output("[cloudfield] the agent exited with code 0\r\n")
 			for {
 				line, ok := c.readStdinLine()
 				if !ok {

@@ -165,3 +165,20 @@ func TestSessionSaysItsConversationWasNotRestored(t *testing.T) {
 		t.Fatalf("aether_get_session = %q %v, want the state, the agent's error under untrusted and the two choices", text, out)
 	}
 }
+
+// A Standard session whose agent is not running says that, and names
+// Resume only where Cloudfield can bring the conversation back.
+func TestSessionSaysItsAgentIsNotRunning(t *testing.T) {
+	for resumable, choice := range map[bool]string{true: "Resume or Start a new conversation", false: "Start a new conversation"} {
+		f := newFake(t)
+		r := testRun
+		r.Mode, r.ACP = "tui", false
+		r.ConversationError, r.ConversationResumable = "the agent exited with code 0", resumable
+		f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+		text, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
+		if !strings.Contains(text, "Its agent is not running and its terminal runs a shell (untrusted.conversation_error), so a message waits until the agent starts: a person chooses "+choice+" on its page.") ||
+			strings.Contains(text, "did not restore") || out["untrusted"].(map[string]any)["conversation_error"] != r.ConversationError {
+			t.Fatalf("aether_get_session = %q %v, want the state, its reason under untrusted and %s", text, out, choice)
+		}
+	}
+}

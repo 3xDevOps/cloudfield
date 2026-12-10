@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -12,16 +13,23 @@ import (
 )
 
 // setConversationError records why entry's conversation is not open, empty
-// once one is, and publishes the change with the session's sleep state. A
+// once one is, and whether Cloudfield can bring a Standard session's back
+// by itself, and publishes the change with the session's sleep state. A
 // session that is ending publishes none: the Activity feed would list it as
 // awake.
-func (s *Scheduler) setConversationError(entry *supervised, why string) {
+func (s *Scheduler) setConversationError(entry *supervised, why string, returns bool) {
+	returns = returns && why != ""
 	s.mu.Lock()
-	changed := entry.conversationErr != why && s.runs[entry.runID] == entry
+	changed := (entry.conversationErr != why || entry.resumable != returns) && s.runs[entry.runID] == entry
 	ending := entry.closing || entry.killRequested || entry.status.Terminal()
+	// Not an Enhanced agent taking the conversation in a switch.
+	agent := ""
+	if changed && why == "" && entry.launchMode == domain.LaunchTUI && entry.switching == "" {
+		agent = events.AgentRunning
+	}
 	var err error
 	if changed {
-		entry.conversationErr = why
+		entry.conversationErr, entry.resumable = why, returns
 		err = s.writeSidecar(entry.sidecar())
 	}
 	s.mu.Unlock()
@@ -29,7 +37,7 @@ func (s *Scheduler) setConversationError(entry *supervised, why string) {
 		slog.Warn("scheduler: record why the conversation is not open", "run", entry.runID, "error", err)
 	}
 	if changed && !ending {
-		s.publishSleep(entry)
+		s.publishSleepAgent(entry, agent)
 	}
 }
 
@@ -95,16 +103,32 @@ func (s *Scheduler) forgetConversation(ctx context.Context, entry *supervised, a
 }
 
 // OpenConversation opens the conversation of a live session that has none
-// open: it restores the one the session records, or, anew, starts another
-// in its place with a brief of the earlier one, as it also does when the
-// session records none. Neither touches the sandbox. It reports whether the
-// recorded one was restored, or why no conversation opened.
+// open. An Enhanced session restores the one it records, or, anew, starts
+// another in its place with a brief of the earlier one, as it also does
+// when the session records none; neither touches the sandbox. A Standard
+// session, woken first when it sleeps, starts its agent in place of the
+// shell its terminal runs: on the conversation it records, or, anew, on a
+// new one. It reports whether the recorded one was restored, or why no
+// conversation opened.
 func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, actor domain.MemberID, anew bool) (restored bool, err error) {
+	began := time.Now()
 	s.mu.Lock()
 	entry := s.runs[run]
+	asleep := entry != nil && entry.launchMode == domain.LaunchTUI && entry.spare == nil && !entry.asleepSince.IsZero() && !entry.retained
 	s.mu.Unlock()
 	if entry == nil {
 		return false, fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
+	}
+	if asleep {
+		wakeCtx := ctx
+		if anew {
+			// A start from the sandbox's disk would reopen the recorded
+			// conversation, which the start below then refuses to replace.
+			wakeCtx = context.WithValue(ctx, shellWake{}, true)
+		}
+		if err = s.WakeRun(wakeCtx, run, actor); err != nil {
+			return false, err
+		}
 	}
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return false, err
@@ -112,6 +136,7 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	var refusal error
+	standard := false
 	switch {
 	case s.runs[run] != entry || entry.containerID == "" || entry.status.Terminal() || entry.retained || entry.destroyPending || entry.finalizing:
 		refusal = fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
@@ -123,12 +148,32 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 		refusal = ErrSwitching
 	case entry.moving:
 		refusal = ErrMoving
-	case entry.launchMode != domain.LaunchACP || entry.spare != nil:
-		refusal = fmt.Errorf("%w: only an Enhanced session's conversation opens this way", ErrInvalidTransition)
+	case entry.spare != nil || !entry.launchMode.Interactive():
+		refusal = fmt.Errorf("%w: only an Enhanced or a Standard session's conversation opens this way", ErrInvalidTransition)
+	case entry.launchMode == domain.LaunchTUI:
+		standard = true
 	}
+	// This call's wake started the agent on the recorded conversation from
+	// the sandbox's disk, as Resume's does: that was the retry.
+	booted := !anew && entry.agentStartedAt.After(began)
 	s.mu.Unlock()
-	if refusal != nil {
+	switch {
+	case refusal != nil:
 		return false, refusal
+	case standard && booted:
+		runs, syncErr := s.syncTerminal(ctx, entry)
+		switch {
+		case syncErr != nil:
+			return false, fmt.Errorf("%w: %w", ErrInvalidTransition, syncErr)
+		case !runs:
+			return false, fmt.Errorf("%w: the session started from its disk on the conversation it records: %s", ErrInvalidTransition, s.Sleep(run).ConversationError)
+		}
+		return true, nil
+	case standard:
+		if err = s.startAgent(ctx, entry, actor, anew); err != nil {
+			return false, err
+		}
+		return !anew, nil
 	}
 	return s.acp.reopen(ctx, entry, actor, anew)
 }

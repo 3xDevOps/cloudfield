@@ -2608,8 +2608,8 @@ in the sidebar row's hover box (clamped with it) and under **Last reason**.
 `stateLabel` and `stateTone` in `src/lib/status.ts` are the one mapping from
 state to label, dot colour and dot shape; the sidebar, board, session header,
 session lists, activity feed and palette all use it. The session header
-alone reads Conversation not restored in place of Disconnected while the run
-has a `conversation_error` (`headerStateName`). Each state has
+alone reads Conversation not restored in place of Disconnected while an
+Enhanced run has a `conversation_error` (`headerStateName`). Each state has
 its own dot shape and a text or `aria-label` label, so no state is told by
 colour alone. Only Working pulses, breathing in opacity and size, except in
 the sidebar, board, palette and All workspaces, and not under
@@ -2768,6 +2768,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
 | An Enhanced session whose agent did not restore its conversation (`conversation_error`; the `conversation` kind) | owner | Conversation not restored: the agent's error, with **Open chat**, which opens Chat (labelled Disconnected; the session header reads Conversation not restored) |
+| A Standard session whose agent is not running (`conversation_error`; the `conversation` kind) | owner | Agent not running: the reason, with **Resume** where the session header offers it, which opens the session's Terminal and starts the agent there, or only un-pauses a paused session whose conversation Cloudfield cannot bring back; otherwise **Open**, which opens the session, where its header offers **New conversation** to a member who may steer |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
@@ -5345,7 +5346,33 @@ row, since its Resume restores the conversation, and an asleep one its sleep
 row. A sign-in failure row stays above it without **Retry Enhanced** and
 says to choose **Retry**. The Activity feed words the `run.sleep` event that
 carries the error as **Conversation not restored**, and one with no sleep
-state and no error as **Awake**.
+state and no error as **Awake**. An event whose `agent` field is `stopped`
+reads **Agent not running**, and one whose `agent` is `running`, sent when a
+Standard session's agent runs again, reads **Agent running**; the server
+sets the field for a Standard session only.
+
+A Standard session's `conversation_error` says its agent is not running.
+`routes/run/agent-callout.tsx` shows it as the row **Agent not running** with
+the reason, and ` · asleep since <time>` while the session sleeps. A member
+who may steer gets **Resume**, while `conversation_resumable` is true or the
+session is paused, **Wake**, while it sleeps, which wakes it to its shell,
+and, unless it is paused, **Start a new conversation**
+([When the agent exits](terminal.md#when-the-agent-exits)). Wake's hint says
+the agent stays stopped, or, while `conversation_resumable` is true, that a
+session that has to start from its disk runs the agent on its recorded
+conversation. The opened row says that **Resume** and **Start a new
+conversation** end the shell and any jobs it runs in the background, except
+on a paused session whose `conversation_resumable` is not true, where it
+says that **Resume** only resumes the session and the shell keeps running.
+The session header's one filled button is
+**Resume** where the row offers it, and otherwise **New conversation**, which
+opens the same confirmation as the row's **Start a new conversation**. A
+refusal shows under the title **Resume failed** or **New conversation
+failed**; the folded row drops its `invalid session state transition: `
+lead-in, and the opened row keeps the whole error. The server marks none of
+its messages `awaits_conversation`: the message box's placeholder reads
+`Your message waits until the agent runs again`, and a message it holds
+reads **Sends when the agent runs again** in the chat.
 
 ### Dictation
 

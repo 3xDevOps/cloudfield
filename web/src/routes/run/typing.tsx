@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 import { memberName } from '@/lib/member-name'
+import { agentNotRunning } from '@/lib/needs-you'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
 import { runWatchers } from '@/store/presence'
@@ -43,7 +44,8 @@ export function useWakeOnTyping(run: RunRecord, maySteer: boolean): (body: strin
   const woke = useRef<string | undefined>(undefined)
   return (body) => {
     const since = run.asleep_since
-    if (!maySteer || since === undefined || run.waking || isTerminal(run.status) || !body.trim() || woke.current === since) return
+    // A message to an agent that is not running waits without a wake.
+    if (!maySteer || since === undefined || run.waking || isTerminal(run.status) || agentNotRunning(run) || !body.trim() || woke.current === since) return
     woke.current = since
     // Only a head start: Send wakes the session too, and shows its error.
     void api.runWake(run.id).catch(() => {})

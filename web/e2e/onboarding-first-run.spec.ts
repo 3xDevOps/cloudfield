@@ -2,7 +2,7 @@
 // The picker offers only the agents this account has installed, so the run
 // here is launched by an agent this scenario installs: a shim that runs the
 // `agent.sh` the seed repository carries, exits cleanly into the supervisor's
-// reusable shell, and stays Working until the member explicitly closes it.
+// reusable shell, and reads Agent not running until the member closes it.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -11,8 +11,9 @@ import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 /** What the installed `claude` shim runs: the seed repository's own script,
- * from the run checkout the scheduler mounts at /workspace. */
-const agentShim = 'sh /workspace/agent.sh'
+ * from the run checkout the scheduler mounts at /workspace. With no input to
+ * wait for, the script ends once its work is done. */
+const agentShim = 'sh /workspace/agent.sh </dev/null'
 
 test('the first run completes', async ({ page, aether }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
@@ -50,7 +51,7 @@ test('the first run completes', async ({ page, aether }) => {
   // The agent's marker is pre-work output, not completion: only the
   // supervisor's exit line proves that the reusable login shell is ready.
   const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
-  await expect(terminal).toContainText('[cloudfield] harness exited with code 0', {
+  await expect(terminal).toContainText('[cloudfield] the agent exited with code 0', {
     timeout: 3 * 60 * 1000,
   })
 
@@ -63,7 +64,7 @@ test('the first run completes', async ({ page, aether }) => {
   await expect(terminal).toContainText('hello-from-agent', { timeout: 30_000 })
 
   const header = page.locator('header').filter({ hasText: 'write the result file' })
-  await expect(header).toContainText('Working')
+  await expect(header).toContainText('Agent not running')
 
   // Closing is an explicit user action for an interactive run. The agent
   // committed its work, so record the successful outcome through the real UI.

@@ -548,7 +548,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		sleep := s.cfg.Runs.Sleep(run.ID)
-		out.ConversationError = sleep.ConversationError
+		out.ConversationError, out.ConversationResumable = sleep.ConversationError, sleep.ConversationResumable
 		if sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.AsleepInMemory, out.Waking, out.WakeError = &since, sleep.Saved, sleep.InMemory, sleep.Waking, sleep.WakeError
@@ -680,7 +680,45 @@ func (s *Server) runPause(ctx context.Context, member domain.MemberID, params js
 }
 
 func (s *Server) runResume(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	return s.runAct(ctx, member, params, s.cfg.Runs.Resume)
+	id, perr := runIDParams(params)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr = s.admitAgentStart(ctx, member, id, protocol.MethodRunResume); perr != nil {
+		return nil, perr
+	}
+	if err := s.cfg.Runs.Resume(ctx, id, member); err != nil {
+		return nil, s.agentStartError(ctx, err, id, protocol.MethodRunResume)
+	}
+	return struct{}{}, nil
+}
+
+const agentStartTheirs = "the shell in its agent's terminal is theirs to end"
+
+// admitAgentStart refuses method while another member controls a Standard
+// session whose agent is not running: the start ends the login shell its
+// terminal runs, which may be theirs. It refuses before the session is
+// woken, by the session's record, which can be behind its terminal: the
+// scheduler checks again where it starts the agent.
+func (s *Server) admitAgentStart(ctx context.Context, member domain.MemberID, run domain.RunID, method string) *protocol.Error {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return rpcError(err)
+	}
+	if r.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run).ConversationError == "" {
+		return nil
+	}
+	return s.admitWithoutLease(ctx, member, run, method, agentStartTheirs, func() error { return nil })
+}
+
+// agentStartError is err of a start of run's agent, with the scheduler's
+// refusal for another member's control worded as admitAgentStart's.
+func (s *Server) agentStartError(ctx context.Context, err error, run domain.RunID, method string) *protocol.Error {
+	var held *scheduler.ControlHeldError
+	if errors.As(err, &held) {
+		return s.controlRefusal(ctx, &controlHeldError{holder: held.Holder}, method, run, agentStartTheirs)
+	}
+	return rpcError(err)
 }
 
 func (s *Server) runWake(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -698,9 +736,12 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 	if p.Action != protocol.RunConversationRetry && p.Action != protocol.RunConversationNew {
 		return nil, invalidParams(`action must be "retry" or "new"`)
 	}
+	if perr = s.admitAgentStart(ctx, member, domain.RunID(p.RunID), protocol.MethodRunConversation); perr != nil {
+		return nil, perr
+	}
 	restored, err := s.cfg.Runs.OpenConversation(ctx, domain.RunID(p.RunID), member, p.Action == protocol.RunConversationNew)
 	if err != nil {
-		return nil, rpcError(err)
+		return nil, s.agentStartError(ctx, err, domain.RunID(p.RunID), protocol.MethodRunConversation)
 	}
 	opened := protocol.RunConversationNew
 	if restored {
@@ -762,8 +803,12 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 		return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
 	}
 	// Woken before the room's delivery admission, which a wake must not hold.
-	if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
-		return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
+	// A Standard session whose agent is not running holds the message as
+	// it is, asleep too.
+	if run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == "" {
+		if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
+			return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
+		}
 	}
 	result, err := rooms.Post(ctx, collab.MessageInput{
 		WorkspaceID:    run.WorkspaceID,
@@ -783,7 +828,7 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	}
 	out := roomMutationResult(result)
 	marked := []protocol.RoomMessage{out.Message}
-	s.markBehindTurn(marked, time.Now())
+	s.markBehindTurn(ctx, marked, time.Now())
 	out.Message = marked[0]
 	var posted time.Time
 	if result.Message != nil {

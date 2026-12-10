@@ -23,7 +23,7 @@ import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
 import { errorSentence, formatBytes, message } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
-import { needsYou } from '@/lib/needs-you'
+import { agentNotRunning, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { stateTone } from '@/lib/status'
 import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage } from '@/lib/types'
@@ -607,14 +607,15 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   const primary = usePrimaryAction(run, shown, agent, nav)
   if (!condition) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
   const lost = condition === 'conversation'
+  const shell = agentNotRunning(run)
   return (
     <RequestCard
       tone={stateTone[presented.state]}
-      title={lost ? 'Conversation not restored' : presented.reason}
-      description={lost && <p className="font-code">{run.conversation_error}</p>}
+      title={lost ? (shell ? 'Agent not running' : 'Conversation not restored') : presented.reason}
+      description={lost && <p className={cn(!shell && 'font-code')}>{run.conversation_error}</p>}
       footer={primary && (
         <RequestFooter>
-          <RequestActions><RequestAction label={primary.label} onClick={primary.act} /></RequestActions>
+          <RequestActions><RequestAction label={primary.label} disabled={primary.disabled} onClick={primary.act} /></RequestActions>
         </RequestFooter>
       )}
     />

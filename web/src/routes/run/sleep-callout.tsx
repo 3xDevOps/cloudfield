@@ -16,16 +16,18 @@ import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, errorSentence } from '@/lib/format'
-import { isPaused } from '@/lib/needs-you'
+import { agentNotRunning, isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { focusRingShown } from '@/lib/utils'
+import { AgentCallout } from '@/routes/run/agent-callout'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 /**
  * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
- * or an awake one whose agent did not restore its conversation, and the two ways to open one.
+ * or an awake one whose agent did not restore its conversation, and the two ways to open one; or a Standard one whose
+ * terminal runs a shell, awake, asleep or paused, and the ways to start its agent again.
  */
 export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp?: boolean }) {
   const now = useClock()
@@ -42,8 +44,6 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   useEffect(() => setError(undefined), [since])
   // A closed session reopens through Relaunch, which its composer offers.
   if (isTerminal(run.status)) return null
-  // A paused session's Resume restores the conversation itself.
-  if (!since) return run.conversation_error && !paused ? <ConversationCallout run={run} error={run.conversation_error} maySteer={maySteer} opensUp={opensUp} /> : null
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error
   const wake = async () => {
@@ -57,6 +57,12 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
       setBusy(false)
     }
   }
+  // A wake under way or failed keeps its own row.
+  if (agentNotRunning(run) && !(since && (waking || failure !== undefined))) {
+    return <AgentCallout run={run} maySteer={maySteer} paused={paused} opensUp={opensUp} onWake={() => void wake()} />
+  }
+  // A paused session's Resume restores the conversation itself.
+  if (!since) return run.conversation_error && !paused ? <ConversationCallout run={run} error={run.conversation_error} maySteer={maySteer} opensUp={opensUp} /> : null
   const failed = failure !== undefined && !waking
   const saved = run.asleep_saved === true
   const inMemory = run.asleep_in_memory === true
@@ -67,7 +73,8 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
     : saved
       ? 'Cloudfield saved the idle session to disk.' + kept
       : 'Cloudfield stopped the idle container. The conversation, files and checkout are kept; running processes are not.')
-    + (maySteer ? (inMemory ? ' Send a message or press Wake to wake it.' : saved ? ' Send a message or press Wake to restore it.' : ' Send a message or press Wake to start it.') : '')
+    // A message to an agent that is not running waits without a wake.
+    + (maySteer ? `${agentNotRunning(run) ? ' Press Wake' : ' Send a message or press Wake'} to ${inMemory ? 'wake' : saved ? 'restore' : 'start'} it.` : '')
   const wakeButton = (variant: 'link' | 'secondary') => maySteer && (
     <Button size="sm" variant={variant} hint={inMemory ? 'Wakes the session from memory' : saved ? 'Restores the saved session' : 'Starts the container and restores the conversation'} onClick={() => void wake()}>
       Wake
@@ -86,7 +93,7 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
       {waking ? (
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label="Waking" />
-          <span className="min-w-0 flex-1 break-words">Waking… {inMemory ? 'Bringing the session back from memory.' : saved ? 'Restoring the saved session.' : 'Starting the container and restoring the agent’s conversation.'}</span>
+          <span className="min-w-0 flex-1 break-words">Waking… {inMemory ? 'Bringing the session back from memory.' : saved ? 'Restoring the saved session.' : agentNotRunning(run) && !run.conversation_resumable ? 'Starting the container.' : 'Starting the container and restoring the agent’s conversation.'}</span>
         </p>
       ) : (
         <>
