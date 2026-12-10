@@ -248,7 +248,7 @@ Cloudfield started, or, once that agent exits with any code, a login shell in
 `/workspace`:
 
 ```text
-[cloudfield] the agent exited with code 0. This terminal is now a shell in /workspace. To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume <session-id>. An agent you start here by hand gets no messages or status from Cloudfield.
+[cloudfield] the agent exited with code 0. This terminal is now a shell in /workspace. To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume <session-id> on your own machine. An agent you start here by hand gets no messages or status from Cloudfield.
 ```
 
 The shell is yours to use. The session reads **Agent not running** with the

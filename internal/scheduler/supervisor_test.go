@@ -622,8 +622,8 @@ func TestSupervisorExitLineNamesTheResumeCommand(t *testing.T) {
 		env  []string
 		want string
 	}{
-		"the new name": {[]string{"CLOUDFIELD_RUN_ID=run-7", "AETHER_RUN_ID="}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-7." + end},
-		"the old name": {[]string{"-u", "CLOUDFIELD_RUN_ID", "AETHER_RUN_ID=run-8"}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-8." + end},
+		"the new name": {[]string{"CLOUDFIELD_RUN_ID=run-7", "AETHER_RUN_ID="}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-7 on your own machine." + end},
+		"the old name": {[]string{"-u", "CLOUDFIELD_RUN_ID", "AETHER_RUN_ID=run-8"}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-8 on your own machine." + end},
 		"no session":   {[]string{"-u", "CLOUDFIELD_RUN_ID", "-u", "AETHER_RUN_ID"}, ". To start the agent again: Resume or Start a new conversation on the session page." + end},
 	} {
 		t.Run(name, func(t *testing.T) {

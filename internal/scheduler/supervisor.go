@@ -164,7 +164,7 @@ agent_exited() {
 	"$reporter" report terminal </dev/null >/dev/null 2>&1 &
 	how='Resume or Start a new conversation on the session page'
 	run=${CLOUDFIELD_RUN_ID:-$AETHER_RUN_ID}
-	[ -z "$run" ] || how="$how, or cloudfield resume $run"
+	[ -z "$run" ] || how="$how, or cloudfield resume $run on your own machine"
 	printf '\n[cloudfield] the agent exited with code %s. This terminal is now a shell in %s. To start the agent again: %s. An agent you start here by hand gets no messages or status from Cloudfield.\n' "$1" "$PWD" "$how"
 }
 
