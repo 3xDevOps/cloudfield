@@ -300,8 +300,9 @@ type Profile struct {
 	// the agent can be given a lower OOM score than its commands
 	// (acpkeeper.CommandPrefixEnv).
 	ShellPrefixEnv string
-	// ResumeArgs reopens a stored session, SessionPlaceholder being its id.
-	// Empty when the CLI cannot target one session.
+	// ResumeArgs reopens a stored session, SessionPlaceholder being its id
+	// and TaskPlaceholder, where the CLI takes one, its first prompt. Empty
+	// when the CLI cannot target one session.
 	ResumeArgs []string
 	// HeadlessResumeArgs continues a stored session as a headless run,
 	// SessionPlaceholder being its id and TaskPlaceholder the next prompt.
@@ -481,7 +482,7 @@ var profiles = map[string]Profile{
 		ACPSystemPrompt: true,
 		ShellPrefixEnv:  "CLAUDE_CODE_SHELL_PREFIX",
 		ModelArgs:       []string{"--model", ModelPlaceholder},
-		ResumeArgs:      []string{"claude", "--dangerously-skip-permissions", "--resume", SessionPlaceholder},
+		ResumeArgs:      []string{"claude", "--dangerously-skip-permissions", "--resume", SessionPlaceholder, TaskPlaceholder},
 		EffortArgs:      []string{"--effort", EffortPlaceholder},
 		EffortLevels:    []string{"low", "medium", "high", "xhigh", "max"},
 		HeadlessResumeArgs: []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
@@ -552,7 +553,7 @@ var profiles = map[string]Profile{
 		EffortLevels: []string{"low", "medium", "high", "xhigh", "max", "ultra"},
 		// A terminal resuming through the app-server keeps the session's
 		// permissions and refuses permission flags.
-		ResumeArgs:      []string{"codex", "resume", SessionPlaceholder},
+		ResumeArgs:      []string{"codex", "resume", SessionPlaceholder, TaskPlaceholder},
 		EnvPassthrough:  []string{"CODEX_API_KEY", "OPENAI_API_KEY"},
 		CredentialPaths: []string{".codex/auth.json"},
 		VMState:         []VMState{{Dir: ".codex/vm-sqlite", Env: "CODEX_SQLITE_HOME"}},
@@ -614,7 +615,7 @@ var profiles = map[string]Profile{
 		Capabilities: Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true,
 			EnhancedDefault: true, ModeSwitch: true},
 		ModelArgs:      []string{"--model=" + ModelPlaceholder},
-		ResumeArgs:     []string{"omp", "--auto-approve", "--resume=" + SessionPlaceholder},
+		ResumeArgs:     []string{"omp", "--auto-approve", "--resume=" + SessionPlaceholder, TaskPlaceholder},
 		EffortArgs:     []string{"--thinking=" + EffortPlaceholder},
 		EffortLevels:   []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"},
 		EnvPassthrough: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY"},

@@ -323,7 +323,7 @@ func (m modeSwitch) recordIntent(intent *switchIntent) error {
 // resume is the command that reopens the session's conversation in the
 // agent's terminal.
 func (m modeSwitch) resume(model, effort string) []string {
-	return m.profile.ResumeCommand(m.session, model, effort)
+	return m.profile.ResumeCommand(m.session, "", model, effort)
 }
 
 // writeTerminal writes the next-command file that runs argv, given the

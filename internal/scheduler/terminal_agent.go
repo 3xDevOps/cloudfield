@@ -272,7 +272,7 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		if anew {
 			return fresh
 		}
-		return profile.ResumeCommand(session, model, effort)
+		return profile.ResumeCommand(session, "", model, effort)
 	})
 	if err == nil {
 		if anew {

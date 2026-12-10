@@ -1093,7 +1093,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	switch {
 	case run.ACP:
 	case run.Mode == domain.LaunchTUI:
-		argv = profile.ResumeCommand(session, run.Model, run.Effort)
+		argv = profile.ResumeCommand(session, "", run.Model, run.Effort)
 		if m.shouldContinue() {
 			argv = append(argv, m.continuation(fromName, toName))
 		}

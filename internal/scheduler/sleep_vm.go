@@ -578,7 +578,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 			return nil, err
 		}
 	}
-	argv := profile.ResumeCommand(session, run.Model, run.Effort)
+	argv := profile.ResumeCommand(session, "", run.Model, run.Effort)
 	// As a launch without coordination, which adds nothing to the command.
 	boot := nextCommand("", dir, argv, nil)
 	var idleWake bool
