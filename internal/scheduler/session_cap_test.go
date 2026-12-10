@@ -12,7 +12,8 @@ import (
 )
 
 // At the live session limit a launch is refused, and so is the relaunch of
-// a closed session, before the relaunch changes anything of it.
+// a closed session, before the relaunch changes anything of it. A session
+// whose sandbox is gone does not count.
 func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
@@ -22,7 +23,7 @@ func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitStoreStatus(t, closed.ID, domain.RunMerged)
-	e.launchFake(t, "open")
+	open, _ := e.launchFake(t, "open")
 	if err := e.db.SetMaxLiveSessionsPerMember(ctx, "", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -44,11 +45,11 @@ func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 		t.Fatalf("closed session after the refused relaunch = %+v, %v; want it still merged", r, err)
 	}
 
-	if err := e.db.SetMaxLiveSessionsPerMember(ctx, "", 2); err != nil {
+	if err := e.db.SetRunSandboxReleased(ctx, open.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); err != nil || r.Status != domain.RunRunning {
-		t.Fatalf("Relaunch under the limit = %+v, %v; want it running", r, err)
+		t.Fatalf("Relaunch beside a session with no sandbox = %+v, %v; want it running", r, err)
 	}
 }
 

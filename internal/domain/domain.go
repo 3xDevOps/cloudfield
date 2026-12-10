@@ -1012,6 +1012,10 @@ type Run struct {
 	StartedAt *time.Time
 	// FinishedAt is when the run reached a terminal status; nil until then.
 	FinishedAt *time.Time
+	// SandboxReleasedAt is when the run's sandbox was found gone; nil while
+	// it has one or is starting one. An ended run from before the column
+	// reads nil too.
+	SandboxReleasedAt *time.Time
 	// StatusChangedAt is when the run entered its current status, or its
 	// current reason while it needs attention. A same-status relabel of a
 	// terminal run leaves it alone. Nil on rows written before it existed.

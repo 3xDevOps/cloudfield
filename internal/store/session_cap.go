@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // SessionCapStore persists max_live_sessions_per_member, the most live
-// sessions and subsessions one member may own.
+// sessions and subsessions one member may own. A live session is one that is
+// open and holds a sandbox or is starting one.
 type SessionCapStore interface {
 	// MaxLiveSessionsPerMember returns the limit, 0 when there is none.
 	MaxLiveSessionsPerMember(ctx context.Context) (int, error)
@@ -25,6 +27,17 @@ type SessionCapStore interface {
 	// owns as many live sessions as the limit, or more. Creating a run
 	// checks again in the transaction that inserts it.
 	CheckLiveSessionLimit(ctx context.Context, member domain.MemberID) error
+	// SetRunSandboxReleased records that run's sandbox was found gone at
+	// at; an open run then stops counting toward the limit.
+	SetRunSandboxReleased(ctx context.Context, id domain.RunID, at time.Time) error
+	// ClaimRunSandbox lets run.ID count toward the limit again before a
+	// sandbox is started for it, in one transaction: when the stored row
+	// is ended or its sandbox released, it applies the limit
+	// (*LiveSessionLimitError) and clears the released time and, when
+	// run.HomeMemberID is set, writes it. A stored row that is ended is
+	// also written from run as UpdateRun does, and unarchived. A row that
+	// already counts is left alone.
+	ClaimRunSandbox(ctx context.Context, run *domain.Run) error
 }
 
 // LiveSessionLimitError refuses a session that would take its member past
@@ -87,7 +100,7 @@ func (d *DB) SetMaxLiveSessionsPerMember(ctx context.Context, by domain.MemberID
 func (d *DB) MostLiveSessionsOfAMember(ctx context.Context) (int, error) {
 	var most int
 	if err := d.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(n), 0) FROM
-		(SELECT COUNT(*) AS n FROM visible_runs WHERE status NOT IN (`+terminalStatuses+`) GROUP BY member_id)`).Scan(&most); err != nil {
+		(SELECT COUNT(*) AS n FROM visible_runs WHERE `+holdsSandbox+` GROUP BY member_id)`).Scan(&most); err != nil {
 		return 0, fmt.Errorf("store: count live sessions per member: %w", err)
 	}
 	return most, nil
@@ -96,6 +109,9 @@ func (d *DB) MostLiveSessionsOfAMember(ctx context.Context) (int, error) {
 func (d *DB) CheckLiveSessionLimit(ctx context.Context, member domain.MemberID) error {
 	return liveSessionLimit(ctx, d.db, member)
 }
+
+// holdsSandbox selects the runs rows the limit counts.
+const holdsSandbox = `status NOT IN (` + terminalStatuses + `) AND sandbox_released_at IS NULL`
 
 // liveSessionLimit is CheckLiveSessionLimit on q. Under the write lock
 // every transaction takes (_txlock=immediate), the count cannot change
@@ -108,7 +124,7 @@ func liveSessionLimit(ctx context.Context, q queryRower, member domain.MemberID)
 	var live int
 	var name string
 	if err := q.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM visible_runs WHERE member_id = ?1 AND status NOT IN (`+terminalStatuses+`)),
+		(SELECT COUNT(*) FROM visible_runs WHERE member_id = ?1 AND `+holdsSandbox+`),
 		COALESCE((SELECT display_name FROM members WHERE id = ?1), '')`, member).Scan(&live, &name); err != nil {
 		return fmt.Errorf("count the live sessions of %s: %w", member, err)
 	}
@@ -131,4 +147,61 @@ func reopenWithinLimit(ctx context.Context, tx *sql.Tx, run domain.RunID) error 
 		return fmt.Errorf("read the status of %s: %w", run, err)
 	}
 	return liveSessionLimit(ctx, tx, member)
+}
+
+func (d *DB) SetRunSandboxReleased(ctx context.Context, id domain.RunID, at time.Time) error {
+	released, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: set session sandbox released: %w", err)
+	}
+	err = notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE runs SET sandbox_released_at = ? WHERE id = ?`, released, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session sandbox released: %w", err)
+	}
+	return err
+}
+
+func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: claim a sandbox for %s: begin: %w", r.ID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var (
+		status   domain.RunStatus
+		member   domain.MemberID
+		released *int64
+	)
+	err = tx.QueryRowContext(ctx, `SELECT status, member_id, sandbox_released_at FROM visible_runs WHERE id = ?`, r.ID).Scan(&status, &member, &released)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
+	}
+	if !status.Terminal() && released == nil {
+		return nil
+	}
+	if err = liveSessionLimit(ctx, tx, member); err != nil {
+		return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE runs SET sandbox_released_at = NULL,
+		home_member_id = COALESCE(NULLIF(?, ''), home_member_id),
+		archived_at = CASE WHEN ? THEN NULL ELSE archived_at END WHERE id = ?`,
+		r.HomeMemberID, status.Terminal(), r.ID); err != nil {
+		return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
+	}
+	if status.Terminal() {
+		if err = updateRun(ctx, tx, r); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: claim a sandbox for %s: commit: %w", r.ID, err)
+	}
+	r.SandboxReleasedAt = nil
+	if status.Terminal() {
+		r.ArchivedAt = nil
+	}
+	return nil
 }
