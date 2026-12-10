@@ -970,7 +970,7 @@ func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *t
 	if next, err := os.ReadFile(filepath.Join(e.coord.root, string(run.ID), coordtransport.NextCommandName)); err == nil {
 		t.Fatalf("the boot left a next command %q, want none: a resume that fails leaves a shell", next)
 	}
-	if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status != domain.RunRunning || containerState(e.container(t, run.ID)) != "running" {
+	if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status != domain.RunNeedsAttention || containerState(e.container(t, run.ID)) != "running" {
 		t.Fatalf("the relaunched session is %s in a %s VM", got.Status, containerState(e.container(t, run.ID)))
 	}
 }

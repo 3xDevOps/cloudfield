@@ -1,0 +1,569 @@
+package scheduler
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// buildTimeout bounds the build of a new sandbox for a session made before,
+// as usageMoveTimeout bounds a move to another account, which starts a
+// sandbox the same way. A build runs for every caller that waits on it, so
+// no caller's context cancels it; a kill, close or delete does.
+const buildTimeout = usageMoveTimeout
+
+// startIntent is the build of a new sandbox under way. Step is the step it
+// is at, one of the protocol.SandboxStep values. Agent is set once the
+// agent's command started in the new sandbox. Reopened is what the build
+// did for each checkout, so a server that restarts removes only the ones it
+// made new.
+type startIntent struct {
+	Step     string             `json:"step,omitempty"`
+	Agent    bool               `json:"agent,omitempty"`
+	Reopened gitengine.Reopened `json:"reopened,omitempty"`
+}
+
+// endedBefore is the end a resume reopened a session from.
+type endedBefore struct {
+	Status          domain.RunStatus `json:"status"`
+	Reason          string           `json:"reason,omitempty"`
+	StartedAt       *time.Time       `json:"started_at,omitempty"`
+	FinishedAt      *time.Time       `json:"finished_at,omitempty"`
+	StatusChangedAt *time.Time       `json:"status_changed_at,omitempty"`
+	Review          domain.RunReview `json:"review,omitempty"`
+	ReviewChangedAt *time.Time       `json:"review_changed_at,omitempty"`
+	ArchivedAt      *time.Time       `json:"archived_at,omitempty"`
+	OutcomeUnseen   bool             `json:"outcome_unseen,omitempty"`
+	FinishUnopened  bool             `json:"finish_unopened,omitempty"`
+	// RetainedUntil is how long the sandbox the session kept was to stay.
+	RetainedUntil *time.Time `json:"retained_until,omitempty"`
+}
+
+func endedAs(r *domain.Run) *endedBefore {
+	return &endedBefore{
+		Status: r.Status, Reason: r.Reason, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, StatusChangedAt: r.StatusChangedAt,
+		Review: r.Review, ReviewChangedAt: r.ReviewChangedAt, ArchivedAt: r.ArchivedAt,
+		OutcomeUnseen: r.OutcomeUnseen, FinishUnopened: r.FinishUnopened,
+	}
+}
+
+// SandboxState is a session's sandbox as the wire reports it.
+type SandboxState = protocol.RunSandbox
+
+var (
+	// errStartStopped is the cause a kill, close or delete ends a build with.
+	errStartStopped = errors.New("scheduler: the session is ending")
+	// errSandboxMissing sends a wake that found its sandbox removed on to
+	// build one.
+	errSandboxMissing = errors.New("scheduler: the session's sandbox is gone")
+	errNoSandbox      = fmt.Errorf("%w: the session has no sandbox; resume it first", ErrInvalidTransition)
+	errStarting       = fmt.Errorf("%w: the session's sandbox is starting", ErrInvalidTransition)
+)
+
+// bootNotice is, in the context of a build under bootNoticeKey, what a
+// Standard session's terminal prints before what it boots: the agent, or
+// with shell a login shell in its place.
+type bootNotice struct {
+	text  string
+	shell bool
+}
+
+type bootNoticeKey struct{}
+
+// resuming marks the context of a person's Resume, the one call that
+// starts a sandbox for a session a person paused.
+type resuming struct{}
+
+// sandboxSteps maps the internal step that just ended to the step a build
+// is at next, as a person reads it.
+var sandboxSteps = map[string]string{
+	"guest_boot":  protocol.SandboxStepCheckout,
+	"guest_setup": protocol.SandboxStepSetup,
+	"sandbox":     protocol.SandboxStepConversation,
+	"agent":       protocol.SandboxStepConversation,
+}
+
+// noSandbox reports a record whose session has no sandbox it can use: none,
+// or one a build is still making. The caller holds Scheduler.mu.
+func (e *supervised) noSandbox() bool { return e.gone }
+
+// Sandbox reports the sandbox of run. A session with no record here has
+// none this server knows of.
+func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil {
+		return SandboxState{State: protocol.SandboxNone}
+	}
+	state := SandboxState{State: protocol.SandboxAwake, Error: entry.startErr}
+	if entry.endedBefore != nil {
+		state.EndedBefore = string(entry.endedBefore.Status)
+	}
+	switch {
+	case entry.starting != nil:
+		state.State, state.Step = protocol.SandboxStarting, entry.starting.Step
+	case entry.gone:
+		state.State = protocol.SandboxNone
+		if !entry.releasedAt.IsZero() {
+			at := entry.releasedAt.UTC().Format(time.RFC3339Nano)
+			state.ReleasedAt = &at
+		}
+	case entry.asleep():
+		state.State = protocol.SandboxAsleep
+	}
+	return state
+}
+
+// startSandbox is the one start of a session's sandbox, for a launch, a
+// move to another account and the build of a new sandbox: under the cache
+// lock of home and the session's account it asks plan for what the sandbox
+// is made from, creates it and starts the agent with argv. open is what a
+// Standard agent started again gives in the brief's slot. On failure no
+// sandbox of it is left running.
+func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *domain.Run, home *domain.Member, profile harness.Profile, argv []string, open *standardOpen, plan func() (*EnvironmentPlan, error)) (AgentDriver, error) {
+	unlockCaches := sync.OnceFunc(s.lockRunCaches(home.ID, run.AccountMember()))
+	defer unlockCaches()
+	runtime.Step(ctx, "cache_lock")
+	p, err := plan()
+	if err != nil {
+		return nil, err
+	}
+	return s.startRunContainer(ctx, entry, run, home, argv, profile, p, unlockCaches, open)
+}
+
+// sandboxGone records that entry's session has no sandbox any more: one
+// found removed, or a build that failed, was refused or was stopped. why,
+// when set, is the start error the session shows, and nothing builds again
+// until a person asks. The record lets go of the sandbox's user and saved
+// memory and keeps its paused mark. The row's released time is written
+// before the record, so a restart between the two keeps the session open.
+func (s *Scheduler) sandboxGone(entry *supervised, why error) {
+	s.mu.Lock()
+	if s.runs[entry.runID] != entry {
+		s.mu.Unlock()
+		return
+	}
+	entry.gone, entry.containerID = true, ""
+	entry.starting = nil
+	if entry.userReservation != nil {
+		delete(s.credentialUsers, entry.userReservation)
+		entry.userReservation = nil
+	}
+	entry.runUser = ""
+	entry.memorySaved, entry.memorySavedAt = 0, time.Time{}
+	entry.asleepSince, entry.asleepSaved, entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = time.Time{}, false, false, false, false
+	entry.wakeErr, entry.wakeErrSince, entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt, entry.loadErr = nil, time.Time{}, 0, 0, time.Time{}, ""
+	entry.agentExec, entry.agentKeeper = nil, nil
+	entry.exitObserved, entry.exitCode = false, 0
+	entry.waitStarted = false
+	entry.sleepGen++
+	if why != nil {
+		entry.startErr = publicRunStatusReason(why.Error())
+	}
+	if entry.releasedAt.IsZero() {
+		entry.releasedAt = time.Now().UTC()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := s.cfg.Store.SetRunSandboxReleased(ctx, entry.runID, entry.releasedAt); err != nil {
+			slog.Warn("scheduler: record that the session has no sandbox", "run", entry.runID, "error", err)
+		}
+		cancel()
+	}
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		slog.Warn("scheduler: persist the session with no sandbox", "run", entry.runID, "error", err)
+	}
+	s.mu.Unlock()
+	s.publishSleep(entry)
+}
+
+// stopStart ends a build of entry's sandbox under way, for a kill, close or
+// delete: the build removes what it made at its next step and leaves the
+// session with no sandbox for the caller to end. No build starts until the
+// caller calls done.
+func (s *Scheduler) stopStart(entry *supervised) (done func()) {
+	s.mu.Lock()
+	entry.ending++
+	stop := entry.startStop
+	s.mu.Unlock()
+	if stop != nil {
+		stop(errStartStopped)
+	}
+	return func() {
+		s.mu.Lock()
+		entry.ending--
+		s.mu.Unlock()
+	}
+}
+
+// startStep moves the build of entry's sandbox on to the step that follows
+// the internal step name.
+func (s *Scheduler) startStep(entry *supervised, name string) {
+	step, ok := sandboxSteps[name]
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	intent := entry.starting
+	agent := name == "agent"
+	changed := intent != nil && s.runs[entry.runID] == entry && (intent.Step != step || agent && !intent.Agent)
+	if changed {
+		next := *intent
+		next.Step, next.Agent = step, intent.Agent || agent
+		entry.starting = &next
+		if agent {
+			if err := s.writeSidecar(entry.sidecar()); err != nil {
+				slog.Warn("scheduler: record that the new sandbox's agent started", "run", entry.runID, "error", err)
+			}
+		}
+	}
+	s.mu.Unlock()
+	if changed {
+		s.publishSleep(entry)
+	}
+}
+
+// buildLocked is wake for a session with no sandbox: it builds one, once
+// however many callers ask. The caller holds s.mu, which it lets go of, and
+// has found no wake or build under way.
+func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
+	var refused error
+	switch {
+	case entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0:
+		refused = fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
+	case entry.personPaused && ctx.Value(resuming{}) == nil:
+		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
+	case entry.startErr != "" && ctx.Value(unattendedWake{}) != nil:
+		refused = fmt.Errorf("the session's sandbox did not start, and Cloudfield does not start it on its own again; resume the session to try again: %s", entry.startErr)
+	}
+	if refused != nil {
+		s.mu.Unlock()
+		return refused
+	}
+	done := make(chan struct{})
+	entry.waking, entry.wakingSince = done, time.Now().UTC()
+	intent := startIntent{Step: protocol.SandboxStepStart}
+	if entry.starting != nil {
+		intent.Reopened = entry.starting.Reopened
+	}
+	entry.starting, entry.startErr = &intent, ""
+	entry.paused, entry.personPaused = false, false
+	buildCtx, stop := context.WithCancelCause(runtime.WithParts(runtime.WithSteps(s.superCtx)))
+	if ctx.Value(shellWake{}) != nil {
+		buildCtx = context.WithValue(buildCtx, shellWake{}, true)
+	}
+	entry.startStop = stop
+	err := s.writeSidecar(entry.sidecar())
+	s.mu.Unlock()
+	s.publishSleep(entry)
+	timed, cancel := context.WithTimeout(runtime.WithStepObserver(buildCtx, func(name string) { s.startStep(entry, name) }), buildTimeout)
+	if err == nil {
+		err = s.buildSandbox(timed, entry)
+	} else {
+		err = fmt.Errorf("record the start: %w", err)
+		s.sandboxGone(entry, err)
+	}
+	cancel()
+	stop(nil)
+	s.mu.Lock()
+	entry.waking, entry.wakingSince, entry.startStop = nil, time.Time{}, nil
+	close(done)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+	if err != nil {
+		runtime.LogStepsAt(timed, slog.LevelInfo, "scheduler: a session's new sandbox did not start", "run", entry.runID, "error", err)
+		return fmt.Errorf("start the session's sandbox: %w", err)
+	}
+	runtime.LogSteps(timed, "scheduler: sandbox build steps", "run", entry.runID)
+	return nil
+}
+
+// buildSandbox builds the sandbox of entry's session, which has none: a
+// checkout of each repository again, the one still there as it is, then the
+// one start a launch makes, with the agent on the conversation the session
+// records. A failure removes what it built, never a checkout it reused, and
+// leaves the session open with no sandbox and the error; a kill, close or
+// delete that stopped it leaves no error.
+func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err error) {
+	if err = entry.lockLifecycle(ctx); err != nil {
+		return s.startFailed(ctx, entry, err)
+	}
+	defer entry.lifecycleMu.Unlock()
+	s.mu.Lock()
+	release := entry.startClaim
+	entry.startClaim = nil
+	ending := s.runs[entry.runID] != entry || entry.killRequested || entry.finalizing || entry.status.Terminal() || entry.ending > 0
+	s.mu.Unlock()
+	if release != nil {
+		defer release()
+	}
+	if ending {
+		s.sandboxGone(entry, nil)
+		return errStartStopped
+	}
+	var (
+		reopened gitengine.Reopened
+		open     *standardOpen
+		line     string
+	)
+	defer func() {
+		if err == nil {
+			return
+		}
+		clean := context.WithoutCancel(ctx)
+		s.finishStandard(clean, entry, open, err)
+		if dropErr := s.cfg.Git.DropReopenedCheckout(clean, reopened); dropErr != nil {
+			slog.Warn("scheduler: remove the checkouts of a sandbox that did not start", "run", entry.runID, "error", dropErr)
+		}
+		s.mu.Lock()
+		uncertain := entry.destroyPending
+		s.mu.Unlock()
+		if uncertain {
+			s.endUnremoved(entry, err)
+			return
+		}
+		err = s.startFailed(ctx, entry, err)
+	}()
+	if release == nil {
+		admitted, admitErr := s.admitStart(ctx)
+		if admitErr != nil {
+			return admitErr
+		}
+		release, err = s.reserveLaunch(ctx, entry.runID, false, nil)
+		admitted()
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return err
+	}
+	if err = s.cfg.Store.ClaimRunSandbox(ctx, run); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	entry.releasedAt = time.Time{}
+	s.mu.Unlock()
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	home, err := s.cfg.Store.GetMember(ctx, run.HomeMember())
+	if err != nil {
+		return err
+	}
+	origins := map[domain.WorkspaceID]string{ws.ID: ws.Origin}
+	for _, extra := range run.Extras {
+		extraWS, wsErr := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
+		if wsErr != nil {
+			return fmt.Errorf("repo %q (workspace %s): %w", extra.Name, extra.WorkspaceID, wsErr)
+		}
+		origins[extraWS.ID] = extraWS.Origin
+	}
+	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged); err != nil {
+		return fmt.Errorf("check out the session's branch: %w", err)
+	}
+	s.mu.Lock()
+	intent := *entry.starting
+	intent.Reopened = reopened
+	entry.starting = &intent
+	err = s.writeSidecar(entry.sidecar())
+	s.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("record the checkout: %w", err)
+	}
+	runtime.Step(ctx, "checkout")
+	if err = context.Cause(ctx); err != nil {
+		return err
+	}
+	profile, _, err := s.launchProfile(ctx, home.ID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return err
+	}
+	var argv []string
+	switch {
+	case run.ACP:
+	case run.Mode == domain.LaunchTUI:
+		var shell string
+		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, ""); err != nil {
+			return err
+		}
+		if open != nil {
+			run.MemberID = open.run.MemberID
+		}
+		// A terminal agent is told nothing it was not asked: the line is for
+		// the person, in the terminal and on the timeline.
+		line = strings.TrimPrefix(s.newSandboxLine(run, reopened, false), fromCloudfield)
+		notice := bootNotice{text: line}
+		if shell != "" {
+			notice = bootNotice{text: shell + " " + line, shell: true}
+		}
+		ctx = context.WithValue(ctx, bootNoticeKey{}, notice)
+	default:
+		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
+	}
+	s.mu.Lock()
+	entry.gitAuthorEmail = home.GitIdentity().Email
+	s.mu.Unlock()
+	driver, err := s.startSandbox(ctx, entry, run, home, profile, argv, open, func() (*EnvironmentPlan, error) {
+		plan, planErr := s.runPlan(ctx, entry, run, ws, home, profile)
+		if planErr != nil {
+			return nil, planErr
+		}
+		if reachErr := s.checkRunReach(ctx, run); reachErr != nil {
+			return nil, fmt.Errorf("check workspace access: %w", reachErr)
+		}
+		s.mu.Lock()
+		entry.egress = plan.Egress
+		s.mu.Unlock()
+		return plan, nil
+	})
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	started := err
+	if err == nil && open.carried() {
+		started = s.harnessStarted(ctx, cid, tuiSettle)
+	}
+	s.finishStandard(ctx, entry, open, started)
+	open = nil
+	if err != nil {
+		return err
+	}
+	if err = s.cfg.Git.StartDiffWatch(ctx, run.WorkspaceID, run.ID); err != nil {
+		_ = driver.Stop(context.WithoutCancel(ctx), run.ID)
+		return s.failContainer(ctx, entry, cid, "start diff watch", err)
+	}
+	s.mu.Lock()
+	if entry.killStandsLocked() || context.Cause(ctx) != nil {
+		s.mu.Unlock()
+		s.cfg.Git.StopDiffWatch(run.ID)
+		_ = driver.Stop(context.WithoutCancel(ctx), run.ID)
+		return s.failContainer(ctx, entry, cid, "start the sandbox", cmp.Or(context.Cause(ctx), errKillRequested))
+	}
+	entry.gone, entry.starting, entry.endedBefore = false, nil, nil
+	entry.quietFrom = time.Now().UTC()
+	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
+		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
+	}
+	s.mu.Unlock()
+	if line != "" {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, line)
+	}
+	s.startSupervision(entry)
+	s.syncWoken(ctx, entry)
+	if err := s.reopenDevelopment(ctx, run.ID); err != nil {
+		slog.Warn("scheduler: reopen the session's terminals in its new sandbox", "run", run.ID, "error", err)
+	}
+	s.leaveIfRevoked(ctx, entry, run)
+	return nil
+}
+
+// startFailed leaves entry's session with no sandbox after a build that
+// ended with err, which it returns: the start error the session shows,
+// or errStartStopped, and no error to show, for a build a kill, close or
+// delete stopped.
+func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err error) error {
+	s.removeSandboxFiles(entry.runID)
+	if errors.Is(context.Cause(ctx), errStartStopped) || errors.Is(err, errKillRequested) {
+		s.sandboxGone(entry, nil)
+		return errStartStopped
+	}
+	s.sandboxGone(entry, err)
+	return err
+}
+
+// endUnremoved ends, as failed, a session whose build left a sandbox the
+// runtime could not confirm removed: the record keeps that sandbox for the
+// sweep to remove, as a launch that failed the same way does.
+func (s *Scheduler) endUnremoved(entry *supervised, cause error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[entry.runID] != entry {
+		return
+	}
+	entry.starting = nil
+	if err := s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunFailed, "sandbox start: "+cause.Error(), ""); err != nil {
+		slog.Warn("scheduler: record the failed sandbox start", "run", entry.runID, "error", err)
+	}
+	now := time.Now().UTC()
+	entry.retained, entry.retainedUntil = true, &now
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		slog.Warn("scheduler: persist the sandbox left to remove", "run", entry.runID, "error", err)
+	}
+}
+
+// recoverNoSandbox takes up, after a restart, an open session r whose
+// record sc says it has no sandbox or was building one, and reports whether
+// it did. One whose row has a released time is installed with no sandbox
+// and left alone. One whose build had started its agent is left to the
+// recovery of a running session. Any other build is undone: what it made is
+// removed, and the session stays open with no sandbox and a start error.
+func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sidecar) bool {
+	built := r.SandboxReleasedAt == nil
+	if built && sc.Starting.Agent && sc.ContainerID != "" {
+		sc.Starting, sc.EndedBefore = nil, nil
+		if err := s.writeSidecar(*sc); err != nil {
+			slog.Warn("scheduler: recovery: record the started sandbox", "run", r.ID, "error", err)
+		}
+		return false
+	}
+	if built {
+		cid := runtime.ID(sc.ContainerID)
+		if cid == "" {
+			found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(r.ID))
+			if err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				s.recoverUnstarted(ctx, r)
+				return true
+			}
+			cid = found
+		}
+		if cid != "" {
+			if err := s.destroyDevelopmentContainer(ctx, r.ID, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				s.recoverUnstarted(ctx, r)
+				return true
+			}
+		}
+		if err := s.cfg.Git.DropReopenedCheckout(ctx, sc.Starting.Reopened); err != nil {
+			slog.Warn("scheduler: recovery: remove the checkouts of a sandbox that did not start", "run", r.ID, "error", err)
+		}
+		s.removeSandboxFiles(r.ID)
+	}
+	sc.RunID, sc.WorkspaceID = string(r.ID), string(r.WorkspaceID)
+	sc.ContainerID, sc.Starting, sc.AsleepSince, sc.AsleepSaved, sc.WakeError, sc.LoadError, sc.RunUser, sc.MemorySaved = "", nil, nil, false, "", "", "", 0
+	sc.ExitObserved, sc.ExitCode, sc.AgentExec, sc.AgentKeeper = false, 0, nil, nil
+	s.mu.Lock()
+	if s.runs[r.ID] != nil || s.pending[r.ID] != nil {
+		s.mu.Unlock()
+		return true
+	}
+	entry := s.entryFromSidecar(r, *sc)
+	entry.gone = true
+	if r.SandboxReleasedAt != nil {
+		entry.releasedAt = *r.SandboxReleasedAt
+	}
+	s.runs[r.ID] = entry
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		slog.Warn("scheduler: recovery: persist the session with no sandbox", "run", r.ID, "error", err)
+	}
+	s.mu.Unlock()
+	if built {
+		s.sandboxGone(entry, errors.New("the server restarted while the sandbox was starting"))
+	}
+	return true
+}

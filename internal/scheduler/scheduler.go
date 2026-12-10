@@ -900,6 +900,26 @@ type supervised struct {
 	typedAt   time.Time
 	browsedAt time.Time
 	execAt    time.Time
+	// gone is set while the session has no sandbox it can use: none, or one
+	// a build is still making. starting is that build, startStop ends it for
+	// a kill, close or delete, and startClaim is the admission a resume took
+	// for it. startErr is why the last build failed or was refused: until a
+	// person asks, nothing builds again. releasedAt is when the sandbox was
+	// found gone. ending counts the kills and closes that stopped a build
+	// and have yet to end the session, during which none starts.
+	gone       bool
+	ending     int
+	starting   *startIntent
+	startStop  context.CancelCauseFunc
+	startClaim func()
+	startErr   string
+	releasedAt time.Time
+	// personPaused is a person's pause. It outlives the sandbox, and only
+	// Resume ends it.
+	personPaused bool
+	// endedBefore is how the session had ended before a resume reopened it,
+	// until a sandbox starts: a close after a failed start writes it back.
+	endedBefore *endedBefore
 }
 
 type pendingRun struct {

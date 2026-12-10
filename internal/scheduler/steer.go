@@ -59,6 +59,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 			return err
 		}
 	}
+	defer s.stopStart(entry)()
 	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
 		return err
 	}
@@ -670,11 +671,36 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if entry == nil {
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	}
+	s.mu.Lock()
+	starting := entry.starting != nil
+	s.mu.Unlock()
+	if starting {
+		return errStarting
+	}
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
+	// With no sandbox to freeze, the pause is the record's alone.
+	if s.runs[run] == entry && entry.gone && entry.starting == nil && !entry.status.Terminal() && !entry.finalizing {
+		if entry.personPaused {
+			s.mu.Unlock()
+			return fmt.Errorf("%w: session is already paused", ErrInvalidTransition)
+		}
+		entry.personPaused = true
+		err := s.writeSidecar(entry.sidecar())
+		if err != nil {
+			entry.personPaused = false
+		}
+		workspace := entry.workspaceID
+		s.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("record the pause: %w", err)
+		}
+		s.publishTimeline(ctx, workspace, run, actor, events.TimelinePause, "")
+		return nil
+	}
 	if s.runs[run] != entry || entry.containerID == "" ||
 		entry.status.Terminal() || entry.retained || entry.destroyPending || entry.finalizing {
 		s.mu.Unlock()
@@ -712,6 +738,10 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		s.setPaused(entry, false)
 		return errors.Join(err, s.resumeDevelopmentBrowser(context.WithoutCancel(ctx), run, cid))
 	}
+	// The disk guard pauses with no actor, and thaws on its own.
+	s.mu.Lock()
+	entry.personPaused = actor != ""
+	s.mu.Unlock()
 	s.setPaused(entry, true)
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelinePause, "")
 	return nil
@@ -723,20 +753,25 @@ var errNotPaused = fmt.Errorf("%w: session is not paused", ErrInvalidTransition)
 // reopen by itself.
 var errNoReturn = errors.New("the agent is not running and Cloudfield cannot bring its conversation back")
 
-// Resume brings a live run back to work: it wakes one that sleeps and thaws
-// a paused one, then starts the agent of a Standard session whose terminal
-// runs a shell on the conversation the session records, when Cloudfield
-// can bring that back. An agent that runs is left alone. Retained terminal
-// containers reopen only through Relaunch, which performs the admission
-// checks for re-entry.
+// Resume brings a run back to work: it wakes one that sleeps, thaws a paused
+// one and builds a sandbox for one that has none, then starts the agent of a
+// Standard session whose terminal runs a shell on the conversation the
+// session records, when Cloudfield can bring that back. An agent that runs
+// is left alone. An ended session reopens only through ResumeSession, whose
+// caller's checks it takes.
 func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
 	began := time.Now()
 	s.mu.Lock()
 	entry := s.runs[run]
 	waited := entry != nil && entry.shellLocked()
+	gone := entry != nil && entry.gone && !entry.status.Terminal()
 	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
+	}
+	if gone {
+		// The boot of the new sandbox starts the agent or a shell.
+		return s.WakeRun(context.WithValue(ctx, resuming{}, true), run, actor)
 	}
 	err := s.thaw(ctx, entry, actor)
 	thawed := err == nil
@@ -851,6 +886,7 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	defer s.mu.Unlock()
 	entry.paused = paused
 	if !paused {
+		entry.personPaused = false
 		entry.quietFrom = time.Now().UTC()
 		entry.diskHeld = false
 		// The resume retries the wake its mail is owed.
@@ -865,17 +901,18 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	}
 }
 
-// Paused reports a frozen container; a sleeping one is asleep instead.
+// Paused reports a frozen container, or a session a person paused that has
+// no sandbox; a sleeping one is asleep instead.
 func (s *Scheduler) Paused(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && entry.pausedAwake()
+	return entry != nil && (entry.pausedAwake() || entry.gone && entry.personPaused)
 }
 
-// pausedAwake is Paused for an entry; the caller holds s.mu.
+// pausedAwake reports a frozen sandbox; the caller holds s.mu.
 func (e *supervised) pausedAwake() bool {
-	return e.paused && e.asleepSince.IsZero()
+	return e.paused && e.asleepSince.IsZero() && !e.gone
 }
 
 // Cause is what chose activity for the live run, empty for an unknown or
@@ -1198,6 +1235,15 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			return err
 		}
 	}
+	defer s.stopStart(entry)()
+	s.mu.Lock()
+	reopened := entry.endedBefore != nil
+	s.mu.Unlock()
+	if reopened {
+		if done, err := s.closeAsBefore(ctx, entry, spec); done {
+			return err
+		}
+	}
 	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
 		return err
 	}
@@ -1211,6 +1257,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	if err := s.closeRefusalLocked(ctx, run, spec); err != nil {
 		s.mu.Unlock()
 		return err
+	}
+	if s.runs[run] == entry && entry.gone && !entry.status.Terminal() && !entry.finalizing {
+		return s.closeNoSandboxLocked(ctx, entry, spec)
 	}
 	status, workspace := entry.status, entry.workspaceID
 	live := s.runs[run] == entry

@@ -420,7 +420,7 @@ func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {
 
 	reopen()
 	reopened, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID)
-	if err != nil || reopened.Status != domain.RunRunning {
-		t.Fatalf("Relaunch after reopen = %+v, %v; want it running", reopened, err)
+	if err != nil || reopened.Status != domain.RunNeedsAttention {
+		t.Fatalf("Relaunch after reopen = %+v, %v; want it open", reopened, err)
 	}
 }

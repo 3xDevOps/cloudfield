@@ -26,17 +26,82 @@ type shellWake struct{}
 
 // conversationReturns reports whether Cloudfield can bring the conversation
 // a Standard session of agent records back by itself, and why not: the
-// agent has a resume command and session is an id that command takes.
-func conversationReturns(profile harness.Profile, agent, session string) (bool, string) {
+// agent has a resume command, session is an id that command takes, and the
+// conversation is not lost, as wentWithSandbox finds it for a session whose
+// sandbox is gone.
+func conversationReturns(profile harness.Profile, agent, session string, lost bool) (bool, string) {
 	switch {
 	case session == "":
 		return false, "no conversation was recorded"
+	case lost:
+		return false, "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
 	case len(profile.ResumeArgs) == 0:
 		return false, "Cloudfield has no resume command for " + agent
 	case !domain.ValidAgentSessionID(session):
 		return false, "the recorded conversation id is not one a command takes"
 	}
 	return true, ""
+}
+
+// wentWithSandbox reports whether the conversation of run's agent lasts
+// only as long as the sandbox it ran in: an Isolated session's agent writes
+// its own copy of the home, which goes with the sandbox, so only a store on
+// the session's own VM disk outlives it.
+func (s *Scheduler) wentWithSandbox(run *domain.Run, profile harness.Profile) bool {
+	return run.Permission == domain.PermissionIsolated && (len(profile.ConversationFiles) > 0 || len(profile.VMState) == 0 || !s.sessionVMs())
+}
+
+// forgetLost clears the conversation old that entry records once it went
+// with the session's sandbox. The timeline holds the id from the moment the
+// record no longer does.
+func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *domain.Run, old string) error {
+	if err := s.cfg.Store.SetRunAgentSession(ctx, run.ID, ""); err != nil {
+		return fmt.Errorf("clear the recorded conversation: %w", err)
+	}
+	s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+		"conversation "+old+" is gone: it was kept in this Isolated session's own copy of the home, which went with its sandbox")
+	if err := s.acp.persist(entry, func() { entry.agentSessionID, entry.conversationLeft = "", true }); err != nil {
+		return fmt.Errorf("clear the recorded conversation: %w", err)
+	}
+	return nil
+}
+
+// terminalBoot chooses what the terminal of run's Standard session runs in
+// a sandbox that starts with none of its processes, a VM started from its
+// disks or a sandbox built anew. argv is the agent's command on the
+// conversation the session records, when Cloudfield can bring that back
+// (conversationReturns), with prompt as its first message where the command
+// takes one; open is what that command gives in the brief's slot, which the
+// caller finishes once the command started. Otherwise argv is nil and shell
+// is the line a login shell shows in the agent's place, and entry's record
+// says why no agent runs. A conversation that went with the sandbox entry
+// no longer has is cleared from the record first.
+func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, prompt string) (argv []string, open *standardOpen, shell string, err error) {
+	s.mu.Lock()
+	session, rebuilt := cmp.Or(entry.agentSessionID, run.HarnessSessionID), entry.noSandbox()
+	s.mu.Unlock()
+	lost := rebuilt && s.wentWithSandbox(run, profile)
+	returns, why := conversationReturns(profile, run.Harness, session, lost)
+	if lost && session != "" {
+		if err = s.forgetLost(ctx, entry, run, session); err != nil {
+			return nil, nil, "", err
+		}
+		session = ""
+	}
+	if ctx.Value(shellWake{}) != nil {
+		returns, why = false, "a new conversation was asked for"
+	}
+	if !returns {
+		s.mu.Lock()
+		entry.idleWake = false
+		s.mu.Unlock()
+		s.setConversationError(entry, why, false)
+		return nil, nil, shellNotice(run.Harness, session, why), nil
+	}
+	if open, err = s.openStandard(ctx, run, profile); err != nil {
+		return nil, nil, "", err
+	}
+	return profile.ResumeCommand(session, prompt, run.Model, run.Effort), open, "", nil
 }
 
 // shellNotice is the line the supervisor prints above the login shell of a
@@ -128,7 +193,7 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	if _, profile, session, loadErr := s.recordedConversation(ctx, entry); loadErr != nil {
 		slog.Warn("scheduler: read whether the session's conversation can be brought back", "run", entry.runID, "error", loadErr)
 	} else {
-		returns, whyNot = conversationReturns(profile, agent, session)
+		returns, whyNot = conversationReturns(profile, agent, session, false)
 	}
 	// A reason recorded with no exit, as a boot's, is whole as it stands.
 	why := recorded
@@ -262,7 +327,7 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	if err != nil {
 		return err
 	}
-	if returns, why := conversationReturns(profile, run.Harness, session); !anew && !returns {
+	if returns, why := conversationReturns(profile, run.Harness, session, false); !anew && !returns {
 		return fmt.Errorf("%w: %w: %s; start a new conversation instead", ErrInvalidTransition, errNoReturn, why)
 	}
 	s.mu.Lock()

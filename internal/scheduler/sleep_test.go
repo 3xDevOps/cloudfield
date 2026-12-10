@@ -945,27 +945,25 @@ func TestMailPastItsDeadlineStillWakesTheSession(t *testing.T) {
 }
 
 // A sleeping session whose container was deleted, as docker container prune
-// does, ends on its next use instead of staying asleep.
-func TestAWakeOfARemovedContainerEndsTheSession(t *testing.T) {
+// does, gets a new sandbox on its next use and stays open.
+func TestAWakeOfARemovedContainerBuildsAnother(t *testing.T) {
 	t.Parallel()
 	e, _ := newSleepEnv(t)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
-	c := e.container(t, run.ID)
+	pruned := e.container(t, run.ID)
 	e.rt.mu.Lock()
-	delete(e.rt.containers, c.id)
-	// Docker's start names no missing container; its inspect does.
-	e.rt.startErr = errors.New("docker: no such container")
+	delete(e.rt.containers, pruned.id)
 	e.rt.mu.Unlock()
-	_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after the prune"}, false, nil)
-	if err == nil || !strings.Contains(err.Error(), "removed while it slept") {
-		t.Fatalf("a prompt to a pruned session = %v, want the removal named", err)
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("a wake of a pruned session = %v, want a new sandbox", err)
 	}
-	waitFor(t, "the session ended", func() bool {
-		got, err := e.db.GetRun(t.Context(), run.ID)
-		return err == nil && got.Status.Terminal()
-	})
+	built := e.container(t, run.ID)
+	got, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil || got.Status.Terminal() || got.SandboxReleasedAt != nil || built.id == pruned.id || e.sched.Sandbox(run.ID).State != protocol.SandboxAwake {
+		t.Fatalf("after the wake: row %+v, %v, sandbox %+v in container %s; want the session open in a new sandbox", got, err, e.sched.Sandbox(run.ID), built.id)
+	}
 }
 
 // A Relaunch that adopts a closed session recovery found asleep, and then

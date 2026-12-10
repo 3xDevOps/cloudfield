@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -82,7 +84,10 @@ type acpDriver struct {
 	// behind holds the prompts that waited for a turn to end when a save
 	// detached the run's session, until the session that adopts it takes
 	// them or the run has no agent to take them.
-	behind    map[domain.RunID][]acphost.Queued
+	behind map[domain.RunID][]acphost.Queued
+	// rebuilt holds how the checkouts of a session's new sandbox were made,
+	// from the start of its driver there until a conversation opens.
+	rebuilt   map[domain.RunID]gitengine.Reopened
 	reminders sync.WaitGroup
 }
 
@@ -139,6 +144,7 @@ func newACPDriver(s *Scheduler) *acpDriver {
 		behind:  make(map[domain.RunID][]acphost.Queued),
 		opening: make(map[domain.RunID]*opening),
 		ahead:   make(map[domain.RunID]*keeperAhead),
+		rebuilt: make(map[domain.RunID]gitengine.Reopened),
 	}
 }
 
@@ -1577,6 +1583,16 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var brief string
 	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) && (chosen || sess.Log().TurnStartSeq() != 0 && acphost.LastItem(sess.Log(), acphost.KindReset).Seq != 0) {
 		brief = d.s.conversationBrief(ctx, run)
+	}
+	if reopened, built := d.takeRebuilt(runID); built && !oneShot {
+		line := d.s.newSandboxLine(run, reopened, sessionID != "" && sess.SessionID() == sessionID)
+		if err := sess.Notice("info", "New sandbox", strings.TrimPrefix(line, fromCloudfield)); err != nil {
+			slog.Warn("scheduler: record the new sandbox notice", "run", runID, "error", err)
+		}
+		if brief != "" {
+			line += "\n\n" + brief
+		}
+		brief = line
 	}
 	// A session that started anew or refused its prompts so far has not
 	// had them yet.

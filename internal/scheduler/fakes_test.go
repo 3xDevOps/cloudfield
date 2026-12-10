@@ -19,6 +19,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -815,6 +816,10 @@ type fakeGit struct {
 	// onSwitch runs as a spare checkout is moved.
 	onSwitch func()
 	root     string
+	// reopened is what ReopenRunCheckout did for each checkout it was asked
+	// for, and reopenHook, when set, runs first and its error is the answer.
+	reopened   gitengine.Reopened
+	reopenHook func(context.Context) error
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -948,6 +953,42 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	g.bases[run] = baseBranch
 	g.origins[run] = origin
 	return path, branch, nil
+}
+
+// ReopenRunCheckout reuses a checkout CreateRunCheckoutAt left, and makes
+// any other new at the branch tip.
+func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, _ map[domain.WorkspaceID]string, _ bool) (gitengine.Reopened, error) {
+	g.mu.Lock()
+	hook := g.reopenHook
+	g.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return nil, err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	how := gitengine.ReopenReused
+	if _, err := os.Stat(g.checkoutPath(run.ID)); err != nil {
+		how = gitengine.ReopenAtTip
+		if err = os.MkdirAll(g.checkoutPath(run.ID), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	did := gitengine.ReopenedCheckout{Key: run.ID, How: how, At: "tip-of-" + run.Branch}
+	g.reopened = append(g.reopened, did)
+	return gitengine.Reopened{did}, nil
+}
+
+func (g *fakeGit) DropReopenedCheckout(_ context.Context, reopened gitengine.Reopened) error {
+	for _, c := range reopened {
+		if c.How != gitengine.ReopenReused {
+			if err := os.RemoveAll(g.checkoutPath(c.Key)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (g *fakeGit) IsVMCheckout(domain.RunID) bool {

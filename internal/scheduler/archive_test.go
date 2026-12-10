@@ -204,8 +204,8 @@ func TestRelaunchRestoresArchivedRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Relaunch: %v", err)
 	}
-	if reopened.Status != domain.RunRunning {
-		t.Fatalf("reopened status = %s, want running", reopened.Status)
+	if reopened.Status != domain.RunNeedsAttention {
+		t.Fatalf("reopened status = %s, want needs-attention", reopened.Status)
 	}
 	if reopened.ArchivedAt != nil {
 		t.Fatalf("relaunched session returned ArchivedAt = %v, want nil", reopened.ArchivedAt)
@@ -228,7 +228,7 @@ type failingUpdateRunStore struct {
 	store.Store
 }
 
-func (s *failingUpdateRunStore) UpdateRun(context.Context, *domain.Run) error {
+func (s *failingUpdateRunStore) ClaimRunSandbox(context.Context, *domain.Run) error {
 	return errors.New("test: promotion failed")
 }
 

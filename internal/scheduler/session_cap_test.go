@@ -48,8 +48,8 @@ func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 	if err := e.db.SetRunSandboxReleased(ctx, open.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); err != nil || r.Status != domain.RunRunning {
-		t.Fatalf("Relaunch beside a session with no sandbox = %+v, %v; want it running", r, err)
+	if r, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); err != nil || r.Status != domain.RunNeedsAttention {
+		t.Fatalf("Relaunch beside a session with no sandbox = %+v, %v; want it open", r, err)
 	}
 }
 

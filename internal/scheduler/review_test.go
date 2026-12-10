@@ -519,12 +519,15 @@ func TestFailedRelaunchKeepsTheReview(t *testing.T) {
 	if _, err = s2.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, resumeErr) {
 		t.Fatalf("Relaunch error = %v, want resume error", err)
 	}
+	if err = s2.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun after the failed relaunch: %v", err)
+	}
 	row, err := e.db.GetRun(ctx, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if row.Status != domain.RunCompleted || row.Review != domain.ReviewReady || row.ReviewChangedAt == nil ||
 		!row.ReviewChangedAt.Equal(*ready.ReviewChangedAt) || row.NeedKey() != ready.NeedKey() {
-		t.Fatalf("row after the failed relaunch = %s review %q at %v, want completed and ready at %v", row.Status, row.Review, row.ReviewChangedAt, ready.ReviewChangedAt)
+		t.Fatalf("row after the failed relaunch and a close = %s review %q at %v, want completed and ready at %v", row.Status, row.Review, row.ReviewChangedAt, ready.ReviewChangedAt)
 	}
 }

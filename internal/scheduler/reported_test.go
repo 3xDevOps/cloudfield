@@ -438,8 +438,8 @@ func TestRetainedExpiryRelabelsAReportedRun(t *testing.T) {
 	if finished == nil || !row.StatusChangedAt.Equal(*finished) {
 		t.Fatalf("expired row StatusChangedAt = %v, want the finish at %v", row.StatusChangedAt, finished)
 	}
-	if _, err := e.sched.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) {
-		t.Fatalf("Relaunch after expiry = %v, want ErrInvalidTransition", err)
+	if reopened, err := e.sched.Relaunch(ctx, run.ID, e.member.ID); err != nil || reopened.Status != domain.RunNeedsAttention {
+		t.Fatalf("resume after expiry = %+v, %v; want the session open while a new sandbox starts", reopened, err)
 	}
 }
 
@@ -775,15 +775,23 @@ func TestRelaunchClearsTheArmBeforeReopening(t *testing.T) {
 
 	promoteErr := errors.New("row promotion unavailable")
 	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Store = &failingRunUpdateStore{Store: e.db, failAt: 1, err: promoteErr}
+	var atClaim sidecar
+	var readErr error
+	s2.cfg.Store = &claimHookStore{Store: e.db, claim: func(*domain.Run) error {
+		atClaim, readErr = s2.readSidecar(run.ID)
+		return promoteErr
+	}}
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
 	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, promoteErr) {
 		t.Fatalf("Relaunch = %v, want the promotion error", err)
 	}
-	if sc, err := s2.readSidecar(run.ID); err != nil || sc.ReportedOutcome != "" {
-		t.Fatalf("sidecar at the promotion = %+v, %v; want the arm cleared", sc, err)
+	if readErr != nil || atClaim.ReportedOutcome != "" || atClaim.EndedBefore == nil {
+		t.Fatalf("sidecar at the promotion = %+v, %v; want the arm cleared and the end it reopens from", atClaim, readErr)
+	}
+	if sc, err := s2.readSidecar(run.ID); err != nil || sc.ReportedOutcome != domain.RunCompleted || sc.EndedBefore != nil {
+		t.Fatalf("sidecar after the refused resume = %+v, %v; want it as the session ended", sc, err)
 	}
 }
 
@@ -881,9 +889,12 @@ func TestFailedRelaunchKeepsTheReportAndUnseenOutcome(t *testing.T) {
 	if got, err := e.db.GetCoordReport(ctx, first.ID); err != nil || got.SupersededAt != nil {
 		t.Fatalf("report after a failed relaunch = %+v, %v; want it still active", got, err)
 	}
+	if err := s2.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun after the failed relaunch: %v", err)
+	}
 	row, err := e.db.GetRun(ctx, run.ID)
 	if err != nil || row.Status != domain.RunCompleted || row.Reason != reportedSuccessRetainedReason || !row.OutcomeUnseen || row.FinishUnopened {
-		t.Fatalf("row after a failed relaunch = %+v, %v; want the retained completed row, outcome unseen, finish opened", row, err)
+		t.Fatalf("row after a failed relaunch and a close = %+v, %v; want the retained completed row, outcome unseen, finish opened", row, err)
 	}
 }
 
