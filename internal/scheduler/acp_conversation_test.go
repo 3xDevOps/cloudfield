@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -182,6 +183,24 @@ func TestAFailedRestoreKeepsTheRecordedConversation(t *testing.T) {
 		{"a relaunch", nil, func(t *testing.T, e *testEnv, _ *acpRuntime, run domain.RunID) *Scheduler {
 			if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
 				t.Fatal(err)
+			}
+			if _, err := e.sched.Relaunch(t.Context(), run, e.member.ID); err != nil {
+				t.Fatalf("the relaunch: %v, want the sandbox up with its conversation waiting", err)
+			}
+			return e.sched
+		}},
+		// A session launched Standard and switched to Enhanced closes with
+		// its sandbox frozen, not stopped.
+		{"a relaunch of a frozen sandbox", nil, func(t *testing.T, e *testEnv, _ *acpRuntime, run domain.RunID) *Scheduler {
+			c := e.container(t, run)
+			c.mu.Lock()
+			delete(c.spec.Env, coordtransport.EnhancedEnv)
+			c.mu.Unlock()
+			if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
+				t.Fatal(err)
+			}
+			if state := containerState(c); state != "paused" {
+				t.Fatalf("the closed sandbox is %s, want paused", state)
 			}
 			if _, err := e.sched.Relaunch(t.Context(), run, e.member.ID); err != nil {
 				t.Fatalf("the relaunch: %v, want the sandbox up with its conversation waiting", err)

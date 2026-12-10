@@ -552,7 +552,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	s.publishRetentionLocked(run)
 	s.mu.Unlock()
 	s.acp.reportOpenError(run)
-	if asleep {
+	// A restore the agent refused set its error while the session was still
+	// closed, which publishes nothing.
+	if asleep || s.conversationWaits(run) {
 		s.publishSleep(entry)
 	}
 	if woken.closed {
