@@ -2676,8 +2676,9 @@ read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
 when the check ends` until it ends. A session's diff watch retries its
 snapshot through that error for a minute before it marks the diff not
-current, so the check a session's VM runs on every start marks nothing; its
-last snapshot, taken as the watch stops, waits for none. Evidence capture and checkout removal,
+current, so the check a session's VM runs on every start marks nothing
+when it ends within that minute; its last snapshot, taken as the watch
+stops, waits for none. Evidence capture and checkout removal,
 which hold every session's operations, check nothing themselves and fail at
 once with that error on an object not yet checked. Cleanup that meets a
 refused object, or one not yet checked, keeps the checkout as for
