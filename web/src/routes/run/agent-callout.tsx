@@ -185,9 +185,14 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
   const wake = maySteer && !paused && Boolean(since)
   const fresh = maySteer && !paused
   const at = since && <time dateTime={since}>{clockTime(since, now)}</time>
+  const ends = 'Resume and Start a new conversation end this shell and any jobs it runs in the background. '
+  // A wake that boots the sandbox from its disk starts the agent where the conversation can come back.
+  const woken = resumable ? 'a session that has to start from its disk runs the agent on its recorded conversation' : 'the agent stays stopped'
   const choices = paused
-    ? resumable ? 'Resume resumes the session and starts the agent on the conversation it records.' : 'Resume resumes the session; Start a new conversation then starts the agent.'
-    : `${resumable ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records. ` : ''}${since ? 'Wake wakes the session to its shell; the agent stays stopped. ' : ''}Start a new conversation starts the agent on a new one.`
+    ? resumable
+      ? `${ends}Resume resumes the session and starts the agent on the conversation it records.`
+      : 'Resume only resumes the session, and this shell and its jobs keep running. Start a new conversation then starts the agent, which ends this shell and any jobs it runs in the background.'
+    : `${ends}${resumable ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records. ` : ''}${since ? `Wake wakes the session to its shell; ${woken}. ` : ''}Start a new conversation starts the agent on a new one.`
   return (
     <>
       <CalloutRow
@@ -208,7 +213,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
                 Resume
               </Button>
             )}
-            {wake && <Button size="sm" variant="secondary" hint="Wakes the session to its shell; the agent stays stopped" onClick={onWake}>Wake</Button>}
+            {wake && <Button size="sm" variant="secondary" hint={`Wakes the session to its shell; ${woken}`} onClick={onWake}>Wake</Button>}
             {fresh && (
               <Button size="sm" variant="secondary" hint={since ? 'Wakes the session and starts the agent on a new conversation' : 'Starts the agent on a new conversation in place of the shell'} onClick={() => setConfirm(true)}>
                 Start a new conversation
@@ -225,7 +230,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
           you start by hand in that shell gets no status and no messages from Cloudfield.
           {!resumable && ' If the agent recorded a conversation, its own resume command in the shell can open it.'}
           {maySteer
-            ? ` Resume and Start a new conversation end this shell and any jobs it runs in the background. ${choices}`
+            ? ` ${choices}`
             : ' A member who may steer the session can start the agent again.'}
         </p>
       </CalloutRow>

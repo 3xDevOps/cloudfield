@@ -267,8 +267,11 @@ container or a VM:
   conversation id, and Cloudfield has a resume command for that agent
   ([After the sandbox starts again](#after-the-sandbox-starts-again)). A
   paused session offers it in any case, and then only un-pauses one whose
-  conversation Cloudfield cannot bring back. On a sleeping session, **Wake**
-  next to these buttons wakes it to its shell and leaves the agent stopped.
+  conversation Cloudfield cannot bring back, leaving its shell and jobs
+  running. On a sleeping session, **Wake** next to these buttons wakes it to
+  its shell. A wake that has to start the session's VM from its disk, as
+  after a host reboot, runs the agent's resume command when Cloudfield can
+  bring the conversation back; otherwise the agent stays stopped.
 - **Start a new conversation** starts the agent with no conversation and
   writes the earlier id, when the session recorded one, to the session's
   timeline: `started a new conversation; the earlier one was <id>`. The session records the new
