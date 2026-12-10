@@ -392,6 +392,35 @@ func TestResumeOfASleepingSessionWakesItAndStartsTheAgent(t *testing.T) {
 	})
 }
 
+// A sandbox with no saved state would start from its disk on the recorded
+// conversation, which Start a new conversation is there to leave: it
+// starts as a shell, and the new conversation's command runs in that.
+func TestStartANewConversationOfASleepingSessionBootsNoRecordedOne(t *testing.T) {
+	t.Parallel()
+	e := newTerminalEnv(t)
+	run := e.launchTerminal(t, "omp", true)
+	e.agentExits(t, run, "0")
+	e.sleepRun(t, run)
+	cid := e.cid(t, run)
+	if err := e.sr.Stop(t.Context(), cid, 0); err != nil {
+		t.Fatal(err)
+	}
+	// What the supervisor of a boot with no command writes.
+	e.sup.setState("shell\n")
+	if err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
+		t.Fatalf("Start a new conversation: %v", err)
+	}
+	if command := e.sr.command(cid); len(command) == 0 || strings.Contains(strings.Join(command, " "), "--resume") {
+		t.Fatalf("the sandbox started from its disk with %q, want a shell and no recorded conversation", command)
+	}
+	if ran := e.sup.ran(); len(ran) != 1 || strings.Contains(ran[0], "--resume") {
+		t.Fatalf("Start a new conversation ran %q, want one command on a new conversation", ran)
+	}
+	if state := e.sched.Sleep(run); state.AsleepSince != nil || state.ConversationError != "" {
+		t.Fatalf("the session's record = %+v, want it awake with its agent", state)
+	}
+}
+
 func TestResumeIsRefusedWhileAProgramHoldsTheTerminal(t *testing.T) {
 	t.Parallel()
 	e := newSwitchEnv(t)
