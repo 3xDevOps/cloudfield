@@ -467,17 +467,40 @@ function AttentionCard({ item }: { item: AttentionItem }) {
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
             {refused ? <InlineAnswer key={item.kind}>{(onError) => <Reply item={item} onError={onError} refused onOpen={openAction} />}</InlineAnswer>
-              : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : (
-              <RequestActions>
-                {run && item.kind === 'conversation'
-                  ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
-                  : <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />}
-              </RequestActions>
-            )}
+              : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : item.kind === 'blocked' ? (
+                <BlockedActions item={item} open={openAction} />
+              ) : (
+                <RequestActions>
+                  {run && item.kind === 'conversation'
+                    ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
+                    : <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />}
+                </RequestActions>
+              )}
           </RequestFooter>
         )}
       />
     </li>
+  )
+}
+
+function BlockedActions({ item, open }: { item: AttentionItem; open: () => void }) {
+  const [pausing, setPausing] = useState(false)
+  const pause = async () => {
+    setPausing(true)
+    try {
+      await api.runPause(item.run_id)
+      await refreshAttention()
+    } catch (err) {
+      toast.error(`Pause failed: ${message(err)}`)
+    } finally {
+      setPausing(false)
+    }
+  }
+  return (
+    <RequestActions>
+      <RequestAction label={pausing ? 'Pausing…' : 'Pause'} disabled={pausing} onClick={() => void pause()} />
+      <RequestAction label="Open terminal" onClick={open} />
+    </RequestActions>
   )
 }
 

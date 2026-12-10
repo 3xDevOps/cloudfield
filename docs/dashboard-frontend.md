@@ -2771,7 +2771,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | An Enhanced session whose agent did not restore its conversation (`conversation_error`; the `conversation` kind) | owner | Conversation not restored: the agent's error, with **Open chat**, which opens Chat (labelled Disconnected; the session header reads Conversation not restored) |
 | A Standard session whose agent is not running (`conversation_error`; the `conversation` kind) | owner | Agent not running: the reason, with **Resume** where the session header offers it, which opens the session's Terminal and starts the agent there, or only un-pauses a paused session whose conversation Cloudfield cannot bring back; otherwise **Open**, which opens the session, where its header offers **New conversation** to a member who may steer |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
-| `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
+| `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: …, with **Pause** to hide the standing blocker until the session is resumed, or **Open terminal** |
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
