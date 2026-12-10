@@ -538,32 +538,43 @@ func TestNextCommandReadsTheInstructionArgumentAsItRuns(t *testing.T) {
 
 // The server's swap runs as the session user, who may not signal PID 1
 // where that is not the supervisor, as in a VM: it signals the supervisor
-// itself.
+// itself, and finds one an older server started, which wrote no process id
+// file, by its command line.
 func TestSwapSignalsASupervisorThatIsNotPID1(t *testing.T) {
 	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root may signal PID 1, which a swap that fell back to it would")
 	}
-	dir := t.TempDir()
-	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
-	p := startTestPTYProcess(t, supervisorCommand(next, state, "", "", nil))
-	defer func() {
-		_ = p.cmd.Process.Kill()
-		_ = p.master.Close()
-	}()
-	if _, err := p.master.Write([]byte("printf 'shell-%s\\n' up\n")); err != nil {
-		t.Fatal(err)
-	}
-	p.waitForOutput(t, "shell-up")
-	if err := os.WriteFile(next, []byte("# n1\nprintf 'agent-%s\\n' up; exec sleep 3603\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state).CombinedOutput(); err != nil {
-		t.Fatalf("the swap: %v: %s", err, out)
-	}
-	p.waitForOutput(t, "agent-up")
-	if got, _ := os.ReadFile(state); string(got) != "n1 started\n" {
-		t.Fatalf("state after the swap = %q", got)
+	for name, pidFile := range map[string]bool{"with its process id file": true, "started by an older server": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+			p := startTestPTYProcess(t, supervisorCommand(next, state, "", "", nil))
+			defer func() {
+				_ = p.cmd.Process.Kill()
+				_ = p.master.Close()
+			}()
+			if _, err := p.master.Write([]byte("printf 'shell-%s\\n' up\n")); err != nil {
+				t.Fatal(err)
+			}
+			p.waitForOutput(t, "shell-up")
+			if !pidFile {
+				if err := os.Remove(state + ".pid"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(next, []byte("# n1\nprintf 'agent-%s\\n' up; exec sleep 3603\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
+				t.Fatalf("the swap: %v: %s", err, out)
+			}
+			p.waitForOutput(t, "agent-up")
+			if got, _ := os.ReadFile(state); string(got) != "n1 started\n" {
+				t.Fatalf("state after the swap = %q", got)
+			}
+		})
 	}
 }
 

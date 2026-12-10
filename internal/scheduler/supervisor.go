@@ -245,13 +245,25 @@ func TerminalChild(argv []string) error {
 
 // The signal goes to the supervisor itself: in a VM, PID 1 is the guest
 // helper, which the session user may not signal. A supervisor older than its
-// process id file is reached through PID 1 where that is Docker's init, which
-// forwards the signal. The state file is written before the signal, by cat,
+// process id file is found as terminalJobScript finds it, $4 being its state
+// file as its script quotes it, and PID 1 is the last resort. The state file is written before the signal, by cat,
 // whose error names the cause: a supervisor that cannot write it swaps its
 // child all the same.
-const swapScript = `nonce=$1 settle=$2 state=$3
+const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
 echo waiting | cat > "$state" || exit 4
-pid=$(cat "$state.pid" 2>/dev/null) || pid=1
+pid=$(cat "$state.pid" 2>/dev/null) || pid=
+if [ -z "$pid" ]; then
+	for dir in /proc/[0-9]*; do
+		if tr '\0' '\n' <"$dir/cmdline" 2>/dev/null | {
+			while IFS= read -r arg; do [ "$arg" != "$want" ] || exit 0; done
+			exit 1
+		}; then
+			pid=${dir#/proc/}
+			break
+		fi
+	done
+fi
+pid=${pid:-1}
 kill -ALRM "$pid" || exit 1
 i=0
 while :
@@ -377,7 +389,7 @@ func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle t
 func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string, settle time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, swapBound)
 	defer cancel()
-	argv := []string{"/bin/sh", "-c", swapScript, "aether-swap", nonce, strconv.Itoa(int(settle / time.Second)), supervisorStateFile}
+	argv := []string{"/bin/sh", "-c", swapScript, "aether-swap", nonce, strconv.Itoa(int(settle / time.Second)), supervisorStateFile, shellquote.Quote(supervisorStateFile)}
 	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, cid, argv, "")
 	switch {
 	case err != nil:
