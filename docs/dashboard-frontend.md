@@ -2768,7 +2768,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
 | An Enhanced session whose agent did not restore its conversation (`conversation_error`; the `conversation` kind) | owner | Conversation not restored: the agent's error, with **Open chat**, which opens Chat (labelled Disconnected; the session header reads Conversation not restored) |
-| A Standard session whose agent is not running (`conversation_error`; the `conversation` kind) | owner | Agent not running: the reason, with **Open**, which opens the session, where its header offers **Resume** or **Start a new conversation** |
+| A Standard session whose agent is not running (`conversation_error`; the `conversation` kind) | owner | Agent not running: the reason, with **Resume** where the session header offers it, which opens the session's Terminal and starts the agent there; otherwise **Open**, which opens the session, where its header offers **New conversation** to a member who may steer |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
@@ -5346,15 +5346,28 @@ row, since its Resume restores the conversation, and an asleep one its sleep
 row. A sign-in failure row stays above it without **Retry Enhanced** and
 says to choose **Retry**. The Activity feed words the `run.sleep` event that
 carries the error as **Conversation not restored**, and one with no sleep
-state and no error as **Awake**.
+state and no error as **Awake**. An event whose `agent` field is `stopped`
+reads **Agent not running**, and one whose `agent` is `running`, sent when a
+Standard session's agent runs again, reads **Agent running**; the server
+sets the field for a Standard session only.
 
-A Standard session's `conversation_error` says its agent is not running. Its
-form of the row is **Agent not running** with the reason, then **Resume**,
-only while `conversation_resumable` is true, and **Start a new
-conversation** ([When the agent exits](terminal.md#when-the-agent-exits)).
-A refusal shows under the title **Resume failed** or **New conversation
-failed**. The server marks none of its messages `awaits_conversation`: one it
-holds reads **Queued: the agent is not running** in the chat.
+A Standard session's `conversation_error` says its agent is not running.
+`routes/run/agent-callout.tsx` shows it as the row **Agent not running** with
+the reason, and ` · asleep since <time>` while the session sleeps. A member
+who may steer gets **Resume**, while `conversation_resumable` is true or the
+session is paused, **Wake**, while it sleeps, which wakes it to its shell and
+leaves the agent stopped, and, unless it is paused, **Start a new
+conversation** ([When the agent exits](terminal.md#when-the-agent-exits)). The opened row
+says that **Resume** and **Start a new conversation** end the shell and any
+jobs it runs in the background. The session header's one filled button is
+**Resume** where the row offers it, and otherwise **New conversation**, which
+opens the same confirmation as the row's **Start a new conversation**. A
+refusal shows under the title **Resume failed** or **New conversation
+failed**; the folded row drops its `invalid session state transition: `
+lead-in, and the opened row keeps the whole error. The server marks none of
+its messages `awaits_conversation`: the message box's placeholder reads
+`Your message waits until the agent runs again`, and a message it holds
+reads **Sends when the agent runs again** in the chat.
 
 ### Dictation
 
