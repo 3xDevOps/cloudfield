@@ -139,7 +139,7 @@ func TestANewConversationSurvivesASleepBeforeItsFirstMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the message at the new agent", func() bool { return len(agent.wire.prompts(t)) == 1 })
-	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\nsay pong") {
+	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") {
 		t.Fatalf("the new conversation's first prompt is %q, want the message, then the brief", sent)
 	}
 }
@@ -187,7 +187,7 @@ func TestANewConversationAfterTheTerminalRanTheTaskIsNotSentItAgain(t *testing.T
 	}
 	agent := execs[len(execs)-1]
 	waitFor(t, "the message at the new agent", func() bool { return len(agent.wire.prompts(t)) == 1 })
-	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\nfix the bug") {
+	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    fix the bug") {
 		t.Fatalf("the new conversation's first prompt is %q, want the message, then the brief", sent)
 	}
 }

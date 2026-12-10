@@ -687,13 +687,19 @@ func (s *Server) runResume(ctx context.Context, member domain.MemberID, params j
 	if perr = s.admitAgentStart(ctx, member, id, protocol.MethodRunResume); perr != nil {
 		return nil, perr
 	}
-	return s.runAct(ctx, member, params, s.cfg.Runs.Resume)
+	if err := s.cfg.Runs.Resume(ctx, id, member); err != nil {
+		return nil, s.agentStartError(ctx, err, id, protocol.MethodRunResume)
+	}
+	return struct{}{}, nil
 }
+
+const agentStartTheirs = "the shell in its agent's terminal is theirs to end"
 
 // admitAgentStart refuses method while another member controls a Standard
 // session whose agent is not running: the start ends the login shell its
-// terminal runs, which may be theirs. Control taken after the check is not
-// seen, as after a mode switch's.
+// terminal runs, which may be theirs. It refuses before the session is
+// woken, by the session's record, which can be behind its terminal: the
+// scheduler checks again where it starts the agent.
 func (s *Server) admitAgentStart(ctx context.Context, member domain.MemberID, run domain.RunID, method string) *protocol.Error {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -702,7 +708,17 @@ func (s *Server) admitAgentStart(ctx context.Context, member domain.MemberID, ru
 	if r.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run).ConversationError == "" {
 		return nil
 	}
-	return s.admitWithoutLease(ctx, member, run, method, "the shell in its agent's terminal is theirs to end", func() error { return nil })
+	return s.admitWithoutLease(ctx, member, run, method, agentStartTheirs, func() error { return nil })
+}
+
+// agentStartError is err of a start of run's agent, with the scheduler's
+// refusal for another member's control worded as admitAgentStart's.
+func (s *Server) agentStartError(ctx context.Context, err error, run domain.RunID, method string) *protocol.Error {
+	var held *scheduler.ControlHeldError
+	if errors.As(err, &held) {
+		return s.controlRefusal(ctx, &controlHeldError{holder: held.Holder}, method, run, agentStartTheirs)
+	}
+	return rpcError(err)
 }
 
 func (s *Server) runWake(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -725,7 +741,7 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 	}
 	restored, err := s.cfg.Runs.OpenConversation(ctx, domain.RunID(p.RunID), member, p.Action == protocol.RunConversationNew)
 	if err != nil {
-		return nil, rpcError(err)
+		return nil, s.agentStartError(ctx, err, domain.RunID(p.RunID), protocol.MethodRunConversation)
 	}
 	opened := protocol.RunConversationNew
 	if restored {

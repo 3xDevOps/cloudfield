@@ -94,7 +94,7 @@ func TestABuiltIsolatedSandboxStartsANewConversationWithABrief(t *testing.T) {
 		t.Fatalf("the session waits for a person with %q, want none", state.ConversationError)
 	}
 	sent := carryOn(t, e, rt, run)
-	if len(sent) != 2 || !strings.Contains(sent[1], "new sandbox") || strings.Contains(sent[1], "was restored") || !strings.Contains(sent[1], "already worked on:\nsay pong") {
+	if len(sent) != 2 || !strings.Contains(sent[1], "new sandbox") || strings.Contains(sent[1], "was restored") || !strings.Contains(sent[1], "already worked on:\n    say pong") {
 		t.Fatalf("the first prompt in the built sandbox is %q, want the message, then the new sandbox and the brief", sent)
 	}
 }

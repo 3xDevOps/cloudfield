@@ -1014,9 +1014,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	entry.spendMu.Lock()
 	cost, known, err := d.s.cfg.Store.RunAgentCost(ctx, entry.runID)
 	if err == nil {
-		d.s.mu.Lock()
-		entry.agentCost, entry.agentCostUnknown = cost, !known
-		d.s.mu.Unlock()
+		d.record(entry, func() { entry.agentCost, entry.agentCostUnknown = cost, !known })
 	}
 	entry.spendMu.Unlock()
 	if err != nil {
@@ -1930,8 +1928,9 @@ func (d *acpDriver) persist(entry *supervised, change func()) error {
 }
 
 // charge publishes what the agent's running cost adds to the total the run was
-// last charged, and saves the new total on the run's row only once it is
-// published, so a failed publish is charged with the next total. A session
+// last charged, and saves the new total on the run's row and in its record
+// only once it is published, so a failed publish is charged with the next
+// total. A session
 // being replaced can report after its successor; spendMu orders the two, and
 // a total below the saved one that does not count from zero adds nothing.
 // The first total of a row that does not know its cost adds no cost, and
@@ -1961,9 +1960,7 @@ func (d *acpDriver) charge(entry *supervised, sp acphost.Spend) {
 			entry.uncharged, base = events.RunCostPayload{}, sp.Total
 		}
 	}
-	d.s.mu.Lock()
-	entry.agentCost, entry.agentCostUnknown = base, false
-	d.s.mu.Unlock()
+	d.record(entry, func() { entry.agentCost, entry.agentCostUnknown = base, false })
 	if err := d.s.cfg.Store.SetRunAgentCost(context.Background(), entry.runID, base); err != nil && !errors.Is(err, store.ErrNotFound) {
 		slog.Warn("scheduler: record the agent's charged cost", "run", entry.runID, "error", err)
 	}

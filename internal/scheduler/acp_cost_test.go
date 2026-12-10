@@ -146,9 +146,9 @@ func TestEnhancedRunChargesWhatTheRunningCostAdds(t *testing.T) {
 	e.savedCost(t, run.ID, 0.5)
 }
 
-// The total a session was last charged is on its row, not in its record, so
-// a server that restores the conversation charges only what the agent's
-// next total adds.
+// The total a session was last charged is on its row, with a copy in its
+// record, so a server that restores the conversation charges only what the
+// agent's next total adds.
 func TestTheCostBaselineSurvivesALostSidecar(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t)
@@ -169,8 +169,8 @@ func TestTheCostBaselineSurvivesALostSidecar(t *testing.T) {
 		if err = json.Unmarshal(record, &fields); err != nil {
 			t.Fatal(err)
 		}
-		if cost, ok := fields["agent_cost"]; ok {
-			t.Fatalf("the session's record keeps the charged cost %s", cost)
+		if cost := string(fields["agent_cost"]); cost != "40" {
+			t.Fatalf("the session's record has the charged cost %q, want 40 for an older server", cost)
 		}
 	})
 	waitFor(t, "the restored session", func() bool { return s2.acp.session(run.ID) != nil })
@@ -219,9 +219,7 @@ func TestACostTheRowDoesNotKnow(t *testing.T) {
 			s2 := e.restartAfter(t, func() {
 				rt.dropAdapters(t)
 				e.forgetCostRow(t, run.ID, tc.pending)
-				if tc.record != 0 {
-					e.writeOlderRecordCost(t, run.ID, tc.record)
-				}
+				e.writeOlderRecordCost(t, run.ID, tc.record)
 			})
 			waitFor(t, "the restored session", func() bool { return s2.acp.session(run.ID) != nil })
 			s2.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.25})
@@ -236,6 +234,61 @@ func TestACostTheRowDoesNotKnow(t *testing.T) {
 			e.savedCost(t, run.ID, 30.5)
 		})
 	}
+}
+
+// A session an older server had charged keeps that cost in its record, so
+// an update that is rolled back to the database from before it and tried
+// again copies the same cost, with the state directory as the first try
+// left it.
+func TestARetriedUpdateCopiesTheChargedCostAgain(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	sub := e.subscribe(t)
+	run := e.launchACP(t, "say pong")
+	charged(t, sub, run.ID, "the task's turn", 2+10202+16905, 0.3418385)
+	s2 := e.restartAfter(t, func() {
+		rt.dropAdapters(t)
+		e.forgetCostRow(t, run.ID, true)
+		e.writeOlderRecordCost(t, run.ID, 30)
+	})
+	waitFor(t, "the session after the first try", func() bool { return s2.acp.session(run.ID) != nil })
+	e.savedCost(t, run.ID, 30)
+	if err := s2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rt.dropAdapters(t)
+	e.forgetCostRow(t, run.ID, true)
+	s3 := e.startNextACP(t)
+	waitFor(t, "the session after the second try", func() bool { return s3.acp.session(run.ID) != nil })
+	s3.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.25})
+	charged(t, sub, run.ID, "the first total after the second try", 1, 0.25)
+	e.savedCost(t, run.ID, 30.25)
+}
+
+// A session whose row does not know its cost says so in its record, so a
+// retried update does not copy the record's absent cost as nothing charged:
+// the first total is still what the session was charged, at no cost.
+func TestARetriedUpdateKeepsACostNotKnown(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	sub := e.subscribe(t)
+	run := e.launchACP(t, "say pong")
+	charged(t, sub, run.ID, "the task's turn", 2+10202+16905, 0.3418385)
+	s2 := e.restartAfter(t, func() {
+		rt.dropAdapters(t)
+		e.forgetCostRow(t, run.ID, false)
+	})
+	waitFor(t, "the session after the first try", func() bool { return s2.acp.session(run.ID) != nil })
+	if err := s2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rt.dropAdapters(t)
+	e.forgetCostRow(t, run.ID, true)
+	s3 := e.startNextACP(t)
+	waitFor(t, "the session after the second try", func() bool { return s3.acp.session(run.ID) != nil })
+	s3.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.25})
+	charged(t, sub, run.ID, "the first total after the second try", 1, 0)
+	e.savedCost(t, run.ID, 30.25)
 }
 
 // writeOlderRecordCost writes cost into the session's record, as an older

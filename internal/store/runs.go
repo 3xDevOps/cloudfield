@@ -596,7 +596,8 @@ func (d *DB) AgentSessionRecordedElsewhere(ctx context.Context, run domain.RunID
 }
 
 // RunAgentCost is the agent's running cost the run was last charged. known
-// is false for a session from before the server recorded it.
+// is false for a session from before the server recorded it, and for one
+// CopyAgentCosts has yet to fill.
 func (d *DB) RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, known bool, err error) {
 	var c sql.NullFloat64
 	err = d.db.QueryRowContext(ctx, `SELECT agent_cost FROM `+d.runTable()+` WHERE id = ?`, id).Scan(&c)
@@ -605,6 +606,9 @@ func (d *DB) RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, k
 	}
 	if err != nil {
 		return 0, false, fmt.Errorf("store: read session agent cost: %w", err)
+	}
+	if c.Float64 < 0 {
+		return 0, false, nil
 	}
 	return c.Float64, c.Valid, nil
 }

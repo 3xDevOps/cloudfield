@@ -541,11 +541,12 @@ type sidecar struct {
 	CoordDir         string     `json:"coord_dir,omitempty"`
 	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
-	// the agent's status reports. AgentCost is only read: an older server
-	// kept that session's charged cost here, and the session's row has it
-	// now (store.RunAgentCost). AgentExec is the managed exec of a driver
-	// that hosts the agent outside the primary PTY, which every reattach
-	// stops before starting a fresh one.
+	// the agent's status reports. AgentCost copies that session's charged
+	// cost from the session's row (store.RunAgentCost) for an older server
+	// and for the copy a retried update makes; AgentCostUnknown keeps that
+	// copy from reading a cost the row does not know as zero. AgentExec is
+	// the managed exec of a driver that hosts the agent outside the primary
+	// PTY, which every reattach stops before starting a fresh one.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
 	// ConversationError is why the conversation AgentSessionID names is
 	// not open: an Enhanced agent did not restore it, or a Standard
@@ -560,9 +561,10 @@ type sidecar struct {
 	ConversationChosen bool `json:"conversation_chosen,omitempty"`
 	// OwnConversation is AgentSessionID while it names a conversation the
 	// Enhanced host started and the agent's terminal never held.
-	OwnConversation string                `json:"own_conversation,omitempty"`
-	AgentCost       float64               `json:"agent_cost,omitempty"`
-	AgentExec       *runtime.ExecIdentity `json:"agent_exec,omitempty"`
+	OwnConversation  string                `json:"own_conversation,omitempty"`
+	AgentCost        float64               `json:"agent_cost,omitempty"`
+	AgentCostUnknown bool                  `json:"agent_cost_unknown,omitempty"`
+	AgentExec        *runtime.ExecIdentity `json:"agent_exec,omitempty"`
 	// AgentKeeper reattaches to the keeper AgentExec runs. An older server
 	// ignores it and stops AgentExec.
 	AgentKeeper *keeperRecord `json:"agent_keeper,omitempty"`
@@ -691,6 +693,8 @@ func (e *supervised) sidecar() sidecar {
 		Resumable:           e.resumable,
 		ConversationChosen:  e.conversationChosen,
 		OwnConversation:     e.ownConversation,
+		AgentCost:           e.agentCost,
+		AgentCostUnknown:    e.agentCostUnknown,
 		AgentExec:           e.agentExec,
 		AgentKeeper:         e.agentKeeper,
 		Switch:              e.switchIntent,

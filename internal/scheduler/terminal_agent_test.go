@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
@@ -443,6 +444,40 @@ func TestResumeIsRefusedWhileAProgramHoldsTheTerminal(t *testing.T) {
 	}
 	if ran := e.sup.ran(); len(ran) != 0 || e.sched.Sleep(run).ConversationError == "" {
 		t.Fatalf("a refused start ran %q or cleared the record", ran)
+	}
+}
+
+// What a start's refusal quotes from the sandbox, the name of the program in
+// the terminal and the swap's own error output, is a sandbox process's to
+// write, and reaches the terminal of the person who asked.
+func TestARefusedStartQuotesNoControlBytesFromTheSandbox(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launchTerminal(t, "omp", true)
+	e.agentExits(t, run, "0")
+	e.sup.mu.Lock()
+	e.sup.job = "\x1b]52;c;aGk=\x07vi\n"
+	e.sup.mu.Unlock()
+	err := e.sched.Resume(t.Context(), run, e.member.ID)
+	if err == nil || strings.ContainsFunc(err.Error(), unicode.IsControl) || !strings.Contains(err.Error(), "]52;c;aGk=vi runs in the agent's terminal") {
+		t.Fatalf("Resume beside a program with a hostile name = %q, want its name without the control bytes", err)
+	}
+	e.sup.mu.Lock()
+	e.sup.job = ""
+	e.sup.mu.Unlock()
+	supervisor := e.rt.execHandler
+	e.rt.mu.Lock()
+	e.rt.execStderr = "kill: Illegal number: \x1b]52;c;aGk=\x07\n"
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		if len(argv) > 3 && argv[3] == "aether-swap" {
+			return 1, "", nil
+		}
+		return supervisor(id, argv)
+	}
+	e.rt.mu.Unlock()
+	err = e.sched.Resume(t.Context(), run, e.member.ID)
+	if err == nil || strings.ContainsFunc(err.Error(), unicode.IsControl) || !strings.Contains(err.Error(), "exit 1: kill: Illegal number: ]52;c;aGk=") {
+		t.Fatalf("Resume whose swap failed on a hostile process id = %q, want the error without the control bytes", err)
 	}
 }
 
