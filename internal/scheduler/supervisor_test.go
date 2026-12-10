@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
@@ -655,5 +657,45 @@ func TestSupervisorExitLineNamesTheResumeCommand(t *testing.T) {
 				t.Fatalf("the exit line = %q, want it to end %q", out, tc.want)
 			}
 		})
+	}
+}
+
+// The session user can replace the state file. A pipe, which a plain read
+// would wait on until somebody wrote to it, is refused at once.
+func TestTheStateReadRefusesAFileThatIsNotRegular(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	read := func(name string) (string, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		argv := stateReadCommand(filepath.Join(dir, name))
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		// The shell's cat outlives it, holding the output open.
+		cmd.WaitDelay = time.Second
+		out, err := cmd.Output()
+		if ctx.Err() != nil {
+			t.Fatalf("the read of %s was held until its deadline", name)
+		}
+		return string(out), err
+	}
+	if out, err := read("none"); err != nil || out != "" {
+		t.Fatalf("the read with no state file = %q, %v; want nothing", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state"), []byte("exited 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := read("state"); err != nil || out != "exited 2\n" {
+		t.Fatalf("the read of a state file = %q, %v", out, err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("pipe", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"pipe", "link"} {
+		if out, err := read(name); err == nil {
+			t.Fatalf("the read of %s = %q, want it refused", name, out)
+		}
 	}
 }

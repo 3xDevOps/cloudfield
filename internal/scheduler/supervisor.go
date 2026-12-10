@@ -301,8 +301,17 @@ const swapBound = 30 * time.Second
 // supervisorState reads the supervisor's state file, empty while it has
 // none.
 func (s *Scheduler) supervisorState(ctx context.Context, cid runtime.ID) (string, error) {
-	_, stdout, _, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", `cat "$1" 2>/dev/null || :`, "aether-state", supervisorStateFile}, "")
+	code, stdout, _, err := s.cfg.Runtime.Exec(ctx, cid, stateReadCommand(supervisorStateFile), "")
+	if err == nil && code != 0 {
+		err = fmt.Errorf("%s is not a regular file", supervisorStateFile)
+	}
 	return stdout, err
+}
+
+// The session user can replace the state file with a pipe, which cat would
+// wait on until somebody wrote to it.
+func stateReadCommand(stateFile string) []string {
+	return []string{"/bin/sh", "-c", `if [ -f "$1" ]; then cat "$1" 2>/dev/null || :; elif [ -e "$1" ] || [ -L "$1" ]; then exit 1; fi`, "aether-state", stateFile}
 }
 
 // agentRuns reports whether the supervisor's state says its terminal runs

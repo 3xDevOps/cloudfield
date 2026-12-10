@@ -165,16 +165,42 @@ func (s *Scheduler) syncTerminalNow(ctx context.Context, entry *supervised) (boo
 // TerminalChanged is the supervisor of run's terminal saying its agent's
 // command exited. The call carries nothing: the server reads the terminal
 // itself, off the caller's path, which the supervisor does not wait for.
+// Any process in the sandbox can make the call, so a session has one reader
+// at most: a call while it waits for the session's lifecycle lock adds
+// nothing, and calls while it reads make it read once more.
 func (s *Scheduler) TerminalChanged(_ context.Context, run domain.RunID) error {
 	s.mu.Lock()
 	entry := s.runs[run]
-	s.mu.Unlock()
 	if entry == nil {
+		s.mu.Unlock()
 		return fmt.Errorf("scheduler: terminal report for %s: the session has no live sandbox", run)
 	}
+	reading := entry.terminalReading
+	entry.terminalReading, entry.terminalChanged = true, true
+	s.mu.Unlock()
+	if reading {
+		return nil
+	}
 	s.goMove(func() {
-		if _, err := s.syncTerminalNow(s.superCtx, entry); err != nil {
-			slog.Info("scheduler: read a terminal whose agent exited", "run", run, "error", err)
+		for {
+			if err := entry.lockLifecycle(s.superCtx); err != nil {
+				return
+			}
+			s.mu.Lock()
+			entry.terminalChanged = false
+			s.mu.Unlock()
+			_, err := s.syncTerminal(s.superCtx, entry)
+			entry.lifecycleMu.Unlock()
+			if err != nil {
+				slog.Info("scheduler: read a terminal whose agent exited", "run", run, "error", err)
+			}
+			s.mu.Lock()
+			again := entry.terminalChanged
+			entry.terminalReading = again
+			s.mu.Unlock()
+			if !again {
+				return
+			}
 		}
 	})
 	return nil

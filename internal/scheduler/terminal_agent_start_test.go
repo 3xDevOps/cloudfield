@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -234,5 +235,49 @@ func TestTheSleepEventRecordsTheStandardAgentsState(t *testing.T) {
 	}
 	if p := next("the switch"); p.Agent != "" || p.ConversationError != "" {
 		t.Fatalf("the event of an Enhanced agent taking the conversation = %+v, want no terminal agent's state", p)
+	}
+}
+
+// A process in the sandbox may call the supervisor's report as often as it
+// likes. Calls that arrive while a read of the terminal waits or runs fold
+// into one further read, which sees an exit the first read was too early
+// for.
+func TestTerminalReportsDuringAReadStartOneMoreRead(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launchTerminal(t, "omp", true)
+	supervisor := e.rt.execHandler
+	var reads atomic.Int32
+	release := make(chan struct{})
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		code, out, err := supervisor(id, argv)
+		if len(argv) == 5 && argv[3] == "aether-state" {
+			reads.Add(1)
+			<-release
+		}
+		return code, out, err
+	}
+	e.rt.mu.Unlock()
+	report := func() {
+		t.Helper()
+		if err := e.sched.TerminalChanged(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report()
+	waitFor(t, "the first read of the terminal", func() bool { return reads.Load() == 1 })
+	e.sup.setState("exited 7\n")
+	for range 50 {
+		report()
+	}
+	release <- struct{}{}
+	waitFor(t, "the read the later reports asked for", func() bool { return reads.Load() == 2 })
+	release <- struct{}{}
+	e.waitNotRunning(t, e.sched, run, "the agent exited with code 7")
+	select {
+	case release <- struct{}{}:
+		t.Fatal("52 reports started a third read of the terminal")
+	case <-time.After(200 * time.Millisecond):
 	}
 }
