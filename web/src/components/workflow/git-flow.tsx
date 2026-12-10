@@ -148,7 +148,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   // A read that failed as the session paused or fell asleep is about the sandbox, not the branch.
   const errors = awake ? [logged.error, tracked.error, feedback?.error].filter((entry): entry is string => !!entry) : []
 
-  if (!reads && !log && !pr && !errors.length) return null
+  if (!(live && caps.hasMethod('run.git.log')) && !log && !pr && !errors.length) return null
 
   const resolve = () => {
     if (!send || acting) return

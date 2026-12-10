@@ -156,6 +156,15 @@ it('stops reading the branch once the session falls asleep, and drops the error 
   expect(vi.mocked(api.runGitLog).mock.calls.length).toBe(reads)
 })
 
+it('keeps the card of a paused session it has not read, without reading it', async () => {
+  useStore.setState({ pausedRuns: { run_git_paused: true } })
+  renderCard({ id: 'run_git_paused' })
+  const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
+  expect(card.getAllByText('The session is paused; its branch is read when it runs again.').length).toBeGreaterThan(0)
+  expect(api.runGitLog).not.toHaveBeenCalled()
+  expect(api.runPRFeedback).not.toHaveBeenCalled()
+})
+
 it('shows the server’s error for the branch verbatim', async () => {
   vi.mocked(api.runGitLog).mockRejectedValue(new Error('run.git.log: fatal: ambiguous argument \'main\': unknown revision'))
   renderCard()
