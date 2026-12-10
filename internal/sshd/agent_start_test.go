@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // Starting a Standard session's stopped agent ends the shell its terminal
@@ -67,5 +68,33 @@ func TestStartingAStoppedAgentYieldsToAnotherMembersControl(t *testing.T) {
 	want := []string{fmt.Sprintf("conversation:%s:%s:true", run.ID, bob.ID), fmt.Sprintf("resume:%s:%s", run.ID, bob.ID)}
 	if got := slices.Sorted(slices.Values(e.runs.Calls())); !slices.Equal(got, want) {
 		t.Fatalf("the controller's calls = %v, want %v", got, want)
+	}
+}
+
+// The session's record can be behind its terminal, so the scheduler checks
+// control again where it starts the agent. Its refusal reads as the
+// handler's own.
+func TestTheSchedulersRefusalOfAStartNamesTheController(t *testing.T) {
+	e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	e.runs.setErr(&scheduler.ControlHeldError{Holder: bob.ID})
+	for method, params := range map[string]any{
+		protocol.MethodRunResume:       protocol.RunIDParams{RunID: string(run.ID)},
+		protocol.MethodRunConversation: protocol.RunConversationParams{RunID: string(run.ID), Action: protocol.RunConversationNew},
+	} {
+		_, perr := callJSON(t, e, e.member.ID, method, params)
+		var data struct {
+			Reason   string `json:"reason"`
+			MemberID string `json:"member_id"`
+		}
+		want := fmt.Sprintf("%s: Bob controls session %s, so the shell in its agent's terminal is theirs to end; ask them, or take control in the dashboard", method, run.ID)
+		if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want || json.Unmarshal(perr.Data, &data) != nil ||
+			data.Reason != protocol.ErrorReasonControlHeld || data.MemberID != string(bob.ID) {
+			t.Fatalf("%s the scheduler refused for Bob's control = %+v, want %q", method, perr, want)
+		}
 	}
 }

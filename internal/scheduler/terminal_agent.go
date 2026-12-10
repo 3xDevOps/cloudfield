@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -261,11 +262,21 @@ func (s *Scheduler) takesTyped(ctx context.Context, entry *supervised) (bool, er
 	return s.syncTerminalNow(ctx, entry)
 }
 
+// ControlHeldError refuses a start of a Standard session's agent while
+// Holder, a member other than the caller, controls the session: the start
+// ends the login shell its terminal runs, which may be theirs.
+type ControlHeldError struct{ Holder domain.MemberID }
+
+func (e *ControlHeldError) Error() string {
+	return "session control is held by " + string(e.Holder)
+}
+
 // startAgent starts entry's Standard agent in place of the login shell its
 // terminal runs: on the conversation the session records, or, anew, on a
 // new one, which the record follows once that agent reports its own. It is
-// refused while the agent runs, and while a program other than a shell
-// holds the terminal's foreground, which the start would end. A start that
+// refused while the agent runs, while a member other than actor controls
+// the session, and while a program other than a shell holds the terminal's
+// foreground, which the start would end. A start that
 // fails leaves the shell and the recorded conversation. Caller holds
 // entry.lifecycleMu.
 func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor domain.MemberID, anew bool) error {
@@ -279,6 +290,17 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		return fmt.Errorf("%w: %w", ErrInvalidTransition, err)
 	case runs:
 		return fmt.Errorf("%w: the agent is running", ErrInvalidTransition)
+	}
+	if s.cfg.Control != nil {
+		// Control taken after this is not seen, as after a mode switch's.
+		if err = s.cfg.Control.AdmitSnapshot(string(entry.runID), func(holder control.Snapshot, held bool) error {
+			if held && holder.MemberID != actor {
+				return &ControlHeldError{Holder: holder.MemberID}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	run, profile, session, err := s.recordedConversation(ctx, entry)
 	if err != nil {
