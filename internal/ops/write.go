@@ -128,7 +128,7 @@ var writeOps = []Op{
 		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory, and a pause does not stop the server closing a Standard or Enhanced session idle for 7 days.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants a paused session to continue.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
+		"Use this when the user wants a paused session to continue, or a Standard session whose agent is not running to start it again on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
 	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
 		"Use this when the user has checked a session's reported success: complete accepts it and closes the session, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
@@ -677,7 +677,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && m.BehindTurnSteerable:
 		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent, which the server has not recorded taking it (agent_delivery queued). It waits for the running turn to end; repeating this call with this result's idempotency_key and steer: true delivers it into that turn now.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued":
-		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent, which the server has not recorded taking it (agent_delivery queued). It is delivered when the running turn ends.", in.RunID)
+		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent, which the server has not recorded taking it (agent_delivery queued). It is delivered when the running turn ends, or, while the agent is not running, once it starts again.", in.RunID)
 	case m.State == protocol.RoomMessageUncertain && m.AgentDelivery == "delivered":
 		summary = fmt.Sprintf("Message to session %s is stored uncertain, but the server recorded its handover to the agent (agent_delivery delivered): do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageUncertain:

@@ -40,7 +40,7 @@ func TestNeedLinesStripControlCharacters(t *testing.T) {
 			URL:     "https://x\x1b]0;spoof\x07",
 			Options: []protocol.AttentionOption{{ID: "allow\x1b[2J", Label: "Allow", Kind: "allow_once"}},
 		},
-	}, true)
+	}, dated)
 	if out := strings.Join(lines, "\n"); len(lines) < 2 || strings.ContainsAny(out, "\x1b\x07") {
 		t.Fatalf("control bytes reached the terminal output: %q", out)
 	}

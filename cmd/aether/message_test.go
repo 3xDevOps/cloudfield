@@ -46,6 +46,34 @@ func TestMessagePrintsTheReceipt(t *testing.T) {
 	}
 }
 
+// A message held because the session has no conversation open says so,
+// with the session's reason and the ways to open one.
+func TestAHeldMessageSaysWhyItIsQueued(t *testing.T) {
+	held := protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "m1", State: protocol.RoomMessageSent, AgentDelivery: "queued"}, Outcome: "queued"}
+	for _, r := range []protocol.Run{
+		{ID: "r1", Status: "needs-attention", Mode: "tui", ConversationError: "the agent exited with code 0; its terminal runs a shell", ConversationResumable: true},
+		{ID: "r1", Status: "needs-attention", Mode: "acp", ConversationError: lostConversation},
+	} {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodRunInject: {result: held},
+			protocol.MethodRunGet:    {result: protocol.RunResult{Run: r}},
+		})
+		until := "a conversation opens"
+		if r.Mode == "tui" {
+			until = "its agent runs"
+		}
+		var want bytes.Buffer
+		want.WriteString("message m1 sent to session r1, queued until " + until + "\n")
+		if err := printConversation(&want, r); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := sendMessage(c, &out, "r1", "hi", nil, false, "k-1"); err != nil || out.String() != want.String() {
+			t.Errorf("%s session: message printed %q (%v), want %q", r.Mode, out.String(), err, want.String())
+		}
+	}
+}
+
 func TestMessageSteersAndAttachesUploadedFiles(t *testing.T) {
 	dir := t.TempDir()
 	shot, notes := filepath.Join(dir, "shot.png"), filepath.Join(dir, "notes.txt")

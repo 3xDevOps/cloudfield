@@ -85,10 +85,11 @@ func answerOptions(it protocol.AttentionItem) []protocol.AttentionOption {
 	return once
 }
 
-// needLines is the CLI's form of the MCP connector's answer_with. A
-// request's time is printed only when datedRequests: a server that sends
-// no needs_you_since gives a request the session's last status change.
-func needLines(it protocol.AttentionItem, datedRequests bool) []string {
+// needLines is the CLI's form of the MCP connector's answer_with for it,
+// an item of r. A request's time is printed only when r has
+// needs_you_since: a server that sends none gives a request the session's
+// last status change.
+func needLines(it protocol.AttentionItem, r protocol.Run) []string {
 	run, id := it.RunID, answerID(it)
 	text := it.Reason
 	switch {
@@ -105,7 +106,7 @@ func needLines(it protocol.AttentionItem, datedRequests bool) []string {
 	}
 	lines := []string{head + ": " + printable(text)}
 	add := func(format string, a ...any) { lines = append(lines, "  "+fmt.Sprintf(format, a...)) }
-	if it.Since != "" && (it.Request == nil || datedRequests) {
+	if it.Since != "" && (it.Request == nil || r.NeedsYouSince != nil) {
 		add("since %s", printable(it.Since))
 	}
 	quoted := shellquote.Quote(id)
@@ -151,7 +152,7 @@ func needLines(it protocol.AttentionItem, datedRequests bool) []string {
 	case protocol.AttentionKindAsk:
 		askLines(it, add)
 	case protocol.AttentionKindConversation:
-		for _, line := range conversationCommands(run) {
+		for _, line := range conversationCommands(r) {
 			add("%s", line)
 		}
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
@@ -212,12 +213,12 @@ func askLines(it protocol.AttentionItem, add func(string, ...any)) {
 	add(named("cloudfield answer %s %s \"<answer>\""), run, quoted)
 }
 
-func printNeeds(w io.Writer, runID string, items []protocol.AttentionItem, datedRequests bool) error {
+func printNeeds(w io.Writer, r protocol.Run, items []protocol.AttentionItem) error {
 	for _, it := range items {
-		if it.RunID != runID {
+		if it.RunID != r.ID {
 			continue
 		}
-		if _, err := fmt.Fprintln(w, strings.Join(needLines(it, datedRequests), "\n")); err != nil {
+		if _, err := fmt.Fprintln(w, strings.Join(needLines(it, r), "\n")); err != nil {
 			return err
 		}
 	}
@@ -390,5 +391,5 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		_, err = fmt.Fprintf(w, named("Cloudfield now allows requests to use a tool for you in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. cloudfield session set %s --permission-prompts ask turns it off\n"), r.ID)
 		return err
 	}
-	return fmt.Errorf(named("session %s's %s is not answered with cloudfield answer:\n%s"), r.ID, it.Kind, strings.Join(needLines(*it, r.NeedsYouSince != nil), "\n"))
+	return fmt.Errorf(named("session %s's %s is not answered with cloudfield answer:\n%s"), r.ID, it.Kind, strings.Join(needLines(*it, r), "\n"))
 }

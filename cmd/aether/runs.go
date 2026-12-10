@@ -84,9 +84,12 @@ type runView struct {
 	WakeError      string  `json:"wake_error,omitempty"`
 	// WakeErrorSince is when the wakes that failed without a break began.
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
-	// ConversationError is why the agent did not restore the session's
-	// conversation, which waits for cloudfield session conversation.
-	ConversationError string `json:"conversation_error,omitempty"`
+	// ConversationError is why the session has no conversation open: an
+	// Enhanced agent did not restore it, or a Standard session's agent is
+	// not running. ConversationResumable says cloudfield resume starts that
+	// Standard agent on the conversation the session records.
+	ConversationError     string `json:"conversation_error,omitempty"`
+	ConversationResumable bool   `json:"conversation_resumable,omitempty"`
 	// Agent and Mode are the values --agent and --mode take, not the wire's
 	// harness and mode.
 	Agent              string                   `json:"agent"`
@@ -131,7 +134,7 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		Reason: r.Reason, Warning: r.Warning, Stalled: r.Stalled, NeedsYouSince: r.NeedsYouSince, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
 		PermissionPrompts: promptsLine(r),
 		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, AsleepInMemory: r.AsleepInMemory, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
-		ConversationError: r.ConversationError, Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
+		ConversationError: r.ConversationError, ConversationResumable: r.ConversationResumable, Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
 		ParentRunID: r.ParentRunID, RootRunID: r.RootRunID, ChildPurpose: r.ChildPurpose, Detached: r.Detached, Children: r.Children,
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
 		WaitConditions: r.WaitConditions, ControllerMemberID: r.ControllerMemberID,
@@ -260,7 +263,7 @@ func statusLine(v runView) string {
 	return line
 }
 
-func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, controller string) error {
+func printRunView(w io.Writer, v runView, controller string) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "run\t%s\n", v.ID)
 	_, _ = fmt.Fprintf(tw, "status\t%s\n", v.Status)
@@ -293,7 +296,11 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 			_, _ = fmt.Fprintf(tw, "wakes failing\tsince %s\n", *v.WakeErrorSince)
 		}
 	}
-	if v.ConversationError != "" {
+	switch {
+	case v.ConversationError == "":
+	case launchModes[v.Mode] == string(domain.LaunchTUI):
+		_, _ = fmt.Fprintf(tw, "agent not running\t%s\n", printable(v.ConversationError))
+	default:
 		_, _ = fmt.Fprintf(tw, "conversation\tnot restored: %s\n", printable(v.ConversationError))
 	}
 	_, _ = fmt.Fprintf(tw, "workspace\t%s (%s)\n", v.Workspace, v.WorkspaceID)
@@ -342,10 +349,7 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if err := printPublishErrors(w, v.ID, v.PublishRefusals, false); err != nil {
-		return err
-	}
-	return printNeeds(w, v.ID, items, v.NeedsYouSince != nil)
+	return printPublishErrors(w, v.ID, v.PublishRefusals, false)
 }
 
 // publishOutcomeWords names an unpublished branch's outcome as the
@@ -427,7 +431,10 @@ func runShow(c *protocol.Client, w io.Writer, runID string, asJSON bool) error {
 		}
 		controller = nameOrID(names, v.ControllerMemberID)
 	}
-	if err = printRunView(w, v, items, controller); err != nil {
+	if err = printRunView(w, v, controller); err != nil {
+		return err
+	}
+	if err = printNeeds(w, r, items); err != nil {
 		return err
 	}
 	if waitsOnAnother(r, items) {
@@ -442,9 +449,11 @@ func waitsOnAnother(r protocol.Run, items []protocol.AttentionItem) bool {
 }
 
 // needsYou selects the runs that need a member, by the rule push
-// notifications and the dashboard share (domain.Run.NeedsAttention).
+// notifications and the dashboard share (domain.Run.NeedsAttention), and a
+// live run with no conversation open, which attention.list lists too: a
+// Standard session whose agent is not running reads as waiting.
 func needsYou(r protocol.Run) bool {
-	return domainRun(r).NeedsAttention(r.Paused)
+	return domainRun(r).NeedsAttention(r.Paused) || !r.Paused && domain.RunStatus(r.Status).Live() && r.ConversationError != ""
 }
 
 func domainRun(r protocol.Run) *domain.Run {
@@ -549,7 +558,7 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if r.AsleepSince != nil {
 			status += " (asleep)"
 		}
-		if r.ConversationError != "" {
+		if r.ConversationError != "" && !standardRun(r) {
 			status += " (conversation not restored)"
 		}
 		mail := ""
@@ -563,7 +572,7 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if !onlyNeedsYou {
 			continue
 		}
-		if err := printNeeds(&needs, r.ID, items, r.NeedsYouSince != nil); err != nil {
+		if err := printNeeds(&needs, r, items); err != nil {
 			return err
 		}
 		if waitsOnAnother(r, items) {
@@ -583,13 +592,16 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 // displayStatus is the dashboard's label for a live run's state, else for
 // its status. A reported success awaiting review (domain.Run.AwaitsReview)
 // is Finished: review, live or completed; a subsession's, which is for its
-// parent agent only, is Finished: reported to its parent.
+// parent agent only, is Finished: reported to its parent. A live Standard
+// run whose terminal runs a shell is Agent not running.
 func displayStatus(r protocol.Run) string {
 	switch run := domainRun(r); {
 	case run.AwaitsReview(false):
 		return "Finished: review"
 	case run.OutcomeHeld() && (run.Review == domain.ReviewReady || run.Review == domain.ReviewLater):
 		return "Finished: reported to its parent"
+	case run.Status.Live() && standardRun(r) && r.ConversationError != "":
+		return "Agent not running"
 	}
 	if label, ok := activityLabels[domain.RunActivity(r.Activity)]; ok {
 		if r.Wait != nil && waitLabels[r.Wait.Kind] != "" {
@@ -637,7 +649,7 @@ var statusLabels = map[domain.RunStatus]string{
 
 func runRuns(args []string) error {
 	fs := newFlagSet("sessions")
-	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
+	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, no conversation open, as when a Standard session's agent is not running, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
 	archived := fs.Bool("archived", false, "list only archived sessions")
 	all := fs.Bool("all", false, "list every finished session, not only the newest 100")
 	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, warning, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, and on an added login account_login, account_login_name, account_login_per_use")

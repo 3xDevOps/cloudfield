@@ -153,6 +153,18 @@ func sendMessage(c *protocol.Client, w io.Writer, runID, text string, attach []s
 	switch m.State {
 	case protocol.RoomMessageSent:
 		if m.AgentDelivery == "queued" {
+			// The receipt carries no cause: a session with no conversation
+			// open holds the message until one opens.
+			if r, err := getRun(c, runID); err == nil && r.ConversationError != "" {
+				until := "a conversation opens"
+				if standardRun(r) {
+					until = "its agent runs"
+				}
+				if _, err := fmt.Fprintf(w, "message %s sent to session %s, queued until %s\n", m.ID, runID, until); err != nil {
+					return err
+				}
+				return printConversation(w, r)
+			}
 			line = fmt.Sprintf("message %s sent to session %s, queued behind the agent's current turn", m.ID, runID)
 			break
 		}

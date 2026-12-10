@@ -248,8 +248,9 @@ func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	says := map[string][]string{
-		"aether_stop_session":  {"Without outcome it is killed, never a way to park one", "ends abandoned", "loses its sandbox", "cannot be relaunched", "can then keep its sandbox for a relaunch, for a time"},
-		"aether_pause_session": {"keeps its memory", "does not stop the server closing", "aether_resume_session"},
+		"aether_stop_session":   {"Without outcome it is killed, never a way to park one", "ends abandoned", "loses its sandbox", "cannot be relaunched", "can then keep its sandbox for a relaunch, for a time"},
+		"aether_pause_session":  {"keeps its memory", "does not stop the server closing", "aether_resume_session"},
+		"aether_resume_session": {"a Standard session whose agent is not running"},
 	}
 	for _, tool := range res.Tools {
 		for _, want := range says[tool.Name] {
