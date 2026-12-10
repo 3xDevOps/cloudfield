@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { Tabs } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
+import { headerStateName } from '@/lib/status'
 import { HeaderNewConversation } from '@/routes/run/agent-callout'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { StateLine, usePrimaryAction } from '@/routes/run/header'
@@ -81,6 +82,15 @@ describe('the header state of a session whose conversation the agent did not res
       </Tabs>,
     )
     expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
+  })
+
+  it('keeps Agent not running for a Standard session, once', () => {
+    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    const shell = { ...record, mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited } as const
+    render(<StateLine run={shell} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Agent not running')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).not.toContain('Agent not running')
+    expect(headerStateName(shell, { state: 'disconnected' })).toBe('Disconnected')
   })
 })
 

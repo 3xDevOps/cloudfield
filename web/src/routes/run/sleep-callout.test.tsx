@@ -197,9 +197,10 @@ describe('a Standard session whose agent is not running', () => {
   const exited = 'the agent exited with code 0; its terminal runs a shell'
   const shell = (fields: Parameters<typeof run>[0] = {}) =>
     record({ mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true, ...fields })
-  const actions = () => screen.queryAllByRole('button').map((button) => button.textContent).filter((name) => !name?.startsWith('Agent not running'))
+  const rowName = /^(Agent not running|Resume failed|New conversation failed)/
+  const actions = () => screen.queryAllByRole('button').map((button) => button.textContent).filter((name) => !rowName.test(name ?? ''))
   const details = () => {
-    const row = screen.getByRole('button', { name: /^Agent not running/ })
+    const row = screen.getByRole('button', { name: rowName })
     fireEvent.click(row)
     return document.getElementById(row.getAttribute('aria-controls')!)!.textContent
   }
@@ -242,7 +243,7 @@ describe('a Standard session whose agent is not running', () => {
     expect(actions()).toEqual([])
     const refusal = "invalid session state transition: vim runs in the agent's terminal, and starting the agent would end it; quit it there first"
     await act(async () => refuse(new Error(`scheduler: ${refusal}`)))
-    expect(screen.getByRole('button', { name: `Agent not running · ${refusal}` })).toBeDefined()
+    expect(screen.getByRole('button', { name: `Resume failed · ${refusal}` })).toBeDefined()
     expect(actions()).toEqual(['Resume', 'Start a new conversation'])
     expect(details()).toContain(exited)
   })

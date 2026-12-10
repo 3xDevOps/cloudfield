@@ -1249,6 +1249,17 @@ describe('run details', () => {
     expect(useStore.getState().route.params.view).toBe('session')
   })
 
+  it("shows a Standard session whose agent is not running as its card: the state, why in code, and Resume", async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    open({ mode: 'tui', status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true }, 'trace')
+    const section = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = section.getByRole('group', { name: 'Agent not running' })
+    expect(within(card).getByText(exited).classList.contains('font-code')).toBe(true)
+    expect(within(card).getByRole('button', { name: 'Resume' })).toBeDefined()
+    expect(section.queryByText(/Conversation not restored|Open chat/)).toBeNull()
+  })
+
   it('shows a Failed run that needs review as its card', async () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
     open({ status: 'needs-attention', state: 'failed', reason: 'enhanced turn failed: EOF', outcome_unseen: true }, 'terminal')

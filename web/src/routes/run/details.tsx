@@ -23,7 +23,7 @@ import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
 import { errorSentence, formatBytes, message } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
-import { needsYou } from '@/lib/needs-you'
+import { agentNotRunning, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { stateTone } from '@/lib/status'
 import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage } from '@/lib/types'
@@ -610,7 +610,7 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   return (
     <RequestCard
       tone={stateTone[presented.state]}
-      title={lost ? 'Conversation not restored' : presented.reason}
+      title={lost ? (agentNotRunning(run) ? 'Agent not running' : 'Conversation not restored') : presented.reason}
       description={lost && <p className="font-code">{run.conversation_error}</p>}
       footer={primary && (
         <RequestFooter>
