@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -59,7 +60,7 @@ func claudeConversation(t *testing.T, home, id string) []string {
 
 func TestDeletingASessionRemovesItsStateDiskAndItsConversationFiles(t *testing.T) {
 	t.Parallel()
-	const conversation, other = "c0ffee-1111", "c0ffee-2222"
+	const conversation, other = "0b2f6b8e-3c1d-4f5a-9e7b-1a2b3c4d5e6f", "1c9d7a3e-2b4f-4e6a-8d1c-0f9e8d7c6b5a"
 	for name, tc := range map[string]struct {
 		shared   bool
 		isolated domain.Permission
@@ -78,7 +79,7 @@ func TestDeletingASessionRemovesItsStateDiskAndItsConversationFiles(t *testing.T
 		}
 		r := &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "delete me", Harness: "claude", Mode: domain.LaunchTUI,
-			Status: domain.RunMerged, Branch: "aether/run-delete-me", Permission: tc.isolated,
+			Status: domain.RunMerged, Branch: "aether/run-delete-me", Permission: tc.isolated, CreatedAt: time.Now().Add(-time.Minute),
 		}
 		if err = e.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)

@@ -1,8 +1,10 @@
 package memberhome
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,54 +117,80 @@ func TestCarryConversationsAddsWithoutReplacingAndUndoes(t *testing.T) {
 	}
 }
 
-// Deleting a session's conversation removes the files its id names and
-// nothing of another conversation, and refuses an id that is a pattern.
+// Deleting a session's conversation removes the files its id names that were
+// made since the session was, and nothing of another conversation.
 func TestRemoveConversationRemovesOnlyItsFiles(t *testing.T) {
+	const own, other = "0b2f6b8e-3c1d-4f5a-9e7b-1a2b3c4d5e6f", "1c9d7a3e-2b4f-4e6a-8d1c-0f9e8d7c6b5a"
+	ownFiles := []string{
+		".claude/projects/-workspace/" + own + ".jsonl",
+		".claude/projects/-workspace/" + own + "/subagents/agent.jsonl",
+		".claude/projects/-other/" + own + ".jsonl",
+		".claude/file-history/" + own + "/edit@v1",
+	}
+	otherFiles := []string{
+		".claude/projects/-workspace/" + other + ".jsonl",
+		".claude/projects/-workspace/" + other + "/subagents/agent.jsonl",
+		".claude/file-history/" + other + "/edit@v1",
+	}
+	memory := []string{".claude/projects/-workspace/memory/MEMORY.md", ".claude/projects/-other/memory/MEMORY.md"}
 	m, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	home, err := m.Path("member")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const gone, kept = "0b2f6b8e-3c1d-4f5a-9e7b-1a2b3c4d5e6f", "5e6f"
-	writeHomeFiles(t, home, map[string]string{
-		".claude/projects/-workspace/" + gone + ".jsonl":                 "gone",
-		".claude/projects/-workspace/" + gone + "/subagents/agent.jsonl": "gone",
-		".claude/projects/-other/" + gone + ".jsonl":                     "gone",
-		".claude/file-history/" + gone + "/edit@v1":                      "gone",
-		".claude/projects/-workspace/" + kept + ".jsonl":                 "kept",
-		".claude/projects/-workspace/" + kept + "/subagents/agent.jsonl": "kept",
-		".claude/file-history/" + kept + "/edit@v1":                      "kept",
-		".claude/projects/-workspace/memory/MEMORY.md":                   "kept",
-		".ssh/" + gone + ".jsonl":                                        "kept",
-	})
-	if err = os.Symlink("../../.ssh", filepath.Join(home, ".claude/projects/-ssh")); err != nil {
-		t.Fatal(err)
-	}
 	claude, _ := harness.Lookup("claude")
-	remove := func(member domain.MemberID, id string) error {
-		return m.RemoveConversation(member, claude.ConversationFiles, harness.SessionPlaceholder, id)
+	for i, tc := range []struct {
+		name    string
+		id      string
+		age     time.Duration
+		files   []string
+		symlink bool
+		gone    []string
+	}{
+		{name: "its own conversation", id: own, age: -time.Minute, files: slices.Concat(ownFiles, otherFiles, memory), gone: ownFiles},
+		{name: "an id the agent does not issue", id: "memory", age: -time.Minute, files: slices.Concat(memory, otherFiles)},
+		{name: "a conversation older than the session", id: own, age: time.Minute, files: ownFiles},
+		{name: "a conversation through a symlink", id: own, age: -time.Minute, files: []string{".ssh/" + own + ".jsonl"}, symlink: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			member := domain.MemberID(fmt.Sprintf("member%d", i))
+			home, perr := m.Path(member)
+			if perr != nil {
+				t.Fatal(perr)
+			}
+			files := map[string]string{}
+			for _, name := range tc.files {
+				files[name] = name
+			}
+			writeHomeFiles(t, home, files)
+			if tc.symlink {
+				if err = os.MkdirAll(filepath.Join(home, ".claude/projects"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Symlink("../../.ssh", filepath.Join(home, ".claude/projects/-ssh")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = m.RemoveConversation(member, claude, tc.id, time.Now().Add(tc.age)); err != nil {
+				t.Fatalf("RemoveConversation: %v", err)
+			}
+			for _, name := range tc.files {
+				if slices.Contains(tc.gone, name) {
+					wantNoHomeFile(t, home, name)
+				} else {
+					wantHomeFile(t, home, name, name)
+				}
+			}
+			if slices.Contains(tc.gone, ownFiles[1]) {
+				wantNoHomeFile(t, home, ".claude/projects/-workspace/"+own)
+			}
+		})
 	}
 	for _, id := range []string{"*", "5e6?", "[0-9]*", "", ".."} {
-		if remove("member", id) == nil {
+		if m.RemoveConversation("member0", claude, id, time.Time{}) == nil {
 			t.Errorf("RemoveConversation(%q) removed what a pattern matches", id)
 		}
 	}
-	if err = remove("member", gone); err != nil {
-		t.Fatalf("RemoveConversation: %v", err)
-	}
-	for _, name := range []string{".claude/projects/-workspace/" + gone + ".jsonl", ".claude/projects/-workspace/" + gone, ".claude/projects/-other/" + gone + ".jsonl", ".claude/file-history/" + gone} {
-		wantNoHomeFile(t, home, name)
-	}
-	for _, name := range []string{".claude/projects/-workspace/" + kept + ".jsonl", ".claude/projects/-workspace/" + kept + "/subagents/agent.jsonl", ".claude/file-history/" + kept + "/edit@v1", ".claude/projects/-workspace/memory/MEMORY.md", ".ssh/" + gone + ".jsonl"} {
-		wantHomeFile(t, home, name, "kept")
-	}
-	if err = remove("member", gone); err != nil {
-		t.Errorf("removing a conversation again: %v", err)
-	}
-	if err = remove("nobody", gone); err != nil {
+	if err = m.RemoveConversation("nobody", claude, own, time.Time{}); err != nil {
 		t.Errorf("removing from a member with no home: %v", err)
 	}
 }
