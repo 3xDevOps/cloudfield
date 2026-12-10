@@ -161,7 +161,6 @@ const (
 	CoordMaxStatusPeers     = 32
 	CoordMaxStatusFiles     = 16
 	CoordMaxStatusTaskBytes = 512
-	CoordMaxStatusPathBytes = 512
 )
 
 // CoordPeer is one run the caller is authorized to message. Files are the
