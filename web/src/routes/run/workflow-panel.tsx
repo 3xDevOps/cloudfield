@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { StatusDot } from '@/components/ui/status-dot'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { WorkflowTree } from '@/components/workflow/workflow-tree'
-import { runLabel, stateName, toneOf } from '@/lib/status'
+import { headerStateName, runLabel, toneOf } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { countChecks, usePullRequest } from '@/routes/diff/publish-pr'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -39,7 +39,7 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
   const shown = useRunPresentation(run)
   const checks = usePullRequest(run, false).feedback?.checks
   const { state } = tree
-  const label = stateName(shown)
+  const label = headerStateName(run, shown)
   const running = tree.counts?.running ?? 0
   const busy = state === 'waiting-ci' && checks && checks.length > 0
     ? `${countChecks(checks).passing} of ${checks.length} checks`

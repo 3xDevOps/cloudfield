@@ -239,6 +239,9 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	if !held {
 		return false, nil
 	}
+	// The hand-over of the prompts parked for the conversation stopped at
+	// the claim.
+	s.unpark(entry.runID)
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ExitProbeTimeout)
 	st, err := s.cfg.Runtime.Wait(ctx, cid)
 	cancel()

@@ -92,6 +92,7 @@ test.describe('a conversation the agent did not restore', () => {
     const waiting = await read()
     expect(waiting.status).toBe('needs-attention')
     expect(waiting.conversation_error).toMatch(/^open the agent conversation: restore conversation .+: .*Session not found/)
+    await expect(page.getByRole('button', { name: 'Session tree: Conversation not restored' })).toBeVisible()
     for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
       await page.setViewportSize({ width, height: 900 })
       await expect(form.getByRole('button', { name: 'Start a new conversation' })).toBeInViewport()

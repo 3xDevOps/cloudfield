@@ -172,7 +172,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const detail = [
     subagents > 0 && !chip && `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running`,
     words.label !== stateName(presentation) && words.label,
-    words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2) : words.detail,
+    words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail,
   ]
     .filter(Boolean)
     .join(' · ')
