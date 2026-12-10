@@ -128,7 +128,7 @@ func TestAFinishedSubsessionIsClosedAfterADayIdle(t *testing.T) {
 	}
 	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(finishedCloseAfter+time.Hour))
 	got, err := e.db.GetRun(t.Context(), done.ID)
-	if err != nil || got.Status != domain.RunCompleted || got.Reason != retainedCloseReason || !Relaunchable(got) {
+	if err != nil || got.Status != domain.RunCompleted || got.Reason != retainedCloseReason || !retentionValid(got.Mode, got.Status, got.Reason) {
 		t.Fatalf("the subsession that reported success 25 idle hours ago = %+v, %v; want closed with its sandbox kept for Relaunch", got, err)
 	}
 	if len(e.git.commitsFor(done.ID)) != commits+1 || e.git.publishedCount(done.ID) <= published {

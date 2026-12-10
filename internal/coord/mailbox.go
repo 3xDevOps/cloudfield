@@ -1270,6 +1270,23 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 	if held {
 		return protocol.CoordSentStateHeld, nil
 	}
+	if s.cfg.Waker == nil {
+		return string(recipient), nil
+	}
+	// The mail is stored and starts nothing: the session is paused, its last
+	// start failed, or its terminal's agent would not come back.
+	if sandbox := s.cfg.Waker.Sandbox(to); sandbox.State == protocol.SandboxNone && !s.cfg.Waker.Wakeable(to) {
+		target, err := s.cfg.Store.GetRun(ctx, to)
+		if err != nil {
+			return "", internalError(method, err)
+		}
+		why := "with no sandbox"
+		if sandbox.Error != "" {
+			why = "whose sandbox did not start"
+		}
+		return fmt.Sprintf("%s, %s, and this message starts none: it is read once its owner %s, or another member who may steer it, resumes the session with Resume or `cloudfield resume %s`",
+			recipient, why, target.MemberID, to), nil
+	}
 	return string(recipient), nil
 }
 
@@ -1346,9 +1363,9 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		}
 		msg := fmt.Sprintf("%s: session %s has finished (%s) and reads no mail", method, to, ended)
 		if target.Branch != "" {
-			next := "it cannot be reopened, but its owner can launch a session on that branch"
-			if s.cfg.Relaunchable != nil && s.cfg.Relaunchable(target) {
-				next = fmt.Sprintf("its owner can reopen it with Relaunch or `cloudfield reopen %s` while its sandbox is kept, or launch a session on that branch", to)
+			next := "it cannot be resumed, but its owner can launch a session on that branch"
+			if target.Mode.Interactive() {
+				next = fmt.Sprintf("its owner %s, or another member who may steer it, can resume it with Resume or `cloudfield resume %s`, or launch a session on that branch", target.MemberID, to)
 			}
 			msg += fmt.Sprintf(". Its work is on branch %s: %s", target.Branch, next)
 			if target.OutcomeHeld() {

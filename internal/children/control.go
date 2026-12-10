@@ -241,3 +241,33 @@ func (s *Service) SetLimits(ctx context.Context, p protocol.WorkspaceChildLimits
 	s.Kick()
 	return limitsWire(l), nil
 }
+
+// Resume settles the tie of ended session run to its parent before a person
+// resumes it. A subsession whose parent is open stays attached, and its
+// parent is told of its next end too. One whose parent has ended would be
+// stopped with it again: it is refused, unless detach resumes it on its own,
+// after which it reports to no parent.
+func (s *Service) Resume(ctx context.Context, run domain.RunID, detach bool) error {
+	c, err := s.cfg.Store.GetChild(ctx, run)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if c.ParentRunID == "" || c.Detached {
+		return nil
+	}
+	parent, err := s.cfg.Store.GetRun(ctx, c.ParentRunID)
+	gone := errors.Is(err, store.ErrNotFound)
+	switch {
+	case err != nil && !gone:
+		return err
+	case !gone && !parent.Status.Terminal():
+		return s.cfg.Store.ClearChildEndNotified(ctx, run)
+	case !detach:
+		return fmt.Errorf("%w: session %s is a subsession of %s, which has ended, so it would be stopped again at once. Resume it on its own, after which it reports to no parent, or resume %s first",
+			store.ErrConflict, run, c.ParentRunID, c.ParentRunID)
+	}
+	return s.cfg.Store.DetachChild(ctx, run)
+}

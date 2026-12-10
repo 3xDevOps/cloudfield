@@ -14,7 +14,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -51,7 +50,6 @@ func init() {
 			Store:            d.Store,
 			Self:             d.Spares.GetRun,
 			RetainsContainer: d.Runs.RetainsContainer,
-			Relaunchable:     scheduler.Relaunchable,
 			Mail:             mail,
 			Bus:              d.Bus,
 			Peers:            lazyRadar{ssh: d.SSH},

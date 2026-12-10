@@ -35,10 +35,23 @@ type fakeWaker struct {
 	turn         int64
 	inFlight     bool
 	stops        map[int64]string
+	// unbuilt are the sessions with no sandbox, and startErr the error
+	// their last start left.
+	unbuilt  map[domain.RunID]bool
+	startErr string
+}
+
+func (w *fakeWaker) Sandbox(run domain.RunID) protocol.RunSandbox {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.unbuilt[run] {
+		return protocol.RunSandbox{State: protocol.SandboxNone, Error: w.startErr}
+	}
+	return protocol.RunSandbox{State: protocol.SandboxAwake}
 }
 
 func newFakeWaker() *fakeWaker {
-	return &fakeWaker{idle: make(map[domain.RunID]bool), inTurn: make(map[domain.RunID]bool), woken: make(chan string, 16)}
+	return &fakeWaker{idle: make(map[domain.RunID]bool), inTurn: make(map[domain.RunID]bool), unbuilt: make(map[domain.RunID]bool), woken: make(chan string, 16)}
 }
 
 // steerable makes run a session that takes prompts mid-turn.
@@ -758,5 +771,64 @@ func TestEnhancedWakeRetriesWhenProtectionIsLifted(t *testing.T) {
 	}
 	if got, want := waker.next(t), protocol.CoordInboxContext(1)+protocol.CoordReportReminder; got != want {
 		t.Fatalf("wake after unprotect: prompt %q, want %q", got, want)
+	}
+}
+
+// A notice the server sends on its own clock is kept for a session with no
+// sandbox and starts none; mail from a peer does, and the agent then reads
+// both. A session that mail starts nothing for says so in the receipt.
+func TestAStoredNoticeStartsNoSandbox(t *testing.T) {
+	waker := newFakeWaker()
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	waker.endTurn(b)
+	waker.mu.Lock()
+	waker.unbuilt[b] = true
+	waker.mu.Unlock()
+	ctx := context.Background()
+
+	if err := h.svc.NotifyStored(ctx, a, b, "Subsession idle for 1h", "", "child-idle:1"); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 0 {
+		t.Fatalf("a periodic notice started the sandbox of a session that has none: %d wakes", n)
+	}
+	if ids, err := h.db.ListUnackedRunMessageIDs(ctx, b, protocol.CoordMaxUnread); err != nil || len(ids) != 1 {
+		t.Fatalf("unread mail = %v, %v; want the notice kept", ids, err)
+	}
+	receipt, rpcErr := h.svc.Send(ctx, a, sendParams(b, "are you there"))
+	if rpcErr != nil || receipt.RecipientStatus != string(domain.RunRunning) {
+		t.Fatalf("mail that starts the sandbox = %+v, %v; want the plain status", receipt, rpcErr)
+	}
+	if got, want := waker.next(t), protocol.CoordInboxContext(2)+protocol.CoordReportReminder; got != want {
+		t.Fatalf("wake prompt %q, want %q", got, want)
+	}
+
+	// The fake's wake left the session unwakeable, as a pause or a failed
+	// start leaves one with no sandbox.
+	receipt, rpcErr = h.svc.Send(ctx, a, sendParams(b, "still there"))
+	owner, err := h.db.GetRun(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stored = "running, %s, and this message starts none: it is read once its owner %s, or another member who may steer it, resumes the session with Resume or `cloudfield resume %s`"
+	want := fmt.Sprintf(stored, "with no sandbox", owner.MemberID, b)
+	if rpcErr != nil || receipt.RecipientStatus != want {
+		t.Fatalf("receipt for mail that starts nothing = %q, %v; want %q", receipt.RecipientStatus, rpcErr, want)
+	}
+	waker.mu.Lock()
+	waker.startErr = "no room"
+	waker.mu.Unlock()
+	receipt, rpcErr = h.svc.Send(ctx, a, sendParams(b, "and now"))
+	if want = fmt.Sprintf(stored, "whose sandbox did not start", owner.MemberID, b); rpcErr != nil || receipt.RecipientStatus != want {
+		t.Fatalf("receipt after a failed start = %q, %v; want %q", receipt.RecipientStatus, rpcErr, want)
+	}
+	if n := waker.count(); n != 1 {
+		t.Fatalf("mail to a session nothing starts woke it: %d wakes", n)
 	}
 }
