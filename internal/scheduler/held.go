@@ -102,6 +102,14 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		// The session's mode now, not when the prompt was held: after a
 		// switch to Enhanced the terminal runs a login shell.
 		if next.member == nil || enhanced {
+			if next.member != nil {
+				if err := s.endRunWaits(next.ctx, run, "a person sent a new prompt"); err != nil {
+					if next.delivered != nil {
+						next.delivered(err)
+					}
+					continue
+				}
+			}
 			s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
 			continue
 		}

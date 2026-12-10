@@ -64,6 +64,8 @@ func TestTheReasonSaysWhyResumeIsNotOffered(t *testing.T) {
 func TestAHeldMessageGoesToTheEnhancedAgentAfterASwitch(t *testing.T) {
 	t.Parallel()
 	e := newSwitchEnv(t)
+	waits := &recordedWaits{}
+	e.sched.UseRunWaits(waits)
 	run := e.launchTerminal(t, "omp", true)
 	e.agentExits(t, run, "0")
 	var d delivery
@@ -82,6 +84,9 @@ func TestAHeldMessageGoesToTheEnhancedAgentAfterASwitch(t *testing.T) {
 	}
 	if err, _ := d.got("held for the agent"); err != nil {
 		t.Fatalf("the held message: %v", err)
+	}
+	if got := waits.ended(); !slices.Contains(got, run) {
+		t.Fatalf("the held message ended the waits of %v, want those of %s", got, run)
 	}
 	waitItems(t, e.sched, run, "the held message in the Enhanced conversation", func(items []acphost.Item) bool {
 		return slices.ContainsFunc(items, func(item acphost.Item) bool {
