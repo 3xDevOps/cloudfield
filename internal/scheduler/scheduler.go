@@ -639,9 +639,15 @@ type supervised struct {
 	// own commits apart from Aether's even after a handoff or identity edit.
 	gitAuthorEmail string
 	agentSessionID string
-	agentCost      float64
-	sessionMu      sync.Mutex
-	agentExec      *runtime.ExecIdentity
+	// conversationErr is why the agent did not restore agentSessionID's
+	// conversation, set while none is open for want of a person's choice.
+	conversationErr string
+	// conversationLeft says a person chose to leave the conversation the
+	// session recorded, as the timeline says, until another opens.
+	conversationLeft bool
+	agentCost        float64
+	sessionMu        sync.Mutex
+	agentExec        *runtime.ExecIdentity
 	// agentKeeper is how to reattach to the keeper agentExec runs, nil for
 	// an adapter an older server ran without one.
 	agentKeeper *keeperRecord

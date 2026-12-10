@@ -614,6 +614,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
 		}}},
 		SessionID:       resume,
+		ReplaceLost:     true,
 		Logger:          slog.Default().With("assistant", m.id),
 		OnState:         s.onState(m, own.Load),
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,

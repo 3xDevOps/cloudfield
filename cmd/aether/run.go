@@ -28,7 +28,8 @@ func init() {
 			"cloudfield session - [flags]\n" +
 			"cloudfield session --template <name> [--param <name=value>]... [--workspace <name>]\n" +
 			"cloudfield session switch <session-id> --mode standard|enhanced\n" +
-			"cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]",
+			"cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]\n" +
+			"cloudfield session conversation <session-id> retry|new",
 		example: "cloudfield session \"fix the flaky login test\" --agent claude\n" +
 			"cloudfield session \"review this dependency upgrade\" --agent claude --permission isolated\n" +
 			"cloudfield session - --agent codex --idempotency-key fix-login-1 < task.md\n" +
@@ -36,7 +37,8 @@ func init() {
 			"cloudfield session switch run-d6ay38tj8j --mode enhanced\n" +
 			"cloudfield session set run-d6ay38tj8j --model opus --effort high\n" +
 			"cloudfield session \"fix the flaky login test\" --agent claude --permission-prompts allow\n" +
-			"cloudfield session set run-d6ay38tj8j --permission-prompts ask",
+			"cloudfield session set run-d6ay38tj8j --permission-prompts ask\n" +
+			"cloudfield session conversation run-d6ay38tj8j retry",
 		flags: true,
 		run:   runRun,
 	})
@@ -49,6 +51,8 @@ func runRun(args []string) error {
 			return runSwitch(args[1:])
 		case "set":
 			return runSet(args[1:])
+		case "conversation":
+			return runConversation(args[1:])
 		}
 	}
 	fs := newFlagSet("session")

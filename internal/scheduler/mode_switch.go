@@ -220,6 +220,7 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	m.s.acp.switchNotice(m.entry.runID, "info", "Switched to Standard",
 		"The conversation continues in the agent's terminal and is not recorded here until the session switches back to Enhanced.")
 	err = m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake)
+	m.s.acp.ended(m.entry.runID)
 	// After commitMode: a pack deferred to the hold's release is given
 	// only to a session already Standard.
 	m.s.finishStandard(ctx, m.entry, open, nil)
@@ -418,6 +419,11 @@ func (s *Scheduler) commitMode(ctx context.Context, entry *supervised, mode doma
 	err := s.cfg.Store.SetRunMode(ctx, entry.runID, mode, acp)
 	if err != nil {
 		err = fmt.Errorf("record the session's mode: %w", err)
+	}
+	if !acp {
+		// The wait was for the Enhanced agent to open the conversation;
+		// the agent's terminal opens it with its own command.
+		s.setConversationError(entry, "")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

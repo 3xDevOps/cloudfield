@@ -793,6 +793,12 @@ and, for a refusal, `size`, `bound` and `command`, and the error of a failed
 commit or publish or a kept checkout under `untrusted.publish_errors`, by
 branch, since a commit hook can write it. Only a person publishes them
 again, from the dashboard or `cloudfield republish`; no connector can.
+For a session whose agent did not restore its conversation it says none is
+open, with the agent's error under `untrusted.conversation_error`, and
+`aether_needs_attention` lists it as `conversation`. Only a person retries
+the restore or starts a new conversation, from the dashboard or
+`cloudfield session conversation`; no connector can
+([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
 
 ### Progress evidence
 

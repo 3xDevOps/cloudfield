@@ -1366,6 +1366,16 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1).toMatchObject({ asleep_since: undefined, wake_error: undefined, wake_error_since: undefined })
   })
 
+  it('takes why a conversation was not restored from run.sleep, and clears it once one opens', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const waiting = { conversation_error: 'open the agent conversation: restore conversation sess-1: Session not found' }
+    await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: waiting }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject(waiting)
+    await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: {} }), fakeApi())
+    expect(store.getState().runs.run_1?.conversation_error).toBeUndefined()
+  })
+
   it('drops a run.wait.changed reread answered after its connection was replaced', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

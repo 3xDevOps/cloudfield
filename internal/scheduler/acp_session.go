@@ -571,13 +571,21 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 		return err
 	}
 	blocks := []acp.ContentBlock{acp.TextBlock(prompt)}
-	instructions, settle := s.acp.claimInstructions(run, sess, false)
+	instructions, settleInstructions := s.acp.claimInstructions(run, sess, false)
+	brief, settleBrief := s.acp.claimBrief(run, sess)
+	settle := func(err error) {
+		settleInstructions(err)
+		settleBrief(err)
+	}
 	release, err := s.acp.ownInstructions(ctx, run, instructions)
 	if err != nil {
 		settle(err)
 		return err
 	}
 	defer release()
+	if brief != "" {
+		blocks = append(blocks, instructionsBlock(brief))
+	}
 	if instructions.text != "" {
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}

@@ -1860,7 +1860,7 @@ login shell stay up.
 | --- | --- | --- |
 | The session cannot start, for example because the agent is not signed in | **Disconnected**, `enhanced session failed: <error>`. Messages are refused with `scheduler: the Enhanced agent is not running: <error>`. | Fix the cause, then press **Retry Enhanced** in the Chat view. A session whose first start failed then starts with the task it was launched with. |
 | The agent's process exits | The turn in flight shows **Turn interrupted**; **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>`, with `; stderr: <tail>` when it printed any. | **Retry Enhanced**. |
-| A signal kills the agent's process while the session runs: the kernel at the session's memory limit, or a command such as `pkill node` | The turn in flight shows **Turn interrupted**, then **Agent killed** with the signal and, when the session ran out of memory at its own limit, that limit, while Cloudfield starts the agent again and restores the conversation. A server stop waits for that restart; an agent killed once the stop began is restored by the next server start. Killed within 5 minutes of that restart: **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>; ...; it was killed within 5 minutes of its last restart, so Cloudfield did not restart it again`. Host memory under the launch floor: **Disconnected**, `...; the host has <n> GiB of memory available, under the <n> GiB every launch keeps free, so Cloudfield did not restart it`. Claude Code cannot restore the conversation: **Disconnected**, `enhanced session failed: open the agent conversation: restore conversation <id>: ...`. | Send the interrupted message again; its commands and background tasks are gone. After a second kill, find what kills the agent, then **Retry Enhanced**. When the host was short of memory or the restore failed, free memory first, then **Retry Enhanced**, which restores the conversation the session still records. |
+| A signal kills the agent's process while the session runs: the kernel at the session's memory limit, or a command such as `pkill node` | The turn in flight shows **Turn interrupted**, then **Agent killed** with the signal and, when the session ran out of memory at its own limit, that limit, while Cloudfield starts the agent again and restores the conversation. A server stop waits for that restart; an agent killed once the stop began is restored by the next server start. Killed within 5 minutes of that restart: **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>; ...; it was killed within 5 minutes of its last restart, so Cloudfield did not restart it again`. Host memory under the launch floor: **Disconnected**, `...; the host has <n> GiB of memory available, under the <n> GiB every launch keeps free, so Cloudfield did not restart it`. The restarted agent cannot restore the conversation: **Conversation not restored**, `enhanced session failed: open the agent conversation: restore conversation <id>: ...`. | Send the interrupted message again; its commands and background tasks are gone. After a second kill, find what kills the agent, then **Retry Enhanced**. When the host was short of memory, free memory first, then **Retry Enhanced**, which restores the conversation the session still records. When the restore failed, **Retry** or **Start a new conversation** ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). |
 | The agent drops its conversation but keeps running, as Claude's adapter does when Claude Code dies | **Prompt failed** with `Session not found`, then **Agent conversation lost** while Cloudfield restores the conversation. Lost again within 5 minutes: **Disconnected**, `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`. | Send the failed message again. After a second loss, **Retry Enhanced**. |
 | The agent refuses a turn with `Authentication required` | **Sign-in refused**, or **Agent signed out** when the login file cannot sign the agent in, while Cloudfield restarts the agent in its container, then `enhanced turn failed: ... Authentication required ...; <owner>'s <agent> login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login <agent>`, or `...; Cloudfield restarted the agent to reread <owner>'s login: send it again. Refused again? Sign in: ...` when the login file looks sound. The account owner's dashboard shows **\<agent\> is signed out** or **\<agent\>'s sign-in was refused** until the login works again. | Send the message again when the reason says so. Otherwise the account's owner signs in on the **Agents** page or with `cfd agent login <agent>`, then you send it again ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). |
 | `run.launch` answers `<owner>'s <agent> login is signed out: <problem>. Sign in, then launch again: dashboard Agents page, or cloudfield agent login <agent>` | The login file on the account cannot sign the agent in. Nothing was created. | The account's owner signs in, then launch again. A workspace variable that signs the agent in, such as `ANTHROPIC_API_KEY`, lets the launch through ([harnesses.md](harnesses.md#use-an-api-key)). |
@@ -1870,13 +1870,14 @@ login shell stay up.
 | The server restarts and the session's sandbox does not answer within 1 minute | **Disconnected**, `enhanced session failed: reattach to the agent's keeper: <error>`. The agent keeps running in the sandbox. | **Retry Enhanced** once the sandbox answers. It reattaches to the same agent. |
 | You cancel a turn or press Stop | **Waiting**, `turn cancelled`. | Send a message when you want it to go on. |
 | A Claude background task never ends | `running`, `working in background: <n> tasks`. | Press Stop. |
-| The old session cannot be restored | A new session starts; the item log says why. | Repeat context the agent lost. |
+| The agent refuses to restore the session's conversation | **Conversation not restored** with the agent's error. The sandbox stays up and no new conversation starts. An agent whose ACP server declared neither `session/resume` nor `session/load` starts a new one with a brief, and the timeline says why. | **Retry** or **Start a new conversation** ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). |
 
 A Background Enhanced session has no one to retry it: any of these failures ends
 it as `failed` with `agent exited 1: <cause>`, for example `agent exited 1:
 the agent's turn ended: cancelled`. A server restart mid-turn leaves its turn
 running; when the server cannot reattach, it restores the session and asks the
-agent to continue. A reattach to the agent's keeper that runs out of its 1
+agent to continue, and when the agent refuses to restore it, the session ends
+as `failed` with the agent's error. A reattach to the agent's keeper that runs out of its 1
 minute, after a server restart or a resume, ends nothing: the session keeps
 running, its Chat view shows **Enhanced agent failed** with the error, and
 pausing and resuming it, which **Retry Enhanced** does, reattaches. Nothing
@@ -1899,7 +1900,7 @@ move, interactive sessions park as **Needs you**, a Background session fails, an
 | `Usage limit reached on <owner>'s account; fallback is off for this session` | The session was launched with `--no-fallback`. |
 | `Usage limit reached on <owner>'s account; cannot continue on another account: <reason>` | The session cannot move: for example the agent reported no session to resume, it is a member's own agent definition, or the owner may no longer launch. Nothing was changed. |
 | `Usage limit reached on <A>'s account; continuing on <B>'s account failed: <error>` | The move started and failed. The session fails. `start container: runtime: <path> in the container is inode <n>, not <login> in <B's home> ...` means the container would have signed in with another login than B's; the rest of the error says whether Docker or the container runtime left B's login out. |
-| `Usage limit reached on <A>'s account; the session is on <B>'s account and its conversation could not be restored: <error>` | The session moved, but the Enhanced session did not come back. Send a message to start fresh. |
+| `Usage limit reached on <A>'s account; the session is on <B>'s account and its conversation could not be restored: <error>` | The session moved, but its agent did not come back on B's login. When the agent refused to restore the conversation, the session shows **Conversation not restored** with **Retry** and **Start a new conversation** ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)); otherwise fix the cause, then **Retry Enhanced**. |
 
 A paused session, or one being closed or killed, is not moved. A move survives a
 server restart: the next start finishes it.
@@ -2072,8 +2073,10 @@ agent started, such as a dev server, a subagent or a monitor; a command in
 the foreground of a terminal or shell tab, such as a dev server, an editor or
 a REPL (a shell at its prompt does not count); a session that waits for a
 process; a session you paused; a session that hit its usage limit; a session
-switching modes or accounts; and a session started in Standard and switched
-to Enhanced, whose container would rerun its launch command.
+switching modes or accounts; a session whose conversation was not restored,
+until you choose **Retry** or **Start a new conversation**; and a session
+started in Standard and switched to Enhanced, whose container would rerun its
+launch command.
 
 While it sleeps, the Chat view shows a one-row notice, **Asleep since
 &lt;time&gt; · processes stopped**, with **Wake** at its end. Selecting the
@@ -2098,10 +2101,12 @@ needs 1 GiB free but not what a launch keeps free
 failed wake returns its
 error to the request that caused it, keeps the session asleep and shows a
 one-row **Wake failed** notice on the session's page with the start of the
-error; select the row for the whole error. A container's wake never starts a new
-conversation: when the agent cannot restore its own, every wake fails with
-the agent's error; launch a new session on the session's branch, which is
-kept with its checkout.
+error; select the row for the whole error. An Enhanced session's wake
+restores the conversation the session records: when the agent refuses to,
+the wake does not fail and no new conversation starts. The session is awake
+with **Conversation not restored** and the agent's error, and waits for
+**Retry** or **Start a new conversation**
+([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
 
 ### A wake that keeps failing
 
@@ -2306,7 +2311,9 @@ When the saved state cannot be restored, because the server now runs
 another Cloud Hypervisor or guest kernel, or the file is gone or damaged,
 an Enhanced session of an agent that restores its conversation starts again
 from its disk: processes that were running end, the conversation is
-restored, and the Chat view gives the restore's error. Any other open
+restored, or waits for you when the agent refuses
+([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)),
+and the Chat view gives the restore's error. Any other open
 session, a Standard one among them, stays asleep: the wake fails with the
 restore's error, and the VM keeps its disk and saved state. Wake it again,
 or close it and **Relaunch** it, which starts it from its disk. A sleeping

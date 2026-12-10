@@ -13,12 +13,6 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 )
 
-func (d *acpDriver) continuationOwed(entry *supervised) bool {
-	d.s.mu.Lock()
-	defer d.s.mu.Unlock()
-	return entry.accountSwap != nil && entry.accountSwap.Continuation != "" && !entry.accountSwap.Sending
-}
-
 // owedContinuation is the marker whose continuation the run's session is
 // still owed, nil when there is none or it is a move's in flight, whose
 // replacement is not this session.

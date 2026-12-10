@@ -326,6 +326,7 @@ func (e *freshEnv) forget(t *testing.T, s *Scheduler) {
 	entry := s.runs[e.run.ID]
 	s.mu.Unlock()
 	s.acp.record(entry, func() { entry.agentSessionID = "" })
+	e.dropTranscript(t, e.run.ID)
 }
 
 // handedOver hands the session to e.to while ownership is held, lets go,
@@ -412,6 +413,7 @@ func TestKnowledgeAnOpenThatFindsOwnershipHeldOpensOnceAfterIt(t *testing.T) {
 		if err = e.db.SetRunAgentSession(t.Context(), e.run.ID, ""); err != nil {
 			t.Fatal(err)
 		}
+		e.dropTranscript(t, e.run.ID)
 		before := len(systemPrompts(t, e.rt))
 		cfg := e.cfg
 		cfg.PTY = newFakePTY()

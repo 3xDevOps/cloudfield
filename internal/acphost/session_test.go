@@ -1311,11 +1311,11 @@ func TestRestore(t *testing.T) {
 		}
 	})
 
-	t.Run("a lost session starts a new epoch", func(t *testing.T) {
+	t.Run("a lost session a caller has replaced starts a new epoch", func(t *testing.T) {
 		m := newMockAgent(t, fix)
 		m.resume = func() *acp.RequestError { return failed }
 		m.load = func() *acp.RequestError { return failed }
-		s, _ := startMock(t, m, Config{SessionID: "gone"})
+		s, _ := startMock(t, m, Config{SessionID: "gone", ReplaceLost: true})
 		its := items(t, s)
 		resets := ofKind(its, KindReset)
 		if !m.called(acp.AgentMethodSessionNew) || len(resets) != 1 || resets[0].Epoch != 1 || its[len(its)-1].Epoch != 1 {
@@ -1833,13 +1833,14 @@ func TestStartFailsWithTheAgentError(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 
-	// When the stored session could not be restored either, both reasons show.
+	// When a stored session to replace could not be restored either, both
+	// reasons show.
 	m = newMockAgent(t, loadFixture(t, "codex"))
 	m.newErr = acp.NewAuthRequired(nil)
 	m.resume = func() *acp.RequestError { return &acp.RequestError{Code: -32603, Message: "resume broke"} }
 	m.load = func() *acp.RequestError { return &acp.RequestError{Code: -32603, Message: "load broke"} }
 	r, w = m.pipes()
-	_, err = Start(context.Background(), r, w, Config{LogPath: t.TempDir() + "/x.jsonl", Cwd: "/workspace", SessionID: m.sessionID(), Logger: discard})
+	_, err = Start(context.Background(), r, w, Config{LogPath: t.TempDir() + "/x.jsonl", Cwd: "/workspace", SessionID: m.sessionID(), ReplaceLost: true, Logger: discard})
 	if err == nil || !strings.Contains(err.Error(), "load broke") || !strings.Contains(err.Error(), "Authentication required") {
 		t.Fatalf("Start after a failed restore: %v", err)
 	}

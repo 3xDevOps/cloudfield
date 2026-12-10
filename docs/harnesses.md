@@ -64,7 +64,10 @@ What each agent can do:
   ([Background work](enhanced-sessions.md#background-work)).
 - **Idle sleep**: an idle Enhanced session's container is stopped and started
   again on its next use, and the agent continues the same conversation
-  ([Idle sleep](failure-handling.md#idle-sleep)). Sessions of the other agents
+  ([Idle sleep](failure-handling.md#idle-sleep)), or, when it cannot restore
+  it, waits for you
+  ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+  Sessions of the other agents
   stay awake. In a VM, every agent's sessions sleep
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)).
 - **Set up suggests** is the mode **Set up** picks first. The dashboard then

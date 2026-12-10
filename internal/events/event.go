@@ -292,13 +292,16 @@ func init() { registerPayload[RunEffortPayload](TypeRunEffort) }
 // that it keeps them in memory, not yet saved to disk, and
 // WakeError is the last wake's failure while it stays asleep, and
 // WakeErrorSince when the wakes that failed without a break began.
+// ConversationError is why the agent did not restore the run's conversation,
+// set, asleep or awake, while none is open for want of a person's choice.
 type RunSleepPayload struct {
-	AsleepSince    *time.Time `json:"asleep_since,omitempty"`
-	AsleepSaved    bool       `json:"asleep_saved,omitempty"`
-	AsleepInMemory bool       `json:"asleep_in_memory,omitempty"`
-	Waking         bool       `json:"waking,omitempty"`
-	WakeError      string     `json:"wake_error,omitempty"`
-	WakeErrorSince *time.Time `json:"wake_error_since,omitempty"`
+	AsleepSince       *time.Time `json:"asleep_since,omitempty"`
+	AsleepSaved       bool       `json:"asleep_saved,omitempty"`
+	AsleepInMemory    bool       `json:"asleep_in_memory,omitempty"`
+	Waking            bool       `json:"waking,omitempty"`
+	WakeError         string     `json:"wake_error,omitempty"`
+	WakeErrorSince    *time.Time `json:"wake_error_since,omitempty"`
+	ConversationError string     `json:"conversation_error,omitempty"`
 }
 
 func (RunSleepPayload) EventType() Type { return TypeRunSleep }

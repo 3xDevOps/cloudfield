@@ -105,6 +105,10 @@ type Run struct {
 	WakingSince    *string `json:"waking_since,omitempty"`
 	WakeError      string  `json:"wake_error,omitempty"`
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
+	// ConversationError is why the agent did not restore the session's
+	// conversation. While it is set the sandbox runs with no conversation
+	// open, and run.conversation retries the restore or starts a new one.
+	ConversationError string `json:"conversation_error,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
@@ -950,6 +954,20 @@ const (
 // RunReviewParams.Action is RunReviewComplete, RunReviewLater or
 // RunReviewNotYet.
 type RunReviewParams struct {
+	RunID  string `json:"run_id"`
+	Action string `json:"action"`
+}
+
+// Run conversation actions.
+const (
+	RunConversationRetry = "retry"
+	RunConversationNew   = "new"
+)
+
+// RunConversationParams.Action is RunConversationRetry, which restores the
+// conversation the session records, or RunConversationNew, which starts
+// another in its place.
+type RunConversationParams struct {
 	RunID  string `json:"run_id"`
 	Action string `json:"action"`
 }

@@ -377,24 +377,27 @@ type fakeRuns struct {
 	// onRevoke, when set, answers RevokeHandedOffPack.
 	onRevoke func(domain.RunID) error
 	// cleared lists the workspaces ClearWithdrawnPacks swept.
-	cleared         []domain.WorkspaceID
-	stalls          map[domain.RunID]domain.Stall
-	warnings        map[domain.RunID]string
-	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
-	held            []domain.RunID
-	loginProblem    string
-	err             error
-	addr            string
-	addrErr         error
-	addrStarted     chan<- struct{}
-	addrRelease     <-chan struct{}
-	addrCanceled    chan<- struct{}
-	relaunchStarted chan<- struct{}
-	relaunchRelease <-chan struct{}
-	terminalStarted chan<- struct{}
-	terminalRelease <-chan struct{}
-	launchStarted   chan<- struct{}
-	launchRelease   <-chan struct{}
+	cleared  []domain.WorkspaceID
+	stalls   map[domain.RunID]domain.Stall
+	warnings map[domain.RunID]string
+	// conversationErrs are the runs whose agent did not restore their
+	// conversation, as Sleep reports them.
+	conversationErrs map[domain.RunID]string
+	opened           map[domain.RunID]map[domain.RunInputRequest]time.Time
+	held             []domain.RunID
+	loginProblem     string
+	err              error
+	addr             string
+	addrErr          error
+	addrStarted      chan<- struct{}
+	addrRelease      <-chan struct{}
+	addrCanceled     chan<- struct{}
+	relaunchStarted  chan<- struct{}
+	relaunchRelease  <-chan struct{}
+	terminalStarted  chan<- struct{}
+	terminalRelease  <-chan struct{}
+	launchStarted    chan<- struct{}
+	launchRelease    <-chan struct{}
 	// reviewFrom, when set, is where Review reads the run it judges.
 	reviewFrom store.Store
 	// admitInto, when set, is where a launch writes its run row before it
@@ -893,7 +896,15 @@ func (f *fakeRuns) Paused(run domain.RunID) bool {
 	return f.paused[run]
 }
 
-func (f *fakeRuns) Sleep(domain.RunID) scheduler.SleepState { return scheduler.SleepState{} }
+func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+}
+
+func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) error {
+	return f.record(fmt.Sprintf("conversation:%s:%s:%t", run, actor, anew))
+}
 
 func (f *fakeRuns) WakeRun(context.Context, domain.RunID, domain.MemberID) error { return nil }
 func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error              { return nil }

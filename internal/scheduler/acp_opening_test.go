@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -228,6 +229,15 @@ func TestEnhancedRunCancelAndAnswerDoNotWaitForAnAgentStillStarting(t *testing.T
 	}
 }
 
+// dropTranscript removes run's transcript: a server stopped during the
+// launch's open leaves one with no turn in it.
+func (e *testEnv) dropTranscript(t *testing.T, run domain.RunID) {
+	t.Helper()
+	if err := os.Remove(e.pty.ItemLogPath(run)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A server killed between session/new and the task leaves a keeper that
 // holds a session the run never recorded.
 func TestEnhancedRunAKillCaughtStartingStartsItsAgentAgainWithItsTask(t *testing.T) {
@@ -249,6 +259,7 @@ func TestEnhancedRunAKillCaughtStartingStartsItsAgentAgainWithItsTask(t *testing
 	if err = e.db.SetRunAgentSession(t.Context(), run.ID, ""); err != nil {
 		t.Fatal(err)
 	}
+	e.dropTranscript(t, run.ID)
 
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
@@ -259,7 +270,7 @@ func TestEnhancedRunAKillCaughtStartingStartsItsAgentAgainWithItsTask(t *testing
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	startScheduler(t, s)
-	items := waitItems(t, s, run.ID, "the task's second turn", turnEnded("end_turn", 2))
+	items := waitItems(t, s, run.ID, "the task's turn at the new agent", turnEnded("end_turn", 1))
 	execs := rt.all()
 	if len(execs) != 2 || !execs[0].exited() {
 		t.Fatalf("%d agents, the first exited %t; want the unfinished start replaced", len(execs), len(execs) > 0 && execs[0].exited())

@@ -523,6 +523,8 @@ func TestIntegrationRealAgents(t *testing.T) {
 				}
 			})
 		}
+
+		r.restoreCases(ctx, t)
 	})
 }
 

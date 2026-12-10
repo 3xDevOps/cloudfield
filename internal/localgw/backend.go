@@ -522,6 +522,7 @@ var noReplay = map[string]bool{
 	protocol.MethodRunDelete:             true,
 	protocol.MethodRunPause:              true,
 	protocol.MethodRunResume:             true,
+	protocol.MethodRunConversation:       true,
 	protocol.MethodRunRelaunch:           true,
 	protocol.MethodRunHandoff:            true,
 	protocol.MethodRunSubscriptionSwitch: true,

@@ -755,7 +755,7 @@ requests, plus the merge proposals to the viewer, as the sidebar's Needs you
 does; their board cards (`MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
 the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
-disconnected, blocked, needs input, failed, ended, and a kind this dashboard
+conversation, disconnected, blocked, needs input, failed, ended, and a kind this dashboard
 does not know last. An `ended` card has the Interrupted tone, the server's
 reason and **Open**; one whose 7 days ran out leaves at the next read. A dashboard older than the `ended` kind shows the card
 in the Needs you tone after every other card and counts it in the badge, but
@@ -2765,6 +2765,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | Queued message from another member | terminal controller | Bob sent a message, approve to deliver; the sender reads Bob's Assistant or Bob (ChatGPT connector) when Bob's Assistant or a connector sent it |
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
+| An Enhanced session whose agent did not restore its conversation (`conversation_error`; the `conversation` kind) | owner | Conversation not restored: the agent's error, with **Open**, which opens Chat (labelled Disconnected) |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
@@ -5317,6 +5318,24 @@ says that member signs in again on their Agents page or with
 `cloudfield agent login <agent>`; on another member's added login it says
 the owner uses Sign in again on that login's row on their Agents page and
 then a new session is needed, since this one keeps the old sign-in.
+
+`routes/run/sleep-callout.tsx` shows a session whose agent did not restore
+its conversation (`conversation_error` on the run, patched from `run.sleep`)
+as the row **Conversation not restored**, in place of the adapter failure
+row: the agent's error, its `open the agent conversation: ` prefix folded
+out of the row and kept in the opened error, then **Retry** and **Start a new
+conversation**, both `secondary`, which call `run.conversation`
+([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+**Start a new conversation** opens an `AlertDialog` saying the earlier
+conversation cannot be continued after it; its action is `danger`. While a
+call runs the row reads **Retrying…** or **Starting a new conversation…**
+with no buttons; a refusal shows its error and both buttons again. A member
+who may not steer sees the error and no buttons. A paused session shows no
+row, since its Resume restores the conversation, and an asleep one its sleep
+row. A sign-in failure row stays above it without **Retry Enhanced** and
+says to choose **Retry**. The Activity feed words the `run.sleep` event that
+carries the error as **Conversation not restored**, and one with no sleep
+state and no error as **Awake**.
 
 ### Dictation
 

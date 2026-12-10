@@ -22,6 +22,7 @@ func runKill(args []string) error {
 		return errors.New(named("usage: cloudfield kill <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
-		return actOnRun(c, os.Stdout, protocol.MethodRunKill, args[0])
+		_, err := actOnRun(c, os.Stdout, protocol.MethodRunKill, args[0])
+		return err
 	})
 }

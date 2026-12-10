@@ -551,6 +551,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	}
 	s.publishRetentionLocked(run)
 	s.mu.Unlock()
+	s.acp.reportOpenError(run)
 	if asleep {
 		s.publishSleep(entry)
 	}
@@ -2224,6 +2225,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		coordDir:         sc.CoordDir,
 		gitAuthorEmail:   sc.GitAuthorEmail,
 		agentSessionID:   sc.AgentSessionID,
+		conversationErr:  sc.ConversationError,
 		agentCost:        sc.AgentCost,
 		agentExec:        sc.AgentExec,
 		agentKeeper:      sc.AgentKeeper,

@@ -188,6 +188,10 @@ type Fixture struct {
 	// RefuseSessionsNext, shared as RefuseNext is, makes them refuse that
 	// many session/new, then accept.
 	RefuseSessionsNext *atomic.Int32 `json:"-"`
+	// LoseSessions, shared as RefuseNext is, makes them fail every
+	// session/resume and session/load while it is set, as an agent does
+	// for a conversation it no longer has.
+	LoseSessions *atomic.Bool `json:"-"`
 	// SessionNewDelay is how long the agent takes to answer session/new.
 	SessionNewDelay time.Duration `json:"-"`
 	// FailPromptsAfter, when set, makes the agent fail every prompt with
@@ -388,6 +392,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		return a.fix.SessionNew, nil
 	case acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
+		if a.fix.LoseSessions != nil && a.fix.LoseSessions.Load() {
+			return nil, acp.NewInternalError(map[string]any{"details": "Session not found"})
+		}
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = p.SessionID, p.Cwd, frames
 		a.mu.Unlock()

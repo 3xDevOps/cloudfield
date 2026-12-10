@@ -150,6 +150,10 @@ func needLines(it protocol.AttentionItem, datedRequests bool) []string {
 		add(named("cloudfield answer %s %s \"<answer>\""), run, quoted)
 	case protocol.AttentionKindAsk:
 		askLines(it, add)
+	case protocol.AttentionKindConversation:
+		for _, line := range conversationCommands(run) {
+			add("%s", line)
+		}
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
 		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.

@@ -1350,6 +1350,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.mode.switch` | `{run_id, mode, control_session_id, control_generation}`; `mode` is `tui` (Standard) or `acp` (Enhanced); the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the switch is done; see [Switching a running agent](enhanced-sessions.md#switching-a-running-agent) |
 | `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
 | `run.subscription.switch` | `{run_id, account_member_id, login, control_session_id, control_generation}`; empty `login` selects the account's default, and the lease may be omitted while nobody holds control | `{run: {...}}` once the session owner has moved the session to the selected login |
+| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{}` once a conversation is open. `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). Refused with the reason while the session is asleep, paused, ended, Standard, switching or moving, or has its conversation open; an agent that refuses again answers with its own error |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
 
@@ -1537,8 +1538,11 @@ that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
 and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
-`disconnected`,
-`blocked`, `needs-input`, `ready`, `failed` or `ended`. `ready` is a finished session
+`conversation`, `disconnected`,
+`blocked`, `needs-input`, `ready`, `failed` or `ended`. `conversation` is an
+Enhanced session whose agent did not restore its conversation (reason
+`Conversation not restored: <the agent's error>`), listed to its owner and
+answered with `run.conversation`. `ready` is a finished session
 whose success awaits review (reason `Finished: review the result`); it blocks
 nothing and is not Needs you. `ended` is a session of the caller's, ended in
 the last 7 days, that a server restart interrupted or that failed with no

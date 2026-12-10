@@ -100,6 +100,7 @@ export type AttentionKind =
   | 'question'
   | 'queued-message'
   | 'room-question'
+  | 'conversation'
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
@@ -462,6 +463,8 @@ export interface Run {
   wake_error?: string
   /** When the wakes that failed without a break began. */
   wake_error_since?: string
+  /** Why the agent did not restore the session's conversation; set while the awake sandbox has none open and run.conversation waits for a person's Retry or Start a new conversation. */
+  conversation_error?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -1282,6 +1285,7 @@ export interface RunSleepPayload {
   waking?: boolean
   wake_error?: string
   wake_error_since?: string
+  conversation_error?: string
 }
 export interface RunProtectedPayload {
   protected: boolean

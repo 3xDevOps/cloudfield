@@ -51,6 +51,7 @@ export type NeedsYouID =
   | 'ask'
   | 'queued-message'
   | 'room-question'
+  | 'conversation'
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
@@ -306,6 +307,16 @@ export const needsYouConditions: NeedsYouCondition[] = [
       return `${sentVia(question.actor_display_name ?? memberName(question.actor_id, ctx), question.via)} asked you: ${question.body}`
     },
     since: (run, ctx) => openRoomQuestions(run, ctx)[0]?.created_at,
+  }),
+  // Mirrors the conversation row in internal/sshd/attention.go.
+  condition({
+    id: 'conversation',
+    state: 'disconnected',
+    target: 'run',
+    holds: (run) => Boolean(run.conversation_error),
+    resolvers: (run) => [run.member_id],
+    reason: (run) => `Conversation not restored: ${run.conversation_error}`,
+    action: () => openAction,
   }),
   condition({
     id: 'disconnected',

@@ -191,7 +191,9 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const signIn = own && canSignIn && !(added && addedRefused)
   // agent.list diagnoses only the default login.
   const signedOut = own && !added && agent?.login_problem ? agent : undefined
-  if (!failure || isTerminal(run.status)) return null
+  // The conversation form under the sleep callout shows a restore's error with its own Retry; a sign-in can still be its cause.
+  const conversationWaits = Boolean(run.conversation_error)
+  if (!failure || isTerminal(run.status) || conversationWaits && failure.kind === 'adapter') return null
   const target = { kind: 'failure' as const, workspace_id: run.workspace_id, run_id: run.id, failure: failure.kind, seq: failure.seq, label: failure.kind === 'auth' ? 'Agent not signed in' : failure.title }
   const retry = async () => {
     setRetrying(true)
@@ -212,7 +214,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   if (failure.kind === 'auth') {
     // Signing in restarts no agent that failed to start.
     const { stopped } = failure
-    const then = stopped ? 'then choose Retry Enhanced' : 'then send your message again'
+    const retryLabel = conversationWaits ? 'Retry' : 'Retry Enhanced'
+    const then = stopped ? `then choose ${retryLabel}` : 'then send your message again'
     const label = session?.state?.auth?.authStatus?.label
     const methods = session?.state?.auth_methods ?? []
     return (
@@ -226,7 +229,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
           <>
             {signIn && <Button size="sm" hint={addedName ? undefined : `Opens the sign-in dialog; ${then}`} onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
             <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
-            {stopped && retryButton('secondary')}
+            {stopped && !conversationWaits && retryButton('secondary')}
             <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
           </>
         }
@@ -237,7 +240,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
             {signedOut.login_blocks_launch && <p className="mt-1 font-code text-ui-sm break-words">{signedOut.login_problem}</p>}
           </>
         ) : own && added && signIn ? (
-          <p>{label ? `${label}. ` : ''}This session keeps its old sign-in until it ends. Sign in to {addedName} again, then start a new session on {addedName}, or log in from a terminal in this session and {stopped ? 'choose Retry Enhanced' : 'send your message again'}.</p>
+          <p>{label ? `${label}. ` : ''}This session keeps its old sign-in until it ends. Sign in to {addedName} again, then start a new session on {addedName}, or log in from a terminal in this session and {stopped ? `choose ${retryLabel}` : 'send your message again'}.</p>
         ) : own ? (
           <>
             <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>

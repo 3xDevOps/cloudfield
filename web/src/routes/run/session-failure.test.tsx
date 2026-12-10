@@ -163,6 +163,18 @@ describe('a launched session whose agent failed to start', () => {
     for (const name of ['Retry Enhanced', 'Open in Standard']) expect(screen.getByRole('button', { name })).toBeDefined()
   })
 
+  it('leaves a conversation the agent did not restore to its own form, and keeps the sign-in steps there', () => {
+    const lost = 'open the agent conversation: restore conversation sess-1: Session not found'
+    const view = renderCallout(failed(lost), { conversation_error: lost })
+    expect(view.container.textContent).toBe('')
+    view.unmount()
+    const refused = 'open the agent conversation: restore conversation sess-1: Authentication required'
+    renderCallout(failed(refused), { conversation_error: refused })
+    expect(screen.getByText('The agent is not signed in')).toBeDefined()
+    expect(screen.getByText(/then choose Retry\./)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Retry Enhanced' })).toBeNull()
+  })
+
   it('offers the sign-in steps when the agent refused the login', () => {
     renderCallout(failed('the agent refused: Authentication required; sign in again on the Agents page'))
     expect(screen.getByText('The agent is not signed in')).toBeDefined()

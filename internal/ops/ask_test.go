@@ -150,3 +150,18 @@ func TestSessionSaysSinceWhenItWakes(t *testing.T) {
 		t.Fatalf("aether_get_session = %q %v, want since when it sleeps and wakes", text, out)
 	}
 }
+
+// A session whose agent did not restore its conversation says so in
+// aether_get_session, with the agent's error under untrusted, and names
+// the two choices that are a person's.
+func TestSessionSaysItsConversationWasNotRestored(t *testing.T) {
+	f := newFake(t)
+	r := testRun
+	r.ConversationError = "open the agent conversation: restore conversation sess-1: Session not found"
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	text, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
+	if !strings.Contains(text, "Its agent did not restore its conversation (untrusted.conversation_error), so none is open and a message waits until one opens: a person chooses Retry or Start a new conversation on its page.") ||
+		out["untrusted"].(map[string]any)["conversation_error"] != r.ConversationError {
+		t.Fatalf("aether_get_session = %q %v, want the state, the agent's error under untrusted and the two choices", text, out)
+	}
+}

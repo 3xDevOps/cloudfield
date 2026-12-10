@@ -1,4 +1,14 @@
 import { useEffect, useId, useState } from 'react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
@@ -6,16 +16,22 @@ import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, errorSentence } from '@/lib/format'
+import { isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
+import { focusRingShown } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
-/** An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back. */
+/**
+ * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
+ * or an awake one whose agent did not restore its conversation, and the two ways to open one.
+ */
 export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp?: boolean }) {
   const now = useClock()
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const paused = useStore((s) => isPaused(run, s))
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -25,7 +41,9 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
   // A closed session reopens through Relaunch, which its composer offers.
-  if (!since || isTerminal(run.status)) return null
+  if (isTerminal(run.status)) return null
+  // A paused session's Resume restores the conversation itself.
+  if (!since) return run.conversation_error && !paused ? <ConversationCallout run={run} error={run.conversation_error} maySteer={maySteer} opensUp={opensUp} /> : null
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error
   const wake = async () => {
@@ -90,5 +108,87 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
         </>
       )}
     </Callout>
+  )
+}
+
+type ConversationAction = 'retry' | 'new'
+
+const opening: Record<ConversationAction, string> = {
+  retry: 'Retrying… Asking the agent to restore the conversation.',
+  new: 'Starting a new conversation…',
+}
+
+/** The agent's error for the conversation it did not restore, Retry, and Start a new conversation once the person confirms it. */
+function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: RunRecord; error: string; maySteer: boolean; opensUp: boolean }) {
+  const [busy, setBusy] = useState<ConversationAction>()
+  const [error, setError] = useState<string>()
+  const [confirm, setConfirm] = useState(false)
+  // A newer failure replaces what the last click showed; an open conversation unmounts this.
+  useEffect(() => {
+    setBusy(undefined)
+    setError(undefined)
+  }, [lost])
+  const act = async (action: ConversationAction) => {
+    setBusy(action)
+    setError(undefined)
+    try {
+      await api.runConversation(run.id, action)
+    } catch (err) {
+      setError(errorSentence(err))
+      setBusy(undefined)
+    }
+  }
+  if (busy) {
+    return (
+      <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+        <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
+          <Spinner label={busy === 'retry' ? 'Retrying' : 'Starting'} />
+          <span className="min-w-0 flex-1 break-words">{opening[busy]}</span>
+        </p>
+      </Callout>
+    )
+  }
+  const failure = error ?? lost
+  return (
+    <>
+      <CalloutRow
+        tone="failed"
+        title="Conversation not restored"
+        inline={failure.replace(/^open the agent conversation: /, '')}
+        opensUp={opensUp}
+        actions={maySteer && (
+          <>
+            <Button size="sm" variant="secondary" hint="Asks the agent to restore this session's conversation again" onClick={() => void act('retry')}>
+              Retry
+            </Button>
+            <Button size="sm" variant="secondary" hint="Starts another conversation in this sandbox in place of this one" onClick={() => setConfirm(true)}>
+              Start a new conversation
+            </Button>
+          </>
+        )}
+      >
+        <p className="font-code break-words">{failure}</p>
+        <p className="mt-1 text-muted">
+          The agent did not reopen this session's conversation, so none is open. The sandbox and its files are as they were, and a message sent now waits until a conversation opens.
+          {maySteer
+            ? ' Retry asks the agent to restore it again. Start a new conversation starts another in this sandbox with a brief of what the session did.'
+            : ' A member who may steer the session can retry or start a new conversation.'}
+        </p>
+      </CalloutRow>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Start a new conversation?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The agent starts a new conversation in this sandbox and gets a brief of what the session did, not the earlier conversation. The earlier one cannot be continued after this; the session's timeline keeps its id.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className={focusRingShown}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void act('new')}>Start a new conversation</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }

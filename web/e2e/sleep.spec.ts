@@ -1,8 +1,15 @@
 // An idle Enhanced Claude Code session against a real server with a short
 // --run-sleep-after: its container stops, the Chat view says since when it
 // sleeps, and a message or Wake starts it again into the same conversation.
+// Then an Enhanced session whose agent cannot restore its conversation:
+// the sandbox stays up, and only a person's Retry or Start a new
+// conversation opens one.
 
+import { execFileSync } from 'node:child_process'
+import { rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { expect, test } from './fixtures'
+import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
@@ -50,4 +57,65 @@ test('an idle session falls asleep, shows since when, and Wake brings it back', 
   await expect(page.locator('[data-slot="callout"]').filter({ hasText: 'Waking…', visible: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('waking-desktop.png'), animations: 'disabled' })
   await expect.poll(async () => (await read()).asleep_since === undefined || undefined, { timeout: 60_000 }).toBe(true)
+})
+
+test.describe('a conversation the agent did not restore', () => {
+  // The session must stay awake until its agent is killed.
+  test.use({ serverOptions: { args: ['--poll-interval', '1s'] } })
+
+  test('waits with the agent\'s error for Retry or Start a new conversation, at desktop and phone width', async ({ page, aether }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const alice = await aether.member('alice')
+    const repo = await aether.seedRepo('project')
+    await seedWorkspace(alice, aether.server, repo)
+    const aliceID = await memberID(alice)
+    aether.installClaudeACPMock(aliceID)
+    const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+    const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo' })
+    const read = async () => (await alice.api.rpc<{ run: { status: string; conversation_error?: string } }>('run.get', { run_id: run.id })).run
+
+    await page.goto(`${alice.url}&run=${run.id}`)
+    const log = page.getByRole('log', { name: 'Chat' })
+    const answer = log.getByText('The totals now round to cents before they are returned.')
+    await expect(answer).toBeVisible({ timeout: 60_000 })
+
+    // The agent's conversation files are gone when its killed process starts again.
+    const lost = path.join(aether.server.memberHome(aliceID), '.acp-mock-lost')
+    writeFileSync(lost, '')
+    execFileSync('docker', ['exec', runContainer(run.id), 'pkill', 'claude-agent'], { timeout: 15_000 })
+    const form = page.locator('[data-slot="callout"]').filter({ hasText: 'Conversation not restored', visible: true })
+    await expect(form).toBeVisible({ timeout: 60_000 })
+    await expect(form).toContainText('Session not found')
+    const waiting = await read()
+    expect(waiting.status).toBe('needs-attention')
+    expect(waiting.conversation_error).toMatch(/^open the agent conversation: restore conversation .+: .*Session not found/)
+    for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect(form.getByRole('button', { name: 'Start a new conversation' })).toBeInViewport()
+      await page.screenshot({ path: testInfo.outputPath(`conversation-not-restored-${name}.png`), animations: 'disabled' })
+    }
+
+    // A retry the agent refuses again shows its error and both choices again.
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await form.getByRole('button', { name: 'Retry' }).click()
+    await expect(form.getByRole('button', { name: 'Retry' })).toBeEnabled({ timeout: 60_000 })
+    await expect(form).toContainText('Session not found')
+    await expect(form.getByRole('button', { name: 'Start a new conversation' })).toBeVisible()
+
+    // On a phone, a new conversation replaces the earlier one once confirmed, and answers.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await form.getByRole('button', { name: 'Start a new conversation' }).click()
+    const confirm = page.getByRole('alertdialog', { name: 'Start a new conversation?' })
+    await expect(confirm).toContainText('The earlier one cannot be continued after this')
+    await page.screenshot({ path: testInfo.outputPath('start-a-new-conversation-390.png'), animations: 'disabled' })
+    await confirm.getByRole('button', { name: 'Start a new conversation' }).click()
+    await expect(form).toBeHidden({ timeout: 60_000 })
+    await expect.poll(async () => (await read()).conversation_error ?? '', { timeout: 30_000 }).toBe('')
+    rmSync(lost)
+    const answered = await answer.count()
+    const box = page.getByRole('combobox', { name: 'Message the agent' })
+    await box.fill('demo')
+    await box.press('Enter')
+    await expect(answer).toHaveCount(answered + 1, { timeout: 60_000 })
+  })
 })

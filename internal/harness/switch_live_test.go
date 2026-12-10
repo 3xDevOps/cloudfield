@@ -161,10 +161,9 @@ func startLiveACP(ctx context.Context, t *testing.T, agent liveAgent, dir, sessi
 		}
 	})
 	s, err := acphost.Start(ctx, stdout, stdin, acphost.Config{
-		LogPath:        filepath.Join(t.TempDir(), "run.items.jsonl"),
-		Cwd:            dir,
-		SessionID:      session,
-		RequireRestore: session != "",
+		LogPath:   filepath.Join(t.TempDir(), "run.items.jsonl"),
+		Cwd:       dir,
+		SessionID: session,
 	})
 	if err != nil {
 		t.Fatalf("open the ACP session: %v\nstderr: %s", err, stderr.String())

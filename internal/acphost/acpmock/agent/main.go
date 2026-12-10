@@ -5,12 +5,17 @@
 // ACP_MOCK_BALLAST_MIB makes it hold that many mebibytes, as a real agent's
 // process holds memory. ACP_MOCK_SESSION_NEW_MS makes it take that many
 // milliseconds to answer session/new, as a real agent takes time to.
+// A file named .acp-mock-lost in $HOME when it starts makes it fail every
+// session/resume and session/load, as an agent does whose conversation
+// files are gone.
 package main
 
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
@@ -31,6 +36,10 @@ func main() {
 	fix.Timing = os.Stderr
 	if ms, _ := strconv.Atoi(os.Getenv("ACP_MOCK_SESSION_NEW_MS")); ms > 0 {
 		fix.SessionNewDelay = time.Duration(ms) * time.Millisecond
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".acp-mock-lost")); err == nil {
+		fix.LoseSessions = new(atomic.Bool)
+		fix.LoseSessions.Store(true)
 	}
 	if mib, _ := strconv.Atoi(os.Getenv("ACP_MOCK_BALLAST_MIB")); mib > 0 {
 		ballast = make([]byte, mib<<20)
