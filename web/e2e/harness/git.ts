@@ -19,12 +19,17 @@ const wideLine = `wide-line-${'x'.repeat(400)}`
 /**
  * The deterministic agent the `fake` harness runs, committed to the seed
  * repository the way the Go integration suite commits it. The leading sleep
- * keeps its first output behind the supervisor's attach point.
+ * keeps its first output behind the supervisor's attach point. Like the Go
+ * suite's agent it then waits for a line, so a Standard session's agent runs
+ * until something types one; a background session has no one to type, so
+ * its agent ends after its work.
  */
 const agentScript = `sleep 1
 echo agent-ready
 printf 'hello-from-agent\\n' > result.txt
 printf '${wideLine}\\n' >> result.txt
+[ -n "$AETHER_BACKGROUND" ] || read line
+echo "got:$line"
 `
 
 /** git with a fixed identity, so a fresh HOME needs no gitconfig. */

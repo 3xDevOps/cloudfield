@@ -37,7 +37,7 @@ async function openFirstRun(page: Page, aether: Aether): Promise<void> {
   await wizard.firstRun.launch('claude', task)
 
   await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
-  // The fake agent exits, but the interactive run keeps its supervised shell.
+  // The fake agent waits for input, so the run stays Working.
   await expect(page.locator('.xterm-rows:not([data-aether-frozen-view] *)')).toContainText('agent-ready')
   await expect(page.locator('header').filter({ hasText: task })).toContainText('Working')
 }
