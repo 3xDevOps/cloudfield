@@ -761,6 +761,9 @@ func (s *Scheduler) clampRetainedDeadlineLocked(r *domain.Run, sc *sidecar) erro
 // supervision. Runs recover concurrently, so one slow reconnect does not
 // hold up the others.
 func (s *Scheduler) recoverRuns(ctx context.Context) error {
+	if err := s.copyAgentCosts(ctx); err != nil {
+		return err
+	}
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
@@ -831,6 +834,35 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	// staged bridge binaries; anything they no longer name is a build no
 	// container holds.
 	s.collectStagedBridges()
+	return nil
+}
+
+// copyAgentCosts moves the cost an older server kept in a session's record
+// to the session's row where the row has none, before anything writes the
+// record again without it. Only a cost above zero is copied: a record this
+// server wrote has no cost, which must not read as a charged zero.
+func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
+	files, err := os.ReadDir(s.cfg.StateDir)
+	if err != nil {
+		return fmt.Errorf("scheduler: recovery: list session records: %w", err)
+	}
+	for _, f := range files {
+		if f.IsDir() || filepath.Ext(f.Name()) != ".json" {
+			continue
+		}
+		run := domain.RunID(strings.TrimSuffix(f.Name(), ".json"))
+		sc, err := s.readSidecar(run)
+		if err != nil || sc.AgentCost <= 0 {
+			continue
+		}
+		_, known, err := s.cfg.Store.RunAgentCost(ctx, run)
+		if err == nil && !known {
+			err = s.cfg.Store.SetRunAgentCost(ctx, run, sc.AgentCost)
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("scheduler: recovery: copy the charged cost of %s: %w", run, err)
+		}
+	}
 	return nil
 }
 
@@ -2233,7 +2265,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		agentSessionID:   sc.AgentSessionID,
 		conversationErr:  sc.ConversationError,
 		resumable:        sc.Resumable,
-		agentCost:        sc.AgentCost,
 		agentExec:        sc.AgentExec,
 		agentKeeper:      sc.AgentKeeper,
 		switchIntent:     sc.Switch,

@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -539,6 +540,28 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		if err := os.Remove(s.sidecarPath(run)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("scheduler: delete session sidecar: %w", err)
+		}
+		if err := s.removeVMDatabases(run); err != nil {
+			return err
+		}
+		r, err := s.cfg.Store.GetRun(cleanupCtx, run)
+		if err != nil {
+			return fmt.Errorf("scheduler: read session %s before deleting its conversation: %w", run, err)
+		}
+		profile, _ := harness.Lookup(r.Harness)
+		// An isolated session's agent wrote a throwaway copy of the home, so
+		// the id it reported names nothing there that is its own.
+		if id := r.HarnessSessionID; s.cfg.Homes != nil && r.Permission != domain.PermissionIsolated && len(profile.ConversationFiles) > 0 && domain.ValidAgentSessionID(id) {
+			// A CLI's picker can open one session's conversation in another.
+			shared, err := s.cfg.Store.AgentSessionRecordedElsewhere(cleanupCtx, run, id)
+			if err != nil {
+				return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
+			}
+			if !shared {
+				if err := s.cfg.Homes.RemoveConversation(r.HomeMember(), profile.ConversationFiles, harness.SessionPlaceholder, id); err != nil {
+					return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
+				}
+			}
 		}
 		if deleteRows == nil {
 			return nil

@@ -3,14 +3,19 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
@@ -27,40 +32,81 @@ func (b *failFirstCost) Publish(ctx context.Context, e events.Event) (events.Eve
 	return b.Bus.Publish(ctx, e)
 }
 
+// charged waits for run's next run.cost event and checks its tokens and
+// amount.
+func charged(t *testing.T, sub events.Subscription, run domain.RunID, when string, in int64, usd float64) {
+	t.Helper()
+	timeout := time.After(waitTimeout)
+	for {
+		select {
+		case ev := <-sub.Events():
+			p, ok := ev.Payload.(events.RunCostPayload)
+			if !ok || ev.RunID != run {
+				continue
+			}
+			if !p.Metered || !p.Increment || p.InputTokens != in || math.Abs(p.CostUSD-usd) > 1e-9 {
+				t.Fatalf("%s: run.cost %+v, want %d input tokens and %v", when, p, in, usd)
+			}
+			return
+		case <-timeout:
+			t.Fatalf("%s: no run.cost event", when)
+		}
+	}
+}
+
+// savedCost waits for the run's row to record want as the cost it was
+// charged.
+func (e *testEnv) savedCost(t *testing.T, run domain.RunID, want float64) {
+	t.Helper()
+	waitFor(t, "the charged total on the session's row", func() bool {
+		cost, known, err := e.db.RunAgentCost(t.Context(), run)
+		return err == nil && known && math.Abs(cost-want) < 1e-9
+	})
+}
+
+// reportCost makes the mock agent report usd as its running cost at each
+// turn's end.
+func (r *acpRuntime) reportCost(usd string) {
+	updates := slices.Clone(r.fixture.Prompt.Updates)
+	for i, u := range updates {
+		updates[i] = bytes.Replace(u, []byte(`"amount": 0.34183850000000005`), []byte(`"amount": `+usd), 1)
+	}
+	r.fixture.Prompt.Updates = updates
+}
+
+func (s *Scheduler) chargeSpend(t *testing.T, run domain.RunID, sp acphost.Spend) {
+	t.Helper()
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	if entry == nil {
+		t.Fatalf("session %s is not supervised", run)
+	}
+	s.acp.charge(entry, sp)
+}
+
+// forgetCostRow makes the session's row a row from before the server
+// recorded the cost.
+func (e *testEnv) forgetCostRow(t *testing.T, run domain.RunID) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err = raw.ExecContext(t.Context(), `UPDATE runs SET agent_cost = NULL WHERE id = ?`, run); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An Enhanced run is charged what the agent's running cost adds to the total
-// in the run's sidecar, which moves only once a charge is published: a failed
+// on the run's row, which moves only once a charge is published: a failed
 // publish is charged with the next total, a stale total adds nothing, and a
 // restored session is charged only what its next total adds.
 func TestEnhancedRunChargesWhatTheRunningCostAdds(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t, func(cfg *Config) { cfg.Bus = &failFirstCost{Bus: cfg.Bus} })
 	sub := e.subscribe(t)
-	charged := func(when string, in int64, usd float64) {
-		t.Helper()
-		timeout := time.After(waitTimeout)
-		for {
-			select {
-			case ev := <-sub.Events():
-				p, ok := ev.Payload.(events.RunCostPayload)
-				if !ok {
-					continue
-				}
-				if !p.Metered || !p.Increment || p.InputTokens != in || math.Abs(p.CostUSD-usd) > 1e-9 {
-					t.Fatalf("%s: run.cost %+v, want %d input tokens and %v", when, p, in, usd)
-				}
-				return
-			case <-timeout:
-				t.Fatalf("%s: no run.cost event", when)
-			}
-		}
-	}
-	saved := func(s *Scheduler, run domain.RunID, want float64) {
-		t.Helper()
-		waitFor(t, "the charged total in the sidecar", func() bool {
-			sc, err := s.readSidecar(run)
-			return err == nil && math.Abs(sc.AgentCost-want) < 1e-9
-		})
-	}
 	const turnTokens = 2 + 10202 + 16905
 
 	run := e.launchACP(t, "say pong")
@@ -68,23 +114,16 @@ func TestEnhancedRunChargesWhatTheRunningCostAdds(t *testing.T) {
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "again"}, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	charged("the turn after a failed publish", 2*turnTokens, 0.3418385)
-	saved(e.sched, run.ID, 0.3418385)
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	e.sched.mu.Unlock()
-	e.sched.acp.charge(entry, acphost.Spend{InputTokens: 1, Total: 0.2})
-	saved(e.sched, run.ID, 0.3418385)
+	charged(t, sub, run.ID, "the turn after a failed publish", 2*turnTokens, 0.3418385)
+	e.savedCost(t, run.ID, 0.3418385)
+	e.sched.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 0.2})
+	e.savedCost(t, run.ID, 0.3418385)
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
 	rt.dropAdapters(t)
 
-	updates := slices.Clone(rt.fixture.Prompt.Updates)
-	for i, u := range updates {
-		updates[i] = bytes.Replace(u, []byte(`"amount": 0.34183850000000005`), []byte(`"amount": 0.5`), 1)
-	}
-	rt.fixture.Prompt.Updates = updates
+	rt.reportCost("0.5")
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
@@ -98,6 +137,142 @@ func TestEnhancedRunChargesWhatTheRunningCostAdds(t *testing.T) {
 	if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "again"}, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	charged("the turn after the restart", turnTokens, 0.5-0.3418385)
-	saved(s2, run.ID, 0.5)
+	charged(t, sub, run.ID, "the turn after the restart", turnTokens, 0.5-0.3418385)
+	e.savedCost(t, run.ID, 0.5)
+}
+
+// The total a session was last charged is on its row, not in its record, so
+// a server that restores the conversation charges only what the agent's
+// next total adds.
+func TestTheCostBaselineSurvivesALostSidecar(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	rt.reportCost("2")
+	sub := e.subscribe(t)
+	run := e.launchACP(t, "say pong")
+	charged(t, sub, run.ID, "a total of 2", 2+10202+16905, 2)
+	e.sched.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 40})
+	charged(t, sub, run.ID, "a total of 40", 1, 38)
+	e.savedCost(t, run.ID, 40)
+	s2 := e.restartAfter(t, func() {
+		rt.dropAdapters(t)
+		record, err := os.ReadFile(e.sched.sidecarPath(run.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err = json.Unmarshal(record, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if cost, ok := fields["agent_cost"]; ok {
+			t.Fatalf("the session's record keeps the charged cost %s", cost)
+		}
+	})
+	waitFor(t, "the restored session", func() bool { return s2.acp.session(run.ID) != nil })
+	s2.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 40.30})
+	charged(t, sub, run.ID, "a total of 40.30 after the restart", 1, 0.30)
+	e.savedCost(t, run.ID, 40.30)
+}
+
+// A row from before the server recorded the cost takes it, once, from the
+// record an older server kept it in. With no cost there, the agent's first
+// total is taken as what the session was charged, and charges nothing.
+func TestACostTheRowDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		record float64
+		// first is what the agent's first total after the restart charges.
+		first float64
+	}{
+		{name: "an older server's record", record: 30, first: 0.25},
+		{name: "no cost anywhere", first: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, rt := newACPEnv(t)
+			sub := e.subscribe(t)
+			run := e.launchACP(t, "say pong")
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			charged(t, sub, run.ID, "the task's turn", 2+10202+16905, 0.3418385)
+			s2 := e.restartAfter(t, func() {
+				rt.dropAdapters(t)
+				e.forgetCostRow(t, run.ID)
+				if tc.record != 0 {
+					e.writeOlderRecordCost(t, run.ID, tc.record)
+				}
+			})
+			waitFor(t, "the restored session", func() bool { return s2.acp.session(run.ID) != nil })
+			s2.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.25})
+			if tc.first != 0 {
+				charged(t, sub, run.ID, "the first total after the restart", 1, tc.first)
+			}
+			e.savedCost(t, run.ID, 30.25)
+			s2.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.5})
+			charged(t, sub, run.ID, "the next total", 1, 0.25)
+			if tc.record == 0 {
+				return
+			}
+			e.writeOlderRecordCost(t, run.ID, 7)
+			if err := s2.copyAgentCosts(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			e.savedCost(t, run.ID, 30.5)
+		})
+	}
+}
+
+// writeOlderRecordCost writes cost into the session's record, as an older
+// server kept it there.
+func (e *testEnv) writeOlderRecordCost(t *testing.T, run domain.RunID, cost float64) {
+	t.Helper()
+	path := e.sched.sidecarPath(run)
+	record, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err = json.Unmarshal(record, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["agent_cost"] = cost
+	if record, err = json.Marshal(fields); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A claimed spare opens a new conversation, which is charged from zero even
+// when the spare's row does not know what it was charged.
+func TestAClaimedSpareIsChargedItsWholeFirstTurn(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	waitItems(t, e.sched, first.ID, "the first task's turn", turnEnded("end_turn", 1))
+	spare := e.waitSpare(t)
+	e.forgetCostRow(t, spare)
+	sub := e.subscribe(t)
+	if claimed := e.launchClaude(t, "say pong", domain.LaunchOptions{}); claimed.ID != spare {
+		t.Fatalf("the launch made %s, want the spare %s", claimed.ID, spare)
+	}
+	charged(t, sub, spare, "the claimed task's turn", 2+10202+16905, 0.3418385)
+	e.savedCost(t, spare, 0.3418385)
+}
+
+// A new conversation a Standard session's agent reports counts its cost from
+// zero on the session's row, so an Enhanced open of it later charges all of
+// its total.
+func TestANewStandardConversationCountsItsCostFromZero(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "fix it")
+	if err := e.db.SetRunAgentCost(t.Context(), run.ID, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.savedCost(t, run.ID, 0)
 }

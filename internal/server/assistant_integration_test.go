@@ -697,7 +697,7 @@ func TestIntegrationAssistantRefusesTimers(t *testing.T) {
 		t.Fatalf("assistant.start: %v", perr)
 	}
 	settings := filepath.Join(env.data, "assistant", string(env.member.ID), "policy", "claude-code", "managed-settings.json")
-	if b, err := os.ReadFile(settings); err != nil || string(b) != `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}` {
+	if b, err := os.ReadFile(settings); err != nil || string(b) != `{"cleanupPeriodDays":3650,"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}` {
 		t.Fatalf("managed settings = %s, %v", b, err)
 	}
 	frames := env.watch(ctx, 0)

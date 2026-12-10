@@ -108,7 +108,7 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		t.Errorf("missing mounts %+v", want)
 	}
 	for dir, files := range map[string]map[string]string{
-		filepath.Join(member, "policy", "claude-code"): {"managed-settings.json": `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}`},
+		filepath.Join(member, "policy", "claude-code"): {"managed-settings.json": `{"cleanupPeriodDays":3650,"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}`},
 		filepath.Join(member, "policy", "codex"):       {},
 	} {
 		entries, readErr := os.ReadDir(dir)

@@ -541,10 +541,11 @@ type sidecar struct {
 	CoordDir         string     `json:"coord_dir,omitempty"`
 	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
-	// the agent's status reports, and AgentCost that session's running cost
-	// as of the latest spend the run was charged. AgentExec is the managed
-	// exec of a driver that hosts the agent outside the primary PTY, which
-	// every reattach stops before starting a fresh one.
+	// the agent's status reports. AgentCost is only read: an older server
+	// kept that session's charged cost here, and the session's row has it
+	// now (store.RunAgentCost). AgentExec is the managed exec of a driver
+	// that hosts the agent outside the primary PTY, which every reattach
+	// stops before starting a fresh one.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
 	// ConversationError is why the conversation AgentSessionID names is
 	// not open: an Enhanced agent did not restore it, or a Standard
@@ -672,7 +673,6 @@ func (e *supervised) sidecar() sidecar {
 		AgentSessionID:      e.agentSessionID,
 		ConversationError:   e.conversationErr,
 		Resumable:           e.resumable,
-		AgentCost:           e.agentCost,
 		AgentExec:           e.agentExec,
 		AgentKeeper:         e.agentKeeper,
 		Switch:              e.switchIntent,
@@ -816,7 +816,6 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 	s.releaseCoordination(run)
 	s.removeScratch(string(run))
 	s.removeAccountConfig(run)
-	s.removeVMDatabases(run)
 	if s.ompFront != nil {
 		s.ompFront.Close(string(run))
 	}

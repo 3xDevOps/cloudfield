@@ -36,7 +36,7 @@ const AssistantInstallPath = "/opt/aether-assistant"
 // assistant container mounts a server directory over each, read-only, so
 // neither the image nor the agent supplies one.
 var assistantPolicyPaths = map[string]map[string][]byte{
-	"/etc/claude-code": {"managed-settings.json": assistantClaudeSettings},
+	claudeSettingsPath: {"managed-settings.json": assistantClaudeSettings},
 	"/etc/codex":       {},
 }
 
@@ -47,7 +47,7 @@ var AssistantDeniedTools = []string{"ScheduleWakeup", "CronCreate"}
 // assistantClaudeSettings is the managed-settings.json Claude Code reads in
 // /etc/claude-code.
 var assistantClaudeSettings = func() []byte {
-	b, err := json.Marshal(map[string]any{"permissions": map[string]any{"deny": AssistantDeniedTools}})
+	b, err := json.Marshal(map[string]any{"cleanupPeriodDays": claudeCleanupPeriodDays, "permissions": map[string]any{"deny": AssistantDeniedTools}})
 	if err != nil {
 		panic(err)
 	}
@@ -105,16 +105,16 @@ func assistantPolicyDir(root string, member domain.MemberID, containerPath strin
 	return filepath.Join(root, string(member), "policy", path.Base(containerPath))
 }
 
-// writeAssistantPolicy writes files into dir. A running assistant container
-// mounts dir, so a file is replaced only when it changed, and by a rename.
+// writeAssistantPolicy writes files into dir. A running container mounts
+// dir, so a file is replaced only when it changed, and by a rename.
 // The container's user is not the server's, and MkdirAll and WriteFile apply
 // the process umask, so the modes are set explicitly.
 func writeAssistantPolicy(dir string, files map[string][]byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("scheduler: create the assistant's managed settings: %w", err)
+		return fmt.Errorf("scheduler: create the managed settings in %s: %w", dir, err)
 	}
 	if err := os.Chmod(dir, 0o755); err != nil {
-		return fmt.Errorf("scheduler: open the assistant's managed settings to its user: %w", err)
+		return fmt.Errorf("scheduler: open the managed settings in %s to the container's user: %w", dir, err)
 	}
 	for name, b := range files {
 		p := filepath.Join(dir, name)
@@ -124,13 +124,13 @@ func writeAssistantPolicy(dir string, files map[string][]byte) error {
 			}
 		}
 		if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
+			return fmt.Errorf("scheduler: write the managed settings %s: %w", p, err)
 		}
 		if err := os.Chmod(p+".tmp", 0o644); err != nil {
-			return fmt.Errorf("scheduler: open the assistant's managed settings to its user: %w", err)
+			return fmt.Errorf("scheduler: open the managed settings %s to the container's user: %w", p, err)
 		}
 		if err := os.Rename(p+".tmp", p); err != nil {
-			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
+			return fmt.Errorf("scheduler: write the managed settings %s: %w", p, err)
 		}
 	}
 	return nil

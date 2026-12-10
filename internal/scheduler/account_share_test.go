@@ -158,8 +158,8 @@ func TestSharedLaunchMountsOnlyTheOwnersLogin(t *testing.T) {
 		dir            bool
 		mounts         int
 	}{
-		{"claude", ".claude/.credentials.json", false, 6},
-		{"omp", ".omp/agent", true, 7},
+		{"claude", ".claude/.credentials.json", false, 7},
+		{"omp", ".omp/agent", true, 8},
 	} {
 		run, err := e.launch(t, tc.harness)
 		if err != nil {
@@ -219,7 +219,7 @@ func TestSharedLaunchMountsOnlyTheOwnersLogin(t *testing.T) {
 		t.Fatalf("owner Launch: %v", err)
 	}
 	spec := e.rt.byName(string(own.ID)).spec
-	if spec.Image != ownerImage || len(spec.Mounts) != 6 ||
+	if spec.Image != ownerImage || len(spec.Mounts) != 7 ||
 		spec.Mounts[0] != (runtime.Mount{HostPath: e.ownerHome, ContainerPath: "/root"}) ||
 		slices.ContainsFunc(subpathMounts(spec), func(m runtime.Mount) bool { return m.HostPath != e.ownerHome }) {
 		t.Fatalf("own launch = image %q mounts %+v, want %q and only the owner's home, pins and cache", spec.Image, spec.Mounts, ownerImage)
@@ -238,7 +238,7 @@ func TestSharedLaunchWithoutOwnerLogin(t *testing.T) {
 		t.Fatalf("fake Launch: %v", err)
 	}
 	spec := e.rt.byName(string(run.ID)).spec
-	if len(spec.Mounts) != 6 || spec.Mounts[0].HostPath != e.adaHome {
+	if len(spec.Mounts) != 7 || spec.Mounts[0].HostPath != e.adaHome {
 		t.Fatalf("fake mounts = %+v, want only launcher's home, its pins and cache", spec.Mounts)
 	}
 	e.assertOwnerExposedOnlyAt(t, spec)
@@ -469,7 +469,7 @@ func TestSharedLaunchNonRootOwnershipAndReservation(t *testing.T) {
 	}
 	spec := e.rt.byName(string(run.ID)).spec
 	want := runtime.Mount{HostPath: e.ownerHome, Subpath: ".claude/.credentials.json", ContainerPath: "/home/aether/.claude/.credentials.json"}
-	if spec.User != "1000:1000" || len(spec.Mounts) != 6 || spec.Mounts[1] != want {
+	if spec.User != "1000:1000" || len(spec.Mounts) != 7 || spec.Mounts[1] != want {
 		t.Fatalf("spec user %q mounts %+v, want 1000:1000 and login %+v", spec.User, spec.Mounts, want)
 	}
 	if got := ownerOf(t, spec.Mounts[2].HostPath); spec.Mounts[2].ContainerPath != "/home/aether/.claude/.claude.json" || got != 1000 {

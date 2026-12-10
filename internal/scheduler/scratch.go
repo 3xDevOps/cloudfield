@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -69,8 +70,9 @@ func (s *Scheduler) removeScratch(name string) {
 	}
 }
 
-// sweepScratch removes scratch, account config and VM database directories
-// whose run or terminal no longer has a container to own them.
+// sweepScratch removes scratch and account config directories whose run or
+// terminal no longer has a container to own them, and a session's state
+// disk once the session's row is gone.
 func (s *Scheduler) sweepScratch(ctx context.Context) {
 	scratch, err := readRoot(s.scratchRoot())
 	if err != nil {
@@ -144,10 +146,16 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		if !orphan(entry) {
 			continue
 		}
-		if _, err := os.Stat(s.sidecarPath(domain.RunID(entry.Name()))); err == nil {
+		run := domain.RunID(entry.Name())
+		if _, err := s.cfg.Store.GetRun(ctx, run); !errors.Is(err, store.ErrNotFound) {
+			if err != nil {
+				slog.Warn("scheduler: scratch sweep: look up the session of a state disk", "run", run, "error", err)
+			}
 			continue
 		}
-		s.removeVMDatabases(domain.RunID(entry.Name()))
+		if err := s.removeVMDatabases(run); err != nil {
+			slog.Warn("scheduler: scratch sweep", "run", run, "error", err)
+		}
 	}
 }
 
