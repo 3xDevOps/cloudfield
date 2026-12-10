@@ -224,10 +224,10 @@ func TestIntegrationServerGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTerminalOutput(t, ctx, attach, &output, "got:ping-gw")
-	// A clean TUI harness exit keeps the supervisor's login shell available;
-	// the attach does not close and the run remains running until an
-	// explicit close.
-	waitTerminalOutput(t, ctx, attach, &output, "[cloudfield] harness exited with code 0")
+	// A clean TUI agent exit keeps the supervisor's login shell available;
+	// the attach does not close and the run stays open until an explicit
+	// close.
+	waitTerminalOutput(t, ctx, attach, &output, "[cloudfield] the agent exited with code 0")
 	if err := wsjson.Write(ctx, attach, protocol.DashAttachControl{
 		Type: protocol.DashAttachInput, Data: "printf 'gateway-login-shell-ready\\n'\r",
 	}); err != nil {
@@ -240,8 +240,8 @@ func TestIntegrationServerGateway(t *testing.T) {
 	if status := postJSON(t, web.URL+"/api/v1/run.get", string(getParams), &active); status != http.StatusOK {
 		t.Fatalf("run.get after harness exit status = %d", status)
 	}
-	if active.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("run status after harness exit = %q, want running", active.Run.Status)
+	if domain.RunStatus(active.Run.Status).Terminal() {
+		t.Fatalf("run status after the agent's exit = %q, want it open", active.Run.Status)
 	}
 	closeParams, _ := json.Marshal(protocol.RunCloseParams{
 		RunID: launched.Run.ID, Outcome: string(domain.RunMerged),

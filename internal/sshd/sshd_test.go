@@ -383,21 +383,23 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
-	opened           map[domain.RunID]map[domain.RunInputRequest]time.Time
-	held             []domain.RunID
-	loginProblem     string
-	err              error
-	addr             string
-	addrErr          error
-	addrStarted      chan<- struct{}
-	addrRelease      <-chan struct{}
-	addrCanceled     chan<- struct{}
-	relaunchStarted  chan<- struct{}
-	relaunchRelease  <-chan struct{}
-	terminalStarted  chan<- struct{}
-	terminalRelease  <-chan struct{}
-	launchStarted    chan<- struct{}
-	launchRelease    <-chan struct{}
+	// woken are the runs WakeRun was asked to wake.
+	woken           []domain.RunID
+	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
+	held            []domain.RunID
+	loginProblem    string
+	err             error
+	addr            string
+	addrErr         error
+	addrStarted     chan<- struct{}
+	addrRelease     <-chan struct{}
+	addrCanceled    chan<- struct{}
+	relaunchStarted chan<- struct{}
+	relaunchRelease <-chan struct{}
+	terminalStarted chan<- struct{}
+	terminalRelease <-chan struct{}
+	launchStarted   chan<- struct{}
+	launchRelease   <-chan struct{}
 	// reviewFrom, when set, is where Review reads the run it judges.
 	reviewFrom store.Store
 	// admitInto, when set, is where a launch writes its run row before it
@@ -906,8 +908,13 @@ func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor d
 	return f.record(fmt.Sprintf("conversation:%s:%s:%t", run, actor, anew))
 }
 
-func (f *fakeRuns) WakeRun(context.Context, domain.RunID, domain.MemberID) error { return nil }
-func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error              { return nil }
+func (f *fakeRuns) WakeRun(_ context.Context, run domain.RunID, _ domain.MemberID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.woken = append(f.woken, run)
+	return nil
+}
+func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error { return nil }
 
 func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), error) {
 	f.mu.Lock()

@@ -67,10 +67,16 @@ func (s *Scheduler) recordAgentSession(ctx context.Context, entry *supervised) {
 	entry.sessionMu.Lock()
 	defer entry.sessionMu.Unlock()
 	s.mu.Lock()
-	session := entry.agentSessionID
+	session, earlier := entry.agentSessionID, entry.replacedSession
+	entry.replacedSession = ""
 	s.mu.Unlock()
 	if err := s.cfg.Store.SetRunAgentSession(ctx, entry.runID, session); err != nil {
 		slog.Warn("scheduler: record the agent's session", "run", entry.runID, "error", err)
+		return
+	}
+	// The record follows the agent, and the timeline keeps what it held.
+	if earlier != "" && earlier != session {
+		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, "the agent's conversation is now "+session+"; the earlier one was "+earlier)
 	}
 }
 
@@ -339,6 +345,7 @@ func (s *Scheduler) recordReportedSessionLocked(entry *supervised, session strin
 	if session == "" || entry.launchMode != domain.LaunchTUI || session == entry.agentSessionID {
 		return false
 	}
+	entry.replacedSession = cmp.Or(entry.replacedSession, entry.agentSessionID)
 	entry.agentSessionID, entry.agentCost = session, 0
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist the agent's session", "run", entry.runID, "error", err)

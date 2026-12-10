@@ -50,7 +50,7 @@ test('the first run completes', async ({ page, aether }) => {
   // The agent's marker is pre-work output, not completion: only the
   // supervisor's exit line proves that the reusable login shell is ready.
   const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
-  await expect(terminal).toContainText('[cloudfield] harness exited with code 0', {
+  await expect(terminal).toContainText('[cloudfield] the agent exited with code 0', {
     timeout: 3 * 60 * 1000,
   })
 

@@ -1160,6 +1160,12 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	s.mu.Unlock()
 	s.publishAccount(ctx, run.ID, from)
 	s.startSupervision(entry)
+	if run.Mode == domain.LaunchTUI {
+		// The new container runs the agent, or the shell it left.
+		if _, err := s.syncTerminalNow(ctx, entry); err != nil {
+			slog.Warn("scheduler: read the moved session's terminal", "run", run.ID, "error", err)
+		}
+	}
 	if err := s.reopenDevelopment(ctx, run.ID); err != nil {
 		slog.Warn("scheduler: reopen the run's terminals", "run", run.ID, "error", err)
 	}

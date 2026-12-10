@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -29,6 +28,7 @@ type AgentDriver interface {
 // tuiDriver runs the agent as the child of the container's primary PTY.
 type tuiDriver struct {
 	pty PTYHost
+	s   *Scheduler
 }
 
 func (d tuiDriver) Start(ctx context.Context, entry *supervised, att runtime.Attachment) error {
@@ -48,8 +48,8 @@ func (d tuiDriver) LastActivity(run domain.RunID) time.Time {
 	return t
 }
 
-func (d tuiDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
-	return "", d.pty.Inject(ctx, ptyhost.RunSession(run.ID), member.DisplayName, member.Color, prompt.TextWithAttachments(), harness.SubmitSequence(run.Harness))
+func (d tuiDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, _ bool, delivered func(error)) (string, error) {
+	return d.s.typeOrHold(ctx, parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, delivered: delivered})
 }
 
 // Headless runs without Run.ACP host their one-shot agent on the primary PTY.
@@ -67,5 +67,5 @@ func (s *Scheduler) driver(acp bool) AgentDriver {
 	if acp {
 		return s.acp
 	}
-	return tuiDriver{pty: s.cfg.PTY}
+	return tuiDriver{pty: s.cfg.PTY, s: s}
 }

@@ -292,16 +292,20 @@ func init() { registerPayload[RunEffortPayload](TypeRunEffort) }
 // that it keeps them in memory, not yet saved to disk, and
 // WakeError is the last wake's failure while it stays asleep, and
 // WakeErrorSince when the wakes that failed without a break began.
-// ConversationError is why the agent did not restore the run's conversation,
-// set, asleep or awake, while none is open for want of a person's choice.
+// ConversationError is why the run's conversation is not open, set, asleep
+// or awake, while none is for want of a person's choice: an Enhanced
+// session's agent did not restore it, or a Standard session's terminal runs
+// a shell and not the agent. ConversationResumable says run.resume can
+// start a Standard session's agent on the conversation the run records.
 type RunSleepPayload struct {
-	AsleepSince       *time.Time `json:"asleep_since,omitempty"`
-	AsleepSaved       bool       `json:"asleep_saved,omitempty"`
-	AsleepInMemory    bool       `json:"asleep_in_memory,omitempty"`
-	Waking            bool       `json:"waking,omitempty"`
-	WakeError         string     `json:"wake_error,omitempty"`
-	WakeErrorSince    *time.Time `json:"wake_error_since,omitempty"`
-	ConversationError string     `json:"conversation_error,omitempty"`
+	AsleepSince           *time.Time `json:"asleep_since,omitempty"`
+	AsleepSaved           bool       `json:"asleep_saved,omitempty"`
+	AsleepInMemory        bool       `json:"asleep_in_memory,omitempty"`
+	Waking                bool       `json:"waking,omitempty"`
+	WakeError             string     `json:"wake_error,omitempty"`
+	WakeErrorSince        *time.Time `json:"wake_error_since,omitempty"`
+	ConversationError     string     `json:"conversation_error,omitempty"`
+	ConversationResumable bool       `json:"conversation_resumable,omitempty"`
 }
 
 func (RunSleepPayload) EventType() Type { return TypeRunSleep }

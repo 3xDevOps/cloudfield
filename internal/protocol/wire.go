@@ -105,10 +105,16 @@ type Run struct {
 	WakingSince    *string `json:"waking_since,omitempty"`
 	WakeError      string  `json:"wake_error,omitempty"`
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
-	// ConversationError is why the agent did not restore the session's
-	// conversation. While it is set the sandbox runs with no conversation
-	// open, and run.conversation retries the restore or starts a new one.
-	ConversationError string `json:"conversation_error,omitempty"`
+	// ConversationError is why the session's conversation is not open.
+	// While it is set the sandbox has no conversation open, and
+	// run.conversation opens one. An Enhanced session's agent did not
+	// restore it: retry restores it, new starts another. A Standard
+	// session's terminal runs a shell and not the agent: retry and
+	// run.resume start the agent on the conversation the session records,
+	// which ConversationResumable says Cloudfield can do, and new starts
+	// it on a new one.
+	ConversationError     string `json:"conversation_error,omitempty"`
+	ConversationResumable bool   `json:"conversation_resumable,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`

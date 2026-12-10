@@ -75,10 +75,13 @@ type SleepState struct {
 	// WakeErrorSince is when the wakes that failed without a break began,
 	// nil when they began before this server started.
 	WakeErrorSince *time.Time
-	// ConversationError is why the agent did not restore the run's
-	// conversation, set, asleep or awake, while none is open for want of a
-	// person's choice.
-	ConversationError string
+	// ConversationError is why the run's conversation is not open, set,
+	// asleep or awake, while none is for want of a person's choice: an
+	// Enhanced agent did not restore it, or a Standard session's terminal
+	// runs a shell and not the agent. ConversationResumable says Resume
+	// can start a Standard session's agent on the recorded conversation.
+	ConversationError     string
+	ConversationResumable bool
 }
 
 // Sleep reports run's sleep state; a run that is awake, or still falling
@@ -92,10 +95,10 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 		return SleepState{}
 	}
 	if !entry.asleep() {
-		return SleepState{ConversationError: entry.conversationErr}
+		return SleepState{ConversationError: entry.conversationErr, ConversationResumable: entry.resumable}
 	}
 	since := entry.asleepSince
-	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil || entry.sleeping && entry.wakeWaits, ConversationError: entry.conversationErr}
+	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil || entry.sleeping && entry.wakeWaits, ConversationError: entry.conversationErr, ConversationResumable: entry.resumable}
 	if waking := entry.wakingSince; state.Waking {
 		state.WakingSince = &waking
 	}
@@ -241,6 +244,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 	// Callers that ask while this wake runs share it and its counter.
 	if ctx.Value(autoWake{}) != nil {
 		timed = context.WithValue(timed, autoWake{}, true)
+	}
+	if ctx.Value(shellWake{}) != nil {
+		timed = context.WithValue(timed, shellWake{}, true)
 	}
 	waited := false
 	for {
@@ -508,7 +514,24 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	if err = s.recordAwake(entry); err != nil {
 		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
+	s.syncWoken(ctx, entry)
 	return how, nil
+}
+
+// syncWoken reads the terminal of a Standard session whose sandbox runs
+// again: a start from its disk ran the agent or a shell, and a call from
+// its supervisor may have been lost while it slept. Caller holds
+// entry.lifecycleMu.
+func (s *Scheduler) syncWoken(ctx context.Context, entry *supervised) {
+	s.mu.Lock()
+	standard := entry.launchMode == domain.LaunchTUI
+	s.mu.Unlock()
+	if !standard {
+		return
+	}
+	if _, err := s.syncTerminal(ctx, entry); err != nil {
+		slog.Warn("scheduler: read the terminal of a session that runs again", "run", entry.runID, "error", err)
+	}
 }
 
 // recordAwake records that entry woke, and leaves it asleep when the record
@@ -636,7 +659,7 @@ func (s *Scheduler) publishSleep(entry *supervised) {
 	s.publish(context.Background(), events.Event{
 		WorkspaceID: entry.workspaceID,
 		RunID:       entry.runID,
-		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError},
+		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError, ConversationResumable: state.ConversationResumable},
 	})
 }
 

@@ -69,7 +69,7 @@ type threadStatus struct {
 }
 
 func newAppServerDriver(s *Scheduler) *appServerDriver {
-	return &appServerDriver{tuiDriver: tuiDriver{pty: s.cfg.PTY}, s: s, runs: make(map[domain.RunID]*appServerRun)}
+	return &appServerDriver{tuiDriver: tuiDriver{pty: s.cfg.PTY, s: s}, s: s, runs: make(map[domain.RunID]*appServerRun)}
 }
 
 func (d *appServerDriver) Start(ctx context.Context, entry *supervised, att runtime.Attachment) error {
@@ -254,10 +254,16 @@ func (d *appServerDriver) serve(entry *supervised, r *appServerRun) {
 	case errors.Is(err, errAppServerPaused) || err != nil && paused:
 		return
 	case err != nil:
-		if !stopping {
-			slog.Warn("scheduler: connect to the run's Codex app-server", "run", entry.runID, "error", err)
-			d.report(entry, r, agentstatus.Report{State: agentstatus.Idle, Reason: appServerFailedReason + err.Error()})
+		if stopping {
+			return
 		}
+		slog.Warn("scheduler: connect to the run's Codex app-server", "run", entry.runID, "error", err)
+		// A terminal whose agent exited has no app-server, and the session
+		// says the agent is not running.
+		if runs, syncErr := d.s.syncTerminalNow(r.ctx, entry); syncErr == nil && !runs {
+			return
+		}
+		d.report(entry, r, agentstatus.Report{State: agentstatus.Idle, Reason: appServerFailedReason + err.Error()})
 		return
 	case stopping:
 		d.close(r)

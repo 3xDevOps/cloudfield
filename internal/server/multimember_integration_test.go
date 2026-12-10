@@ -402,22 +402,19 @@ func TestIntegrationMultiMember(t *testing.T) {
 	}
 	camAtt.waitOutput(t, "got:done")
 	// TUI clean exit enters the reusable login shell; prove it remains
-	// usable before explicitly closing the run.
-	camAtt.waitOutput(t, "[cloudfield] harness exited with code 0")
-	// Cam holds control, so this line is typed at once; Bo's "done" above
-	// already waited out collab.SteeringDelay.
-	if err := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: collab.ID, Message: "printf 'multimember-login-shell-%s\\n' ready", IdempotencyKey: "multimember-cam-login",
-	}, nil); err != nil {
-		t.Fatalf("run.inject login-shell probe: %v", err)
+	// usable before explicitly closing the run. Cam holds control and
+	// types there: a message would wait for the agent.
+	camAtt.waitOutput(t, "[cloudfield] the agent exited with code 0")
+	if _, err := camAtt.stdin.Write([]byte("printf 'multimember-login-shell-%s\\n' ready\n")); err != nil {
+		t.Fatalf("type the login-shell probe: %v", err)
 	}
 	camAtt.waitOutput(t, "multimember-login-shell-ready")
 	var active protocol.RunResult
 	if err := adaCtrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: collab.ID}, &active); err != nil {
 		t.Fatalf("run.get after harness exit: %v", err)
 	}
-	if active.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("collab run status after harness exit = %q, want running", active.Run.Status)
+	if domain.RunStatus(active.Run.Status).Terminal() {
+		t.Fatalf("collab run status after the agent's exit = %q, want it open", active.Run.Status)
 	}
 	var closed protocol.RunResult
 	if err := adaCtrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
@@ -479,7 +476,7 @@ func registerMultiMemberScripts(rt *e2eRuntime) {
 			c.output("got:" + line + "\r\n")
 		}
 		_ = os.WriteFile(filepath.Join(c.spec.WorktreeHostPath, "result.txt"), []byte("collab done\n"), 0o644)
-		c.output("[cloudfield] harness exited with code 0\r\n")
+		c.output("[cloudfield] the agent exited with code 0\r\n")
 		for {
 			line, ok := c.readStdinLine()
 			if !ok {

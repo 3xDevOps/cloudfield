@@ -1146,6 +1146,8 @@ type fakePTY struct {
 	pasteOff bool
 	// onAnnotate runs on every Annotate, before it records the annotation.
 	onAnnotate func(run domain.RunID, message string)
+	// onInject runs on every Inject, before it types the message.
+	onInject func(run domain.RunID, message string)
 }
 
 type fakePTYSession struct {
@@ -1373,6 +1375,12 @@ func (p *fakePTY) Annotate(_ context.Context, key ptyhost.SessionKey, actorName,
 
 func (p *fakePTY) Inject(_ context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error {
 	run, _ := key.Run()
+	p.mu.Lock()
+	hook := p.onInject
+	p.mu.Unlock()
+	if hook != nil {
+		hook(run, message)
+	}
 	p.mu.Lock()
 	sess, ok := p.sessions[key]
 	if ok {

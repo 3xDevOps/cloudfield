@@ -141,9 +141,8 @@ func TestKnowledgeAFailedSwitchToStandardOwesANotice(t *testing.T) {
 	}
 }
 
-// A closed Standard VM started from its disk gives the pack resolved once
-// for the relaunch in both the command that reopens its conversation and
-// the one that starts a new conversation when that fails. An agent that
+// A closed Standard VM started from its disk gives the pack resolved for
+// the relaunch in the command that reopens its conversation. An agent that
 // exits as it starts, leaving its login shell, was not given the pack.
 func TestKnowledgeADiskStartResolvesOnce(t *testing.T) {
 	for _, exited := range []bool{false, true} {
@@ -196,15 +195,9 @@ func diskStart(t *testing.T, exited bool) {
 		t.Fatalf("relaunch's delivery error %q; want the agent's exit", d.FileError)
 	}
 	command := sr.command(e.cid(t, run.ID))
-	next, err := os.ReadFile(filepath.Join(e.coord.root, string(run.ID), coordtransport.NextCommandName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(e.coord.root, string(run.ID))
-	for what, script := range map[string]string{"the resume": command[len(command)-1], "the new conversation": string(next)} {
-		if ran := ranCommand(script, dir); strings.Contains(script, firstLine(d.InlineBody)) || !strings.Contains(ran, firstLine(d.InlineBody)) || strings.Contains(ran, "<team-memory") {
-			t.Fatalf("%s is %q; want it to read the relaunch's pack from its file", what, script)
-		}
+	script := command[len(command)-1]
+	if ran := ranCommand(script, filepath.Join(e.coord.root, string(run.ID))); strings.Contains(script, firstLine(d.InlineBody)) || !strings.Contains(ran, firstLine(d.InlineBody)) || strings.Contains(ran, "<team-memory") {
+		t.Fatalf("the resume is %q; want it to read the relaunch's pack from its file", script)
 	}
 }
 

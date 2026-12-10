@@ -192,7 +192,7 @@ func TestStandardCommandNamesTheContainersSessionDir(t *testing.T) {
 	command := func() string {
 		t.Helper()
 		sw := modeSwitch{s: e.sched, c: e.sched.coordinationSeam(), entry: entry, run: run, profile: profile, cid: cid, session: "thread-1"}
-		if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
+		if _, _, _, _, err := sw.writeTerminal(t.Context(), sw.resume); err != nil {
 			t.Fatal(err)
 		}
 		return ranCommand(e.coord.fileBody(run.ID, coordtransport.NextCommandName), filepath.Join(e.coord.root, string(run.ID)))
@@ -225,6 +225,9 @@ func TestRelaunchedVMReadsTheNextCommandAtTheOldPath(t *testing.T) {
 	})
 	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
 	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].agentSessionID = "sess-1"
+	e.sched.mu.Unlock()
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}

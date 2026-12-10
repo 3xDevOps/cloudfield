@@ -100,11 +100,9 @@ func TestIntegrationChaosRebootSurvivingContainer(t *testing.T) {
 		t.Fatalf("run.inject after reboot: %v", err)
 	}
 	waitOutput(t, att, "got:resume-probe")
-	waitOutput(t, att, "[cloudfield] harness exited with code 0")
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: runID, Message: "printf 'reboot-login-shell-ready\\n'", IdempotencyKey: "reboot-login-1",
-	}, nil); err != nil {
-		t.Fatalf("run.inject in login shell after reboot: %v", err)
+	waitOutput(t, att, "[cloudfield] the agent exited with code 0")
+	if _, err := att.stdin.Write([]byte("printf 'reboot-login-shell-ready\\n'\n")); err != nil {
+		t.Fatalf("type in the login shell after reboot: %v", err)
 	}
 	waitOutput(t, att, "reboot-login-shell-ready")
 	att.close()
@@ -113,8 +111,8 @@ func TestIntegrationChaosRebootSurvivingContainer(t *testing.T) {
 	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: runID}, &active); err != nil {
 		t.Fatalf("run.get after harness exit: %v", err)
 	}
-	if active.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("run after harness exit = %q, want running in the login-shell loop",
+	if domain.RunStatus(active.Run.Status).Terminal() {
+		t.Fatalf("run after the agent's exit = %q, want it open in the login-shell loop",
 			active.Run.Status)
 	}
 	var finalized protocol.RunResult
@@ -240,11 +238,9 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	waitOutput(t, att, "got:resume-probe")
 	// The harness exits cleanly, but the TUI supervisor keeps the container
 	// alive in its reusable login-shell loop.
-	waitOutput(t, att, "[cloudfield] harness exited with code 0")
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: runID, Message: "printf 'reboot-login-shell-ready\\n'", IdempotencyKey: "reboot-login-2",
-	}, nil); err != nil {
-		t.Fatalf("run.inject in retained login shell: %v", err)
+	waitOutput(t, att, "[cloudfield] the agent exited with code 0")
+	if _, err := att.stdin.Write([]byte("printf 'reboot-login-shell-ready\\n'\n")); err != nil {
+		t.Fatalf("type in the retained login shell: %v", err)
 	}
 	waitOutput(t, att, "reboot-login-shell-ready")
 	att.close()
@@ -253,8 +249,8 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: runID}, &active); err != nil {
 		t.Fatalf("run.get after retained harness exit: %v", err)
 	}
-	if active.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("run after retained harness exit = %q, want running in the login-shell loop",
+	if domain.RunStatus(active.Run.Status).Terminal() {
+		t.Fatalf("run after the retained agent's exit = %q, want it open in the login-shell loop",
 			active.Run.Status)
 	}
 

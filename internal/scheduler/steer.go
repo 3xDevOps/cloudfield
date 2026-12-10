@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -657,8 +658,15 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		s.mu.Unlock()
 		return fmt.Errorf("%w: session is already paused", ErrInvalidTransition)
 	}
-	workspace, cid := entry.workspaceID, entry.containerID
+	workspace, cid, standard := entry.workspaceID, entry.containerID, entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
+	if standard {
+		// A frozen terminal cannot be read, so the record a message is
+		// held or typed by is brought in step first.
+		if _, err := s.syncTerminal(ctx, entry); err != nil {
+			slog.Warn("scheduler: read the terminal before the pause", "run", run, "error", err)
+		}
+	}
 	if s.cfg.Control != nil {
 		if _, err := s.cfg.Control.RevokeRunSurfaces(string(run), func() error { s.setPaused(entry, true); return nil }); err != nil {
 			return err
@@ -679,16 +687,69 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	return nil
 }
 
-// Resume thaws a paused run. Retained terminal containers reopen only through
-// Relaunch, which performs the admission checks for re-entry.
+var errNotPaused = fmt.Errorf("%w: session is not paused", ErrInvalidTransition)
+
+// errNoReturn refuses to bring back a conversation Cloudfield cannot
+// reopen by itself.
+var errNoReturn = errors.New("the agent is not running and Cloudfield cannot bring its conversation back")
+
+// Resume brings a live run back to work: it wakes one that sleeps and thaws
+// a paused one, then starts the agent of a Standard session whose terminal
+// runs a shell on the conversation the session records, when Cloudfield
+// can bring that back. An agent that runs is left alone. Retained terminal
+// containers reopen only through Relaunch, which performs the admission
+// checks for re-entry.
 func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
+	began := time.Now()
 	s.mu.Lock()
 	entry := s.runs[run]
-	asleep := entry != nil && !entry.asleepSince.IsZero() && !entry.retained
+	waited := entry != nil && entry.shellLocked()
 	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	}
+	err := s.thaw(ctx, entry, actor)
+	thawed := err == nil
+	if err != nil && !errors.Is(err, errNotPaused) {
+		return err
+	}
+	if lockErr := entry.lockLifecycle(ctx); lockErr != nil {
+		return lockErr
+	}
+	defer entry.lifecycleMu.Unlock()
+	s.mu.Lock()
+	standard := s.runs[run] == entry && entry.launchMode == domain.LaunchTUI && entry.spare == nil
+	// This call's wake started the agent from the sandbox's disk; one that
+	// exited since is not started a second time.
+	booted := thawed && entry.agentStartedAt.After(began)
+	s.mu.Unlock()
+	if !standard || booted {
+		return err
+	}
+	runs, syncErr := s.syncTerminal(ctx, entry)
+	switch {
+	case syncErr != nil && waited && !thawed:
+		return fmt.Errorf("%w: %w", ErrInvalidTransition, syncErr)
+	case syncErr != nil:
+		return err
+	case runs && waited && !thawed:
+		return fmt.Errorf("%w: the agent is running", ErrInvalidTransition)
+	case runs:
+		return err
+	}
+	if startErr := s.startAgent(ctx, entry, actor, false); !thawed || !errors.Is(startErr, errNoReturn) {
+		return startErr
+	}
+	return nil
+}
+
+// thaw wakes a sleeping run or thaws a paused one. A run that is neither
+// gets errNotPaused.
+func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.MemberID) error {
+	run := entry.runID
+	s.mu.Lock()
+	asleep := !entry.asleepSince.IsZero() && !entry.retained
+	s.mu.Unlock()
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
 	}
@@ -710,7 +771,7 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	}
 	if !entry.paused {
 		s.mu.Unlock()
-		return fmt.Errorf("%w: session is not paused", ErrInvalidTransition)
+		return errNotPaused
 	}
 	workspace, cid, acp, appServer := entry.workspaceID, entry.containerID, entry.acp, entry.appServer
 	s.mu.Unlock()
@@ -818,12 +879,22 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		s.mu.Unlock()
 		return "", s.movingError(ctx, run)
 	}
+	live := entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention)
+	// A shell takes no message, and none wakes the sandbox it runs in.
+	if live && entry.shellLocked() {
+		s.mu.Unlock()
+		if held, err := s.holdPrompt(ctx, entry, actor, prompt, delivered); held || err != nil {
+			return acphost.OutcomeQueued, err
+		}
+		// The agent started meanwhile.
+		return s.Inject(ctx, run, actor, prompt, steer, delivered)
+	}
 	// A terminal showing a dialog takes the typed message as its answer.
 	if entry != nil && !entry.acp && len(entry.pendingInputs) != 0 && !entry.status.Terminal() {
 		s.mu.Unlock()
 		return "", fmt.Errorf("%w: the agent is waiting for an answer in its terminal; answer it there, then send the message again", domain.ErrPromptNotSent)
 	}
-	if entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) {
+	if live {
 		workspace := entry.workspaceID
 		s.mu.Unlock()
 		return s.injectLive(ctx, entry, workspace, actor, prompt, steer, delivered)
@@ -886,14 +957,39 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	if err != nil {
 		return "", err
 	}
-	// The agent already has the message, so crediting the steerer must not
-	// depend on the caller staying connected.
+	s.creditSteer(ctx, workspace, run, actor, prompt)
+	return outcome, nil
+}
+
+// creditSteer records a message the server took for run's agent. The agent
+// has it or the server holds it, so crediting the steerer must not depend
+// on the caller staying connected.
+func (s *Scheduler) creditSteer(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt) {
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), steerRecordTimeout)
 	defer cancel()
 	s.publish(recordCtx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
 		Payload: events.TimelinePayload{Kind: events.TimelineSteer, Message: prompt.Text, Via: prompt.Via}})
 	s.RecordSteer(recordCtx, run, actor)
-	return outcome, nil
+}
+
+// holdPrompt keeps a person's prompt for a Standard session whose agent is
+// not running until it runs again, without waking the session's sandbox,
+// and reports whether it did.
+func (s *Scheduler) holdPrompt(ctx context.Context, entry *supervised, actor domain.MemberID, prompt domain.AgentPrompt, delivered func(error)) (bool, error) {
+	m, err := s.cfg.Store.GetMember(ctx, actor)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
+	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
+	p := parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, delivered: delivered}
+	if !s.park(p, func() bool { return s.agentNotRunning(r.ID) }) {
+		return false, nil
+	}
+	s.creditSteer(ctx, r.WorkspaceID, r.ID, actor, prompt)
+	return true, nil
 }
 
 // persistRetainedSidecar makes both the sidecar contents and its directory
@@ -1229,6 +1325,9 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 		// the close operation snapshots the worktree.
 		s.cfg.Git.StopDiffWatch(run)
 		_ = s.entryDriver(entry).Stop(context.WithoutCancel(ctx), run)
+		// A Standard session keeps its held messages and "agent not
+		// running" through a sleep, which stops its driver too.
+		s.acp.ended(run)
 		s.cfg.PTY.StopSessionsWithPrefix(context.WithoutCancel(ctx), string(ptyhost.RunShellSession(run, "")))
 		paused := alreadyPaused
 		if !paused {

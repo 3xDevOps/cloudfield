@@ -180,7 +180,8 @@ type Config struct {
 	// takes: the VM runtime's wait for its guest's helper to answer. Zero
 	// sets no limit.
 	CaptureBootLimit time.Duration
-	// Test-only overrides: turnTail of defaultTurnTail,
+	// Test-only overrides: turnTail of defaultTurnTail, agentSettle of
+	// tuiSettle,
 	// captureAnswer of captureAnswerWait,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
@@ -189,6 +190,7 @@ type Config struct {
 	// spares of a kind a member keeps, and cachesSwept, called when Start's
 	// first cache sweep ends.
 	sleepAnyAgent        bool
+	agentSettle          time.Duration
 	spareDepth           int
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
@@ -443,8 +445,14 @@ type Scheduler struct {
 	githubOAuthWG     sync.WaitGroup
 	acp               *acpDriver
 	appServer         *appServerDriver
-	itemLogs          acphost.ReadOnlyLogCache
-	usageFallback     *UsageFallback
+	// parked holds the prompts people sent to runs whose conversation was
+	// not open, until one opens or the run stops. parkedMu guards it and
+	// every entry; it is taken before s.mu and the Enhanced driver's lock,
+	// never under them.
+	parkedMu      sync.Mutex
+	parked        map[domain.RunID]*parked
+	itemLogs      acphost.ReadOnlyLogCache
+	usageFallback *UsageFallback
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
 }
@@ -639,9 +647,20 @@ type supervised struct {
 	// own commits apart from Aether's even after a handoff or identity edit.
 	gitAuthorEmail string
 	agentSessionID string
-	// conversationErr is why the agent did not restore agentSessionID's
-	// conversation, set while none is open for want of a person's choice.
+	// replacedSession is the id a Standard agent's report replaced in
+	// agentSessionID, until recordAgentSession writes it to the timeline.
+	replacedSession string
+	// conversationErr is why agentSessionID's conversation is not open, set
+	// while none is for want of a person's choice: an Enhanced agent did
+	// not restore it, or a Standard session's terminal runs a shell and not
+	// the agent. resumable says Cloudfield can bring a Standard session's
+	// back by itself. setConversationError writes both.
 	conversationErr string
+	resumable       bool
+	// agentStartedAt is when this server last started a Standard session's
+	// agent command, zero when it has not: the terminal takes no typed
+	// input until the settle time after it.
+	agentStartedAt time.Time
 	// conversationLeft says a person chose to leave the conversation the
 	// session recorded, as the timeline says, until another opens.
 	conversationLeft bool
@@ -1018,6 +1037,9 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.turnTail <= 0 {
 		cfg.turnTail = defaultTurnTail
 	}
+	if cfg.agentSettle <= 0 {
+		cfg.agentSettle = tuiSettle
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -1065,6 +1087,7 @@ func New(cfg Config) (*Scheduler, error) {
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
+		parked:               make(map[domain.RunID]*parked),
 	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {

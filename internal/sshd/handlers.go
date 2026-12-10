@@ -548,7 +548,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		sleep := s.cfg.Runs.Sleep(run.ID)
-		out.ConversationError = sleep.ConversationError
+		out.ConversationError, out.ConversationResumable = sleep.ConversationError, sleep.ConversationResumable
 		if sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.AsleepInMemory, out.Waking, out.WakeError = &since, sleep.Saved, sleep.InMemory, sleep.Waking, sleep.WakeError
@@ -757,8 +757,12 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 		return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
 	}
 	// Woken before the room's delivery admission, which a wake must not hold.
-	if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
-		return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
+	// A Standard session whose agent is not running holds the message as
+	// it is, asleep too.
+	if run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == "" {
+		if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
+			return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
+		}
 	}
 	result, err := rooms.Post(ctx, collab.MessageInput{
 		WorkspaceID:    run.WorkspaceID,

@@ -82,10 +82,7 @@ type acpDriver struct {
 	// behind holds the prompts that waited for a turn to end when a save
 	// detached the run's session, until the session that adopts it takes
 	// them or the run has no agent to take them.
-	behind map[domain.RunID][]acphost.Queued
-	// parked holds the prompts sent to a run whose conversation was not
-	// restored, until one opens or the run stops.
-	parked    map[domain.RunID]*parked
+	behind    map[domain.RunID][]acphost.Queued
 	reminders sync.WaitGroup
 }
 
@@ -140,7 +137,6 @@ func newACPDriver(s *Scheduler) *acpDriver {
 		ops:     make(map[domain.RunID]*opLock),
 		waiters: make(map[domain.RunID]*waiter),
 		behind:  make(map[domain.RunID][]acphost.Queued),
-		parked:  make(map[domain.RunID]*parked),
 		opening: make(map[domain.RunID]*opening),
 		ahead:   make(map[domain.RunID]*keeperAhead),
 	}
@@ -233,12 +229,16 @@ func (d *acpDriver) Stop(ctx context.Context, run domain.RunID) error {
 func (d *acpDriver) ended(run domain.RunID) {
 	defer d.lockOp(run)()
 	d.unsentBehind(run)
-	d.unsentParked(run)
+	for _, q := range d.s.unsentParked(run) {
+		if q.member == nil {
+			d.notice(run, "error", "Message not delivered: agent connection closed", q.prompt.Text)
+		}
+	}
 	d.s.mu.Lock()
 	entry := d.s.runs[run]
 	d.s.mu.Unlock()
 	if entry != nil {
-		d.s.setConversationError(entry, "")
+		d.s.setConversationError(entry, "", false)
 	}
 }
 
@@ -1594,7 +1594,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	close(published)
 	// After the session is published: a prompt sent meanwhile is parked
 	// behind those the open hands on, or finds the session.
-	d.s.setConversationError(entry, "")
+	d.s.setConversationError(entry, "", false)
 	if held == nil {
 		go d.watch(entry, r)
 	}
@@ -1676,7 +1676,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			d.s.goMove(func() { d.sendContinuation(entry, swap) })
 		}
 	}
-	d.unpark(runID)
+	d.s.unpark(runID)
 	return nil
 }
 
@@ -1795,7 +1795,7 @@ func (d *acpDriver) disconnected(entry *supervised, err error) *acpRun {
 	d.s.mu.Unlock()
 	// Before the failure is published: a prompt sent from then on is parked.
 	if waits {
-		d.s.setConversationError(entry, err.Error())
+		d.s.setConversationError(entry, err.Error(), false)
 	}
 	r := &acpRun{err: err}
 	d.setRun(entry.runID, r)

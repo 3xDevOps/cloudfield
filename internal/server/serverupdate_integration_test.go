@@ -239,19 +239,17 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 
 	// A clean TUI harness exit leaves a reusable login shell, so the run
 	// remains active until the operator explicitly resolves it.
-	att.waitOutput(t, "[cloudfield] harness exited with code 0")
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: launched.Run.ID, Message: "printf 'update-login-shell-ready\\n'", IdempotencyKey: "serverupdate-login",
-	}, nil); err != nil {
-		t.Fatalf("run.inject login-shell probe: %v", err)
+	att.waitOutput(t, "[cloudfield] the agent exited with code 0")
+	if _, err := att.stdin.Write([]byte("printf 'update-login-shell-ready\\n'\n")); err != nil {
+		t.Fatalf("type the login-shell probe: %v", err)
 	}
 	att.waitOutput(t, "update-login-shell-ready")
 	var active protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: string(runID)}, &active); err != nil {
 		t.Fatalf("run.get after harness exit: %v", err)
 	}
-	if active.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("run status after harness exit = %q, want running", active.Run.Status)
+	if domain.RunStatus(active.Run.Status).Terminal() {
+		t.Fatalf("run status after the agent's exit = %q, want it open", active.Run.Status)
 	}
 	var closed protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{

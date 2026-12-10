@@ -85,8 +85,30 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 				return s.swapChild(ctx, cid, nonce, settle)
 			}
 
+			state := func() string {
+				t.Helper()
+				got, err := s.supervisorState(ctx, cid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.TrimSpace(got)
+			}
+			job := func() string {
+				t.Helper()
+				got, err := s.terminalJob(ctx, cid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			if got := state(); got != "" || !agentRuns(got) {
+				t.Fatalf("state while the launch command runs = %q, want none", got)
+			}
 			if err := swap("n1", "exec sleep 3602\n", time.Second); err != nil {
 				t.Fatalf("swap to a resumed command: %v", err)
+			}
+			if got := state(); got != "n1 started" || !agentRuns(got) {
+				t.Fatalf("state after a swap to a command = %q", got)
 			}
 			if ps := processes(t, docker, cid); !running(ps, "sleep 3602") || running(ps, "sleep 3601") {
 				t.Fatalf("processes after the first swap:\n%s", ps)
@@ -113,8 +135,50 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 			if err := swap("n4", "exit 5\n", time.Second); err == nil || !strings.Contains(err.Error(), "exited with code 5") {
 				t.Fatalf("swap to a command that exits: %v", err)
 			}
+			if code, exited := agentExit(state()); state() != "n4 exited 5" || agentRuns(state()) || !exited || code != 5 {
+				t.Fatalf("state after the command exited = %q, want its exit and a shell", state())
+			}
+			if got := job(); got != "" {
+				t.Fatalf("program in the terminal beside the login shell an exit left = %q, want none", got)
+			}
+			// A program a person runs in the login shell holds the
+			// terminal's foreground, and the check names it. The path
+			// makes busybox's sh start a process for it.
+			att, err := docker.Attach(ctx, cid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer att.Close() //nolint:errcheck // test attachment
+			if _, err := att.Stdin().Write([]byte("/bin/sleep 3605\n")); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the program in the terminal to be named", func() bool { return job() == "sleep" })
+			end := `for f in /proc/[0-9]*/cmdline; do p=${f#/proc/}; if [ "$(tr '\0' ' ' < "$f")" = "/bin/sleep 3605 " ]; then kill "${p%/cmdline}"; fi; done`
+			if _, _, _, err := docker.Exec(ctx, cid, []string{"/bin/sh", "-c", end}, ""); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the shell back at its prompt", func() bool { return job() == "" })
+			// Resume starts the agent over that shell, and the agent
+			// must read what is typed next. bash, as it ends, gives the
+			// terminal back to the supervisor's process group; busybox's
+			// sh does not.
+			if code, _, _, err := docker.Exec(ctx, cid, []string{"test", "-x", "/bin/bash"}, ""); err == nil && code == 0 {
+				if err := swap("n4b", "IFS= read -r line; printf '%s' \"$line\" > /tmp/typed; exec sleep 3604\n", time.Second); err != nil {
+					t.Fatalf("swap to a command over the login shell: %v", err)
+				}
+				if _, err := att.Stdin().Write([]byte("typed-to-the-agent\n")); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "the command started over the shell to read the terminal", func() bool {
+					_, typed, _, err := docker.Exec(ctx, cid, []string{"cat", "/tmp/typed"}, "")
+					return err == nil && typed == "typed-to-the-agent"
+				})
+			}
 			if err := swap("n5", "", 0); err != nil {
 				t.Fatalf("swap to a login shell: %v", err)
+			}
+			if got := state(); got != "n5 shell" || agentRuns(got) {
+				t.Fatalf("state after a swap to a login shell = %q", got)
 			}
 			if ps := processes(t, docker, cid); running(ps, "sleep 3603") || !running(ps, "/bin/sh -l") && !running(ps, "/bin/bash -l") {
 				t.Fatalf("processes after the swap to a shell:\n%s", ps)

@@ -272,9 +272,8 @@ func TestKnowledgeARemovedNoteLeavesNoCopyInTheSessionsFiles(t *testing.T) {
 }
 
 // wokenStandard starts a closed Standard session's VM again from its
-// disk, which leaves in the next-command file the command that starts a
-// new conversation, reading the pack from the instruction argument's
-// value, in case reopening the old one fails.
+// disk, with the command that reopens its conversation, reading the pack
+// from the instruction argument's value.
 func wokenStandard(t *testing.T) (*switchEnv, *hookedMemory, packSeed, *domain.Run) {
 	t.Helper()
 	h := &hookedMemory{}
@@ -295,31 +294,31 @@ func wokenStandard(t *testing.T) (*switchEnv, *hookedMemory, packSeed, *domain.R
 	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Relaunch: %v", err)
 	}
-	before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
-	if ran := ranCommand(before, filepath.Join(e.coord.root, string(run.ID))); strings.Contains(before, seed.pinTitle) || !strings.Contains(ran, seed.pinTitle) {
-		t.Fatalf("fallback command after the start %q; want it to read the pack from its value", before)
+	command := sr.command(e.cid(t, run.ID))
+	boot := command[len(command)-1]
+	if ran := ranCommand(boot, filepath.Join(e.coord.root, string(run.ID))); strings.Contains(boot, seed.pinTitle) || !strings.Contains(ran, seed.pinTitle) {
+		t.Fatalf("the VM started from its disk with %q; want it to read the pack from its value", boot)
 	}
 	return e, h, seed, run
 }
 
-// assertPackFreeFallback fails unless the next-command file is before, as
-// the wake wrote it, and neither it nor the instruction argument's value
-// holds the pack.
-func assertPackFreeFallback(t *testing.T, e *switchEnv, run domain.RunID, seed packSeed, before, why string) {
+// assertPackFree fails unless the next-command file is before, as the wake
+// left it, and neither it nor the instruction argument's value holds the
+// pack.
+func assertPackFree(t *testing.T, e *switchEnv, run domain.RunID, seed packSeed, before, why string) {
 	t.Helper()
 	if after := e.coord.fileBody(run, coordtransport.NextCommandName); after != before {
-		t.Fatalf("fallback command %s %q; want the wake's %q", why, after, before)
+		t.Fatalf("next command %s %q; want what the wake left, %q", why, after, before)
 	}
 	assertNoText(t, e.coord, run, why, "<cloudfield-context", firstLine(seed.ruleText))
 }
 
-// The command a Standard VM's wake leaves to start a new conversation, in
-// case reopening the old one fails, starts it without the pack once the
-// switch is turned off. A mode switch since then replaced it with its
-// own, which holds no pack either.
-func TestKnowledgeAWakesFallbackCommandLosesItsPack(t *testing.T) {
+// The value the command of a Standard VM's wake read its pack from holds
+// none once the switch is turned off, and the wake left no next command. A
+// mode switch since then wrote its own, which holds no pack either.
+func TestKnowledgeAWakesCommandLosesItsPack(t *testing.T) {
 	for _, switched := range []bool{false, true} {
-		t.Run(map[bool]string{false: "fallback", true: "switched since"}[switched], func(t *testing.T) {
+		t.Run(map[bool]string{false: "woken", true: "switched since"}[switched], func(t *testing.T) {
 			e, _, seed, run := wokenStandard(t)
 			before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
 			if switched {
@@ -330,16 +329,16 @@ func TestKnowledgeAWakesFallbackCommandLosesItsPack(t *testing.T) {
 			}
 			switchOff(t, e.testEnv)
 			e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
-			assertPackFreeFallback(t, e, run.ID, seed, before, "after the switch-off")
+			assertPackFree(t, e, run.ID, seed, before, "after the switch-off")
 		})
 	}
 }
 
 // A server that restarted after the wake holds nothing of it in memory: a
 // purge once recovery's opens are done still takes the purged text out of
-// what the wake's fallback command reads and out of the session's context
-// file, and leaves the fallback command as the wake wrote it.
-func TestKnowledgeAPurgeAfterARestartTakesThePackOutOfTheFallback(t *testing.T) {
+// what the wake's command read and out of the session's context file, and
+// writes no next command.
+func TestKnowledgeAPurgeAfterARestartTakesThePackOutOfTheWakesValue(t *testing.T) {
 	e, h, seed, run := wokenStandard(t)
 	before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
 	woke := latestDelivery(t, e.testEnv, run.ID).ID
@@ -356,15 +355,15 @@ func TestKnowledgeAPurgeAfterARestartTakesThePackOutOfTheFallback(t *testing.T) 
 	s2.ClearWithdrawnPacks(t.Context(), "")
 	why := "after the restart and the purge"
 	if after := e.coord.fileBody(run.ID, coordtransport.NextCommandName); after != before {
-		t.Fatalf("fallback command %s %q; want the wake's %q", why, after, before)
+		t.Fatalf("next command %s %q; want what the wake left, %q", why, after, before)
 	}
 	assertNoText(t, e.coord, run.ID, why, seed.pinTitle)
 }
 
 // A note unpinned after the wake leaves the next open's pack while the
-// wake's fallback was written with it; once the note is removed, neither
-// the fallback nor what it reads holds its text.
-func TestKnowledgeAnUnpinnedThenRemovedNoteLeavesTheFallback(t *testing.T) {
+// wake's command was written with it; once the note is removed, what that
+// command read does not hold its text.
+func TestKnowledgeAnUnpinnedThenRemovedNoteLeavesTheWakesValue(t *testing.T) {
 	e, h, seed, run := wokenStandard(t)
 	if _, err := h.Unpin(t.Context(), e.member.ID, protocol.MemoryUnpinParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
 		t.Fatal(err)

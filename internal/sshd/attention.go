@@ -32,8 +32,9 @@ type attentionRun struct {
 	// warning is the Enhanced session's warning the run shows beside its
 	// reason.
 	warning string
-	// conversationErr is why the agent did not restore the run's
-	// conversation, while none is open for want of a person's choice.
+	// conversationErr is why the run's conversation is not open, while
+	// none is for want of a person's choice: an Enhanced agent did not
+	// restore it, or a Standard session's agent is not running.
 	conversationErr string
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
@@ -487,6 +488,9 @@ var attentionRows = []attentionRow{
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Conversation not restored: " + r.conversationErr
+			if r.run.Mode == domain.LaunchTUI {
+				item.Reason = "Agent not running: " + r.conversationErr
+			}
 		},
 	},
 	{

@@ -11,13 +11,15 @@ import (
 )
 
 // setConversationError records why entry's conversation is not open, empty
-// once one is, and publishes the change with the session's sleep state.
-func (s *Scheduler) setConversationError(entry *supervised, why string) {
+// once one is, and whether Cloudfield can bring a Standard session's back
+// by itself, and publishes the change with the session's sleep state.
+func (s *Scheduler) setConversationError(entry *supervised, why string, returns bool) {
+	returns = returns && why != ""
 	s.mu.Lock()
-	changed := entry.conversationErr != why && s.runs[entry.runID] == entry
+	changed := (entry.conversationErr != why || entry.resumable != returns) && s.runs[entry.runID] == entry
 	var err error
 	if changed {
-		entry.conversationErr = why
+		entry.conversationErr, entry.resumable = why, returns
 		err = s.writeSidecar(entry.sidecar())
 	}
 	s.mu.Unlock()
@@ -64,15 +66,29 @@ func (s *Scheduler) forgetConversation(ctx context.Context, entry *supervised, a
 }
 
 // OpenConversation opens the conversation of a live session that has none
-// open: it restores the one the session records, or, anew, starts another
-// in its place with a brief of the earlier one. Neither touches the
-// sandbox. It returns why no conversation opened.
+// open. An Enhanced session restores the one it records, or, anew, starts
+// another in its place with a brief of the earlier one; neither touches
+// the sandbox. A Standard session, woken first when it sleeps, starts its
+// agent in place of the shell its terminal runs: on the conversation it
+// records, or, anew, on a new one. It returns why no conversation opened.
 func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, actor domain.MemberID, anew bool) error {
 	s.mu.Lock()
 	entry := s.runs[run]
+	asleep := entry != nil && entry.launchMode == domain.LaunchTUI && entry.spare == nil && !entry.asleepSince.IsZero() && !entry.retained
 	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
+	}
+	if asleep {
+		wakeCtx := ctx
+		if anew {
+			// A start from the sandbox's disk would reopen the recorded
+			// conversation, which the start below then refuses to replace.
+			wakeCtx = context.WithValue(ctx, shellWake{}, true)
+		}
+		if err := s.WakeRun(wakeCtx, run, actor); err != nil {
+			return err
+		}
 	}
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
@@ -80,6 +96,7 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	var refusal error
+	standard := false
 	switch {
 	case s.runs[run] != entry || entry.containerID == "" || entry.status.Terminal() || entry.retained || entry.destroyPending || entry.finalizing:
 		refusal = fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
@@ -91,12 +108,17 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 		refusal = ErrSwitching
 	case entry.moving:
 		refusal = ErrMoving
-	case entry.launchMode != domain.LaunchACP || entry.spare != nil:
-		refusal = fmt.Errorf("%w: only an Enhanced session's conversation opens this way", ErrInvalidTransition)
+	case entry.spare != nil || !entry.launchMode.Interactive():
+		refusal = fmt.Errorf("%w: only an Enhanced or a Standard session's conversation opens this way", ErrInvalidTransition)
+	case entry.launchMode == domain.LaunchTUI:
+		standard = true
 	}
 	s.mu.Unlock()
-	if refusal != nil {
+	switch {
+	case refusal != nil:
 		return refusal
+	case standard:
+		return s.startAgent(ctx, entry, actor, anew)
 	}
 	return s.acp.reopen(ctx, entry, actor, anew)
 }

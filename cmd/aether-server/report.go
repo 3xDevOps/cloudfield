@@ -31,7 +31,8 @@ const maxHookPayload = 8 << 20
 
 const reportUsage = `report: usage: aether-server report claude   (hook JSON on stdin)
                      aether-server report pi --json <report JSON>
-                     aether-server report opencode --json <report JSON>`
+                     aether-server report opencode --json <report JSON>
+                     aether-server report terminal`
 
 // report tells the server what the agent is doing. Like mcp it is absent
 // from the usage text: no operator runs it. The server stages this binary
@@ -46,6 +47,9 @@ const reportUsage = `report: usage: aether-server report claude   (hook JSON on 
 // of their own, and every other harness shows only when the callback exits
 // non-zero. It prints to stdout only Claude Code's decision to block a Stop
 // the server held back because the turn owes a report.
+//
+// The terminal shape is the session supervisor's, sent when the agent's
+// command exits. It carries nothing: the server reads the terminal.
 //
 // Adding a harness is one case below plus one mapping function in
 // internal/agentstatus.
@@ -70,6 +74,12 @@ func report(args []string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reportBudget)
 	defer cancel()
+	if harness == "terminal" && *body == "" {
+		if err := coordtransport.Call(ctx, *socket, protocol.MethodRunTerminal, nil, nil); err != nil {
+			warn("report terminal: %v", err)
+		}
+		return
+	}
 	var (
 		rep    agentstatus.Report
 		mapped bool

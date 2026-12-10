@@ -935,58 +935,106 @@ func TestAVMStartedFromItsDiskStartsANewConversationWhenTheAgentCannotRestoreIts
 }
 
 // A closed Standard VM starts from its disk with the agent's terminal on the
-// conversation it reported, with a new one ready for when that is gone, or
-// on a new one when it reported none, and never with its launch command,
-// which holds the task.
+// conversation it reported and nothing behind it for when that is gone,
+// and never with its launch command, which holds the task.
 func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *testing.T) {
 	t.Parallel()
-	for _, session := range []string{"sess-1", ""} {
-		t.Run("session "+session, func(t *testing.T) {
+	var sr *saveRuntime
+	e := newSwitchEnv(t, func(cfg *Config) {
+		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
+		cfg.Runtime = sr
+	})
+	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
+	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+	e.sched.mu.Lock()
+	// No idle wake, as a session launched by a server that recorded none.
+	e.sched.runs[run.ID].agentSessionID, e.sched.runs[run.ID].idleWake = "sess-1", false
+	e.sched.mu.Unlock()
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Relaunch: %v", err)
+	}
+	sc, err := e.sched.readSidecar(run.ID)
+	if err != nil || !sc.IdleWake || sc.ConversationError != "" {
+		t.Fatalf("sidecar %+v (%v), want the idle wake the new terminal loads and an agent that runs", sc, err)
+	}
+	command := sr.command(e.cid(t, run.ID))
+	if len(command) < 3 || !slices.Equal(command[:len(command)-3], wrapTUICommand(coordtransport.CloudfieldMountDir, nil)) {
+		t.Fatalf("the VM starts from its disk with %q, want the supervisor running a script", command)
+	}
+	if script := command[len(command)-1]; strings.Contains(script, "fix the flaky test") || !strings.Contains(script, "exec 'omp' '--auto-approve'") || !strings.Contains(script, "'--resume=sess-1'") {
+		t.Fatalf("the script is %q, want omp without the task, resuming the conversation", script)
+	}
+	if next, err := os.ReadFile(filepath.Join(e.coord.root, string(run.ID), coordtransport.NextCommandName)); err == nil {
+		t.Fatalf("the boot left a next command %q, want none: a resume that fails leaves a shell", next)
+	}
+	if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status != domain.RunRunning || containerState(e.container(t, run.ID)) != "running" {
+		t.Fatalf("the relaunched session is %s in a %s VM", got.Status, containerState(e.container(t, run.ID)))
+	}
+}
+
+// A Standard VM that starts from its disk with no conversation Cloudfield
+// can bring back runs a login shell under one line that says why, and the
+// session says its agent is not running: no new conversation starts by
+// itself.
+func TestABootWithNoRecordedConversationIsAShellWithALine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, agent, session, why, line string }{
+		{"none recorded", "omp", "", "no conversation was recorded",
+			"no agent was started: no conversation was recorded. omp's own resume command opens earlier conversations."},
+		{"no resume command", "pi", "sess-1", "Cloudfield has no resume command for pi",
+			"no agent was started: Cloudfield has no resume command for pi. The recorded conversation is sess-1. pi's own resume command opens earlier conversations."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var sr *saveRuntime
 			e := newSwitchEnv(t, func(cfg *Config) {
 				sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
 				cfg.Runtime = sr
 			})
-			run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
-			waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-			e.sched.mu.Lock()
-			// No idle wake, as a session launched by a server that recorded none.
-			e.sched.runs[run.ID].agentSessionID, e.sched.runs[run.ID].idleWake = session, false
-			e.sched.mu.Unlock()
-			if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+			installInHome(t, e.testEnv, tc.agent)
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the flaky test", tc.agent, domain.LaunchTUI)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+			e.sup.run = run.ID
+			waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+			e.sched.mu.Lock()
+			e.sched.runs[run.ID].agentSessionID, e.sched.runs[run.ID].idleWake = tc.session, true
+			e.sched.mu.Unlock()
+			if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+				t.Fatal(err)
+			}
+			// What the supervisor of a boot with no command writes.
+			e.sup.setState("shell\n")
+			if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 				t.Fatalf("Relaunch: %v", err)
 			}
-			if sc, err := e.sched.readSidecar(run.ID); err != nil || !sc.IdleWake {
-				t.Fatalf("sidecar %+v (%v), want the idle wake the new terminal loads", sc, err)
+			if command := sr.command(e.cid(t, run.ID)); !slices.Equal(command, wrapShell(coordtransport.CloudfieldMountDir, tc.line)) {
+				t.Fatalf("the VM starts from its disk with %q, want a login shell under %q", command, tc.line)
 			}
-			supervisor := wrapTUICommand(coordtransport.CloudfieldMountDir, nil)
-			if session != "" {
-				supervisor = wrapResumeCommand(coordtransport.CloudfieldMountDir, nil)
+			if ran := e.sup.ran(); len(ran) != 0 {
+				t.Fatalf("the boot swapped in %q, want no agent started", ran)
 			}
-			command := sr.command(e.cid(t, run.ID))
-			if len(command) < 3 || !slices.Equal(command[:len(command)-3], supervisor) {
-				t.Fatalf("the VM starts from its disk with %q, want the supervisor running a script", command)
+			sc, err := e.sched.readSidecar(run.ID)
+			if err != nil || sc.IdleWake || sc.ConversationError != tc.why || sc.Resumable {
+				t.Fatalf("sidecar %+v (%v), want no idle wake and the agent not running: %s", sc, err, tc.why)
 			}
-			omp := func(what, script string, resume bool) {
-				t.Helper()
-				if strings.Contains(script, "fix the flaky test") || !strings.Contains(script, "exec 'omp' '--auto-approve'") || strings.Contains(script, "'--resume=sess-1'") != resume {
-					t.Fatalf("%s is %q, want omp without the task, resuming the conversation: %v", what, script, resume)
-				}
+			if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status != domain.RunNeedsAttention || got.Reason != agentNotRunningReason+tc.why {
+				t.Fatalf("the relaunched session is %s (%q), want it parked with why no agent runs", got.Status, got.Reason)
 			}
-			omp("the script", command[len(command)-1], session != "")
-			if session != "" {
-				next, err := os.ReadFile(filepath.Join(e.coord.root, string(run.ID), coordtransport.NextCommandName))
-				if err != nil {
-					t.Fatal(err)
-				}
-				omp("the new conversation for a resume that fails", string(next), false)
+			if state := e.sched.Sleep(run.ID); state.ConversationError != tc.why || state.ConversationResumable {
+				t.Fatalf("the session's record = %+v, want the agent not running and no Resume", state)
 			}
-			if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status != domain.RunRunning || containerState(e.container(t, run.ID)) != "running" {
-				t.Fatalf("the relaunched session is %s in a %s VM", got.Status, containerState(e.container(t, run.ID)))
+			e.pty.mu.Lock()
+			noted := slices.ContainsFunc(e.pty.annotations, func(a fakeInject) bool {
+				return a.run == run.ID && strings.Contains(a.message, "No agent was started: "+tc.why+". The agent's terminal runs a shell.")
+			})
+			e.pty.mu.Unlock()
+			if !noted {
+				t.Fatal("the terminal was not told that no agent was started")
 			}
 		})
 	}

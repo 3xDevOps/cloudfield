@@ -3,16 +3,13 @@ package scheduler
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -38,9 +35,9 @@ type woke struct {
 	// closed is a closed session's VM or container, which a Relaunch
 	// started.
 	closed bool
-	// newConversation is a Standard agent started from the VM's disks that
-	// could not reopen its conversation.
-	newConversation bool
+	// shell is why a Standard session started from the VM's disks runs a
+	// login shell and no agent.
+	shell string
 	// unproven is an agent started from the disks that is not known to
 	// reopen its conversation: an Enhanced one that may not restore it in a
 	// new process, or a Standard one whose conversation may be gone.
@@ -50,8 +47,8 @@ type woke struct {
 func (w woke) notice() string {
 	kept := "the conversation, files and checkout are kept."
 	switch {
-	case w.newConversation:
-		kept = "the files and checkout are kept. The agent could not reopen its conversation, so it starts a new one; the earlier one stays in the agent terminal's history."
+	case w.shell != "":
+		kept = "the files and checkout are kept. No agent was started: " + w.shell + ". The agent's terminal runs a shell."
 	case w.unproven:
 		kept = "the files and checkout are kept, and the agent restores its conversation if it can."
 	}
@@ -497,14 +494,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	}
 	err = s.cfg.Runtime.Start(ctx, cid)
 	started := err
+	if err == nil && how.shell == "" {
+		s.agentStarted(entry)
+	}
 	if err == nil && open.carried() {
-		// A resume that fails runs the new conversation's command, which
-		// gets its own settle.
-		settle := tuiSettle
-		if !how.newConversation {
-			settle *= 2
-		}
-		started = s.harnessStarted(ctx, cid, settle)
+		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
 	s.finishStandard(ctx, entry, open, started)
 	if err != nil {
@@ -527,11 +521,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 // setBootCommand replaces the command entry's VM runs when it next starts
 // from its disk, which was its launch command with the task: a bare shell
 // for an Enhanced session, whose agent the server starts, and for a Standard
-// one the agent's terminal on the conversation it reported, or on a new one
-// when it reported none, has no command that reopens one, or that command
-// fails as it starts, as it does when the conversation is gone. It notes in
-// how what becomes of the conversation, and on entry whether that terminal
-// loads an idle wake. That terminal is an open: both its commands carry
+// one the agent's terminal on the conversation it reported, when Cloudfield
+// can bring that back (conversationReturns), or else a login shell under a
+// line that says why no agent runs. It notes in how what becomes of the
+// conversation, and on entry whether that terminal loads an idle wake and
+// why no agent runs. The agent's terminal is an open: its command carries
 // the one pack it resolves, which the caller finishes once the VM starts.
 func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver runtime.SaveRuntime, how *woke) (_ *standardOpen, err error) {
 	s.mu.Lock()
@@ -546,10 +540,27 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		how.unproven = !s.resumes(run.Harness)
 		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(dir, nil))
 	}
-	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
+	_, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
 		return nil, err
 	}
+	session = cmp.Or(session, run.HarnessSessionID)
+	returns, why := conversationReturns(profile, run.Harness, session)
+	if ctx.Value(shellWake{}) != nil {
+		returns, why = false, "a new conversation was asked for"
+	}
+	if !returns {
+		if err = saver.SetCommand(ctx, cid, wrapShell(dir, shellNotice(run.Harness, session, why))); err != nil {
+			return nil, err
+		}
+		how.shell = why
+		s.mu.Lock()
+		entry.idleWake = false
+		s.mu.Unlock()
+		s.setConversationError(entry, why, false)
+		return nil, nil
+	}
+	how.unproven = true
 	c := s.coordinationSeam()
 	var opened *standardOpen
 	if c != nil {
@@ -567,43 +578,21 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 			return nil, err
 		}
 	}
-	files := map[string][]byte{}
+	argv := profile.ResumeCommand(session, run.Model, run.Effort)
+	// As a launch without coordination, which adds nothing to the command.
+	boot := nextCommand("", dir, argv, nil)
 	var idleWake bool
-	script := func(nonce string, argv []string) (out []byte, scriptErr error) {
-		// As a launch without coordination, which adds nothing to the command.
-		if c == nil {
-			return nextCommand(nonce, dir, argv, nil), nil
-		}
-		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
-		var launch map[string][]byte
-		out, launch, _, idleWake, scriptErr = sw.terminalScript(ctx, opened, nonce, argv, run.Model)
-		maps.Copy(files, launch)
-		return out, scriptErr
-	}
-	wrap := wrapTUICommand
-	session = cmp.Or(session, run.HarnessSessionID)
-	how.newConversation = len(profile.ResumeArgs) == 0 || !domain.ValidAgentSessionID(session)
-	if !how.newConversation {
-		how.unproven = true
-		if c != nil {
-			var fresh []byte
-			if fresh, err = script(rand.Text(), argv); err != nil {
-				return nil, err
-			}
-			files[coordtransport.NextCommandName], wrap = fresh, wrapResumeCommand
-		}
-		argv = profile.ResumeCommand(session, run.Model, run.Effort)
-	}
-	boot, err := script("", argv)
-	if err != nil {
-		return nil, err
-	}
 	if c != nil {
+		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
+		var files map[string][]byte
+		if boot, files, _, idleWake, err = sw.terminalScript(ctx, opened, "", argv, run.Model); err != nil {
+			return nil, err
+		}
 		if err = c.svc.WriteFiles(entry.runID, files); err != nil {
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}
-	if err = saver.SetCommand(ctx, cid, wrap(dir, []string{"/bin/sh", "-c", string(boot)})); err != nil {
+	if err = saver.SetCommand(ctx, cid, wrapTUICommand(dir, []string{"/bin/sh", "-c", string(boot)})); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()

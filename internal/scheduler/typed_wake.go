@@ -29,12 +29,13 @@ const (
 
 // TypedWake reports a Standard session whose idle wake is a line typed into
 // its terminal. A launch on a definition that replaces the shipped agent
-// records no idle wake, and a session whose agent exited loses it.
+// records no idle wake, and a session whose agent is not running has none
+// until it runs again.
 func (s *Scheduler) TypedWake(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.launchMode != domain.LaunchTUI || !entry.idleWake || entry.retained {
+	if entry == nil || entry.launchMode != domain.LaunchTUI || !entry.idleWake || entry.retained || entry.conversationErr != "" {
 		return false
 	}
 	profile, _ := harness.Lookup(entry.harness)
@@ -95,7 +96,7 @@ func (s *Scheduler) typeWake(ctx context.Context, run domain.RunID, line string)
 		s.mu.Unlock()
 		return fmt.Errorf("scheduler: %w: the session is paused, ending, moving account, switching mode or waiting for an answer", domain.ErrWakeHeld)
 	}
-	unattended, agent, cid := entry.startedAt, entry.harness, entry.containerID
+	unattended, agent := entry.startedAt, entry.harness
 	if entry.quietFrom.After(unattended) {
 		unattended = entry.quietFrom
 	}
@@ -112,15 +113,12 @@ func (s *Scheduler) typeWake(ctx context.Context, run domain.RunID, line string)
 	}
 	// The supervisor leaves a login shell where the agent exited, and bash
 	// turns bracketed paste on at its prompt.
-	state, err := s.supervisorState(ctx, cid)
-	if err != nil {
-		return fmt.Errorf("scheduler: typed wake: read the session supervisor's state: %w", err)
-	}
-	if strings.Contains(state, "exited ") {
-		s.mu.Lock()
-		entry.idleWake = false
-		s.mu.Unlock()
-		return errors.New("scheduler: typed wake dropped: the agent exited and its terminal runs a shell")
+	takes, err := s.takesTyped(ctx, entry)
+	switch {
+	case err != nil:
+		return fmt.Errorf("scheduler: typed wake: %w", err)
+	case !takes:
+		return errors.New("scheduler: typed wake dropped: the agent is not running and its terminal runs a shell")
 	}
 	err = s.cfg.PTY.InjectPasted(ctx, key, "Cloudfield", "", strings.TrimSuffix(s.wakeNamed(ctx, run, line), "\n"), harness.SubmitSequence(agent))
 	if errors.Is(err, ptyhost.ErrPasteModeOff) {

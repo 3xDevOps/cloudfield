@@ -835,6 +835,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if !run.ACP {
 		s.dropLaunchHold(run.ID)
 	}
+	if run.Mode == domain.LaunchTUI {
+		s.agentStarted(entry)
+	}
 	driver := s.entryDriver(entry)
 	if driver == AgentDriver(s.acp) {
 		s.acp.startKeeperAhead(ctx, entry, cid)

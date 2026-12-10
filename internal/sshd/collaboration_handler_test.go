@@ -345,6 +345,43 @@ func TestRoomStatusAndLegacyInjectAndProtect(t *testing.T) {
 	}
 }
 
+// A message wakes a sleeping session for its agent to take it. A Standard
+// session whose agent is not running holds the message, so nothing wakes.
+func TestAMessageWakesNoSessionWhoseAgentIsNotRunning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode  domain.LaunchMode
+		why   string
+		wakes bool
+	}{
+		"the agent runs":                 {domain.LaunchTUI, "", true},
+		"a terminal that runs a shell":   {domain.LaunchTUI, "the agent exited with code 0; its terminal runs a shell", false},
+		"an Enhanced conversation waits": {domain.LaunchACP, "restore conversation sess-1: Session not found", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestEnv(t, nil)
+			run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: tc.mode, ACP: tc.mode == domain.LaunchACP, Status: domain.RunRunning}
+			if err := e.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			e.runs.mu.Lock()
+			e.runs.conversationErrs = map[domain.RunID]string{run.ID: tc.why}
+			e.runs.mu.Unlock()
+			e.srv.cfg.Services.Rooms = &handlerRoomService{postResult: collab.Result{Message: handlerRoomMessage("room-steer", e.ws.ID, run.ID, e.member.ID)}}
+			if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunInject, protocol.RunInjectParams{
+				RunID: string(run.ID), Message: "carry on", IdempotencyKey: "wake-test",
+			}, nil); err != nil {
+				t.Fatalf("run.inject: %v", err)
+			}
+			e.runs.mu.Lock()
+			woke := slices.Contains(e.runs.woken, run.ID)
+			e.runs.mu.Unlock()
+			if woke != tc.wakes {
+				t.Fatalf("the message woke the session: %v, want %v", woke, tc.wakes)
+			}
+		})
+	}
+}
+
 func controlSnapshot(member domain.MemberID) control.Snapshot {
 	return control.Snapshot{MemberID: member, AcquiredAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Minute), SessionID: "private", Generation: 99}
 }

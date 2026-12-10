@@ -272,28 +272,6 @@ func TestATypedWakeTypesAfterItsVMWakes(t *testing.T) {
 	}
 }
 
-// The supervisor leaves a login shell where the agent exited. bash turns
-// bracketed paste on at its prompt, so only the supervisor's state tells the
-// two apart.
-func TestMailIsNotTypedIntoTheShellAnExitedAgentLeaves(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "typed wake cli")))
-	withCoordination(t, e)
-	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-		if slices.Contains(argv, supervisorStateFile) {
-			return 0, "exited 0\n", nil
-		}
-		return 0, "", nil
-	}
-	run, _ := e.launchQuiet(t, "gemini")
-	if err := e.sched.Wake(t.Context(), run, protocol.CoordInboxContext(1)); err == nil || len(e.pty.injected()) != 0 {
-		t.Fatalf("Wake = %v, typed %+v; want nothing typed into the shell", err, e.pty.injected())
-	}
-	if e.sched.Wakeable(run) {
-		t.Fatal("the session whose agent exited is still wakeable, so its wake is retried without end")
-	}
-}
-
 func TestOnlyShippedTypedWakeAgentsAreTypedInto(t *testing.T) {
 	for _, tc := range []struct {
 		name, agent string
