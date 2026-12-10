@@ -24,25 +24,23 @@ func runPause(args []string) error {
 		return errors.New(named("usage: cloudfield pause <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
-		_, err := actOnRun(c, os.Stdout, protocol.MethodRunPause, args[0])
-		return err
+		return actOnRun(c, os.Stdout, protocol.MethodRunPause, args[0])
 	})
 }
 
-// actOnRun calls method on runID, then prints and returns the session as it
-// is after.
-func actOnRun(c *protocol.Client, w io.Writer, method, runID string) (protocol.Run, error) {
+// actOnRun calls method on runID, then prints the session as it is after.
+func actOnRun(c *protocol.Client, w io.Writer, method, runID string) error {
 	if err := c.Call(method, protocol.RunIDParams{RunID: runID}, nil); err != nil {
-		return protocol.Run{}, runNotFound(runID, err)
+		return runNotFound(runID, err)
 	}
 	r, err := getRun(c, runID)
 	if err != nil {
-		return protocol.Run{}, fmt.Errorf("%s session %s succeeded; reading its status failed: %w", method, runID, err)
+		return fmt.Errorf("%s session %s succeeded; reading its status failed: %w", method, runID, err)
 	}
 	status := r.Status
 	if r.Paused {
 		status = "paused"
 	}
 	_, err = fmt.Fprintf(w, "session %s %s\n", r.ID, status)
-	return r, err
+	return err
 }

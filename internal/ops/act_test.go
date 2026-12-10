@@ -415,3 +415,17 @@ func TestConnectorRunChangesPages(t *testing.T) {
 		t.Fatalf("cut empty diff = %v", out)
 	}
 }
+
+// aether_resume_session says that the sandbox of the session it reopened
+// is still starting.
+func TestResumeSaysTheSandboxIsStarting(t *testing.T) {
+	f := newFake(t)
+	r := testRun
+	r.Status, r.Sandbox = "needs_attention", &protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepStart}
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	f.answers[protocol.MethodRunResume] = returns(struct{}{})
+	text, out := run(t, connectorSession(t, f, ScopeWrite), "aether_resume_session", map[string]any{"run_id": "run-1"})
+	if text != "Resumed session run-1; it is needs_attention; its sandbox is starting, and aether_get_session says when it is up or why it is not." || out["sandbox"] != protocol.SandboxStarting {
+		t.Fatalf("resume = %q %v", text, out)
+	}
+}

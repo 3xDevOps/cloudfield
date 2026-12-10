@@ -93,6 +93,9 @@ func (s *Server) runACPSetOption(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = s.needSandbox(run, member, protocol.MethodRunACPSetOption); perr != nil {
+		return nil, perr
+	}
 	// A model choice wakes the session, outside control admission.
 	if err := s.cfg.Runs.WakeRun(ctx, run, member); err != nil {
 		return nil, rpcError(err)

@@ -30,8 +30,8 @@ func TestDispatchHelp(t *testing.T) {
 	if strings.Contains(out, "knowledge") {
 		t.Errorf("help lists the unlisted knowledge command:\n%s", out)
 	}
-	if !strings.Contains(out, "reopen a finished session that still keeps its sandbox") {
-		t.Errorf("relaunch help = %q, want the kept-container wording", out)
+	if !strings.Contains(out, "reopen an ended session in a new sandbox") || !strings.Contains(out, "the same as "+cli.SelfCommand()+" resume") {
+		t.Errorf("help = %q, want resume to cover an ended session and reopen named as the same command", out)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	name := cli.SelfCommand()
@@ -227,7 +227,7 @@ func TestSteerUsage(t *testing.T) {
 		{[]string{"archive", "run-1", "run-2"}, named("usage: cloudfield archive <session-id>")},
 		{[]string{"unarchive"}, named("usage: cloudfield unarchive <session-id>")},
 		{[]string{"pause"}, named("usage: cloudfield pause <session-id>")},
-		{[]string{"resume"}, named("usage: cloudfield resume <session-id>")},
+		{[]string{"resume"}, named("usage: cloudfield resume <session-id> [--account <member-id>] [--login <name>] [--on-its-own]")},
 		{[]string{"interrupt"}, named("usage: cloudfield interrupt <session-id>")},
 		{[]string{"session", "conversation", "run-1"}, named("usage: cloudfield session conversation <session-id> retry|new")},
 		{[]string{"session", "set", "run-1"}, named("usage: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]\n   (give at least one)")},
@@ -238,7 +238,7 @@ func TestSteerUsage(t *testing.T) {
 		{[]string{"message", "--steer", "run-1"}, named("usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-")},
 		{[]string{"close"}, named("usage: cloudfield close <session-id> --outcome merged|abandoned")},
 		{[]string{"close", "run-1"}, named("usage: cloudfield close <session-id> --outcome merged|abandoned")},
-		{[]string{"reopen"}, named("usage: cloudfield reopen <session-id>")},
+		{[]string{"reopen"}, named("usage: cloudfield resume <session-id> [--account <member-id>] [--login <name>] [--on-its-own]")},
 		{[]string{"env"}, named("usage: cloudfield env save|reset")},
 		{[]string{"env", "save", "extra"}, named("usage: cloudfield env save|reset")},
 		{[]string{"env", "reset", "extra"}, named("usage: cloudfield env save|reset")},

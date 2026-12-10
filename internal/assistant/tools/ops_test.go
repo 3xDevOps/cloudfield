@@ -120,7 +120,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodEnvSave:         `Save your environment as a new image; new sessions and terminals start from it`,
 		protocol.MethodRunInputRespond: `Allow once session run-1's request ("Fix login"), owned by Grace: "Run git push", choosing "Allow once"`,
 		protocol.MethodRunRoomPost:     `Reply on session run-1 ("Fix login"), owned by Grace: "yes", anchored at "main.go:3-9"`,
-		protocol.MethodRunRelaunch:     `Relaunch session run-1 ("Fix login"), owned by Grace`,
+		protocol.MethodRunRelaunch:     `Resume ended session run-1 ("Fix login"), owned by Grace`,
 		protocol.MethodRunModeSwitch:   `Switch session run-1 ("Fix login") to Enhanced mode, owned by Grace`,
 		protocol.MethodRunProtect:      `Protect session run-1 ("Fix login") from cleanup, owned by Grace`,
 		protocol.MethodRunArchive:      `Restore session run-1 ("Fix login") from the archive, owned by Grace`,

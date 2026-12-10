@@ -213,6 +213,16 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 		return nil, err
 	}
 	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	// A session with no sandbox has no working tree to read: its recorded
+	// branch and published head answer, with why nothing more is known.
+	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && s.noSandbox(call.run.ID) {
+		result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: call.repo.Branch, AccountMemberID: string(call.account),
+			Changes: []protocol.RunGitChange{}, Remotes: []protocol.RunGitRemote{}, Error: repoError(err)}
+		if call.repoOwner() == "" {
+			result.Head = call.run.LastCommit
+		}
+		return result, nil
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -295,7 +305,7 @@ func (s *Server) runPRStatus(ctx context.Context, member domain.MemberID, raw js
 		if runErr != nil {
 			return nil, rpcError(runErr)
 		}
-		if run.Status.Terminal() {
+		if run.Status.Terminal() || s.noSandbox(run.ID) {
 			result, perr := s.recordedPRStatus(ctx, call, p, err)
 			if perr != nil {
 				return nil, perr
@@ -458,7 +468,7 @@ func (s *Server) runPRFeedback(ctx context.Context, member domain.MemberID, raw 
 	}
 	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
 	feedback := runrepo.PRFeedback{Checks: []protocol.RunPRCheck{}, Comments: []protocol.RunPRComment{}, Reviews: []protocol.RunPRReview{}, ReviewComments: []protocol.RunPRReviewComment{}}
-	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && call.run.Status.Terminal() {
+	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && (call.run.Status.Terminal() || s.noSandbox(call.run.ID)) {
 		status, perr := s.recordedPRStatus(ctx, call, protocol.RunPRStatusParams{RunID: p.RunID, Repo: p.Repo, Target: p.Target}, err)
 		if perr != nil {
 			return nil, perr

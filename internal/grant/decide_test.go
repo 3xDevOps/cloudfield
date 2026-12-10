@@ -361,3 +361,20 @@ func TestDecideRelay(t *testing.T) {
 		}
 	}
 }
+
+// A grant reads the reopening of an ended session as a launch, and the
+// resume of an open one as steering.
+func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[domain.RunStatus]store.GrantCapability{
+		domain.RunRunning:   store.CapActSteer,
+		domain.RunAbandoned: store.CapActLaunch,
+	} {
+		f := covered()
+		f.run.Status = status
+		got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Running: true}, Member: "m1", Method: protocol.MethodRunResume, Params: json.RawMessage(`{"run_id":"run-1"}`)})
+		if reason := string(want) + " is not granted in this release"; err != nil || got.Kind != Rules || got.Reason != reason {
+			t.Errorf("run.resume of a %s session = %+v, %v; want Rules with %q", status, got, err, reason)
+		}
+	}
+}

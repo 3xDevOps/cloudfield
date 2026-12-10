@@ -384,16 +384,25 @@ type fakeRuns struct {
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
 	// woken are the runs WakeRun was asked to wake.
-	woken           []domain.RunID
-	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
-	held            []domain.RunID
-	loginProblem    string
-	err             error
-	addr            string
-	addrErr         error
-	addrStarted     chan<- struct{}
-	addrRelease     <-chan struct{}
-	addrCanceled    chan<- struct{}
+	woken        []domain.RunID
+	opened       map[domain.RunID]map[domain.RunInputRequest]time.Time
+	held         []domain.RunID
+	loginProblem string
+	err          error
+	addr         string
+	addrErr      error
+	addrStarted  chan<- struct{}
+	addrRelease  <-chan struct{}
+	addrCanceled chan<- struct{}
+	// sandboxes are the runs Sandbox reports as other than awake.
+	sandboxes map[domain.RunID]scheduler.SandboxState
+	// building, when set, holds WakeRun and Resume until it is closed.
+	building chan struct{}
+	// rows, when set, is where ResumeSession reads the ended row its
+	// caller's checks are asked about.
+	rows store.Store
+	// resumedOn is the login the last ResumeSession was given.
+	resumedOn       *domain.Account
 	relaunchStarted chan<- struct{}
 	relaunchRelease <-chan struct{}
 	terminalStarted chan<- struct{}
@@ -863,7 +872,19 @@ func (f *fakeRuns) Pause(_ context.Context, run domain.RunID, actor domain.Membe
 }
 
 func (f *fakeRuns) Resume(_ context.Context, run domain.RunID, actor domain.MemberID) error {
-	return f.record(fmt.Sprintf("resume:%s:%s", run, actor))
+	err := f.record(fmt.Sprintf("resume:%s:%s", run, actor))
+	f.build()
+	return err
+}
+
+// build waits as a call that builds a sandbox does, while building is set.
+func (f *fakeRuns) build() {
+	f.mu.Lock()
+	building := f.building
+	f.mu.Unlock()
+	if building != nil {
+		<-building
+	}
 }
 
 func (f *fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
@@ -910,8 +931,9 @@ func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor d
 
 func (f *fakeRuns) WakeRun(_ context.Context, run domain.RunID, _ domain.MemberID) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.woken = append(f.woken, run)
+	f.mu.Unlock()
+	f.build()
 	return nil
 }
 func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error { return nil }
@@ -1036,7 +1058,40 @@ func (f *fakeRuns) CloseRunAnyway(_ context.Context, run domain.RunID, actor dom
 	return f.record(fmt.Sprintf("close-anyway:%s:%s:%s:%s", run, actor, outcome, bootError))
 }
 
-func (f *fakeRuns) Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+func (f *fakeRuns) Sandbox(run domain.RunID) scheduler.SandboxState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if sandbox, ok := f.sandboxes[run]; ok {
+		return sandbox
+	}
+	return scheduler.SandboxState{State: protocol.SandboxAwake}
+}
+
+// noSandbox makes run a session the scheduler holds open with no sandbox.
+func (f *fakeRuns) noSandbox(run domain.RunID, sandbox scheduler.SandboxState) {
+	released := time.Now().UTC().Format(time.RFC3339Nano)
+	sandbox.ReleasedAt = &released
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sandboxes == nil {
+		f.sandboxes = map[domain.RunID]scheduler.SandboxState{}
+	}
+	f.sandboxes[run] = sandbox
+}
+
+func (f *fakeRuns) ResumeSession(ctx context.Context, run domain.RunID, actor domain.MemberID, opts scheduler.ResumeOptions) (*domain.Run, error) {
+	if opts.Allowed != nil && f.rows != nil {
+		ended, err := f.rows.GetRun(ctx, run)
+		if err != nil {
+			return nil, err
+		}
+		if err = opts.Allowed(ended); err != nil {
+			return nil, err
+		}
+	}
+	f.mu.Lock()
+	f.resumedOn = opts.Account
+	f.mu.Unlock()
 	if err := f.record(fmt.Sprintf("relaunch:%s:%s", run, actor)); err != nil {
 		return nil, err
 	}
@@ -1338,7 +1393,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 		bus:         bus,
 		git:         &fakeGit{},
 		pty:         &fakePTY{resumeID: "fake-pty"},
-		runs:        &fakeRuns{},
+		runs:        &fakeRuns{rows: view},
 		signer:      signer,
 		joinSecrets: new(sync.Map),
 	}

@@ -1,0 +1,257 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func endRun(t *testing.T, e *testEnv) {
+	t.Helper()
+	if _, err := e.store.UpdateRunStatus(t.Context(), e.run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatalf("end the session: %v", err)
+	}
+}
+
+func call(t *testing.T, e *testEnv, member domain.MemberID, method string, params, out any) *protocol.Error {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, perr := e.srv.dispatch(t.Context(), member, method, raw)
+	if perr != nil || out == nil {
+		return perr
+	}
+	if err = json.Unmarshal(value, out); err != nil {
+		t.Fatalf("%s result: %v", method, err)
+	}
+	return nil
+}
+
+// resumeChildren answers ChildService.Resume, and records the detach it
+// was asked with.
+type resumeChildren struct {
+	ChildService
+	err      error
+	detached []bool
+}
+
+func (c *resumeChildren) Resume(_ context.Context, _ domain.RunID, detach bool) error {
+	c.detached = append(c.detached, detach)
+	return c.err
+}
+
+// run.resume of an ended session reopens it, so it passes what run.relaunch
+// passes and a launch needs: steering alone, which resumes an open session,
+// is not enough.
+func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
+	t.Parallel()
+	children := &resumeChildren{}
+	e := newTestEnv(t, func(c *Config) { c.Services.Children = children })
+	_, grace := addMember(t, e, "Grace", domain.RoleCollaborator, false)
+	if err := e.store.TransferRun(t.Context(), e.run.ID, grace.ID); err != nil {
+		t.Fatal(err)
+	}
+	params := protocol.RunResumeParams{RunID: string(e.run.ID)}
+
+	// Open, the session is hers to resume with no share of its account.
+	if perr := call(t, e, grace.ID, protocol.MethodRunResume, params, nil); perr != nil {
+		t.Fatalf("run.resume of her open session: %+v", perr)
+	}
+	if calls := e.runs.Calls(); !slices.Equal(calls, []string{fmt.Sprintf("resume:%s:%s", e.run.ID, grace.ID)}) {
+		t.Fatalf("scheduler calls for an open session = %v; want one resume", calls)
+	}
+
+	endRun(t, e)
+	perr := call(t, e, grace.ID, protocol.MethodRunResume, params, nil)
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has not shared") {
+		t.Fatalf("run.resume of the ended session without its account = %+v; want it denied as a launch on that account is", perr)
+	}
+	if calls := e.runs.Calls(); len(calls) != 1 || len(children.detached) != 0 {
+		t.Fatalf("after the denied resume: scheduler calls %v, subsession ties settled %v; want nothing more", calls, children.detached)
+	}
+
+	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, grace.ID); err != nil {
+		t.Fatal(err)
+	}
+	children.err = fmt.Errorf("%w: its parent has ended", store.ErrConflict)
+	if perr = call(t, e, grace.ID, protocol.MethodRunResume, params, nil); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "its parent has ended") {
+		t.Fatalf("run.resume of a subsession whose parent ended = %+v; want the refusal that names both ways", perr)
+	}
+	if calls := e.runs.Calls(); len(calls) != 1 {
+		t.Fatalf("scheduler calls after the refused subsession = %v; want nothing more", calls)
+	}
+
+	children.err = nil
+	params.Detach = true
+	var reopened protocol.RunResult
+	if perr = call(t, e, grace.ID, protocol.MethodRunResume, params, &reopened); perr != nil {
+		t.Fatalf("run.resume with the account shared: %+v", perr)
+	}
+	if calls := e.runs.Calls(); len(calls) != 2 || calls[1] != fmt.Sprintf("relaunch:%s:%s", e.run.ID, grace.ID) {
+		t.Fatalf("scheduler calls = %v; want the ended session reopened", calls)
+	}
+	if reopened.Run.ID != string(e.run.ID) || reopened.Run.Sandbox == nil || !slices.Equal(children.detached, []bool{false, true}) {
+		t.Fatalf("reopened = %+v, detach asked %v; want the session with its sandbox, resumed on its own", reopened.Run, children.detached)
+	}
+
+	_, viewer := addMember(t, e, "Vera", domain.RoleViewer, false)
+	if perr = call(t, e, viewer.ID, protocol.MethodRunResume, params, nil); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("run.resume by a viewer = %+v; want denied", perr)
+	}
+}
+
+func TestWakeAndInjectNeverReopenAnEndedSession(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	endRun(t, e)
+	for method, params := range map[string]any{
+		protocol.MethodRunWake:   protocol.RunIDParams{RunID: string(e.run.ID)},
+		protocol.MethodRunInject: protocol.RunInjectParams{RunID: string(e.run.ID), Message: "go on", IdempotencyKey: "k1"},
+	} {
+		perr := call(t, e, e.member.ID, method, params, nil)
+		if perr == nil || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "has ended; resume it first") || !strings.Contains(perr.Message, "cloudfield resume "+string(e.run.ID)) {
+			t.Errorf("%s of an ended session = %+v; want it refused, naming the resume", method, perr)
+		}
+	}
+	page, err := e.db.ListRoomMessages(t.Context(), e.ws.ID, e.run.ID, "", 10)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("stored messages = %+v, %v; want none", page, err)
+	}
+	e.runs.mu.Lock()
+	woken := e.runs.woken
+	e.runs.mu.Unlock()
+	if calls := e.runs.Calls(); len(calls) != 0 || len(woken) != 0 {
+		t.Fatalf("scheduler calls = %v, wakes = %v; want none", calls, woken)
+	}
+}
+
+func TestGitReadsOnASessionWithNoSandboxAnswerFromRecordedData(t *testing.T) {
+	t.Parallel()
+	fixture, _ := newNativeRepoFixture(t)
+	e := newTestEnv(t, func(cfg *Config) { cfg.Services.RunRepo = goneRepoFixture{fixture} })
+	e.runs.noSandbox(e.run.ID, scheduler.SandboxState{State: protocol.SandboxNone})
+	if err := e.store.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: e.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", State: "open", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]string{"run_id": string(e.run.ID)}
+
+	var status protocol.RunPRStatusResult
+	if perr := call(t, e, e.member.ID, protocol.MethodRunPRStatus, params, &status); perr != nil || status.PullRequest == nil || status.PullRequest.Number != 7 {
+		t.Fatalf("run.pr.status = %+v, %+v; want the recorded pull request", status, perr)
+	}
+	var feedback protocol.RunPRFeedbackResult
+	if perr := call(t, e, e.member.ID, protocol.MethodRunPRFeedback, params, &feedback); perr != nil || feedback.PullRequest == nil || feedback.PullRequest.Number != 7 {
+		t.Fatalf("run.pr.feedback = %+v, %+v; want the recorded pull request", feedback, perr)
+	}
+	var git protocol.RunGitStatusResult
+	if perr := call(t, e, e.member.ID, protocol.MethodRunGitStatus, params, &git); perr != nil || git.Branch != e.run.Branch || git.Error == "" {
+		t.Fatalf("run.git.status = %+v, %+v; want the recorded branch and why nothing more is known", git, perr)
+	}
+	e.runs.mu.Lock()
+	woken := e.runs.woken
+	e.runs.mu.Unlock()
+	if calls := e.runs.Calls(); len(calls) != 0 || len(woken) != 0 {
+		t.Fatalf("scheduler calls = %v, wakes = %v; want a read to start nothing", calls, woken)
+	}
+}
+
+func TestACallThatNeedsASandboxAnswersStartingAtOnce(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	enhanced := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, Branch: "aether/run-enhanced"}
+	if err := e.db.CreateRun(t.Context(), enhanced); err != nil {
+		t.Fatal(err)
+	}
+	// A build that never ends: a call that waited for it would hang.
+	e.runs.building = make(chan struct{})
+	t.Cleanup(func() { close(e.runs.building) })
+	wakes := func() int {
+		e.runs.mu.Lock()
+		defer e.runs.mu.Unlock()
+		return len(e.runs.woken)
+	}
+	id := protocol.RunIDParams{RunID: string(e.run.ID)}
+	none := scheduler.SandboxState{State: protocol.SandboxNone}
+
+	e.runs.noSandbox(e.run.ID, none)
+	var resumed protocol.RunResult
+	if perr := call(t, e, e.member.ID, protocol.MethodRunResume, id, &resumed); perr != nil || resumed.Run.Sandbox == nil {
+		t.Fatalf("run.resume with no sandbox = %+v, %+v; want the session at once", resumed.Run, perr)
+	}
+	eventually(t, "the resume to start the build", func() bool {
+		return slices.Contains(e.runs.Calls(), fmt.Sprintf("resume:%s:%s", e.run.ID, e.member.ID))
+	})
+
+	if perr := call(t, e, e.member.ID, protocol.MethodRunWake, id, nil); perr != nil {
+		t.Fatalf("run.wake with no sandbox: %+v", perr)
+	}
+	eventually(t, "the wake to start the build", func() bool { return wakes() == 1 })
+
+	var posted protocol.RunRoomPostResult
+	inject := protocol.RunInjectParams{RunID: string(e.run.ID), Message: "go on", IdempotencyKey: "k1"}
+	if perr := call(t, e, e.member.ID, protocol.MethodRunInject, inject, &posted); perr != nil || posted.Message.ID == "" {
+		t.Fatalf("run.inject with no sandbox = %+v, %+v; want the message stored", posted, perr)
+	}
+	if _, err := e.db.GetRoomMessage(t.Context(), posted.Message.ID); err != nil {
+		t.Fatalf("the injected message is not stored: %v", err)
+	}
+	eventually(t, "the message to start the build", func() bool { return wakes() == 2 })
+
+	option := protocol.RunOptionSetParams{RunID: string(enhanced.ID), Model: "m"}
+	e.runs.noSandbox(enhanced.ID, none)
+	if perr := call(t, e, e.member.ID, protocol.MethodRunOptionSet, option, nil); perr == nil || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "sandbox is starting") {
+		t.Fatalf("run.option.set with no sandbox = %+v; want it answered as starting", perr)
+	}
+	eventually(t, "the option call to start the build", func() bool { return wakes() == 3 })
+
+	// A build under way is joined by no second one.
+	e.runs.noSandbox(enhanced.ID, scheduler.SandboxState{State: protocol.SandboxStarting})
+	if perr := call(t, e, e.member.ID, protocol.MethodRunOptionSet, option, nil); perr == nil || !strings.Contains(perr.Message, "sandbox is starting") {
+		t.Fatalf("run.option.set while the sandbox starts = %+v; want it answered as starting", perr)
+	}
+	// Only a resume starts a sandbox after a failed start, or for a paused
+	// session.
+	e.runs.noSandbox(enhanced.ID, scheduler.SandboxState{State: protocol.SandboxNone, Error: "setup script exited 1"})
+	if perr := call(t, e, e.member.ID, protocol.MethodRunOptionSet, option, nil); perr == nil || !strings.Contains(perr.Message, "did not start; resume the session to try again: setup script exited 1") {
+		t.Fatalf("run.option.set after a failed start = %+v; want the start's error and the way on", perr)
+	}
+	e.runs.noSandbox(enhanced.ID, none)
+	e.runs.setPaused(enhanced.ID, true)
+	if perr := call(t, e, e.member.ID, protocol.MethodRunWake, protocol.RunIDParams{RunID: string(enhanced.ID)}, nil); perr == nil || !strings.Contains(perr.Message, "is paused; resume it") {
+		t.Fatalf("run.wake of a paused session with no sandbox = %+v; want it refused", perr)
+	}
+	if got := wakes(); got != 3 {
+		t.Fatalf("builds started = %d; want none by the last three calls", got)
+	}
+}
+
+func TestRoomTakeBackAnswersTheHeldMessageOrWhyNot(t *testing.T) {
+	t.Parallel()
+	rooms := &handlerRoomService{}
+	e := newTestEnv(t, func(c *Config) { c.Services.Rooms = rooms })
+	held := handlerRoomMessage("", e.ws.ID, e.run.ID, e.member.ID)
+	if err := e.db.CreateRoomMessage(t.Context(), held); err != nil {
+		t.Fatal(err)
+	}
+	rooms.takeBackResult = held
+	params := protocol.RunRoomTakeBackParams{MessageID: held.ID}
+	var out protocol.RunRoomTakeBackResult
+	if perr := call(t, e, e.member.ID, protocol.MethodRunRoomTakeBack, params, &out); perr != nil || out.Message.ID != held.ID || rooms.tookBack != held.ID+":"+string(e.member.ID) {
+		t.Fatalf("run.room.take_back = %+v, %+v, asked %q; want the message, taken back by the caller", out, perr, rooms.tookBack)
+	}
+	rooms.takeBackErr = fmt.Errorf("take back message %s: only its author may: %w", held.ID, store.ErrConflict)
+	if perr := call(t, e, e.member.ID, protocol.MethodRunRoomTakeBack, params, nil); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "only its author may") {
+		t.Fatalf("run.room.take_back of another's message = %+v; want the conflict with its reason", perr)
+	}
+}

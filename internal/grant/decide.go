@@ -195,6 +195,9 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		return d.stopped(ctx, c)
 	}
 	capability, isRestricted, ok := Capability(c.Method, c.Confirmed)
+	if c.Method == protocol.MethodRunResume && d.resumesEnded(ctx, c) {
+		capability = store.CapActLaunch
+	}
 	switch {
 	case isRestricted:
 		return rules(c.Method + " is never granted"), nil
@@ -253,6 +256,18 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		dec.NeedKey = domain.QuestionNeed(q.ID)
 	}
 	return dec, nil
+}
+
+// resumesEnded reports a run.resume of an ended session, which reopens it
+// as run.relaunch does and so needs what a launch needs. A session that
+// cannot be read is left to the handler.
+func (d *Decider) resumesEnded(ctx context.Context, c Call) bool {
+	p, err := protocol.DecodeParams[protocol.RunResumeParams](c.Params)
+	if err != nil || p.RunID == "" {
+		return false
+	}
+	run, err := d.Store.GetRun(ctx, domain.RunID(p.RunID))
+	return err == nil && run.Status.Terminal()
 }
 
 // Holds is whether a, a member's authority in workspace ws, lets their

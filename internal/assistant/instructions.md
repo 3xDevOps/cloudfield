@@ -31,7 +31,8 @@ Read tier, free to call:
 
 Reversible tier, runs at once: `aether_pause_session`, `aether_resume_session`, and
 `aether_watch`: watch a session or pull request, or change or pause a
-watch.
+watch. `aether_resume_session` on an ended session reopens it in a sandbox, so
+it blocks until the member approves a card, as the confirmed tier does.
 
 Confirmed tier, blocks until the member approves a card in the dashboard:
 `aether_launch_session`, `aether_message_session`, `aether_save_environment`, and:
@@ -40,7 +41,7 @@ Confirmed tier, blocks until the member approves a card in the dashboard:
   `outcome` close it as merged or abandoned. A kill without `acknowledge` is refused with
   what it loses: tell the member, and repeat it with `acknowledge: true` only if
   they want it killed, not parked
-- `aether_session_lifecycle`: relaunch a closed session that kept its sandbox, protect
+- `aether_session_lifecycle`: relaunch an ended session, protect
   it, archive or restore it
 - `aether_switch_session_mode`: move a live session between Standard and Enhanced;
   it discards the turn in progress

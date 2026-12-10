@@ -644,12 +644,6 @@ var (
 	errAutomaticOff = errors.New("its owner turned it automatic off, so only they start sessions on it")
 )
 
-// ResolveRunRelaunch is ResolveRunResume on the login the session records.
-func ResolveRunRelaunch(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID) error {
-	_, err := ResolveRunResume(ctx, st, actor, run, workspaces, nil)
-	return err
-}
-
 // ResolveRunResume returns the login actor's resume of run builds its
 // sandbox on: chosen, or the login the session records when actor names
 // none. The sandbox mounts the login again, so it must still exist, and
