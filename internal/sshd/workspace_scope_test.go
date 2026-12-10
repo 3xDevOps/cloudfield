@@ -293,6 +293,21 @@ func TestWorkspaceScopeLists(t *testing.T) {
 		gotA.ByWorkspace[0].WorkspaceID != a || !slices.Equal(members(gotA), wantMembers) {
 		t.Errorf("A insights = launched %d, workspaces %+v, members %v; want wsA's 2 runs and members %v", gotA.Totals.Launched, gotA.ByWorkspace, members(gotA), wantMembers)
 	}
+	of := func(member domain.MemberID) protocol.InsightsResult {
+		t.Helper()
+		var res protocol.InsightsResult
+		if err := w.call(t, "A", protocol.MethodInsightsGet, protocol.InsightsParams{Scope: protocol.InsightsScopeEveryone, MemberID: string(member), From: from, To: to, TimeZone: "UTC"}, &res); err != nil {
+			t.Fatalf("A insights.get of %s: %v", member, err)
+		}
+		return res
+	}
+	if ofU := of(w.u.ID); ofU.Totals.Launched != 1 || !slices.Equal(members(ofU), []string{string(w.u.ID)}) {
+		t.Errorf("A insights of U = launched %d, members %v; want only U's run in wsA, not the one in wsB", ofU.Totals.Launched, members(ofU))
+	}
+	ofB := of(w.b.ID)
+	if ofB.Totals.Launched != 0 || len(ofB.Outcomes.Members) != 0 || len(ofB.Recent) != 0 || ofB.Cost.MeteredRuns+ofB.Cost.UnmeteredRuns != 0 {
+		t.Errorf("A insights of B = launched %d, members %v, recent %d, cost %+v; want nothing from wsB", ofB.Totals.Launched, members(ofB), len(ofB.Recent), ofB.Cost)
+	}
 	if got := insights("S"); got.Totals.Launched != 5 || len(got.Outcomes.Members) != 5 {
 		t.Errorf("S insights = launched %d, %d members; want every run and member", got.Totals.Launched, len(got.Outcomes.Members))
 	}

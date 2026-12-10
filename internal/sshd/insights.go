@@ -33,8 +33,12 @@ func (s *Server) insightsGet(ctx context.Context, member domain.MemberID, raw js
 	q := store.InsightsQuery{Workspace: domain.WorkspaceID(p.WorkspaceID), Now: time.Now().UTC()}
 	switch p.Scope {
 	case protocol.InsightsScopeMine:
+		if p.MemberID != "" {
+			return nil, invalidParams(fmt.Sprintf("member_id with scope %q: want scope %q", p.Scope, protocol.InsightsScopeEveryone))
+		}
 		q.Member = member
 	case protocol.InsightsScopeEveryone:
+		q.Member = domain.MemberID(p.MemberID)
 	default:
 		return nil, invalidParams(fmt.Sprintf("scope %q: want %q or %q", p.Scope, protocol.InsightsScopeMine, protocol.InsightsScopeEveryone))
 	}

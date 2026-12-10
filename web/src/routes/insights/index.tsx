@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { MemberSelect } from '@/components/owner-filter'
 import { PageBody } from '@/components/ui/page-body'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -42,7 +43,7 @@ function WorkspaceSelect({ workspace, onWorkspace }: { workspace: string; onWork
 /** Reads one scope of the last seven days. Answers to an older request are dropped. */
 type PRChecks = { checked: Set<string>; setErrors: Dispatch<SetStateAction<Record<string, string>>> }
 
-function useScope(client: Api, scope: InsightsParams['scope'], workspace: string, timeZone: string, connection: string, prs: PRChecks, onPRChange: () => void) {
+function useScope(client: Api, scope: InsightsParams['scope'], workspace: string, member: string, timeZone: string, connection: string, prs: PRChecks, onPRChange: () => void) {
   const caps = useCapability()
   const [load, setLoad] = useState<SectionLoad>({ kind: 'loading' })
   const [rereadError, setRereadError] = useState('')
@@ -95,7 +96,7 @@ function useScope(client: Api, scope: InsightsParams['scope'], workspace: string
     const { from, to } = weekRange(new Date())
     setLoad({ kind: 'loading' })
     setRereadError('')
-    const params = { workspace_id: workspace, scope, from: rfc3339(from), to: rfc3339(to), time_zone: timeZone }
+    const params: InsightsParams = { workspace_id: workspace, scope, from: rfc3339(from), to: rfc3339(to), time_zone: timeZone, ...(member && { member_id: member }) }
     lastParams.current = params
     const n = ++started.current
     try {
@@ -114,7 +115,7 @@ function useScope(client: Api, scope: InsightsParams['scope'], workspace: string
       if (id !== requestID.current || n < landed.current) return
       setLoad(error instanceof ApiError && (error.status === 404 || error.code === METHOD_NOT_FOUND) ? { kind: 'unsupported' } : { kind: 'failed', message: message(error) })
     }
-  }, [client, workspace, scope, timeZone, caps, refreshPRs])
+  }, [client, workspace, scope, member, timeZone, caps, refreshPRs])
 
   useEffect(() => {
     if (connection === 'live') void read()
@@ -148,8 +149,10 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
   const teamReread = useRef<() => void>(() => {})
   const rereadMine = useCallback(() => mineReread.current(), [])
   const rereadTeam = useCallback(() => teamReread.current(), [])
-  const mine = useScope(client, 'mine', workspace, timeZone, connection, prs, rereadTeam)
-  const team = useScope(client, 'everyone', workspace, timeZone, connection, prs, rereadMine)
+  const memberFilter = useStore((s) => !!s.info?.features?.includes('insights-member'))
+  const [member, setMember] = useState('')
+  const mine = useScope(client, 'mine', workspace, '', timeZone, connection, prs, rereadTeam)
+  const team = useScope(client, 'everyone', workspace, memberFilter ? member : '', timeZone, connection, prs, rereadMine)
   mineReread.current = () => void mine.reread()
   teamReread.current = () => void team.reread()
   const waiting = mine.load.kind === 'loading' && connection !== 'live'
@@ -188,7 +191,14 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
               )}
               {mine.load.kind !== 'unsupported' && <>
               <StatsSection title="My statistics" load={waiting ? { kind: 'loading' } : mine.load} onRetry={() => void mine.read()} team={false} agentNames={agentNames} />
-              <StatsSection title="Team statistics" load={waiting ? { kind: 'loading' } : team.load} onRetry={() => void team.read()} team agentNames={agentNames} />
+              <StatsSection
+                title="Team statistics"
+                actions={memberFilter ? <MemberSelect value={member} onValueChange={setMember} label="Member" tip="Show one member's statistics in the workspaces you can see." /> : undefined}
+                load={waiting ? { kind: 'loading' } : team.load}
+                onRetry={() => void team.read()}
+                team
+                agentNames={agentNames}
+              />
               </>}
               {mine.load.kind === 'ready' && (
                 <Details

@@ -14,13 +14,17 @@ selector at the top switches workspace or shows **All workspaces**. It has two
 blocks of tiles, each with a daily chart:
 **My statistics** counts sessions you own, and
 **Team statistics** counts every member's, with each member's color in the
-chart. Below them:
+chart. The **Member** selector beside Team statistics narrows it to one
+member's sessions in the workspaces you can see; **Everyone** shows them all.
+`cfd cost --runs` lists one workspace's all-time spend per member and
+session from a terminal ([teams.md](teams.md#work-together)). Below them:
 
 | Section | What it shows |
 | --- | --- |
 | Sessions completed | How many ended, plus how many failed or were abandoned |
 | Success rate | Share of finished sessions that merged a pull request or were marked complete |
 | Total tokens used | Tokens across all sessions, and the agent that used the most |
+| Estimated cost | Metered cost of the sessions that ended, and how many of them reported it ([Cost](#cost)) |
 | Finished work | Your sessions that ended in the last 7 days, newest first, up to 50 |
 | Last 26 weeks | A heatmap of how many sessions were active each day |
 | By workspace, By agent | Sessions launched, finished and failed per workspace, and per agent and model |
