@@ -249,8 +249,11 @@ func TestSupervisorGivesTheTerminalToACommandStartedOverTheShell(t *testing.T) {
 			if err := os.WriteFile(next, []byte("# n1\n"+body), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := p.cmd.Process.Signal(syscall.SIGALRM); err != nil {
-				t.Fatal(err)
+			// The server's swap, not one signal: bash only notes a SIGHUP
+			// that lands as it returns to its prompt, and ends at its next
+			// input or the swap's second signal.
+			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
+				t.Fatalf("the swap: %v: %s", err, out)
 			}
 			p.waitForOutput(t, "agent-back")
 			if _, err := p.master.Write([]byte("typed-to-the-agent\n")); err != nil {
