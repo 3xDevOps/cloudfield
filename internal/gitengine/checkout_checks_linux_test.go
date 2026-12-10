@@ -558,10 +558,13 @@ func holds(p events.RunDiffPayload, path string) bool {
 }
 
 // TestADiffWatchShowsNoDiffOlderThanTheLastCheck has a watched session
-// repack again and again. While a check waits for its turn, the newest
-// run.diff says the diff is not current; once it ends, the newest is a diff
-// holding that round's file.
+// repack again and again, with no grace for a check. While a check waits
+// for its turn, the newest run.diff says the diff is not current; once it
+// ends, the newest is a diff holding that round's file.
 func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
+	saved := checkGrace
+	checkGrace = 0
+	t.Cleanup(func() { checkGrace = saved })
 	e, checkout := checkedCheckout(t)
 	until := watchDiffs(t, e)
 	any := func(events.RunDiffPayload) bool { return true }
@@ -584,6 +587,43 @@ func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
 			func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || holds(p, name) },
 			func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, name) })
 	}
+}
+
+// TestADiffWatchWaitsOutAShortCheck has a pack's check outlast the 5 seconds
+// a read waits for it, on the server's disk and in a VM: the watch says
+// nothing until the check ends, then sends the diff.
+func TestADiffWatchWaitsOutAShortCheck(t *testing.T) {
+	t.Run("server", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		until := watchDiffs(t, e)
+		time.AfterFunc(checkWait+2*time.Second, holdCheckTurns(t, e))
+		newPack(t, checkout, 1<<10)
+		putFile(t, filepath.Join(checkout, "after.txt"), "after\n")
+		until("a change behind a check of 7 seconds",
+			func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && p.SnapshotError == "" },
+			func(p events.RunDiffPayload) bool { return holds(p, "after.txt") && p.Tree != "" })
+	})
+	t.Run("vm", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		relay := &snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}
+		e.cfg.Relay = relay
+		e.cfg.QuietPeriod, e.cfg.MinInterval = 50*time.Millisecond, 100*time.Millisecond
+		time.AfterFunc(checkWait+2*time.Second, holdCheckTurns(t, e))
+		newPack(t, checkout, 1<<10)
+		putFile(t, filepath.Join(checkout, "after.txt"), "after\n")
+		if err := e.WatchCheckout(t.Context(), readerWS, readerRun); err != nil {
+			t.Fatal(err)
+		}
+		defer e.stopDiffWatch(readerRun, false)
+		select {
+		case p := <-relay.diffs:
+			if p.NotCurrent != nil || p.Tree == "" {
+				t.Fatalf("behind a check of 7 seconds the VM's watch sent %+v, want only a tree", p)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("no snapshot in 30s")
+		}
+	})
 }
 
 // TestAShallowFetchPackIsChecked fetches, one commit deep and as a pack,
