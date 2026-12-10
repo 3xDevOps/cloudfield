@@ -38,15 +38,15 @@ func startScheduler(t *testing.T, sched *Scheduler) {
 	t.Cleanup(func() { cancel(); <-done })
 }
 
-// failingActiveRunsStore fails the first recovery listing, standing in for a
-// backend failure that is not a cancellation.
-type failingActiveRunsStore struct {
+// failingRecoveryStore fails the first store call of recovery, standing in
+// for a backend failure that is not a cancellation.
+type failingRecoveryStore struct {
 	store.Store
 	err error
 }
 
-func (s *failingActiveRunsStore) ListActiveRuns(context.Context) ([]*domain.Run, error) {
-	return nil, s.err
+func (s *failingRecoveryStore) CopyAgentCosts(context.Context, map[domain.RunID]float64) error {
+	return s.err
 }
 
 // A shutdown inside recovery is a clean stop, but a failure it only raced
@@ -68,7 +68,7 @@ func TestStartCancelledDuringRecoveryIsACleanStop(t *testing.T) {
 		t.Parallel()
 		diskErr := errors.New("disk I/O error")
 		e := newTestEnv(t, func(c *Config) {
-			c.Store = &failingActiveRunsStore{Store: c.Store, err: diskErr}
+			c.Store = &failingRecoveryStore{Store: c.Store, err: diskErr}
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()

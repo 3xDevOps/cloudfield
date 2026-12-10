@@ -61,8 +61,16 @@ func standardRun(r protocol.Run) bool {
 // conversationCommands are the ways to open a conversation in r, which has
 // none open: an Enhanced agent's restore or a new conversation, or a
 // Standard session's agent started on the recorded conversation, where
-// Cloudfield can bring it back, or on a new one.
+// Cloudfield can bring it back, or on a new one. The server refuses each of
+// them while r is paused, so then it is resume alone.
 func conversationCommands(r protocol.Run) []string {
+	if r.Paused {
+		what := "un-pauses the session, then lists the commands that apply"
+		if standardRun(r) && r.ConversationResumable {
+			what = "un-pauses the session and starts the agent on the conversation the session records"
+		}
+		return []string{fmt.Sprintf(named("cloudfield resume %s    # %s"), r.ID, what)}
+	}
 	if !standardRun(r) {
 		return []string{
 			fmt.Sprintf(named("cloudfield session conversation %s retry    # asks the agent to restore it again"), r.ID),

@@ -82,7 +82,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 	if strings.Contains(sess.output(), "typed-into-the-shell") {
 		t.Fatalf("the held message was typed into the shell: %q", sess.output())
 	}
-	const exited = "the agent exited with code 0; its terminal runs a shell"
+	const exited = "the agent exited with code 0; no conversation was recorded"
 	if active, err := e.db.GetRun(ctx, run.ID); err != nil {
 		t.Fatalf("GetRun after the agent's exit: %v", err)
 	} else if active.Status != domain.RunNeedsAttention || active.Reason != agentNotRunningReason+exited || e.sched.Sleep(run.ID).ConversationError != exited {

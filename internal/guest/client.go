@@ -424,6 +424,19 @@ type FreeFrames struct {
 	Error string
 }
 
+// Flush writes the guest's dirty data to the VM's disks and keeps its page
+// cache, before the guest's vCPUs stop for a wake that carries on warm. A
+// helper older than the request's field drops the cache as Sync does.
+func (c *Client) Flush(ctx context.Context) error {
+	_, err := retry(ctx, func() (*guestpb.SyncReply, error) {
+		return c.api.Sync(ctx, &guestpb.SyncRequest{KeepCache: true})
+	})
+	if err != nil {
+		return fmt.Errorf("guest: flush: %w", err)
+	}
+	return nil
+}
+
 // Sync writes the guest's dirty data to the VM's disks and hands its page
 // cache back to the host, before a save. With frameBytes above 0 it also
 // asks for the guest's free page frames, which no Sync fails for: a list of

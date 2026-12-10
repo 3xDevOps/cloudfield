@@ -114,7 +114,7 @@ describe('run presentation', () => {
   })
 
   it('reads a Standard session whose agent exited as Agent not running, never Turn ended, and lists it in its owner\'s Needs you', () => {
-    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    const exited = 'the agent exited with code 0'
     const fields = { status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited } as const
     const owner = shown(fields)
     expect(owner).toMatchObject({ state: 'not-running', reason: `Agent not running: ${exited}` })

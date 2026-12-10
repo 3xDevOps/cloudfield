@@ -558,7 +558,14 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
 			}
 			if !shared {
-				if err := s.cfg.Homes.RemoveConversation(r.HomeMember(), profile.ConversationFiles, harness.SessionPlaceholder, id); err != nil {
+				home := r.HomeMember()
+				// As loginMounts: on Docker the account owner's whole omp
+				// directory, conversations included, is mounted over the
+				// launcher's.
+				if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
+					home = r.AccountMember()
+				}
+				if err := s.cfg.Homes.RemoveConversation(home, profile.ConversationFiles, harness.SessionPlaceholder, id); err != nil {
 					return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
 				}
 			}

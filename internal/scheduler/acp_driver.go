@@ -1918,12 +1918,15 @@ func (d *acpDriver) persist(entry *supervised, change func()) error {
 // published, so a failed publish is charged with the next total. A session
 // being replaced can report after its successor; spendMu orders the two, and
 // a total below the saved one that does not count from zero adds nothing.
+// The first total of a row that does not know its cost adds no cost, and
+// its measured tokens are still published.
 func (d *acpDriver) charge(entry *supervised, sp acphost.Spend) {
 	entry.spendMu.Lock()
 	defer entry.spendMu.Unlock()
 	d.s.mu.Lock()
 	base, unknown := entry.agentCost, entry.agentCostUnknown
 	d.s.mu.Unlock()
+	baseline := unknown && !sp.FromZero
 	switch {
 	case sp.FromZero:
 		base = 0
@@ -1934,7 +1937,7 @@ func (d *acpDriver) charge(entry *supervised, sp acphost.Spend) {
 	p.InputTokens += sp.InputTokens
 	p.OutputTokens += sp.OutputTokens
 	p.CostUSD, p.Metered, p.Increment = sp.Total-base, true, true
-	if p.CostUSD > 0 {
+	if p.CostUSD > 0 || baseline && p.InputTokens+p.OutputTokens > 0 {
 		if _, err := d.s.cfg.Bus.Publish(context.Background(), events.Event{WorkspaceID: entry.workspaceID, RunID: entry.runID, Payload: p}); err != nil {
 			slog.Warn("scheduler: publish the agent's spend", "run", entry.runID, "error", err)
 			entry.uncharged = p

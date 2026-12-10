@@ -71,6 +71,20 @@ func TestAFrameListErrorLeavesSyncSuccessful(t *testing.T) {
 	}
 }
 
+// A halt or pause asks for its data on disk and its page cache kept: the
+// guest wakes from memory and carries on warm.
+func TestSyncKeepsThePageCacheWhenAsked(t *testing.T) {
+	svc := newService(testProcs, nil, "boot-"+t.Name(), "")
+	drops := 0
+	svc.reclaim = func() { drops++ }
+	if _, err := svc.Sync(t.Context(), &guestpb.SyncRequest{KeepCache: true}); err != nil || drops != 0 {
+		t.Errorf("Sync asked to keep the cache dropped it %d times, %v", drops, err)
+	}
+	if _, err := svc.Sync(t.Context(), &guestpb.SyncRequest{}); err != nil || drops != 1 {
+		t.Errorf("Sync before a save dropped the cache %d times, %v; want once", drops, err)
+	}
+}
+
 func TestTheBootCheckReadsTheKernelsOwnReportOfZeroing(t *testing.T) {
 	// The first line is the pinned guest kernel's, Linux 6.18.
 	for line, refused := range map[string]string{

@@ -124,15 +124,23 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 		s.unpark(entry.runID)
 		return true, nil
 	}
-	why := cmp.Or(recorded, "its terminal runs a shell")
-	if code, exited := agentExit(state); exited {
-		why = fmt.Sprintf("the agent exited with code %d; its terminal runs a shell", code)
-	}
-	returns := false
+	returns, whyNot := false, ""
 	if _, profile, session, loadErr := s.recordedConversation(ctx, entry); loadErr != nil {
 		slog.Warn("scheduler: read whether the session's conversation can be brought back", "run", entry.runID, "error", loadErr)
 	} else {
-		returns, _ = conversationReturns(profile, agent, session)
+		returns, whyNot = conversationReturns(profile, agent, session)
+	}
+	// A reason recorded with no exit, as a boot's, is whole as it stands.
+	why := recorded
+	if code, exited := agentExit(state); exited {
+		why = fmt.Sprintf("the agent exited with code %d", code)
+	} else if why == "" {
+		why = "the terminal runs a shell"
+	} else {
+		whyNot = ""
+	}
+	if whyNot != "" {
+		why += "; " + whyNot
 	}
 	s.setConversationError(entry, why, returns)
 	if err := s.ReportAgentState(ctx, entry.runID, agentstatus.Report{
@@ -275,6 +283,10 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		return profile.ResumeCommand(session, "", model, effort)
 	})
 	if err == nil {
+		// A caller that leaves once the supervisor has its signal must
+		// not leave the record saying the shell still runs. The swap and
+		// the reads after it bound themselves.
+		ctx = context.WithoutCancel(ctx)
 		if anew {
 			// Before the agent can report its own conversation, which the
 			// record then follows.

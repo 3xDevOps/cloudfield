@@ -182,10 +182,12 @@ func (s *Scheduler) releaseHeldVMs(ctx context.Context) {
 		if waiting {
 			continue
 		}
-		err := s.Resume(ctx, e.runID, "")
+		// Not Resume, which a person asks for: that starts a stopped agent
+		// in place of the shell its terminal runs.
+		err := s.thaw(ctx, e, "")
 		s.mu.Lock()
-		// Resume also fails after it resumed the session, when it could not
-		// recover the session's terminals.
+		// The thaw also fails after it resumed the session, when it could
+		// not recover the session's terminals.
 		resumed := err == nil || !e.paused
 		wait := vmDiskCheck << e.diskRetries
 		if resumed {

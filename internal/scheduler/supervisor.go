@@ -52,7 +52,8 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 //
 // The state file says what the terminal runs. The agent's command: no file,
 // while the argv runs, or "<nonce> started", once a swap's body does. A login
-// shell: anything else, which is "shell" when there was no argv, "exited
+// shell: anything else, which is "shell" when there was no argv, written
+// before anything slow since no file reads as the agent running, "exited
 // <status>" once the argv exited on its own, "<nonce> shell" after a swap
 // with no body and "<nonce> exited <status>" once a swap's body exited on its
 // own. The supervisor of an older server writes "<nonce> started" for a swap
@@ -64,8 +65,15 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 //
 // Every child is started through the staged server binary's TerminalChild
 // where that binary has it, which one run of true through it tells.
+//
+// The supervisor's process id is in "<state file>.pid" for swapScript.
 const supervisorScript = `exec 3<&0
-rm -f "$state_file"
+echo $$ > "$state_file.pid"
+if [ "$#" -gt 0 ]; then
+	rm -f "$state_file"
+else
+	printf 'shell\n' > "$state_file"
+fi
 nl='
 '
 child=
@@ -154,7 +162,10 @@ run_child() {
 
 agent_exited() {
 	"$reporter" report terminal </dev/null >/dev/null 2>&1 &
-	printf '\n[cloudfield] the agent exited with code %s. This terminal is now a shell in %s. The session page shows how to bring the agent back.\n' "$1" "$PWD"
+	how='Resume or Start a new conversation on the session page'
+	run=${CLOUDFIELD_RUN_ID:-$AETHER_RUN_ID}
+	[ -z "$run" ] || how="$how, or cloudfield resume $run on your own machine"
+	printf '\n[cloudfield] the agent exited with code %s. This terminal is now a shell in %s. To start the agent again: %s. An agent you start here by hand gets no messages or status from Cloudfield.\n' "$1" "$PWD" "$how"
 }
 
 [ -z "$notice" ] || printf '[cloudfield] %s\n' "$notice"
@@ -165,8 +176,6 @@ if [ "$#" -gt 0 ]; then
 		printf 'exited %s\n' "$status" > "$state_file"
 		agent_exited "$status"
 	fi
-else
-	printf 'shell\n' > "$state_file"
 fi
 while :
 do
@@ -234,12 +243,28 @@ func TerminalChild(argv []string) error {
 	return fmt.Errorf("start %s: %w", file, syscall.Exec(file, argv, os.Environ()))
 }
 
-// PID 1 is Docker's init, which forwards the signal to the supervisor. The
-// state file is written before the signal, by cat, whose error names the
-// cause: a supervisor that cannot write it swaps its child all the same.
-const swapScript = `nonce=$1 settle=$2 state=$3
+// The signal goes to the supervisor itself: in a VM, PID 1 is the guest
+// helper, which the session user may not signal. A supervisor older than its
+// process id file is found as terminalJobScript finds it, $4 being its state
+// file as its script quotes it, and PID 1 is the last resort. The state file is written before the signal, by cat,
+// whose error names the cause: a supervisor that cannot write it swaps its
+// child all the same.
+const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
 echo waiting | cat > "$state" || exit 4
-kill -ALRM 1 || exit 1
+pid=$(cat "$state.pid" 2>/dev/null) || pid=
+if [ -z "$pid" ]; then
+	for dir in /proc/[0-9]*; do
+		if tr '\0' '\n' <"$dir/cmdline" 2>/dev/null | {
+			while IFS= read -r arg; do [ "$arg" != "$want" ] || exit 0; done
+			exit 1
+		}; then
+			pid=${dir#/proc/}
+			break
+		fi
+	done
+fi
+pid=${pid:-1}
+kill -ALRM "$pid" || exit 1
 i=0
 while :
 do
@@ -248,7 +273,7 @@ do
 	esac
 	i=$((i + 1))
 	if [ "$i" -eq 100 ]; then
-		kill -ALRM 1
+		kill -ALRM "$pid"
 	fi
 	if [ "$i" -ge 150 ]; then
 		echo "the session supervisor did not stop its child within 15 seconds" >&2
@@ -364,7 +389,7 @@ func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle t
 func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string, settle time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, swapBound)
 	defer cancel()
-	argv := []string{"/bin/sh", "-c", swapScript, "aether-swap", nonce, strconv.Itoa(int(settle / time.Second)), supervisorStateFile}
+	argv := []string{"/bin/sh", "-c", swapScript, "aether-swap", nonce, strconv.Itoa(int(settle / time.Second)), supervisorStateFile, shellquote.Quote(supervisorStateFile)}
 	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, cid, argv, "")
 	switch {
 	case err != nil:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestSessionsShowAConversationNotRestored(t *testing.T) {
 	}
 }
 
-const shellReason = "the agent exited with code 0; its terminal runs a shell"
+const shellReason = "the agent exited with code 0"
 
 // reads answers run.get with each of runs in turn, then the last again.
 func reads(runs ...protocol.Run) *fakeReply {
@@ -174,9 +175,9 @@ func TestResumeSaysWhatItDidToAStandardSession(t *testing.T) {
 func TestARefusedStartPrintsTheServersReasonAndTheWaysOn(t *testing.T) {
 	resumable := protocol.Run{ID: "r1", Status: "needs-attention", Activity: "waiting", Mode: "tui", ConversationError: shellReason, ConversationResumable: true}
 	unrecorded := resumable
-	unrecorded.ConversationError, unrecorded.ConversationResumable = "no conversation was recorded", false
+	unrecorded.ConversationError, unrecorded.ConversationResumable = "the agent exited with code 0; no conversation was recorded", false
 	failed := resumable
-	failed.ConversationError = "the agent exited with code 1; its terminal runs a shell"
+	failed.ConversationError = "the agent exited with code 1"
 	ways := func(r protocol.Run) string {
 		var out bytes.Buffer
 		if err := printConversation(&out, r, true); err != nil {
@@ -219,6 +220,37 @@ func TestARefusedStartPrintsTheServersReasonAndTheWaysOn(t *testing.T) {
 			if !errors.As(err, &perr) || perr.Message != tc.refusal || out.String() != tc.want {
 				t.Errorf("%s refused with %q: error %v, printed %q, want the refusal as written and %q", name, tc.refusal, err, out.String(), tc.want)
 			}
+		}
+	}
+}
+
+// The server refuses to open a paused session's conversation, so the
+// refusal names only cloudfield resume, never the command just refused.
+func TestARefusalForAPausedSessionNamesResume(t *testing.T) {
+	refused := &fakeReply{err: &protocol.Error{Code: protocol.CodeInvalidState, Message: "scheduler: invalid session state transition: session is paused; resume it first"}}
+	unrecorded := protocol.Run{ID: "r1", Status: "needs-attention", Activity: "waiting", Mode: "tui", Paused: true, ConversationError: "the agent exited with code 0; no conversation was recorded"}
+	resumable := unrecorded
+	resumable.ConversationError, resumable.ConversationResumable = shellReason, true
+	enhanced := protocol.Run{ID: "r1", Status: "needs-attention", Activity: "disconnected", Mode: "acp", Paused: true, ConversationError: lostConversation}
+	for _, tc := range []struct {
+		run  protocol.Run
+		want string
+	}{
+		{unrecorded, "agent not running: " + unrecorded.ConversationError + "\n" +
+			named("  cloudfield resume r1    # un-pauses the session, then lists the commands that apply\n")},
+		{resumable, "agent not running: " + shellReason + "\n" +
+			named("  cloudfield resume r1    # un-pauses the session and starts the agent on the conversation the session records\n")},
+		{enhanced, "conversation not restored: " + lostConversation + "\n" +
+			named("  cloudfield resume r1    # un-pauses the session, then lists the commands that apply\n")},
+	} {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodRunConversation: refused,
+			protocol.MethodRunGet:          {result: protocol.RunResult{Run: tc.run}},
+		})
+		var out bytes.Buffer
+		err := openConversation(c, &out, "r1", protocol.RunConversationNew)
+		if err == nil || !strings.Contains(err.Error(), "session is paused; resume it first") || out.String() != tc.want {
+			t.Errorf("%s session conversation r1 new: error %v, printed %q, want the refusal and %q", tc.run.Mode, err, out.String(), tc.want)
 		}
 	}
 }
@@ -269,10 +301,11 @@ func TestSessionsShowAStandardSessionsAgentNotRunning(t *testing.T) {
 		t.Errorf("sessions --needs-you of another member's session =\n%s%s\nwant it listed as waiting on that member", table.String(), needs.String())
 	}
 	var view bytes.Buffer
+	shell.Reason = "agent not running: " + shellReason
 	if err := printRunView(&view, viewOf(shell, "demo", nil, nil), ""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(view.String(), "\nagent not running  "+shellReason+"\n") {
-		t.Errorf("sessions r1 =\n%s\nwant why the agent is not running", view.String())
+	if got := view.String(); !regexp.MustCompile(`\nstatus +Agent not running\nreason +`+regexp.QuoteMeta(shellReason)+"\n").MatchString(got) || strings.Count(got, shellReason) != 1 {
+		t.Errorf("sessions r1 =\n%s\nwant the status, then why the agent is not running, once", got)
 	}
 }

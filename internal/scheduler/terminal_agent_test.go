@@ -73,7 +73,12 @@ func (e *switchEnv) agentExits(t *testing.T, run domain.RunID, code string) {
 	if err := e.sched.TerminalChanged(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
-	e.waitNotRunning(t, e.sched, run, "the agent exited with code "+code+"; its terminal runs a shell")
+	why := "the agent exited with code " + code
+	// The one agent these tests launch that has no resume command.
+	if r, err := e.db.GetRun(t.Context(), run); err == nil && r.Harness == "gemini" {
+		why += "; Cloudfield has no resume command for gemini"
+	}
+	e.waitNotRunning(t, e.sched, run, why)
 }
 
 // waitNotRunning waits for s to say run's agent is not running, for why, on
@@ -144,7 +149,7 @@ func TestNothingIsTypedIntoATerminalWhoseAgentExited(t *testing.T) {
 		}
 		return 0, "", nil
 	}
-	const why = "the agent exited with code 0; its terminal runs a shell"
+	const why = "the agent exited with code 0; no conversation was recorded"
 	t.Run("a person's message", func(t *testing.T) {
 		t.Parallel()
 		e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "typed wake cli")))
@@ -386,7 +391,7 @@ func TestResumeOfASleepingSessionWakesItAndStartsTheAgent(t *testing.T) {
 		if ran := e.sup.ran(); len(ran) != 0 {
 			t.Fatalf("Resume ran %q after the boot's agent exited, want no second try", ran)
 		}
-		if got := e.sched.Sleep(run).ConversationError; got != "the agent exited with code 1; its terminal runs a shell" {
+		if got := e.sched.Sleep(run).ConversationError; got != "the agent exited with code 1" {
 			t.Fatalf("the session says %q, want the boot's exit", got)
 		}
 	})
@@ -452,7 +457,7 @@ func TestAPauseReadsTheTerminalSoItsMessagesAreHeld(t *testing.T) {
 	if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
-	if got := e.sched.Sleep(run).ConversationError; got != "the agent exited with code 0; its terminal runs a shell" {
+	if got := e.sched.Sleep(run).ConversationError; got != "the agent exited with code 0" {
 		t.Fatalf("the paused session says %q, want its agent not running", got)
 	}
 	if outcome := e.send(t, run, "held while paused", nil); outcome != acphost.OutcomeQueued || len(e.typed(run)) != 0 {
@@ -549,7 +554,7 @@ func TestAFailedTerminalResumeKeepsTheRecordedConversation(t *testing.T) {
 		t.Fatalf("a failed resume ran %q, want the resume once and no new conversation", ran)
 	}
 	state := e.sched.Sleep(run)
-	if state.ConversationError != "the agent exited with code 1; its terminal runs a shell" || !state.ConversationResumable {
+	if state.ConversationError != "the agent exited with code 1" || !state.ConversationResumable {
 		t.Fatalf("the session's record = %+v, want the new exit and Resume still offered", state)
 	}
 	if got, _ := e.db.GetRun(t.Context(), run); got.HarnessSessionID != "sess-1" || got.Reason != agentNotRunningReason+state.ConversationError {
@@ -682,7 +687,7 @@ func TestAFailedSwitchWhoseTerminalExitsSaysTheAgentIsNotRunning(t *testing.T) {
 	if err := e.sched.SwitchMode(t.Context(), run, e.member.ID, domain.LaunchACP, admitNow); err == nil || !strings.Contains(err.Error(), "exec: no such file") {
 		t.Fatalf("switch error %v", err)
 	}
-	const want = "the agent exited with code 1; its terminal runs a shell"
+	const want = "the agent exited with code 1"
 	if state := e.sched.Sleep(run); state.ConversationError != want || !state.ConversationResumable {
 		t.Fatalf("the session's record after the switch = %+v, want %q", state, want)
 	}
@@ -828,7 +833,7 @@ func TestAnExitIsKnownAfterAServerRestart(t *testing.T) {
 	run := e.launchTerminal(t, "omp", true)
 	e.sup.setState("exited 3\n")
 	s2 := e.restart(t, func(s *Scheduler) { s.UseCoordination(e.coord, e.bin) })
-	const why = "the agent exited with code 3; its terminal runs a shell"
+	const why = "the agent exited with code 3"
 	e.waitNotRunning(t, s2, run, why)
 	if state := s2.Sleep(run); !state.ConversationResumable {
 		t.Fatalf("the session's record = %+v, want Resume offered", state)

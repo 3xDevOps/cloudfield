@@ -9,9 +9,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// v157 adds runs.agent_cost: the cost of a session of an existing database
-// is not known, a session created afterwards starts at zero, and a recorded
-// cost is read back as known.
+// v157 adds runs.agent_cost and leaves the sessions of an existing database
+// to CopyAgentCosts: one gets the cost passed for it, zero included, and one
+// with none passed has a cost that is not known. A second copy changes
+// nothing. A session created afterwards starts at zero, and a recorded cost
+// is read back as known.
 func TestRunAgentCostMigrationFromV156(t *testing.T) {
 	t.Parallel()
 	const previous = 156
@@ -23,7 +25,9 @@ func TestRunAgentCostMigrationFromV156(t *testing.T) {
 		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
 			VALUES ('w1', 'proj', 1, '{}', 'main', '', '');
 		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at)
-			VALUES ('r-old', 'w1', 'm1', 'm1', 'a', 'claude', 'acp', 'running', 'b-old', 'w', 1);`, testKey(t, "")); err != nil {
+			VALUES ('r-old', 'w1', 'm1', 'm1', 'a', 'claude', 'acp', 'running', 'b-old', 'w', 1),
+				('r-charged', 'w1', 'm1', 'm1', 'a', 'claude', 'acp', 'running', 'b-charged', 'w', 1),
+				('r-first-turn', 'w1', 'm1', 'm1', 'a', 'claude', 'acp', 'running', 'b-first-turn', 'w', 1);`, testKey(t, "")); err != nil {
 		t.Fatalf("seed rows: %v", err)
 	}
 	if err := raw.Close(); err != nil {
@@ -35,8 +39,22 @@ func TestRunAgentCostMigrationFromV156(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ctx := context.Background()
-	if cost, known, err := db.RunAgentCost(ctx, "r-old"); err != nil || known || cost != 0 {
-		t.Fatalf("a session from before the column: cost %v, known %v, %v; want not known", cost, known, err)
+	for _, costs := range []map[domain.RunID]float64{
+		{"r-charged": 12.5, "r-first-turn": 0, "missing": 3},
+		{"r-old": 9, "r-charged": 1, "r-first-turn": 1},
+	} {
+		if err := db.CopyAgentCosts(ctx, costs); err != nil {
+			t.Fatalf("CopyAgentCosts: %v", err)
+		}
+		if cost, known, err := db.RunAgentCost(ctx, "r-old"); err != nil || known || cost != 0 {
+			t.Fatalf("a session with no cost to copy: cost %v, known %v, %v; want not known", cost, known, err)
+		}
+		if cost, known, err := db.RunAgentCost(ctx, "r-charged"); err != nil || !known || cost != 12.5 {
+			t.Fatalf("a session with a cost to copy: cost %v, known %v, %v; want a known 12.5", cost, known, err)
+		}
+		if cost, known, err := db.RunAgentCost(ctx, "r-first-turn"); err != nil || !known || cost != 0 {
+			t.Fatalf("a session with a zero to copy: cost %v, known %v, %v; want a known zero", cost, known, err)
+		}
 	}
 	created := &domain.Run{WorkspaceID: "w1", MemberID: "m1", Task: "b", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Branch: "b-new"}
 	if err := db.CreateRun(ctx, created); err != nil {

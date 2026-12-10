@@ -805,8 +805,9 @@ the restore or starts a new conversation, from the dashboard or
 For a Standard session whose agent is not running it says so, with the
 reason under `untrusted.conversation_error`, and lists it the same way.
 `aether_resume_session` starts that agent again on the conversation the
-session records, where Cloudfield can bring it back; only a person starts a
-new conversation ([When the agent exits](terminal.md#when-the-agent-exits)).
+session records, where Cloudfield can bring it back, unless another member
+controls the session; only a person starts a new conversation
+([When the agent exits](terminal.md#when-the-agent-exits)).
 
 ### Progress evidence
 

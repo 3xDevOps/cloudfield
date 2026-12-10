@@ -556,6 +556,12 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	s.mu.Unlock()
 	s.acp.reportOpenError(run)
 	s.syncWoken(ctx, entry)
+	// A terminal that came back as a shell parked the session since.
+	if s.agentNotRunning(run) {
+		if shown, gerr := s.cfg.Store.GetRun(ctx, run); gerr == nil {
+			runningRow = *shown
+		}
+	}
 	// A restore the agent refused set its error while the session was still
 	// closed, which publishes nothing.
 	if asleep || s.conversationWaits(run) {
@@ -839,31 +845,26 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	return nil
 }
 
-// copyAgentCosts moves the cost an older server kept in a session's record
-// to the session's row where the row has none, before anything writes the
-// record again without it. Only a cost above zero is copied: a record this
-// server wrote has no cost, which must not read as a charged zero.
+// copyAgentCosts hands the cost an older server kept in each session's
+// record to the store, before anything reads a session's cost. A record
+// with no cost is a session that server had charged nothing.
 func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
 	files, err := os.ReadDir(s.cfg.StateDir)
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: list session records: %w", err)
 	}
+	costs := map[domain.RunID]float64{}
 	for _, f := range files {
 		if f.IsDir() || filepath.Ext(f.Name()) != ".json" {
 			continue
 		}
 		run := domain.RunID(strings.TrimSuffix(f.Name(), ".json"))
-		sc, err := s.readSidecar(run)
-		if err != nil || sc.AgentCost <= 0 {
-			continue
+		if sc, err := s.readSidecar(run); err == nil {
+			costs[run] = sc.AgentCost
 		}
-		_, known, err := s.cfg.Store.RunAgentCost(ctx, run)
-		if err == nil && !known {
-			err = s.cfg.Store.SetRunAgentCost(ctx, run, sc.AgentCost)
-		}
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("scheduler: recovery: copy the charged cost of %s: %w", run, err)
-		}
+	}
+	if err := s.cfg.Store.CopyAgentCosts(ctx, costs); err != nil {
+		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
 	return nil
 }

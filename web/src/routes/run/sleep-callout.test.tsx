@@ -3,6 +3,7 @@ import { api } from '@/lib/api'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { useStore } from '@/store'
 import { run, runRecords } from '@/test/fixtures'
+import { hintOn } from '@/test/tooltip'
 
 beforeEach(() => {
   useStore.setState({ info: { member: { id: 'mem_admin', role: 'admin' } } } as never)
@@ -194,7 +195,7 @@ describe('a conversation the agent did not restore', () => {
 })
 
 describe('a Standard session whose agent is not running', () => {
-  const exited = 'the agent exited with code 0; its terminal runs a shell'
+  const exited = 'the agent exited with code 0'
   const shell = (fields: Parameters<typeof run>[0] = {}) =>
     record({ mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true, ...fields })
   const rowName = /^(Agent not running|Resume failed|New conversation failed)/
@@ -204,6 +205,7 @@ describe('a Standard session whose agent is not running', () => {
     fireEvent.click(row)
     return document.getElementById(row.getAttribute('aria-controls')!)!.textContent
   }
+  const tone = () => document.querySelector('[data-slot="callout"]')!.getAttribute('data-tone')
   let identity = 0
 
   // A new identity drops every start, so each test begins with none under way.
@@ -215,24 +217,31 @@ describe('a Standard session whose agent is not running', () => {
   }
   const seed = (fields: Parameters<typeof run>[0] = {}) => act(() => useStore.getState().upsertRun(shell(fields)))
 
-  it('says why with Resume and Start a new conversation where Cloudfield can bring the conversation back', () => {
+  it('says why in plain words with Resume and Start a new conversation where Cloudfield can bring the conversation back, and that both end the shell', async () => {
     render(<SleepCallout run={shell()} opensUp />)
     expect(screen.getByRole('button', { name: `Agent not running · ${exited}` })).toBeDefined()
+    expect(tone()).toBe('needs-you')
     expect(actions()).toEqual(['Resume', 'Start a new conversation'])
+    expect(await hintOn(screen.getByRole('button', { name: 'Resume' }))).toBe('Starts the agent on the conversation this session records; ends the shell')
     const text = details()
-    expect(text).toContain(exited)
+    expect(screen.getByText(exited).classList.contains('font-code')).toBe(false)
     expect(text).toContain('a message sent now waits until the agent starts')
-    expect(text).toContain('Resume starts the agent on the conversation it records; Start a new conversation starts it on a new one.')
+    expect(text).toContain('Resume and Start a new conversation end this shell and any jobs it runs in the background.')
+    expect(text).toContain('Resume starts the agent on the conversation it records. Start a new conversation starts the agent on a new one.')
+    expect(text).not.toContain('resume command')
   })
 
-  it('offers no Resume where Cloudfield cannot bring the conversation back, and says the agent\'s own command can', () => {
-    render(<SleepCallout run={shell({ conversation_error: 'no conversation was recorded', conversation_resumable: undefined })} />)
-    expect(screen.getByRole('button', { name: 'Agent not running · no conversation was recorded' })).toBeDefined()
+  it("offers no Resume where Cloudfield cannot bring the conversation back, with the server's reason and the agent's own command", () => {
+    const why = `${exited}; Cloudfield has no resume command for pi`
+    render(<SleepCallout run={shell({ conversation_error: why, conversation_resumable: undefined })} />)
+    expect(screen.getByRole('button', { name: `Agent not running · ${why}` })).toBeDefined()
     expect(actions()).toEqual(['Start a new conversation'])
-    expect(details()).toContain("the agent's own resume command in the shell opens earlier ones")
+    const text = details()
+    expect(text).toContain("If the agent recorded a conversation, its own resume command in the shell can open it.")
+    expect(text).not.toContain('Cloudfield cannot reopen')
   })
 
-  it("shows Resume under way, then the server's refusal in its own words where it was pressed, with the buttons again", async () => {
+  it("shows Resume under way, then the server's refusal where it was pressed, folded without its lead-in, with the buttons again", async () => {
     let refuse!: (err: Error) => void
     const resume = vi.spyOn(api, 'runResume').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
     seed()
@@ -241,11 +250,14 @@ describe('a Standard session whose agent is not running', () => {
     expect(resume).toHaveBeenCalledWith('run_1')
     expect(await screen.findByText('Resuming…')).toBeDefined()
     expect(actions()).toEqual([])
-    const refusal = "invalid session state transition: vim runs in the agent's terminal, and starting the agent would end it; quit it there first"
-    await act(async () => refuse(new Error(`scheduler: ${refusal}`)))
+    const refusal = "vim runs in the agent's terminal, and starting the agent would end it; quit it there first"
+    await act(async () => refuse(new Error(`scheduler: invalid session state transition: ${refusal}`)))
     expect(screen.getByRole('button', { name: `Resume failed · ${refusal}` })).toBeDefined()
     expect(actions()).toEqual(['Resume', 'Start a new conversation'])
-    expect(details()).toContain(exited)
+    const text = details()
+    expect(text).toContain(`invalid session state transition: ${refusal}`)
+    expect(text).toContain(exited)
+    expect(screen.getByText(`invalid session state transition: ${refusal}`).classList.contains('font-code')).toBe(false)
   })
 
   it('keeps Resume under way until the record shows the agent runs', async () => {
@@ -259,13 +271,16 @@ describe('a Standard session whose agent is not running', () => {
     expect(view.container.textContent).toBe('')
   })
 
-  it('starts a new conversation only once the person confirms it, with no brief', async () => {
+  it('starts a new conversation only once the person confirms it, saying the shell ends and with no brief', async () => {
     const start = vi.spyOn(api, 'runConversation').mockResolvedValue({})
     seed()
     render(<Live />)
     fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    expect(dialog.textContent).toContain("This ends the shell in the agent's terminal, with any jobs it runs, and starts the agent on a new conversation.")
     expect(dialog.textContent).toContain('is not told what the earlier one did')
+    expect(dialog.textContent).toContain('Your files stay.')
+    expect(dialog.textContent).toContain("The session's timeline keeps the earlier conversation's id")
     expect(dialog.textContent).not.toContain('brief of what the session did')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
@@ -276,24 +291,50 @@ describe('a Standard session whose agent is not running', () => {
     expect(await screen.findByText('Starting a new conversation…')).toBeDefined()
   })
 
-  it('stays while asleep: Resume stands in for Wake, and Wake stays where Resume cannot show', async () => {
+  it("promises no earlier conversation's id where none may be recorded", async () => {
+    render(<SleepCallout run={shell({ conversation_error: `${exited}; no conversation was recorded`, conversation_resumable: undefined })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    expect(dialog.textContent).toContain('Your files stay.')
+    expect(dialog.textContent).not.toContain('timeline')
+  })
+
+  it('stays while asleep, says so on its row, and offers Wake beside Resume', async () => {
     const wake = vi.spyOn(api, 'runWake').mockResolvedValue({})
     const view = render(<SleepCallout run={shell({ asleep_since: since, asleep_saved: true })} />)
-    expect(actions()).toEqual(['Resume', 'Start a new conversation'])
-    expect(details()).toMatch(/^.*Asleep since .*Resume wakes the session and starts the agent on the conversation it records/s)
+    expect(screen.getByRole('button', { name: new RegExp(`^Agent not running · ${exited} · asleep since \\S`) })).toBeDefined()
+    expect(actions()).toEqual(['Resume', 'Wake', 'Start a new conversation'])
+    expect(await hintOn(screen.getByRole('button', { name: 'Wake' }))).toBe('Wakes the session to its shell; a session that has to start from its disk runs the agent on its recorded conversation')
+    expect(details()).toMatch(/^.*Asleep since .*Resume wakes the session and starts the agent on the conversation it records\. Wake wakes the session to its shell; a session that has to start from its disk runs the agent on its recorded conversation\. Start a new conversation starts the agent on a new one\./s)
     view.unmount()
     render(<SleepCallout run={shell({ asleep_since: since, asleep_saved: true, conversation_resumable: undefined })} />)
     expect(actions()).toEqual(['Wake', 'Start a new conversation'])
+    expect(await hintOn(screen.getByRole('button', { name: 'Wake' }))).toBe('Wakes the session to its shell; the agent stays stopped')
+    expect(details()).toContain('Wake wakes the session to its shell; the agent stays stopped. ')
     fireEvent.click(screen.getByRole('button', { name: 'Wake' }))
     await waitFor(() => expect(wake).toHaveBeenCalledWith('run_1'))
   })
 
-  it('leaves a wake under way or failed to its own row', () => {
+  it('says a Resume of an asleep session wakes it first', async () => {
+    vi.spyOn(api, 'runResume').mockReturnValue(new Promise(() => {}))
+    seed({ asleep_since: since, asleep_saved: true })
+    render(<Live />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(await screen.findByText('Resuming… Waking the session, then starting the agent')).toBeDefined()
+    act(() => useStore.getState().patchRun('run_1', { conversation_error: undefined }))
+  })
+
+  it('leaves a wake under way or failed to its own row, which does not say a message wakes it', () => {
     const view = render(<SleepCallout run={shell({ asleep_since: since, waking: true, conversation_resumable: undefined })} />)
     expect(screen.getByText('Waking… Starting the container.')).toBeDefined()
     view.unmount()
     render(<SleepCallout run={shell({ asleep_since: since, wake_error: 'scheduler: disk full' })} />)
-    expect(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })).toBeDefined()
+    const row = screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })
+    expect(screen.getByRole('button', { name: 'Wake' })).toBeDefined()
+    fireEvent.click(row)
+    const text = document.getElementById(row.getAttribute('aria-controls')!)!.textContent
+    expect(text).toContain('Press Wake to start it.')
+    expect(text).not.toContain('Send a message')
   })
 
   it('stays while paused, in Chat and above the terminal, where only Resume shows until the session resumes', async () => {
@@ -302,7 +343,9 @@ describe('a Standard session whose agent is not running', () => {
     seed({ conversation_resumable: undefined, paused: true })
     const chat = render(<Live opensUp />)
     expect(actions()).toEqual(['Resume'])
-    expect(details()).toContain('Resume resumes the session; Start a new conversation then starts the agent.')
+    const text = details()
+    expect(text).toContain('Resume only resumes the session, and this shell and its jobs keep running. Start a new conversation then starts the agent, which ends this shell and any jobs it runs in the background.')
+    expect(text).not.toContain('Resume and Start a new conversation end this shell')
     chat.unmount()
     render(<Live />)
     expect(actions()).toEqual(['Resume'])
@@ -314,10 +357,19 @@ describe('a Standard session whose agent is not running', () => {
     expect(actions()).toEqual(['Start a new conversation'])
   })
 
-  it('shows a member who cannot steer the state and why, with no button', () => {
+  it('says a Resume of a paused session whose conversation can come back ends the shell', () => {
+    seed({ paused: true })
+    render(<Live />)
+    expect(details()).toContain('Resume and Start a new conversation end this shell and any jobs it runs in the background. Resume resumes the session and starts the agent on the conversation it records.')
+  })
+
+  it('shows a member who cannot steer the state and why, in a quiet tone, with no button', () => {
     useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
     render(<SleepCallout run={shell()} />)
     expect(actions()).toEqual([])
-    expect(details()).toContain('A member who may steer the session can start the agent again.')
+    expect(tone()).toBe('paused')
+    const text = details()
+    expect(text).toContain('A member who may steer the session can start the agent again.')
+    expect(text).not.toContain('end this shell')
   })
 })

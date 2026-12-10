@@ -354,7 +354,7 @@ func TestAMessageWakesNoSessionWhoseAgentIsNotRunning(t *testing.T) {
 		wakes bool
 	}{
 		"the agent runs":                 {domain.LaunchTUI, "", true},
-		"a terminal that runs a shell":   {domain.LaunchTUI, "the agent exited with code 0; its terminal runs a shell", false},
+		"a terminal that runs a shell":   {domain.LaunchTUI, "the agent exited with code 0", false},
 		"an Enhanced conversation waits": {domain.LaunchACP, "restore conversation sess-1: Session not found", true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -653,7 +653,7 @@ func TestRoomListMarksAMessageThatWaitsForAConversation(t *testing.T) {
 	e.runs.mu.Lock()
 	e.runs.conversationErrs = map[domain.RunID]string{
 		waits.ID: "restore conversation c1: Session not found",
-		shell.ID: "the agent exited with code 0; its terminal runs a shell",
+		shell.ID: "the agent exited with code 0",
 	}
 	e.runs.mu.Unlock()
 	queued := func(id string, run domain.RunID) protocol.RoomMessage {

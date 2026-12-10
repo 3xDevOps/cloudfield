@@ -61,6 +61,32 @@ describe('Needs you cards', () => {
     expect(useStore.getState().shownRunView).toEqual({ runId: 'run_q', view: 'session' })
   })
 
+  it("resumes a Standard session whose agent is not running from its row, on Terminal, and holds Resume while it runs", async () => {
+    const resume = vi.spyOn(api, 'runResume').mockReturnValue(new Promise(() => {}))
+    onTestFinished(() => resume.mockRestore())
+    const exited = 'the agent exited with code 0'
+    const item: AttentionItem = { ...base, kind: 'conversation', run_id: 'run_q', title: 'stopped agent', reason: `Agent not running: ${exited}` }
+    const cards = await showNeedsYou([item])
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'stopped agent', mode: 'tui', status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true }))
+    fireEvent.click(await cards.findByRole('button', { name: 'Resume' }))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_q', view: 'terminal' } })
+    expect(resume).toHaveBeenCalledWith('run_q')
+    act(() => useStore.getState().navigate('needs-you', {}))
+    const again = within(await screen.findByRole('list', { name: 'Needs you' }))
+    await waitFor(() => expect(again.getByRole('button', { name: 'Resume' }).hasAttribute('disabled')).toBe(true))
+    // The agent runs, which ends the start.
+    act(() => useStore.getState().patchRun('run_q', { conversation_error: undefined, conversation_resumable: undefined }))
+  })
+
+  it('opens a Standard session whose agent is not running where Cloudfield cannot bring its conversation back', async () => {
+    const exited = 'the agent exited with code 0; no conversation was recorded'
+    const cards = await showNeedsYou([{ ...base, kind: 'conversation', run_id: 'run_q', title: 'stopped agent', reason: `Agent not running: ${exited}` }])
+    act(() => useStore.getState().upsertRun(run({ id: 'run_q', task: 'stopped agent', mode: 'tui', status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited })))
+    fireEvent.click(await cards.findByRole('button', { name: 'Open' }))
+    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_q' } })
+    expect(cards.queryByRole('button', { name: 'Resume' })).toBeNull()
+  })
+
   it('lists a session the server ended with its reason and Open, after the failures', async () => {
     const reason = 'Ended by a server restart with unmerged work on cloudfield/run-e · open it to continue from the branch'
     const cards = await showNeedsYou([
