@@ -73,11 +73,17 @@ func (e *switchEnv) agentExits(t *testing.T, run domain.RunID, code string) {
 	if err := e.sched.TerminalChanged(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
-	want := "the agent exited with code " + code + "; its terminal runs a shell"
-	waitFor(t, "the session to say its agent is not running", func() bool { return e.sched.Sleep(run).ConversationError == want })
-	if got := e.waitStoreStatus(t, run, domain.RunNeedsAttention); got.Reason != agentNotRunningReason+want {
-		t.Fatalf("the session whose agent exited is parked with %q", got.Reason)
-	}
+	e.waitNotRunning(t, e.sched, run, "the agent exited with code "+code+"; its terminal runs a shell")
+}
+
+// waitNotRunning waits for s to say run's agent is not running, for why, on
+// the session's record and then on its row, which is written second.
+func (e *testEnv) waitNotRunning(t *testing.T, s *Scheduler, run domain.RunID, why string) {
+	t.Helper()
+	waitFor(t, "the session to say its agent is not running: "+why, func() bool {
+		got, err := e.db.GetRun(t.Context(), run)
+		return err == nil && s.Sleep(run).ConversationError == why && got.Status == domain.RunNeedsAttention && got.Reason == agentNotRunningReason+why
+	})
 }
 
 func (e *switchEnv) typed(run domain.RunID) []string {
@@ -161,10 +167,7 @@ func TestNothingIsTypedIntoATerminalWhoseAgentExited(t *testing.T) {
 		run, _ := e.launchOn(t, "codex")
 		// The bridge that cannot connect reads the terminal, and does not
 		// call a session whose agent exited one whose app-server is down.
-		waitFor(t, "the session to say its agent is not running", func() bool { return e.sched.Sleep(run.ID).ConversationError == why })
-		if got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention); got.Reason != agentNotRunningReason+why {
-			t.Fatalf("reason = %q, want the agent not running", got.Reason)
-		}
+		e.waitNotRunning(t, e.sched, run.ID, why)
 		outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
 		if err != nil || outcome != acphost.OutcomeQueued || len(e.pty.injected()) != 0 {
 			t.Fatalf("a message to a shell = %q, %v, typed %+v; want it queued and nothing typed", outcome, err, e.pty.injected())
@@ -621,10 +624,10 @@ func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.assertMovedToOwner(t, run.ID, notes)
-	waitFor(t, "the moved session to say its agent runs", func() bool { return e.sched.Sleep(run.ID).ConversationError == "" })
-	if got, _ := e.db.GetRun(t.Context(), run.ID); strings.HasPrefix(got.Reason, agentNotRunningReason) {
-		t.Fatalf("the moved session's row still says %q", got.Reason)
-	}
+	waitFor(t, "the moved session to say its agent runs", func() bool {
+		got, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && e.sched.Sleep(run.ID).ConversationError == "" && !strings.HasPrefix(got.Reason, agentNotRunningReason)
+	})
 }
 
 // A switch to Enhanced that fails starts the terminal's agent again. The
@@ -785,10 +788,7 @@ func TestAnExitIsKnownAfterAServerRestart(t *testing.T) {
 	e.sup.setState("exited 3\n")
 	s2 := e.restart(t, func(s *Scheduler) { s.UseCoordination(e.coord, e.bin) })
 	const why = "the agent exited with code 3; its terminal runs a shell"
-	waitFor(t, "the restarted server to say the agent is not running", func() bool { return s2.Sleep(run).ConversationError == why })
-	if got := e.waitStoreStatus(t, run, domain.RunNeedsAttention); got.Reason != agentNotRunningReason+why {
-		t.Fatalf("the session is parked with %q", got.Reason)
-	}
+	e.waitNotRunning(t, s2, run, why)
 	if state := s2.Sleep(run); !state.ConversationResumable {
 		t.Fatalf("the session's record = %+v, want Resume offered", state)
 	}
