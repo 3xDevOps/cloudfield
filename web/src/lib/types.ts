@@ -1101,7 +1101,7 @@ export interface RoomMessage {
   behind_turn_since?: string
   /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
   behind_turn_steerable?: boolean
-  /** Set on a steer queued for the agent of a session with no conversation open: it is delivered once one opens. */
+  /** Set on a steer queued for the agent of an Enhanced session with no conversation open: it is delivered once one opens. */
   awaits_conversation?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */

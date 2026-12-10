@@ -787,7 +787,7 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	}
 	out := roomMutationResult(result)
 	marked := []protocol.RoomMessage{out.Message}
-	s.markBehindTurn(marked, time.Now())
+	s.markBehindTurn(ctx, marked, time.Now())
 	out.Message = marked[0]
 	var posted time.Time
 	if result.Message != nil {

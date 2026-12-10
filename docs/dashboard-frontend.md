@@ -5352,6 +5352,8 @@ A Standard session's `conversation_error` says its agent is not running. Its
 form of the row is **Agent not running** with the reason, then **Resume**,
 only while `conversation_resumable` is true, and **Start a new
 conversation** ([When the agent exits](terminal.md#when-the-agent-exits)).
+The server marks none of its messages `awaits_conversation`: one it holds
+reads **Queued: the agent is not running** in the chat.
 
 ### Dictation
 

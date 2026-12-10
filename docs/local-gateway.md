@@ -1457,9 +1457,10 @@ unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
 this way, and `behind_turn_since`, the turn's start, once it has waited there
-ten minutes. They give a message queued for the agent of a session with no
-conversation open `awaits_conversation`: no turn runs, and it reaches the
-agent once `run.conversation` opens one.
+ten minutes. They give a message queued for the agent of an Enhanced session
+with no conversation open `awaits_conversation`: no turn runs, and it reaches
+the agent once `run.conversation` opens one. One a Standard session holds
+while its agent is not running carries none.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
