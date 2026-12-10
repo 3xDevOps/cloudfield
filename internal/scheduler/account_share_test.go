@@ -94,6 +94,34 @@ func (e *shareEnv) launch(t *testing.T, harnessName string) (*domain.Run, error)
 	return e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "use "+harnessName, harnessName, domain.LaunchTUI)
 }
 
+// On Docker a session on a shared omp account mounts the owner's whole
+// ~/.omp/agent, so its agent wrote the conversation into the owner's home:
+// deleting the session removes it from there.
+func TestDeletingASharedOmpSessionRemovesItsConversationFromTheOwnersHome(t *testing.T) {
+	t.Parallel()
+	const conversation, owners = "c0ffee-1111", "c0ffee-2222"
+	e := newShareEnv(t, nil)
+	writeHomeFiles(t, e.ownerHome, ".omp/agent/agent.db")
+	run, err := e.launch(t, "omp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.SetRunAgentSession(t.Context(), run.ID, conversation); err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs := ".omp/agent/sessions/-work/1_"+conversation+".jsonl", ".omp/agent/sessions/-work/2_"+owners+".jsonl"
+	writeHomeFiles(t, e.ownerHome, mine, theirs)
+	if err = e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(e.ownerHome, mine)); !os.IsNotExist(err) {
+		t.Errorf("the deleted session's conversation in the account owner's home: %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(e.ownerHome, theirs)); err != nil {
+		t.Errorf("the account owner's own conversation: %v", err)
+	}
+}
+
 func (e *shareEnv) containerCount() int {
 	e.rt.mu.Lock()
 	defer e.rt.mu.Unlock()

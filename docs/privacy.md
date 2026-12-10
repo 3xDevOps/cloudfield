@@ -470,7 +470,9 @@ ask agents to pass credentials to each other.
 ### Agents' conversation files
 
 An agent's CLI keeps its conversations in your member home, where they
-outlive the session's sandbox:
+outlive the session's sandbox. On Docker, an oh-my-pi session on an
+[account another member shares](security.md#account-sharing) keeps them in the
+account owner's home, whose `~/.omp/agent` the session mounts:
 
 | Agent | Conversations |
 | --- | --- |
@@ -482,7 +484,10 @@ outlive the session's sandbox:
 Deleting a session (`cloudfield delete <session-id>`) deletes the files of
 the conversation it recorded, for these four agents, unless another session
 records the same conversation: a person can open any of their conversations
-from the agent's own resume list. Files every conversation shares keep what
+from the agent's own resume list. An oh-my-pi conversation on Docker is
+deleted from the home of the account the session is on when it is deleted:
+one written before the session moved to another account stays in the home
+of the account it was written on. Files every conversation shares keep what
 they hold: Claude Code's prompt history, `~/.claude/history.jsonl`, and, on
 Docker, Codex's SQLite databases in `~/.codex`, which hold a copy of each
 conversation. OpenCode, GitHub Copilot CLI, Gemini CLI, Cursor CLI,
