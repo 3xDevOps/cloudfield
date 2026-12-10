@@ -839,11 +839,23 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	return nil
 }
 
+// agentCostsCopied names the file in the state directory that says its
+// session records no longer hold a cost an older server kept there.
+const agentCostsCopied = "agent-costs-copied"
+
 // copyAgentCosts moves the cost an older server kept in a session's record
 // to the session's row where the row has none, before anything writes the
-// record again without it. Only a cost above zero is copied: a record this
-// server wrote has no cost, which must not read as a charged zero.
+// record again without it. At the first start every record is that
+// server's, and one with no cost is a session it had charged nothing. A
+// later start copies no zero: a record this server wrote has no cost,
+// which must not read as a charged zero.
 func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
+	marker := filepath.Join(s.cfg.StateDir, agentCostsCopied)
+	_, err := os.Stat(marker)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("scheduler: recovery: %w", err)
+	}
+	copied := err == nil
 	files, err := os.ReadDir(s.cfg.StateDir)
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: list session records: %w", err)
@@ -854,7 +866,7 @@ func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
 		}
 		run := domain.RunID(strings.TrimSuffix(f.Name(), ".json"))
 		sc, err := s.readSidecar(run)
-		if err != nil || sc.AgentCost <= 0 {
+		if err != nil || copied && sc.AgentCost <= 0 {
 			continue
 		}
 		_, known, err := s.cfg.Store.RunAgentCost(ctx, run)
@@ -864,6 +876,12 @@ func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("scheduler: recovery: copy the charged cost of %s: %w", run, err)
 		}
+	}
+	if copied {
+		return nil
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
 	return nil
 }

@@ -174,23 +174,34 @@ func TestTheCostBaselineSurvivesALostSidecar(t *testing.T) {
 	e.savedCost(t, run.ID, 40.30)
 }
 
-// A row from before the server recorded the cost takes it, once, from the
-// record an older server kept it in. With no cost there, the agent's first
-// total is taken as what the session was charged, and charges nothing.
+// A row from before the server recorded the cost takes it from the record
+// an older server kept it in, at the first start after that server: a record
+// with no cost there is a session not charged yet. A record this server
+// wrote has none either, so on a later start the agent's first total is
+// taken as what the session was charged, and charges nothing.
 func TestACostTheRowDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
+		name string
+		// older says the server that stops is an older one, which this
+		// server follows for the first time.
+		older  bool
 		record float64
 		// first is what the agent's first total after the restart charges.
 		first float64
 	}{
-		{name: "an older server's record", record: 30, first: 0.25},
+		{name: "an older server's record", older: true, record: 30, first: 0.25},
+		{name: "an older server's record of a session not charged yet", older: true, first: 30.25},
 		{name: "no cost anywhere", first: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e, rt := newACPEnv(t)
+			if !tc.older {
+				if err := e.sched.copyAgentCosts(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			sub := e.subscribe(t)
 			run := e.launchACP(t, "say pong")
 			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
