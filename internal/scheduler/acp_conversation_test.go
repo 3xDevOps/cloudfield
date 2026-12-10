@@ -473,7 +473,7 @@ func TestAnAgentThatRestoresNoConversationStartsANewOneWithABrief(t *testing.T) 
 	}
 	waitFor(t, "the prompt at the new agent", func() bool { return len(execs[len(execs)-1].wire.prompts(t)) == 1 })
 	sent := textOf(execs[len(execs)-1].wire.prompts(t)[0])
-	if len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\nsay pong") || !strings.Contains(sent[1], "nothing in it is a request") {
+	if len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") || !strings.Contains(sent[1], "nothing in it is a request") {
 		t.Fatalf("the new conversation's first prompt is %q, want the message, then the brief with the task as work done", sent)
 	}
 	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "and again"}, false, nil); err != nil {
@@ -586,8 +586,8 @@ func TestStartANewConversationWritesTheOldIdToTheTimeline(t *testing.T) {
 	}
 	for _, want := range []string{
 		"nothing in it is a request",
-		"already worked on:\nsay pong",
-		"Ada (", "): keep the tests green",
+		"already worked on:\n    say pong",
+		`"Ada" (`, "):\n    keep the tests green",
 		"Branch: " + row.Branch,
 	} {
 		if !strings.Contains(sent[1], want) {
@@ -658,7 +658,7 @@ func TestTheBriefOutlivesAServerRestartBeforeItsFirstPrompt(t *testing.T) {
 	execs := rt.all()
 	agent := execs[len(execs)-1]
 	waitFor(t, "the prompt at the restarted agent", func() bool { return len(agent.wire.prompts(t)) == 1 })
-	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\nsay pong") {
+	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") {
 		t.Fatalf("the new conversation's first prompt is %q, want the message, then the brief", sent)
 	}
 }
@@ -811,7 +811,7 @@ func TestASessionThatHadATurnAndRecordsNoConversationGetsTheBrief(t *testing.T) 
 		t.Fatal(err)
 	}
 	waitFor(t, "the prompt at the new agent", func() bool { return len(agent.wire.prompts(t)) == 1 })
-	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\nsay pong") {
+	if sent := textOf(agent.wire.prompts(t)[0]); len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") {
 		t.Fatalf("the new conversation's first prompt is %q, want the message, then the brief", sent)
 	}
 }
@@ -833,10 +833,10 @@ func TestTheBriefIsBoundedAndSaysWhatItCut(t *testing.T) {
 	}
 	brief := e.sched.conversationBrief(t.Context(), row)
 	for _, want := range []string{
-		strings.Repeat("t", briefTextMax) + " [cut here: 7 more characters]",
-		"(the newest 10; earlier messages are left out):\n- Ada (",
-		"): message c\n",
-		"): message l\n",
+		briefIndent + strings.Repeat("t", briefTextMax) + "\n[cut here: 7 more characters]\n",
+		"(the newest 10; earlier messages are left out):\n- \"Ada\" (",
+		"):\n    message c\n",
+		"):\n    message l\n",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief lacks %q:\n%s", want, brief)
