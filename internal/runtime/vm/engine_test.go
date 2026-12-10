@@ -377,6 +377,23 @@ func TestASessionsDatabaseDiskOutlivesItsVM(t *testing.T) {
 	if args = strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "serial=state") {
 		t.Errorf("the replacement VM lacks the database disk:\n%s", args)
 	}
+	// A guest whose vCPUs stopped cannot sync when it is destroyed later, so
+	// a halt or pause writes its data first, and keeps the page cache its
+	// wake carries on with.
+	for i, stopVCPUs := range []func(context.Context, string) error{h.engine.halt, h.engine.pause} {
+		if i > 0 {
+			h.createStarted("run-a", spec)
+		}
+		if err := stopVCPUs(t.Context(), "run-a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.engine.destroy(t.Context(), "run-a"); err != nil {
+			t.Fatal(err)
+		}
+		if g := h.guest("run-a"); g.flushes != 1+i || g.syncs != 1 {
+			t.Errorf("VM %d: by its destroy the guest wrote its data keeping its cache %d times and dropping it %d times, want %d and 1", i, g.flushes, g.syncs, 1+i)
+		}
+	}
 
 	planted := sessionSpec("run-b")
 	planted.Mounts = []runtime.Mount{{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.codex/vm-sqlite", Kind: runtime.MountState}}
@@ -385,6 +402,65 @@ func TestASessionsDatabaseDiskOutlivesItsVM(t *testing.T) {
 	}
 	if _, err := h.engine.create(t.Context(), "run-b", planted, options{}); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
 		t.Errorf("create over a symlinked database disk = %v", err)
+	}
+}
+
+// The logins a boot copies onto the session's state disk leave it when the
+// VM stops for good, powered off or deleted, and only as the session's user.
+func TestSeededLoginFilesGoWithTheSandbox(t *testing.T) {
+	h := newHarness(t)
+	spec := sessionSpec("run-a")
+	spec.User = "1000:1000"
+	state := t.TempDir()
+	spec.Mounts = []runtime.Mount{
+		{HostPath: state, Subpath: "0", ContainerPath: "/root/.copilot", Kind: runtime.MountState},
+		{HostPath: state, ContainerPath: "/root/.copilot/config.json", Kind: runtime.MountSeed},
+		{HostPath: state, ContainerPath: "/root/.copilot/cache/onboarding.json", Kind: runtime.MountSeed},
+	}
+	removals := func() int {
+		n := 0
+		for _, p := range h.guest("run-a").spawned() {
+			if slices.Equal(p.Argv, []string{"rm", "-f", "--", "/root/.copilot/config.json", "/root/.copilot/cache/onboarding.json"}) && p.User == spec.User {
+				n++
+			}
+		}
+		return n
+	}
+	h.createStarted("run-a", spec)
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := removals(); got != 1 {
+		t.Errorf("the logins were removed %d times as the VM powered off, want once", got)
+	}
+	if err := h.engine.start(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.destroy(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := removals(); got != 2 {
+		t.Errorf("the logins were removed %d times in all after the running VM was deleted, want twice", got)
+	}
+}
+
+func TestARootFileIsWrittenAtBootAndNotMounted(t *testing.T) {
+	h := newHarness(t)
+	const target, settings = "/etc/claude-code/managed-settings.d/cloudfield.json", `{"cleanupPeriodDays":3650}`
+	file := filepath.Join(t.TempDir(), "cloudfield.json")
+	if err := os.WriteFile(file, []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{{HostPath: file, ContainerPath: target, ReadOnly: true, Kind: runtime.MountRootFile}}
+	h.createStarted("run-a", spec)
+	if !slices.ContainsFunc(h.guest("run-a").spawned(), func(p guest.ProcessSpec) bool {
+		return p.User == "0:0" && len(p.Argv) == 6 && p.Argv[4] == target && p.Argv[5] == settings
+	}) {
+		t.Errorf("no root process wrote %s: %+v", target, h.guest("run-a").spawned())
+	}
+	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, "claude-code") {
+		t.Errorf("the root file reached the VM's arguments:\n%s", args)
 	}
 }
 

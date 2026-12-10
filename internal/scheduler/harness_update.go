@@ -146,6 +146,9 @@ func (s *Scheduler) updateHarness(run *domain.Run, plan *EnvironmentPlan, profil
 			HostPath: s.cfg.ServerBinary, ContainerPath: agentstatus.ReporterCommand, ReadOnly: true,
 		})
 	}
+	if claude := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.Kind == runtime.MountRootFile }); claude >= 0 {
+		mounts = append(mounts, plan.Mounts[claude])
+	}
 	spec := runtime.Spec{
 		Name: name, Image: plan.Image, Env: env, Mounts: mounts,
 		User: plan.User, WorkingDir: plan.Home,

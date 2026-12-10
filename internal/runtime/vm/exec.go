@@ -316,8 +316,12 @@ func (e *engine) numericUser(ctx context.Context, h helper, rec *record, user st
 }
 
 func (e *engine) runAsRoot(ctx context.Context, h helper, rec *record, argv []string) (int, string, error) {
+	return e.runAs(ctx, h, rec, "0:0", argv)
+}
+
+func (e *engine) runAs(ctx context.Context, h helper, rec *record, user string, argv []string) (int, string, error) {
 	p, err := h.Spawn(ctx, guest.ProcessSpec{
-		ID: processID("prepare"), Argv: argv, User: "0:0", Env: []string{runtime.RootPath}, Dir: "/", Lossless: true,
+		ID: processID("prepare"), Argv: argv, User: user, Env: []string{runtime.RootPath}, Dir: "/", Lossless: true,
 		NoNewPrivileges: !rec.Sudo,
 	})
 	if err != nil {

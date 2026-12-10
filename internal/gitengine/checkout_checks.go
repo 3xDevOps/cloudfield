@@ -33,6 +33,10 @@ var maxObjectChecks = max(1, runtime.NumCPU()/4)
 // start, before they fail with ErrObjectsChecking; the check goes on.
 const checkWait = 5 * time.Second
 
+// checkGrace is how long a diff watch retries a snapshot that meets a check
+// still running before it says the diff is not current; a variable for tests.
+var checkGrace = time.Minute
+
 // A pack's check ends after checkFloor, a variable for tests, plus a second
 // per checkRate bytes, at most packCheckTimeout. checkRate is a quarter of
 // the slowest rate measured, 104 KiB a second for highly compressible files.

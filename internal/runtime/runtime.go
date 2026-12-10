@@ -270,6 +270,10 @@ const (
 	// zero of it until the first write. The scheduler marks it only when
 	// sessions run in VMs.
 	MountPinned MountKind = "pinned"
+	// MountRootFile is a small read-only file. A session VM does not mount
+	// it, since a mount's target lengthens the kernel command line: it
+	// writes a copy as root at every boot.
+	MountRootFile MountKind = "root-file"
 )
 
 // Program is ~/.local/bin/<Executable> in the home at Home on the host,

@@ -2533,7 +2533,10 @@ When the server cannot read a session's stats at all, its watch publishes a
 real error>"}` and no `files`, `tree` or `parent_tree`: the previous snapshot
 no longer shows the checkout. It publishes once when snapshots start failing
 and again only when the error text changes, keeping `since`, and retries on
-the watch's timer. The next snapshot that succeeds publishes the stats without
+the watch's timer. A snapshot that fails only because the session's objects
+are still being checked publishes nothing for the first minute
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+The next snapshot that succeeds publishes the stats without
 `not_current`, even when the tree has not changed; a `not-current` file in the
 session's snapshot store carries that across a server restart. Only the
 server sets the field. For a session in a VM it does so when the VM reports

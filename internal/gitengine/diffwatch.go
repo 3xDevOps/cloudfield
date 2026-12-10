@@ -113,6 +113,9 @@ type diffWatch struct {
 	// can move the base without touching the worktree.
 	lastBase string
 	lastTip  string
+	// checking is when the watch first met a check still running; zero once
+	// a snapshot passed or failed for another reason.
+	checking time.Time
 	// notCurrent is the not-current state last published; nil while the
 	// published diff is current.
 	notCurrent *events.DiffNotCurrent
@@ -903,7 +906,9 @@ func (w *diffWatch) snapshot() {
 		if files, truncated, err = w.e.diffStats(ctx, w.run, w.checkout, base); err != nil {
 			w.warnSnapshot(err)
 			w.dirty, w.lastEvent = true, time.Now()
-			w.publishNotCurrent(err)
+			if !w.awaitsCheck(err) {
+				w.publishNotCurrent(err)
+			}
 			return
 		}
 	}
@@ -965,7 +970,7 @@ func (w *diffWatch) snapshot() {
 		// when no further filesystem event arrives.
 		w.dirty = true
 		w.lastEvent = time.Now()
-		if !attempted || errors.Is(treeErr, ErrSnapshotStorageLimit) {
+		if !w.awaitsCheck(treeErr) && (!attempted || errors.Is(treeErr, ErrSnapshotStorageLimit)) {
 			payload := events.RunDiffPayload{
 				Files: files, Truncated: truncated, Base: base, Head: head, HeadSubject: headSubject, HistoryGap: true,
 				SnapshotError: "Snapshot history unavailable; current change statistics remain live.",
@@ -989,8 +994,29 @@ func (w *diffWatch) snapshot() {
 			w.lastEvent = time.Now()
 		}
 		w.historyGap = false
+		w.checking = time.Time{}
 	}
 	w.checkHead(ctx)
+}
+
+// awaitsCheck reports whether err is a check of the session's objects still
+// running that the watch first met less than checkGrace ago, so the next
+// snapshot retries without a failure published. The final snapshot waits
+// for none: no later one would say that the diff is not current.
+func (w *diffWatch) awaitsCheck(err error) bool {
+	if !errors.Is(err, ErrObjectsChecking) {
+		w.checking = time.Time{}
+		return false
+	}
+	if w.checking.IsZero() {
+		w.checking = time.Now()
+	}
+	select {
+	case <-w.done:
+		return false
+	default:
+		return time.Since(w.checking) < checkGrace
+	}
 }
 
 // publishNotCurrent publishes that the diff stopped being current when a

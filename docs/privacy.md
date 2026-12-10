@@ -467,6 +467,64 @@ until the sending or receiving session is deleted. Every member of the workspace
 can read their bodies, the same audience the **Activity** page has. Do not
 ask agents to pass credentials to each other.
 
+### Agents' conversation files
+
+An agent's CLI keeps its conversations in your member home, where they
+outlive the session's sandbox. On Docker, an oh-my-pi session on an
+[account another member shares](security.md#account-sharing) keeps them in the
+account owner's home, whose `~/.omp/agent` the session mounts:
+
+| Agent | Conversations |
+| --- | --- |
+| Claude Code | `~/.claude/projects`, `~/.claude/file-history` |
+| Codex | `~/.codex/sessions`, `~/.codex/archived_sessions` |
+| pi | `~/.pi/agent/sessions` |
+| oh-my-pi | `~/.omp/agent/sessions`, `~/.omp/agent/blobs` |
+
+Deleting a session (`cloudfield delete <session-id>`) deletes the files of
+the conversation it recorded, for these four agents, unless another session
+records the same conversation: a person can open any of their conversations
+from the agent's own resume list. It deletes only files and folders named by
+an id of the form the agent gives conversations, a UUID, and made after the
+session was created, by their birth time. A conversation begun before the
+session, such as one it resumed, stays, as does everything on a file system
+that records no birth time. A member merge makes new copies, so a
+conversation it copied into the surviving home after the session was created
+counts as made after it. An oh-my-pi conversation on Docker is
+deleted from the home of the account the session is on when it is deleted:
+one written before the session moved to another account stays in the home
+of the account it was written on. Files every conversation shares keep what
+they hold: Claude Code's prompt history, `~/.claude/history.jsonl`, and, on
+Docker, Codex's SQLite databases in `~/.codex`, which hold a copy of each
+conversation. OpenCode, GitHub Copilot CLI, Gemini CLI, Cursor CLI,
+Antigravity CLI and custom agents keep their conversation files when a
+session is deleted; remove them from the home yourself. An
+[Isolated](security.md#permission-tiers) session's agent wrote a throwaway
+copy of the home, so deleting it removes nothing from the home.
+
+On the VM runtime, Codex's databases, like the other agent databases
+[harnesses.md](harnesses.md#agents-in-session-vms) lists, are on the
+session's own disk, which is kept until the session is deleted
+([security.md](security.md#the-agent-container)).
+
+A member merge ([teams.md](teams.md#link-or-merge-sign-ins)) copies the
+absorbed member's directories in the table into the surviving home and
+replaces no file there. A merge that fails removes the copies. The originals
+move with the absorbed home to `<data-dir>/merged/<merge id>/home`.
+
+Claude Code deletes conversations older than its `cleanupPeriodDays`, 30
+days unless set. Every container and VM Cloudfield starts with a member home
+sets it to 3650 in `/etc/claude-code/managed-settings.d/cloudfield.json`
+([harnesses.md](harnesses.md#claude-code)). That value wins over the period
+you set in `~/.claude/settings.json` and over one in an image's own
+`/etc/claude-code/managed-settings.json`; a team that wants its own period
+sets it in a file of `/etc/claude-code/managed-settings.d` whose name sorts
+after `cloudfield.json`. Inside Cloudfield, Claude Code's cleanup therefore
+no longer bounds a member home: Claude Code conversations stay until their
+session is deleted, and the home grows with every conversation kept. A
+sandbox made before the upgrade to this release still deletes conversations
+older than 30 days from the home, until it is made again.
+
 ## The assistant
 
 Your [assistant](assistant.md) keeps its conversation on your server under

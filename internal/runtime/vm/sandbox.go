@@ -239,7 +239,7 @@ func recordPlan(rec *record) plan {
 	}
 	for _, m := range rec.Mounts {
 		switch m.Kind {
-		case runtime.MountScratch, runtime.MountCache, runtime.MountState, runtime.MountSeed, runtime.MountServerBinary:
+		case runtime.MountScratch, runtime.MountCache, runtime.MountState, runtime.MountSeed, runtime.MountServerBinary, runtime.MountRootFile:
 			continue
 		}
 		p.home = append(p.home, home.Share{Source: m.HostPath, ReadOnly: m.ReadOnly || m.Overlay != ""})

@@ -176,6 +176,10 @@ pushed to a registry.
   data disk changes the environment's mounts under `session-runtime vm`, so
   each such environment is recreated once at its next open after it stops.
   Save first to keep unsaved changes.
+- Upgrading to the release that adds Claude Code's managed settings file
+  ([harnesses.md](harnesses.md#claude-code)) changes the
+  environment's mounts, so each environment is recreated once at its next
+  open after it stops. Save first to keep unsaved changes.
 
 ### Saved image checks
 

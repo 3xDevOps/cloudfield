@@ -269,7 +269,7 @@ describe('run rows', () => {
 
     const disclosure = runList().getByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('svg')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
     fireEvent.click(disclosure)
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
     expect(runList().queryByText('running check')).toBeNull()
@@ -385,7 +385,7 @@ describe('run rows', () => {
 
     const disclosure = await runList().findByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('svg')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
     expect(runList().getByText('new check')).toBeDefined()
   })
 
@@ -410,6 +410,17 @@ describe('run rows', () => {
 
       expect(row().querySelector<HTMLElement>('[data-slot=owner-mark]')?.style.backgroundColor).toBe('rgb(60, 180, 75)')
       expect(row().getAttribute('aria-label')).toContain(" · Bob's session · Vera controls")
+    })
+
+    it("folds a parent's subsessions with its owner mark", () => {
+      seed({ member_id: bob.id })
+      useStore.setState((s) => ({ runs: { ...s.runs, run_child: toRecord(run({ id: 'run_child', task: 'running check', parent_run_id: 'run_1' })) } }))
+      render(<AppShell />)
+
+      const marks = row().closest('[data-slot=list-row]')?.querySelectorAll<HTMLElement>('[data-slot=owner-mark]')
+      expect(marks).toHaveLength(1)
+      expect(marks?.[0].closest('button')?.getAttribute('aria-label')).toBe('Collapse 1 subsession')
+      expect(marks?.[0].style.backgroundColor).toBe('rgb(60, 180, 75)')
     })
 
     it('stacks who is on the run with its controller in front, and counts past three', () => {

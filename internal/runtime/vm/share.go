@@ -73,6 +73,8 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 				return plan{}, err
 			}
 			continue
+		case runtime.MountRootFile:
+			continue
 		case runtime.MountServerBinary:
 			p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHelper, Source: ".", Target: m.ContainerPath, ReadOnly: true})
 			continue

@@ -356,6 +356,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 			plan.Mounts = append(plan.Mounts, scratchMount)
 		}
+		claude, claudeErr := s.claudeSettingsMount()
+		if claudeErr != nil {
+			return nil, claudeErr
+		}
+		plan.Mounts = append(plan.Mounts, claude)
 		if resolver, ok := s.cfg.Runtime.(imageCacheEnvironmentResolver); ok {
 			inherited, err := resolver.ImageCacheEnvironment(ctx, image)
 			if err != nil {
@@ -373,7 +378,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	}
 	var roots []string
 	if s.cfg.Homes != nil {
-		roots = []string{s.cfg.Homes.Root(), s.cfg.Homes.CacheRoot(), s.scratchRoot(), s.accountConfigRoot(), s.vmDatabasesRoot()}
+		roots = []string{s.cfg.Homes.Root(), s.cfg.Homes.CacheRoot(), s.scratchRoot(), s.accountConfigRoot(), s.vmDatabasesRoot(), s.claudeSettingsRoot()}
 	}
 	if s.cfg.Logins != nil {
 		roots = append(roots, s.cfg.Logins.Root())

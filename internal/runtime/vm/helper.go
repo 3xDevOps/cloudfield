@@ -26,6 +26,7 @@ type helper interface {
 	Thaw(ctx context.Context, id string) (bool, error)
 	FreezeSession(ctx context.Context, frozen bool) error
 	Sync(ctx context.Context, frameBytes int) (guest.FreeFrames, error)
+	Flush(context.Context) error
 	CacheUse(context.Context) (guest.CacheUse, error)
 	StartBrowser(context.Context, guest.BrowserSpec) error
 	PauseBrowser(ctx context.Context, paused bool) error

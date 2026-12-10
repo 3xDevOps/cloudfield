@@ -1772,8 +1772,10 @@ func (*FreezeSessionReply) Descriptor() ([]byte, []int) {
 type SyncRequest struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ReportFreeFrames bool                   `protobuf:"varint,1,opt,name=report_free_frames,json=reportFreeFrames,proto3" json:"report_free_frames,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// A helper older than the field drops the page cache.
+	KeepCache     bool `protobuf:"varint,2,opt,name=keep_cache,json=keepCache,proto3" json:"keep_cache,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SyncRequest) Reset() {
@@ -1809,6 +1811,13 @@ func (*SyncRequest) Descriptor() ([]byte, []int) {
 func (x *SyncRequest) GetReportFreeFrames() bool {
 	if x != nil {
 		return x.ReportFreeFrames
+	}
+	return false
+}
+
+func (x *SyncRequest) GetKeepCache() bool {
+	if x != nil {
+		return x.KeepCache
 	}
 	return false
 }
@@ -2261,9 +2270,11 @@ const file_guest_proto_rawDesc = "" +
 	"\x06frozen\x18\x01 \x01(\bR\x06frozen\".\n" +
 	"\x14FreezeSessionRequest\x12\x16\n" +
 	"\x06frozen\x18\x01 \x01(\bR\x06frozen\"\x14\n" +
-	"\x12FreezeSessionReply\";\n" +
+	"\x12FreezeSessionReply\"Z\n" +
 	"\vSyncRequest\x12,\n" +
-	"\x12report_free_frames\x18\x01 \x01(\bR\x10reportFreeFrames\"X\n" +
+	"\x12report_free_frames\x18\x01 \x01(\bR\x10reportFreeFrames\x12\x1d\n" +
+	"\n" +
+	"keep_cache\x18\x02 \x01(\bR\tkeepCache\"X\n" +
 	"\tSyncReply\x12\x1f\n" +
 	"\vfree_frames\x18\x01 \x01(\fR\n" +
 	"freeFrames\x12*\n" +

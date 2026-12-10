@@ -228,12 +228,14 @@ var argvRejections = []string{
 // proves, with no credentials anywhere, that the CLI accepted the shipped
 // argv and got as far as real work. A refused command line shows none of
 // them. Claude Code and codex must authenticate, so being turned away by
-// the provider is the proof. opencode needs no login: it would run real
+// the provider is the proof; codex 0.176 and later turn themselves away
+// first, with "Not logged in", once exec's command line is parsed and its
+// config loaded. opencode needs no login: it would run real
 // inference on its free hosted model, so the proof is the session header it
 // prints once the command is accepted and before that first model call.
 var noLoginProofs = map[string][]string{
 	"claude":   {"authentication_failed", "not logged in", "invalid api key"},
-	"codex":    {"401", "unauthorized"},
+	"codex":    {"401", "unauthorized", "not logged in"},
 	"opencode": {"> build"},
 }
 

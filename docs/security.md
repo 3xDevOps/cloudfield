@@ -210,6 +210,22 @@ environment and cache promotion write a qcow2 disk's data into a raw copy
 of the base the server recorded, never into the backing file its header
 names.
 
+A session VM keeps its agent's databases on the session's state disk,
+`<data dir>/scheduler/vm-databases/<session id>/disk.img`
+([harnesses.md](harnesses.md#agents-in-session-vms)). The disk outlives the
+session's VMs: it stays when the session ends and goes when the session is
+deleted (`cloudfield delete <session-id>`), or at the hourly sweep once the
+session no longer exists. Its directory is mode `0700` and belongs to the
+server's user; a VM's unit is given only its own session's disk. For
+Copilot and Antigravity the disk also holds copies of the home's login
+files that harnesses.md lists, copied in at every cold start. The guest
+removes those copies, as the session's user, before every power-off and
+when a running VM is destroyed. A VM destroyed while it is paused, asleep
+in memory or saved to disk, or not answering, or killed with its host,
+leaves them on the disk until the session's next boot, which copies them
+again or removes them, or until the session is deleted
+([vm-guest.md](vm-guest.md#session-state)).
+
 - Agents run as uid `1000`, or as an image's own non-root user. What they may
   do as root depends on the session's [permission tier](#permission-tiers).
   Treat root in a session as able to do anything its sandbox can reach.
