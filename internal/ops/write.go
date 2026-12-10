@@ -665,6 +665,11 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		out["duplicate"] = true
 	}
 	switch {
+	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && m.AwaitsConversation:
+		out["awaits_conversation"] = true
+		summary = fmt.Sprintf("Message to session %s is sent and held (agent_delivery queued): the session has no conversation open, since its agent did not restore the last one. "+
+			"It reaches the agent once a person chooses Retry or Start a new conversation on the session's page, or runs `cloudfield session conversation %s retry` or `new`; no connector can. "+
+			"aether_get_session gives the agent's error. Do not send it again.", in.RunID, in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && res.NotDelivered != "":
 		out["not_delivered"] = res.NotDelivered
 		summary = fmt.Sprintf("Message to session %s is still queued for the agent behind its running turn (agent_delivery queued); it was not delivered into that turn now: %s. It is delivered when the turn ends; do not send it again.", in.RunID, res.NotDelivered)

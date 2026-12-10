@@ -1169,6 +1169,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 	}
 	if run.ACP {
+		s.acp.unpark(run.ID)
 		if err := s.acp.openError(run.ID); err != nil {
 			if s.superCtx.Err() != nil {
 				return usageShutdown, ""

@@ -262,6 +262,44 @@ func TestAnswered(t *testing.T) {
 	}
 }
 
+func TestUnprompted(t *testing.T) {
+	const cut = "{\"_acphost_checkpoint\":{\"last\":{\"seq\":3,\"epoch\":1,\"turn\":7,\"kind\":\"turn_end\"}}}\n"
+	for name, tc := range map[string]struct {
+		prefix string
+		items  []Item
+		want   bool
+	}{
+		"empty":                    {"", nil, true},
+		"no turn":                  {"", []Item{{Kind: KindNotice, Notice: &Notice{Title: "opened"}}}, true},
+		"a turn started":           {"", []Item{{Kind: KindTurnStart}}, false},
+		"an agent's own turn":      {"", []Item{{Kind: KindTurnStart, Autonomous: true}}, false},
+		"a turn before the reset":  {"", []Item{{Kind: KindTurnStart}, {Kind: KindTurnEnd}, {Kind: KindReset}}, true},
+		"a turn after the reset":   {"", []Item{{Kind: KindReset}, {Kind: KindTurnStart}}, false},
+		"history cut off":          {cut, []Item{{Kind: KindNotice, Notice: &Notice{Title: "opened"}}}, false},
+		"a reset after the cutoff": {cut, []Item{{Kind: KindReset}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "run.items.jsonl")
+			if err := os.WriteFile(path, []byte(tc.prefix), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l, err := OpenLog(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = l.Close() })
+			for _, it := range tc.items {
+				if err := l.Append(&it); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := Unprompted(l); got != tc.want {
+				t.Fatalf("Unprompted = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLastMessageIsTheMainAgentsLastMessageOfTheNewestTurn(t *testing.T) {
 	l, err := OpenLog(filepath.Join(t.TempDir(), "run.items.jsonl"))
 	if err != nil {

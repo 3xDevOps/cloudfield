@@ -39,6 +39,7 @@ var plainReasons = []struct {
 	{regexp.MustCompile(`^agent reported success$`), func([]string) string { return "Agent reported success" }},
 	{regexp.MustCompile(`^agent reported failure$`), func([]string) string { return "Agent reported failure" }},
 	{regexp.MustCompile(`^agent exited; results committed$`), func([]string) string { return "Agent exited and its changes were committed" }},
+	{regexp.MustCompile(`(?s)^enhanced session failed: open the agent conversation: (restore conversation .*)$`), func(g []string) string { return "Conversation not restored: " + g[0] }},
 	{regexp.MustCompile(`(?s)^enhanced session failed: (.*)$`), func(g []string) string { return "Enhanced could not start: " + g[0] }},
 	{regexp.MustCompile(`(?s)^enhanced session ended: (.*)$`), func(g []string) string { return "Agent disconnected: " + g[0] }},
 	{regexp.MustCompile(`(?s)^enhanced turn failed: (.*)$`), func(g []string) string { return "Turn failed: " + g[0] }},

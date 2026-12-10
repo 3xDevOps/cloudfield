@@ -142,8 +142,9 @@ type RunController interface {
 	Sleep(run domain.RunID) scheduler.SleepState
 	// OpenConversation opens the conversation of a live run that has none
 	// open: it restores the one the run records, or, anew, starts another
-	// in its place. It returns why no conversation opened.
-	OpenConversation(ctx context.Context, run domain.RunID, actor domain.MemberID, anew bool) error
+	// in its place, as it also does when the run records none. It reports
+	// whether the recorded one was restored, or why no conversation opened.
+	OpenConversation(ctx context.Context, run domain.RunID, actor domain.MemberID, anew bool) (restored bool, err error)
 	// WakeRun starts a sleeping run's container and restores its agent,
 	// returning once it can take input or with the wake's error.
 	WakeRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error

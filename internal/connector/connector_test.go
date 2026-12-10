@@ -1079,8 +1079,8 @@ func (*fakeRuns) SettleSleep(context.Context, domain.RunID) error              {
 func (*fakeRuns) DefaultMode(context.Context, domain.MemberID, domain.MemberID, string) (domain.LaunchMode, error) {
 	return domain.LaunchACP, nil
 }
-func (*fakeRuns) OpenConversation(context.Context, domain.RunID, domain.MemberID, bool) error {
-	return nil
+func (*fakeRuns) OpenConversation(context.Context, domain.RunID, domain.MemberID, bool) (bool, error) {
+	return false, nil
 }
 func (*fakeRuns) PendingInputs(domain.RunID) []domain.RunInputRequest      { return nil }
 func (*fakeRuns) InputState(domain.RunID) ([]domain.RunInputRequest, bool) { return nil, false }

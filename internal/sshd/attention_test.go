@@ -240,6 +240,8 @@ func TestPlainReasonMatchesTheDashboard(t *testing.T) {
 		"no update for 30m: CI on PR 12": "No update for 30m: CI on PR 12",
 		"waiting for 2 workers":          "Waiting for 2 subsessions",
 		"something new":                  "something new",
+		"enhanced session failed: open the agent conversation: restore conversation c1: Session not found": "Conversation not restored: restore conversation c1: Session not found",
+		"enhanced session failed: open the agent conversation: session/new: Authentication required":       "Enhanced could not start: open the agent conversation: session/new: Authentication required",
 	} {
 		if got := plainReason(reason); got != want {
 			t.Errorf("plainReason(%q) = %q, want %q", reason, got, want)

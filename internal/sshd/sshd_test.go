@@ -902,8 +902,8 @@ func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 	return scheduler.SleepState{ConversationError: f.conversationErrs[run]}
 }
 
-func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) error {
-	return f.record(fmt.Sprintf("conversation:%s:%s:%t", run, actor, anew))
+func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
+	return !anew, f.record(fmt.Sprintf("conversation:%s:%s:%t", run, actor, anew))
 }
 
 func (f *fakeRuns) WakeRun(context.Context, domain.RunID, domain.MemberID) error { return nil }

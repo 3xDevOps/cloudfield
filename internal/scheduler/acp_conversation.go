@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,19 +30,33 @@ func (s *Scheduler) hadTurn(run domain.RunID) (bool, error) {
 }
 
 // reopen is OpenConversation for an Enhanced session.
-func (d *acpDriver) reopen(ctx context.Context, entry *supervised, actor domain.MemberID, anew bool) error {
+func (d *acpDriver) reopen(ctx context.Context, entry *supervised, actor domain.MemberID, anew bool) (bool, error) {
 	defer d.lockOp(entry.runID)()
 	if _, err, _ := d.liveNow(entry.runID); err == nil {
-		return fmt.Errorf("%w: the session's conversation is open", ErrInvalidTransition)
+		return false, fmt.Errorf("%w: the session's conversation is open", ErrInvalidTransition)
 	}
+	var recorded string
 	if anew {
 		if err := d.s.forgetConversation(ctx, entry, actor); err != nil {
-			return err
+			return false, err
 		}
+	} else {
+		run, err := d.s.cfg.Store.GetRun(ctx, entry.runID)
+		if err != nil {
+			return false, fmt.Errorf("load session: %w", err)
+		}
+		d.s.mu.Lock()
+		recorded = cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+		d.s.mu.Unlock()
 	}
 	defer d.needGuest(entry)()
 	d.connectLocked(ctx, entry, openRestore)
-	return d.openError(entry.runID)
+	if err := d.openError(entry.runID); err != nil {
+		return false, err
+	}
+	d.s.mu.Lock()
+	defer d.s.mu.Unlock()
+	return recorded != "" && entry.agentSessionID == recorded, nil
 }
 
 // claimBrief takes the brief the conversation sess opened still owes its
@@ -124,10 +139,11 @@ func (d *acpDriver) unpark(run domain.RunID) {
 }
 
 // deliverParked hands p's prompts to run's agent in order. Those left when
-// the conversation again waits for a person's choice stay parked.
+// the conversation again waits for a person's choice, or a move to another
+// account begins, stay parked.
 func (d *acpDriver) deliverParked(run domain.RunID, p *parked) {
 	for {
-		waits := d.s.conversationWaits(run)
+		waits := d.s.conversationWaits(run) || d.s.moving(run)
 		d.mu.Lock()
 		if len(p.prompts) == 0 || waits {
 			p.draining = false
@@ -165,10 +181,7 @@ func (d *acpDriver) unsentParked(run domain.RunID) {
 // deliverHeld sends a prompt kept while run had no session to take it to
 // the one it has now; delivered gets what became of it.
 func (d *acpDriver) deliverHeld(ctx context.Context, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) {
-	d.s.mu.Lock()
-	entry := d.s.runs[run.ID]
-	moving := entry != nil && entry.moving
-	d.s.mu.Unlock()
+	moving := d.s.moving(run.ID)
 	sess, err, _ := d.liveNow(run.ID)
 	var outcome string
 	switch {
