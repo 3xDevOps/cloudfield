@@ -680,7 +680,29 @@ func (s *Server) runPause(ctx context.Context, member domain.MemberID, params js
 }
 
 func (s *Server) runResume(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	id, perr := runIDParams(params)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr = s.admitAgentStart(ctx, member, id, protocol.MethodRunResume); perr != nil {
+		return nil, perr
+	}
 	return s.runAct(ctx, member, params, s.cfg.Runs.Resume)
+}
+
+// admitAgentStart refuses method while another member controls a Standard
+// session whose agent is not running: the start ends the login shell its
+// terminal runs, which may be theirs. Control taken after the check is not
+// seen, as after a mode switch's.
+func (s *Server) admitAgentStart(ctx context.Context, member domain.MemberID, run domain.RunID, method string) *protocol.Error {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return rpcError(err)
+	}
+	if r.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run).ConversationError == "" {
+		return nil
+	}
+	return s.admitWithoutLease(ctx, member, run, method, "the shell in its agent's terminal is theirs to end", func() error { return nil })
 }
 
 func (s *Server) runWake(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -697,6 +719,9 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 	}
 	if p.Action != protocol.RunConversationRetry && p.Action != protocol.RunConversationNew {
 		return nil, invalidParams(`action must be "retry" or "new"`)
+	}
+	if perr = s.admitAgentStart(ctx, member, domain.RunID(p.RunID), protocol.MethodRunConversation); perr != nil {
+		return nil, perr
 	}
 	restored, err := s.cfg.Runs.OpenConversation(ctx, domain.RunID(p.RunID), member, p.Action == protocol.RunConversationNew)
 	if err != nil {

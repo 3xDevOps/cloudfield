@@ -95,7 +95,13 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
 		s.parkedMu.Unlock()
-		if next.member == nil {
+		s.mu.Lock()
+		entry := s.runs[run]
+		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI
+		s.mu.Unlock()
+		// The session's mode now, not when the prompt was held: after a
+		// switch to Enhanced the terminal runs a login shell.
+		if next.member == nil || enhanced {
 			s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
 			continue
 		}

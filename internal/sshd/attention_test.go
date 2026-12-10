@@ -81,9 +81,9 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	e.runs.mu.Lock()
 	e.runs.conversationErrs = map[domain.RunID]string{lost.ID: "open the agent conversation: restore conversation sess-1: Session not found"}
 	e.runs.mu.Unlock()
-	exited := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "agent not running: the agent exited with code 0; its terminal runs a shell", domain.ActivityWaiting)
+	exited := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "agent not running: the agent exited with code 0", domain.ActivityWaiting)
 	e.runs.mu.Lock()
-	e.runs.conversationErrs[exited.ID] = "the agent exited with code 0; its terminal runs a shell"
+	e.runs.conversationErrs[exited.ID] = "the agent exited with code 0"
 	e.runs.mu.Unlock()
 	blocked := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "blocked: no credentials", domain.ActivityNeedsYou)
 	paused := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: still there?", domain.ActivityNeedsYou)
@@ -141,7 +141,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
 		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
 		lost.ID:         {protocol.AttentionKindConversation, "Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found"},
-		exited.ID:       {protocol.AttentionKindConversation, "Agent not running: the agent exited with code 0; its terminal runs a shell"},
+		exited.ID:       {protocol.AttentionKindConversation, "Agent not running: the agent exited with code 0"},
 		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 		failed.ID:       {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
 		finished.ID:     {protocol.AttentionKindReady, "Finished: review the result"},
