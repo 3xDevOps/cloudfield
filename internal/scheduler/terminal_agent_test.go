@@ -623,7 +623,7 @@ func TestEveryStartClearsAgentNotRunning(t *testing.T) {
 
 // A move to another account starts the agent in a new container on the
 // conversation the session records, so what the old one's terminal ran no
-// longer holds.
+// longer holds, and the agent it starts takes the messages held meanwhile.
 func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 	t.Parallel()
 	e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
@@ -648,6 +648,10 @@ func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the session to say its agent is not running", func() bool { return e.sched.Sleep(run.ID).ConversationError != "" })
+	var d delivery
+	if outcome, sendErr := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "held"}, false, d.of("held")); sendErr != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("a message to a session whose agent is not running = %q, %v, want it queued", outcome, sendErr)
+	}
 	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
 	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
 		t.Fatal(err)
@@ -657,6 +661,13 @@ func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 		got, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && e.sched.Sleep(run.ID).ConversationError == "" && !strings.HasPrefix(got.Reason, agentNotRunningReason)
 	})
+	waitFor(t, "the held message typed to the moved session's agent", func() bool {
+		heard, told := d.got("held")
+		return told && heard == nil
+	})
+	if typed := e.pty.injected(); len(typed) != 1 || typed[0].message != "held" {
+		t.Fatalf("typed %+v, want the held message once", typed)
+	}
 }
 
 // A switch to Enhanced that fails starts the terminal's agent again. The

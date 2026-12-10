@@ -1174,8 +1174,8 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			slog.Warn("scheduler: stop the killed run's new container", "run", run.ID, "error", err)
 		}
 	}
+	s.unpark(run.ID)
 	if run.ACP {
-		s.unpark(run.ID)
 		if err := s.acp.openError(run.ID); err != nil {
 			if s.superCtx.Err() != nil {
 				return usageShutdown, ""
