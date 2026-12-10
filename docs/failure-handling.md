@@ -31,7 +31,7 @@ older release, such as v0.10.0, `aether-server`
 | An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cfd sessions` shows `(asleep)`. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
 | A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. After `--vm-unload-after` (1 hour) asleep, or sooner when the host is short of memory, saves it to disk, freeing its memory. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
-| A Standard agent exits | The session stays live and its terminal shows a login shell. | Opens a shell in place of the agent. It never restarts the agent. | Start the agent again in that shell, or close the session. |
+| A Standard agent exits | **Agent not running**, with `the agent exited with code <n>; its terminal runs a shell`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent and lists the session under Needs you. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
 | The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
 | The owner of the session's shared account revokes the share | `account share revoked: <owner> revoked access to their account; ...` when it cannot continue. | Moves the session to another account the launcher may use, or fails it and removes its container. | [Account sharing](security.md#account-sharing). |
@@ -2089,7 +2089,10 @@ composer or send one, change its model, mail reaches it, you type in its
 terminal, open a shell tab, use its Browser view,
 start `cfd ssh` or a port forward to it, run `cfd resume <session-id>`,
 or choose **Wake** in the Chat view. Opening the session or its Browser view
-without acting does not wake it. A port forward wakes the session, but a server
+without acting does not wake it. Neither does a message or mail to a Standard
+session whose agent is not running: it waits until **Resume** or **Start a
+new conversation** starts the agent
+([When the agent exits](terminal.md#when-the-agent-exits)). A port forward wakes the session, but a server
 that ran detached, such as one started with `nohup`, stopped with the sleep:
 the connection is refused until you start it again. The request that woke it waits while the
 container starts and the agent restores its conversation, then goes through.
@@ -2999,11 +3002,14 @@ disks:
 - The agent reopens its conversation: an Enhanced session through its ACP
   server, a Standard one with the agent's resume command, such as `claude
   --resume <id>` or `codex resume <id>`.
-- An agent that cannot reopen its conversation starts a new one in the same
-  files: an Enhanced agent whose ACP server refuses to restore it, or a
-  Standard agent that has no resume command, reported no conversation, or
-  whose resume command fails within 2 to 3 seconds of starting, as it does
-  when the conversation was deleted. The Chat view or the terminal says so, and the
+- An Enhanced agent whose ACP server refuses to restore its conversation
+  leaves the session with **Conversation not restored**
+  ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+  A Standard agent that has no resume command or reported no conversation
+  is not started: the terminal is a login shell under a line that says why.
+  One whose resume command fails, as it does when the conversation was
+  deleted, leaves its error and a shell. Both read **Agent not running**
+  ([When the agent exits](terminal.md#when-the-agent-exits)), and the
   earlier transcript stays in the session.
 
 A relaunch that fails returns the server's error, shown above the

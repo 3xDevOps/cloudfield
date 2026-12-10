@@ -799,6 +799,11 @@ open, with the agent's error under `untrusted.conversation_error`, and
 the restore or starts a new conversation, from the dashboard or
 `cloudfield session conversation`; no connector can
 ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+For a Standard session whose agent is not running it says so, with the
+reason under `untrusted.conversation_error`, and lists it the same way.
+`aether_resume_session` starts that agent again on the conversation the
+session records, where Cloudfield can bring it back; only a person starts a
+new conversation ([When the agent exits](terminal.md#when-the-agent-exits)).
 
 ### Progress evidence
 

@@ -1036,6 +1036,10 @@ Both call `run.conversation`
 permission to steer the session. No connector may call it, and the
 assistant cannot, so the choice is always a person's.
 
+`conversation_error` also carries why a Standard session's agent is not
+running, with `conversation_resumable` true when **Resume** can bring its
+conversation back ([When the agent exits](terminal.md#when-the-agent-exits)).
+
 A message sent while no conversation is open is answered as queued and
 reaches the agent, in the order sent, once one opens. If the session closes,
 stops or switches to Standard first, or the server restarts, the message

@@ -2766,6 +2766,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
 | An Enhanced session whose agent did not restore its conversation (`conversation_error`; the `conversation` kind) | owner | Conversation not restored: the agent's error, with **Open**, which opens Chat (labelled Disconnected) |
+| A Standard session whose agent is not running (`conversation_error`; the `conversation` kind) | owner | Agent not running: the reason |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
@@ -5336,6 +5337,11 @@ row. A sign-in failure row stays above it without **Retry Enhanced** and
 says to choose **Retry**. The Activity feed words the `run.sleep` event that
 carries the error as **Conversation not restored**, and one with no sleep
 state and no error as **Awake**.
+
+A Standard session's `conversation_error` says its agent is not running. Its
+form of the row is **Agent not running** with the reason, then **Resume**,
+only while `conversation_resumable` is true, and **Start a new
+conversation** ([When the agent exits](terminal.md#when-the-agent-exits)).
 
 ### Dictation
 

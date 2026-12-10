@@ -1426,7 +1426,10 @@ only the ones it set, with the caller as the event's `actor_id`.
 `run.inject` takes `steer: true` to add a message to the agent's running
 turn, and `control_session_id`/`control_generation` to deliver it at once
 rather than after the room's moderation delay; its result's `outcome` is
-`sent`, `queued` or `injected` for an enhanced session. A `queued` message
+`sent`, `queued` or `injected` for an enhanced session. A Standard session
+whose agent is not running (`conversation_error` on the run) answers
+`queued` too: the message wakes nothing and is delivered once the agent runs
+([When the agent exits](terminal.md#when-the-agent-exits)). A `queued` message
 carries `agent_delivery: "queued"` until the agent takes it
 (`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused`,
 `agent_disconnected` (the agent's connection closed while it still waited, or
@@ -3785,9 +3788,9 @@ The shell starts in `/workspace`. When it exits, the socket closes normally
 with **1000** and the tab name is free to reopen with a fresh shell.
 Closing the socket only detaches: the shell keeps running, still counts
 toward that limit, and reconnecting the same tab name reattaches to
-it. Every shell ends with the session's sandbox. An unsuccessful initial TUI
-agent exit returns the session to a login shell, so another installed agent
-can use the same session checkout. A session shell can only be opened while the
+it. Every shell ends with the session's sandbox. When a Standard session's
+agent exits, its own terminal runs a login shell
+([When the agent exits](terminal.md#when-the-agent-exits)). A session shell can only be opened while the
 container is live; finished sessions expose their recorded terminal output but do
 not create new shell tabs.
 
