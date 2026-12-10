@@ -1,3 +1,4 @@
+import { composerDraft } from '@/routes/run/composer-state'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type * as React from 'react'
 import { api } from '@/lib/api'
@@ -123,5 +124,22 @@ describe('a launched Enhanced session whose agent is still starting', () => {
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: false }))
     expect(box).toHaveProperty('value', 'and update the docs')
     expect(box.isConnected).toBe(true)
+  })
+})
+
+describe('successful Enhanced sends', () => {
+  it('clears the composer before showing the sent message', async () => {
+    mount({ mode: 'acp', acp: true })
+    act(() => {
+      useStore.getState().acpStream('run_1', 'live')
+      useStore.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, has_control: false, live: false, starting: true })
+    })
+    const seenAtBubble: string[] = []
+    vi.spyOn(useStore.getState(), 'upsertRoomMessage').mockImplementation(() => {
+      seenAtBubble.push(composerDraft('run_1').body)
+    })
+    fireEvent.change(screen.getByPlaceholderText('Message the agent while it starts'), { target: { value: 'send this once' } })
+    fireEvent.click(screen.getByRole('button', { name: /Send/ }))
+    await waitFor(() => expect(seenAtBubble).toEqual(['']))
   })
 })

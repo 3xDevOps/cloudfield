@@ -333,7 +333,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
       if (!text || latest.busy || !images.isReady()) return
       const idempotency = draftSendKey(latest, text, attachments)
       const request = beginDraftRequest(run.id, 'busy', { idempotency, error: undefined })
-      const posted = await room.post({ kind: 'steer_request', body: text, attachments, key: idempotency.key })
+      const posted = await room.post({ kind: 'steer_request', body: text, attachments, key: idempotency.key, beforeConfirm: () => request.settle(sentDraft) })
       request.settle(posted ? sentDraft : {})
     }
     if (control.canAct) control.withControl(() => void post())
@@ -542,11 +542,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     }
     try {
       const result = await api.runInject(run.id, text, idempotency.key, { steer, lease, attachments })
-      useStore.getState().upsertRoomMessage(result.message)
       const delivery = result.receipt === 'not_sent' || result.receipt === 'uncertain' ? result.receipt : result.message.state
       if (delivery === 'sent' || delivery === 'queued') settle(sentDraft)
       else if (delivery === 'uncertain') settle({ error: result.message.failure?.message ?? 'Delivery is uncertain. Your draft was kept; check the conversation before retrying.' })
       else settle({ error: result.message.failure?.message ?? 'The message was not sent. Your draft was kept.', idempotency: undefined })
+      useStore.getState().upsertRoomMessage(result.message)
     } catch (err) {
       settle({ error: message(err) })
     }

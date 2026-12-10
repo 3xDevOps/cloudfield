@@ -19,6 +19,8 @@ export interface RoomPost {
   attachments?: string[]
   /** A caller that outlives this hook keeps its own retry key. */
   key?: string
+  /** Runs after the server accepts the post and before its message enters the room. */
+  beforeConfirm?: () => void
 }
 
 export interface RunRoom {
@@ -158,6 +160,7 @@ export function useRunRoom(run: Run, control: ControlMetadata | undefined, clien
   }, [runID, workspaceID, control, client])
 
   const post = useCallback(async (next: RoomPost) => {
+    const { beforeConfirm } = next
     const live = run.status === 'running' || run.status === 'needs-attention'
     const held = controlRef.current
     const slot = `${next.kind}:${next.correlationID ?? ''}`
@@ -180,6 +183,7 @@ export function useRunRoom(run: Run, control: ControlMetadata | undefined, clien
           ? { control_session_id: held.control_session_id, control_generation: held.control_generation }
           : {}),
       })
+      beforeConfirm?.()
       useStore.getState().upsertRoomMessage(result.message)
       delete retry.current[slot]
       return true
