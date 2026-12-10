@@ -25,21 +25,17 @@ import { chevronTurn, cn } from '@/lib/utils'
 import { targetRoute } from '@/routes/board/card-action'
 import { useEndedRuns } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
-import { useStore, type RootState } from '@/store'
+import { useStore } from '@/store'
 import { useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
-import { onScreenRuns } from '@/store/tiles'
+import { openedSinceStart } from '@/store/opened-runs'
+import { onScreen } from '@/store/tiles'
 import type { Route } from '@/store/ui'
 import type { RunWait } from '@/lib/types'
 
 export const runRowSelector = '#sidebar-runs [data-run-row]'
-
-/** Whether a session is the route's, or the active tab of a tile on screen beside it. */
-function onScreen(s: RootState, runID: string): boolean {
-  return s.route.name === 'run' && (s.route.params.runId === runID || onScreenRuns(s.tilesCramped ? { ...s.tiles, maximized: true } : s.tiles).includes(runID))
-}
 
 export function needsYouRoute(run: RunRecord, ctx: StateContext): Route {
   return targetRoute(run, needsYou(run, ctx)?.target)
@@ -387,7 +383,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const title = runLabel(run)
   const unopened = run.finish_unopened === true && (state === 'ready' || groupOf({ state }) === 'finished')
   const active = state === 'working' || state === 'waiting-agents' || state === 'waiting-ci' || state === 'waiting-tools'
-  const recedes = !waiting && !unopened && (!active || run.member_id !== self)
+  const opened = useStore((s) => openedSinceStart(s.openedRuns, run))
+  const recedes = !waiting && !unopened && (!active || run.member_id !== self || opened)
   const quiet = recedes && !selected && !lifted
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)

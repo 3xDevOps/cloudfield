@@ -55,6 +55,7 @@ import { touchChildren } from '@/store/child-touches'
 import { readRunList, readRunsByID, rereadRuns, watchActiveHistory } from '@/store/run-history'
 import { sameRequests } from '@/store/runs'
 import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/messages'
+import { watchOpenedRuns } from '@/store/opened-runs'
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
 import { historyBudget } from '@/store/lanes'
@@ -991,6 +992,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
 
   paintSnapshot(store)
   const stopOutcomeSeen = watchOutcomeSeen(store, client)
+  const stopOpenedRuns = watchOpenedRuns(store)
   const stopPush = watchPush(store, client)
 
   // Listeners hear one change per drained burst rather than one per write.
@@ -1216,6 +1218,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
     stopSelection()
     stopHistory()
     stopOutcomeSeen()
+    stopOpenedRuns()
     stopPush()
     if (retryTimer) clearTimeout(retryTimer)
     stopStream()

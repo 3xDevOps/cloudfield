@@ -10,8 +10,9 @@ import { api } from '@/lib/api'
 import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
+import { watchOpenedRuns } from '@/store/opened-runs'
 import { applyEvent, hydrate } from '@/store/sync'
-import type { Event, ServerUpdateStatus } from '@/lib/types'
+import type { Event, Run, ServerUpdateStatus } from '@/lib/types'
 import { alice, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 import { atViewport } from '@/test/viewport'
@@ -254,6 +255,33 @@ describe('run rows', () => {
     act(() => useStore.getState().navigate('run', { runId: 'run_5' }))
     expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, medium: false, unread: false })
     expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-text' })
+  })
+
+  it('mutes your working session once you have opened it, until it needs you or is relaunched', () => {
+    useStore.setState({ openedRuns: {} })
+    onTestFinished(watchOpenedRuns(useStore))
+    useStore.setState((s) => ({ runs: { ...s.runs, run_6: toRecord(run({ id: 'run_6', task: 'trim the logs' })) } }))
+    render(<AppShell />)
+    const muted = (task: string) => within(runList().getByRole('button', { name: new RegExp(`^\\w[\\w ]* · ${task} · `) })).getByText(task).className.includes('text-recede')
+    const update = (over: Partial<Run>) => act(() => useStore.setState((s) => ({ runs: { ...s.runs, run_1: toRecord(run(over)) } })))
+
+    expect(muted('rewrite the checkout flow')).toBe(false)
+    act(() => useStore.getState().navigate('run', { runId: 'run_1' }))
+    act(() => useStore.getState().navigate('board', {}))
+    expect(muted('rewrite the checkout flow')).toBe(true)
+    expect(muted('trim the logs')).toBe(false)
+
+    update({ started_at: '2026-08-14T10:02:00.437Z' })
+    expect(muted('rewrite the checkout flow')).toBe(true)
+    expect(useStore.getState().openedRuns.run_1).toBe('2026-08-14T10:02:00.437Z')
+
+    update({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which schema?' })
+    expect(muted('rewrite the checkout flow')).toBe(false)
+    update({})
+    expect(muted('rewrite the checkout flow')).toBe(true)
+
+    update({ started_at: '2026-08-14T11:00:00Z' })
+    expect(muted('rewrite the checkout flow')).toBe(false)
   })
 
   it('folds a session’s subsessions independently and keeps Needs you subsessions visible', () => {
