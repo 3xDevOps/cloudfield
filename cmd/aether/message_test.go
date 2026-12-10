@@ -51,7 +51,7 @@ func TestMessagePrintsTheReceipt(t *testing.T) {
 func TestAHeldMessageSaysWhyItIsQueued(t *testing.T) {
 	held := protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "m1", State: protocol.RoomMessageSent, AgentDelivery: "queued"}, Outcome: "queued"}
 	for _, r := range []protocol.Run{
-		{ID: "r1", Status: "needs-attention", Mode: "tui", ConversationError: "the agent exited with code 0; its terminal runs a shell", ConversationResumable: true},
+		{ID: "r1", Status: "needs-attention", Mode: "tui", ConversationError: "the agent exited with code 0", ConversationResumable: true},
 		{ID: "r1", Status: "needs-attention", Mode: "acp", ConversationError: lostConversation},
 	} {
 		c := fakeControlMethods(t, map[string]*fakeReply{

@@ -249,10 +249,19 @@ func writeJSON(w io.Writer, v any) error {
 	return nil
 }
 
+// shownReason is v's reason as printed. Where the status is Agent not
+// running it is the conversation error: the reason repeats the status.
+func shownReason(v runView) string {
+	if v.Status == agentNotRunning {
+		return v.ConversationError
+	}
+	return v.Reason
+}
+
 func statusLine(v runView) string {
 	line := fmt.Sprintf("session %s %s", v.ID, v.Status)
-	if v.Reason != "" {
-		line += ": " + printable(v.Reason)
+	if reason := shownReason(v); reason != "" {
+		line += ": " + printable(reason)
 	}
 	if v.Warning != "" {
 		line += "\n  warning: " + printable(v.Warning)
@@ -267,8 +276,8 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "run\t%s\n", v.ID)
 	_, _ = fmt.Fprintf(tw, "status\t%s\n", v.Status)
-	if v.Reason != "" {
-		_, _ = fmt.Fprintf(tw, "reason\t%s\n", printable(v.Reason))
+	if reason := shownReason(v); reason != "" {
+		_, _ = fmt.Fprintf(tw, "reason\t%s\n", printable(reason))
 	}
 	if v.Warning != "" {
 		_, _ = fmt.Fprintf(tw, "warning\t%s\n", printable(v.Warning))
@@ -297,7 +306,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		}
 	}
 	switch {
-	case v.ConversationError == "":
+	case v.ConversationError == "", v.Status == agentNotRunning:
 	case launchModes[v.Mode] == string(domain.LaunchTUI):
 		_, _ = fmt.Fprintf(tw, "agent not running\t%s\n", printable(v.ConversationError))
 	default:
@@ -589,6 +598,8 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 	return err
 }
 
+const agentNotRunning = "Agent not running"
+
 // displayStatus is the dashboard's label for a live run's state, else for
 // its status. A reported success awaiting review (domain.Run.AwaitsReview)
 // is Finished: review, live or completed; a subsession's, which is for its
@@ -601,7 +612,7 @@ func displayStatus(r protocol.Run) string {
 	case run.OutcomeHeld() && (run.Review == domain.ReviewReady || run.Review == domain.ReviewLater):
 		return "Finished: reported to its parent"
 	case run.Status.Live() && standardRun(r) && r.ConversationError != "":
-		return "Agent not running"
+		return agentNotRunning
 	}
 	if label, ok := activityLabels[domain.RunActivity(r.Activity)]; ok {
 		if r.Wait != nil && waitLabels[r.Wait.Kind] != "" {
