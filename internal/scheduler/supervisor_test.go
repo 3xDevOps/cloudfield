@@ -253,7 +253,7 @@ func TestSupervisorGivesTheTerminalToACommandStartedOverTheShell(t *testing.T) {
 			// that lands as it returns to its prompt, and ends at its next
 			// input or the swap's second signal.
 			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
-				t.Fatalf("the swap: %v: %s", err, out)
+				t.Fatalf("the swap: %v: %q", err, out)
 			}
 			p.waitForOutput(t, "agent-back")
 			if _, err := p.master.Write([]byte("typed-to-the-agent\n")); err != nil {
@@ -548,7 +548,11 @@ func TestSwapSignalsASupervisorThatIsNotPID1(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root may signal PID 1, which a swap that fell back to it would")
 	}
-	for name, pidFile := range map[string]bool{"with its process id file": true, "started by an older server": false} {
+	for name, pidFile := range map[string]string{
+		"with its process id file":                         "",
+		"started by an older server":                       "remove",
+		"with a process id file a sandbox process rewrote": "\x1b]52;c;aGk=\x07\n",
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -562,8 +566,14 @@ func TestSwapSignalsASupervisorThatIsNotPID1(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.waitForOutput(t, "shell-up")
-			if !pidFile {
+			switch pidFile {
+			case "":
+			case "remove":
 				if err := os.Remove(state + ".pid"); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.WriteFile(state+".pid", []byte(pidFile), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -571,7 +581,7 @@ func TestSwapSignalsASupervisorThatIsNotPID1(t *testing.T) {
 				t.Fatal(err)
 			}
 			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
-				t.Fatalf("the swap: %v: %s", err, out)
+				t.Fatalf("the swap: %v: %q", err, out)
 			}
 			p.waitForOutput(t, "agent-up")
 			if got, _ := os.ReadFile(state); string(got) != "n1 started\n" {

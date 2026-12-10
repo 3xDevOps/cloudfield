@@ -246,12 +246,17 @@ func TerminalChild(argv []string) error {
 // The signal goes to the supervisor itself: in a VM, PID 1 is the guest
 // helper, which the session user may not signal. A supervisor older than its
 // process id file is found as terminalJobScript finds it, $4 being its state
-// file as its script quotes it, and PID 1 is the last resort. The state file is written before the signal, by cat,
-// whose error names the cause: a supervisor that cannot write it swaps its
-// child all the same.
+// file as its script quotes it, and PID 1 is the last resort. The session
+// user can write the process id file, so one that holds anything but a
+// number counts as none. The state file is written before the signal, by
+// cat, whose error names the cause: a supervisor that cannot write it swaps
+// its child all the same.
 const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
 echo waiting | cat > "$state" || exit 4
 pid=$(cat "$state.pid" 2>/dev/null) || pid=
+case $pid in
+*[!0-9]*) pid= ;;
+esac
 if [ -z "$pid" ]; then
 	for dir in /proc/[0-9]*; do
 		if tr '\0' '\n' <"$dir/cmdline" 2>/dev/null | {
@@ -355,18 +360,20 @@ func terminalJobCommand(stateFile string) []string {
 }
 
 // terminalJob names the program, other than a shell, that holds the
-// foreground of the terminal cid's supervisor runs on, empty for none.
+// foreground of the terminal cid's supervisor runs on, empty for none. The
+// name is the program's own to set, so it comes back without control
+// characters.
 func (s *Scheduler) terminalJob(ctx context.Context, cid runtime.ID) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, cid, terminalJobCommand(supervisorStateFile), "")
 	if err == nil && code != 0 {
-		err = fmt.Errorf("exit %d: %s", code, strings.TrimSpace(stderr))
+		err = fmt.Errorf("exit %d: %s", code, harnessUpdateText(stderr))
 	}
 	if err != nil {
 		return "", fmt.Errorf("look for a program in the agent's terminal: %w", err)
 	}
-	return strings.TrimSpace(stdout), nil
+	return harnessUpdateText(stdout), nil
 }
 
 // harnessStarted tells, settle after the supervisor of container cid
@@ -380,12 +387,14 @@ func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle t
 	if err != nil {
 		return fmt.Errorf("read whether the agent started: %w", err)
 	}
-	if _, code, exited := strings.Cut(strings.TrimSpace(stdout), "exited "); exited {
-		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", code)
+	if _, code, exited := strings.Cut(stdout, "exited "); exited {
+		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", harnessUpdateText(code))
 	}
 	return nil
 }
 
+// What the script prints may quote a file the session user wrote, so it
+// goes into the error without control characters.
 func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string, settle time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, swapBound)
 	defer cancel()
@@ -395,11 +404,11 @@ func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string,
 	case err != nil:
 		return fmt.Errorf("signal the session supervisor: %w", err)
 	case code == 3:
-		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", strings.TrimSpace(stdout))
+		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", harnessUpdateText(stdout))
 	case code == 4:
-		return fmt.Errorf("the session supervisor cannot record the switch in %s: %s", supervisorStateFile, strings.TrimSpace(stderr))
+		return fmt.Errorf("the session supervisor cannot record the switch in %s: %s", supervisorStateFile, harnessUpdateText(stderr))
 	case code != 0:
-		return fmt.Errorf("signal the session supervisor: exit %d: %s", code, strings.TrimSpace(stderr))
+		return fmt.Errorf("signal the session supervisor: exit %d: %s", code, harnessUpdateText(stderr))
 	}
 	return nil
 }

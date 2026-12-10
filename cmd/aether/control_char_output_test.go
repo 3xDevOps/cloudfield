@@ -46,6 +46,15 @@ func TestNeedLinesStripControlCharacters(t *testing.T) {
 	}
 }
 
+// A server's error may quote what a process in a sandbox wrote.
+func TestAnErrorIsPrintedWithoutControlCharacters(t *testing.T) {
+	var b bytes.Buffer
+	printError(&b, &protocol.Error{Code: protocol.CodeInternal, Message: "signal the session supervisor: exit 1: kill: \x1b]52;c;aGk=\x07\u009b2J\nsecond line"})
+	if got := b.String(); strings.ContainsAny(got, "\x1b\x07\u009b") || !strings.HasSuffix(got, "kill:  ]52;c;aGk=  2J\nsecond line\n") {
+		t.Fatalf("the error was printed as %q", got)
+	}
+}
+
 func TestPrintableStripsC0DelAndC1(t *testing.T) {
 	if got := printable("a\x1bb\x07\x7fc\u009bd"); got != "a b  c d" {
 		t.Fatalf("printable = %q", got)
