@@ -38,7 +38,7 @@ import { useStore } from '@/store'
 import { messageScopeKey, useMessageList } from '@/store/messages'
 import type { RunRecord } from '@/store/runs'
 import { liveActivity, rowsOfTurn, type SessionRow, type Turn } from '@/store/session-rows'
-import { backgroundWait, deliveryOf, readSessionLog, roomFiles, roomImages, rowsForRun, type AcpSession } from '@/store/sessions'
+import { agentQueued, backgroundWait, deliveryOf, readSessionLog, roomFiles, roomImages, rowsForRun, type AcpSession } from '@/store/sessions'
 import { loadOlderItems } from '@/store/session-stream'
 import { agentState, extrasSig, noAgents, turnExtras, withAgentRows, type AgentIndex } from '@/store/subagents'
 
@@ -123,7 +123,7 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
     return { ...row, id: steer.id, itemID: row.id, body: steer.body, images: roomImages(steer) ?? row.images, files: roomFiles(steer) ?? row.files, authorID: steer.actor_id, via: steer.via, ...deliveryOf(steer) }
   }).filter((row): row is SessionRow => row !== null)
   const waiting = steers
-    .filter((m) => !used.has(m.id) && m.state !== 'cancelled' && (Date.parse(m.created_at) >= floor || deliveryOf(m).delivery === 'Queued'))
+    .filter((m) => !used.has(m.id) && m.state !== 'cancelled' && (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m)))
     .map((m): SessionRow => ({ kind: 'user', id: m.id, at: m.created_at, body: m.body, images: roomImages(m), files: roomFiles(m), authorID: m.actor_id, via: m.via, ...deliveryOf(m) }))
   return byTime(matched, waiting)
 }

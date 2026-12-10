@@ -66,6 +66,7 @@ func TestNeedOf(t *testing.T) {
 		{name: "blocked", run: parked(needsYou, "blocked: need the staging API key", background), want: "Blocked: need the staging API key"},
 		{name: "needs input", run: parked(needsYou, "needs input: which region?", enhanced), want: "which region?"},
 		{name: "enhanced failure", run: parked(domain.ActivityDisconnected, "enhanced session failed: not logged in", background), want: "Enhanced could not start: not logged in"},
+		{name: "conversation not restored", run: parked(domain.ActivityDisconnected, "enhanced session failed: open the agent conversation: restore conversation c1: Session not found", enhanced), want: "Conversation not restored: restore conversation c1: Session not found"},
 		{name: "adapter exited", run: parked(domain.ActivityDisconnected, "enhanced session ended: exit code 1", enhanced), want: "Agent disconnected: exit code 1"},
 		{name: "reported success", run: parked(domain.ActivityFinished, "agent reported success", unseen, review(domain.ReviewReady)), want: "Finished: review the result"},
 		{name: "reported success seen, still to review", run: parked(domain.ActivityFinished, "agent reported success", review(domain.ReviewReady)), want: "Finished: review the result"},

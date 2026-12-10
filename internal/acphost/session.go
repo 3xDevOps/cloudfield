@@ -39,6 +39,19 @@ var ErrUnsupportedImage = errors.New("acphost: agent does not support image prom
 // agent already took it, or it was settled otherwise. Nothing was sent.
 var ErrNotQueued = errors.New("acphost: the message is no longer queued behind the turn")
 
+// RestoreError is why the agent did not restore the session Start was given.
+// No other session was started in its place.
+type RestoreError struct {
+	SessionID string
+	Err       error
+}
+
+func (e *RestoreError) Error() string {
+	return fmt.Sprintf("restore conversation %s: %v", e.SessionID, e.Err)
+}
+
+func (e *RestoreError) Unwrap() error { return e.Err }
+
 // ErrNoSteering means the agent cannot add input to a running turn; the
 // prompt stays queued.
 var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
@@ -57,11 +70,14 @@ type Config struct {
 	// MCPServers is sent on session/new, session/resume and session/load.
 	MCPServers []acp.McpServer
 	// SessionID is the agent session to restore; empty starts a new one.
+	// Start fails with a RestoreError when the agent does not restore it.
+	// An agent that declared neither session/resume nor session/load at
+	// initialize restores none: it is not asked, and a new session starts.
 	SessionID string
-	// RequireRestore fails Start instead of starting a new session when
-	// SessionID cannot be restored.
-	RequireRestore bool
-	Logger         *slog.Logger
+	// ReplaceLost starts a new session where Start would fail with a
+	// RestoreError.
+	ReplaceLost bool
+	Logger      *slog.Logger
 	// AutoAllow answers every permission request with allow_once, or else
 	// the first allow_* option.
 	AutoAllow bool
@@ -529,8 +545,8 @@ func (s *Session) openConversation(ctx context.Context) error {
 			res, restoreErr = s.conn.loadSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
 			s.part("session_load")
 		}
-		if restoreErr != nil && s.cfg.RequireRestore {
-			return fmt.Errorf("restore conversation %s: %w", id, restoreErr)
+		if restoreErr != nil && (info.Resume || info.LoadSession) && !s.cfg.ReplaceLost {
+			return &RestoreError{SessionID: id, Err: restoreErr}
 		}
 	}
 	if s.cfg.SessionID == "" || restoreErr != nil {
@@ -546,8 +562,12 @@ func (s *Session) openConversation(ctx context.Context) error {
 		s.spend, s.spendDue = Spend{FromZero: true}, true
 		s.reportSpendLocked()
 	}
-	if restoreErr != nil {
+	// A session that follows another's turns opens a new epoch: what the
+	// log records before it is not the new conversation's.
+	if restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
 		s.emitLocked(Item{Kind: KindReset})
+	}
+	if restoreErr != nil {
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
 			Severity:    "warning",
 			Title:       "Started a new agent conversation",

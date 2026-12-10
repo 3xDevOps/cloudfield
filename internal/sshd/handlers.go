@@ -547,7 +547,9 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 	}
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
-		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
+		sleep := s.cfg.Runs.Sleep(run.ID)
+		out.ConversationError = sleep.ConversationError
+		if sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.AsleepInMemory, out.Waking, out.WakeError = &since, sleep.Saved, sleep.InMemory, sleep.Waking, sleep.WakeError
 			if sleep.WakingSince != nil {
@@ -683,6 +685,28 @@ func (s *Server) runResume(ctx context.Context, member domain.MemberID, params j
 
 func (s *Server) runWake(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	return s.runAct(ctx, member, params, s.cfg.Runs.WakeRun)
+}
+
+func (s *Server) runConversation(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.RunConversationParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.RunID == "" {
+		return nil, invalidParams("run_id is required")
+	}
+	if p.Action != protocol.RunConversationRetry && p.Action != protocol.RunConversationNew {
+		return nil, invalidParams(`action must be "retry" or "new"`)
+	}
+	restored, err := s.cfg.Runs.OpenConversation(ctx, domain.RunID(p.RunID), member, p.Action == protocol.RunConversationNew)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	opened := protocol.RunConversationNew
+	if restored {
+		opened = protocol.RunConversationRestored
+	}
+	return protocol.RunConversationResult{Opened: opened}, nil
 }
 
 func (s *Server) runAct(ctx context.Context, member domain.MemberID, params json.RawMessage, act func(context.Context, domain.RunID, domain.MemberID) error) (any, *protocol.Error) {

@@ -86,6 +86,9 @@ func (*e2eRuns) Owned() ([]domain.RunID, error)                                {
 func (*e2eRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 	return scheduler.RetentionInfo{}, nil
 }
+func (*e2eRuns) OpenConversation(context.Context, domain.RunID, domain.MemberID, bool) (bool, error) {
+	return false, nil
+}
 
 type e2eRooms struct {
 	sshd.RoomService

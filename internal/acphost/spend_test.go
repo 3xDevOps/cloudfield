@@ -67,7 +67,7 @@ func TestSpendReportsTheRunningCost(t *testing.T) {
 			m.load = m.resume
 		}
 		c := cfg
-		c.SessionID, c.Cost = m.sessionID(), cost
+		c.SessionID, c.Cost, c.ReplaceLost = m.sessionID(), cost, failed
 		s, rec := startMock(t, m, c)
 		rec.waitIdle(t)
 		return s, rec, m

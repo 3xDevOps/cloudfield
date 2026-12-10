@@ -111,6 +111,17 @@ const rows: {
     reason: 'Bob asked you: which port?',
   },
   {
+    id: 'conversation',
+    run: record({
+      mode: 'acp', acp: true, status: 'needs-attention', state: 'disconnected',
+      reason: 'enhanced session failed: open the agent conversation: restore conversation sess-1: Session not found',
+      conversation_error: 'open the agent conversation: restore conversation sess-1: Session not found',
+    }),
+    ctx: {},
+    reason: 'Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found',
+    state: 'disconnected',
+  },
+  {
     id: 'disconnected',
     run: record({ status: 'needs-attention', state: 'disconnected', reason: 'enhanced session failed: acphost: initialize: EOF' }),
     ctx: {},

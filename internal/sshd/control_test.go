@@ -259,6 +259,30 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 	}
 }
 
+func TestRunConversationRetriesOrStartsANewConversation(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	c := controlClient(t, e)
+	for action, opened := range map[string]string{
+		protocol.RunConversationRetry: protocol.RunConversationRestored,
+		protocol.RunConversationNew:   protocol.RunConversationNew,
+	} {
+		var res protocol.RunConversationResult
+		if err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: string(e.run.ID), Action: action}, &res); err != nil || res.Opened != opened {
+			t.Fatalf("run.conversation %s opened %q, %v, want %q as the controller reported", action, res.Opened, err, opened)
+		}
+	}
+	err := c.Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: string(e.run.ID), Action: "replace"}, nil)
+	var pe *protocol.Error
+	if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidParams || !strings.Contains(pe.Message, `action must be "retry" or "new"`) {
+		t.Fatalf("run.conversation with an unknown action = %v, want CodeInvalidParams naming the two", err)
+	}
+	prefix := "conversation:" + string(e.run.ID) + ":" + string(e.member.ID)
+	if got, want := e.runs.Calls(), []string{prefix + ":false", prefix + ":true"}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+		t.Fatalf("controller calls = %v, want %v", got, want)
+	}
+}
+
 // A taskless launch is accepted in an interactive mode (the member lands in
 // the agent's session) and refused in headless mode, which has no
 // interactive surface to type into. A named mode beats the default.

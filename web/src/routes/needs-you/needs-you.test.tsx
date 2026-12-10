@@ -51,6 +51,16 @@ describe('Needs you cards', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_q', view: 'terminal' } })
   })
 
+  it('opens a conversation the agent did not restore on Chat, where Retry and Start a new conversation are', async () => {
+    const cards = await showNeedsYou([{
+      ...base, kind: 'conversation', run_id: 'run_q', title: 'lost conversation', reason: 'Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found',
+    }])
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'lost conversation', mode: 'acp', acp: true, status: 'needs-attention', state: 'disconnected', conversation_error: 'open the agent conversation: restore conversation sess-1: Session not found' }))
+    useStore.setState({ runViewMemory: { run_q: 'changes' } })
+    fireEvent.click(await cards.findByRole('button', { name: 'Open chat' }))
+    expect(useStore.getState().shownRunView).toEqual({ runId: 'run_q', view: 'session' })
+  })
+
   it('lists a session the server ended with its reason and Open, after the failures', async () => {
     const reason = 'Ended by a server restart with unmerged work on cloudfield/run-e · open it to continue from the branch'
     const cards = await showNeedsYou([

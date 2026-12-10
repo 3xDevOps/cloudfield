@@ -284,13 +284,7 @@ func (d *acpDriver) restartKilled(entry *supervised, sig int) {
 	defer d.needGuest(entry)()
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
-	how := openRestore
-	// The restore is likeliest to fail right after a kill for memory, and a
-	// new conversation would replace the one the run records.
-	if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); err == nil && d.s.resumes(run.Harness) {
-		how = openWake
-	}
-	if err := d.open(ctx, entry, how); err != nil {
+	if err := d.open(ctx, entry, openRestore); err != nil {
 		d.fail(entry, err)
 	}
 }
@@ -308,7 +302,7 @@ func (d *acpDriver) takenOver(entry *supervised, lost *acpRun) {
 		return
 	}
 	slog.Warn("scheduler: another attacher took over the agent's keeper", "run", entry.runID)
-	d.notice(entry.runID, "error", "Agent connection taken over", "Another process attached to the agent's keeper, so Cloudfield restarted the agent and restored its session.")
+	d.notice(entry.runID, "error", "Agent connection taken over", "Another process attached to the agent's keeper, so Cloudfield is restarting the agent and restoring its conversation.")
 	// open stops the keeper the run still records as its exec.
 	d.record(entry, func() { entry.agentKeeper = nil })
 	defer d.needGuest(entry)()

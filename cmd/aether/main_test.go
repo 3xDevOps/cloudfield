@@ -229,6 +229,7 @@ func TestSteerUsage(t *testing.T) {
 		{[]string{"pause"}, named("usage: cloudfield pause <session-id>")},
 		{[]string{"resume"}, named("usage: cloudfield resume <session-id>")},
 		{[]string{"interrupt"}, named("usage: cloudfield interrupt <session-id>")},
+		{[]string{"session", "conversation", "run-1"}, named("usage: cloudfield session conversation <session-id> retry|new")},
 		{[]string{"session", "set", "run-1"}, named("usage: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]\n   (give at least one)")},
 		{[]string{"session", "set", "run-1", "--model", "opus", "high"}, named("usage: cloudfield session set <session-id> [--model <model>] [--effort <level>]")},
 		{[]string{"session", "set", "run-1", "--model", "opus", "--permission-prompts="}, named("--permission-prompts must be allow, ask or follow\nusage: cloudfield session set")},

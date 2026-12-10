@@ -77,6 +77,10 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	e.runs.warnings = map[domain.RunID]string{warned.ID: "Codex dismissed questions that could not be recorded for you to see: no space left on device"}
 	e.runs.mu.Unlock()
 	disconnected := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "enhanced session ended: eof", domain.ActivityDisconnected)
+	lost := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "enhanced session failed: open the agent conversation: restore conversation sess-1: Session not found", domain.ActivityDisconnected)
+	e.runs.mu.Lock()
+	e.runs.conversationErrs = map[domain.RunID]string{lost.ID: "open the agent conversation: restore conversation sess-1: Session not found"}
+	e.runs.mu.Unlock()
 	blocked := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "blocked: no credentials", domain.ActivityNeedsYou)
 	paused := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: still there?", domain.ActivityNeedsYou)
 	e.runs.setPaused(paused.ID, true)
@@ -132,6 +136,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		unqueued.ID:     {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
 		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
+		lost.ID:         {protocol.AttentionKindConversation, "Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found"},
 		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 		failed.ID:       {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
 		finished.ID:     {protocol.AttentionKindReady, "Finished: review the result"},
@@ -235,6 +240,8 @@ func TestPlainReasonMatchesTheDashboard(t *testing.T) {
 		"no update for 30m: CI on PR 12": "No update for 30m: CI on PR 12",
 		"waiting for 2 workers":          "Waiting for 2 subsessions",
 		"something new":                  "something new",
+		"enhanced session failed: open the agent conversation: restore conversation c1: Session not found": "Conversation not restored: restore conversation c1: Session not found",
+		"enhanced session failed: open the agent conversation: session/new: Authentication required":       "Enhanced could not start: open the agent conversation: session/new: Authentication required",
 	} {
 		if got := plainReason(reason); got != want {
 			t.Errorf("plainReason(%q) = %q, want %q", reason, got, want)

@@ -49,7 +49,7 @@ import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
-const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', disconnected: 'disconnected', ready: 'review', ended: 'interrupted' }
+const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', conversation: 'disconnected', disconnected: 'disconnected', ready: 'review', ended: 'interrupted' }
 
 function useOpen(item: AttentionItem, run: RunRecord | undefined) {
   const navigate = useStore((s) => s.navigate)

@@ -84,6 +84,9 @@ type runView struct {
 	WakeError      string  `json:"wake_error,omitempty"`
 	// WakeErrorSince is when the wakes that failed without a break began.
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
+	// ConversationError is why the agent did not restore the session's
+	// conversation, which waits for cloudfield session conversation.
+	ConversationError string `json:"conversation_error,omitempty"`
 	// Agent and Mode are the values --agent and --mode take, not the wire's
 	// harness and mode.
 	Agent              string                   `json:"agent"`
@@ -128,7 +131,7 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		Reason: r.Reason, Warning: r.Warning, Stalled: r.Stalled, NeedsYouSince: r.NeedsYouSince, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
 		PermissionPrompts: promptsLine(r),
 		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, AsleepInMemory: r.AsleepInMemory, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
-		Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
+		ConversationError: r.ConversationError, Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
 		ParentRunID: r.ParentRunID, RootRunID: r.RootRunID, ChildPurpose: r.ChildPurpose, Detached: r.Detached, Children: r.Children,
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
 		WaitConditions: r.WaitConditions, ControllerMemberID: r.ControllerMemberID,
@@ -289,6 +292,9 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 		if v.WakeErrorSince != nil {
 			_, _ = fmt.Fprintf(tw, "wakes failing\tsince %s\n", *v.WakeErrorSince)
 		}
+	}
+	if v.ConversationError != "" {
+		_, _ = fmt.Fprintf(tw, "conversation\tnot restored: %s\n", printable(v.ConversationError))
 	}
 	_, _ = fmt.Fprintf(tw, "workspace\t%s (%s)\n", v.Workspace, v.WorkspaceID)
 	_, _ = fmt.Fprintf(tw, "branch\t%s\n", v.Branch)
@@ -542,6 +548,9 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		status := displayStatus(r)
 		if r.AsleepSince != nil {
 			status += " (asleep)"
+		}
+		if r.ConversationError != "" {
+			status += " (conversation not restored)"
 		}
 		mail := ""
 		if r.UnackedMessages > 0 {

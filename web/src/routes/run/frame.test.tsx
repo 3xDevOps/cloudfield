@@ -993,6 +993,25 @@ describe('the header primary action', () => {
     expect(useStore.getState().runViewMemory.run_1).toBe('changes')
   })
 
+  it('opens Chat for a conversation the agent did not restore only from a view that does not show it', () => {
+    useStore.setState({ runViewMemory: { run_1: 'changes' } })
+    const lost = 'open the agent conversation: restore conversation sess-1: Session not found'
+    const waiting = { mode: 'acp', acp: true, status: 'needs-attention', state: 'disconnected', reason: `enhanced session failed: ${lost}`, conversation_error: lost } as const
+    // A desktop opens Changes beside Chat.
+    const desktop = open(waiting, 'changes')
+    expect(within(screen.getByRole('toolbar', { name: 'Session actions' })).queryByRole('button', { name: 'Open chat' })).toBeNull()
+    desktop.unmount()
+    const trace = open(waiting, 'trace')
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Open chat' }))
+    expect(useStore.getState().route.params.view).toBe('session')
+    expect(useStore.getState().runViewMemory.run_1).toBe('changes')
+    trace.unmount()
+    atViewport(390, { pointer: 'coarse' })
+    open(waiting, 'changes')
+    fireEvent.click(screen.getByRole('button', { name: 'Open chat' }))
+    expect(useStore.getState().route.params.view).toBe('session')
+  })
+
   it('allows a sudo command from the Details card it reveals', async () => {
     vi.mocked(api.runInputRespond).mockResolvedValue({ status: 'answered' })
     const title = 'Session as root in /workspace: apt-get install -y jq'
@@ -1216,6 +1235,17 @@ describe('run details', () => {
     expect(request.getAttribute('aria-level')).toBe('2')
     fireEvent.click(request)
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session tree' })).toBeNull())
+    expect(useStore.getState().route.params.view).toBe('session')
+  })
+
+  it('shows a conversation the agent did not restore as its card: the state, its error in code, and Open chat', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const lost = 'open the agent conversation: restore conversation sess-1: Session not found'
+    open({ mode: 'acp', acp: true, status: 'needs-attention', state: 'disconnected', reason: `enhanced session failed: ${lost}`, conversation_error: lost }, 'trace')
+    const section = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = section.getByRole('group', { name: 'Conversation not restored' })
+    expect(within(card).getByText(lost).classList.contains('font-code')).toBe(true)
+    fireEvent.click(within(card).getByRole('button', { name: 'Open chat' }))
     expect(useStore.getState().route.params.view).toBe('session')
   })
 

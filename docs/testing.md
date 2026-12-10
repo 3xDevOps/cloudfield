@@ -798,6 +798,14 @@ one reports `success` and finishes awaiting review, the only Background state
 that needs you; the other has its `needs-input` report refused and finishes
 without a report.
 
+One more Enhanced session per agent runs a command, has its ACP server
+killed, and must restore its conversation: the model's next request must
+carry the command's output, which only the conversation holds. A Claude Code
+session whose transcript the test removes before the kill must wait with the
+agent's error under Needs you, refuse a Retry with that error, and start a
+new conversation whose first prompt carries the brief
+([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+
 `TestIntegrationSilentModelParksAsPossibleStall`
 (`internal/server/liveness_integration_test.go`) launches an Enhanced Claude
 Code run against a model that accepts every request and never answers. It

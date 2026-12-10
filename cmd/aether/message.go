@@ -152,6 +152,10 @@ func sendMessage(c *protocol.Client, w io.Writer, runID, text string, attach []s
 	var line string
 	switch m.State {
 	case protocol.RoomMessageSent:
+		if m.AwaitsConversation {
+			line = fmt.Sprintf("message %s sent to session %s, held until a conversation opens\n  %s", m.ID, runID, strings.Join(conversationCommands(runID), "\n  "))
+			break
+		}
 		if m.AgentDelivery == "queued" {
 			line = fmt.Sprintf("message %s sent to session %s, queued behind the agent's current turn", m.ID, runID)
 			break

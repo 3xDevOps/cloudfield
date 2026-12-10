@@ -217,6 +217,9 @@ type Store interface {
 	// SetRunAgentSession records only the agent's own session id
 	// (Run.HarnessSessionID), leaving every other field untouched.
 	SetRunAgentSession(ctx context.Context, id domain.RunID, session string) error
+	// LatestReportOfAnyOutcome is run's newest report, terminal or not, or
+	// ErrNotFound.
+	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)
 	SetRunMode(ctx context.Context, id domain.RunID, mode domain.LaunchMode, acp bool) error
 	SetRunAccount(ctx context.Context, id domain.RunID, account domain.Account, perUse bool, reason string, at time.Time) (int, error)
 	ListRunAccountSegments(ctx context.Context, id domain.RunID) ([]*RunAccountSegment, error)

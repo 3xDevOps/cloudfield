@@ -325,7 +325,8 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'run.usage_limit': (p) => (text(p.message) ? `Usage limit reached: ${bounded(p.message, 160)}` : 'Usage limit reached'),
   'run.model': (p) => (text(p.model) ? <>Model set to <Quote>{bounded(p.model, 160)}</Quote></> : "Model refused, so the agent's default runs"),
   'run.effort': (p) => <>Effort set to <Quote>{bounded(p.effort, 160)}</Quote></>,
-  'run.sleep': (p) => p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: kept in memory with every process' : p.asleep_saved ? 'Asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : 'Woke',
+  // The event also says when an awake session's conversation is not restored, and when one opens again: it carries the state, not what changed.
+  'run.sleep': (p) => p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: kept in memory with every process' : p.asleep_saved ? 'Asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : p.conversation_error ? <>Conversation not restored: {bounded(p.conversation_error, 160)}</> : 'Awake',
   'run.archived': (p, e) => <><Who id={e.actor_id} fallback="Cloudfield" /> {p.archived_at ? 'archived the session' : 'restored the session'}</>,
   'run.outcome_seen': (_, e) => <><Who id={e.actor_id} fallback="The owner" /> opened the finished session</>,
   'run.finish_opened': (_, e) => <><Who id={e.actor_id} fallback="A member" /> opened the finished session</>,

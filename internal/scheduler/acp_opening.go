@@ -28,7 +28,10 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 	if err := d.s.cfg.PTY.StartSession(ctx, ptyhost.RunSession(entry.runID), att); err != nil {
 		return err
 	}
-	if !d.continuationOwed(entry) {
+	d.s.mu.Lock()
+	moved := entry.accountSwap != nil
+	d.s.mu.Unlock()
+	if !moved {
 		// A Background run takes no prompt, so nothing waits on its launch
 		// returning early.
 		if d.oneShot(entry) || !d.openBehindLaunch(ctx, entry) {
@@ -36,13 +39,14 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 		}
 		return nil
 	}
-	// The move that started this container reports a failed restore as its
-	// own error, so it is recorded here rather than reported.
-	if err := d.openRestored(ctx, entry, openContinue); errors.Is(err, errHandoffInProgress) {
+	// A move's container takes up the conversation the run records, whether
+	// or not the move owes it a continuation. The move reports a failed
+	// restore as its own error, so it is recorded here rather than reported.
+	defer d.lockOp(entry.runID)()
+	if err := d.open(ctx, entry, openContinue); errors.Is(err, errHandoffInProgress) {
 		d.connectAfterOwnership(context.WithoutCancel(ctx), entry, openContinue)
 	} else if err != nil {
-		d.setRun(entry.runID, &acpRun{err: err})
-		d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
+		d.disconnected(entry, err)
 	}
 	return nil
 }
@@ -140,26 +144,7 @@ func (d *acpDriver) hold(ctx context.Context, run *domain.Run, prompt domain.Age
 		return false
 	}
 	ctx = context.WithoutCancel(ctx)
-	o.held = append(o.held, func() {
-		d.s.mu.Lock()
-		entry := d.s.runs[run.ID]
-		moving := entry != nil && entry.moving
-		d.s.mu.Unlock()
-		sess, err, _ := d.liveNow(run.ID)
-		var outcome string
-		switch {
-		case moving:
-			err = d.s.movingError(ctx, run.ID)
-		case err == nil:
-			outcome, err = d.prompt(ctx, sess, run, prompt, steer, delivered)
-		default:
-			err = fmt.Errorf("%w: %w", ptyhost.ErrNoSession, err)
-		}
-		// A prompt queued behind a turn reports through prompt's callback.
-		if delivered != nil && (err != nil || outcome != acphost.OutcomeQueued) {
-			delivered(err)
-		}
-	})
+	o.held = append(o.held, func() { d.deliverHeld(ctx, run, prompt, steer, delivered) })
 	return true
 }
 

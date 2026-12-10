@@ -82,7 +82,10 @@ type acpDriver struct {
 	// behind holds the prompts that waited for a turn to end when a save
 	// detached the run's session, until the session that adopts it takes
 	// them or the run has no agent to take them.
-	behind    map[domain.RunID][]acphost.Queued
+	behind map[domain.RunID][]acphost.Queued
+	// parked holds the prompts sent to a run whose conversation was not
+	// restored, until one opens or the run stops.
+	parked    map[domain.RunID]*parked
 	reminders sync.WaitGroup
 }
 
@@ -125,6 +128,9 @@ type acpRun struct {
 	// held is a spare's agent: initialized, with no conversation until the
 	// launch that claims the spare opens one.
 	held bool
+	// brief is what a conversation that took the place of the session's
+	// earlier one is told of it, with the first prompt it accepts.
+	brief string
 }
 
 func newACPDriver(s *Scheduler) *acpDriver {
@@ -134,6 +140,7 @@ func newACPDriver(s *Scheduler) *acpDriver {
 		ops:     make(map[domain.RunID]*opLock),
 		waiters: make(map[domain.RunID]*waiter),
 		behind:  make(map[domain.RunID][]acphost.Queued),
+		parked:  make(map[domain.RunID]*parked),
 		opening: make(map[domain.RunID]*opening),
 		ahead:   make(map[domain.RunID]*keeperAhead),
 	}
@@ -174,21 +181,19 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 	}
 	d.s.mu.Lock()
 	waking, reopening := entry.waking != nil, entry.retained
-	cold := entry.agentExec == nil && entry.agentKeeper == nil
 	d.s.mu.Unlock()
 	// A close stopped the agent, so a Relaunch opens the conversation as one
 	// from a frozen container does, whatever the close did with the sandbox.
 	if waking && !reopening {
-		how := openWake
-		// A VM started from its disk has no saved memory to go back to, so
-		// an agent that cannot restore its conversation starts a new one.
-		if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); cold && err == nil && !d.s.resumes(run.Harness) {
-			how = openRestore
-			d.s.mu.Lock()
-			entry.openCause = notGivenAt(openWake)
-			d.s.mu.Unlock()
+		defer d.lockOp(entry.runID)()
+		err := d.open(ctx, entry, openWake)
+		// The sandbox woke. Its conversation waits for a person's choice,
+		// which going back to sleep would only put behind another wake.
+		if notRestored(err) {
+			d.fail(entry, err)
+			return nil
 		}
-		return d.openRestored(ctx, entry, how)
+		return err
 	}
 	d.s.mu.Lock()
 	swap := entry.accountSwap
@@ -223,10 +228,22 @@ func (d *acpDriver) Stop(ctx context.Context, run domain.RunID) error {
 	return errors.Join(err, d.s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(run)))
 }
 
-// ended reports the prompts kept for run unsent: no session opens for it.
+// ended reports the prompts kept for run unsent and asks nobody for its
+// conversation any more: no session opens for it. A move to another account
+// opens the same conversation again, so the prompts parked for it stay.
 func (d *acpDriver) ended(run domain.RunID) {
 	defer d.lockOp(run)()
 	d.unsentBehind(run)
+	d.s.mu.Lock()
+	entry := d.s.runs[run]
+	moving := entry != nil && entry.moving
+	d.s.mu.Unlock()
+	if !moving {
+		d.unsentParked(run)
+	}
+	if entry != nil {
+		d.s.setConversationError(entry, "")
+	}
 }
 
 // unsentBehind tells the senders of the prompts a save took off the run's
@@ -250,7 +267,7 @@ func (d *acpDriver) LastActivity(run domain.RunID) time.Time {
 }
 
 func (d *acpDriver) Deliver(ctx context.Context, run *domain.Run, _ *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
-	if d.hold(ctx, run, prompt, steer, delivered) {
+	if d.hold(ctx, run, prompt, steer, delivered) || d.park(ctx, run, prompt, steer, delivered) {
 		return acphost.OutcomeQueued, nil
 	}
 	sess, err := d.live(ctx, run.ID)
@@ -304,15 +321,23 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	defer cancelWrite()
 	untitled := run.Task == "" && run.Title == ""
 	sent := time.Now().UTC()
-	instructions, settle := d.claimInstructions(run.ID, sess, false)
+	instructions, settleInstructions := d.claimInstructions(run.ID, sess, false)
+	brief, settleBrief := d.claimBrief(run.ID, sess)
+	settle := func(err error) {
+		settleInstructions(err)
+		settleBrief(err)
+	}
 	release, err := d.ownInstructions(ctx, run.ID, instructions)
 	if err != nil {
 		settle(err)
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	defer release()
+	if brief != "" {
+		blocks = append(blocks, instructionsBlock(brief))
+	}
 	if instructions.text != "" {
-		ctx = acphost.WithRebuild(ctx, d.rebuildInstructions(run.ID, slices.Clip(blocks), instructions, settle))
+		ctx = acphost.WithRebuild(ctx, d.rebuildInstructions(run.ID, slices.Clip(blocks), instructions, settleInstructions))
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
@@ -801,17 +826,18 @@ func (d *acpDriver) started(run domain.RunID) (*acphost.Session, <-chan struct{}
 
 type acpOpen int
 
+// Every open but openNew restores the conversation the run records and fails
+// when the agent does not restore it: only a person's choice, or an agent
+// that restores none, starts another in its place.
 const (
 	openNew acpOpen = iota
-	// openRestore starts a new session when the stored one cannot be restored.
+	// openRestore also opens the first session of a run that records none.
 	openRestore
 	openSwitch
 	// openContinue restores the session in a container that replaced the
-	// run's, on another account; the move sends it its continuation.
+	// run's, on another account; the move sends it the continuation it owes.
 	openContinue
-	// openWake takes up the session in a container a sleep stopped or
-	// saved, and fails rather than start a conversation the member did not
-	// have.
+	// openWake takes up the session in a container a sleep stopped or saved.
 	openWake
 	// openSent is openWake after a restart that found a move's continuation
 	// being sent, which the agent may be working on: a Background run's task
@@ -912,9 +938,9 @@ func (d *acpDriver) connectAfterOwnership(ctx context.Context, entry *supervised
 	})
 }
 
-// openRestored restores the run's stored session, how being openSwitch,
-// openContinue or openWake, or takes up a spare's waiting agent with
-// openHeld, and returns the failure instead of recording it.
+// openRestored restores the run's stored session, how being openSwitch or
+// openTakeUp, or takes up a spare's waiting agent with openHeld, and returns
+// the failure instead of recording it.
 func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acpOpen) error {
 	defer d.lockOp(entry.runID)()
 	return d.open(ctx, entry, how)
@@ -965,6 +991,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	oneShot := entry.launchMode == domain.LaunchHeadless
 	marked := entry.usageLimit != ""
 	kept := entry.agentKeeper != nil
+	chosen := entry.conversationChosen
 	d.s.mu.Unlock()
 	if paused && how != openTakeUp {
 		// Docker cannot exec into a frozen container; Resume connects. A
@@ -977,22 +1004,35 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		return err
 	}
 	run, profile, adapter, command, managed, protect := a.run, a.profile, a.adapter, a.command, a.managed, a.protect
+	sessionID := cmp.Or(run.HarnessSessionID, cachedSession)
+	// A session that had a turn and records no conversation gets a new one
+	// with a brief of the earlier one, never its task again; so does one a
+	// person chose a new conversation for, whose turns the agent's terminal
+	// may have run. A Background run takes no prompt, so its task is all it
+	// can be sent.
+	replaced := false
+	if how != openNew && sessionID == "" && !oneShot {
+		if replaced, err = d.s.hadTurn(entry.runID); err != nil {
+			return err
+		}
+		replaced = replaced || chosen
+	}
 	// A restart during a launch's open, or a move after one that failed,
 	// leaves no session to restore: the run's first one is still owed, with
 	// its mode, model, effort and task, whatever a keeper of the unfinished
 	// open holds.
-	fresh := how == openNew || (how == openRestore || how == openContinue) && run.HarnessSessionID == "" && cachedSession == ""
-	sessionID, mode := "", profile.ACPMode
-	if !fresh {
-		sessionID = run.HarnessSessionID
-		if sessionID == "" {
-			sessionID = cachedSession
-		}
+	fresh := how == openNew || (how == openRestore || how == openContinue) && sessionID == "" && !replaced
+	mode := profile.ACPMode
+	if fresh {
+		sessionID = ""
+	} else if recorded := d.s.recordedMode(entry.runID); recorded != "" {
 		// A restored session may come back in the agent's default mode.
-		if recorded := d.s.recordedMode(entry.runID); recorded != "" {
-			mode = recorded
-		}
+		mode = recorded
 	}
+	// A conversation that was sent no prompt holds nothing the agent
+	// stored, so an agent that does not restore it starts another with
+	// nobody asked.
+	unprompted := (how == openRestore || how == openWake) && sessionID != "" && !oneShot && d.s.neverPrompted(entry, sessionID)
 	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid), d.s.containerDir(ctx, cid))
 	// The launch's open carries the pack its provision resolved, under
 	// the knowledge switch the launch read. A restart or move before the
@@ -1001,7 +1041,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// task without one. Any other open of a session reads the switch as it
 	// is now and records its own delivery.
 	d.s.mu.Lock()
-	packed, pack, cause := entry.packed, entry.launchPack, entry.openCause
+	packed, pack, cause, left := entry.packed, entry.launchPack, entry.openCause, entry.conversationLeft
 	entry.openCause = ""
 	d.s.mu.Unlock()
 	var notGiven string
@@ -1086,10 +1126,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
 	var initialized json.RawMessage
-	if how == openTakeUp && (!kept || fresh) {
+	if how == openTakeUp && (!kept || fresh || replaced) {
 		return errors.New("the session records no agent under a keeper to reattach to")
 	}
-	if how == openHeld || (how == openRestore || how == openWake || how == openSent || how == openTakeUp) && kept && !fresh {
+	if how == openHeld || (how == openRestore || how == openWake || how == openSent || how == openTakeUp) && kept && !fresh && !replaced {
 		reach := ctx
 		if how == openWake {
 			var stop context.CancelFunc
@@ -1123,7 +1163,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			if how == openWake {
 				after = "the session woke"
 			}
-			d.notice(entry.runID, "warning", "Agent restarted", "Cloudfield could not reattach to the agent after "+after+", so it restarted the agent and restored its session: "+err.Error())
+			d.notice(entry.runID, "warning", "Agent restarted", "Cloudfield could not reattach to the agent after "+after+", so it is restarting the agent and restoring its conversation: "+err.Error())
 		}
 	}
 	// An adopted conversation whose keeper holds a prompt in flight took
@@ -1314,13 +1354,14 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// the published session to forward a child run's last message.
 	published := make(chan struct{})
 	cfg := acphost.Config{
-		LogPath:        d.s.cfg.PTY.ItemLogPath(runID),
-		Cwd:            d.s.cfg.WorktreeMount,
-		MCPServers:     mcp,
-		SessionID:      sessionID,
-		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openSent || how == openTakeUp,
-		Logger:         slog.Default().With("run", runID),
-		AutoAllow:      oneShot,
+		LogPath:    d.s.cfg.PTY.ItemLogPath(runID),
+		Cwd:        d.s.cfg.WorktreeMount,
+		MCPServers: mcp,
+		SessionID:  sessionID,
+		// Decided before the agent starts: a prompt cannot arrive between.
+		ReplaceLost: unprompted,
+		Logger:      slog.Default().With("run", runID),
+		AutoAllow:   oneShot,
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
@@ -1499,9 +1540,33 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			slog.Warn("scheduler: record agent session", "run", runID, "error", err)
 		}
 	}
-	d.record(entry, func() { entry.agentSessionID = sess.SessionID() })
-	// A session that started anew, here or after a failed restore, or
-	// refused its prompts so far has not had them yet.
+	started := adopt == nil && sess.SessionID() != sessionID
+	d.record(entry, func() {
+		entry.agentSessionID, entry.conversationLeft = sess.SessionID(), false
+		if started {
+			entry.ownConversation = sess.SessionID()
+		}
+	})
+	// A conversation nobody chose took the place of one that could never be
+	// restored or held nothing, and the timeline says which case it is.
+	switch {
+	case started && sessionID != "" && (sess.Info().Resume || sess.Info().LoadSession):
+		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, fmt.Sprintf(
+			"started a new conversation: %s never had a message, and the agent did not restore it", sessionID))
+	case started && sessionID != "":
+		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, fmt.Sprintf(
+			"started a new conversation: the agent restores none, as its ACP server declared neither session/resume nor session/load, so %s was not continued", sessionID))
+	case replaced && !left:
+		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, "started a new conversation: the session recorded none to restore")
+	}
+	// A conversation that took the place of an earlier one is told of it
+	// with the first prompt it answers, whatever restarts before that.
+	var brief string
+	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) && (chosen || sess.Log().TurnStartSeq() != 0 && acphost.LastItem(sess.Log(), acphost.KindReset).Seq != 0) {
+		brief = d.s.conversationBrief(ctx, run)
+	}
+	// A session that started anew or refused its prompts so far has not
+	// had them yet.
 	if held == nil {
 		r.session = sess
 	}
@@ -1546,10 +1611,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		releaseOwner = nil
 	}
 	d.mu.Lock()
-	r.held = false
+	r.held, r.brief = false, brief
 	d.mu.Unlock()
 	d.setRun(runID, r)
 	close(published)
+	// After the session is published: a prompt sent meanwhile is parked
+	// behind those the open hands on, or finds the session.
+	d.s.setConversationError(entry, "")
 	if held == nil {
 		go d.watch(entry, r)
 	}
@@ -1631,6 +1699,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			d.s.goMove(func() { d.sendContinuation(entry, swap) })
 		}
 	}
+	// A move to another account takes no prompt until it ends, and unparks
+	// then.
+	if how != openContinue || !d.s.moving(runID) {
+		d.unpark(runID)
+	}
 	return nil
 }
 
@@ -1683,9 +1756,9 @@ func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
 	return []acp.ContentBlock{acp.TextBlock(task), instructionsBlock(instructions)}
 }
 
-// instructionsBlock carries run instructions held for a later prompt to
-// the agent, opening with a blank line after the prompt's text; the
-// transcript does not record it.
+// instructionsBlock carries run instructions, or a conversation's brief,
+// held for a later prompt to the agent, opening with a blank line after
+// the prompt's text; the transcript does not record it.
 func instructionsBlock(instructions string) acp.ContentBlock {
 	return acphost.RecordAs(acp.TextBlock("\n\n"+instructions), "")
 }
@@ -1738,12 +1811,26 @@ func (d *acpDriver) wakeLocked(run domain.RunID) {
 	}
 }
 
-// disconnected records err as why the run has no agent session.
+// disconnected records err as why the run has no agent session. A
+// conversation the agent did not restore stays the one the run records,
+// with the newest failure to open it, until a person retries the restore
+// or starts a new one.
 func (d *acpDriver) disconnected(entry *supervised, err error) *acpRun {
 	slog.Warn("scheduler: enhanced session failed", "run", entry.runID, "error", err)
+	d.s.mu.Lock()
+	waits := entry.conversationErr != "" || notRestored(err) && entry.launchMode != domain.LaunchHeadless
+	d.s.mu.Unlock()
+	// Before the failure is published: a prompt sent from then on is parked.
+	if waits {
+		d.s.setConversationError(entry, err.Error())
+	}
 	r := &acpRun{err: err}
 	d.setRun(entry.runID, r)
-	d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
+	title := "Enhanced agent failed"
+	if notRestored(err) {
+		title = "Conversation not restored"
+	}
+	d.notice(entry.runID, "error", title, err.Error())
 	d.unsentBehind(entry.runID)
 	return r
 }
@@ -1756,6 +1843,15 @@ func (d *acpDriver) fail(entry *supervised, err error) {
 		return
 	}
 	go d.report(entry.runID, idle)
+}
+
+// reportOpenError reports the failure of run's last open, for a caller
+// whose open could not: a Relaunch's found the session still closed, and a
+// move's only recorded it.
+func (d *acpDriver) reportOpenError(run domain.RunID) {
+	if err := d.openError(run); err != nil {
+		d.report(run, agentstatus.Report{State: agentstatus.Idle, Reason: acpFailedReason + err.Error()})
+	}
 }
 
 func (d *acpDriver) oneShot(entry *supervised) bool {

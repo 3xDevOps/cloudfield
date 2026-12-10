@@ -289,27 +289,6 @@ func TestAKilledAgentIsNotRestartedOnAHostShortOfMemory(t *testing.T) {
 	}
 }
 
-func TestAKilledAgentThatResumesKeepsItsConversationWhenTheRestoreFails(t *testing.T) {
-	t.Parallel()
-	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), func(cfg *Config) { cfg.sleepAnyAgent = true })
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	conversation := e.sched.acp.session(run.ID).SessionID()
-	forgetConversations(rt)
-	killAgent(t, rt.all()[0])
-	waitFor(t, "the failed restore left the session stopped", func() bool {
-		row, err := e.db.GetRun(t.Context(), run.ID)
-		return err == nil && strings.HasPrefix(row.Reason, acpFailedReason) && strings.Contains(row.Reason, "restore conversation "+conversation)
-	})
-	execs := rt.all()
-	if methods := execs[len(execs)-1].agent.Methods(); len(execs) != 2 || slices.Contains(methods, acp.AgentMethodSessionNew) {
-		t.Fatalf("%d ACP servers, the last called %v, want a restart that starts no new conversation", len(execs), methods)
-	}
-	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.HarnessSessionID != conversation {
-		t.Fatalf("the run records conversation %q, %v, want the killed agent's %s", row.HarnessSessionID, err, conversation)
-	}
-}
-
 // The launch's attach to the session is held until the server is attached
 // to the agent's keeper, which a keeper started only after the launch
 // attached never is.

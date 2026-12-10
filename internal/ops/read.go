@@ -472,6 +472,10 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(row.WaitingUntil) > 0 {
 		summary += " Waiting until " + strings.Join(row.WaitingUntil, " or ") + "."
 	}
+	if r.ConversationError != "" {
+		untrusted["conversation_error"] = clip(r.ConversationError, maxReport)
+		summary += " Its agent did not restore its conversation (untrusted.conversation_error), so none is open and a message waits until one opens: a person chooses Retry or Start a new conversation on its page."
+	}
 	var questions []attentionRow
 	for _, it := range items {
 		if it.RunID == r.ID && it.Kind == protocol.AttentionKindAsk {

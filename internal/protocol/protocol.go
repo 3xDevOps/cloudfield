@@ -149,6 +149,11 @@ const (
 	// off; not-yet withdraws it from review until the agent reports success
 	// again (Kill-gated, like run.close).
 	MethodRunReview = "run.review"
+	// MethodRunConversation opens the conversation of a live session that
+	// has none open: retry restores the one the session records, new starts
+	// another in its place. Neither touches the sandbox (Steer-gated, like
+	// run.resume; no connector may call it).
+	MethodRunConversation = "run.conversation"
 	// MethodSyncConflict notifies both affected members via the event feed
 	// (Steer-gated, like the sync bridge).
 	MethodSyncConflict = "sync.conflict"

@@ -246,6 +246,7 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 		s.finalizeWithReason(entry, reason)
 	default:
 		s.releaseAccountMove(moveCtx, entry)
+		s.acp.reportOpenError(id)
 	}
 	return fmt.Errorf("%w: %s", ErrInvalidTransition, reason)
 }

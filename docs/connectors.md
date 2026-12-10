@@ -597,7 +597,10 @@ now, at most once
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)); a repeat
 that cannot answers that the message is still queued, with the server's
 reason under `not_delivered`. After ten minutes queued behind that turn the
-answer gives `behind_turn_since`, the turn's start. `deliver_after`
+answer gives `behind_turn_since`, the turn's start. A queued message to a
+session with no conversation open has `awaits_conversation`: no turn runs,
+and it reaches the agent once a person chooses **Retry** or **Start a new
+conversation**. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
 `agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless
@@ -793,6 +796,12 @@ and, for a refusal, `size`, `bound` and `command`, and the error of a failed
 commit or publish or a kept checkout under `untrusted.publish_errors`, by
 branch, since a commit hook can write it. Only a person publishes them
 again, from the dashboard or `cloudfield republish`; no connector can.
+For a session whose agent did not restore its conversation it says none is
+open, with the agent's error under `untrusted.conversation_error`, and
+`aether_needs_attention` lists it as `conversation`. Only a person retries
+the restore or starts a new conversation, from the dashboard or
+`cloudfield session conversation`; no connector can
+([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
 
 ### Progress evidence
 

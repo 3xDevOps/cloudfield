@@ -545,9 +545,20 @@ type sidecar struct {
 	// as of the latest spend the run was charged. AgentExec is the managed
 	// exec of a driver that hosts the agent outside the primary PTY, which
 	// every reattach stops before starting a fresh one.
-	AgentSessionID string                `json:"agent_session_id,omitempty"`
-	AgentCost      float64               `json:"agent_cost,omitempty"`
-	AgentExec      *runtime.ExecIdentity `json:"agent_exec,omitempty"`
+	AgentSessionID string `json:"agent_session_id,omitempty"`
+	// ConversationError is why the agent did not restore the conversation
+	// AgentSessionID names. None is open until a person retries the restore
+	// or starts a new conversation.
+	ConversationError string `json:"conversation_error,omitempty"`
+	// ConversationChosen says a person once started a conversation in place
+	// of one the session recorded: the session had its task, whatever the
+	// item log shows.
+	ConversationChosen bool `json:"conversation_chosen,omitempty"`
+	// OwnConversation is AgentSessionID while it names a conversation the
+	// Enhanced host started and the agent's terminal never held.
+	OwnConversation string                `json:"own_conversation,omitempty"`
+	AgentCost       float64               `json:"agent_cost,omitempty"`
+	AgentExec       *runtime.ExecIdentity `json:"agent_exec,omitempty"`
 	// AgentKeeper reattaches to the keeper AgentExec runs. An older server
 	// ignores it and stops AgentExec.
 	AgentKeeper *keeperRecord `json:"agent_keeper,omitempty"`
@@ -663,6 +674,9 @@ func (e *supervised) sidecar() sidecar {
 		CoordDir:            e.coordDir,
 		GitAuthorEmail:      e.gitAuthorEmail,
 		AgentSessionID:      e.agentSessionID,
+		ConversationError:   e.conversationErr,
+		ConversationChosen:  e.conversationChosen,
+		OwnConversation:     e.ownConversation,
 		AgentCost:           e.agentCost,
 		AgentExec:           e.agentExec,
 		AgentKeeper:         e.agentKeeper,

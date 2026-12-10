@@ -35,6 +35,8 @@ const plainReasons: [RegExp, (...groups: string[]) => string][] = [
   [/^agent reported success$/, () => 'Agent reported success'],
   [/^agent reported failure$/, () => 'Agent reported failure'],
   [/^agent exited; results committed$/, () => 'Agent exited and its changes were committed'],
+  // Only a restore (acphost.RestoreError): a launch whose agent did not start carries the same prefix.
+  [/^enhanced session failed: open the agent conversation: (restore conversation .*)$/s, (why) => `Conversation not restored: ${why}`],
   [/^enhanced session failed: (.*)$/s, (why) => `Enhanced could not start: ${why}`],
   [/^enhanced session ended: (.*)$/s, (why) => `Agent disconnected: ${why}`],
   [/^enhanced turn failed: (.*)$/s, (why) => `Turn failed: ${why}`],

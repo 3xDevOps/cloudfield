@@ -30,11 +30,15 @@ const (
 	AttentionKindQuestion      = "question"
 	AttentionKindQueuedMessage = "queued-message"
 	AttentionKindRoomQuestion  = "room-question"
-	AttentionKindDisconnected  = "disconnected"
-	AttentionKindBlocked       = "blocked"
-	AttentionKindNeedsInput    = "needs-input"
-	AttentionKindReady         = "ready"
-	AttentionKindFailed        = "failed"
+	// AttentionKindConversation is a session whose agent did not restore
+	// its conversation: run.conversation retries the restore or starts a
+	// new one.
+	AttentionKindConversation = "conversation"
+	AttentionKindDisconnected = "disconnected"
+	AttentionKindBlocked      = "blocked"
+	AttentionKindNeedsInput   = "needs-input"
+	AttentionKindReady        = "ready"
+	AttentionKindFailed       = "failed"
 	// AttentionKindEnded is a session the server ended, failed with no
 	// report from its agent or interrupted, that no member has opened since.
 	AttentionKindEnded = "ended"

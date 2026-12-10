@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '@/lib/api'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { useStore } from '@/store'
@@ -112,5 +112,83 @@ describe('SleepCallout', () => {
     render(<SleepCallout run={record({ asleep_since: since, waking: true })} />)
     expect(screen.getByText('Waking… Starting the container and restoring the agent’s conversation.')).toBeDefined()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('a conversation the agent did not restore', () => {
+  const lost = 'open the agent conversation: restore conversation sess-1: Internal error: Session not found'
+  const waiting = (fields: Parameters<typeof run>[0] = {}) => record({ state: 'disconnected', conversation_error: lost, ...fields })
+
+  it("folds to the cause, and keeps the agent's whole error with Retry and Start a new conversation", () => {
+    render(<SleepCallout run={waiting()} opensUp />)
+    const row = screen.getByRole('button', { name: 'Conversation not restored · Internal error: Session not found' })
+    expect(row.querySelector('.line-clamp-2')!.classList.contains('@max-xl:line-clamp-3')).toBe(true)
+    fireEvent.click(row)
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain(lost)
+    for (const name of ['Retry', 'Start a new conversation']) expect(screen.getByRole('button', { name })).toBeDefined()
+  })
+
+  it('shows the retry running, then says it failed with the real error and both buttons again', async () => {
+    let refuse!: (err: Error) => void
+    const retry = vi.spyOn(api, 'runConversation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    const view = render(<SleepCallout run={waiting()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledWith('run_1', 'retry')
+    expect(await screen.findByText('Retrying… Asking the agent to restore the conversation.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Start a new conversation' })).toBeNull()
+    refuse(new Error('restore conversation sess-1: Internal error: Session not found again'))
+    expect(await screen.findByRole('button', { name: 'Retry failed · Internal error: Session not found again' })).toBeDefined()
+    for (const name of ['Retry', 'Start a new conversation']) expect(screen.getByRole('button', { name })).toBeDefined()
+    // The server's record of the same failure can land after the refusal.
+    view.rerender(<SleepCallout run={waiting({ conversation_error: 'open the agent conversation: restore conversation sess-1: Internal error: Session not found again' })} />)
+    expect(screen.getByRole('button', { name: 'Retry failed · Internal error: Session not found again' })).toBeDefined()
+  })
+
+  it('says a new conversation that did not open failed', async () => {
+    vi.spyOn(api, 'runConversation').mockRejectedValue(new Error('open the agent conversation: Authentication required'))
+    render(<SleepCallout run={waiting()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Start a new conversation' }))
+    expect(await screen.findByRole('button', { name: 'New conversation failed · Authentication required' })).toBeDefined()
+  })
+
+  it('starts a new conversation only once the person confirms it replaces this one for good', async () => {
+    const open = vi.spyOn(api, 'runConversation').mockResolvedValue({})
+    render(<SleepCallout run={waiting()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    expect(within(dialog).getByText('The agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.')).toBeDefined()
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Start a new conversation' }))
+    await waitFor(() => expect(open).toHaveBeenCalledWith('run_1', 'new'))
+    expect(await screen.findByText('Starting a new conversation…')).toBeDefined()
+  })
+
+  it('goes once the conversation opens', () => {
+    const view = render(<SleepCallout run={waiting()} />)
+    expect(screen.getByText('Conversation not restored')).toBeDefined()
+    view.rerender(<SleepCallout run={waiting({ conversation_error: undefined })} />)
+    expect(view.container.textContent).toBe('')
+  })
+
+  it('offers no choice to a member who cannot steer, and says who can', () => {
+    useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
+    render(<SleepCallout run={waiting()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Conversation not restored/ }))
+    expect(screen.getByText(/A member who may steer the session can retry or start a new conversation/)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('leaves a paused session to its Resume, and an asleep one to its Wake', () => {
+    const paused = render(<SleepCallout run={waiting({ paused: true })} />)
+    expect(paused.container.textContent).toBe('')
+    paused.unmount()
+    render(<SleepCallout run={waiting({ asleep_since: since })} />)
+    expect(screen.queryByText('Conversation not restored')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Wake' })).toBeDefined()
   })
 })

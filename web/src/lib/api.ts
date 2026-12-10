@@ -753,6 +753,8 @@ export const api = {
   runPause: (runID: string) => call<unknown>('run.pause', { run_id: runID }),
   runResume: (runID: string) => call<unknown>('run.resume', { run_id: runID }),
   runWake: (runID: string) => call<unknown>('run.wake', { run_id: runID }),
+  /** Opens the conversation of a session whose agent did not restore it: `retry` restores it again, `new` starts another in its place. */
+  runConversation: (runID: string, action: 'retry' | 'new') => call<unknown>('run.conversation', { run_id: runID, action }),
   /** steer asks an enhanced run's agent to add the message to its running
    * turn; the lease makes delivery immediate instead of moderated. */
   runInject: (

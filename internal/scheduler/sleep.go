@@ -75,20 +75,27 @@ type SleepState struct {
 	// WakeErrorSince is when the wakes that failed without a break began,
 	// nil when they began before this server started.
 	WakeErrorSince *time.Time
+	// ConversationError is why the agent did not restore the run's
+	// conversation, set, asleep or awake, while none is open for want of a
+	// person's choice.
+	ConversationError string
 }
 
 // Sleep reports run's sleep state; a run that is awake, or still falling
-// asleep, has none. One whose halted VM is being saved to disk stays asleep
-// in memory meanwhile.
+// asleep, has none but its ConversationError. One whose halted VM is being
+// saved to disk stays asleep in memory meanwhile.
 func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || !entry.asleep() {
+	if entry == nil {
 		return SleepState{}
 	}
+	if !entry.asleep() {
+		return SleepState{ConversationError: entry.conversationErr}
+	}
 	since := entry.asleepSince
-	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil || entry.sleeping && entry.wakeWaits}
+	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil || entry.sleeping && entry.wakeWaits, ConversationError: entry.conversationErr}
 	if waking := entry.wakingSince; state.Waking {
 		state.WakingSince = &waking
 	}
@@ -120,7 +127,8 @@ func (s *Scheduler) NoteTyping(run domain.RunID) {
 }
 
 // WakeRun starts run's container again if it is asleep, and returns once
-// the agent has its conversation back or the wake failed.
+// the agent has its conversation back, an Enhanced agent's waits for a
+// person's choice, or the wake failed.
 func (s *Scheduler) WakeRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
 	if actor == "" {
 		ctx = context.WithValue(ctx, unattendedWake{}, true)
@@ -628,7 +636,7 @@ func (s *Scheduler) publishSleep(entry *supervised) {
 	s.publish(context.Background(), events.Event{
 		WorkspaceID: entry.workspaceID,
 		RunID:       entry.runID,
-		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince},
+		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError},
 	})
 }
 
@@ -812,8 +820,8 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 }
 
 // mayRunSleep checks the run row: the agent, which any VM keeps through a
-// save and a closed session's Relaunch starts in a new conversation when it
-// cannot restore its own, and for a closed run how long ago it closed.
+// save and a close has stopped already, and for a closed run how long ago
+// it closed.
 func (s *Scheduler) mayRunSleep(ctx context.Context, id domain.RunID, now time.Time, after time.Duration, saving, closed bool) bool {
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {

@@ -100,6 +100,7 @@ export type AttentionKind =
   | 'question'
   | 'queued-message'
   | 'room-question'
+  | 'conversation'
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
@@ -462,6 +463,8 @@ export interface Run {
   wake_error?: string
   /** When the wakes that failed without a break began. */
   wake_error_since?: string
+  /** Why the agent did not restore the session's conversation; set while the awake sandbox has none open and run.conversation waits for a person's Retry or Start a new conversation. */
+  conversation_error?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -1093,6 +1096,8 @@ export interface RoomMessage {
   behind_turn_since?: string
   /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
   behind_turn_steerable?: boolean
+  /** Set on a steer queued for the agent of a session with no conversation open: it is delivered once one opens. */
+  awaits_conversation?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string
@@ -1282,6 +1287,7 @@ export interface RunSleepPayload {
   waking?: boolean
   wake_error?: string
   wake_error_since?: string
+  conversation_error?: string
 }
 export interface RunProtectedPayload {
   protected: boolean

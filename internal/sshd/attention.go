@@ -32,6 +32,9 @@ type attentionRun struct {
 	// warning is the Enhanced session's warning the run shows beside its
 	// reason.
 	warning string
+	// conversationErr is why the agent did not restore the run's
+	// conversation, while none is open for want of a person's choice.
+	conversationErr string
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
 	opened     map[domain.RunInputRequest]time.Time
@@ -240,6 +243,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 	if !run.Status.Terminal() {
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
+		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -475,6 +479,14 @@ var attentionRows = []attentionRow{
 			}
 			item.Reason, item.Since = domain.Sender(asker, q.Via)+" asked you: "+q.Body, since(&q.CreatedAt)
 			item.Message = &protocol.AttentionMessage{ID: q.ID, Body: q.Body, From: string(q.ActorID), Via: q.Via}
+		},
+	},
+	{
+		kind:      protocol.AttentionKindConversation,
+		holds:     func(r *attentionRun) bool { return r.conversationErr != "" },
+		resolvers: owner,
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason = "Conversation not restored: " + r.conversationErr
 		},
 	},
 	{

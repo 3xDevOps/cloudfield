@@ -36,7 +36,7 @@ export interface StateContext {
   now: number
 }
 
-export type NeedsYouTarget = 'request' | 'run' | 'terminal' | 'changes' | 'notes' | 'question'
+export type NeedsYouTarget = 'request' | 'run' | 'chat' | 'terminal' | 'changes' | 'notes' | 'question'
 
 /** A session's question to the viewer as Needs you lists it: the server's words, and the question's id. */
 export interface AskItem {
@@ -51,6 +51,7 @@ export type NeedsYouID =
   | 'ask'
   | 'queued-message'
   | 'room-question'
+  | 'conversation'
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
@@ -306,6 +307,16 @@ export const needsYouConditions: NeedsYouCondition[] = [
       return `${sentVia(question.actor_display_name ?? memberName(question.actor_id, ctx), question.via)} asked you: ${question.body}`
     },
     since: (run, ctx) => openRoomQuestions(run, ctx)[0]?.created_at,
+  }),
+  // Mirrors the conversation row in internal/sshd/attention.go.
+  condition({
+    id: 'conversation',
+    state: 'disconnected',
+    target: 'chat',
+    holds: (run) => Boolean(run.conversation_error),
+    resolvers: (run) => [run.member_id],
+    reason: (run) => `Conversation not restored: ${run.conversation_error}`,
+    action: () => ({ kind: 'open', label: 'Open chat' }),
   }),
   condition({
     id: 'disconnected',

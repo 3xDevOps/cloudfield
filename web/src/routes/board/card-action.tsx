@@ -49,7 +49,7 @@ let sends = 0
 
 export const noLongerAnswers = 'A message no longer answers what this session needs. Open it instead.'
 
-const targetView: Partial<Record<NeedsYouTarget, RunView>> = { changes: 'changes', terminal: 'terminal' }
+const targetView: Partial<Record<NeedsYouTarget, RunView>> = { chat: 'session', changes: 'changes', terminal: 'terminal' }
 
 // The view that shows a request depends on the run's mode, unknown until its record loads.
 export function targetRoute(run: Pick<RunRecord, 'id'> | RunRecord, target: NeedsYouTarget | undefined): Route {
