@@ -697,7 +697,7 @@ export async function applyEvent(
     case 'run.diff': {
       // Also signals that the run's cumulative patch text is behind.
       const p = ev.payload as RunDiffPayload
-      if (p.repo) store.getState().noteRepoDiff(ev.run_id)
+      if (p.repo) store.getState().noteRepoDiff(ev.run_id, p.repo, p.left_out)
       else store.getState().noteDiffSnapshot(ev.run_id, diffSnapshot(ev.time, p))
       break
     }

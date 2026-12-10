@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { useAhead } from '@/components/workflow/git-data'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { api } from '@/lib/api'
-import { clockTime, formatBytes } from '@/lib/format'
+import { clockTime } from '@/lib/format'
 import { extraRepoCount } from '@/lib/repos'
 import { coarsePointer, useElementSize, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -15,6 +15,7 @@ import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
 import { Land } from '@/routes/diff/land'
+import { LeftOutNotice } from '@/routes/diff/left-out'
 import { parsePatch, type PatchFile } from '@/routes/diff/parse'
 import { collapsedByDefault, FilePatch } from '@/routes/diff/patch-view'
 import { PublishHosts } from '@/routes/diff/publish-dialog'
@@ -111,7 +112,6 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const historyNotice = comparison.kind === 'all' ? state.snapshots.find((entry) => entry.historyGap || entry.snapshotError) : undefined
   const newest = state.snapshots[0] ?? state.persisted
   const notCurrent = newest?.notCurrent
-  const leftOut = newest?.leftOut
   const scope = comparisonScope(comparison)
   const against = `${run?.base_branch || 'the base branch'}${state.base ? ` @ ${state.base.slice(0, 7)}` : ''}`
   const review = useMemo(() => ({ runID, scope }), [runID, scope])
@@ -227,16 +227,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               <SessionReported text={notCurrent.reported} />
             </Callout>
           )}
-          {!!leftOut?.length && (
-            <Callout tone="neutral" role="status" className="m-2" title="Left out of the diff">
-              <ul>
-                {leftOut.map((file) => (
-                  <li key={file.path}><span className="font-mono">{file.path}</span> · {formatBytes(file.size)}</li>
-                ))}
-              </ul>
-              <p>Untracked files over 128 MiB are not part of the diff. Delete them, move them out of the checkout or add them to .gitignore to clear this.</p>
-            </Callout>
-          )}
+          <LeftOutNotice files={newest?.leftOut} />
           {failed && (
             <Callout tone="failed" role="alert" className="m-2">
               {state.error ?? 'The diff could not be loaded.'}

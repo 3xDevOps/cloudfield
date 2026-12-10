@@ -208,6 +208,9 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		w.notCurrent = new(events.DiffNotCurrent)
 		_ = json.Unmarshal(data, w.notCurrent)
 	}
+	if data, readErr := os.ReadFile(filepath.Join(checkout+snapshotStoreSuffix, leftOutFile)); readErr == nil {
+		_ = json.Unmarshal(data, &w.leftOut)
+	}
 	// A durable unacknowledged gap, stats published against another base, or
 	// a diff published as not current needs a retry even in a quiet checkout.
 	w.dirty = w.historyGap || lastBase == "" || catchUp || w.notCurrent != nil
@@ -933,6 +936,20 @@ func (w *diffWatch) snapshot() {
 		}); err != nil {
 			return err
 		}
+		if !slices.Equal(leftOut, w.leftOut) {
+			// A restarted watch reads it back, so the snapshot that clears the
+			// list publishes even over an unchanged tree.
+			path := filepath.Join(w.checkout+snapshotStoreSuffix, leftOutFile)
+			data, err := json.Marshal(leftOut)
+			if len(leftOut) == 0 {
+				err = os.Remove(path)
+			} else if err == nil {
+				err = os.WriteFile(path, data, 0o600)
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				w.warnSnapshot(err)
+			}
+		}
 		w.leftOut = leftOut
 		return nil
 	})
@@ -1003,8 +1020,11 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 }
 
 // notCurrentFile, in a run's snapshot store, holds the not-current state its
-// watch last published.
-const notCurrentFile = "not-current"
+// watch last published, and leftOutFile the left-out files.
+const (
+	notCurrentFile = "not-current"
+	leftOutFile    = "left-out"
+)
 
 // publishRunDiff publishes run.diff for the checkout key under the scope
 // its watch registered.

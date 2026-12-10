@@ -160,6 +160,41 @@ func TestDiffWatchLeavesOutUntrackedFilesOverTheLimit(t *testing.T) {
 	}
 }
 
+// TestRestartedDiffWatchPublishesThatNothingIsLeftOut deletes a file the
+// diff watch left out after the watch restarted: the tree stays the same,
+// and the run.diff still says nothing is left out.
+func TestRestartedDiffWatchPublishesThatNothingIsLeftOut(t *testing.T) {
+	const run domain.RunID = "run-left-restart"
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws-left")
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-left", run, "main", "a task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := runDiffs(t, e)
+	if err = e.StartDiffWatch(t.Context(), "ws-left", run); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.StopDiffWatch(run) })
+	big := filepath.Join(checkout, "model.bin")
+	sparseFile(t, big, MaxSnapshotInputBytes+1)
+	got, ok := next(15 * time.Second)
+	if !ok || len(got.LeftOut) != 1 {
+		t.Fatalf("published %+v, %t; want model.bin left out", got, ok)
+	}
+
+	e.StopDiffWatch(run)
+	if err = e.StartDiffWatch(t.Context(), "ws-left", run); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(big); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, ok := next(15 * time.Second); !ok || cleared.Tree != got.Tree || cleared.LeftOut != nil {
+		t.Fatalf("published %+v, %t; want tree %s and nothing left out", cleared, ok, got.Tree)
+	}
+}
+
 // TestCaptureLeavesOutOnlyUntrackedNewFilesAtTheSnapshotLimit stages a
 // session with a 1 MiB limit: only a snapshot leaves out a file alone over
 // it, and only one the checkout does not track and the workspace does not

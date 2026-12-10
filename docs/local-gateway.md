@@ -2506,7 +2506,9 @@ own object store, never by running Git in the checkout.
 `left_out` lists, largest first, at most three of the files the snapshot
 left out of `tree` because each is untracked and alone over 128 MiB, each as
 `{"path": "<path>", "size": <bytes>}`. It is absent once none is left out,
-and a change in it publishes even when the tree has not changed. A
+and a change in it publishes even when the tree has not changed; a
+`left-out` file in the session's snapshot store carries the last list
+across a server restart. A
 container session's `files` still lists such a file; a VM session's, which
 the server computes from the tree, does not. In a VM session the paths are
 the session's claim: the server keeps at most three entries whose path is
