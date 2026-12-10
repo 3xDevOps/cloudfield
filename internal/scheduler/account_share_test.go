@@ -99,7 +99,7 @@ func (e *shareEnv) launch(t *testing.T, harnessName string) (*domain.Run, error)
 // deleting the session removes it from there.
 func TestDeletingASharedOmpSessionRemovesItsConversationFromTheOwnersHome(t *testing.T) {
 	t.Parallel()
-	const conversation, owners = "c0ffee-1111", "c0ffee-2222"
+	const conversation, owners = "0b2f6b8e-3c1d-4f5a-9e7b-1a2b3c4d5e6f", "1c9d7a3e-2b4f-4e6a-8d1c-0f9e8d7c6b5a"
 	e := newShareEnv(t, nil)
 	writeHomeFiles(t, e.ownerHome, ".omp/agent/agent.db")
 	run, err := e.launch(t, "omp")
