@@ -217,6 +217,15 @@ type Store interface {
 	// SetRunAgentSession records only the agent's own session id
 	// (Run.HarnessSessionID), leaving every other field untouched.
 	SetRunAgentSession(ctx context.Context, id domain.RunID, session string) error
+	// AgentSessionRecordedElsewhere reports whether a session other than
+	// run, an ended one included, records session as its
+	// Run.HarnessSessionID.
+	AgentSessionRecordedElsewhere(ctx context.Context, run domain.RunID, session string) (bool, error)
+	// RunAgentCost is the agent's running cost the run was last charged,
+	// which SetRunAgentCost records; known is false for a session from
+	// before the server recorded it.
+	RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, known bool, err error)
+	SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64) error
 	// LatestReportOfAnyOutcome is run's newest report, terminal or not, or
 	// ErrNotFound.
 	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)

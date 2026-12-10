@@ -573,6 +573,42 @@ func (d *DB) SetRunAgentSession(ctx context.Context, id domain.RunID, session st
 	return err
 }
 
+// AgentSessionRecordedElsewhere reports whether a session other than run
+// records session as its agent's conversation.
+func (d *DB) AgentSessionRecordedElsewhere(ctx context.Context, run domain.RunID, session string) (bool, error) {
+	var found bool
+	err := d.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM `+d.runTable()+` WHERE harness_session_id = ? AND id <> ?)`, session, run).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("store: find sessions that record an agent session: %w", err)
+	}
+	return found, nil
+}
+
+// RunAgentCost is the agent's running cost the run was last charged. known
+// is false for a session from before the server recorded it.
+func (d *DB) RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, known bool, err error) {
+	var c sql.NullFloat64
+	err = d.db.QueryRowContext(ctx, `SELECT agent_cost FROM `+d.runTable()+` WHERE id = ?`, id).Scan(&c)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, ErrNotFound
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("store: read session agent cost: %w", err)
+	}
+	return c.Float64, c.Valid, nil
+}
+
+// SetRunAgentCost updates only the run's agent_cost.
+func (d *DB) SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET agent_cost = ? WHERE id = ?`, cost, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session agent cost: %w", err)
+	}
+	return err
+}
+
 // SetRunTitle updates only the run's title, leaving all other columns
 // untouched.
 func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) error {
