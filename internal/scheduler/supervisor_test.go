@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -72,6 +74,191 @@ func TestSupervisorShellCommandStopsAtCtrlC(t *testing.T) {
 			p.waitForOutput(t, "after-interrupt")
 		})
 	}
+}
+
+// Nothing typed for the agent as it quits reaches the login shell that
+// follows: not what waits in the terminal, not what arrives just after the
+// exit, and not the rest of a write longer than the terminal holds.
+func TestTheShellAfterAnAgentDiscardsWhatWasTypedForIt(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"bash", "sh"} {
+		for _, when := range []string{"as it quits", "after it exited", "longer than the terminal holds"} {
+			t.Run(shell+" "+when, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				ran := filepath.Join(dir, "ran")
+				touch := []byte("touch " + shellquote.QuoteAlways(ran) + "\n")
+				reporter, _ := testReporter(t)
+				agent := []string{"/bin/sh", "-c", "read -r line; printf 'agent-%s\\n' quitting; sleep 2; exit 3"}
+				argv := supervisorCommand(filepath.Join(dir, "next-command"), filepath.Join(dir, "state"), reporter, "", agent)
+				if shell == "sh" {
+					argv = withoutBash(argv)
+				}
+				p := startTestPTYProcess(t, argv)
+				defer func() {
+					_ = p.cmd.Process.Kill()
+					_ = p.master.Close()
+				}()
+				if _, err := p.master.Write([]byte("quit\n")); err != nil {
+					t.Fatal(err)
+				}
+				p.waitForOutput(t, "agent-quitting")
+				wrote := make(chan error, 1)
+				switch when {
+				case "as it quits":
+					_, err := p.master.Write(touch)
+					wrote <- err
+				case "after it exited":
+					waitFor(t, "the drain after the agent", func() bool { return drainStarted(p.cmd.Process.Pid) })
+					time.Sleep(200 * time.Millisecond)
+					_, err := p.master.Write(touch)
+					wrote <- err
+				default:
+					long := append(bytes.Repeat([]byte(": "+strings.Repeat("x", 61)+"\n"), 4096), touch...)
+					go func() {
+						_, err := p.master.Write(long)
+						wrote <- err
+					}()
+					for deadline := time.Now().Add(waitTimeout); len(wrote) == 0; {
+						if time.Now().After(deadline) {
+							t.Fatal("the terminal did not take the whole write")
+						}
+						p.drainOutput()
+						time.Sleep(50 * time.Millisecond)
+					}
+				}
+				p.waitForOutput(t, "the agent exited with code 3")
+				if _, err := p.master.Write([]byte("printf 'shell-%s\\n' reads\n")); err != nil {
+					t.Fatal(err)
+				}
+				p.waitForOutput(t, "shell-reads")
+				if err := <-wrote; err != nil {
+					t.Fatal(err)
+				}
+				out := p.output.String()
+				if !strings.Contains(out[strings.LastIndex(out, "the agent exited with code 3"):], "printf 'shell-%s\\n' reads") {
+					t.Errorf("the login shell's terminal does not show what is typed:\n%s", out)
+				}
+				if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("the login shell ran a line typed for the agent: stat = %v\n%s", err, p.output.String())
+				}
+			})
+		}
+	}
+}
+
+// A swap that ends the shell after the agent while its terminal's input is
+// drained leaves the terminal's settings as they were.
+func TestASwapDuringTheDrainRestoresTheTerminal(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	next := filepath.Join(dir, "next-command")
+	reporter, _ := testReporter(t)
+	p := startTestPTYProcess(t, supervisorCommand(next, filepath.Join(dir, "state"), reporter, "", []string{"/bin/sh", "-c", "exit 3"}))
+	defer func() {
+		_ = p.cmd.Process.Kill()
+		_ = p.master.Close()
+	}()
+	waitFor(t, "the drain after the agent", func() bool { return drainStarted(p.cmd.Process.Pid) })
+	if err := os.WriteFile(next, []byte("# n1\nstty -a | tr -s ' ;\\n' '\\n\\n\\n' | sed 's/^/stty:/'; exec sleep 3608\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.cmd.Process.Signal(syscall.SIGALRM); err != nil {
+		t.Fatal(err)
+	}
+	p.waitForOutput(t, "stty:-echonl")
+	for _, flag := range []string{"icanon", "echo", "isig"} {
+		if !strings.Contains(p.output.String(), "stty:"+flag+"\r\n") {
+			t.Errorf("the terminal after the swap lacks %s:\n%s", flag, p.output.String())
+		}
+	}
+}
+
+// A swap to a login shell that ends the drain after the agent drains the
+// terminal again before that shell starts.
+func TestASwapToAShellDuringTheDrainDrainsAgain(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	next, ran := filepath.Join(dir, "next-command"), filepath.Join(dir, "ran")
+	reporter, _ := testReporter(t)
+	p := startTestPTYProcess(t, supervisorCommand(next, filepath.Join(dir, "state"), reporter, "", []string{"/bin/sh", "-c", "exit 3"}))
+	defer func() {
+		_ = p.cmd.Process.Kill()
+		_ = p.master.Close()
+	}()
+	sup := p.cmd.Process.Pid
+	var first int
+	waitFor(t, "the drain after the agent", func() bool { first = supervisorChild(sup, "\x00-c\x00:\x00"); return first != 0 })
+	if err := os.WriteFile(next, []byte("# n1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.cmd.Process.Signal(syscall.SIGALRM); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a second drain", func() bool {
+		pid := supervisorChild(sup, "\x00-c\x00:\x00")
+		return pid != 0 && pid != first
+	})
+	if _, err := p.master.Write([]byte("touch " + shellquote.QuoteAlways(ran) + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the login shell", func() bool { return supervisorChild(sup, "\x00-l\x00") != 0 })
+	if _, err := p.master.Write([]byte("printf 'shell-%s\\n' reads\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.waitForOutput(t, "shell-reads")
+	if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the login shell ran a line written while the terminal drained: stat = %v\n%s", err, p.output.String())
+	}
+}
+
+// A child whose signal from the supervisor came before its exec, and so was
+// lost, does not start its command; one the file does not name does.
+func TestATerminalChildTheSupervisorIsEndingDoesNotStart(t *testing.T) {
+	t.Parallel()
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ending, ran := filepath.Join(dir, "ending"), filepath.Join(dir, "ran")
+	for _, tc := range []struct {
+		write string
+		runs  bool
+	}{{`echo $$`, false}, {`echo 1`, true}} {
+		cmd := exec.Command("/bin/sh", "-c", tc.write+` > "$1"; exec "$2" `+TerminalChildCommand+` /bin/sh -c ': > "$1"' sh "$3"`, "sh", ending, testBinary, ran)
+		cmd.Env = append(os.Environ(), endingEnv+"="+ending)
+		err := cmd.Run()
+		_, statErr := os.Stat(ran)
+		if started := statErr == nil; started != tc.runs || (err == nil) != tc.runs {
+			t.Errorf("ending file %q: command ran = %v, err = %v; want ran = %v", tc.write, started, err, tc.runs)
+		}
+	}
+}
+
+// drainStarted reports whether the supervisor with process id supervisor
+// has started the step that drains its terminal after the agent.
+func drainStarted(supervisor int) bool {
+	return supervisorChild(supervisor, "\x00-c\x00:\x00") != 0
+}
+
+// supervisorChild is the process id of a child of the supervisor with
+// process id supervisor whose command line ends in suffix, or 0.
+func supervisorChild(supervisor int, suffix string) int {
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, stat := range stats {
+		line, err := os.ReadFile(stat)
+		if err != nil {
+			continue
+		}
+		fields := strings.Fields(string(line[bytes.LastIndexByte(line, ')')+1:]))
+		cmdline, _ := os.ReadFile(filepath.Join(filepath.Dir(stat), "cmdline"))
+		if len(fields) > 1 && fields[1] == strconv.Itoa(supervisor) && bytes.HasSuffix(cmdline, []byte(suffix)) {
+			pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(stat)))
+			return pid
+		}
+	}
+	return 0
 }
 
 // TestSupervisorSwapsItsChild drives the real supervisor script on a PTY

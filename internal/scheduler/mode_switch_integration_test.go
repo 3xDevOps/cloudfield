@@ -145,6 +145,13 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 			if got := job(); got != "" {
 				t.Fatalf("program in the terminal beside the login shell an exit left = %q, want none", got)
 			}
+			// The login shell starts once the terminal's input has been
+			// drained, and reads only what is typed after that.
+			loginShell := func() bool {
+				ps := processes(t, docker, cid)
+				return running(ps, "/bin/sh -l") || running(ps, "/bin/bash -l")
+			}
+			waitFor(t, "the login shell after the command's exit", loginShell)
 			// A program a person runs in the login shell holds the
 			// terminal's foreground, and the check names it. The path
 			// makes busybox's sh start a process for it.
@@ -182,7 +189,8 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 			if got := state(); got != "n5 shell" || agentRuns(got) {
 				t.Fatalf("state after a swap to a login shell = %q", got)
 			}
-			if ps := processes(t, docker, cid); running(ps, "sleep 3603") || !running(ps, "/bin/sh -l") && !running(ps, "/bin/bash -l") {
+			waitFor(t, "the login shell after the swap", loginShell)
+			if ps := processes(t, docker, cid); running(ps, "sleep 3603") || running(ps, "sleep 3604") {
 				t.Fatalf("processes after the swap to a shell:\n%s", ps)
 			}
 		})

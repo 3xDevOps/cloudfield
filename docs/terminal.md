@@ -309,8 +309,20 @@ session keeps the conversation it recorded. **Resume** or **Start a new
 conversation** then answers `the agent's terminal exited with code <n> as it
 started; the Terminal tab shows its output`.
 
-Nothing is typed into the terminal while the agent is not running. A message
-is answered as queued, wakes nothing, and reaches the agent, in the order
+Cloudfield types a message only after reading that the agent runs. When the
+agent exits, the terminal reads and discards its input, with echo off, until
+none has arrived for 0.75 seconds, or for at most 5 seconds. Only then does
+it print the `[cloudfield] the agent exited` line and start the shell, which
+reads what you type from then on. What was typed for the agent as it quit,
+by Cloudfield or by you in the Terminal tab before that line appeared, does
+not reach the shell. What remains: a message Cloudfield accepted for the
+agent while the agent ran reaches the shell when its bytes arrive after the
+drain ended, because they took longer than the quiet time to travel into the
+terminal, or because they came after 5 seconds, as the last of many messages
+queued behind each other can.
+
+While the agent is not running, nothing is typed: a message is answered as
+queued, wakes nothing, and reaches the agent, in the order
 sent, once it runs; `cfd message` prints `queued until its agent runs` with
 the reason and the commands, and the chat shows it with **Sends when the
 agent runs again**. If the session closes or the server restarts
