@@ -13,6 +13,7 @@ import { canReopenRun } from '@/lib/commands'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { message } from '@/lib/format'
+import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { ConfigOption } from '@/lib/session-types'
 import { notFinishedYet } from '@/lib/status'
@@ -319,9 +320,11 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   useEffect(() => onDropStatus?.({ ...drop, upload: images.upload }), [drop.blocked, drop.limit, images.upload, onDropStatus])
   const { uploading, uploadError } = images
   const control = useImplicitControl(run, agent)
-  const hint = !control.waits
-    ? 'Sends to the agent’s terminal.'
-    : 'Delivers in 45 s unless the controller decides sooner.'
+  const hint = agentNotRunning(run)
+    ? 'The agent is not running, so the message waits until it starts.'
+    : !control.waits
+      ? 'Sends to the agent’s terminal.'
+      : 'Delivers in 45 s unless the controller decides sooner.'
   const error = uploadError ?? (room.errorFromComposer ? room.error : undefined)
 
   const send = () => {

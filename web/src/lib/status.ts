@@ -10,7 +10,7 @@ import {
   type StateContext,
 } from '@/lib/needs-you'
 import { clockTime, compactAge, timeAgo } from '@/lib/format'
-import { plainReason, possibleStallPrefix } from '@/lib/reasons'
+import { agentNotRunningPrefix, plainReason, possibleStallPrefix } from '@/lib/reasons'
 import type { BackgroundTask } from '@/lib/session-types'
 import type { RunActivity, RunStatus, RunStatusCause, RunWait } from '@/lib/types'
 import { isTerminal, type RunRecord } from '@/store/runs'
@@ -18,8 +18,9 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 /**
  * A live run's state; one without a state is shown by its status. `ended` is the wire's `waiting`, a
  * turn that ended with no report; `waiting` is a run waiting on a member other than the viewer.
+ * `not-running` is a Standard session whose terminal runs a login shell, not the agent Cloudfield started.
  */
-type LiveState = Exclude<RunActivity, 'idle' | 'finished'> | 'ended' | 'ready' | 'running'
+type LiveState = Exclude<RunActivity, 'idle' | 'finished'> | 'ended' | 'ready' | 'running' | 'not-running'
 
 type Outcome = 'completed' | 'merged' | 'closed' | 'interrupted'
 
@@ -66,11 +67,12 @@ export function possiblyStalled(run: Pick<RunRecord, 'status' | 'state' | 'reaso
 const liveActivities = new Set<string>(['working', 'waiting-agents', 'waiting-ci', 'waiting-tools', 'answered', 'needs-you', 'failed', 'disconnected'])
 
 /**
- * A live run's state from its wire status and activity. A reported success reads Finished: review.
+ * A live run's state from its wire status, activity and reason. A reported success reads Finished: review.
  * A parked run with no known state, or the `idle` older servers wrote, ended its turn without a
  * report; a running one this dashboard cannot read is shown as Running.
  */
-export function liveStateOf(status: 'running' | 'needs-attention', state: string | undefined): LiveState {
+export function liveStateOf(status: 'running' | 'needs-attention', state: string | undefined, reason?: string): LiveState {
+  if (reason?.startsWith(agentNotRunningPrefix)) return 'not-running'
   if (state === 'finished') return 'ready'
   if (state === 'idle' || state === 'waiting') return 'ended'
   if (state && liveActivities.has(state)) return state as LiveState
@@ -98,6 +100,7 @@ const stateReasons: Record<LiveState, string> = {
   failed: 'Agent reported failure',
   disconnected: 'Agent disconnected',
   running: 'Running',
+  'not-running': 'Agent not running',
 }
 
 const resumes = 'It resumes on its next message.'
@@ -109,13 +112,15 @@ const stateNext: Partial<Record<PresentationState, string>> = {
   'waiting-tools': resumes,
   ready: 'Mark it complete, or send a message to keep going.',
   stalled: "It returns to Working with the agent's next update.",
+  'not-running': 'A message waits until the agent starts again.',
 }
 
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
-  const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state)
+  const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
+  if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
   const waiter = waitingOn(run, ctx)
   if (waiter !== undefined) {
     return { state: state === 'needs-you' || state === 'ended' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
@@ -165,7 +170,7 @@ export function presentRun(run: RunRecord, ctx: StateContext): RunPresentation {
   // The cause and the wait explain the server's state only: none where the dashboard shows another.
   // A request the viewer answers still shows the wait; one that waits on someone else names them instead.
   const served = !isTerminal(run.status) &&
-    (shown.state === liveStateOf(run.status as 'running' | 'needs-attention', run.state) || shown.state === 'stalled')
+    (shown.state === liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason) || shown.state === 'stalled')
   const own = served && waitingOn(run, ctx) === undefined
   const wait = run.wait && (own || (served && shown.needsYou !== undefined))
   return { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
@@ -336,6 +341,7 @@ export const stateLabel: Record<PresentationState, string> = {
   paused: 'Paused',
   running: 'Running',
   stalled: 'Possibly stalled',
+  'not-running': 'Agent not running',
 }
 
 /** Each state's dot: the tone picks both its colour and its shape. */
@@ -359,6 +365,7 @@ export const stateTone: Record<PresentationState, Tone> = {
   paused: 'paused',
   running: 'neutral',
   stalled: 'waiting',
+  'not-running': 'disconnected',
 }
 
 export const groupLabel: Record<RunGroup, string> = {

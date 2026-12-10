@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '@/lib/api'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { useStore } from '@/store'
@@ -15,7 +15,7 @@ afterEach(() => {
 const since = '2026-11-11T09:00:00Z'
 
 function record(fields: Parameters<typeof run>[0]) {
-  return runRecords(run({ id: 'run_1', status: 'needs-attention', acp: true, ...fields })).run_1!
+  return runRecords(run({ id: 'run_1', status: 'needs-attention', mode: 'acp', acp: true, ...fields })).run_1!
 }
 
 describe('SleepCallout', () => {
@@ -178,5 +178,133 @@ describe('a conversation the agent did not restore', () => {
     render(<SleepCallout run={waiting({ asleep_since: since })} />)
     expect(screen.queryByText('Conversation not restored')).toBeNull()
     expect(screen.getByRole('button', { name: 'Wake' })).toBeDefined()
+  })
+})
+
+describe('a Standard session whose agent is not running', () => {
+  const exited = 'the agent exited with code 0; its terminal runs a shell'
+  const shell = (fields: Parameters<typeof run>[0] = {}) =>
+    record({ mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true, ...fields })
+  const actions = () => screen.queryAllByRole('button').map((button) => button.textContent).filter((name) => !name?.startsWith('Agent not running'))
+  const details = () => {
+    const row = screen.getByRole('button', { name: /^Agent not running/ })
+    fireEvent.click(row)
+    return document.getElementById(row.getAttribute('aria-controls')!)!.textContent
+  }
+  let identity = 0
+
+  // A new identity drops every start, so each test begins with none under way.
+  afterEach(() => act(() => useStore.setState({ identityKey: `terminal-${++identity}` })))
+
+  function Live({ opensUp = false }: { opensUp?: boolean }) {
+    const live = useStore((s) => s.runs.run_1)
+    return live ? <SleepCallout run={live} opensUp={opensUp} /> : null
+  }
+  const seed = (fields: Parameters<typeof run>[0] = {}) => act(() => useStore.getState().upsertRun(shell(fields)))
+
+  it('says why with Resume and Start a new conversation where Cloudfield can bring the conversation back', () => {
+    render(<SleepCallout run={shell()} opensUp />)
+    expect(screen.getByRole('button', { name: `Agent not running · ${exited}` })).toBeDefined()
+    expect(actions()).toEqual(['Resume', 'Start a new conversation'])
+    const text = details()
+    expect(text).toContain(exited)
+    expect(text).toContain('a message sent now waits until the agent starts')
+    expect(text).toContain('Resume starts the agent on the conversation it records; Start a new conversation starts it on a new one.')
+  })
+
+  it('offers no Resume where Cloudfield cannot bring the conversation back, and says the agent\'s own command can', () => {
+    render(<SleepCallout run={shell({ conversation_error: 'no conversation was recorded', conversation_resumable: undefined })} />)
+    expect(screen.getByRole('button', { name: 'Agent not running · no conversation was recorded' })).toBeDefined()
+    expect(actions()).toEqual(['Start a new conversation'])
+    expect(details()).toContain("the agent's own resume command in the shell opens earlier ones")
+  })
+
+  it("shows Resume under way, then the server's refusal in its own words where it was pressed, with the buttons again", async () => {
+    let refuse!: (err: Error) => void
+    const resume = vi.spyOn(api, 'runResume').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    seed()
+    render(<Live />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(resume).toHaveBeenCalledWith('run_1')
+    expect(await screen.findByText('Resuming…')).toBeDefined()
+    expect(actions()).toEqual([])
+    const refusal = "invalid session state transition: vim runs in the agent's terminal, and starting the agent would end it; quit it there first"
+    await act(async () => refuse(new Error(`scheduler: ${refusal}`)))
+    expect(screen.getByRole('button', { name: `Agent not running · ${refusal}` })).toBeDefined()
+    expect(actions()).toEqual(['Resume', 'Start a new conversation'])
+    expect(details()).toContain(exited)
+  })
+
+  it('keeps Resume under way until the record shows the agent runs', async () => {
+    vi.spyOn(api, 'runResume').mockResolvedValue({})
+    seed()
+    const view = render(<Live />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(api.runResume).toHaveBeenCalled())
+    expect(await screen.findByText('Resuming…')).toBeDefined()
+    act(() => useStore.getState().patchRun('run_1', { conversation_error: undefined, conversation_resumable: undefined }))
+    expect(view.container.textContent).toBe('')
+  })
+
+  it('starts a new conversation only once the person confirms it, with no brief', async () => {
+    const start = vi.spyOn(api, 'runConversation').mockResolvedValue({})
+    seed()
+    render(<Live />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    expect(dialog.textContent).toContain('is not told what the earlier one did')
+    expect(dialog.textContent).not.toContain('brief of what the session did')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(start).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Start a new conversation' }))
+    await waitFor(() => expect(start).toHaveBeenCalledWith('run_1', 'new'))
+    expect(await screen.findByText('Starting a new conversation…')).toBeDefined()
+  })
+
+  it('stays while asleep: Resume stands in for Wake, and Wake stays where Resume cannot show', async () => {
+    const wake = vi.spyOn(api, 'runWake').mockResolvedValue({})
+    const view = render(<SleepCallout run={shell({ asleep_since: since, asleep_saved: true })} />)
+    expect(actions()).toEqual(['Resume', 'Start a new conversation'])
+    expect(details()).toMatch(/^.*Asleep since .*Resume wakes the session and starts the agent on the conversation it records/s)
+    view.unmount()
+    render(<SleepCallout run={shell({ asleep_since: since, asleep_saved: true, conversation_resumable: undefined })} />)
+    expect(actions()).toEqual(['Wake', 'Start a new conversation'])
+    fireEvent.click(screen.getByRole('button', { name: 'Wake' }))
+    await waitFor(() => expect(wake).toHaveBeenCalledWith('run_1'))
+  })
+
+  it('leaves a wake under way or failed to its own row', () => {
+    const view = render(<SleepCallout run={shell({ asleep_since: since, waking: true, conversation_resumable: undefined })} />)
+    expect(screen.getByText('Waking… Starting the container.')).toBeDefined()
+    view.unmount()
+    render(<SleepCallout run={shell({ asleep_since: since, wake_error: 'scheduler: disk full' })} />)
+    expect(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })).toBeDefined()
+  })
+
+  it('stays while paused, in Chat and above the terminal, where only Resume shows until the session resumes', async () => {
+    let answer!: () => void
+    vi.spyOn(api, 'runResume').mockReturnValue(new Promise((resolve) => { answer = () => resolve({}) }))
+    seed({ conversation_resumable: undefined, paused: true })
+    const chat = render(<Live opensUp />)
+    expect(actions()).toEqual(['Resume'])
+    expect(details()).toContain('Resume resumes the session; Start a new conversation then starts the agent.')
+    chat.unmount()
+    render(<Live />)
+    expect(actions()).toEqual(['Resume'])
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(await screen.findByText('Resuming…')).toBeDefined()
+    // The un-pause can arrive before the answer; nothing after it changes the record.
+    act(() => useStore.getState().patchRun('run_1', { paused: false }))
+    await act(async () => answer())
+    expect(actions()).toEqual(['Start a new conversation'])
+  })
+
+  it('shows a member who cannot steer the state and why, with no button', () => {
+    useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
+    render(<SleepCallout run={shell()} />)
+    expect(actions()).toEqual([])
+    expect(details()).toContain('A member who may steer the session can start the agent again.')
   })
 })

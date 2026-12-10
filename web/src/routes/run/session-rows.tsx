@@ -16,6 +16,7 @@ import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import { memberName, resolveMember } from '@/lib/member-name'
+import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -268,6 +269,11 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const { deliverNow } = ctx
   const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
   const queued = deliverNow && held?.behind_turn_steerable && held.idempotency_key ? held : undefined
+  // The server holds a message to a Standard session whose agent is not running; its receipt names no cause.
+  const heldForAgent = useStore((s) => {
+    const run = s.runs[ctx.runID]
+    return run !== undefined && agentNotRunning(run) && s.roomMessages[ctx.runID]?.some((m) => m.id === row.id && agentQueued(m)) === true
+  })
   const refusal = useStore((s) => s.roomActionError[row.id])
   // A repeat that sent nothing can also clear behind_turn_steerable, so its reason outlives the button.
   const shownRefusal = refusal && ((authorID && steer) || held) ? refusal : undefined
@@ -299,7 +305,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
         </>
       }
-      status={row.behindTurnSince && `Queued behind a turn running since ${clockTime(row.behindTurnSince)}`}
+      status={row.behindTurnSince ? `Queued behind a turn running since ${clockTime(row.behindTurnSince)}` : heldForAgent && 'Queued: the agent is not running'}
     >
       <span ref={text}>{body}</span>
       {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}

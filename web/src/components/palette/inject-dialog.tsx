@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { noteTextOnlyPaste } from '@/lib/clipboard'
+import { agentNotRunning } from '@/lib/needs-you'
 import { runLabel } from '@/lib/status'
 import { useReturnFocus } from '@/lib/hooks'
 import { useStore } from '@/store'
@@ -68,7 +69,7 @@ export function InjectDialog() {
       if (result.receipt === 'uncertain' || result.message.state === 'uncertain') {
         toast.error(label)
       } else {
-        toast.success(label)
+        toast.success(label === 'queued' && run && agentNotRunning(run) ? 'Queued: the agent is not running' : label)
       }
     } catch (err) {
       setSending(false)

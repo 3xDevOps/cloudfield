@@ -35,6 +35,15 @@ describe('event words', () => {
     expect(words('run.status', { to: 'failed', reason: 'disk quota exceeded' })).toContain('disk quota exceeded')
   })
 
+  it("says a Standard session's agent is not running where an Enhanced one's conversation was not restored", () => {
+    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    useStore.getState().upsertRun(run({ id: 'run_1', mode: 'tui' }))
+    expect(words('run.sleep', { conversation_error: exited })).toBe(`Agent not running: ${exited}`)
+    expect(words('run.status', { to: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}` })).toBe(`Agent not running: ${exited}`)
+    useStore.getState().upsertRun(run({ id: 'run_1', mode: 'acp', acp: true }))
+    expect(words('run.sleep', { conversation_error: 'restore conversation sess-1: Session not found' })).toBe('Conversation not restored: restore conversation sess-1: Session not found')
+  })
+
   it('does not claim an answer when the set of open questions is empty', () => {
     expect(words('run.input', { pending_inputs: [] })).toBe('The agent is not waiting on an answer')
   })

@@ -223,6 +223,18 @@ describe('needs you conditions', () => {
     expect(presentRun(r, context)).toMatchObject({ state, reason })
   })
 
+  it("words a Standard session's conversation row as its agent not running, for its owner while it is not paused", () => {
+    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    const shell = record({ status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true })
+    const owner = stateContext()
+    const hit = needsYou(shell, owner)
+    expect(hit?.id).toBe('conversation')
+    expect(hit?.reason(shell, owner)).toBe(`Agent not running: ${exited}`)
+    expect(hit?.state(shell)).toBe('not-running')
+    expect(needsYou(shell, stateContext({ viewerID: bob.id, viewerRole: bob.role }))).toBeUndefined()
+    expect(needsYou({ ...shell, paused: true }, owner)).toBeUndefined()
+  })
+
   it('marks a queued message or a question an assistant sent', () => {
     for (const id of ['queued-message', 'room-question'] as const) {
       const row = rows.find((r) => r.id === id)!

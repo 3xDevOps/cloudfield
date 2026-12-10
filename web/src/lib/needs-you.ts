@@ -66,7 +66,7 @@ export interface PrimaryAction {
 export const openAction: PrimaryAction = { kind: 'open', label: 'Open' }
 
 /** How a row in Needs you is labelled: a request, or a run that needs intervention. */
-export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'interrupted'
+export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'interrupted' | 'not-running'
 
 export interface NeedsYouCondition {
   id: NeedsYouID
@@ -125,6 +125,11 @@ function condition(spec: Spec): NeedsYouCondition {
 
 function isEnhanced(run: Pick<Run, 'acp'>): boolean {
   return run.acp === true
+}
+
+/** A Standard session whose terminal runs a login shell, not the agent Cloudfield started. */
+export function agentNotRunning(run: Pick<Run, 'mode' | 'conversation_error'>): boolean {
+  return run.mode === 'tui' && Boolean(run.conversation_error)
 }
 
 export const terminalAction: PrimaryAction = { kind: 'open', label: 'Open terminal' }
@@ -311,11 +316,11 @@ export const needsYouConditions: NeedsYouCondition[] = [
   // Mirrors the conversation row in internal/sshd/attention.go.
   condition({
     id: 'conversation',
-    state: 'disconnected',
+    state: (run) => (agentNotRunning(run) ? 'not-running' : 'disconnected'),
     target: 'run',
     holds: (run) => Boolean(run.conversation_error),
     resolvers: (run) => [run.member_id],
-    reason: (run) => `Conversation not restored: ${run.conversation_error}`,
+    reason: (run) => `${agentNotRunning(run) ? 'Agent not running' : 'Conversation not restored'}: ${run.conversation_error}`,
     action: () => openAction,
   }),
   condition({

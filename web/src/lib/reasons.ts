@@ -3,6 +3,8 @@ export const needsInputPrefix = 'needs input: '
 export const stalledPrefix = 'stalled:'
 // Mirrors stalledReason in internal/scheduler/liveness.go.
 export const possibleStallPrefix = 'stalled: possibly — '
+// Mirrors agentNotRunningReason in internal/scheduler/terminal_agent.go.
+export const agentNotRunningPrefix = 'agent not running: '
 
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {
@@ -39,6 +41,7 @@ const plainReasons: [RegExp, (...groups: string[]) => string][] = [
   [/^enhanced session ended: (.*)$/s, (why) => `Agent disconnected: ${why}`],
   [/^enhanced turn failed: (.*)$/s, (why) => `Turn failed: ${why}`],
   [/^agent exited (-?\d+)(.*)$/s, (code, rest) => `Agent exited with code ${code}${rest}`],
+  [/^agent not running: (.*)$/s, (why) => `Agent not running: ${why}`],
   [/^worker finished$/, () => 'Subsession finished'],
   [/^closed$/, () => 'Closed'],
   [/^killed$/, () => 'Stopped'],

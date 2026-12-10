@@ -29,6 +29,7 @@ import { needsYou, terminalAction } from '@/lib/needs-you'
 import { runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
+import { HeaderNewConversation, useAgentAction } from '@/routes/run/agent-callout'
 import { FrameFocusContext } from '@/routes/run/agent-context'
 import { modeLabel } from '@/routes/run/agent-name'
 import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
@@ -66,6 +67,7 @@ export interface RunNavigation {
 interface FrameAction {
   label: string
   act: () => void
+  disabled?: boolean
 }
 
 /** The needs-you table names the action; the frame performs it in place. `shown` are the views on screen in the frame. */
@@ -76,11 +78,20 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
   const selfID = useStore((s) => s.info?.member.id)
   const presented = useRunPresentation(run)
   const requested = useStore((s) => Boolean(s.acpSessions[run.id]?.pending.length))
+  const agentAction = useAgentAction(run)
+  // A refusal shows in the callout above Chat's composer and the terminal.
+  const agentStart = agentAction && {
+    ...agentAction,
+    act: () => {
+      if (!shown.includes('session') && !shown.includes('terminal')) nav.go('terminal', { remember: false })
+      agentAction.act()
+    },
+  }
   // A finished run asks nothing of anyone, so Review is not a needs-you action.
   if (!condition) {
-    return presented.state === 'ready' && run.member_id === selfID && !shown.includes('changes')
+    return agentStart ?? (presented.state === 'ready' && run.member_id === selfID && !shown.includes('changes')
       ? { label: 'Review', act: () => nav.go('changes', { remember: false }) }
-      : null
+      : null)
   }
 
   const action = condition.action(run)
@@ -113,7 +124,7 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
       return question ? { label: action.label, act: () => useStore.getState().navigate('needs-you', { question }) } : null
     }
     case 'run':
-      return null
+      return agentStart
   }
 }
 
@@ -503,6 +514,7 @@ export function RunHeader({
   ]
   const dialogs = (
     <>
+      {controls && <HeaderNewConversation run={run} />}
       {modeSwitch.dialog}
       {subscriptionSwitch.dialog}
       {pullRequest.panel}
@@ -564,7 +576,7 @@ export function RunHeader({
         {/* It holds the row's end padding, which Chromium leaves out of an overflowing row's scrollWidth. */}
         <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1 pr-2">
           {pullRequestShown && !pullRequestFolded && pullRequest.status}
-          {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
+          {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
           {toggles}
           {/* Held in every tile, so the press that moves the controls here does not move the switches out from under it. */}
           <div aria-hidden={!controls || undefined} inert={!controls} className={cn('flex items-center gap-1', !controls && 'invisible')}>
