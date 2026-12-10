@@ -43,15 +43,23 @@ export function RunDetailsGroup(props: ComponentProps<'div'>) {
 }
 
 /** The child is the run's `ListRow`: its button is the trigger and its root is the edge the box docks to. */
-export function RunDetails({ label, children, ...shown }: Shown & { label: string; children: ReactElement }) {
+export function RunDetails({ label, held = false, children, ...shown }: Shown & {
+  label: string
+  /** A menu is open over the list, which the box would cover. */
+  held?: boolean
+  children: ReactElement
+}) {
   const hover = !useMediaQuery(coarsePointer)
   const mobile = useIsMobile()
   const row = useRef<HTMLButtonElement>(null)
   const [offset, setOffset] = useState(0)
+  const [open, setOpen] = useState(false)
   if (!hover || mobile) return children
   return (
     <TooltipPrimitive.Root
+      open={open && !held}
       onOpenChange={(open) => {
+        setOpen(open && !held)
         const button = row.current
         // The row's own buttons end the trigger short of the row's edge, where the box docks.
         if (open && button?.parentElement) {

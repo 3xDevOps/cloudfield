@@ -675,8 +675,11 @@ describe('run rows', () => {
 
     fireEvent.click(menu.getByRole('menuitem', { name: 'Delete session' }))
     const dialog = within(await screen.findByRole('alertdialog'))
+    // The agent asks something meanwhile, which redraws the row under Needs you.
+    act(() => useStore.getState().upsertRun({ ...runs[0], status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }))
+    expect(row.isConnected).toBe(false)
     await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(document.activeElement).toBe(row))
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-run-row')).toBe(runs[0].id))
   })
 
   it('opens a Needs you row on the last chosen view', () => {

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, use, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { reopen } from '@/components/failure'
 import { openToSide } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
@@ -91,6 +91,33 @@ function useRovingRows(region: React.RefObject<HTMLElement | null>) {
   return { onFocus, onKeyDown }
 }
 
+interface RowMenu {
+  runID: string
+  at: MenuPoint | null
+}
+
+/** The row whose menu is open, and how a row opens its own. One menu serves the list, so it outlives a row that moves to another group. */
+const RowMenuContext = createContext<{ openID?: string; open: (runID: string, at: MenuPoint) => void }>({ open: () => {} })
+
+function RowMenuHost({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
+  const run = useRun(menu.runID)
+  const coarse = useMediaQuery(coarsePointer)
+  const mobile = useIsMobile()
+  const beside = !coarse && !mobile
+  if (!run) return null
+  return (
+    <RunActions
+      run={run}
+      row
+      at={menu.at}
+      onAtClose={onClose}
+      returnTo={() => document.querySelector<HTMLElement>(`${runRowSelector}[data-run-row="${run.id}"]`)}
+      views={beside ? [{ id: 'open-side', label: 'Open to the side', Icon: Columns2, onSelect: () => openToSide(run.id) }] : []}
+      extra={[{ id: 'copy-id', label: 'Copy session ID', Icon: Copy, onSelect: () => void copyText(run.id, null) }]}
+    />
+  )
+}
+
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
   useEndedRuns()
   const listed = useSidebarGroups()
@@ -112,6 +139,9 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
   const region = useRef<HTMLElement>(null)
   const roving = useRovingRows(region)
   const [moreBelow, setMoreBelow] = useState(false)
+  const [menu, setMenu] = useState<RowMenu | null>(null)
+  const openID = menu?.at ? menu.runID : undefined
+  const rowMenu = useMemo(() => ({ openID, open: (runID: string, at: MenuPoint) => setMenu({ runID, at }) }), [openID])
   const measure = useCallback(() => {
     const el = region.current
     if (el) setMoreBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 1)
@@ -138,6 +168,7 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
       onFocus={roving.onFocus}
       onKeyDown={roving.onKeyDown}
     >
+      <RowMenuContext value={rowMenu}>
       <RunDetailsGroup>
         {groups.length === 0 && (
           error !== null ? (
@@ -162,6 +193,8 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
         })}
         {filteredOut && <OwnerHiddenLine className="px-2 pt-2 pb-1" />}
       </RunDetailsGroup>
+      </RowMenuContext>
+      {menu && <RowMenuHost key={menu.runID} menu={menu} onClose={() => setMenu((current) => current && { ...current, at: null })} />}
     </section>
   )
 }
@@ -395,8 +428,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const mergedInto = useStore((s) => s.mergedInto)
   const people = useRunPeople(run)
   const exactTime = useId()
-  // Undefined until the first right-click, so a row that never opens its menu mounts none.
-  const [menuAt, setMenuAt] = useState<MenuPoint | null>()
+  const rowMenu = use(RowMenuContext)
+  const menuOpen = rowMenu.openID === run.id
   const name = (id: string) => memberName({ members, mergedInto }, id)
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
@@ -432,24 +465,23 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     </span>
   )
   return (
-    <>
     <div
       className="contents"
       onContextMenu={mobile ? undefined : (event) => {
         // Shift and a right-click keeps the browser's own menu; Shift+F10 is the keyboard's way to this one.
         if ((event.shiftKey && event.button === 2) || (event.nativeEvent as PointerEvent).pointerType === 'touch') return
         event.preventDefault()
-        setMenuAt({ x: event.clientX, y: event.clientY, returnTo: event.currentTarget.querySelector<HTMLElement>('[data-run-row]') })
+        rowMenu.open(run.id, { x: event.clientX, y: event.clientY, returnTo: null })
       }}
     >
-    <RunDetails run={run} state={state} waiting={waiting} reason={reason} next={next} cause={cause} wait={wait} since={since} counts={counts} people={people} label={label}>
+    <RunDetails run={run} state={state} waiting={waiting} reason={reason} next={next} cause={cause} wait={wait} since={since} counts={counts} people={people} label={label} held={rowMenu.openID !== undefined}>
       <ListRow
-        data-run-row=""
+        data-run-row={run.id}
         aria-label={label}
         aria-describedby={exactTime}
         aria-current={selected ? 'page' : undefined}
         selected={selected}
-        className={cn(menuAt && !selected && 'bg-hover-chrome', shown && !mobile && 'rounded-l-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent')}
+        className={cn(menuOpen && !selected && 'bg-hover-chrome', shown && !mobile && 'rounded-l-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent')}
         onClick={() => navigate('run', { runId: run.id })}
         onPointerDown={beside ? dragFrom({ runId: run.id }) : undefined}
         onKeyDown={beside ? (event) => {
@@ -510,17 +542,6 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       </ListRow>
     </RunDetails>
     </div>
-    {menuAt !== undefined && (
-      <RunActions
-        run={run}
-        row
-        at={menuAt}
-        onAtClose={() => setMenuAt(null)}
-        views={beside ? [{ id: 'open-side', label: 'Open to the side', Icon: Columns2, onSelect: () => openToSide(run.id) }] : []}
-        extra={[{ id: 'copy-id', label: 'Copy session ID', Icon: Copy, onSelect: () => void copyText(run.id, null) }]}
-      />
-    )}
-    </>
   )
 }
 
