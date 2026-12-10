@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -281,6 +282,7 @@ func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
 	ctx, cancel := withCallerDeadline(caller, powerOffTimeout)
 	defer cancel()
 	_ = e.thaw(rec.Key)
+	e.removeSeeds(ctx, rec)
 	h, err := e.helper(rec.Key)
 	if err == nil {
 		offCtx, offCancel := context.WithTimeout(ctx, helperCallTimeout)
@@ -304,6 +306,41 @@ func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
 			return false, stop()
 		case <-time.After(powerOffPoll):
 		}
+	}
+}
+
+// removeSeeds removes the copies of the home's logins a boot made on the
+// session's state disk, which outlives the VM; the next boot copies them
+// again. It runs as the session's user: as root, a symlink the session put
+// in a login's path would have root remove a file of that name elsewhere.
+func (e *engine) removeSeeds(ctx context.Context, rec *record) {
+	argv := []string{"rm", "-f", "--"}
+	for _, m := range rec.Mounts {
+		if m.Kind == runtime.MountSeed {
+			argv = append(argv, m.ContainerPath)
+		}
+	}
+	if len(argv) == 3 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	defer cancel()
+	h, err := e.helper(rec.Key)
+	code, out := 0, ""
+	if err == nil {
+		code, out, err = e.runAs(ctx, h, rec, rec.User, argv)
+	}
+	if err != nil || code != 0 {
+		slog.Warn("vm runtime: the session's disk keeps its copies of the home's logins until its next boot", "vm", rec.Key, "exit", code, "output", strings.TrimSpace(out), "error", err)
+	}
+}
+
+// syncState writes the guest's unwritten data to the session's state disk
+// before its vCPUs stop: a destroy cannot sync a paused guest, and the disk
+// outlives the VM.
+func (e *engine) syncState(ctx context.Context, rec *record) {
+	if rec.State.Path != "" && !e.frozen(rec.Key) {
+		e.syncGuest(ctx, rec.Key, 0)
 	}
 }
 
@@ -552,13 +589,14 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 		}
 		up = false
 	}
-	// The session's database disk outlives this VM, as when an account move
-	// replaces it: the guest's unwritten data goes to it first. A paused VM
-	// cannot sync, and is destroyed only with its session, and the disk; a
-	// wedged one gets destroySyncTimeout, not a kill held up behind it.
+	// The session's state disk outlives this VM: the guest's copies of the
+	// home's logins leave it, and its unwritten data goes to it, first. A
+	// paused VM can do neither; its halt or pause synced it. A wedged one
+	// gets destroySyncTimeout, not a kill held up behind it.
 	if up && loadErr == nil && rec.State.Path != "" {
 		syncCtx, cancel := context.WithTimeout(ctx, destroySyncTimeout)
 		if state, stateErr := newCHAPI(e.path(key, apiSocket)).state(syncCtx); stateErr == nil && state != "Paused" {
+			e.removeSeeds(syncCtx, rec)
 			e.syncGuest(syncCtx, key, 0)
 		}
 		cancel()
@@ -608,6 +646,7 @@ func (e *engine) pause(ctx context.Context, key string) error {
 		return err
 	}
 	if len(rec.CheckoutDisks) == 0 {
+		e.syncState(ctx, rec)
 		// As in save: a pause that lands is not left behind an error.
 		err = newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx))
 	} else {
@@ -626,11 +665,13 @@ func (e *engine) pause(ctx context.Context, key string) error {
 func (e *engine) halt(ctx context.Context, key string) error {
 	unlock := e.lock(key)
 	defer unlock()
-	if _, err := e.requireRunning(ctx, key, "halt"); err != nil {
+	rec, err := e.requireRunning(ctx, key, "halt")
+	if err != nil {
 		return err
 	}
+	e.syncState(ctx, rec)
 	// As in save: a pause that lands is not left behind an error.
-	if err := newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
+	if err = newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("vm runtime: halt VM %s: %w", key, err)
 	}
 	return nil

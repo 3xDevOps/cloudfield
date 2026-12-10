@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -658,6 +660,9 @@ func TestDefinitionProfileKeepsRegistryEnvironment(t *testing.T) {
 	if !slices.Equal(override.EffortArgs, claude.EffortArgs) || !slices.Equal(override.EffortLevels, claude.EffortLevels) {
 		t.Errorf("override effort = %v %v, want %v %v", override.EffortArgs, override.EffortLevels, claude.EffortArgs, claude.EffortLevels)
 	}
+	if !slices.Equal(override.Conversations, claude.Conversations) || !slices.Equal(override.ConversationFiles, claude.ConversationFiles) {
+		t.Errorf("override conversations = %v %v, want %v %v", override.Conversations, override.ConversationFiles, claude.Conversations, claude.ConversationFiles)
+	}
 	// The copy must not alias the registry: a caller editing an override's
 	// environment would otherwise change every later launch.
 	override.Env["IS_SANDBOX"] = "0"
@@ -731,6 +736,55 @@ func TestLoginPaths(t *testing.T) {
 		_, err := Profile{Name: "aider", CredentialPaths: []string{".aider/auth.json", bad}}.LoginPaths()
 		if err == nil || !strings.Contains(err.Error(), "aider") || !strings.Contains(err.Error(), fmt.Sprintf("%q", bad)) {
 			t.Errorf("LoginPaths(%q) = %v, want an error naming the harness and path", bad, err)
+		}
+	}
+}
+
+// Every directory an agent keeps conversations in is a clean path below the
+// home, and every pattern names, by its whole id, files of one conversation
+// in one of them. written lists what each CLI wrote for one conversation.
+func TestConversationPaths(t *testing.T) {
+	const id = "01a25f5a-7d36-74c0-b60c-fca0e727f5b1"
+	written := map[string][]string{
+		"claude": {".claude/projects/-workspace/{id}.jsonl", ".claude/projects/-workspace/{id}", ".claude/file-history/{id}"},
+		"codex": {".codex/sessions/2026/12/10/rollout-2026-12-10T09-48-15-{id}.jsonl",
+			".codex/archived_sessions/rollout-2026-12-10T09-48-15-{id}.jsonl"},
+		"omp": {".omp/agent/sessions/-workspace/2026-12-10T09-51-54-570Z_{id}.jsonl",
+			".omp/agent/sessions/-workspace/.2026-12-10T09-51-54-570Z_{id}.jsonl.lock.os",
+			".omp/agent/sessions/-workspace/2026-12-10T09-51-54-570Z_{id}"},
+		"pi": {".pi/agent/sessions/--workspace--/2026-12-10T09-52-23-701Z_{id}.jsonl"},
+	}
+	matches := func(p Profile, id, file string) bool {
+		for _, pattern := range p.ConversationFiles {
+			if ok, _ := path.Match(strings.ReplaceAll(pattern, SessionPlaceholder, id), file); ok {
+				return true
+			}
+		}
+		return false
+	}
+	for _, p := range Profiles() {
+		for _, dir := range p.Conversations {
+			if !filepath.IsLocal(dir) || path.Clean(dir) != dir || strings.Contains(dir, `\`) {
+				t.Errorf("%s conversation directory %q is not a clean path below the home", p.Name, dir)
+			}
+		}
+		for _, pattern := range p.ConversationFiles {
+			if _, err := path.Match(pattern, ""); err != nil || !strings.Contains(pattern, SessionPlaceholder) ||
+				!slices.ContainsFunc(p.Conversations, func(dir string) bool { return strings.HasPrefix(pattern, dir+"/") }) {
+				t.Errorf("%s conversation pattern %q is not a pattern of one id under %v: %v", p.Name, pattern, p.Conversations, err)
+			}
+		}
+		if (len(p.ConversationFiles) > 0) != (len(written[p.Name]) > 0) {
+			t.Errorf("%s has conversation patterns %v and written files %v", p.Name, p.ConversationFiles, written[p.Name])
+		}
+		for _, file := range written[p.Name] {
+			file = strings.ReplaceAll(file, "{id}", id)
+			if !matches(p, id, file) {
+				t.Errorf("no %s pattern for %s matches %s", p.Name, id, file)
+			}
+			if part := id[len(id)-12:]; matches(p, part, file) {
+				t.Errorf("a %s pattern for %s matches %s", p.Name, part, file)
+			}
 		}
 	}
 }

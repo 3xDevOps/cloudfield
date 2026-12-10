@@ -645,3 +645,85 @@ func TestMergeFencesOnlyTheMembersLeasesAndDropsTheirLinks(t *testing.T) {
 		t.Fatalf("invitations after the merge = %+v, %v; want the absorbed member's link gone", left, err)
 	}
 }
+
+// homesMerge proposes merging tailnet member Tina into the seeded admin on a
+// server with member homes, which archives homes under merged. accept
+// accepts the proposal.
+func homesMerge(t *testing.T, merged string) (absorbed, survivor string, accept func() error) {
+	t.Helper()
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), filepath.Join(t.TempDir(), "caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, whois := mergeEnv(t, func(c *Config) { c.Homes, c.MergedDir = homes, merged })
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	admin := controlClient(t, e)
+	if absorbed, err = homes.Path(tina.ID); err != nil {
+		t.Fatal(err)
+	}
+	if survivor, err = homes.Path(e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
+	return absorbed, survivor, func() error {
+		_, err := mergeAccept(admin, proposal, true)
+		return err
+	}
+}
+
+// A merge copies the absorbed member's agent conversations into the
+// surviving home, where the survivor's sessions resume them; a merge that
+// fails takes the copies back out.
+func TestMergeCarriesTheAbsorbedMembersConversations(t *testing.T) {
+	t.Parallel()
+	merged := filepath.Join(t.TempDir(), "merged")
+	absorbed, survivor, accept := homesMerge(t, merged)
+	conversations := []string{
+		".claude/projects/-workspace/0b2f6b8e-3c1d-4f5a-9e7b-1a2b3c4d5e6f.jsonl",
+		".codex/sessions/2026/12/10/rollout-2026-12-10T09-48-15-01a25f5a-7d36-74c0-b60c-fca0e727f5b1.jsonl",
+	}
+	for _, rel := range conversations {
+		writeAt(t, absorbed, rel, "Tina's conversation")
+	}
+	if err := os.WriteFile(merged, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(); err == nil {
+		t.Fatal("a merge whose archive cannot be made was accepted")
+	}
+	for _, dir := range []string{".claude", ".codex"} {
+		if _, err := os.Lstat(filepath.Join(survivor, dir)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s in the surviving home after a failed merge: %v, want it taken back out", dir, err)
+		}
+	}
+	if err := os.Remove(merged); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	for _, rel := range conversations {
+		if data, err := os.ReadFile(filepath.Join(survivor, rel)); err != nil || string(data) != "Tina's conversation" {
+			t.Errorf("%s in the surviving home = %q, %v", rel, data, err)
+		}
+	}
+}
+
+// A conversation of the same name in both homes stays the survivor's.
+func TestMergeNeverOverwritesASurvivorsConversation(t *testing.T) {
+	t.Parallel()
+	absorbed, survivor, accept := homesMerge(t, filepath.Join(t.TempDir(), "merged"))
+	const both, only = ".claude/projects/-workspace/both.jsonl", ".claude/projects/-workspace/tina.jsonl"
+	writeAt(t, absorbed, both, "Tina's")
+	writeAt(t, absorbed, only, "Tina's")
+	writeAt(t, survivor, both, "the survivor's")
+	if err := accept(); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	for rel, want := range map[string]string{both: "the survivor's", only: "Tina's"} {
+		if data, err := os.ReadFile(filepath.Join(survivor, rel)); err != nil || string(data) != want {
+			t.Errorf("%s in the surviving home = %q, %v; want %q", rel, data, err, want)
+		}
+	}
+}

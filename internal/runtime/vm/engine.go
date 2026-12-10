@@ -830,6 +830,19 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 			return errors.Join(dirErr, fmt.Errorf("vm runtime: make %s for user %s: exit %d: %s", dir, rec.User, code, strings.TrimSpace(out)))
 		}
 	}
+	for _, m := range rec.Mounts {
+		if m.Kind != runtime.MountRootFile {
+			continue
+		}
+		data, fileErr := os.ReadFile(m.HostPath)
+		if fileErr != nil {
+			return fmt.Errorf("vm runtime: read %s for VM %s: %w", m.HostPath, rec.Key, fileErr)
+		}
+		code, out, fileErr := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", `umask 022 && mkdir -p -- "${1%/*}" && printf %s "$2" > "$1"`, "aether-file", m.ContainerPath, string(data)})
+		if fileErr != nil || code != 0 {
+			return errors.Join(fileErr, fmt.Errorf("vm runtime: write %s: exit %d: %s", m.ContainerPath, code, strings.TrimSpace(out)))
+		}
+	}
 	var tty *guest.Size
 	if rec.TTY {
 		tty = &guest.Size{Cols: 80, Rows: 24}
