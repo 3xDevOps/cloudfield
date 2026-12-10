@@ -1350,7 +1350,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.mode.switch` | `{run_id, mode, control_session_id, control_generation}`; `mode` is `tui` (Standard) or `acp` (Enhanced); the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the switch is done; see [Switching a running agent](enhanced-sessions.md#switching-a-running-agent) |
 | `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
 | `run.subscription.switch` | `{run_id, account_member_id, login, control_session_id, control_generation}`; empty `login` selects the account's default, and the lease may be omitted while nobody holds control | `{run: {...}}` once the session owner has moved the session to the selected login |
-| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{}` once a conversation is open. `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). Refused with the reason while the session is asleep, paused, ended, Standard, switching or moving, or has its conversation open; an agent that refuses again answers with its own error |
+| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for a session that records none. `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). Refused with the reason while the session is asleep, paused, ended, Standard, switching or moving, or has its conversation open; an agent that refuses again answers with its own error |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
 
@@ -1454,7 +1454,9 @@ unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
 this way, and `behind_turn_since`, the turn's start, once it has waited there
-ten minutes.
+ten minutes. They give a message queued for the agent of a session with no
+conversation open `awaits_conversation`: no turn runs, and it reaches the
+agent once `run.conversation` opens one.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a

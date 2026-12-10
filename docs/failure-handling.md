@@ -1870,7 +1870,7 @@ login shell stay up.
 | The server restarts and the session's sandbox does not answer within 1 minute | **Disconnected**, `enhanced session failed: reattach to the agent's keeper: <error>`. The agent keeps running in the sandbox. | **Retry Enhanced** once the sandbox answers. It reattaches to the same agent. |
 | You cancel a turn or press Stop | **Waiting**, `turn cancelled`. | Send a message when you want it to go on. |
 | A Claude background task never ends | `running`, `working in background: <n> tasks`. | Press Stop. |
-| The agent refuses to restore the session's conversation | **Conversation not restored** with the agent's error. The sandbox stays up and no new conversation starts. An agent whose ACP server declared neither `session/resume` nor `session/load` starts a new one with a brief, and the timeline says why. | **Retry** or **Start a new conversation** ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). |
+| The agent refuses to restore the session's conversation | **Conversation not restored** with the agent's error. The sandbox stays up and no new conversation starts. An agent whose ACP server declared neither `session/resume` nor `session/load` starts a new one with a brief, and a conversation that never had a message is replaced by a new one; the timeline says why. | **Retry** or **Start a new conversation** ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). |
 
 A Background Enhanced session has no one to retry it: any of these failures ends
 it as `failed` with `agent exited 1: <cause>`, for example `agent exited 1:
@@ -2103,7 +2103,8 @@ error to the request that caused it, keeps the session asleep and shows a
 one-row **Wake failed** notice on the session's page with the start of the
 error; select the row for the whole error. An Enhanced session's wake
 restores the conversation the session records: when the agent refuses to,
-the wake does not fail and no new conversation starts. The session is awake
+the wake does not fail and no new conversation starts, unless the recorded
+one never had a message. The session is awake
 with **Conversation not restored** and the agent's error, and waits for
 **Retry** or **Start a new conversation**
 ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
