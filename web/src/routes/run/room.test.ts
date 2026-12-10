@@ -122,3 +122,24 @@ describe('loading the room', () => {
     expect(error).toContain('Failed to fetch')
   })
 })
+
+describe('posting room messages', () => {
+  it('runs the composer cleanup before showing the accepted message', async () => {
+    useStore.setState({ info: serverInfo })
+    const sent = roomMessage({ id: 'sent', body: 'hello' })
+    const order: string[] = []
+    const client = fakeApi({ runRoomPost: vi.fn(async () => ({ message: sent })) })
+    const { result } = renderHook(() => useRunRoom(run(), undefined, client))
+
+    await act(async () => {
+      expect(await result.current.post({
+        kind: 'steer_request',
+        body: 'hello',
+        beforeConfirm: () => order.push(held('sent') ? 'message' : 'before'),
+      })).toBe(true)
+    })
+
+    expect(order).toEqual(['before'])
+    expect(held('sent')).toBe(sent)
+  })
+})
