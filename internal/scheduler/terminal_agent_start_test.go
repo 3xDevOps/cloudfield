@@ -5,10 +5,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -234,5 +236,94 @@ func TestTheSleepEventRecordsTheStandardAgentsState(t *testing.T) {
 	}
 	if p := next("the switch"); p.Agent != "" || p.ConversationError != "" {
 		t.Fatalf("the event of an Enhanced agent taking the conversation = %+v, want no terminal agent's state", p)
+	}
+}
+
+// A process in the sandbox may call the supervisor's report as often as it
+// likes. Calls that arrive while a read of the terminal waits or runs fold
+// into one further read, which sees an exit the first read was too early
+// for.
+func TestTerminalReportsDuringAReadStartOneMoreRead(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launchTerminal(t, "omp", true)
+	supervisor := e.rt.execHandler
+	var reads atomic.Int32
+	release := make(chan struct{})
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		code, out, err := supervisor(id, argv)
+		if len(argv) == 5 && argv[3] == "aether-state" {
+			reads.Add(1)
+			<-release
+		}
+		return code, out, err
+	}
+	e.rt.mu.Unlock()
+	report := func() {
+		t.Helper()
+		if err := e.sched.TerminalChanged(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report()
+	waitFor(t, "the first read of the terminal", func() bool { return reads.Load() == 1 })
+	e.sup.setState("exited 7\n")
+	for range 50 {
+		report()
+	}
+	release <- struct{}{}
+	waitFor(t, "the read the later reports asked for", func() bool { return reads.Load() == 2 })
+	release <- struct{}{}
+	e.waitNotRunning(t, e.sched, run, "the agent exited with code 7")
+	select {
+	case release <- struct{}{}:
+		t.Fatal("52 reports started a third read of the terminal")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// A start ends the login shell the terminal runs, which belongs to the
+// member who controls the session. It yields to them where it happens, so
+// also when the session's record still says the agent runs: its supervisor
+// never said otherwise. Waking a paused session whose agent runs ends
+// nobody's shell.
+func TestAStartYieldsToAnotherMembersControlWhateverTheRecordSays(t *testing.T) {
+	t.Parallel()
+	ctl := control.New(control.Config{})
+	e := newSwitchEnv(t, func(cfg *Config) { cfg.Control = ctl })
+	run := e.launchTerminal(t, "omp", true)
+	const bob = domain.MemberID("mem-bob")
+	if _, _, err := ctl.Acquire(string(run), string(bob), "bob-tab", false); err != nil {
+		t.Fatal(err)
+	}
+	e.sup.setState("exited 0\n")
+	if e.sched.Sleep(run).ConversationError != "" {
+		t.Fatal("the session's record already says the agent is not running")
+	}
+	var held *ControlHeldError
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); !errors.As(err, &held) || held.Holder != bob {
+		t.Fatalf("Resume while Bob controls the session = %v, want it to yield to Bob", err)
+	}
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); !errors.As(err, &held) || held.Holder != bob {
+		t.Fatalf("Start a new conversation while Bob controls the session = %v, want it to yield to Bob", err)
+	}
+	if ran := e.sup.ran(); len(ran) != 0 {
+		t.Fatalf("the refused starts ran %q in Bob's shell", ran)
+	}
+	if err := e.sched.Resume(t.Context(), run, bob); err != nil {
+		t.Fatalf("the controller's own Resume: %v", err)
+	}
+	if ran := e.sup.ran(); len(ran) != 1 {
+		t.Fatalf("the controller's Resume ran %q, want the agent once", ran)
+	}
+	if err := e.sched.Pause(t.Context(), run, bob); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Resume of a paused session whose agent runs, while Bob controls it: %v", err)
+	}
+	if ran := e.sup.ran(); len(ran) != 1 || e.sched.Paused(run) {
+		t.Fatalf("the wake ran %q or left the session paused", ran)
 	}
 }

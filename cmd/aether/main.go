@@ -21,6 +21,13 @@ import (
 	"golang.org/x/term"
 )
 
+// printError prints err without control characters: a server's error may
+// quote what a process in a sandbox wrote, which must not drive the
+// caller's terminal.
+func printError(w io.Writer, err error) {
+	_, _ = fmt.Fprintln(w, cli.SelfCommand()+":", printableLines(err.Error()))
+}
+
 func main() {
 	selfupdate.RemoveOld()
 	if err := cli.AcceptNewRunHosts(); err != nil {
@@ -31,7 +38,7 @@ func main() {
 	err := dispatch(os.Args[1:])
 	var silent exitCode
 	if err != nil && !errors.As(err, &silent) {
-		fmt.Fprintln(os.Stderr, cli.SelfCommand()+":", err)
+		printError(os.Stderr, err)
 		if output := setupOutput(err); output != "" {
 			fmt.Fprintf(os.Stderr, "setup script output:\n%s\n", strings.TrimRight(output, "\n"))
 		}
