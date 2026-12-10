@@ -367,6 +367,13 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(p.checkout, "small.txt"), []byte("small\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if patch, err := p.host.RunPatch(ctx, testRun, gitengine.PatchRequest{}); err != nil || !strings.Contains(patch.Text, "+small") || strings.Contains(patch.Text, "huge.bin") {
+			t.Fatalf("live patch beside an untracked file over the limit = %q, %v; want small.txt alone", patch.Text, err)
+		}
+		if diff, err := p.host.FileDiff(ctx, testRun, "small.txt"); err != nil || !strings.Contains(diff.Text, "+small") {
+			t.Fatalf("file diff beside an untracked file over the limit = %q, %v", diff.Text, err)
+		}
+		runGit(t, p.checkout, "add", "huge.bin")
 		_, err := p.host.RunPatch(ctx, testRun, gitengine.PatchRequest{})
 		wantRefusal(t, err, gitengine.ErrSnapshotStorageLimit, gitengine.MaxSnapshotInputBytes, "huge.bin")
 		_, err = p.host.FileDiff(ctx, testRun, "small.txt")

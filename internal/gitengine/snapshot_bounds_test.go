@@ -312,10 +312,9 @@ func captureBoundsModes(t *testing.T, e *Engine, run domain.RunID, checkout stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]error{
-		"listing":       e.checkCaptureBounds(t.Context(), run, checkout, "", heldContent{}, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false),
-		"staging index": e.checkCaptureBounds(t.Context(), run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false),
-	}
+	_, listingErr := e.checkCaptureBounds(t.Context(), run, checkout, "", heldContent{}, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false)
+	_, indexErr := e.checkCaptureBounds(t.Context(), run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false)
+	return map[string]error{"listing": listingErr, "staging index": indexErr}
 }
 
 func TestCaptureRefusesAPathWithParentSegments(t *testing.T) {

@@ -6212,7 +6212,13 @@ both what it renders and the overlap set the conflict chips read.
   13:58", the server's time on the newest `run.diff` that was current
   (`verifiedAt`): a live one, else the newest in the page `readPersistedDiff`
   reads, which the view calls itself when it opens before any live snapshot,
-  as the changes bar does. One fetch per
+  as the changes bar does. While the newest `run.diff` carries `left_out`,
+  the untracked files its snapshot left out because each alone is over
+  128 MiB (at most three, largest first), a `neutral` `Callout` titled
+  "Left out of the diff" lists each path as plain monospace text with its
+  size, then "Untracked files over 128 MiB are not part of the diff.
+  Delete them, move them out of the checkout or add them to .gitignore to
+  clear this."; the next snapshot that leaves none out removes it. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never
   frozen or reshuffled mid-read: the strip's button becomes **New changes ·

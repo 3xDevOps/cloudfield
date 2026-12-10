@@ -608,6 +608,44 @@ test('keeps all changes usable across snapshot failures', () => {
   expect(api.runPatch).not.toHaveBeenCalled()
 })
 
+test('names the untracked files the newest snapshot left out, as plain text', async () => {
+  seed(ready)
+  useStore.setState({ connection: 'live' })
+  const MiB = 1024 * 1024
+  vi.mocked(api.workspaceTimeline).mockResolvedValue({
+    events: [diffEvent(1, hour(11), {
+      tree: 'tree1',
+      left_out: [
+        { path: 'data/dump.sql', size: 900 * MiB },
+        { path: '<img src=x onerror=alert(1)>.bin', size: 300 * MiB },
+        { path: 'models/weights.safetensors', size: 129 * MiB },
+      ],
+    })] as never,
+    next_seq: 2,
+    more: false,
+  })
+  renderDiff()
+
+  const notice = (await screen.findByText('Left out of the diff')).closest('[role=status]')!
+  expect([...notice.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+    'data/dump.sql · 900 MB',
+    '<img src=x onerror=alert(1)>.bin · 300 MB',
+    'models/weights.safetensors · 129 MB',
+  ])
+  expect(notice.querySelector('img')).toBeNull()
+  expect(notice.textContent).toContain('Untracked files over 128 MiB are not part of the diff. Delete them, move them out of the checkout or add them to .gitignore to clear this.')
+})
+
+test('the left-out notice goes once a newer snapshot leaves nothing out', () => {
+  const older: DiffSnapshot = { time: hour(11), files: [], tree: 'tree1', leftOut: [{ path: 'dump.sql', size: 200 * 1024 * 1024 }] }
+  seed({ ...ready, snapshots: [older] })
+  renderDiff()
+  expect(screen.getByText('Left out of the diff').closest('[role=status]')?.textContent).toContain('dump.sql · 200 MB')
+
+  act(() => useStore.getState().setDiff(active.id, { snapshots: [{ time: hour(12), files: [], tree: 'tree2' }, older] }))
+  expect(screen.queryByText('Left out of the diff')).toBeNull()
+})
+
 test('comments belong to the comparison they were written on', async () => {
   seed(afterMessage)
   recorded()

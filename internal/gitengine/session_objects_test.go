@@ -286,7 +286,7 @@ func TestASessionsOwnWorkMovesWhereItWasGiven(t *testing.T) {
 	if _, err = e.CaptureEvidence(ctx, "run-own", "packet-own"); err != nil {
 		t.Fatalf("evidence: %v", err)
 	}
-	if _, err = e.writeWatchSnapshot(ctx, "run-own", checkout, "", func(string) error { return nil }); err != nil {
+	if _, err = e.writeWatchSnapshot(ctx, "run-own", checkout, "", publishNothing); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
 	if err = e.RemoveRunCheckout(ctx, "run-own"); err != nil {

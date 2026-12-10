@@ -74,7 +74,8 @@ func (e *Engine) preflight(t *testing.T, ctx context.Context, run domain.RunID, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return e.checkCaptureBounds(ctx, run, checkout, index, held, 1<<20, ErrEvidenceStorageLimit, true)
+	_, err = e.checkCaptureBounds(ctx, run, checkout, index, held, 1<<20, ErrEvidenceStorageLimit, true)
+	return err
 }
 
 func TestCapturePreflightAsksTheWorkspaceAgain(t *testing.T) {
@@ -173,6 +174,33 @@ func TestCapturePreflightRefusesWhatTheDiskCannotStage(t *testing.T) {
 	}
 }
 
+// TestSnapshotLeavesOutUnreadAFileTheDiskCannotStage gives a snapshot an
+// untracked file over the free disk: it is left out without being read.
+func TestSnapshotLeavesOutUnreadAFileTheDiskCannotStage(t *testing.T) {
+	e, _, checkout, _ := preflightSession(t, "ws-disk-left", "run-disk-left")
+	free, err := disk.Free(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(checkout, "new.bin")
+	if err = os.Truncate(path, int64(free)+(1<<30)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	stop := readsOf(t, path)
+	lock := e.snapshotLock("run-disk-left")
+	lock.Lock()
+	_, _, leftOut, err := e.stageSnapshotTreeLocked(ctx, "run-disk-left", checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
+	lock.Unlock()
+	if reads := stop(); reads != 0 {
+		t.Fatalf("the snapshot read the file it left out %d times", reads)
+	}
+	if err != nil || len(leftOut) != 1 || leftOut[0].path != "new.bin" {
+		t.Fatalf("snapshot of more than the free disk = %+v, %v; want new.bin left out", leftOut, err)
+	}
+}
+
 // linkSession is a session whose workspace main holds a symlink, link,
 // snapshotted once. It returns the session's checkout and snapshot store.
 func linkSession(t *testing.T, ws domain.WorkspaceID, run domain.RunID) (*Engine, string, string) {
@@ -210,7 +238,7 @@ func (e *Engine) stage(ctx context.Context, run domain.RunID, checkout string) e
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
-	_, _, err := e.stageSnapshotTreeLocked(ctx, run, checkout, 1<<20, ErrEvidenceStorageLimit)
+	_, _, _, err := e.stageSnapshotTreeLocked(ctx, run, checkout, 1<<20, ErrEvidenceStorageLimit)
 	return err
 }
 
@@ -232,13 +260,16 @@ func TestCaptureCountsAFileThatReplacedASymlink(t *testing.T) {
 }
 
 // TestCaptureOfASymlinkToANewFileCountsTheFile replaces the tracked
-// file.txt with a symlink to a new file. A snapshot's preflight and staged
-// tree count the same regular files: a file of exactly the limit passes
-// both, and one byte more is refused before staging.
+// file.txt with a symlink to a new file of exactly the limit. A snapshot's
+// preflight and staged tree count the same regular files: the file passes
+// both, and one new byte beside it is refused before staging.
 func TestCaptureOfASymlinkToANewFileCountsTheFile(t *testing.T) {
-	for _, size := range []int{1 << 20, 1<<20 + 1} {
+	for _, extra := range []int{0, 1} {
 		e, checkout, store := linkSession(t, "ws-artifact", "run-artifact")
-		randomTestFile(t, filepath.Join(checkout, "artifact.bin"), size)
+		randomTestFile(t, filepath.Join(checkout, "artifact.bin"), 1<<20)
+		if extra > 0 {
+			randomTestFile(t, filepath.Join(checkout, "extra.bin"), extra)
+		}
 		if err := os.Remove(filepath.Join(checkout, "file.txt")); err != nil {
 			t.Fatal(err)
 		}
@@ -248,16 +279,16 @@ func TestCaptureOfASymlinkToANewFileCountsTheFile(t *testing.T) {
 		before := objectBytes(t, store)
 		lock := e.snapshotLock("run-artifact")
 		lock.Lock()
-		_, _, err := e.stageSnapshotTreeLocked(t.Context(), "run-artifact", checkout, 1<<20, ErrSnapshotStorageLimit)
+		_, _, _, err := e.stageSnapshotTreeLocked(t.Context(), "run-artifact", checkout, 1<<20, ErrSnapshotStorageLimit)
 		lock.Unlock()
-		if size == 1<<20 {
+		if extra == 0 {
 			if err != nil {
-				t.Fatalf("capture of a %d-byte artifact at a 1 MiB limit = %v", size, err)
+				t.Fatalf("capture of a 1 MiB artifact at a 1 MiB limit = %v", err)
 			}
 			continue
 		}
 		if !errors.Is(err, ErrSnapshotStorageLimit) || !strings.Contains(err.Error(), "holds at least") {
-			t.Fatalf("capture of a %d-byte artifact at a 1 MiB limit = %v, want the preflight's refusal", size, err)
+			t.Fatalf("capture of a 1 MiB artifact and %d new bytes at a 1 MiB limit = %v, want the preflight's refusal", extra, err)
 		}
 		if after := objectBytes(t, store); after != before {
 			t.Fatalf("the refused capture changed the store's objects from %d to %d bytes", before, after)
@@ -265,9 +296,9 @@ func TestCaptureOfASymlinkToANewFileCountsTheFile(t *testing.T) {
 	}
 }
 
-// TestFileDiffKeepsNoBlobIDs refuses a Files diff whose new content is over
-// the limit. The diff holds no snapshot lock, so it keeps no blob ids that a
-// concurrent checkout removal could miss.
+// TestFileDiffKeepsNoBlobIDs renders a Files diff that hashes new content
+// over the limit to leave it out. The diff holds no snapshot lock, so it
+// keeps no blob ids that a concurrent checkout removal could miss.
 func TestFileDiffKeepsNoBlobIDs(t *testing.T) {
 	e, checkout, _ := linkSession(t, "ws-filediff", "run-filediff")
 	path := filepath.Join(checkout, "new.bin")
@@ -278,8 +309,8 @@ func TestFileDiffKeepsNoBlobIDs(t *testing.T) {
 	if err := os.Truncate(path, MaxSnapshotInputBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.FileDiff(t.Context(), "run-filediff", "new.bin"); !errors.Is(err, ErrSnapshotStorageLimit) {
-		t.Fatalf("Files diff over the limit = %v, want ErrSnapshotStorageLimit", err)
+	if patch, err := e.FileDiff(t.Context(), "run-filediff", "new.bin"); err != nil || patch.Text != "" {
+		t.Fatalf("Files diff of a file left out = %q, %v; want no diff", patch.Text, err)
 	}
 	e.mu.Lock()
 	kept, ok := e.captureIDs["run-filediff"]

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,6 +116,8 @@ type diffWatch struct {
 	// notCurrent is the not-current state last published; nil while the
 	// published diff is current.
 	notCurrent *events.DiffNotCurrent
+	// leftOut is the files the last published tree left out.
+	leftOut []events.DiffLeftOut
 }
 
 // startDiffWatch begins diff-snapshot watching for a run's checkout,
@@ -917,17 +920,21 @@ func (w *diffWatch) snapshot() {
 		return nil
 	}
 	attempted := false
-	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string) error {
+	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string, leftOut []events.DiffLeftOut) error {
 		// Only a durable unchanged boundary suppresses publication. A failed
 		// append must retry even if the checkout has not changed again.
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil {
+		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		attempted = true
-		return publish(events.RunDiffPayload{
+		if err := publish(events.RunDiffPayload{
 			Files: files, Truncated: truncated, Base: base, Head: head, HeadSubject: headSubject,
-			Tree: tree, ParentTree: w.lastTree, HistoryGap: w.historyGap,
-		})
+			Tree: tree, ParentTree: w.lastTree, HistoryGap: w.historyGap, LeftOut: leftOut,
+		}); err != nil {
+			return err
+		}
+		w.leftOut = leftOut
+		return nil
 	})
 	// Acknowledgement cleanup can fail after both the event and ref pair
 	// committed. Keep the in-memory parent aligned with that durable pair.

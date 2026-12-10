@@ -733,7 +733,7 @@ func TestKVMGitViewStagesHeldFilesUnderALimit(t *testing.T) {
 	sessionOwned(t, checkout)
 	lock := e.snapshotLock("run-view")
 	lock.Lock()
-	_, _, err = e.stageSnapshotTreeLocked(t.Context(), "run-view", checkout, 2000, ErrSnapshotStorageLimit)
+	_, _, _, err = e.stageSnapshotTreeLocked(t.Context(), "run-view", checkout, 2000, ErrSnapshotStorageLimit)
 	lock.Unlock()
 	if err != nil {
 		t.Fatalf("snapshot under a 2000-byte limit: %v", err)
