@@ -85,16 +85,21 @@ func (s *Scheduler) chargeSpend(t *testing.T, run domain.RunID, sp acphost.Spend
 	s.acp.charge(entry, sp)
 }
 
-// forgetCostRow makes the session's row a row from before the server
-// recorded the cost.
-func (e *testEnv) forgetCostRow(t *testing.T, run domain.RunID) {
+// forgetCostRow makes the session's row one that does not know its cost.
+// pending makes it a row an update left to be filled from the session's
+// record.
+func (e *testEnv) forgetCostRow(t *testing.T, run domain.RunID, pending bool) {
 	t.Helper()
 	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = raw.Close() }()
-	if _, err = raw.ExecContext(t.Context(), `UPDATE runs SET agent_cost = NULL WHERE id = ?`, run); err != nil {
+	var cost any
+	if pending {
+		cost = -1
+	}
+	if _, err = raw.ExecContext(t.Context(), `UPDATE runs SET agent_cost = ? WHERE id = ?`, cost, run); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -174,31 +179,35 @@ func TestTheCostBaselineSurvivesALostSidecar(t *testing.T) {
 	e.savedCost(t, run.ID, 40.30)
 }
 
-// A row from before the server recorded the cost takes it from the record
-// an older server kept it in, at the first start after that server: a record
-// with no cost there is a session not charged yet. A record this server
-// wrote has none either, so on a later start the agent's first total is
-// taken as what the session was charged: its tokens are published at no
-// cost.
+// A row an update left to be filled takes its cost from the record an older
+// server kept it in, and a record with no cost there is a session not
+// charged yet: its first total is charged in full. That holds again when
+// the update is rolled back after the copy and tried again, with the state
+// directory as the first try left it. A row with no cost after the copy
+// takes the agent's first total as what the session was charged: its tokens
+// are published at no cost, and no later start copies a record's cost.
 func TestACostTheRowDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// older says the server that stops is an older one, which this
-		// server follows for the first time.
-		older  bool
-		record float64
+		// retried says an earlier start of this server copied the costs
+		// before the update that leaves the row to be filled.
+		retried bool
+		// pending says the update left the row to be filled.
+		pending bool
+		record  float64
 		// first is what the agent's first total after the restart charges.
 		first float64
 	}{
-		{name: "an older server's record", older: true, record: 30, first: 0.25},
-		{name: "an older server's record of a session not charged yet", older: true, first: 30.25},
-		{name: "no cost anywhere", first: 0},
+		{name: "an older server's record", pending: true, record: 30, first: 0.25},
+		{name: "an older server's record of a session not charged yet", pending: true, first: 30.25},
+		{name: "a session not charged yet when a rolled back update is retried", retried: true, pending: true, first: 30.25},
+		{name: "a row with no cost after the copy", record: 7, first: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e, rt := newACPEnv(t)
-			if !tc.older {
+			if tc.retried {
 				if err := e.sched.copyAgentCosts(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -209,7 +218,7 @@ func TestACostTheRowDoesNotKnow(t *testing.T) {
 			charged(t, sub, run.ID, "the task's turn", 2+10202+16905, 0.3418385)
 			s2 := e.restartAfter(t, func() {
 				rt.dropAdapters(t)
-				e.forgetCostRow(t, run.ID)
+				e.forgetCostRow(t, run.ID, tc.pending)
 				if tc.record != 0 {
 					e.writeOlderRecordCost(t, run.ID, tc.record)
 				}
@@ -220,9 +229,6 @@ func TestACostTheRowDoesNotKnow(t *testing.T) {
 			e.savedCost(t, run.ID, 30.25)
 			s2.chargeSpend(t, run.ID, acphost.Spend{InputTokens: 1, Total: 30.5})
 			charged(t, sub, run.ID, "the next total", 1, 0.25)
-			if tc.record == 0 {
-				return
-			}
 			e.writeOlderRecordCost(t, run.ID, 7)
 			if err := s2.copyAgentCosts(t.Context()); err != nil {
 				t.Fatal(err)
@@ -262,7 +268,7 @@ func TestAClaimedSpareIsChargedItsWholeFirstTurn(t *testing.T) {
 	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
 	waitItems(t, e.sched, first.ID, "the first task's turn", turnEnded("end_turn", 1))
 	spare := e.waitSpare(t)
-	e.forgetCostRow(t, spare)
+	e.forgetCostRow(t, spare, false)
 	sub := e.subscribe(t)
 	if claimed := e.launchClaude(t, "say pong", domain.LaunchOptions{}); claimed.ID != spare {
 		t.Fatalf("the launch made %s, want the spare %s", claimed.ID, spare)

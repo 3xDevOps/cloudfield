@@ -599,6 +599,26 @@ func (d *DB) RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, k
 	return c.Float64, c.Valid, nil
 }
 
+// CopyAgentCosts gives each session that predates the agent_cost column
+// its cost in costs, and leaves the rest of them with a cost that is not
+// known. The column's migration marks those sessions, so the copy happens
+// once per migration, again after a restored database migrates again.
+func (d *DB) CopyAgentCosts(ctx context.Context, costs map[domain.RunID]float64) error {
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		for id, cost := range costs {
+			if _, err := tx.ExecContext(ctx, `UPDATE runs SET agent_cost = ? WHERE id = ? AND agent_cost = -1`, cost, id); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE runs SET agent_cost = NULL WHERE agent_cost = -1`)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("store: copy session agent costs: %w", err)
+	}
+	return nil
+}
+
 // SetRunAgentCost updates only the run's agent_cost.
 func (d *DB) SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,

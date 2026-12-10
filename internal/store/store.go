@@ -226,6 +226,9 @@ type Store interface {
 	// before the server recorded it.
 	RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, known bool, err error)
 	SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64) error
+	// CopyAgentCosts fills the sessions the column's migration left to be
+	// filled: with their cost in costs, or else as not known.
+	CopyAgentCosts(ctx context.Context, costs map[domain.RunID]float64) error
 	// LatestReportOfAnyOutcome is run's newest report, terminal or not, or
 	// ErrNotFound.
 	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)

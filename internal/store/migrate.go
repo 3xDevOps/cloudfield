@@ -3540,11 +3540,11 @@ DELETE FROM members WHERE pending = 1 AND merged_into = ''
 	AND NOT EXISTS (SELECT 1 FROM account_shares WHERE members.id IN (owner_member_id, grantee_member_id));
 `,
 	// v157: the agent's running cost a session was last charged
-	// (store/runs.go). NULL is a session from before the column, whose cost
-	// so far is not known: its first reported total is charged nothing.
+	// (store/runs.go). -1 is a session from before the column, until
+	// CopyAgentCosts fills it at the server's first start.
 	`
 ALTER TABLE runs ADD COLUMN agent_cost REAL DEFAULT 0;
-UPDATE runs SET agent_cost = NULL;
+UPDATE runs SET agent_cost = -1;
 `,
 }
 
