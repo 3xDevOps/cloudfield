@@ -212,6 +212,30 @@ func TestASwapToAShellDuringTheDrainDrainsAgain(t *testing.T) {
 	}
 }
 
+// A child whose signal from the supervisor came before its exec, and so was
+// lost, does not start its command; one the file does not name does.
+func TestATerminalChildTheSupervisorIsEndingDoesNotStart(t *testing.T) {
+	t.Parallel()
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ending, ran := filepath.Join(dir, "ending"), filepath.Join(dir, "ran")
+	for _, tc := range []struct {
+		write string
+		runs  bool
+	}{{`echo $$`, false}, {`echo 1`, true}} {
+		cmd := exec.Command("/bin/sh", "-c", tc.write+` > "$1"; exec "$2" `+TerminalChildCommand+` /bin/sh -c ': > "$1"' sh "$3"`, "sh", ending, testBinary, ran)
+		cmd.Env = append(os.Environ(), endingEnv+"="+ending)
+		err := cmd.Run()
+		_, statErr := os.Stat(ran)
+		if started := statErr == nil; started != tc.runs || (err == nil) != tc.runs {
+			t.Errorf("ending file %q: command ran = %v, err = %v; want ran = %v", tc.write, started, err, tc.runs)
+		}
+	}
+}
+
 // drainStarted reports whether the supervisor with process id supervisor
 // has started the step that drains its terminal after the agent.
 func drainStarted(supervisor int) bool {

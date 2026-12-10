@@ -88,9 +88,14 @@ swap=
 consumed=
 interrupted=
 
+end_child() {
+	{ printf '%s\n' "$child" > "$state_file.ending"; } 2>/dev/null || :
+	kill -"$child_signal" "$child" 2>/dev/null || :
+}
+
 forward_shutdown() {
 	if [ -n "$child" ] && [ -z "$child_signaled" ]; then
-		kill -"$child_signal" "$child" 2>/dev/null || :
+		end_child
 		child_signaled=1
 	fi
 }
@@ -117,7 +122,7 @@ request_swap() {
 	fi
 	swap=1
 	if [ -n "$child" ]; then
-		kill -"$child_signal" "$child" 2>/dev/null || :
+		end_child
 	fi
 }
 
@@ -131,6 +136,7 @@ trap request_swap ALRM
 terminal_child=
 if "$reporter" "` + TerminalChildCommand + `" true </dev/null >/dev/null 2>&1; then
 	terminal_child=1
+	export ` + endingEnv + `="$state_file.ending"
 fi
 
 run_child() {
@@ -141,12 +147,13 @@ run_child() {
 		exit "$pending_status"
 	fi
 	[ -z "$terminal_child" ] || set -- "$reporter" "` + TerminalChildCommand + `" "$@"
+	{ : > "$state_file.ending"; } 2>/dev/null || :
 	"$@" <&3 &
 	child=$!
 	if [ -n "$pending_signal" ]; then
 		forward_shutdown
 	elif [ -n "$swap" ]; then
-		kill -"$child_signal" "$child" 2>/dev/null || :
+		end_child
 	fi
 	while :
 	do
@@ -243,6 +250,14 @@ done`
 // typed for the agent. A staged binary without it just runs the command.
 const discardInputEnv = "CLOUDFIELD_TERMINAL_DISCARD_INPUT"
 
+// endingEnv names the file where the supervisor writes the process id of a
+// child it is about to signal. A signal that reaches the child between its
+// fork and its exec meets the supervisor's own trap and is lost, so
+// TerminalChild, whose process id is the child's, exits when the file names
+// it: either it reads the file after the write, or the signal comes after
+// the read and finds it running.
+const endingEnv = "CLOUDFIELD_TERMINAL_ENDING"
+
 // The drain ends after drainQuiet with no input, longer than the pause
 // between a paste and its Enter (ptyhost submitAfterPaste), or after
 // drainLimit, the longest one write to a terminal waits (ptyhost
@@ -269,6 +284,12 @@ const TerminalChildCommand = "terminal-child"
 func TerminalChild(argv []string) error {
 	if len(argv) == 0 {
 		return fmt.Errorf("usage: %s <command> [argument...]", TerminalChildCommand)
+	}
+	if ending := os.Getenv(endingEnv); ending != "" {
+		_ = os.Unsetenv(endingEnv)
+		if pid, err := os.ReadFile(ending); err == nil && strings.TrimSpace(string(pid)) == strconv.Itoa(os.Getpid()) {
+			os.Exit(1)
+		}
 	}
 	file, err := exec.LookPath(argv[0])
 	if err != nil {
