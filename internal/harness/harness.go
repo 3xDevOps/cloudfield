@@ -256,6 +256,8 @@ func (d Definition) Profile() Profile {
 		p.Env = maps.Clone(registered.Env)
 		p.PermissionEnv = maps.Clone(registered.PermissionEnv)
 		p.VMState = slices.Clone(registered.VMState)
+		p.Conversations = slices.Clone(registered.Conversations)
+		p.ConversationFiles = slices.Clone(registered.ConversationFiles)
 		p.VMCacheEnv = maps.Clone(registered.VMCacheEnv)
 		p.LoginBroker = registered.LoginBroker
 		if p.ACPMode == "" {
@@ -336,6 +338,14 @@ type Profile struct {
 	// sessions share. Sessions in separate VMs cannot share one, so in a
 	// session VM each directory is the session's own.
 	VMState []VMState
+	// Conversations are the home-relative directories the CLI keeps its
+	// conversations in. A member merge carries them into the surviving home.
+	Conversations []string
+	// ConversationFiles are home-relative patterns, as path.Match takes
+	// them, of the files and directories of one conversation,
+	// SessionPlaceholder being its id. Deleting a session removes them.
+	// Empty for a CLI whose conversation Cloudfield cannot name on disk.
+	ConversationFiles []string
 	// VMCacheEnv names variables that point the CLI, in a session VM, at a
 	// directory of the member's tool caches for files it makes again when
 	// they are missing, such as a native module it unpacks at its start.
@@ -449,6 +459,10 @@ type AccountConfig struct {
 	Legacy string
 }
 
+// codexRollout is a Codex transcript's name. Its time is spelled out so that
+// an id never matches the end of another conversation's id.
+const codexRollout = "rollout-????-??-??T??-??-??-" + SessionPlaceholder + ".jsonl"
+
 // profiles is the shipped registry. "custom" takes its command from
 // deployment configuration and declares no credentials or key passthrough.
 var profiles = map[string]Profile{
@@ -519,6 +533,8 @@ var profiles = map[string]Profile{
 		LoginCommand:        "claude auth login",
 		ConsoleLoginCommand: "claude auth login --console",
 		UpdateScript:        withAdapterUpdate("claude update", claudeACP),
+		Conversations:       []string{".claude/projects", ".claude/file-history"},
+		ConversationFiles:   []string{".claude/projects/*/" + SessionPlaceholder + ".jsonl", ".claude/projects/*/" + SessionPlaceholder, ".claude/file-history/" + SessionPlaceholder},
 	},
 	"codex": {
 		Name:         "codex",
@@ -547,6 +563,8 @@ var profiles = map[string]Profile{
 		InstructionArgs:    []string{"-c", "developer_instructions=" + QuotedInstructionsPlaceholder},
 		InstructionsConfig: ".codex/config.toml",
 		NPMPackage:         "@openai/codex",
+		Conversations:      []string{".codex/sessions", ".codex/archived_sessions"},
+		ConversationFiles:  []string{".codex/sessions/*/*/*/" + codexRollout, ".codex/archived_sessions/" + codexRollout},
 		// --prefix keeps the install inside the member's persistent home.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @openai/codex; else echo \"npm is not in this environment's PATH, and codex installs through npm\" >&2; false; fi",
 		LoginCommand:  "codex login --device-auth",
@@ -580,6 +598,9 @@ var profiles = map[string]Profile{
 		// Not "pi update --self": it replaces files in place, under a
 		// running or starting pi.
 		UpdateScript: withAdapterUpdate(npmUpdateScript("@earendil-works/pi-coding-agent", "pi", `"$latest"`, "--ignore-scripts"), piACP),
+		// An id holds no "_", so the one after the time is the whole id.
+		Conversations:     []string{".pi/agent/sessions"},
+		ConversationFiles: []string{".pi/agent/sessions/*/*_" + SessionPlaceholder + ".jsonl"},
 	},
 	// omp is a fork of pi and takes the same extension. It has a
 	// permission prompt of its own, which --auto-approve bypasses.
@@ -616,6 +637,10 @@ var profiles = map[string]Profile{
 		InstallScript:   "curl -fsSL https://omp.sh/install | sh",
 		LoginCommand:    "omp",
 		UpdateScript:    "omp update",
+		// As pi's, beside the transcript's lock file and its directory of
+		// tool output.
+		Conversations:     []string{".omp/agent/sessions", ".omp/agent/blobs"},
+		ConversationFiles: []string{".omp/agent/sessions/*/*_" + SessionPlaceholder, ".omp/agent/sessions/*/*_" + SessionPlaceholder + ".jsonl*"},
 	},
 	"opencode": {
 		Name:            "opencode",

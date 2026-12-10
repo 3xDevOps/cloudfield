@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -315,20 +316,34 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 			slackErr = s.endSlackLink(ctx, absorbed, nil, fmt.Sprintf("your member was merged into member %s, which keeps its own Slack link", other), s.callerText(ctx))
 		}
 	}
+	var conversations []string
+	for _, p := range harness.Profiles() {
+		conversations = append(conversations, p.Conversations...)
+	}
 	var merge *store.MemberMerge
 	apply := func() error {
 		if merge != nil {
 			return nil
 		}
+		var err error
+		uncarry := func() error { return nil }
 		if s.cfg.Homes != nil {
 			unlock := s.cfg.Homes.LockCaches(absorbed)
 			defer unlock()
-			if err := s.cfg.Homes.EnsureCacheMetadata(absorbed, memberhome.CachePoolTerminal); err != nil {
+			if err = s.cfg.Homes.EnsureCacheMetadata(absorbed, memberhome.CachePoolTerminal); err != nil {
 				return fmt.Errorf("%s: keep the absorbed member's caches discoverable for cleanup: %w", method, err)
 			}
+			// Before the store's transaction, which holds the database's
+			// write lock while it runs: a home's conversations can take
+			// seconds to copy.
+			if uncarry, err = s.cfg.Homes.CarryConversations(absorbed, other, conversations); err != nil {
+				return fmt.Errorf("%s: copy the absorbed member's agent conversations into the surviving home: %w", method, err)
+			}
 		}
-		var err error
 		if merge, err = ms.AcceptMerge(ctx, accept); err != nil {
+			if uerr := uncarry(); uerr != nil {
+				err = errors.Join(err, fmt.Errorf("%s: take the copied agent conversations back out of the surviving home: %w", method, uerr))
+			}
 			return err
 		}
 		noteChange(ctx)

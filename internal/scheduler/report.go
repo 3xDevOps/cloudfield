@@ -61,8 +61,9 @@ func (s *Scheduler) reportAgentStateIf(ctx context.Context, run domain.RunID, re
 	}
 }
 
-// recordAgentSession stores the run's latest reported session. sessionMu
-// keeps a slower write of an older session from landing last.
+// recordAgentSession stores the run's latest reported session, whose cost
+// counts from zero. sessionMu keeps a slower write of an older session from
+// landing last.
 func (s *Scheduler) recordAgentSession(ctx context.Context, entry *supervised) {
 	entry.sessionMu.Lock()
 	defer entry.sessionMu.Unlock()
@@ -73,6 +74,9 @@ func (s *Scheduler) recordAgentSession(ctx context.Context, entry *supervised) {
 	if err := s.cfg.Store.SetRunAgentSession(ctx, entry.runID, session); err != nil {
 		slog.Warn("scheduler: record the agent's session", "run", entry.runID, "error", err)
 		return
+	}
+	if err := s.cfg.Store.SetRunAgentCost(ctx, entry.runID, 0); err != nil {
+		slog.Warn("scheduler: reset the agent's charged cost", "run", entry.runID, "error", err)
 	}
 	// The record follows the agent, and the timeline keeps what it held.
 	if earlier != "" && earlier != session {
@@ -346,7 +350,7 @@ func (s *Scheduler) recordReportedSessionLocked(entry *supervised, session strin
 		return false
 	}
 	entry.replacedSession = cmp.Or(entry.replacedSession, entry.agentSessionID)
-	entry.agentSessionID, entry.agentCost = session, 0
+	entry.agentSessionID, entry.agentCost, entry.agentCostUnknown = session, 0, false
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist the agent's session", "run", entry.runID, "error", err)
 	}

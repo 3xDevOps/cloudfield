@@ -214,7 +214,7 @@ func (s *service) SetClock(_ context.Context, req *guestpb.SetClockRequest) (*gu
 
 func (s *service) Sync(_ context.Context, req *guestpb.SyncRequest) (*guestpb.SyncReply, error) {
 	syscall.Sync()
-	if s.reclaim != nil {
+	if s.reclaim != nil && !req.GetKeepCache() {
 		s.reclaim()
 	}
 	reply := &guestpb.SyncReply{}

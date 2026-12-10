@@ -133,6 +133,10 @@ them after the kernel's own and ends the line with `-- guest`, the argument
 that starts the helper. Every process in the VM can read `/proc/cmdline`, so
 nothing secret goes there; environments and setup scripts arrive over the API.
 x86 kernels cap the whole line at 2047 bytes, and `KernelArgs` fails past it.
+A small read-only file the server gives every session, such as Claude
+Code's managed settings ([harnesses.md](harnesses.md#claude-code)), is
+therefore no mount: at every cold boot, before the session's command starts,
+the server runs a root process in the guest that writes it.
 
 | Argument | Meaning |
 | --- | --- |
@@ -159,7 +163,7 @@ The volumes:
 | `home` | The [file service](#the-file-service), on `/run/aether-guest/home`. Binds are `nosuid,nodev`. | The index of a shared host file |
 | `data` | The disk with serial `data`, on `/run/aether-guest/data`. A missing source directory is created with the mode and owner its target has in the image, so `/tmp` keeps its sticky bit. | A path on the disk |
 | `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. Every 10 minutes, while the disk is more than half full, the helper deletes the least recently used entries of `go-build` whose use time is more than 2 hours old, until the disk is back to half. Go moves an entry's use time at most once an hour, so an entry used in the last hour stays. Deleting an entry that came with the member's caches frees nothing on the server. A wake sets the VM's clock forward, so a go command that runs across a save of more than an hour can lose entries it still reads. When the VM stops for good, the disk becomes the member's newest caches, except the disk of a [spare session](enhanced-sessions.md#spare-sessions) no launch claimed, which is deleted: `cache_unpublished` in the VM's record keeps it out, and a claim clears it. | `.` |
-| `state` | The disk with serial `state`, on `/run/aether-guest/state`: the session's own agent databases, which outlive the VM. A missing source directory is created as on `data`. | A path on the disk |
+| `state` | The disk with serial `state`, on `/run/aether-guest/state`: the session's own copies of agent directories, which outlive the VM ([Session state](#session-state)). A missing source directory is created as on `data`. | A path on the disk |
 | `helper` | The helper's own executable, the server binary the VM booted with, bound read-only. | `.` |
 
 A source is opened beneath its volume and never through a symlink that
@@ -184,6 +188,27 @@ the commit a close makes fails with the guest's error in the server log and
 leaves the uncommitted files in the checkout, until the session deletes
 files. A VM made before the disk had this size keeps its 128 GiB disk, which
 keeps nothing for root.
+
+### Session state
+
+The state disk holds one numbered directory, `0`, `1`, `2`, per agent
+directory the session keeps for itself. The server keeps which number holds
+which directory beside the disk
+([harnesses.md](harnesses.md#agents-in-session-vms)); the guest sees only
+the number.
+
+The `aether.seed` copies are logins. The server removes them with `rm` run
+as the session's user, before the guest powers off and before it deletes a
+VM that runs; the next boot copies them again. Run as root, `rm` would
+follow a symlink the session put in a login's path and remove a file of that
+name elsewhere. A VM that ends any other way, such as deleted while paused,
+saved or not answering, or killed with its host, leaves the copies on the
+disk until a later VM of the session boots, or the disk is deleted.
+
+A guest whose vCPUs stop cannot write to the disk when its VM is deleted
+later, so a session Pause of a VM without checkout disks and an idle halt
+call `Sync` first. Unlike a save's, that `Sync` asks the guest to keep its
+page cache, so the wake carries on warm.
 
 ## Memory the guest returns
 
@@ -1297,7 +1322,8 @@ A restored VM's clock stopped while it was saved. The server calls
 `SetClock`, through `guest.Client.SyncClock`, after every restore. Before a
 save it calls `Sync`, which writes every filesystem's dirty data to its
 disk, so the cache disk of a saved VM that is deleted without a restore
-holds what the session wrote. `Sync` then drops the guest's page cache.
+holds what the session wrote. A save's `Sync` then drops the guest's page
+cache.
 `CacheUse` returns how many blocks and inodes the cache volume has free
 (`statfs`). The server asks before `Boot` on a new cache disk, after the
 `Sync` of a save and before `PowerOff`, and promotes the cache only when a

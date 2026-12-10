@@ -245,7 +245,7 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 				e.Reason = "Memory file of a session VM that has slept, which a woken VM keeps running from; deleted when the VM stops or is deleted"
 				continue
 			case "vm-db":
-				e.Reason = "Agent databases of a session VM; deleted with the session's VM, kept across an account move"
+				e.Reason = "Agent databases of a session VM; kept across its VMs, deleted with the session"
 				continue
 			}
 			e.Reason = "Session VM disks; deleted with the session's VM"

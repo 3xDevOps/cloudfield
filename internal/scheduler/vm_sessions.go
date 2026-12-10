@@ -1,8 +1,11 @@
 package scheduler
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"log/slog"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // vmSessionRuntime runs each session in its own VM (runtime/vm), whose file
@@ -61,34 +65,108 @@ func elsewhere(r *domain.Run) bool { return r.Machine != "" }
 // file.
 const vmDatabasesDirName = "vm-databases"
 
+// stateDirsFile, beside a session's state disk, lists the directories the
+// disk holds: the directory at index i is the disk's directory named i. An
+// entry never moves or goes, so the disk keeps each agent directory's data
+// whatever a later profile lists.
+const stateDirsFile = "dirs.json"
+
 func (s *Scheduler) vmDatabasesRoot() string {
 	return filepath.Join(s.cfg.StateDir, vmDatabasesDirName)
 }
 
-func (s *Scheduler) removeVMDatabases(run domain.RunID) {
+func (s *Scheduler) removeVMDatabases(run domain.RunID) error {
 	if err := os.RemoveAll(filepath.Join(s.vmDatabasesRoot(), string(run))); err != nil {
-		slog.Warn("scheduler: remove the session's agent database disk", "run", run, "error", err)
+		return fmt.Errorf("scheduler: remove the session's agent database disk: %w", err)
 	}
+	return nil
+}
+
+func readStateDirs(dir string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, stateDirsFile))
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: read the state disk's directory list: %w", err)
+	}
+	var dirs []string
+	if err = json.Unmarshal(data, &dirs); err != nil {
+		return nil, fmt.Errorf("scheduler: read the state disk's directory list in %s: %w", dir, err)
+	}
+	return dirs, nil
+}
+
+func writeStateDirs(dir string, dirs []string) error {
+	data, _ := json.Marshal(dirs)
+	root, err := os.OpenRoot(dir)
+	if err == nil {
+		err = writeFileAtomic(root, stateDirsFile, data)
+		_ = root.Close()
+	}
+	if err != nil {
+		return fmt.Errorf("scheduler: write the state disk's directory list in %s: %w", dir, err)
+	}
+	return nil
+}
+
+// recordStateDiskDirs writes the list of each session disk an older server
+// made, which numbered the directories by their position in the profile. A
+// disk whose session is gone is left to the scratch sweep.
+func (s *Scheduler) recordStateDiskDirs(ctx context.Context) error {
+	disks, err := readRoot(s.vmDatabasesRoot())
+	if err != nil {
+		return fmt.Errorf("scheduler: list the sessions' state disks: %w", err)
+	}
+	for _, disk := range disks {
+		dir := filepath.Join(s.vmDatabasesRoot(), disk.Name())
+		if _, err := os.Lstat(filepath.Join(dir, stateDirsFile)); err == nil || !disk.IsDir() {
+			continue
+		}
+		r, err := s.cfg.Store.GetRun(ctx, domain.RunID(disk.Name()))
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("scheduler: read the session of state disk %s: %w", disk.Name(), err)
+		}
+		profile, _ := harness.Lookup(r.Harness)
+		dirs := []string{}
+		for _, state := range profile.VMState {
+			dirs = append(dirs, state.Dir)
+		}
+		if err = writeStateDirs(dir, dirs); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // vmStateMounts gives a session VM its own copy of each directory where the
 // agent keeps the databases its sessions share: a WAL database works only
 // among processes of one kernel, and only on a disk of the VM's, not over
 // the home's file service. The copies are on a disk of the session's, so
-// they outlive a VM replaced by an account move, until the session's VM is
-// removed, and the directory in the member's home is the mount point. A variable the workspace or profile
+// they outlive its VMs until the session is deleted, and the directory in
+// the member's home is the mount point. A variable the workspace or profile
 // already sets is left alone.
 func (s *Scheduler) vmStateMounts(run domain.RunID, member domain.MemberID, profile harness.Profile, home string, env map[string]string) ([]runtime.Mount, error) {
-	var mounts []runtime.Mount
-	dir := filepath.Join(s.vmDatabasesRoot(), string(run))
-	if len(profile.VMState) > 0 {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("scheduler: create the session's %s database disk: %w", profile.Name, err)
-		}
+	if len(profile.VMState) == 0 {
+		return nil, nil
 	}
-	for i, state := range profile.VMState {
+	dir := filepath.Join(s.vmDatabasesRoot(), string(run))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("scheduler: create the session's %s database disk: %w", profile.Name, err)
+	}
+	numbered, err := readStateDirs(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	listed := len(numbered)
+	var mounts []runtime.Mount
+	for _, state := range profile.VMState {
 		if err := s.cfg.Homes.PrepareLoginMountpoint(member, state.Dir, true); err != nil {
 			return nil, fmt.Errorf("scheduler: %w", err)
+		}
+		i := slices.Index(numbered, state.Dir)
+		if i < 0 {
+			i, numbered = len(numbered), append(numbered, state.Dir)
 		}
 		target := path.Join(home, state.Dir)
 		mounts = append(mounts, runtime.Mount{
@@ -99,6 +177,11 @@ func (s *Scheduler) vmStateMounts(run domain.RunID, member domain.MemberID, prof
 		}
 		if _, set := env[state.Env]; state.Env != "" && !set {
 			env[state.Env] = path.Join(target, state.File)
+		}
+	}
+	if len(numbered) > listed {
+		if err := writeStateDirs(dir, numbered); err != nil {
+			return nil, err
 		}
 	}
 	return mounts, nil

@@ -170,7 +170,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 			t.Fatalf("the assistant can write %s", p)
 		}
 	}
-	assistant.want(t, "cat /etc/claude-code/managed-settings.json; ls -A /etc/codex", `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}`)
+	assistant.want(t, "cat /etc/claude-code/managed-settings.json; ls -A /etc/codex", `{"cleanupPeriodDays":3650,"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}`)
 	for _, p := range []string{"/root/CLAUDE.md", "/root/.claude/CLAUDE.md", "/root/.claude/settings.json", "/root/.codex", "/root/.bashrc", "/root/.local"} {
 		if code, out := assistant.sh(t, "[ -e "+p+" ]"); code == 0 {
 			t.Errorf("%s from the member's home is visible to the assistant: %s", p, out)

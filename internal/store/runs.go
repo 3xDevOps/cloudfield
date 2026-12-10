@@ -573,6 +573,66 @@ func (d *DB) SetRunAgentSession(ctx context.Context, id domain.RunID, session st
 	return err
 }
 
+// AgentSessionRecordedElsewhere reports whether a session other than run
+// records session as its agent's conversation.
+func (d *DB) AgentSessionRecordedElsewhere(ctx context.Context, run domain.RunID, session string) (bool, error) {
+	var found bool
+	err := d.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM `+d.runTable()+` WHERE harness_session_id = ? AND id <> ?)`, session, run).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("store: find sessions that record an agent session: %w", err)
+	}
+	return found, nil
+}
+
+// RunAgentCost is the agent's running cost the run was last charged. known
+// is false for a session from before the server recorded it, and for one
+// CopyAgentCosts has yet to fill.
+func (d *DB) RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, known bool, err error) {
+	var c sql.NullFloat64
+	err = d.db.QueryRowContext(ctx, `SELECT agent_cost FROM `+d.runTable()+` WHERE id = ?`, id).Scan(&c)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, ErrNotFound
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("store: read session agent cost: %w", err)
+	}
+	if c.Float64 < 0 {
+		return 0, false, nil
+	}
+	return c.Float64, c.Valid, nil
+}
+
+// CopyAgentCosts gives each session that predates the agent_cost column
+// its cost in costs, and leaves the rest of them with a cost that is not
+// known. The column's migration marks those sessions, so the copy happens
+// once per migration, again after a restored database migrates again.
+func (d *DB) CopyAgentCosts(ctx context.Context, costs map[domain.RunID]float64) error {
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		for id, cost := range costs {
+			if _, err := tx.ExecContext(ctx, `UPDATE runs SET agent_cost = ? WHERE id = ? AND agent_cost = -1`, cost, id); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE runs SET agent_cost = NULL WHERE agent_cost = -1`)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("store: copy session agent costs: %w", err)
+	}
+	return nil
+}
+
+// SetRunAgentCost updates only the run's agent_cost.
+func (d *DB) SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET agent_cost = ? WHERE id = ?`, cost, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session agent cost: %w", err)
+	}
+	return err
+}
+
 // SetRunTitle updates only the run's title, leaving all other columns
 // untouched.
 func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) error {

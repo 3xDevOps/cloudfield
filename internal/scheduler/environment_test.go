@@ -43,9 +43,9 @@ func TestBuildEnvironmentPlanMountsOnePersistentHomeFirst(t *testing.T) {
 		if planErr != nil {
 			t.Fatalf("BuildEnvironmentPlan(%q): %v", purpose, planErr)
 		}
-		wantMounts := 5
+		wantMounts := 6
 		if purpose == EnvironmentPurposeTerminal {
-			wantMounts = 6
+			wantMounts = 7
 		}
 		if len(plan.Mounts) != wantMounts {
 			t.Fatalf("purpose %q mounts = %v, want home, its pinned logins and isolated cache mount", purpose, plan.Mounts)

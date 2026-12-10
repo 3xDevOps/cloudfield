@@ -177,7 +177,9 @@ run `cfd member merge <code>` (options `--keep <member id>`, `--keep-admin`,
 discarded before you confirm. The survivor takes the other member's sessions,
 schedules, devices and accounts, and the lower of the two roles. The absorbed
 member's home moves to `<data-dir>/merged/<merge id>/home` and their private
-signing key to `signing-key` beside it. Their added Claude Code logins
+signing key to `signing-key` beside it. Their agents' conversation files are
+first copied into the survivor's home, replacing nothing there
+([privacy.md](privacy.md#agents-conversation-files)). Their added Claude Code logins
 ([agents.md](agents.md#several-logins)) move to the survivor after the
 survivor's own, off for shares and with their Automatic switch as it was, so the survivor's sessions can move onto them;
 check `cfd agent logins` afterwards. A login signed in again on a

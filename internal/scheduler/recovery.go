@@ -769,6 +769,9 @@ func (s *Scheduler) clampRetainedDeadlineLocked(r *domain.Run, sc *sidecar) erro
 // supervision. Runs recover concurrently, so one slow reconnect does not
 // hold up the others.
 func (s *Scheduler) recoverRuns(ctx context.Context) error {
+	if err := s.copyAgentCosts(ctx); err != nil {
+		return err
+	}
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
@@ -839,6 +842,31 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	// staged bridge binaries; anything they no longer name is a build no
 	// container holds.
 	s.collectStagedBridges()
+	return nil
+}
+
+// copyAgentCosts hands the cost an older server kept in each session's
+// record to the store, before anything reads a session's cost. A record
+// with no cost is a session that server had charged nothing, unless this
+// server wrote that the cost is not known.
+func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
+	files, err := os.ReadDir(s.cfg.StateDir)
+	if err != nil {
+		return fmt.Errorf("scheduler: recovery: list session records: %w", err)
+	}
+	costs := map[domain.RunID]float64{}
+	for _, f := range files {
+		if f.IsDir() || filepath.Ext(f.Name()) != ".json" {
+			continue
+		}
+		run := domain.RunID(strings.TrimSuffix(f.Name(), ".json"))
+		if sc, err := s.readSidecar(run); err == nil && !sc.AgentCostUnknown {
+			costs[run] = sc.AgentCost
+		}
+	}
+	if err := s.cfg.Store.CopyAgentCosts(ctx, costs); err != nil {
+		return fmt.Errorf("scheduler: recovery: %w", err)
+	}
 	return nil
 }
 
@@ -2244,6 +2272,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		conversationChosen: sc.ConversationChosen,
 		ownConversation:    sc.OwnConversation,
 		agentCost:          sc.AgentCost,
+		agentCostUnknown:   sc.AgentCostUnknown,
 		agentExec:          sc.AgentExec,
 		agentKeeper:        sc.AgentKeeper,
 		switchIntent:       sc.Switch,

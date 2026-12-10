@@ -675,9 +675,14 @@ type supervised struct {
 	// Enhanced host started and the agent's terminal never held: the item
 	// log shows every prompt it was sent.
 	ownConversation string
-	agentCost       float64
-	sessionMu       sync.Mutex
-	agentExec       *runtime.ExecIdentity
+	// agentCost is the agent's running cost the session was last charged,
+	// which each Enhanced open reads from the session's row.
+	// agentCostUnknown says the row has none, from before the server
+	// recorded it: the agent's next total is taken as it, charging nothing.
+	agentCost        float64
+	agentCostUnknown bool
+	sessionMu        sync.Mutex
+	agentExec        *runtime.ExecIdentity
 	// agentKeeper is how to reattach to the keeper agentExec runs, nil for
 	// an adapter an older server ran without one.
 	agentKeeper *keeperRecord
@@ -1156,6 +1161,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	if err != nil {
 		return recoveryError(ctx, fmt.Errorf("scheduler: subscribe to usage limits: %w", err))
+	}
+	if err := s.recordStateDiskDirs(ctx); err != nil {
+		_ = limits.Close()
+		return recoveryError(ctx, err)
 	}
 	if err := s.recoverRuns(ctx); err != nil {
 		_ = limits.Close()

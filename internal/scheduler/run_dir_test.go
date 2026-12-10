@@ -120,6 +120,8 @@ func sessionVMKernelArgs(spec runtime.Spec, coordDir string, checkouts int) (str
 		case runtime.MountState:
 			cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeState, Source: m.Subpath, Target: m.ContainerPath})
 			continue
+		case runtime.MountRootFile:
+			continue
 		case runtime.MountSeed:
 			for i := len(cfg.Mounts) - 1; i >= 0; i-- {
 				if rel, ok := strings.CutPrefix(m.ContainerPath, cfg.Mounts[i].Target+"/"); ok && cfg.Mounts[i].Volume == guest.VolumeState {

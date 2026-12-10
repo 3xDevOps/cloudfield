@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -239,6 +240,98 @@ func TestATerminalVMKeepsTmpOnItsDisk(t *testing.T) {
 		tmp := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/tmp" })
 		if tmp < 0 || plan.Mounts[tmp].Kind != want {
 			t.Errorf("VM %v: /tmp mount %d in %+v, want kind %q", vm, tmp, plan.Mounts, want)
+		}
+	}
+}
+
+// stateMountDirs maps each state directory the profile's mounts hold to the
+// disk's directory it is mounted from.
+func stateMountDirs(t *testing.T, e *testEnv, run domain.RunID, dirs ...string) map[string]string {
+	t.Helper()
+	profile := harness.Profile{Name: "agent"}
+	for _, dir := range dirs {
+		profile.VMState = append(profile.VMState, harness.VMState{Dir: dir})
+	}
+	mounts, err := e.sched.vmStateMounts(run, e.member.ID, profile, "/root", map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, m := range mounts {
+		got[strings.TrimPrefix(m.ContainerPath, "/root/")] = m.Subpath
+	}
+	return got
+}
+
+// A later server may reorder, extend or shorten an agent's state
+// directories while a session's disk still holds the earlier ones' data.
+func TestAStateDiskKeepsEachDirectoryInItsOwnFolder(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	const run = "run-kept"
+	disk := filepath.Join(e.sched.vmDatabasesRoot(), run)
+	for _, start := range []struct {
+		profile []string
+		want    map[string]string
+		listed  []string
+	}{
+		{[]string{".agent/db", ".agent/index"}, map[string]string{".agent/db": "0", ".agent/index": "1"}, []string{".agent/db", ".agent/index"}},
+		{[]string{".agent/new", ".agent/index", ".agent/db"}, map[string]string{".agent/new": "2", ".agent/index": "1", ".agent/db": "0"}, []string{".agent/db", ".agent/index", ".agent/new"}},
+		{[]string{".agent/new"}, map[string]string{".agent/new": "2"}, []string{".agent/db", ".agent/index", ".agent/new"}},
+		{[]string{".agent/late", ".agent/db"}, map[string]string{".agent/late": "3", ".agent/db": "0"}, []string{".agent/db", ".agent/index", ".agent/new", ".agent/late"}},
+	} {
+		if got := stateMountDirs(t, e, run, start.profile...); !maps.Equal(got, start.want) {
+			t.Errorf("profile %q mounts %v, want %v", start.profile, got, start.want)
+		}
+		if listed, err := readStateDirs(disk); err != nil || !slices.Equal(listed, start.listed) {
+			t.Errorf("after profile %q the disk lists %q, %v, want %q", start.profile, listed, err, start.listed)
+		}
+	}
+}
+
+func TestAnOlderStateDiskGetsItsListOnce(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	omp, _ := harness.Lookup("omp")
+	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-older"}
+	if err := e.db.CreateRun(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	disk, gone := e.makeStateDisk(t, r.ID), e.makeStateDisk(t, "run-gone")
+	if err := e.sched.recordStateDiskDirs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, state := range omp.VMState {
+		want = append(want, state.Dir)
+	}
+	if len(want) < 2 {
+		t.Fatalf("the omp profile has %d state directories, want several", len(want))
+	}
+	if dirs, err := readStateDirs(disk); err != nil || !slices.Equal(dirs, want) {
+		t.Errorf("listed %q, %v, want %q", dirs, err, want)
+	}
+	if _, err := os.Stat(filepath.Join(gone, stateDirsFile)); !os.IsNotExist(err) {
+		t.Errorf("the disk of a deleted session got a list: %v", err)
+	}
+	// A list that differs from the profile shows the next start keeps it.
+	slices.Reverse(want)
+	if err := writeStateDirs(disk, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.recordStateDiskDirs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if dirs, err := readStateDirs(disk); err != nil || !slices.Equal(dirs, want) {
+		t.Errorf("the second start listed %q, %v, want %q kept", dirs, err, want)
+	}
+	mounts, err := e.sched.vmStateMounts(r.ID, e.member.ID, omp, "/root", map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mounts {
+		if m.Kind == runtime.MountState && m.Subpath != strconv.Itoa(slices.Index(want, strings.TrimPrefix(m.ContainerPath, "/root/"))) {
+			t.Errorf("state mount %+v, want it numbered by the disk's list %q", m, want)
 		}
 	}
 }
