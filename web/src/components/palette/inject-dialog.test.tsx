@@ -95,7 +95,7 @@ describe('inject dialog receipts', () => {
   })
 
   it('says a message held for a Standard session whose agent is not running is queued for that cause', async () => {
-    useStore.setState({ runs: { run_1: toRecord(run({ id: 'run_1', mode: 'tui', status: 'needs-attention', conversation_error: 'the agent exited with code 0; its terminal runs a shell' })) } })
+    useStore.setState({ runs: { run_1: toRecord(run({ id: 'run_1', mode: 'tui', status: 'needs-attention', conversation_error: 'the agent exited with code 0' })) } })
     injectMocks.runInject.mockResolvedValue({ message: roomMessage({ state: 'sent', agent_delivery: 'queued' }), receipt: 'sent', outcome: 'queued' })
     render(<InjectDialog />)
 

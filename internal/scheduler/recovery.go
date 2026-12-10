@@ -556,6 +556,12 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	s.mu.Unlock()
 	s.acp.reportOpenError(run)
 	s.syncWoken(ctx, entry)
+	// A terminal that came back as a shell parked the session since.
+	if s.agentNotRunning(run) {
+		if shown, gerr := s.cfg.Store.GetRun(ctx, run); gerr == nil {
+			runningRow = *shown
+		}
+	}
 	// A restore the agent refused set its error while the session was still
 	// closed, which publishes nothing.
 	if asleep || s.conversationWaits(run) {

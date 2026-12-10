@@ -369,7 +369,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         onFocusChange={onFocusChange}
         onSend={send}
         onEscape={onEscape}
-        placeholder={notFinishedYet(run) ? 'Say what is left to do' : 'Message the agent'}
+        placeholder={agentNotRunning(run) ? 'Your message waits until the agent runs again' : notFinishedYet(run) ? 'Say what is left to do' : 'Message the agent'}
         describedBy={hintID}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}

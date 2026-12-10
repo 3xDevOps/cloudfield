@@ -305,7 +305,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
         </>
       }
-      status={row.behindTurnSince ? `Queued behind a turn running since ${clockTime(row.behindTurnSince)}` : heldForAgent && 'Queued: the agent is not running'}
+      status={row.behindTurnSince ? `Queued behind a turn running since ${clockTime(row.behindTurnSince)}` : heldForAgent && 'Sends when the agent runs again'}
     >
       <span ref={text}>{body}</span>
       {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}

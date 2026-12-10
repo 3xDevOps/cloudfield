@@ -1009,8 +1009,12 @@ func TestABootWithNoRecordedConversationIsAShellWithALine(t *testing.T) {
 			}
 			// What the supervisor of a boot with no command writes.
 			e.sup.setState("shell\n")
-			if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+			reply, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID)
+			if err != nil {
 				t.Fatalf("Relaunch: %v", err)
+			}
+			if reply.Status != domain.RunNeedsAttention || reply.Reason != agentNotRunningReason+tc.why {
+				t.Fatalf("Relaunch answered %s (%q), want the row that says no agent runs", reply.Status, reply.Reason)
 			}
 			if command := sr.command(e.cid(t, run.ID)); !slices.Equal(command, wrapShell(coordtransport.CloudfieldMountDir, tc.line)) {
 				t.Fatalf("the VM starts from its disk with %q, want a login shell under %q", command, tc.line)

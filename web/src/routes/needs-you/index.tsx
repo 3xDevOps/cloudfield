@@ -38,6 +38,7 @@ import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
+import { useAgentAction } from '@/routes/run/agent-callout'
 import { alwaysOffer, pageAnswerableKinds, toolRequest } from '@/routes/run/auto-allow'
 import { AlwaysAllowChoices, type AlwaysRead, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
@@ -403,6 +404,24 @@ function stalledAction(rule: string, run: RunRecord | undefined): PrimaryAction 
   return run || rule === 'owed-wake' ? { kind: 'reply', label: 'Reply' } : openAction
 }
 
+/** Resume where the session's header offers it, on Terminal, where the start shows; otherwise the row's own action. */
+function ConversationAction({ run, label, onOpen }: { run: RunRecord; label: string; onOpen: () => void }) {
+  const navigate = useStore((s) => s.navigate)
+  const start = useAgentAction(run)
+  if (start?.label !== 'Resume') return <RequestAction label={label} onClick={onOpen} />
+  return (
+    <RequestAction
+      label="Resume"
+      disabled={start.disabled}
+      onClick={() => {
+        const route = runRoute(run.id, 'terminal')
+        navigate(route.name, route.params, { remember: false })
+        start.act()
+      }}
+    />
+  )
+}
+
 function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
@@ -450,7 +469,9 @@ function AttentionCard({ item }: { item: AttentionItem }) {
             {refused ? <InlineAnswer key={item.kind}>{(onError) => <Reply item={item} onError={onError} refused onOpen={openAction} />}</InlineAnswer>
               : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : (
               <RequestActions>
-                <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />
+                {run && item.kind === 'conversation'
+                  ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
+                  : <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />}
               </RequestActions>
             )}
           </RequestFooter>

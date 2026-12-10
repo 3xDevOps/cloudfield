@@ -1036,6 +1036,10 @@ cfd session conversation <session-id> retry
 cfd session conversation <session-id> new
 ```
 
+On a paused session, a refused `cfd session conversation` names
+`cfd resume <session-id>` in their place: both are refused until the session
+is un-paused.
+
 Both call `run.conversation`
 ([local-gateway.md](local-gateway.md#enhanced-session-methods)), which needs the
 permission to steer the session. Each prints which conversation opened:

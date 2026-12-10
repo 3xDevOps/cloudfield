@@ -185,7 +185,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	// session says its agent is not running.
 	att.waitOutput(t, "[cloudfield] the agent exited with code 0. This terminal is now a shell in /workspace.")
 	waitEvent(t, sub, &seen, "run.status needs-attention", statusOf(domain.RunNeedsAttention))
-	const exited = "the agent exited with code 0; its terminal runs a shell"
+	const exited = "the agent exited with code 0; no conversation was recorded"
 	var active protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &active); err != nil {
 		t.Fatalf("run.get after the agent's exit: %v", err)

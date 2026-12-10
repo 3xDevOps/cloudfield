@@ -101,7 +101,7 @@ describe('the header state of a session whose conversation the agent did not res
   })
 
   it('keeps Agent not running for a Standard session, once', () => {
-    const exited = 'the agent exited with code 0; its terminal runs a shell'
+    const exited = 'the agent exited with code 0'
     const shell = { ...record, mode: 'tui', acp: false, state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited } as const
     render(<StateLine run={shell} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Agent not running')
@@ -136,7 +136,7 @@ describe('the phone Changes tab', () => {
 })
 
 describe('the header of a Standard session whose agent is not running', () => {
-  const exited = 'the agent exited with code 0; its terminal runs a shell'
+  const exited = 'the agent exited with code 0'
   const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
   const agent = { hasAgentTerminal: true } as AgentTerminal
   let identity = 0
@@ -170,15 +170,17 @@ describe('the header of a Standard session whose agent is not running', () => {
     await waitFor(() => expect(header.result.current).toMatchObject({ label: 'Resume', disabled: true }))
   })
 
-  it('offers Start a new conversation where Cloudfield cannot bring the conversation back, after the person confirms it', async () => {
+  it('offers New conversation where Cloudfield cannot bring the conversation back, after the person confirms it', async () => {
     const start = vi.spyOn(api, 'runConversation').mockResolvedValue({})
     seed({ conversation_resumable: undefined })
     const header = primary()
-    expect(header.result.current?.label).toBe('Start a new conversation')
+    expect(header.result.current?.label).toBe('New conversation')
     render(<HeaderNewConversation run={useStore.getState().runs.run_1!} />)
     act(() => header.result.current!.act())
     expect(nav.go).not.toHaveBeenCalled()
     const dialog = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    expect(dialog.textContent).toContain("This ends the shell in the agent's terminal")
+    expect(dialog.textContent).not.toContain('timeline')
     expect(start).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start a new conversation' }))
     await waitFor(() => expect(start).toHaveBeenCalledWith('run_1', 'new'))

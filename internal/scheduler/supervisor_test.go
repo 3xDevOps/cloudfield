@@ -249,8 +249,11 @@ func TestSupervisorGivesTheTerminalToACommandStartedOverTheShell(t *testing.T) {
 			if err := os.WriteFile(next, []byte("# n1\n"+body), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := p.cmd.Process.Signal(syscall.SIGALRM); err != nil {
-				t.Fatal(err)
+			// The server's swap, not one signal: bash only notes a SIGHUP
+			// that lands as it returns to its prompt, and ends at its next
+			// input or the swap's second signal.
+			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
+				t.Fatalf("the swap: %v: %s", err, out)
 			}
 			p.waitForOutput(t, "agent-back")
 			if _, err := p.master.Write([]byte("typed-to-the-agent\n")); err != nil {
@@ -533,5 +536,114 @@ func TestNextCommandReadsTheInstructionArgumentAsItRuns(t *testing.T) {
 				t.Fatalf("%s under %s: argv %q, want %q", tc.name, shell, got, tc.want)
 			}
 		}
+	}
+}
+
+// The server's swap runs as the session user, who may not signal PID 1
+// where that is not the supervisor, as in a VM: it signals the supervisor
+// itself, and finds one an older server started, which wrote no process id
+// file, by its command line.
+func TestSwapSignalsASupervisorThatIsNotPID1(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root may signal PID 1, which a swap that fell back to it would")
+	}
+	for name, pidFile := range map[string]bool{"with its process id file": true, "started by an older server": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+			p := startTestPTYProcess(t, supervisorCommand(next, state, "", "", nil))
+			defer func() {
+				_ = p.cmd.Process.Kill()
+				_ = p.master.Close()
+			}()
+			if _, err := p.master.Write([]byte("printf 'shell-%s\\n' up\n")); err != nil {
+				t.Fatal(err)
+			}
+			p.waitForOutput(t, "shell-up")
+			if !pidFile {
+				if err := os.Remove(state + ".pid"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(next, []byte("# n1\nprintf 'agent-%s\\n' up; exec sleep 3603\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
+				t.Fatalf("the swap: %v: %s", err, out)
+			}
+			p.waitForOutput(t, "agent-up")
+			if got, _ := os.ReadFile(state); string(got) != "n1 started\n" {
+				t.Fatalf("state after the swap = %q", got)
+			}
+		})
+	}
+}
+
+// A terminal that boots as a login shell says so before the supervisor does
+// anything slow: with no state yet it would read as the agent running.
+func TestSupervisorSaysAShellRunsBeforeItsProbe(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+	probing, release := filepath.Join(dir, "probing"), filepath.Join(dir, "release")
+	reporter := filepath.Join(dir, "reporter")
+	script := "#!/bin/sh\n: > " + shellquote.QuoteAlways(probing) + "\nwhile [ ! -e " + shellquote.QuoteAlways(release) + " ]; do sleep 0.05; done\nexit 1\n"
+	if err := os.WriteFile(reporter, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := startTestPTYProcess(t, supervisorCommand(next, state, reporter, "", nil))
+	defer func() {
+		_ = p.cmd.Process.Kill()
+		_ = p.master.Close()
+	}()
+	waitFor(t, "the supervisor's probe", func() bool {
+		_, err := os.Stat(probing)
+		return err == nil
+	})
+	got, err := os.ReadFile(state)
+	if string(got) != "shell\n" {
+		t.Fatalf("state while the probe runs = %q, %v; want a shell", got, err)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.master.Write([]byte("printf 'shell-%s\\n' up\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.waitForOutput(t, "shell-up")
+}
+
+// The line under an agent that exited names the session's own resume
+// command where the supervisor knows the session, under either name of the
+// variable, and no command where it does not.
+func TestSupervisorExitLineNamesTheResumeCommand(t *testing.T) {
+	t.Parallel()
+	const start, end = "[cloudfield] the agent exited with code 2. This terminal is now a shell in ", " An agent you start here by hand gets no messages or status from Cloudfield."
+	for name, tc := range map[string]struct {
+		env  []string
+		want string
+	}{
+		"the new name": {[]string{"CLOUDFIELD_RUN_ID=run-7", "AETHER_RUN_ID="}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-7 on your own machine." + end},
+		"the old name": {[]string{"-u", "CLOUDFIELD_RUN_ID", "AETHER_RUN_ID=run-8"}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-8 on your own machine." + end},
+		"no session":   {[]string{"-u", "CLOUDFIELD_RUN_ID", "-u", "AETHER_RUN_ID"}, ". To start the agent again: Resume or Start a new conversation on the session page." + end},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			argv := supervisorCommand(filepath.Join(dir, "next-command"), filepath.Join(dir, "state"), "", "", []string{"/bin/sh", "-c", "exit 2"})
+			p := startTestPTYProcess(t, append(append([]string{"env"}, tc.env...), argv...))
+			defer func() {
+				_ = p.cmd.Process.Kill()
+				_ = p.master.Close()
+			}()
+			p.waitForOutput(t, end)
+			out := strings.ReplaceAll(p.output.String(), "\r\n", "\n")
+			_, line, found := strings.Cut(out, start)
+			if line, _, _ = strings.Cut(line, "\n"); !found || !strings.HasSuffix(line, tc.want) {
+				t.Fatalf("the exit line = %q, want it to end %q", out, tc.want)
+			}
+		})
 	}
 }

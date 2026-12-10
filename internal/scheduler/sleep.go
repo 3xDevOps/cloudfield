@@ -654,12 +654,19 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	return s.stopSandbox(ctx, entry, cid)
 }
 
-func (s *Scheduler) publishSleep(entry *supervised) {
+func (s *Scheduler) publishSleep(entry *supervised) { s.publishSleepAgent(entry, "") }
+
+// publishSleepAgent is publishSleep with the Standard agent's state the
+// event records, which a stopped agent sets by itself.
+func (s *Scheduler) publishSleepAgent(entry *supervised, agent string) {
 	state := s.Sleep(entry.runID)
+	if s.agentNotRunning(entry.runID) {
+		agent = events.AgentStopped
+	}
 	s.publish(context.Background(), events.Event{
 		WorkspaceID: entry.workspaceID,
 		RunID:       entry.runID,
-		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError, ConversationResumable: state.ConversationResumable},
+		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError, ConversationResumable: state.ConversationResumable, Agent: agent},
 	})
 }
 

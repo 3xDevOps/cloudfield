@@ -94,15 +94,15 @@ it('shows why a teammate message was not approved or denied on its row', () => {
   expect(screen.getByRole('alert').textContent).toBe('room message already resolved with a different outcome')
 })
 
-it('says a message held for a Standard session whose agent is not running is queued for that cause, with nothing to approve', () => {
+it('says a message held for a Standard session whose agent is not running sends when the agent runs again, with nothing to approve', () => {
   const held = roomMessage({ id: 'held', kind: 'steer_request', state: 'sent', agent_delivery: 'queued', actor_id: alice.id, body: 'rebase first' })
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice }, roomActionError: {}, roomMessages: { run_1: [held] } })
-  useStore.getState().upsertRun(run({ id: 'run_1', mode: 'tui', status: 'needs-attention', state: 'waiting', conversation_error: 'the agent exited with code 0; its terminal runs a shell' }))
+  useStore.getState().upsertRun(run({ id: 'run_1', mode: 'tui', status: 'needs-attention', state: 'waiting', conversation_error: 'the agent exited with code 0' }))
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {}, steer: { decide: vi.fn(async () => {}) } }
   const row: SessionRow = { kind: 'user', id: 'held', at: '2026-08-14T10:00:00Z', body: 'rebase first', authorID: alice.id, delivery: 'Queued' }
   render(<TimelineRow item={{ kind: 'row', key: row.id, row, open: false }} ctx={ctx} />)
-  expect(screen.getByText('Queued: the agent is not running')).toBeDefined()
+  expect(screen.getByText('Sends when the agent runs again')).toBeDefined()
   expect(screen.queryByRole('button', { name: /Approve|Deliver now|decide/ })).toBeNull()
   act(() => useStore.getState().patchRun('run_1', { conversation_error: undefined }))
-  expect(screen.queryByText('Queued: the agent is not running')).toBeNull()
+  expect(screen.queryByText('Sends when the agent runs again')).toBeNull()
 })

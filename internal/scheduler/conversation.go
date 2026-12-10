@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -21,6 +22,11 @@ func (s *Scheduler) setConversationError(entry *supervised, why string, returns 
 	s.mu.Lock()
 	changed := (entry.conversationErr != why || entry.resumable != returns) && s.runs[entry.runID] == entry
 	ending := entry.closing || entry.killRequested || entry.status.Terminal()
+	// Not an Enhanced agent taking the conversation in a switch.
+	agent := ""
+	if changed && why == "" && entry.launchMode == domain.LaunchTUI && entry.switching == "" {
+		agent = events.AgentRunning
+	}
 	var err error
 	if changed {
 		entry.conversationErr, entry.resumable = why, returns
@@ -31,7 +37,7 @@ func (s *Scheduler) setConversationError(entry *supervised, why string, returns 
 		slog.Warn("scheduler: record why the conversation is not open", "run", entry.runID, "error", err)
 	}
 	if changed && !ending {
-		s.publishSleep(entry)
+		s.publishSleepAgent(entry, agent)
 	}
 }
 
@@ -105,6 +111,7 @@ func (s *Scheduler) forgetConversation(ctx context.Context, entry *supervised, a
 // new one. It reports whether the recorded one was restored, or why no
 // conversation opened.
 func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, actor domain.MemberID, anew bool) (restored bool, err error) {
+	began := time.Now()
 	s.mu.Lock()
 	entry := s.runs[run]
 	asleep := entry != nil && entry.launchMode == domain.LaunchTUI && entry.spare == nil && !entry.asleepSince.IsZero() && !entry.retained
@@ -146,10 +153,22 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	case entry.launchMode == domain.LaunchTUI:
 		standard = true
 	}
+	// This call's wake started the agent on the recorded conversation from
+	// the sandbox's disk, as Resume's does: that was the retry.
+	booted := !anew && entry.agentStartedAt.After(began)
 	s.mu.Unlock()
 	switch {
 	case refusal != nil:
 		return false, refusal
+	case standard && booted:
+		runs, syncErr := s.syncTerminal(ctx, entry)
+		switch {
+		case syncErr != nil:
+			return false, fmt.Errorf("%w: %w", ErrInvalidTransition, syncErr)
+		case !runs:
+			return false, fmt.Errorf("%w: the session started from its disk on the conversation it records: %s", ErrInvalidTransition, s.Sleep(run).ConversationError)
+		}
+		return true, nil
 	case standard:
 		if err = s.startAgent(ctx, entry, actor, anew); err != nil {
 			return false, err
