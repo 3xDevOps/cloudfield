@@ -219,6 +219,10 @@ func TestInsightsGet(t *testing.T) {
 	if perr != nil {
 		t.Fatalf("insights.get bob: %+v", perr)
 	}
+	bobsByAlice, perr := get(alice, with(func(p *protocol.InsightsParams) { p.Scope, p.MemberID = "everyone", string(bob) }))
+	if perr != nil {
+		t.Fatalf("insights.get everyone member bob: %+v", perr)
+	}
 	betaOnly, perr := get(alice, with(func(p *protocol.InsightsParams) { p.WorkspaceID = string(beta) }))
 	if perr != nil {
 		t.Fatalf("insights.get beta: %+v", perr)
@@ -317,6 +321,11 @@ func TestInsightsGet(t *testing.T) {
 		{"bob recent", recentIDs(bobs.Recent), []string{"top5"}},
 		{"bob pull requests", bobs.PullRequests, protocol.InsightsPullRequests{}},
 		{"bob needs you", bobs.NeedsYou, 1},
+		{"bob by alice totals", bobsByAlice.Totals, bobs.Totals},
+		{"bob by alice cost", bobsByAlice.Cost, bobs.Cost},
+		{"bob by alice heatmap", bobsByAlice.Heatmap, bobs.Heatmap},
+		{"bob by alice recent", recentIDs(bobsByAlice.Recent), []string{"top5"}},
+		{"bob by alice members", len(bobsByAlice.Outcomes.Members), 1},
 
 		{"workspace filter", betaOnly.Totals, protocol.InsightsTotals{Launched: 1, Active: 1}},
 	}
@@ -360,6 +369,7 @@ func TestInsightsGet(t *testing.T) {
 		"unknown time zone": with(func(p *protocol.InsightsParams) { p.TimeZone = "Mars/Olympus_Mons" }),
 		"local time zone":   with(func(p *protocol.InsightsParams) { p.TimeZone = "Local" }),
 		"bad scope":         with(func(p *protocol.InsightsParams) { p.Scope = "all" }),
+		"member with mine":  with(func(p *protocol.InsightsParams) { p.MemberID = string(bob) }),
 		"bad from":          with(func(p *protocol.InsightsParams) { p.From = "2026-03-07" }),
 		"unstorable dates": with(func(p *protocol.InsightsParams) {
 			p.From, p.To = "2263-01-01T00:00:00Z", "2263-01-02T00:00:00Z"

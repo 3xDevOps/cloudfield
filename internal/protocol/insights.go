@@ -9,12 +9,18 @@ const (
 	InsightsScopeEveryone = "everyone"
 )
 
+// FeatureInsightsMember marks a server whose insights.get takes member_id.
+// An older server ignores it and answers for everyone.
+const FeatureInsightsMember = "insights-member"
+
 // InsightsParams selects the range [from, to), at most 400 days, the
 // scope, and the IANA time zone days are bucketed in ("" is UTC). An empty
-// workspace_id selects every workspace.
+// workspace_id selects every workspace. member_id, with scope "everyone",
+// keeps one member's runs in the workspaces the caller reaches.
 type InsightsParams struct {
 	WorkspaceID string `json:"workspace_id"`
 	Scope       string `json:"scope"`
+	MemberID    string `json:"member_id,omitempty"`
 	From        string `json:"from"`
 	To          string `json:"to"`
 	TimeZone    string `json:"time_zone"`

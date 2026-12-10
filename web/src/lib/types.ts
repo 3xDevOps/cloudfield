@@ -667,6 +667,8 @@ export interface UsageResult {
 export interface InsightsParams {
   workspace_id: string
   scope: 'mine' | 'everyone'
+  /** With scope everyone: one member's sessions. Sent only to a server with the insights-member feature. */
+  member_id?: string
   from: string
   to: string
   time_zone: string

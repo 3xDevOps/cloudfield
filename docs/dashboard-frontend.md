@@ -7536,8 +7536,11 @@ section loads, fails and retries on its own.
   above the content instead of sitting in the header. Sessions in **Needs you**
   follow as a link to the Board.
 - **My statistics** and **Team statistics.** Two sections with the same
-  layout, mine first. Each has three `StatTile`s and one chart; until they load, four tile skeletons
-  and a chart skeleton stand in:
+  layout, mine first. Each has four `StatTile`s and one chart; until they load, four tile skeletons
+  and a chart skeleton stand in. On a server whose `server.info` `features`
+  lists `insights-member`, Team statistics has a **Member** select (Everyone,
+  then every member who is not pending, by name); choosing one reads
+  `scope: "everyone"` with that `member_id`. The choice lasts while the page is open:
   - *Sessions completed*: `outcomes.runs.done`, with the failed and
     abandoned counts below. Every number is from `outcomes`, work
     that finished in the window, so the box and the chart agree.
@@ -7548,6 +7551,9 @@ section loads, fails and retries on its own.
   - *Total tokens used*: `cost.total_tokens` as "100K tokens", with the
     harness at the head of `cost.by_agent` and its share, rounded down
     ("Claude Code used 56% of the 100K tokens") and how many sessions reported no tokens.
+  - *Estimated cost*: `cost.cost_usd`, "at least $4.12" while some session
+    is unmetered, a dash when none reported cost, and "3 of 9 sessions
+    reported cost" below.
 - **Outcome chart.** One chart per section: seven day groups, each three
   bars side by side, Done, Failed and Abandoned, from `outcomes.series`. Every bar carries its
   count; the letters D, F and A under each group name its bars, and Failed is

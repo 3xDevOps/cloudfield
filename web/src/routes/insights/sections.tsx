@@ -16,10 +16,17 @@ import { useStore } from '@/store'
 import { ActivityChart } from '@/routes/insights/activity-chart'
 import { agentLabel, duration, outcome, percent, plural, sinceLabel, tokens, type SectionLoad } from '@/routes/insights/model'
 
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h2">{title}</SectionLabel>
+      {actions ? (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <SectionLabel as="h2">{title}</SectionLabel>
+          {actions}
+        </div>
+      ) : (
+        <SectionLabel as="h2">{title}</SectionLabel>
+      )}
       {children}
     </section>
   )
@@ -33,9 +40,10 @@ function Tiles({ result, agentNames }: { result: InsightsResult; agentNames: Rec
   const { success, outcomes, cost } = result
   const rate = percent(success.runs.succeeded, success.runs.finished)
   const top = cost.by_agent[0]
+  const reporting = cost.metered_runs + cost.unmetered_runs
   return (
     <div className="@container">
-      <div className="grid grid-cols-1 gap-3 @min-[30rem]:grid-cols-2 @min-[64rem]:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 @min-[30rem]:grid-cols-2 @min-[64rem]:grid-cols-4">
         <StatTile label="Sessions completed" value={plural(outcomes.runs.done, 'session')}>
           <span>{plural(outcomes.runs.failed, 'session')} failed, {plural(outcomes.runs.abandoned, 'session')} abandoned</span>
         </StatTile>
@@ -50,6 +58,9 @@ function Tiles({ result, agentNames }: { result: InsightsResult; agentNames: Rec
           )}
           {cost.unmetered_runs > 0 && <span>{plural(cost.unmetered_runs, 'session')} did not report tokens</span>}
         </StatTile>
+        <StatTile label="Estimated cost" value={cost.metered_runs === 0 ? '—' : cost.unmetered_runs > 0 ? `at least ${money.format(cost.cost_usd)}` : money.format(cost.cost_usd)}>
+          <span>{reporting === 0 ? 'No sessions ended' : `${cost.metered_runs} of ${plural(reporting, 'session')} reported cost`}</span>
+        </StatTile>
       </div>
     </div>
   )
@@ -57,12 +68,14 @@ function Tiles({ result, agentNames }: { result: InsightsResult; agentNames: Rec
 
 export function StatsSection({
   title,
+  actions,
   load,
   onRetry,
   team,
   agentNames,
 }: {
   title: string
+  actions?: ReactNode
   load: SectionLoad
   onRetry: () => void
   team: boolean
@@ -70,10 +83,10 @@ export function StatsSection({
 }) {
   const skeleton = useDelayed(load.kind === 'loading')
   return (
-    <Section title={title}>
+    <Section title={title} actions={actions}>
       {load.kind === 'loading' && skeleton && (
         <div aria-hidden className="@container flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-3 @min-[64rem]:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 @min-[64rem]:grid-cols-4">
             {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28 rounded-panel" />)}
           </div>
           <Skeleton className="h-52" />

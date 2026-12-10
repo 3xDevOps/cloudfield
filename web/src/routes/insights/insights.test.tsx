@@ -4,7 +4,7 @@ import type { Api } from '@/lib/api'
 import type { InsightsParams, InsightsResult } from '@/lib/types'
 import { InsightsRoute } from '@/routes/insights'
 import { useStore } from '@/store'
-import { alice, fakeApi, insights, insightsRun, otherWorkspace, serverInfo, teamInsights, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, insights, insightsRun, otherWorkspace, serverInfo, teamInsights, workspace } from '@/test/fixtures'
 
 function seed() {
   useStore.setState({
@@ -234,14 +234,16 @@ describe('insights page', () => {
     expect(document.activeElement).toBe(screen.getByRole('img', { name: 'Wednesday, October 14, 2026: 6 sessions' }))
   })
 
-  it('keeps cost behind a collapsed disclosure and says it is a floor', async () => {
+  it('shows estimated cost as a floor in a tile and keeps its detail behind a collapsed disclosure', async () => {
     seed()
     render(<InsightsRoute params={{}} client={fakeApi()} />)
-    const toggle = await screen.findByRole('button', { name: 'Usage' })
+    const tile = await within(await screen.findByRole('region', { name: sections.mine })).findByRole('article', { name: 'Estimated cost' })
+    expect(within(tile).getByText('at least $4.12')).toBeDefined()
+    expect(within(tile).getByText('3 of 9 sessions reported cost')).toBeDefined()
+    const toggle = screen.getByRole('button', { name: 'Usage' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByText('at least $4.12')).toBeNull()
+    expect(screen.queryByText(/metered for 3 of 9 sessions/)).toBeNull()
     fireEvent.click(toggle)
-    expect(screen.getByText('at least $4.12')).toBeDefined()
     expect(screen.getByText(/metered for 3 of 9 sessions \(headless Claude reports cost; other agents do not\)/)).toBeDefined()
   })
 
@@ -252,6 +254,28 @@ describe('insights page', () => {
     expect(within(time).getByText('21m')).toBeDefined()
     expect(within(time).getByText('1h 8m')).toBeDefined()
     expect(within(time).getByText(/measured for 6 of 9 sessions; Cloudfield records this from Oct 12, 2026 on\./)).toBeDefined()
+  })
+
+  it('reads one member\'s team statistics on a server that takes member_id', async () => {
+    seed()
+    useStore.setState({ info: { ...serverInfo, member: alice, features: ['insights-member'] }, members: { [alice.id]: alice, [bob.id]: bob } })
+    const insightsGet = vi.fn(async (p: InsightsParams) => byScope(p))
+    render(<InsightsRoute params={{}} client={fakeApi({ insightsGet })} />)
+    const trigger = await within(screen.getByRole('region', { name: sections.everyone })).findByLabelText('Member')
+    expect(trigger.textContent).toBe('Everyone')
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' })
+    const option = await screen.findByRole('option', { name: bob.display_name })
+    fireEvent.pointerMove(option, { pointerType: 'mouse' })
+    fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' })
+    await waitFor(() => expect(insightsGet).toHaveBeenCalledWith(expect.objectContaining({ scope: 'everyone', member_id: bob.id })))
+    expect(insightsGet.mock.calls.filter(([p]) => p.scope === 'mine').every(([p]) => p.member_id === undefined)).toBe(true)
+  })
+
+  it('offers no member choice on a server without member_id', async () => {
+    renderPage()
+    await within(screen.getByRole('region', { name: sections.everyone })).findByRole('list', { name: 'Members' })
+    expect(screen.queryByLabelText('Member')).toBeNull()
   })
 
   it('shows the server error and retries', async () => {
@@ -269,7 +293,7 @@ describe('insights page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await within(screen.getByRole('region', { name: sections.everyone })).findByRole('list', { name: 'Members' })).toBeDefined()
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(within(screen.getByRole('region', { name: sections.mine })).getAllByRole('article')).toHaveLength(3)
+    expect(within(screen.getByRole('region', { name: sections.mine })).getAllByRole('article')).toHaveLength(4)
   })
 
   it('says so neutrally when the server predates insights', async () => {
