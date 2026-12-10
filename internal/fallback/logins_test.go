@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -216,23 +217,23 @@ func TestResolveRunLoginNeedsTheLoginShared(t *testing.T) {
 	}
 }
 
-// Reopening a session on a login whose owner keeps login rows needs, for
-// the member reopening it, the session's owner and the member whose home
+// Resuming a session on a login whose owner keeps login rows needs, for
+// the member resuming it, the session's owner and the member whose home
 // it mounts, the login on for shares and automatic unless they own it. An
 // owner who keeps no rows has only the default login, which needs the
-// reopening member's share alone, as before logins existed.
-func TestResolveRunRelaunchChecksEveryMemberAndBothSwitches(t *testing.T) {
+// resuming member's share alone, as before logins existed.
+func TestResolveRunResumeChecksEveryMemberAndBothSwitches(t *testing.T) {
 	w := newLoginWorld(t, "Ada/work")
 	ctx := context.Background()
 	lena, ada, bo := w.ids["Lena"], w.ids["Ada"], w.ids["Bo"]
 	onAdasDefault := &domain.Run{MemberID: lena, AccountMemberID: ada, Harness: "claude"}
-	if err := ResolveRunRelaunch(ctx, w.db, lena, onAdasDefault, nil); err != nil {
+	if _, err := ResolveRunResume(ctx, w.db, lena, onAdasDefault, nil, nil); err != nil {
 		t.Fatalf("Lena reopening her session on Ada's default: %v", err)
 	}
 	if err := w.db.SetAgentLoginAutomatic(ctx, ada, "claude", domain.DefaultLogin, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := ResolveRunRelaunch(ctx, w.db, lena, onAdasDefault, nil); !errors.Is(err, permissions.ErrDenied) {
+	if _, err := ResolveRunResume(ctx, w.db, lena, onAdasDefault, nil, nil); !errors.Is(err, permissions.ErrDenied) {
 		t.Fatalf("Lena reopening on Ada's default, automatic off: %v; want denied", err)
 	}
 	if err := w.db.SetAgentLoginAutomatic(ctx, ada, "claude", domain.DefaultLogin, true); err != nil {
@@ -241,15 +242,56 @@ func TestResolveRunRelaunchChecksEveryMemberAndBothSwitches(t *testing.T) {
 	if _, err := w.db.RevokeAccountShare(ctx, ada, lena); err != nil {
 		t.Fatal(err)
 	}
-	if err := ResolveRunRelaunch(ctx, w.db, ada, onAdasDefault, nil); !errors.Is(err, permissions.ErrDenied) {
+	if _, err := ResolveRunResume(ctx, w.db, ada, onAdasDefault, nil, nil); !errors.Is(err, permissions.ErrDenied) {
 		t.Fatalf("Ada reopening Lena's session on her default after revoking Lena's share: %v; want denied", err)
 	}
 	onBosDefault := &domain.Run{MemberID: lena, AccountMemberID: bo, Harness: "claude"}
 	if _, err := w.db.RevokeAccountShare(ctx, bo, lena); err != nil {
 		t.Fatal(err)
 	}
-	if err := ResolveRunRelaunch(ctx, w.db, bo, onBosDefault, nil); err != nil {
+	if _, err := ResolveRunResume(ctx, w.db, bo, onBosDefault, nil, nil); err != nil {
 		t.Fatalf("Bo, who keeps no login rows, reopening Lena's session on his default: %v; want allowed, as before logins existed", err)
+	}
+}
+
+// A session whose recorded login was removed, or turned off for it, is not
+// lost: the refusal names the logins it may resume on, and a resume that
+// names one of them is taken.
+func TestResumeAcceptsAnotherLoginWhenTheRecordedOneIsGone(t *testing.T) {
+	w := newLoginWorld(t, "Lena/work", "Lena/spare", "Ada/team")
+	ctx := context.Background()
+	lena, work, spare, team := w.ids["Lena"], w.logins["Lena/work"], w.logins["Lena/spare"], w.logins["Ada/team"]
+	run := &domain.Run{MemberID: lena, HomeMemberID: lena, AccountMemberID: lena, AccountLogin: work.Login, Harness: "claude"}
+	if got, err := ResolveRunResume(ctx, w.db, lena, run, []domain.WorkspaceID{w.ws}, nil); err != nil || got != work {
+		t.Fatalf("resume on the recorded login = %s, %v; want it", got, err)
+	}
+	if err := w.db.DeleteAgentLogin(ctx, lena, "claude", work.Login); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.db.SetAgentLoginAutomatic(ctx, w.ids["Ada"], "claude", team.Login, false); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ResolveRunResume(ctx, w.db, lena, run, []domain.WorkspaceID{w.ws}, nil)
+	if !errors.Is(err, permissions.ErrDenied) || !strings.Contains(err.Error(), "was removed") {
+		t.Fatalf("resume on a removed login = %v; want denied, saying so", err)
+	}
+	listed := err.Error()[strings.Index(err.Error(), "another login: "):]
+	for name, want := range map[string]bool{
+		w.logins["Lena/default"].String(): true, spare.String() + " (spare)": true, w.logins["Ada/default"].String(): true,
+		w.logins["Bo/default"].String(): true, team.String(): false, work.String(): false,
+	} {
+		if got := slices.Contains(strings.Split(strings.TrimPrefix(listed, "another login: "), ", "), name); got != want {
+			t.Errorf("refusal %q lists %s: %v, want %v", err, name, got, want)
+		}
+	}
+	if got, err := ResolveRunResume(ctx, w.db, lena, run, []domain.WorkspaceID{w.ws}, &spare); err != nil || got != spare {
+		t.Fatalf("resume naming another of Lena's logins = %s, %v; want it taken", got, err)
+	}
+	if _, err := ResolveRunResume(ctx, w.db, lena, run, []domain.WorkspaceID{w.ws}, &team); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("resume naming a login with automatic off = %v; want denied", err)
+	}
+	if _, err := ResolveRunResume(ctx, w.db, lena, run, []domain.WorkspaceID{w.ws}, &work); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("resume naming the removed login = %v; want denied", err)
 	}
 }
 

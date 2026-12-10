@@ -439,6 +439,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		if reachErr := s.checkRunReach(ctx, run); reachErr != nil {
 			return nil, fmt.Errorf("check workspace access: %w", reachErr)
 		}
+		if shareErr := s.checkAccountShare(ctx, run); shareErr != nil {
+			return nil, shareErr
+		}
 		s.mu.Lock()
 		entry.egress = plan.Egress
 		s.mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -127,5 +128,69 @@ func TestSwitchSubscriptionLandsWhenTheLoginTurnsAutomaticOffMidMove(t *testing.
 	})
 	if row, getErr := e.db.GetRun(ctx, run.ID); getErr != nil || row.Account() != second {
 		t.Fatalf("session = %+v, %v; want it on %s", row, getErr, second)
+	}
+}
+
+// An open session whose sandbox is gone mounts no login: the login it
+// records can be removed or signed in again, its owner switches it to
+// another login by a write to its row alone, and the sandbox built for it
+// next mounts that login and holds it.
+func TestASessionWithNoSandboxDoesNotHoldItsLogin(t *testing.T) {
+	t.Parallel()
+	e, rt, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	ctx := t.Context()
+	first := domain.AccountOf(e.member.ID)
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "hold a login", "claude", domain.LaunchTUI, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startScheduler(t, e.sched)
+	inUse := func(login domain.Account) bool {
+		t.Helper()
+		var sessions map[domain.RunID]domain.MemberID
+		waitFor(t, "the sessions on the login", func() bool {
+			sessions, err = e.sched.LoginInUse(ctx, login, "claude")
+			return err == nil
+		})
+		return sessions[run.ID] == e.member.ID
+	}
+	if !inUse(first) {
+		t.Fatal("the running session does not hold the login it mounts")
+	}
+	if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the ended session's sandbox removed", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.runs[run.ID] == nil && e.rt.byName(string(run.ID)) == nil
+	})
+	failedStart(t, e.testEnv, run.ID)
+	if inUse(first) {
+		t.Fatal("an open session with no sandbox holds the login it records")
+	}
+	made := len(rt.all())
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow); err != nil {
+		t.Fatalf("switch of a session with no sandbox: %v", err)
+	}
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || row.Account() != second || row.SandboxReleasedAt == nil || len(rt.all()) != made {
+		t.Fatalf("after the switch: row %+v, %v, %d sandboxes made; want it on %s with no sandbox built", row, err, len(rt.all())-made, second)
+	}
+	if segments, segErr := e.db.ListRunAccountSegments(ctx, run.ID); segErr != nil || len(segments) != 2 || segments[1].Reason != store.RunAccountManualReason {
+		t.Fatalf("account segments = %+v, %v; want the owner's switch recorded", segments, segErr)
+	}
+	if inUse(second) {
+		t.Fatal("a session with no sandbox holds the login it was switched to")
+	}
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow); err == nil || !strings.Contains(err.Error(), "already on that subscription") {
+		t.Fatalf("switch to the login the session is on = %v; want refused", err)
+	}
+	if err = e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	if !e.mountsLogin(t, e.rt.byName(string(run.ID)).spec, second) || !inUse(second) {
+		t.Fatal("the sandbox built after the switch does not mount and hold the chosen login")
 	}
 }

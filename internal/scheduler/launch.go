@@ -17,7 +17,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -563,13 +562,8 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		if planErr = s.checkRunReach(ctx, run); planErr != nil {
 			return nil, fmt.Errorf("check workspace access: %w", planErr)
 		}
-		if run.AccountMember() != run.HomeMember() {
-			if planErr = s.resolveRunAccount(ctx, run); planErr != nil {
-				return nil, fmt.Errorf("check the account share: %w", planErr)
-			}
-			if planErr = fallback.ResolveLoginUse(ctx, s.cfg.Store, run.HomeMember(), run.Account(), run.Harness, runWorkspaces(run)); planErr != nil {
-				return nil, fmt.Errorf("check the account share: %w", planErr)
-			}
+		if planErr = s.checkAccountShare(ctx, run); planErr != nil {
+			return nil, planErr
 		}
 		if entry.spare != nil {
 			// Before the start adds what is the run's own to the plan. An

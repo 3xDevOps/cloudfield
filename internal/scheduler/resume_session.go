@@ -21,6 +21,11 @@ type ResumeOptions struct {
 	// Allowed is asked, with the session's row as it ended, before anything
 	// of the session is written. Its error refuses the resume.
 	Allowed func(ended *domain.Run) error
+	// Account, when set, is the login the session's sandbox mounts from now
+	// on, in place of the one it records. The caller checked that the
+	// session may use it. A sandbox the session kept mounts the old login,
+	// so a resume on another one builds a new sandbox.
+	Account *domain.Account
 }
 
 // Relaunch is ResumeSession with nothing more to check.
@@ -67,17 +72,36 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			return nil, err
 		}
 	}
+	var login *resumeLogin
+	if opts.Account != nil && *opts.Account != old.Account() {
+		login = &resumeLogin{account: *opts.Account}
+		if login.perUse, err = s.LoginPerUse(ctx, old.HomeMember(), login.account, old.Harness); err != nil {
+			return nil, err
+		}
+	}
 	entry, err := s.keptSandbox(ctx, old)
 	if err != nil {
 		return nil, err
 	}
-	if entry != nil {
+	switch {
+	case entry != nil && login != nil:
+		if err = s.expireRetained(ctx, entry); err != nil {
+			return nil, err
+		}
+	case entry != nil:
 		reopened, keptErr := s.resumeKept(ctx, old, entry, actor)
 		if !errors.Is(keptErr, errSandboxMissing) {
 			return reopened, keptErr
 		}
 	}
-	return s.resumeFresh(ctx, run, actor)
+	return s.resumeFresh(ctx, run, actor, login)
+}
+
+// resumeLogin is a login a resume moves a session to, and whether it is billed
+// per use.
+type resumeLogin struct {
+	account domain.Account
+	perUse  bool
 }
 
 // keptSandbox is the record of the sandbox ended session old kept, when it
@@ -465,7 +489,8 @@ func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 // its intent is on disk before the row is claimed, so a crash between the
 // two finds an intent on an ended session and never an open row with
 // nothing. The call takes the launch's admission and hands it to the build.
-func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+// login, when set, is written to the reopened row for the build to mount.
+func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin) (*domain.Run, error) {
 	admitted, err := s.admitStart(ctx)
 	if err != nil {
 		return nil, err
@@ -536,6 +561,14 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 			slog.Warn("scheduler: supersede the resumed session's last report", "run", run, "error", err)
 		}
 	}
+	if login != nil {
+		if _, err = s.cfg.Store.SetRunAccount(ctx, run, login.account, login.perUse, store.RunAccountManualReason, now); err != nil {
+			s.sandboxGone(entry, fmt.Errorf("record the session's login: %w", err))
+			s.handBackClaim(entry)
+			return s.freshen(ctx, open), nil
+		}
+		s.publishAccount(ctx, run, latest.Account())
+	}
 	s.publishSleep(entry)
 	s.goBuild(entry)
 	return s.freshen(ctx, open), nil
@@ -548,15 +581,20 @@ func (s *Scheduler) goBuild(entry *supervised) {
 		if err := s.wake(context.WithValue(s.superCtx, resuming{}, true), entry); err != nil {
 			slog.Info("scheduler: the sandbox of a resumed session did not start", "run", entry.runID, "error", err)
 		}
-		// A build that never ran hands back the admission it was given.
-		s.mu.Lock()
-		claim := entry.startClaim
-		entry.startClaim = nil
-		s.mu.Unlock()
-		if claim != nil {
-			claim()
-		}
+		s.handBackClaim(entry)
 	})
+}
+
+// handBackClaim lets go of the admission a resume took for the build of
+// entry's sandbox, when no build ran to take it over.
+func (s *Scheduler) handBackClaim(entry *supervised) {
+	s.mu.Lock()
+	claim := entry.startClaim
+	entry.startClaim = nil
+	s.mu.Unlock()
+	if claim != nil {
+		claim()
+	}
 }
 
 // closeNoSandboxLocked closes entry's open session, which has no sandbox,

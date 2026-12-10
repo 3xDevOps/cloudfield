@@ -548,8 +548,10 @@ func loginOf(id domain.LoginID) domain.LoginID {
 
 // LoginInUse lists, with the member who owns each, the sessions of agent a
 // removal of an added login or a sign-in again of the default login must
-// wait for: those on it that have not ended, those a move is taking to it,
-// and the subsessions queued or launching with it recorded as their login.
+// wait for: those on it that have not ended and hold a sandbox, those a move
+// is taking to it, and the subsessions queued or launching with it recorded
+// as their login. An open session with no sandbox mounts no login; a build
+// claims its sandbox on the row before it mounts one.
 // A queued subsession that inherits a default login records it as
 // domain.DefaultLogin, not the "" a default-login account holds, so it is
 // not listed for the default login. Another agent's sessions on the
@@ -581,7 +583,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 	}
 	inUse := make(map[domain.RunID]domain.MemberID)
 	for _, r := range runs {
-		if r.Account() == account && r.Harness == agent && !r.Spare {
+		if r.Account() == account && r.Harness == agent && !r.Spare && r.SandboxReleasedAt == nil {
 			inUse[r.ID] = r.MemberID
 		}
 	}
