@@ -1573,6 +1573,8 @@ export interface RunPatch {
   /** The tree of the commit the run forked from; present on renders without
    * `from`. Passed as `from` it diffs the run's current state against its start. */
   fork_tree?: string
+  /** On renders without `to`, the `left_out` of the checkout's newest `run.diff`. */
+  left_out?: RunDiffPayload['left_out']
 }
 
 /** One immediate child returned by files.tree or home.tree. Only home.tree

@@ -320,6 +320,8 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 		}
 		huge := filepath.Join(p.checkout, "huge.bin")
 		bigFile(t, huge, gitengine.MaxSnapshotInputBytes+1<<20, "pinned")
+		// Tracked, so the guest counts it rather than leave it out.
+		runGit(t, p.checkout, "add", "huge.bin")
 		blob := runGit(t, p.checkout, "hash-object", "huge.bin")
 		limit := fmt.Sprintf("over the limit of %d bytes", gitengine.MaxSnapshotInputBytes)
 		deadline := time.After(30 * time.Second)
@@ -514,11 +516,14 @@ func TestVMCountAcrossVersions(t *testing.T) {
 		if _, err := p.git.Stage(ctx, stage); err == nil || !strings.Contains(err.Error(), "update the Cloudfield server") {
 			t.Fatalf("evidence past the limit for an old server = %v, want a refusal naming the update", err)
 		}
-		// The guest's own diff watch, too, counts every blob rather than ask.
+		// The guest's own diff watch, too, counts every blob rather than ask,
+		// but leaves out an untracked file over the limit with no question.
 		bigFile(t, filepath.Join(p.guestDir, "snapshot.part"), gitengine.MaxSnapshotInputBytes+1<<20, "old server snapshot")
 		if err := os.Rename(filepath.Join(p.guestDir, "snapshot.part"), filepath.Join(p.checkout, "snapshot.bin")); err != nil {
 			t.Fatal(err)
 		}
+		p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.LeftOut != nil })
+		runGit(t, p.checkout, "add", "snapshot.bin")
 		gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.NotCurrent != nil })
 		if !strings.Contains(gap.NotCurrent.Reported, "exceeds storage limit") {
 			t.Fatalf("snapshot past the limit for an old server = %+v, want the diff not current for its size", gap.NotCurrent)

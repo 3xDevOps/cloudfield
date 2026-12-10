@@ -166,64 +166,36 @@ it('groups every repo\'s changes under All repos and opens a file in its repo', 
 const MiB = 1024 * 1024
 const leftOutIn = (scope: HTMLElement) => within(scope).queryByText('Left out of the diff')?.closest('[role=status]')?.textContent
 
-it('names what an extra repo\'s newest snapshot left out until one leaves nothing out', async () => {
+function leftOut(byRepo: Record<string, string>) {
+  vi.mocked(api.runPatch).mockImplementation(async (runID, _range, repo) => ({
+    run_id: runID, base: 'basesha0', patch: repo === docs.id ? docsPatch : primaryPatch, truncated: false,
+    ...(byRepo[repo ?? ''] && { left_out: [{ path: byRepo[repo ?? '']!, size: 200 * MiB }] }),
+  }))
+}
+
+it('names what an extra repo\'s patch left out until a refetched one leaves nothing out', async () => {
+  leftOut({ [docs.id]: 'data/dump.sql' })
   seed({ repo: docs.id })
+  useStore.setState({ connection: 'live' })
   renderDiff()
-  await screen.findByRole('region', { name: 'guide.md' })
+  await waitFor(() => expect(leftOutIn(document.body)).toContain('data/dump.sql\u00a0· 200 MiB'))
 
-  act(() => useStore.getState().noteRepoDiff(multi.id, docs.id, [{ path: 'data/dump.sql', size: 200 * MiB }]))
-  expect(leftOutIn(document.body)).toContain('data/dump.sql\u00a0· 200 MiB')
-
-  act(() => useStore.getState().noteRepoDiff(multi.id, docs.id, undefined))
-  expect(leftOutIn(document.body)).toBeUndefined()
+  leftOut({})
+  act(() => useStore.getState().noteRepoDiff(multi.id))
+  await waitFor(() => expect(leftOutIn(document.body)).toBeUndefined())
+  expect(api.workspaceTimeline).not.toHaveBeenCalled()
 })
 
-it('names under All repos what each repo\'s newest snapshot left out', async () => {
+it('names under All repos what each repo\'s patch left out', async () => {
+  leftOut({ '': 'main.bin', [docs.id]: 'docs.bin' })
   seed({ repo: 'all' })
+  useStore.setState({ connection: 'live' })
   renderDiff()
-  act(() => {
-    useStore.getState().noteDiffSnapshot(multi.id, { time: '2026-08-14T10:02:00Z', files: [], leftOut: [{ path: 'main.bin', size: 300 * MiB }] })
-    useStore.getState().noteRepoDiff(multi.id, docs.id, [{ path: 'docs.bin', size: 200 * MiB }])
-  })
-  expect(leftOutIn(await screen.findByRole('region', { name: 'main-repo' }))).toBe('Left out of the diffmain.bin\u00a0· 300 MiBUntracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice.')
-  expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('docs.bin\u00a0· 200 MiB')
+
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'main-repo' }))).toBe('Left out of the diffmain.bin\u00a0· 200 MiBUntracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice.'))
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('docs.bin\u00a0· 200 MiB'))
   expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).not.toContain('main.bin')
-})
-
-it('reads what each repo\'s newest snapshot left out after a reload', async () => {
-  const diff = (seq: number, payload: object) => ({ seq, time: '2026-08-14T10:00:00Z', type: 'run.diff', payload: { files: [], ...payload } })
-  vi.mocked(api.workspaceTimeline).mockResolvedValue({
-    events: [
-      diff(1, { repo: docs.id, left_out: [{ path: 'docs.bin', size: 200 * MiB }] }),
-      diff(2, { left_out: [{ path: 'main.bin', size: 300 * MiB }] }),
-      diff(3, { repo: docs.id, left_out: [{ path: 'newer.bin', size: 129 * MiB }] }),
-    ] as never,
-    next_seq: 4,
-    more: false,
-  })
-  seed({ repo: 'all' })
-  useStore.setState({ connection: 'live' })
-  renderDiff()
-
-  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('newer.bin\u00a0· 129 MiB'))
-  expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).not.toContain('docs.bin')
-  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'main-repo' }))).toContain('main.bin\u00a0· 300 MiB'))
-  expect(api.workspaceTimeline).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: workspace.id, run_id: multi.id, types: ['run.diff'] }))
-
-  act(() => useStore.getState().navigate('run', { runId: multi.id, view: 'changes', repo: docs.id }))
-  await screen.findByRole('region', { name: 'guide.md' })
-  expect(leftOutIn(document.body)).toContain('newer.bin\u00a0· 129 MiB')
-})
-
-it('shows the error when what a repo left out cannot be read', async () => {
-  vi.mocked(api.workspaceTimeline).mockRejectedValue(new Error('timeline: 503 Service Unavailable'))
-  seed({ repo: docs.id })
-  useStore.setState({ connection: 'live' })
-  renderDiff()
-  expect((await screen.findByRole('alert')).textContent).toBe('Untracked files left out of the diff could not be read: timeline: 503 Service Unavailable')
-
-  act(() => useStore.getState().noteRepoDiff(multi.id, docs.id, undefined))
-  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.workspaceTimeline).not.toHaveBeenCalled()
 })
 
 it('scrolls a file opened in a cached repo below the toolbar measured after mount', async () => {

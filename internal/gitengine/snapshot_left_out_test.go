@@ -195,11 +195,10 @@ func TestRestartedDiffWatchPublishesThatNothingIsLeftOut(t *testing.T) {
 	}
 }
 
-// TestCaptureLeavesOutOnlyUntrackedNewFilesAtTheSnapshotLimit stages a
-// session with a 1 MiB limit: only a snapshot leaves out a file alone over
-// it, and only one the checkout does not track and the workspace does not
-// hold.
-func TestCaptureLeavesOutOnlyUntrackedNewFilesAtTheSnapshotLimit(t *testing.T) {
+// TestCaptureLeavesOutOnlyUntrackedFilesAtTheSnapshotLimit stages a session
+// with a 1 MiB limit: only a snapshot leaves out a file alone over it, and
+// only one the checkout does not track, even when the workspace holds it.
+func TestCaptureLeavesOutOnlyUntrackedFilesAtTheSnapshotLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		prepare  func(t *testing.T, repo, checkout string)
@@ -211,7 +210,7 @@ func TestCaptureLeavesOutOnlyUntrackedNewFilesAtTheSnapshotLimit(t *testing.T) {
 		{"evidence", func(*testing.T, string, string) {}, ErrEvidenceStorageLimit, "refused"},
 		{"held by the workspace", func(t *testing.T, repo, checkout string) {
 			gitOutput(t, repo, "hash-object", "-w", filepath.Join(checkout, "new.bin"))
-		}, ErrSnapshotStorageLimit, "kept"},
+		}, ErrSnapshotStorageLimit, "left out"},
 		{"beside smaller files over the limit together", func(t *testing.T, _, checkout string) {
 			randomTestFile(t, filepath.Join(checkout, "a.bin"), 600<<10)
 			randomTestFile(t, filepath.Join(checkout, "b.bin"), 600<<10)

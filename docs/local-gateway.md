@@ -2465,7 +2465,7 @@ deletion. Published interval refs change atomically, and in-flight pins protect
 delivered endpoints across ref or event-publication failures.
 Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
 workspace repository does not already hold (evidence keeps its 64 MiB bound,
-counted the same way), and leave out an untracked file that alone passes it
+counted the same way), and leave out, unread, any untracked file over 128 MiB
 ([What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)).
 These limits do not evict history.
 A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
@@ -2573,6 +2573,13 @@ verified file list while its diff is not current.
   any render that names one.
 - `fork_tree` is the fork-point commit's tree, present on renders without
   `from`.
+- `left_out`, on renders without `to`, is the `left_out` of the newest
+  recorded `run.diff` without `not_current` of the checkout `repo` names:
+  the untracked files that snapshot, and so this patch, left out. It is
+  absent when that `run.diff` names none. A failure to read it is a `500`
+  with `-32603` and
+  `run.patch: read what the latest snapshot left out:` followed by the
+  store's error.
 - `patch` contains the complete rendered diff up to 64 MiB. An oversized
   response sets `truncated:true` and ends at a whole line. The dashboard
   renders the response inline; it does not serve repositories.

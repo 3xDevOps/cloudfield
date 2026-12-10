@@ -2993,7 +2993,7 @@ describe('connect', () => {
     await vi.waitFor(() => expect(store.getState().hydrated).toBe(true))
 
     deliver(socket, { ...statusEvent({ seq: 20 }), type: 'run.diff', payload: { files: [{ path: 'a.go', additions: 1, deletions: 0 }], tree: 'primary-tree' } })
-    deliver(socket, { ...statusEvent({ seq: 21 }), type: 'run.diff', payload: { repo: 'wsp_api', files: [{ path: 'x.go', additions: 9, deletions: 9 }, { path: 'y.go', additions: 1, deletions: 1 }], tree: 'api-tree', left_out: [{ path: 'dump.sql', size: 200 }] } })
+    deliver(socket, { ...statusEvent({ seq: 21 }), type: 'run.diff', payload: { repo: 'wsp_api', files: [{ path: 'x.go', additions: 9, deletions: 9 }, { path: 'y.go', additions: 1, deletions: 1 }], tree: 'api-tree' } })
     deliver(socket, { ...statusEvent({ seq: 22 }), type: 'git.branch', payload: { workspace_id: 'wsp_api', repo: 'wsp_api', branch: 'b', commit: 'api-sha', previous: '', forced: false } })
     await vi.waitFor(() => expect(store.getState().lastSeq).toBe(22))
 
@@ -3001,7 +3001,6 @@ describe('connect', () => {
     expect(diff.snapshots.map((snapshot) => snapshot.tree)).toEqual(['primary-tree'])
     expect(diff.anchors).toEqual([])
     expect(diff.repoRevision).toBe(1)
-    expect(diff.repoLeftOut).toEqual({ wsp_api: { files: [{ path: 'dump.sql', size: 200 }] } })
     expect(store.getState().runs.run_1.last_commit).toBe('primary-sha')
     stop()
   })

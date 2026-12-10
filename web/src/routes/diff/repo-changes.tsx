@@ -12,7 +12,7 @@ import type { PatchFile } from '@/routes/diff/parse'
 import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { ChangedFileRow, FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
-import { LeftOutNotice, useLeftOut } from '@/routes/diff/left-out'
+import { LeftOutNotice } from '@/routes/diff/left-out'
 import { collapsedByDefault, Counts, FilePatch } from '@/routes/diff/patch-view'
 import { PublishDialog } from '@/routes/diff/publish-dialog'
 import { RepoPR } from '@/routes/diff/repo-pr'
@@ -88,7 +88,6 @@ const listed = 100
 
 function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: ScopedRecord; agent: AgentTerminal; agentName: string }) {
   const patch = useRepoPatch(run.id, repo.primary ? '' : repo.workspace_id)
-  const leftOut = useLeftOut(run)
   const open = (path: string) => {
     useStore.getState().navigate('run', { runId: run.id, view: 'changes', file: path, ...(repo.primary ? {} : { repo: repo.workspace_id }) })
   }
@@ -108,7 +107,7 @@ function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: Scop
         <span className="ml-auto"><RepoPR run={run} agent={agent} agentName={agentName} /></span>
       </div>
       {patch.error && <Callout tone="failed" role="alert" className="m-2">{patch.error}</Callout>}
-      <LeftOutNotice {...leftOut} />
+      <LeftOutNotice files={patch.leftOut} />
       {patch.loading && !patch.error && <DiffSkeleton className="p-3" />}
       {!patch.loading && !patch.error && patch.files.length === 0 && <p className="p-3 text-ui text-muted">No changes yet.</p>}
       {patch.files.slice(0, listed).map((file) => (
@@ -124,7 +123,6 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
   const asked = useRunParams().file
   const data = useRepoPatch(run.id, repo.workspace_id)
   const { files } = data
-  const leftOut = useLeftOut(run)
   const ids = useId()
   const wrapping = useStore((s) => s.diffWrap)
   const coarse = useMediaQuery(coarsePointer)
@@ -198,7 +196,7 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
         </div>
         <Unplaced runID={key} files={files} scope="" />
         {data.error && <Callout tone="failed" role="alert" className="m-2">{data.error}</Callout>}
-        <LeftOutNotice {...leftOut} />
+        <LeftOutNotice files={data.leftOut} />
         {data.truncated && (
           <Callout tone="needs-you" className="m-2">The server returned an incomplete diff. Refresh it or fetch the session branch to read the complete change.</Callout>
         )}

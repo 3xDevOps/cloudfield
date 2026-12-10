@@ -92,10 +92,10 @@ func (e *Engine) snapshotLock(run domain.RunID) ctxMutex {
 // lock sets it, so a checkout removal, which deletes them under that lock,
 // cannot race a write.
 //
-// At ErrSnapshotStorageLimit it returns, rather than refuse for, the files
-// that alone pass limit and that the checkout's own index does not track:
-// the new ones when it counts, or every one, unread, when they would not
-// fit the free disk. The caller stages without them (stageCheckout).
+// At ErrSnapshotStorageLimit, once the sum passes limit, the files that
+// alone pass it and that the checkout's own index does not track are taken
+// out of the sum unread and returned: the caller stages without them
+// (stageCheckout).
 func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, checkout, index string, held heldContent, limit uint64, limitErr error, keepIDs bool) ([]treeEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -170,14 +170,12 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		total += size
 		files = append(files, treeEntry{path: path, size: size, stat: statOf(info)})
 	}
-	var leave map[string]bool
-	if limitErr == ErrSnapshotStorageLimit && total > limit {
-		if leave, err = e.untrackedOver(ctx, run, checkout, files, limit); err != nil {
-			return nil, err
-		}
-	}
 	var leftOut []treeEntry
-	if total > free {
+	if limitErr == ErrSnapshotStorageLimit && total > limit {
+		leave, leaveErr := e.untrackedOver(ctx, run, checkout, files, limit)
+		if leaveErr != nil {
+			return nil, leaveErr
+		}
 		files = slices.DeleteFunc(files, func(file treeEntry) bool {
 			if leave[file.path] {
 				leftOut = append(leftOut, file)
@@ -185,9 +183,9 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 			}
 			return leave[file.path]
 		})
-		if total > free {
-			return nil, fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
-		}
+	}
+	if total > free {
+		return nil, fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
 	}
 	if total <= limit {
 		return leftOut, nil
@@ -199,7 +197,7 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	if err != nil {
 		return nil, err
 	}
-	need, found, left, ids, err := e.newFileBytes(ctx, root, held, format, files, limit, known, leave)
+	need, found, ids, err := e.newFileBytes(ctx, root, held, format, files, limit, known)
 	if err != nil {
 		return nil, unanswered(err, limitErr, limit)
 	}
@@ -211,7 +209,7 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	if need > limit {
 		return nil, newContentError(limitErr, held, need, limit, found, true)
 	}
-	return append(leftOut, left...), nil
+	return leftOut, nil
 }
 
 // regularFile stats the regular file at path in root; nil for a missing

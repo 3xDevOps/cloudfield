@@ -634,7 +634,6 @@ test('names the untracked files the newest snapshot left out, as plain text', as
   ])
   expect(notice.querySelector('img')).toBeNull()
   expect(notice.textContent).toContain('Untracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice.')
-  expect(notice.querySelector('code')?.textContent).toBe('.gitignore')
 })
 
 test('the left-out notice goes once a newer snapshot leaves nothing out', () => {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,30 +175,35 @@ func TestCapturePreflightRefusesWhatTheDiskCannotStage(t *testing.T) {
 	}
 }
 
-// TestSnapshotLeavesOutUnreadAFileTheDiskCannotStage gives a snapshot an
-// untracked file over the free disk: it is left out without being read.
-func TestSnapshotLeavesOutUnreadAFileTheDiskCannotStage(t *testing.T) {
-	e, _, checkout, _ := preflightSession(t, "ws-disk-left", "run-disk-left")
+// TestSnapshotLeavesOutUnreadUntrackedFilesOverTheLimit gives a snapshot
+// untracked files alone over the limit, within the free disk and then one
+// past it: each is left out without being read.
+func TestSnapshotLeavesOutUnreadUntrackedFilesOverTheLimit(t *testing.T) {
+	e, _, checkout, _ := preflightSession(t, "ws-unread", "run-unread")
 	free, err := disk.Free(checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(checkout, "new.bin")
-	if err = os.Truncate(path, int64(free)+(1<<30)); err != nil {
-		t.Fatal(err)
+	var paths []string
+	for i := range 3 {
+		paths = append(paths, filepath.Join(checkout, fmt.Sprintf("big%d.bin", i)))
+		sparseFile(t, paths[i], MaxSnapshotInputBytes+1)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	stop := readsOf(t, path)
-	lock := e.snapshotLock("run-disk-left")
-	lock.Lock()
-	_, _, leftOut, err := e.stageSnapshotTreeLocked(ctx, "run-disk-left", checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
-	lock.Unlock()
-	if reads := stop(); reads != 0 {
-		t.Fatalf("the snapshot read the file it left out %d times", reads)
-	}
-	if err != nil || len(leftOut) != 1 || leftOut[0].path != "new.bin" {
-		t.Fatalf("snapshot of more than the free disk = %+v, %v; want new.bin left out", leftOut, err)
+	for _, size := range []int64{MaxSnapshotInputBytes + 1, int64(free) + (1 << 30)} {
+		if err = os.Truncate(paths[0], size); err != nil {
+			t.Fatal(err)
+		}
+		stop := readsOf(t, paths...)
+		lock := e.snapshotLock("run-unread")
+		lock.Lock()
+		_, _, leftOut, stageErr := e.stageSnapshotTreeLocked(t.Context(), "run-unread", checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
+		lock.Unlock()
+		if reads := stop(); reads != 0 {
+			t.Fatalf("with big0.bin of %d bytes the snapshot read the files it left out %d times", size, reads)
+		}
+		if stageErr != nil || len(leftOut) != len(paths) {
+			t.Fatalf("with big0.bin of %d bytes the snapshot = %+v, %v; want every big file left out", size, leftOut, stageErr)
+		}
 	}
 }
 
@@ -296,9 +302,9 @@ func TestCaptureOfASymlinkToANewFileCountsTheFile(t *testing.T) {
 	}
 }
 
-// TestFileDiffKeepsNoBlobIDs renders a Files diff that hashes new content
-// over the limit to leave it out. The diff holds no snapshot lock, so it
-// keeps no blob ids that a concurrent checkout removal could miss.
+// TestFileDiffKeepsNoBlobIDs refuses a Files diff whose new content is over
+// the limit. The diff holds no snapshot lock, so it keeps no blob ids that a
+// concurrent checkout removal could miss.
 func TestFileDiffKeepsNoBlobIDs(t *testing.T) {
 	e, checkout, _ := linkSession(t, "ws-filediff", "run-filediff")
 	path := filepath.Join(checkout, "new.bin")
@@ -309,8 +315,9 @@ func TestFileDiffKeepsNoBlobIDs(t *testing.T) {
 	if err := os.Truncate(path, MaxSnapshotInputBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	if patch, err := e.FileDiff(t.Context(), "run-filediff", "new.bin"); err != nil || patch.Text != "" {
-		t.Fatalf("Files diff of a file left out = %q, %v; want no diff", patch.Text, err)
+	gitOutput(t, checkout, "add", "new.bin")
+	if _, err := e.FileDiff(t.Context(), "run-filediff", "new.bin"); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("Files diff over the limit = %v, want ErrSnapshotStorageLimit", err)
 	}
 	e.mu.Lock()
 	kept, ok := e.captureIDs["run-filediff"]

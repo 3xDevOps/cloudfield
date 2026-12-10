@@ -6524,10 +6524,9 @@ gateway lists the `run.repos` method.
   read until the first snapshot arrives. **All repos** lists each repo's changed files under its name, branch
   and pull request; a file opens in its repo. Paths in a repo are relative to
   that repo. Each repo's **All repos** section and an extra repo's tab show
-  the primary tab's "Left out of the diff" notice for that repo, an extra
-  repo's from the newest `run.diff` whose `repo` names it; before one
-  arrives live, `readRepoLeftOut` reads it from history, and a read that
-  fails shows its error there instead.
+  the primary tab's "Left out of the diff" notice for that repo from the
+  `left_out` of the same `run.patch` reply its files come from, so it
+  changes when a `run.diff` of that repo refetches the patch.
 - **Files.** With extra repos the view gains a **Repos** strip above the tree.
   An extra repo's tree, files, saves and diffs send `workspace_id` of the
   primary plus `repo` (the server refuses another `workspace_id`), and open

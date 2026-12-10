@@ -1,5 +1,5 @@
 import type { Api } from '@/lib/api'
-import { clockTime, message } from '@/lib/format'
+import { clockTime } from '@/lib/format'
 import type { Event, FileDiffStat, GitBranchPayload, NotCurrent, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
 import type { RootStore } from '@/store'
 import type { SliceCreator } from '@/store/slice'
@@ -148,8 +148,6 @@ export interface RunDiffState {
    */
   persisted?: DiffSnapshot | null
   persistedError?: string
-  /** Per extra repo, what its newest `run.diff` left out, live or else read from history; absent until either answers. */
-  repoLeftOut: Record<string, { files?: RunDiffPayload['left_out']; error?: string }>
 }
 
 export const initialDiff: RunDiffState = {
@@ -165,7 +163,6 @@ export const initialDiff: RunDiffState = {
   fetched: -1,
   snapshots: [],
   anchors: [],
-  repoLeftOut: {},
 }
 
 const maxSnapshots = 40
@@ -182,7 +179,7 @@ export interface DiffSlice {
   applyPatch: (patch: RunPatch, revision: number, from: string) => void
   applyAnchors: (runID: string, anchors: Anchor[], history?: { more: boolean; before?: number }) => void
   noteDiffSnapshot: (runID: string, snapshot: DiffSnapshot) => void
-  noteRepoDiff: (runID: string, repo: string, leftOut: RunDiffPayload['left_out']) => void
+  noteRepoDiff: (runID: string) => void
   refreshDiff: (runID: string) => void
   setOverlaps: (overlaps: Overlap[]) => void
   applyOverlap: (runID: string, peers: OverlapPeer[], fileCount?: number) => void
@@ -254,16 +251,11 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
       }
     })
   },
-  noteRepoDiff: (runID, repo, leftOut) => {
+  noteRepoDiff: (runID) => {
     get().invalidateRun(runID)
     set((s) => {
       const current = s.diffs[runID] ?? initialDiff
-      return {
-        diffs: {
-          ...s.diffs,
-          [runID]: { ...current, repoRevision: current.repoRevision + 1, repoLeftOut: { ...current.repoLeftOut, [repo]: { files: leftOut } } },
-        },
-      }
+      return { diffs: { ...s.diffs, [runID]: { ...current, repoRevision: current.repoRevision + 1 } } }
     })
   },
   // Refresh asks again by declaring the current patch one revision behind.
@@ -294,12 +286,12 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
 const diffPage = 50
 
 /**
- * The `run.diff` events of the run's checkout, or of its extra repo `run.repo`,
- * from the newest history page that holds one `keep` accepts, oldest first,
- * reading back from `before` when given, and the newest of its own in any
- * page read. No page holds one `keep` accepts when `own` has none.
+ * The run's own `run.diff` events from the newest history page that holds one
+ * `keep` accepts, oldest first, reading back from `before` when given, and
+ * the newest of its own in any page read. No page holds one `keep` accepts
+ * when `own` has none.
  */
-async function readDiffs(client: Api, run: Pick<Run, 'id' | 'workspace_id'> & { repo?: string }, keep: (p: RunDiffPayload) => boolean, before?: number): Promise<{ own: Event[]; newest?: Event }> {
+async function readDiffs(client: Api, run: Pick<Run, 'id' | 'workspace_id'>, keep: (p: RunDiffPayload) => boolean, before?: number): Promise<{ own: Event[]; newest?: Event }> {
   let newest: Event | undefined
   for (;;) {
     const page = await client.workspaceTimeline({
@@ -310,7 +302,7 @@ async function readDiffs(client: Api, run: Pick<Run, 'id' | 'workspace_id'> & { 
       limit: diffPage,
       ...(before && { before_seq: before }),
     })
-    const own = page.events.filter((ev) => (ev.payload as RunDiffPayload).repo === run.repo)
+    const own = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo)
     newest ??= own.at(-1)
     if (own.some((ev) => keep(ev.payload as RunDiffPayload)) || !page.more || !page.older_seq) return { own, newest }
     before = page.older_seq
@@ -346,24 +338,6 @@ export async function readPersistedDiff(store: RootStore, client: Api, run: Pick
     reading.delete(run.id)
     if (again) void readPersistedDiff(store, client, run)
   }
-}
-
-/** Extra repos, as `<run id>#<workspace id>`, with a read in flight. */
-const readingRepos = new Set<string>()
-
-/** Reads what the newest persisted `run.diff` of an extra repo left out, which a page load has not seen. */
-export async function readRepoLeftOut(store: RootStore, client: Api, run: Pick<Run, 'id' | 'workspace_id'> & { repo: string }): Promise<void> {
-  const key = `${run.id}#${run.repo}`
-  if (readingRepos.has(key)) return
-  readingRepos.add(key)
-  const read = await readDiffs(client, run, () => true).then(
-    ({ own }) => ({ files: (own.at(-1)?.payload as RunDiffPayload | undefined)?.left_out }),
-    (err: unknown) => ({ error: message(err) }),
-  )
-  readingRepos.delete(key)
-  const known = store.getState().diffs[run.id]?.repoLeftOut ?? {}
-  // Any live snapshot is newer than history.
-  if (!known[run.repo]) store.getState().setDiff(run.id, { repoLeftOut: { ...known, [run.repo]: read } })
 }
 
 /**

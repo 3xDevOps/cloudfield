@@ -2565,14 +2565,12 @@ total; a refusal that counted the whole staged tree says `holds <n> bytes`
 instead.
 
 A diff snapshot, a live patch and a Files diff do not refuse for a file
-that alone is over 128 MiB and that the checkout's own index does not track,
-when the workspace repository lacks its content or when the files to stage
-would not fit the free disk; they leave it out and stage everything else.
-The count reads such a file to learn whether the workspace repository holds
-it, again only after it changes, and not at all when the files would not
-fit the free disk; git never reads it. The snapshot's tree drops it even if
-an earlier snapshot held it. Each `run.diff` whose snapshot left files out
-names the largest three in `left_out`
+that alone is over 128 MiB and that the checkout's own index does not track:
+they leave it out, never read it, and stage everything else. Such a file is
+left out even when the workspace repository already holds its content, and
+it counts toward neither the limit nor the free disk. The snapshot's tree
+drops it even if an earlier snapshot held it. Each `run.diff` whose
+snapshot left files out names the largest three in `left_out`
 ([`GET /api/v1/run/<run_id>/patch`](local-gateway.md#get-apiv1runrun_idpatch)).
 The first snapshot after the file is deleted, moved out of the checkout or
 ignored (`.gitignore` or `.git/info/exclude`) publishes without `left_out`.

@@ -44,7 +44,7 @@ func TestNewFileBytesStopsAtTheLimitLargestFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	need, found, _, _, err := e.newFileBytes(t.Context(), root, heldContent{repo: repo}, "sha1", files, 2<<20, nil, nil)
+	need, found, _, err := e.newFileBytes(t.Context(), root, heldContent{repo: repo}, "sha1", files, 2<<20, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestNewFileBytesHashesChangedKnownFilesInBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	need, _, _, read, err := e.newFileBytes(t.Context(), root, heldContent{repo: repo}, "sha1", files, 1<<20, known, nil)
+	need, _, read, err := e.newFileBytes(t.Context(), root, heldContent{repo: repo}, "sha1", files, 1<<20, known)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestNewFileBytesKeepsOnlyLargeFileIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	_, _, _, kept, err := e.newFileBytes(t.Context(), root, heldContent{repo: repo}, "sha1", files, 1<<30, nil, nil)
+	_, _, kept, err := e.newFileBytes(t.Context(), root, heldContent{repo: repo}, "sha1", files, 1<<30, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
