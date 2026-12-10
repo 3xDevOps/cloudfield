@@ -276,7 +276,8 @@ text size, sidebar width and collapse state, dock height, Details open,
 terminal zoom, single-key shortcuts, diff wrap, `activeWorkspace`, the
 owner filter (`ownerFilter`), each member's launch defaults and
 [tile layout](#session-tiles) (how the session page is split into panes),
-dismissed update versions, onboarding
+dismissed update versions, the live sessions this browser has shown
+(`openedRuns`), onboarding
 progress) are persisted under the `aether.ui` key; `persistedUi` in
 `store/index.ts` is the list that decides, and the key is written only when
 one of those values changes. Server data is always re-fetched.
@@ -542,6 +543,15 @@ members' working rows recede: their title, workspace prefix and time are in
 `text-recede`. Every other row's title is weight 500 in `text-unread`, 3:1
 darker than a receding title in light and 2:1 brighter in dark. A selected
 or dragged row keeps its usual colors.
+
+Your own working row recedes too once this browser has shown its session, on
+the route or in a tile beside it, since the session last started. It turns
+`text-unread` again when it needs you or finishes unopened, and recedes again
+when it goes back to working. A relaunch makes it unopened again.
+`watchOpenedRuns` (`src/store/opened-runs.ts`) records each live session on
+screen with its `started_at` in `openedRuns`, a persisted dashboard
+preference, so the record is per browser: another device shows the row at
+full strength until it opens the session there.
 
 **Who is on a session** is every member with a terminal or an Enhanced session
 attached to it, the viewer included: the `watching` lists of
