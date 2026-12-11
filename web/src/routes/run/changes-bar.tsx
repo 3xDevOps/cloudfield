@@ -59,16 +59,16 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
       aria-label="Changes"
       title="Files changed in this session's worktree since its fork point"
       data-slot="changes-bar"
-      className="flex flex-col"
+      className="contents"
     >
-      <ul id={listID} hidden={!expanded} className="max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
+      <ul id={listID} hidden={!expanded} className="order-first max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
         {expanded && files.map((file) => (
           <li key={file.path}>
             <ChangedFileRow inset file={file} counts={!truncated} onOpen={(path) => open({ file: path })} />
           </li>
         ))}
       </ul>
-      <div className="flex min-w-0 items-center gap-3">
+      <div data-bar-row className="flex min-w-0 items-center gap-3">
         <div className="min-w-0 flex-1">
           <WorkGroup
             summary={(

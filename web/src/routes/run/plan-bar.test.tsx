@@ -64,6 +64,9 @@ describe('PlanBar', () => {
     expect(within(list).getAllByRole('listitem').map((row) => row.textContent)).toEqual(plan.map((entry) => entry.content))
     expect(within(list).getAllByRole('listitem').map((row) => row.getAttribute('aria-current'))).toEqual([null, 'step', null])
     expect(toggle.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    // The open list leads the shared box, so no bar's row moves when another's list opens.
+    expect(bar()!.className).toBe('contents')
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.className).toContain('order-first')
     expect(useStore.getState().expandedRows.run_1).toEqual({ 'plan-bar': true })
   })
 

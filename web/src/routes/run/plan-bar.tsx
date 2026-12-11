@@ -30,24 +30,26 @@ export function PlanBar({ runID }: { runID: string }) {
   }, [open, hidden])
   if (hidden) return null
   return (
-    <section aria-label="To-dos" data-slot="plan-bar" className="flex flex-col">
-      <div ref={box} id={listID} hidden={!open} className="max-h-48 overflow-y-auto border-b border-seam pt-1 pl-5 max-md:max-h-[30dvh]">
+    <section aria-label="To-dos" data-slot="plan-bar" className="contents">
+      <div ref={box} id={listID} hidden={!open} className="order-first max-h-48 overflow-y-auto border-b border-seam pt-1 pl-5 max-md:max-h-[30dvh]">
         {open && <PlanEntries entries={plan!} live={working} fold={false} />}
       </div>
-      <WorkGroup
-        summary={(
-          <span className="flex min-w-0 items-center gap-2">
-            <StatusDot tone={current && working ? 'working' : 'neutral'} pulse={Boolean(current) && working} />
-            <span className="sr-only">To-dos, {done} of {plan!.length} done{!open && `, ${current && working ? 'now' : 'next'}:`}</span>
-            <span aria-hidden="true" className="shrink-0">To-dos <span className="tabular-nums">{done}/{plan!.length}</span></span>
-            {!open && <>{' '}<span className="truncate text-text">{shown.content}</span></>}
-          </span>
-        )}
-        expanded={open}
-        controls={listID}
-        opensUp
-        onToggle={() => toggleSessionBar(runID, rowID, !open)}
-      />
+      <div data-bar-row>
+        <WorkGroup
+          summary={(
+            <span className="flex min-w-0 items-center gap-2">
+              <StatusDot tone={current && working ? 'working' : 'neutral'} pulse={Boolean(current) && working} />
+              <span className="sr-only">To-dos, {done} of {plan!.length} done{!open && `, ${current && working ? 'now' : 'next'}:`}</span>
+              <span aria-hidden="true" className="shrink-0">To-dos <span className="tabular-nums">{done}/{plan!.length}</span></span>
+              {!open && <>{' '}<span className="truncate text-text">{shown.content}</span></>}
+            </span>
+          )}
+          expanded={open}
+          controls={listID}
+          opensUp
+          onToggle={() => toggleSessionBar(runID, rowID, !open)}
+        />
+      </div>
     </section>
   )
 }

@@ -294,8 +294,9 @@ The other primitives with motion or a fixed size:
   arrow turns down, so the row stays under the pointer and repeated clicks
   open and close it in place. The notes strip's own button does the same.
   The changes, subagents and to-dos rows share one seam-bordered
-  `bg-chrome` box, divided by seam lines, and one of their lists is open
-  at a time.
+  `bg-chrome` box, divided by seam lines. One of their lists is open at a
+  time, at the top of the box above all three rows (`order-first` in a
+  `contents` section), so opening one never moves another's row.
   The sleep row at the top of the Terminal view, and the **Wake failed**
   row it turns into (a `CalloutRow` with `opensUp={false}`), open downward.
 - `FadeStrip` scrolls a row sideways with no scrollbar and masks whichever

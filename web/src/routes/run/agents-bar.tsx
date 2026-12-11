@@ -55,20 +55,22 @@ export function AgentsBar({ runID }: { runID: string }) {
   const tone = kinds.some((kind) => kind.includes(':running:')) ? 'working' : kinds.some((kind) => kind.includes(':failed:')) ? 'failed' : kinds.every((kind) => kind.includes(':done:')) ? 'done' : 'neutral'
   if (tone === 'done' && finished) return null
   return (
-    <section aria-label="Subagents and workflows" data-slot="agents-bar" className="flex flex-col">
-      <ul id={listID} hidden={!open} className="max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
+    <section aria-label="Subagents and workflows" data-slot="agents-bar" className="contents">
+      <ul id={listID} hidden={!open} className="order-first max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
         {open && kinds.map((kind) => {
           const id = kind.slice(kind.indexOf(':', 2) + 1)
           return <BarRow key={id} runID={runID} id={id} />
         })}
       </ul>
-      <WorkGroup
-        summary={<span className="flex min-w-0 items-center gap-2"><StatusDot tone={tone} pulse={tone === 'working'} /><span className="truncate">{summary(kinds)}</span></span>}
-        expanded={open}
-        controls={listID}
-        opensUp
-        onToggle={() => toggleSessionBar(runID, rowID, !open)}
-      />
+      <div data-bar-row>
+        <WorkGroup
+          summary={<span className="flex min-w-0 items-center gap-2"><StatusDot tone={tone} pulse={tone === 'working'} /><span className="truncate">{summary(kinds)}</span></span>}
+          expanded={open}
+          controls={listID}
+          opensUp
+          onToggle={() => toggleSessionBar(runID, rowID, !open)}
+        />
+      </div>
     </section>
   )
 }

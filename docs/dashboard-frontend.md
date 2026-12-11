@@ -4714,8 +4714,8 @@ still list them.
 
 The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) sits under the
 subagents bar in an Enhanced session's Chat and shows the main agent's
-to-do list, `state.plan`. Folded, it is one line: a dot (`working` while
-an entry is `in_progress`, pulsing while a turn runs), "To-dos 2/5"
+to-do list, `state.plan`. Folded, it is one line: a dot (`working` and
+pulsing while an entry is `in_progress` and a turn runs, else `neutral`), "To-dos 2/5"
 (completed of all), and the current entry: the `in_progress` one, else the
 first not completed. Open, the line drops the entry and the whole list,
 never folded, opens upward, at most 192px tall (30% of the viewport on a
@@ -4734,9 +4734,10 @@ The changes bar (`changes-bar.tsx`) sits above the subagents bar, or above
 the composer when there is none: one line, "14 files changed +612 −140" and
 **Review**. The changes, subagents and to-dos bars share one bordered box
 (`data-slot="session-bars"`), a seam line between each, which is gone while
-none shows, and opening one bar's list closes the other two
+none shows. Opening one bar's list closes the other two
 (`toggleSessionBar`, `session-bars.ts`), since three open lists are taller
-than a phone; a blank the width of the other bars' dot leads "14 files
+than a phone, and the open list leads the box, above all three rows, so
+no row moves; a blank the width of the other bars' dot leads "14 files
 changed" so the three labels line up. It counts the session's whole worktree against
 its base, the Changes view's **All changes**, so edits made by shell
 commands count too. Its source is the newest `run.diff`

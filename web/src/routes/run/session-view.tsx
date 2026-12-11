@@ -542,7 +542,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       <div className={cn(sessionColumn, 'shrink-0')}>
-        <div data-slot="session-bars" className="mb-2 flex flex-col divide-y divide-seam rounded-control border border-seam bg-chrome px-2 empty:hidden">
+        <div data-slot="session-bars" className="mb-2 flex flex-col rounded-control border border-seam bg-chrome px-2 empty:hidden [&>*+section>[data-bar-row]]:border-t [&>*+section>[data-bar-row]]:border-seam">
           {!changesBeside && <ChangesBar run={run} go={nav.go} />}
           <AgentsBar runID={run.id} />
           {enhanced && <PlanBar runID={run.id} />}
