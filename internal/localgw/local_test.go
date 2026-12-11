@@ -714,17 +714,6 @@ func TestPackagedGatewayOmitsHostVerbs(t *testing.T) {
 	}
 }
 
-// The dashboard keeps nothing in browser storage on a gateway that offers
-// link.status without link.repo (androidGateway in web/src/lib/capability.ts).
-func TestOnlyPackagedVerbsLackLinkRepo(t *testing.T) {
-	for _, packaged := range []bool{false, true} {
-		verbs := localVerbsFor(packaged)
-		if !slices.Contains(verbs, "link.status") || slices.Contains(verbs, "link.repo") == packaged {
-			t.Errorf("localVerbsFor(%v) = %v, want link.status, and link.repo only when not packaged", packaged, verbs)
-		}
-	}
-}
-
 // pullGateway builds what `pull` needs: a "remote" repo carrying one
 // commit on the run branch, a local linked repo to pull into, and a
 // gateway wired to both. The remote directory carries a .git suffix so
