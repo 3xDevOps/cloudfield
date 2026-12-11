@@ -149,7 +149,7 @@ export function FallbackOptions({
             </ul>}
             <p className="text-ui-sm text-muted">
               {logins
-                ? `At 95% usage at launch, or the vendor's limit mid-session, the session moves to your next automatic login with usage left${ownOnly ? '' : `, then to ${target}`}.`
+                ? "Moves at 95% usage at launch, or at the vendor's limit mid-session."
                 : `At 95% of ${owner}'s usage at launch, or the vendor's limit mid-session, the session moves to ${target}.`}
             </p>
           </>
@@ -241,7 +241,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
     : !holds
       ? 'Empty fields use the server limit, shown in grey.'
       : superAdmin
-      ? 'Empty fields use the server limit, shown in grey. You may go above it.'
+      ? 'Empty fields use the server limit, shown in grey. As a super admin you may go above it.'
       : 'Up to the server limit, shown in grey. Empty fields use it.'
   return (
     <Collapsible defaultOpen={summary !== ''}>

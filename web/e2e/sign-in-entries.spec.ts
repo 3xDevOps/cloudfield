@@ -39,7 +39,7 @@ test('Add a login… in the launch dialog adds one and comes back with it picked
 
   await expect(launch.getByRole('combobox', { name: 'Login' })).toHaveText('team')
   await expect(launch.getByRole('combobox', { name: 'Agent' })).toContainText(/Claude Code.*Ready/)
-  await expect(launch.getByText('Moves to your next automatic login with usage left when this one runs out.')).toBeVisible()
+  await expect(launch.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeVisible()
 })
 
 function credential(accessToken: string): string {

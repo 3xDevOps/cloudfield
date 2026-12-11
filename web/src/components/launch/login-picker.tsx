@@ -91,15 +91,14 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   const start = picked ?? first
   const reach = logins.filter((login) => login.automatic && login.per_use && login !== start)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
-  const when = !picked ? 'when the automatic logins before it run out' : picked.per_use ? `if Anthropic reports ${picked.name} out of credit` : `when ${picked.name} runs out`
   const help = picked
     ? !moves
       ? `Stays on this login${never}.`
       : pickedLimit
-        ? 'At its limit, so the session may start on your next automatic login with usage left.'
+        ? 'At its limit, so the session may start on your first other automatic login with usage left.'
         : picked.per_use
           ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."
-          : 'Moves to your next automatic login with usage left when this one runs out.'
+          : 'Moves to your first other automatic login with usage left when this one runs out.'
     : moves
       ? ''
       : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
@@ -129,7 +128,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
           {help && <p className="text-ui-sm text-muted">{help}</p>}
           {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
           {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}
-          {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}, {when}.</CostLine>}
+          {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}.</CostLine>}
           {move}
         </>
       )}

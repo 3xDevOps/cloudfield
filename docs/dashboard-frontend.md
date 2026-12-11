@@ -3340,7 +3340,7 @@ notes and callouts under them; the account, login and fallback, where there
 is a choice; the permission tier and permission prompts; then subsessions,
 extra repositories and session limits. The agent picker is a select over
 `agent.list`. Each agent shows the vendor glyph in its colour and the display
-name, with a status at the right of the closed field and under the name in
+name, with a status at the right of the closed field and of each entry in
 the list: "Ready" or "Sign in after launch"
 for a shipped agent (`login_found` checks the launch home for a login, not
 for a working session; a server that does not report it shows nothing), or
@@ -3457,8 +3457,9 @@ branch as muted text ("from main"; sessions always start from it) and the
 **Agent** chip; then **Launch** pinned under the form. Mode, Model, Effort,
 the account and fallback, Permission, Subsessions, extra repositories and
 Session limits sit under **More options**, whose caption names the mode
-and, on a shared account, "<owner>'s account", only the name truncated, with **Install more
-agents…** at its end. Closing the sheet returns focus to what opened it. The repository starts
+and, on a shared account, "<owner>'s account", only the name truncated.
+The Agent chip's list ends with **Install more agents…**, as on desktop.
+Closing the sheet returns focus to what opened it. The repository starts
 on the workspace of your newest session that you started yourself (not a
 subsession or a connector launch) in a workspace that still exists, read once
 when the sheet opens; without one, the active workspace. The agent is your
@@ -3601,12 +3602,9 @@ saved account is preselected when `account.list` still lists it and `get`
 does not mark it invalid, and the saved fallback policy fills the fallback
 list, keeping only listed accounts. A launch never saves the account or the
 fallback; **Save as default** under **Account** does, and says "Saved
-for every device." until the account or fallback changes again. Beside it,
-it says what it saves: "Saves this account and fallback for every
-device.", "Saves the fallback …" with only the caller's own account,
-and "; not the login" while the **Login** field shows, since the login is
-not saved; with several logins it names moving instead (see
-**Login** below). It saves the fallback list as the session sends
+for every device." until the account or fallback changes again. Beside it
+reads "For every device.", or "For every device. The login is not saved."
+while the **Login** field shows or the caller has several logins. It saves the fallback list as the session sends
 it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
@@ -3656,9 +3654,9 @@ tooltip when its last read failed), else "Sign in after launch" when
 (needs-you, `login_problem` as the tooltip) comes before the usage window. A failed `agent.list` reads "Not
 checked" with the error as the tooltip; a failed `account.usage` puts its
 error on the status's tooltip. Expired windows drop on the half-minute
-clock. A status takes at most 60% of its line, here and in the closed
-**Agent** field, and clips an owner name past 13 characters, whole in the
-tooltip. A shared selection says "Uses <owner>'s <agent> login and quota.
+clock. In the closed **Account** and **Agent** fields a status takes at
+most 60% of its line; list entries are not capped. A status clips an owner
+name past 13 characters, whole in the tooltip. A shared selection says "Uses <owner>'s <agent> login and quota.
 Runs in your environment with your GitHub login.", and
 sends its ID as `account_member_id` on `agent.list` and `run.launch`;
 `run.launch` refuses an account not shared with the caller with the server's
@@ -3691,12 +3689,12 @@ one is added, picks it. Where `agent.login.list` returns `added_refused`, the
 entry is disabled with that reason verbatim under it. Its value is short:
 **Automatic**, which sends no `login`, or the picked login's name; it sends
 that login's id as `run.launch` `login` (`default` for the default login). A
-line under a picked login says what happens: "Moves to your next automatic
-login with usage left when this one runs out.", or, for a login billed per
+line under a picked login says what happens: "Moves to your first other
+automatic login with usage left when this one runs out.", or, for a login billed per
 use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
-session may start on your next automatic login with usage left." Automatic
+session may start on your first other automatic login with usage left." Automatic
 has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
@@ -3709,9 +3707,7 @@ it says what can cost and whom it charges, the login's organisation or else
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>, when the automatic logins before it run out." ("when
-<picked> runs out" for a picked login, "if Anthropic reports <picked> out of
-credit" for one billed per use). Under those lines sits the dialog's one
+use to <organisation>.". Under those lines sits the dialog's one
 control for moves, the **Move to another login when one runs out** switch
 (**Move to another login or account when one runs out** when another account
 is shared with the caller;
@@ -3746,9 +3742,7 @@ login has Automatic off, a note says a session that names no
 login is refused until Automatic is on, on Agents or with `cloudfield agent
 logins auto default on`. With several
 logins, **Save as default** still shows, since `no_fallback` also stops
-moves between one account's logins, and names what it saves: "Saves
-moving, for every device; not the login.", or with other accounts "Saves
-the account, fallback and moving, for every device; not the login.".
+moves between one account's logins.
 **Fallback** then holds only what the switch does not: **Fallback accounts ·
 Most usage left first** (or **In your order**) **· after your logins**, which
 wraps between words on a narrow sheet and never breaks "after your logins", the
@@ -3789,9 +3783,9 @@ and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "At
 95% of <owner>'s usage at launch, or the vendor's limit mid-session, the
 session moves to the ticked account with the most usage left.", with "the
 first ticked account, top to bottom, with usage left" once the list was
-changed; with several logins, "At 95% usage at launch, or the vendor's limit
-mid-session, the session moves to your next automatic login with usage
-left", then to those accounts. Untouched,
+changed; with several logins, "Moves at 95% usage at launch, or at the
+vendor's limit mid-session.", since the caption already gives the order.
+Untouched,
 the form sends neither field and the server
 orders by usage left. After a reorder or untick it sends the ticked accounts
 in order as `fallback_account_member_ids`; with the checkbox off, or every
@@ -10041,8 +10035,8 @@ Categories:
   its own, field by field; on such a server, for a member a typed value above the grey one turns the help line into `This session gets
   8 CPUs, not 64: that is the server limit. A super admin can raise it in
   Settings → Server → Session limits.`, naming each such field, and the
-  section's header shows what the session gets; Launch stays enabled. A super admin's help line adds `You may go
-  above it.` When the `run.launch` result carries `limits_asked`, the toast
+  section's header shows what the session gets; Launch stays enabled. A super admin's help line adds `As a super
+  admin you may go above it.` When the `run.launch` result carries `limits_asked`, the toast
   reads `Session launched within the server limit: 8 CPUs, not 64.` (a
   waiting launch appends the same clause), built from the result's `limits`
   and `limits_asked`, not from the form.

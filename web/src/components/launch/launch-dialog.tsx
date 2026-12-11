@@ -508,9 +508,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           title={sharedAccount ? `Neither you nor ${accountName} has an agent installed.` : 'No agent is installed in your environment.'}
           actions={<Button type="button" size="sm" onClick={setUp}>Set up an agent</Button>}
         >
-          {sharedAccount
-            ? `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none. Set up an agent opens Agents, where Add agent installs it in your environment.`
-            : 'Set up an agent opens Agents, where Add agent installs it.'}
+          {sharedAccount && `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none.`}
         </Callout>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
@@ -571,11 +569,6 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         </div>
       ))
   const fallbackOffered = accounts.length > 1 || severalLogins
-  const saves = severalLogins
-    ? accounts.length > 1
-      ? 'Saves the account, fallback and moving, for every device; not the login.'
-      : 'Saves moving, for every device; not the login.'
-    : `Saves ${accounts.length > 1 ? 'this account and fallback' : 'the fallback'} for every device${loginChoice ? '; not the login' : ''}.`
   // A phone keeps the login and its switch above More options, in sight with it shut.
   const accountChoice = (fallbackOffered || (!phone && loginChoice)) && (
     <div className="flex flex-col gap-3">
@@ -584,7 +577,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       {fallbackOffered && (
         <>
           <FallbackOptions accounts={accounts} ownAccountID={ownAccountID} account={account} logins={ownForm} fallback={fallback} onFallback={(next) => { fallbackPicked.current = true; setFallback(next) }} status={accountReadiness} />
-          {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={saves} />}
+          {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={severalLogins || loginChoice ? 'For every device. The login is not saved.' : 'For every device.'} />}
         </>
       )}
     </div>

@@ -756,6 +756,20 @@ describe('new run', () => {
     expect(useStore.getState().paletteDialog).toBeNull()
   })
 
+  it('ends the phone Agent list with Install more agents, which sends the person to Agents', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    await open()
+
+    const list = await openSelect(agentSelect())
+    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual(['Claude Code', 'custom', 'Install more agents…'])
+
+    const install = within(list).getByRole('option', { name: 'Install more agents…' })
+    install.focus()
+    fireEvent.keyDown(install, { key: 'Enter' })
+    expect(useStore.getState().route.name).toBe('agents')
+    expect(useStore.getState().paletteDialog).toBeNull()
+  })
+
   it('says a signed-out agent is signed out, and shows the problem, without refusing the launch', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
     await open()
@@ -813,7 +827,7 @@ describe('new run', () => {
     await open()
     await userEvent.click(screen.getByRole('button', { name: /Session limits/ }))
     await userEvent.type(screen.getByLabelText('CPUs'), '64')
-    expect(screen.getByText('Empty fields use the server limit, shown in grey. You may go above it.')).toBeTruthy()
+    expect(screen.getByText('Empty fields use the server limit, shown in grey. As a super admin you may go above it.')).toBeTruthy()
     expect(screen.queryByText(/that is the server limit/)).toBeNull()
   })
 
@@ -1741,7 +1755,7 @@ describe('saved launch defaults', () => {
     await pickOption(accountSelect(), bob.display_name)
     fireEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Fall back to another account' }))
-    expect(screen.getByText('Saves this account and fallback for every device.')).toBeDefined()
+    expect(screen.getByText('For every device.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({ defaults: { account_member_id: bob.id, fallback: { policy: 'off' } }, revision: 0 }))
     expect(await screen.findByText('Saved for every device.')).toBeDefined()
@@ -1887,7 +1901,7 @@ describe('login', () => {
     const picker = await screen.findByRole('combobox', { name: 'Login' })
     expect(picker.textContent).toBe('Automatic')
     expect(screen.queryByText(/^Starts on/)).toBeNull()
-    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API, when the automatic logins before it run out.')
+    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
     // The switch under the Login select is the one control for moving; with no other account there is no Fallback to open.
     expect(screen.getByRole('switch', { name: 'Move to another login when one runs out' })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
@@ -1918,7 +1932,7 @@ describe('login', () => {
     expect(more().getAttribute('aria-expanded')).toBe('false')
     const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
     expect(follows(picker, moves) && follows(moves, more())).toBe(true)
-    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API, when the automatic logins before it run out.')
+    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
     fireEvent.click(moves)
     expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.')).toBeDefined()
     await pickOption(picker, 'console')
@@ -1935,7 +1949,7 @@ describe('login', () => {
     const moves = await screen.findByRole('switch', { name: 'Move to another login when one runs out' })
     expect(moves.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText(/^Can move to/).closest('p')!.querySelector('svg')).not.toBeNull()
-    expect(screen.getByText('Saves moving, for every device; not the login.')).toBeDefined()
+    expect(screen.getByText('For every device. The login is not saved.')).toBeDefined()
     fireEvent.click(moves)
     // One sentence, with no coins icon, since nothing is billed.
     expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.').querySelector('svg')).toBeNull()
@@ -1943,7 +1957,7 @@ describe('login', () => {
     fireEvent.click(moves)
     expect(moves.getAttribute('aria-checked')).toBe('true')
     await pickOption(screen.getByRole('combobox', { name: 'Login' }), 'work')
-    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API, when work runs out.')
+    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
     fireEvent.click(screen.getByRole('switch', { name: 'Move to another login when one runs out' }))
     setTask('stays on work')
     fireEvent.click(launchButton())
@@ -1953,7 +1967,7 @@ describe('login', () => {
   it('names your account as the payer of a login billed per use whose sign-in named no organisation', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [logins[0]!, logins[1]!, { ...logins[2]!, organization_name: undefined }] })
     await open()
-    expect((await screen.findByText(/^Can move to/)).textContent).toBe('Can move to console, billed per use to your account, when the automatic logins before it run out.')
+    expect((await screen.findByText(/^Can move to/)).textContent).toBe('Can move to console, billed per use to your account.')
   })
 
   it("shows a login's limit in the menu when the dialog already read its usage", async () => {
@@ -1989,14 +2003,14 @@ describe('login', () => {
       await waitFor(() => expect(api.accountUsage).toHaveBeenCalledWith({}))
       await act(async () => {})
       await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'default')
-      const help = screen.getByText(/^At its limit|^Moves to your next/).textContent
+      const help = screen.getByText(/^At its limit|^Moves to your first other/).textContent
       view.unmount()
       return help
     }
-    expect(await shows()).toBe('Moves to your next automatic login with usage left when this one runs out.')
+    expect(await shows()).toBe('Moves to your first other automatic login with usage left when this one runs out.')
     status = 'stale'
     windows = [{ id: 'seven_day', label: '7 days', used_percent: 96, resets_at: resets }]
-    expect(await shows()).toBe('Moves to your next automatic login with usage left when this one runs out.')
+    expect(await shows()).toBe('Moves to your first other automatic login with usage left when this one runs out.')
   })
 
   it('sends no login for Automatic with several logins', async () => {
@@ -2065,7 +2079,7 @@ describe('login', () => {
     await screen.findByRole('combobox', { name: 'Login' })
     expect(screen.getByRole('button', { name: 'Save as default' })).toBeDefined()
     const moves = screen.getByRole('switch', { name: 'Move to another login when one runs out' })
-    expect(screen.getByText('Can move to console, billed per use to Alice API, when the automatic logins before it run out.')).toBeDefined()
+    expect(screen.getByText('Can move to console, billed per use to Alice API.')).toBeDefined()
     fireEvent.click(moves)
     expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.')).toBeDefined()
     expect(screen.queryByText(/^Can move to/)).toBeNull()
@@ -2087,7 +2101,7 @@ describe('login', () => {
     await open()
     await waitFor(() => expect(api.accountUsage).toHaveBeenCalledWith({}))
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'default')
-    expect(await screen.findByText('At its limit, so the session may start on your next automatic login with usage left.')).toBeDefined()
+    expect(await screen.findByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
   })
 
   it('keeps only the other accounts\' order under Fallback with several logins, and saves what the switch holds', async () => {
@@ -2096,14 +2110,14 @@ describe('login', () => {
     await open()
     await screen.findByRole('combobox', { name: 'Login' })
     const moves = screen.getByRole('switch', { name: 'Move to another login or account when one runs out' })
-    expect(screen.getByText('Saves the account, fallback and moving, for every device; not the login.')).toBeDefined()
+    expect(screen.getByText('For every device. The login is not saved.')).toBeDefined()
     const fallback = screen.getByRole('button', { name: /^Fallback accounts/ })
     expect(fallback.textContent).toBe('Fallback accounts · Most usage left first · after your logins')
     expect(within(fallback).getByText('after your logins').className).toContain('whitespace-nowrap')
     fireEvent.click(fallback)
     expect(within(screen.getByRole('list', { name: 'Fallback accounts' })).getAllByRole('listitem')).toHaveLength(1)
     expect(screen.queryByRole('checkbox', { name: /^Move to another/ })).toBeNull()
-    expect(screen.getByText(/^At 95% usage/).textContent).toBe("At 95% usage at launch, or the vendor's limit mid-session, the session moves to your next automatic login with usage left, then to the ticked account with the most usage left.")
+    expect(screen.getByText("Moves at 95% usage at launch, or at the vendor's limit mid-session.")).toBeDefined()
     fireEvent.click(moves)
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
     setTask('stays put')
@@ -2121,7 +2135,6 @@ describe('login', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${bob.display_name}`) }))
     expect(screen.getByRole('switch', { name: 'Move to another login or account when one runs out' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('button', { name: /^Fallback accounts/ }).textContent).toBe('Fallback accounts · None · your logins only')
-    expect(screen.getByText(/^At 95% usage/).textContent).toBe("At 95% usage at launch, or the vendor's limit mid-session, the session moves to your next automatic login with usage left.")
     fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({ defaults: { account_member_id: '', fallback: { policy: 'ordered', order: [alice.id] } }, revision: 0 }))
     setTask('my logins only')

@@ -39,7 +39,7 @@ function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin
   return agent.login_found ? 'Ready' : 'Sign in after launch'
 }
 
-const installMore = '@install'
+export const installMore = '@install'
 
 /** `onSetUp` makes the last entry Install more agents…, which calls it and picks nothing. */
 export function AgentPicker({
@@ -94,14 +94,20 @@ export function AgentPicker({
             </span>
           </SelectItem>
         ))}
-        {onSetUp && (
-          <>
-            <SelectSeparator />
-            <SelectItem value={installMore}><span className="inline-flex items-center gap-2"><Plus aria-hidden className="size-3.5 text-muted" />Install more agents…</span></SelectItem>
-          </>
-        )}
+        {onSetUp && <InstallMoreItem />}
       </SelectContent>
     </Select>
+  )
+}
+
+/** The last entry of an Agent list; route its value, `installMore`, to setup so it picks nothing. */
+export function InstallMoreItem() {
+  return (
+    <>
+      <SelectSeparator />
+      {/* Typing on a closed Radix select picks the first item whose textValue starts with the keys; no key types a newline. */}
+      <SelectItem value={installMore} textValue={'\n'}><span className="inline-flex items-center gap-2"><Plus aria-hidden className="size-3.5 text-muted" />Install more agents…</span></SelectItem>
+    </>
   )
 }
 

@@ -1,5 +1,5 @@
 import type { KeyboardEventHandler, ReactNode } from 'react'
-import { customAgent, launchable } from '@/components/launch/agent-picker'
+import { customAgent, InstallMoreItem, installMore, launchable } from '@/components/launch/agent-picker'
 import { agentLabel, modeLabel } from '@/components/launch/modes'
 import type { LaunchImages } from '@/components/launch/launch-images'
 import { TaskField, type useAgentChoice } from '@/components/launch/run-fields'
@@ -111,11 +111,12 @@ export function PhoneLaunchSheet({
               {agents === null ? (
                 <span className={cn(chip, 'inline-flex items-center text-muted')}>Loading agents…</span>
               ) : (
-                <Select value={harness} onValueChange={onAgent} disabled={disabled}>
+                <Select value={harness} onValueChange={(next) => (next === installMore ? onSetUp() : onAgent(next))} disabled={disabled}>
                   <SelectTrigger aria-label="Agent" className={chip}><SelectValue placeholder="Agent" /></SelectTrigger>
                   <SelectContent>
                     {offered.map((agent) => <SelectItem key={agent.name} value={agent.name}>{agentLabel(agent, agent.name)}</SelectItem>)}
                     <SelectItem value={customAgent}>{customAgent}</SelectItem>
+                    {!choice.noAgents && <InstallMoreItem />}
                   </SelectContent>
                 </Select>
               )}
@@ -138,7 +139,6 @@ export function PhoneLaunchSheet({
               )}
             </CollapsibleTrigger>
             <CollapsibleContent className="flex flex-col gap-4 pt-2">
-              {!choice.noAgents && <Button type="button" variant="link" size="sm" className="self-start" disabled={disabled} onClick={onSetUp}>Install more agents…</Button>}
               {options}
             </CollapsibleContent>
           </Collapsible>
