@@ -220,6 +220,16 @@ func (g *Git) Flush(ctx context.Context, key string) error {
 	return nil
 }
 
+// SnapshotNow takes a snapshot of the changes the checkout's diff watch has
+// seen and returns once its Watch delivered it. A helper from before the
+// call answers Unimplemented.
+func (g *Git) SnapshotNow(ctx context.Context, key string) error {
+	if _, err := g.api.SnapshotNow(ctx, &guestpb.SnapshotNowRequest{Key: key}); err != nil {
+		return gitErr("snapshot now", key, err)
+	}
+	return nil
+}
+
 // Objects writes to w a pack of every object reachable from wants and from
 // none of haves. Past limit bytes it writes no more, reads the rest of the
 // pack to count it until ctx ends, and fails with a *PackTooLargeError.

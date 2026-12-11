@@ -625,6 +625,17 @@ func (s *gitService) Flush(ctx context.Context, req *guestpb.FlushRequest) (*gue
 	return &guestpb.FlushReply{}, nil
 }
 
+// SnapshotNow returns once the watch delivered its snapshot: its relay,
+// Snapshot, waits for the server's acknowledgement, which the server sends
+// after it published the run.diff.
+func (s *gitService) SnapshotNow(ctx context.Context, req *guestpb.SnapshotNowRequest) (*guestpb.SnapshotNowReply, error) {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return nil, err
+	}
+	s.engine.SnapshotNow(ctx, domain.RunID(req.GetKey()))
+	return &guestpb.SnapshotNowReply{}, nil
+}
+
 func (s *gitService) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return err

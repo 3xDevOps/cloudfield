@@ -90,6 +90,13 @@ func (w *vmWatch) allow(tokens *float64, at *time.Time) bool {
 	return true
 }
 
+// earlyAllowed reports whether a diff watch may snapshot before its
+// MinInterval floor. In a VM it waits MinInterval/vmWatchBurst after its
+// last snapshot, the pace allow refills at, so the server refuses none.
+func (w *diffWatch) earlyAllowed(now time.Time) bool {
+	return w.e.cfg.Relay == nil || now.Sub(w.lastSnap) >= w.e.cfg.MinInterval/vmWatchBurst
+}
+
 // vmWatchedFile, in a VM session's store, records that a diff watch of the
 // session started, so its agent may have changed the checkout.
 const vmWatchedFile = "watched"
@@ -153,6 +160,16 @@ func (w *vmWatch) changedAt() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Unix(0, nanos), true
+}
+
+// snapshotNow has the VM's watch snapshot the changes it has seen, which
+// follow records before the VM's call returns. A VM that does not run is
+// not woken. A failure only costs the snapshot and is not logged: the VM
+// writes its text, once per message.
+func (w *vmWatch) snapshotNow(ctx context.Context) {
+	if g, err := w.e.vmGit(ctx, w.run); err == nil {
+		_ = g.SnapshotNow(ctx, string(w.run))
+	}
 }
 
 // stop with final asks the VM for one last snapshot first, which this

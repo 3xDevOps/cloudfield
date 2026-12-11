@@ -107,16 +107,19 @@ const snapshotNowTimeout = 2 * time.Second
 
 // SnapshotNow publishes the changes run's watch has seen in its main
 // checkout before it returns, waiting at most snapshotNowTimeout or until ctx
-// ends. It does nothing for a checkout in a VM.
+// ends.
 func (e *Engine) SnapshotNow(ctx context.Context, run domain.RunID) {
 	ctx, cancel := context.WithTimeout(ctx, snapshotNowTimeout)
 	defer cancel()
 	e.mu.Lock()
-	w, _ := e.watches[run].(*diffWatch)
+	w := e.watches[run]
 	e.mu.Unlock()
-	if w == nil {
-		return
+	if w != nil {
+		w.snapshotNow(ctx)
 	}
+}
+
+func (w *diffWatch) snapshotNow(ctx context.Context) {
 	reply := make(chan struct{})
 	select {
 	case w.now <- reply:

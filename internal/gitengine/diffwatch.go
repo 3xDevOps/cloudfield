@@ -37,6 +37,7 @@ const diffWarnInterval = time.Minute
 type watcher interface {
 	stop(final bool)
 	changedAt() (time.Time, bool)
+	snapshotNow(ctx context.Context)
 }
 
 // diffWatch watches one run checkout for file changes and captures diff
@@ -790,9 +791,8 @@ func (w *diffWatch) loop() {
 				}
 				// Files changed with a HEAD move publish before its git.branch,
 				// ahead of the MinInterval floor, once per HEAD: a refused publish
-				// leaves lastHead behind. A VM's server records no more than
-				// vmWatchBurst snapshots per MinInterval.
-				if w.dirty && (w.e.cfg.Relay == nil || now.Sub(w.lastSnap) >= w.e.cfg.MinInterval/vmWatchBurst) {
+				// leaves lastHead behind.
+				if w.dirty && w.earlyAllowed(now) {
 					ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 					head, err := w.e.checkoutHead(ctx, w.run, w.checkout)
 					cancel()
@@ -830,7 +830,7 @@ func (w *diffWatch) loop() {
 			// A polling watch marks no change between polls, and the timer
 			// counts a pending ignore refresh as one: a file written in a new
 			// folder before its watch was added has no event of its own.
-			if w.dirty || w.polling || w.ignoreRefreshPending {
+			if (w.dirty || w.polling || w.ignoreRefreshPending) && w.earlyAllowed(time.Now()) {
 				w.dirty = false
 				w.snapshot()
 				w.lastSnap = time.Now()

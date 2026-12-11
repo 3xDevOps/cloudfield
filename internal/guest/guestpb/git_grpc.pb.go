@@ -23,25 +23,26 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Git_Setup_FullMethodName      = "/aether.guest.v1.Git/Setup"
-	Git_Watch_FullMethodName      = "/aether.guest.v1.Git/Watch"
-	Git_Flush_FullMethodName      = "/aether.guest.v1.Git/Flush"
-	Git_Objects_FullMethodName    = "/aether.guest.v1.Git/Objects"
-	Git_Counted_FullMethodName    = "/aether.guest.v1.Git/Counted"
-	Git_Patch_FullMethodName      = "/aether.guest.v1.Git/Patch"
-	Git_Head_FullMethodName       = "/aether.guest.v1.Git/Head"
-	Git_Stage_FullMethodName      = "/aether.guest.v1.Git/Stage"
-	Git_Install_FullMethodName    = "/aether.guest.v1.Git/Install"
-	Git_Switch_FullMethodName     = "/aether.guest.v1.Git/Switch"
-	Git_Tree_FullMethodName       = "/aether.guest.v1.Git/Tree"
-	Git_ReadFile_FullMethodName   = "/aether.guest.v1.Git/ReadFile"
-	Git_WriteFile_FullMethodName  = "/aether.guest.v1.Git/WriteFile"
-	Git_RenamePath_FullMethodName = "/aether.guest.v1.Git/RenamePath"
-	Git_RemovePath_FullMethodName = "/aether.guest.v1.Git/RemovePath"
-	Git_FileDiff_FullMethodName   = "/aether.guest.v1.Git/FileDiff"
-	Git_Find_FullMethodName       = "/aether.guest.v1.Git/Find"
-	Git_Search_FullMethodName     = "/aether.guest.v1.Git/Search"
-	Git_Sync_FullMethodName       = "/aether.guest.v1.Git/Sync"
+	Git_Setup_FullMethodName       = "/aether.guest.v1.Git/Setup"
+	Git_Watch_FullMethodName       = "/aether.guest.v1.Git/Watch"
+	Git_Flush_FullMethodName       = "/aether.guest.v1.Git/Flush"
+	Git_SnapshotNow_FullMethodName = "/aether.guest.v1.Git/SnapshotNow"
+	Git_Objects_FullMethodName     = "/aether.guest.v1.Git/Objects"
+	Git_Counted_FullMethodName     = "/aether.guest.v1.Git/Counted"
+	Git_Patch_FullMethodName       = "/aether.guest.v1.Git/Patch"
+	Git_Head_FullMethodName        = "/aether.guest.v1.Git/Head"
+	Git_Stage_FullMethodName       = "/aether.guest.v1.Git/Stage"
+	Git_Install_FullMethodName     = "/aether.guest.v1.Git/Install"
+	Git_Switch_FullMethodName      = "/aether.guest.v1.Git/Switch"
+	Git_Tree_FullMethodName        = "/aether.guest.v1.Git/Tree"
+	Git_ReadFile_FullMethodName    = "/aether.guest.v1.Git/ReadFile"
+	Git_WriteFile_FullMethodName   = "/aether.guest.v1.Git/WriteFile"
+	Git_RenamePath_FullMethodName  = "/aether.guest.v1.Git/RenamePath"
+	Git_RemovePath_FullMethodName  = "/aether.guest.v1.Git/RemovePath"
+	Git_FileDiff_FullMethodName    = "/aether.guest.v1.Git/FileDiff"
+	Git_Find_FullMethodName        = "/aether.guest.v1.Git/Find"
+	Git_Search_FullMethodName      = "/aether.guest.v1.Git/Search"
+	Git_Sync_FullMethodName        = "/aether.guest.v1.Git/Sync"
 )
 
 // GitClient is the client API for Git service.
@@ -61,6 +62,11 @@ type GitClient interface {
 	// Flush takes a last snapshot of the checkout, returns once Watch
 	// delivered it, and stops the checkout's diff watch until the next Watch.
 	Flush(ctx context.Context, in *FlushRequest, opts ...grpc.CallOption) (*FlushReply, error)
+	// SnapshotNow takes a snapshot of the changes the checkout's diff watch
+	// has seen and returns once Watch delivered it. It takes none within half
+	// the watch's minimum interval of its last snapshot, so the server's rate
+	// limit never refuses one.
+	SnapshotNow(ctx context.Context, in *SnapshotNowRequest, opts ...grpc.CallOption) (*SnapshotNowReply, error)
 	// Objects streams a pack of every object reachable from wants and from
 	// none of the haves the checkout holds.
 	Objects(ctx context.Context, in *ObjectsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Chunk], error)
@@ -148,6 +154,16 @@ func (c *gitClient) Flush(ctx context.Context, in *FlushRequest, opts ...grpc.Ca
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FlushReply)
 	err := c.cc.Invoke(ctx, Git_Flush_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) SnapshotNow(ctx context.Context, in *SnapshotNowRequest, opts ...grpc.CallOption) (*SnapshotNowReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SnapshotNowReply)
+	err := c.cc.Invoke(ctx, Git_SnapshotNow_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -361,6 +377,11 @@ type GitServer interface {
 	// Flush takes a last snapshot of the checkout, returns once Watch
 	// delivered it, and stops the checkout's diff watch until the next Watch.
 	Flush(context.Context, *FlushRequest) (*FlushReply, error)
+	// SnapshotNow takes a snapshot of the changes the checkout's diff watch
+	// has seen and returns once Watch delivered it. It takes none within half
+	// the watch's minimum interval of its last snapshot, so the server's rate
+	// limit never refuses one.
+	SnapshotNow(context.Context, *SnapshotNowRequest) (*SnapshotNowReply, error)
 	// Objects streams a pack of every object reachable from wants and from
 	// none of the haves the checkout holds.
 	Objects(*ObjectsRequest, grpc.ServerStreamingServer[Chunk]) error
@@ -429,6 +450,9 @@ func (UnimplementedGitServer) Watch(grpc.BidiStreamingServer[WatchAck, WatchEven
 }
 func (UnimplementedGitServer) Flush(context.Context, *FlushRequest) (*FlushReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Flush not implemented")
+}
+func (UnimplementedGitServer) SnapshotNow(context.Context, *SnapshotNowRequest) (*SnapshotNowReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method SnapshotNow not implemented")
 }
 func (UnimplementedGitServer) Objects(*ObjectsRequest, grpc.ServerStreamingServer[Chunk]) error {
 	return status.Error(codes.Unimplemented, "method Objects not implemented")
@@ -538,6 +562,24 @@ func _Git_Flush_Handler(srv interface{}, ctx context.Context, dec func(interface
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GitServer).Flush(ctx, req.(*FlushRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_SnapshotNow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SnapshotNowRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).SnapshotNow(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_SnapshotNow_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).SnapshotNow(ctx, req.(*SnapshotNowRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -786,6 +828,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Flush",
 			Handler:    _Git_Flush_Handler,
+		},
+		{
+			MethodName: "SnapshotNow",
+			Handler:    _Git_SnapshotNow_Handler,
 		},
 		{
 			MethodName: "Patch",
