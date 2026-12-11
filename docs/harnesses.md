@@ -888,7 +888,7 @@ numbers its directories, and `dirs.json` beside it lists the home directory
 each number holds. A directory keeps its number when a later server
 reorders the agent's list, a directory new to the list takes the next unused
 number, and one the list drops is no longer mounted but stays on the disk.
-The disk lasts as long as the session: a relaunch and a
+The disk lasts as long as the session: a resume and a
 move to another account find it again, and deleting the session removes it.
 Before its VM is replaced, the guest writes out what it holds; a guest that
 does not answer within 5 seconds loses its last database writes. When the disk
@@ -1010,8 +1010,9 @@ An omp session whose VM was made before the server ran brokers opens
 `~/.omp/agent/agent.db` itself. While one still has its VM, sleeping or
 shutting down included, the broker of its account and of its launcher's home
 does not start, and omp in newer sessions reports that, naming the session;
-such a closed session does not reopen. Close or kill it, and launch a new
-session instead.
+such a closed session does not reopen in that VM. Kill it, or close it and
+choose **Free sandbox…**, and **Resume** then builds it a new VM; or launch a
+new session.
 
 Only an omp, Copilot or Antigravity session has its own copy of that agent's
 databases. The environment terminal, and the agent started by hand in a

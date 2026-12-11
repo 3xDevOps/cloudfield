@@ -578,9 +578,10 @@ keeps the checkout and tries again on a later pass. When a member pushed to
 the branch commits that do not hold the HEAD, cleanup writes nothing and
 keeps the checkout until the branch holds it or the session is deleted.
 When a member deleted the branch, cleanup does not bring it back and keeps
-the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
-live again with **Relaunch** or `cfd reopen <session-id>`
-([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
+the checkout until some ref of the workspace repository holds the HEAD. An ended session
+is made live again with **Resume** or `cfd resume <session-id>`, which uses
+a checkout cleanup has not removed and otherwise checks the branch out at its
+tip ([Resuming an ended session](failure-handling.md#resuming-an-ended-session));
 while it runs, it publishes as above.
 
 Every publish of a session's branch, while the session runs and at
@@ -626,7 +627,7 @@ the VM's disk while the HEAD the VM last reported never reached that
 store, unless that HEAD is over what one copy may bring, and while the
 server's commit of the VM's changes was refused at the bound: those
 changes are on the VM's disk alone until a commit of them succeeds, as
-when the session is relaunched after the bound is raised. The server's final commit of a VM's changes is charged for every
+when the session is resumed after the bound is raised. The server's final commit of a VM's changes is charged for every
 object its staged files add to the VM's HEAD, the HEAD last copied to
 the server, its last snapshot and the fork point, even one another branch of the workspace holds, such as a
 file the session restored from that branch. A VM's git service
@@ -792,7 +793,7 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 | `cfd who` | Who is online and which sessions they watch |
 | `cfd attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cfd message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. A kill ends a session for good: it cannot be reopened, its sandbox is removed, and a live session normally ends as abandoned; the checkout stays until the server's checkout cleanup and the transcript survives. `cfd close` ends a session, and a Standard or Enhanced one can keep its sandbox for a relaunch ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session, in its kept sandbox or a new one on its branch; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session and removes its sandbox, and a live session normally ends as abandoned; the checkout stays until the server's checkout cleanup and the transcript survives, and `cfd resume` starts a new sandbox on its branch. `cfd close` ends a session, and a Standard or Enhanced one can keep its sandbox to resume in ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
 | `cfd interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cfd attach` |
 | `cfd sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cfd sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller and wait conditions |
 | `cfd timeline` | The workspace history. `cfd timeline <session-id>` shows one session's. Filter with `--member`, `--type`, `--limit`. `--jsonl` exports |
@@ -1020,7 +1021,7 @@ lists exactly what is shared.
   can still replace its member's login file, which detaches the owner's login
   from that member's sessions on shared accounts: those sessions then sign in as the
   member. Restart such environments with **Stop environment** in **Profile**,
-  or `cfd terminal stop`, and relaunch such sessions.
+  or `cfd terminal stop`, and close and resume such sessions.
 - Before the agent starts, the server checks that the container sees the
   owner's login file itself, not the recipient's own. Otherwise the launch, or
   the move to the account, fails with `runtime: /root/.claude/.credentials.json
@@ -1159,7 +1160,11 @@ checkout, branch and conversation. If the agent was working or waiting on a
 permission or question it asked mid-turn, Cloudfield asks it to continue; an
 agent that ended its turn waits for your next message. Logins you cannot switch
 to stay in the list, greyed out, with the reason. A manual switch works with
-fallback off.
+fallback off. On an open session with no sandbox, as after a start that
+failed, the switch only records the login, which the next sandbox mounts. An
+ended session takes another login when you resume it:
+`cfd resume <session-id> --login <name>`
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 
 ### Saved launch choices
 
@@ -1236,8 +1241,11 @@ inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
 wake or stop it. A subsession that reported success and saw no activity for
 24 hours is closed as your **Close** would close it: its work is committed
-and published, and **Relaunch** reopens it while its sandbox is kept
-([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+and published, and **Resume** reopens it
+([failure-handling.md](failure-handling.md#resuming-an-ended-session)). A
+resumed subsession reports to its parent again while the parent is open; one
+whose parent has ended is resumed with its parent or on its own, and on its
+own it reports to no parent from then on.
 Its success or failure is for the parent
 alone: it never shows as Needs you or Finished: review and never notifies
 you, though its requests of a person still do

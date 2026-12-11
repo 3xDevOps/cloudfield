@@ -147,7 +147,9 @@ controls**, **Nobody controls**) with **Take control**, **Request control** or
 marked **(last known)** is stale. The connection word (**Connecting**,
 **Reconnecting**, **Offline**) shows while the attach is down. A finished session
 reads **Sandbox removed · read-only**, or **Sandbox stopped · read-only**
-when the sandbox is kept. Without permission to steer, the line under the
+when the sandbox is kept. An open session with no sandbox reads **No
+sandbox**, or **Sandbox starting** while one is built, in place of the
+connection word. Without permission to steer, the line under the
 toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
@@ -324,9 +326,10 @@ queued behind each other can.
 While the agent is not running, nothing is typed: a message is answered as
 queued, wakes nothing, and reaches the agent, in the order
 sent, once it runs; `cfd message` prints `queued until its agent runs` with
-the reason and the commands, and the chat shows it with **Sends when the
-agent runs again**. If the session closes or the server restarts
-first, the message reads **Not sent**: send it again. Mail from other
+the reason and the commands, and the chat marks it **Waits for the agent**.
+A server restart keeps it waiting. If the session closes first, the message
+reads **Not sent**: send it again. **Take back** on your own waiting message
+withdraws it and puts its text back in the message box. Mail from other
 sessions waits in the inbox and starts no turn until the agent runs.
 
 Cloudfield does not track an agent you start by hand, in that shell, in a
@@ -336,8 +339,9 @@ running**. Quit it before you choose **Resume**.
 
 ### After the sandbox starts again
 
-When a session's VM starts again from its disk, as at **Relaunch**
-([failure-handling.md](failure-handling.md#relaunching-a-closed-session)),
+When a session's VM starts again from its disk, as when a closed session
+is resumed in its kept sandbox, or a session gets a new sandbox
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)),
 its terminal runs the agent's resume command when Cloudfield can bring the
 conversation back. Otherwise it runs a login shell under one line, and the
 session reads **Agent not running** with that line's `<reason>`:
@@ -347,9 +351,19 @@ session reads **Agent not running** with that line's `<reason>`:
 ```
 
 An agent that reported no conversation, such as one that never got a
-prompt, comes back as a shell too. A Standard session's container on a Docker
-host keeps its processes through **Relaunch**, so its terminal comes back as
-it was.
+prompt, comes back as a shell too. A Standard session's kept container on a
+Docker host keeps its processes through **Resume**, so its terminal comes back
+as it was.
+
+In a new sandbox the terminal prints `This session now runs in a new
+sandbox.`, where each checkout stands and what did not carry over: on a
+`[cloudfield]` line of its own before the agent starts, or at the end of the
+shell's line. The timeline gets the same text. A message you sent while the sandbox started rides on the resume
+command of Claude Code, Codex or oh-my-pi as its first prompt, with that
+line in front, and counts as delivered once the agent still runs after the
+settle time; otherwise it stays held. An Isolated session whose agent kept its
+conversations in its own copy of the home lost them with its old sandbox:
+it comes back as a shell, and the old id goes on the timeline.
 
 | Agent | Comes back | To open a conversation by id in the shell |
 | --- | --- | --- |
@@ -673,7 +687,7 @@ output and discards keystrokes typed before the replay finishes.
 The terminal reconnects and restores its output when the page or network comes
 back. If it cannot continue where the screen left off, you get the current
 screen instead. A finished session opens from its final screen and stays read-only
-unless you reopen the session.
+unless you resume the session.
 
 The environment survives a server restart or update, and unsaved
 changes stay. A session keeps the Cloudfield helper it was created with, so SSH
@@ -737,7 +751,7 @@ still run, so the terminal stays unavailable with `execution control
 unavailable` and `terminal stop` fails with that error. Closing or completing
 the session is not blocked: the terminal is recorded as lost with no exit
 status, and its leftover jobs are frozen or stopped with the session's
-container. Reopening a retained session resumes them. A lost terminal counts
+container. Resuming a closed session in its kept sandbox resumes them. A lost terminal counts
 against the shell limit until its container stops.
 
 ## Limits

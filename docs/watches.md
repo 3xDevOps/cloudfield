@@ -23,7 +23,7 @@ takes the target's defaults, marked *.
 | Target | Condition | Notified when |
 | --- | --- | --- |
 | `run` | `needs_you`* | The session waits on a person: a permission request, a question, a blocked report, a usage limit, a disconnected agent, a turn cut short, or a live failure nobody has seen. This is the rule the **Needs you** list uses (`domain.Run.NeedsAttention`). A session waiting on subsessions, on CI, on tools or on nothing, an answered session, and a turn that ended without a report never notify. One notice per distinct need, and each open permission request or question is a need of its own; an unchanged question is never repeated. |
-| `run` | `finished`* | `Agent reported done`: the agent reported success; nothing is merged. `Failed: <reason>`. `Stopped`: the session was interrupted. `Completed`: the session ended completed without a success report, because the agent exited with its results committed or a member or its parent session closed it as completed. A retained session that is relaunched and completes again is announced again. A member accepting or closing a reported success is not announced again, but a success reported after the session went back to work is. `Closed as merged` and `Closed as abandoned`: a member's disposition. |
+| `run` | `finished`* | `Agent reported done`: the agent reported success; nothing is merged. `Failed: <reason>`. `Stopped`: the session was interrupted. `Completed`: the session ended completed without a success report, because the agent exited with its results committed or a member or its parent session closed it as completed. A session that is resumed and completes again is announced again. A member accepting or closing a reported success is not announced again, but a success reported after the session went back to work is. `Closed as merged` and `Closed as abandoned`: a member's disposition. |
 | `run` | `pr_merged`, `ci` | Every pull request the session recorded: `PR #N merged on GitHub`, or its checks finished. See [Pull requests and CI](#pull-requests-and-ci). |
 | `pr` | `ci`*, `review`*, `merged`*, `closed` | See [Pull requests and CI](#pull-requests-and-ci). |
 
@@ -212,7 +212,7 @@ message to one for you, it keeps one watch on that session with `source`
 shows in **Settings > Watches** like any other watch; pause it there to stop
 the notices. Messaging the session again returns that watch as it stands: a paused
 one stays paused, an expired one is renewed for 14 days, and a deleted one is
-made again. A session relaunched after its watch was done gets a new watch. A need the session stands in when the assistant acts on it is taken as
+made again. A session resumed after its watch was done gets a new watch. A need the session stands in when the assistant acts on it is taken as
 seen, since the assistant has just acted on it. A session that already
 failed, stopped or was closed when the watch began, such as a launch that
 failed at once, has that end announced. A watch you keep on the same
@@ -531,7 +531,7 @@ session it woke and to super admins.
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
 | `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; or the session was deleted. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
 | `expired` | Nothing resolved within 7 days. Wakes the session. |
-| `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was relaunched or ended, or its member lost access. A report, prompt or relaunch cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
+| `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was resumed or ended, or its member lost access. A report, prompt or resume cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
 A waiting report with `--until` takes effect, and replaces the session's pending
 conditions, only once the scheduler accepts it: a refused report leaves the

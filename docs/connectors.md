@@ -410,13 +410,13 @@ The connector has these tools and no others:
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never an `in_person` one: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)) | `write` |
-| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
-| `aether_session_lifecycle` | Relaunch a closed session that kept its sandbox, protect or unprotect it, archive or restore it | `write` |
+| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in its kept sandbox or a new one on its branch; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
+| `aether_session_lifecycle` | Relaunch an ended session, as `aether_resume_session` does, protect or unprotect it, archive or restore it | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
-| `aether_stop_session` | End a session. Without `outcome` it is killed, and without `acknowledge` that is refused with what a kill loses: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed, and without `acknowledge` that is refused with what a kill loses: a live session normally ends abandoned and loses its sandbox, and resuming it builds a new one on its branch. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox, for a time | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -600,7 +600,9 @@ reason under `not_delivered`. After ten minutes queued behind that turn the
 answer gives `behind_turn_since`, the turn's start. A queued message to an
 Enhanced session with no conversation open has `awaits_conversation`: no turn runs,
 and it reaches the agent once a person chooses **Retry** or **Start a new
-conversation**. `deliver_after`
+conversation**. One held because the session has no sandbox, or because its
+Standard agent is not running, has `cause` `sandbox` or `agent_not_running`,
+and the answer says what brings it on. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
 `agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless
@@ -809,6 +811,12 @@ session records, where Cloudfield can bring it back, unless another member
 controls the session; only a person starts a new conversation
 ([When the agent exits](terminal.md#when-the-agent-exits)).
 
+For an open session with no sandbox it gives the step of a start under way,
+or that the last start failed, with the error under
+`untrusted.sandbox_error`; nothing starts another until a person resumes
+the session, which `aether_resume_session` does
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
+
 ### Progress evidence
 
 `aether_get_session` takes `evidence: true`
@@ -885,8 +893,9 @@ Two tools take a session out of work, in three ways that are not alike:
   already reported its outcome.
 - `aether_stop_session` with `outcome` closes a session as merged or abandoned
   and lists it as finished. A live Standard or Enhanced session normally keeps
-  its sandbox, so that `aether_session_lifecycle` can relaunch it; the
-  server's settings and a full disk can remove it sooner. A Background
+  its sandbox, so that `aether_resume_session` reopens it there; the
+  server's settings and a full disk can remove it sooner, and a resume then
+  builds a new sandbox on its branch. A Background
   session keeps none, and closing a session that had already ended gives it
   no new sandbox and no more time. This is the nearest thing to parking: the
   close normally stops a session in a VM, and one launched as Enhanced, which
@@ -894,8 +903,8 @@ Two tools take a session out of work, in three ways that are not alike:
   stays frozen with its memory.
 - `aether_stop_session` without `outcome` kills a session. A live one normally
   ends as abandoned. Its sandbox is removed, also one a finished session had
-  kept, unless the server could not save the session's final state, and it
-  cannot be relaunched. The tool answers once the server has taken the kill,
+  kept, unless the server could not save the session's final state, and a
+  resume builds a new sandbox on its branch. The tool answers once the server has taken the kill,
   so the state it returns can still be the old one. This is never a way to
   park a session, and the tool refuses it without `acknowledge: true`.
 
@@ -992,7 +1001,8 @@ early: this server runs at most 4 connector calls longer than 5s at once`.
 The other writes repeat safely without a key. Each `aether_session_lifecycle` action
 but `relaunch` sets a state, so a repeat changes nothing, and
 `aether_switch_session_mode` to the mode a session is already in reports that without
-switching; `relaunch` fails on a session that is still live. `aether_handoff_session` to
+switching; a repeated `relaunch` finds the session open and resumes it as
+`aether_resume_session` would. `aether_handoff_session` to
 the session's owner reports that and writes nothing. `aether_pr_create` returns the
 session's open pull request instead of opening another, and `aether_pr_merge`
 reports a merged one as merged.

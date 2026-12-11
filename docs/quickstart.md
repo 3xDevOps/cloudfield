@@ -475,11 +475,12 @@ what the close affects, such as an open pull request or a session waiting on
 this one, and ask ([failure-handling.md](failure-handling.md#before-a-close)).
 Closing commits the
 agent's latest work to the session's branch and keeps the sandbox up to 30 days
-(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host), less once the server's disk is 85% full. Until then the **Relaunch** button where the message
-box sat, **Relaunch** in the **More** menu, or `cfd reopen <session-id>` brings
-the session back with its chat and files
-([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). The days stop counting while the session is
-live again and start over when you close it.
+(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host), less once the server's disk is 85% full. **Resume** in the session's header or
+where the message box sat, or `cfd resume <session-id>`, brings the session
+back with its chat and files: in that sandbox while it is kept, and after
+that in a new one on the session's branch
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). The days stop counting while the session is
+open again and start over when you close it.
 
 `cfd pull <session-id>` fetches the branch, `cloudfield/run-<task>-<id>`
 (`aether/run-<task>-<id>` for older sessions), into the clone linked for its

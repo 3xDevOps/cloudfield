@@ -137,9 +137,9 @@ limits what a flaw in them reaches:
   not kept apart from each other as units with ids are. A session moves
   over when it sleeps and wakes, which an idle session does after
   `--run-sleep-after` ([Sessions in
-  VMs](failure-handling.md#sessions-in-vms)), or when you close and reopen
+  VMs](failure-handling.md#sessions-in-vms)), or when you close and resume
   it: `cfd close <session-id> --outcome <merged|abandoned>`, then
-  `cfd reopen <session-id>`. A server restart does not move it. On
+  `cfd resume <session-id>`. A server restart does not move it. On
   the host, this lists the units still running as root:
 
   ```sh
@@ -478,9 +478,9 @@ is the agent's: read it before you allow it.
   for it from the moment the close or stop begins is refused with `session
   <id> is closing, so its sudo request cannot be answered` (`closed` or
   `being stopped` in place of `closing`), and the command does not run. A
-  Relaunch that thaws the same agent within the 10 minutes shows it again.
+  resume that thaws the same agent within the 10 minutes shows it again.
   A close that stops the sandbox (a VM, or an Enhanced session's container)
-  ends the processes that asked, so its Relaunch withdraws the request: the
+  ends the processes that asked, so a resume withdraws the request: the
   shim, if still connected, prints `sudo: the session was relaunched, so
   this command's request was withdrawn`. An account move that replaces the
   sandbox withdraws it with `sudo: the session moved to another account's
@@ -674,8 +674,8 @@ another hard link, is not a JSON object, or is over 64 MiB refuses the launch
 with the read error.
 
 What the session changes in its copy lasts until its container is recreated: a
-move to another account recreates it, while reopening a retained session keeps
-it. Claude Code writes backups of the copy, which name your account once it
+move to another account and a resume in a new sandbox recreate it, while
+resuming a closed session in its kept sandbox keeps it. Claude Code writes backups of the copy, which name your account once it
 has fetched your profile, to their `~/.claude/backups/`, and the `cp -f`
 restore command it prints for a damaged config can point at one of them.
 
@@ -717,8 +717,9 @@ instead of your login.
   restart. A session still preparing when you revoke fails with `check the
   account share: ...` before its agent starts; one whose container had
   started, or that was moving onto your account, checks the share once it
-  runs and then moves or stops, its agent having started with your login. A
-  closed session's paused container cannot reopen on it. Only the
+  runs and then moves or stops, its agent having started with your login.
+  Their resume of an ended session on your account is refused, naming the
+  logins they may use instead. Only the
   launcher's share counts: a session handed to another member (`cfd
   handoff`) stays on the launcher's account.
 - [Usage fallback](teams.md#usage-fallback) can move their session onto your

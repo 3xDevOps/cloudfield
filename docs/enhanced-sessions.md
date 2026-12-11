@@ -443,9 +443,12 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
-**Close** ends the session and keeps its sandbox for **Relaunch**, at most 30 days by
-default (`--run-container-ttl`)
-([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
+**Close** ends the session and keeps its sandbox, at most 30 days by default
+(`--run-container-ttl`). **Resume** reopens it there, or in a new sandbox on
+its branch once that is gone, where the agent restores its conversation and
+your next message carries one line in front: where each checkout stands and
+what did not carry over
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 
 When someone else watches or controls the session, the header row starts with
 who controls it and one button: **Take control**, **Request control**,
@@ -920,7 +923,7 @@ wrote more than 32 MiB while no server read it, when the keeper speaks another
 protocol version, or when the server stopped before the agent's conversation
 opened. An agent counts as exited 5 seconds after its process ends, even if
 a command it started still holds its output open. The server then logs **Agent restarted** with the reason, stops the keeper and
-the agent, and restores the conversation in a fresh one, as **Reopen** after
+the agent, and restores the conversation in a fresh one, as **Resume** after
 Close, a failed Close and **Retry Enhanced** always do. A turn cut off that way
 ends with a **Turn interrupted** notice, its pending permission requests are
 dropped, and the session parks with `turn interrupted`. Queued messages the
@@ -944,8 +947,8 @@ once the sandbox answers.
 A session sandbox keeps the server binary it was created with. A session
 whose container a server without keepers created runs its adapter without
 one, and every restart restores its conversation as above until the container
-is recreated. **Reopen**, **Retry Enhanced**, Pause and resume reuse the
-container; a new session, or an account switch at a usage limit, gets a new
+is recreated. **Resume** of a closed session that kept its container,
+**Retry Enhanced**, Pause and resume reuse the container; a new session, or an account switch at a usage limit, gets a new
 container with a keeper. When a new keeper fails to start and Cloudfield cannot
 stop it, the session fails with **Enhanced agent failed** and `the keeper that
 failed to start could not be stopped`, instead of running the adapter without
@@ -996,7 +999,8 @@ Every time Cloudfield starts a session's agent again, it reopens the
 conversation the session records and starts another in its place only in
 the cases at the end of this section:
 after a restart above, a server restart, a wake, a resume of a paused
-session, **Relaunch**, a move to another account and a switch to Enhanced.
+session, a resume of an ended session in its kept sandbox or a new one, a
+move to another account and a switch to Enhanced.
 A switch to Enhanced that the agent refuses fails with the agent's error and
 the session stays Standard
 ([Switching a running agent](#switching-a-running-agent)). In every other
@@ -1053,9 +1057,11 @@ conversation back ([When the agent exits](terminal.md#when-the-agent-exits)).
 A message sent while no conversation is open is answered as `sent` with
 `agent_delivery: "queued"` and `awaits_conversation`: no turn runs, and it
 reaches the agent, in the order sent, once one opens. A move to another
-account keeps it for the conversation the move restores. If the session closes,
-stops or switches to Standard first, or the server restarts, the message
-reads **Not sent**: send it again. The session does not fall asleep while it
+account keeps it for the conversation the move restores, and a server
+restart keeps it waiting. If the session closes, stops or switches to
+Standard first, the message reads **Not sent**: send it again. The chat
+marks it **Waits for a conversation**, and **Take back** on your own waiting
+message withdraws it and puts its text back in the message box. The session does not fall asleep while it
 waits.
 
 A new conversation starts with nobody's choice only when restoring is
