@@ -405,7 +405,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   the time on hover (always shown on a touch screen). Everything the agent
   writes to you renders Markdown under them; its last message is the answer,
   with the turn's outcome ("Finished in 12s") and **Copy the reply**.
-- The work between two of its messages, its thoughts, tool calls, plan,
+- The work between two of its messages, its thoughts, tool calls, to-dos,
   subagents and answered requests, folds into one header ("Read 2 files, ran
   1 command and edited 1 file"). Click it for one step per call, and click a
   call for its command, output, diff, or input and result. A command's
@@ -426,6 +426,10 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   with the first one and starts folded. Click it for one row each, running
   ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
   chat.
+- Under it, in the same box, while the agent keeps a to-do list, a folded
+  bar shows how many are done and the one in progress ("To-dos 2/5 Run the
+  tests"). Click it for the whole list, scrolled to the one in progress. It
+  leaves once every to-do is done or the session ends.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent
   under its phase with its state and what it is doing; click an agent for

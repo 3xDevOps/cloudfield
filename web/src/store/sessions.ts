@@ -178,6 +178,11 @@ function advance(session: AcpSession, items: SessionItem[]): Pick<AcpSession, 's
       case 'usage':
         if (state && item.usage) state = { ...state, usage: item.usage }
         break
+      case 'reset':
+      case 'plan':
+        // A new conversation has no list and an emptied list arrives without entries; a cut-down item may have lost them.
+        if (state && !item.plan_parent_id && (item.plan || !item.truncated)) state = { ...state, plan: item.plan }
+        break
     }
   }
   return { state, pending }

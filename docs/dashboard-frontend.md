@@ -4712,10 +4712,30 @@ one carries `aria-current`. Once every one is done the bar leaves a
 finished or ended session; the transcript's cards and the Session tree
 still list them.
 
+The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) sits under the
+subagents bar in an Enhanced session's Chat and shows the main agent's
+to-do list, `state.plan`. Folded, it is one line: a dot (`working` while
+an entry is `in_progress`, pulsing while a turn runs), "To-dos 2/5"
+(completed of all), and the current entry: the `in_progress` one, else the
+first not completed. Open, the line drops the entry and the whole list,
+never folded, opens upward, at most 192px tall (30% of the viewport on a
+phone), scrolled once as it opens so the current entry sits mid-box. Only
+the `in_progress` entry (`aria-current="step"`) is full contrast; done and
+pending entries are muted behind a check or an empty circle. Its open state is
+`expandedRows[runID]['plan-bar']`, not persisted. It is hidden while there
+is no list, once every entry is completed, and once the session is
+finished or ended. `state.plan` arrives in the subscribe ack; after that,
+`advance` in `store/sessions.ts` replaces it with each main-agent `plan`
+item (one without `plan_parent_id`): an emptied list arrives without
+entries and clears it, a `truncated` item that lost its entries leaves it,
+and a `reset` item clears it.
+
 The changes bar (`changes-bar.tsx`) sits above the subagents bar, or above
 the composer when there is none: one line, "14 files changed +612 −140" and
-**Review**, in a bordered box like the subagents bar's so the two
-disclosure arrows line up. It counts the session's whole worktree against
+**Review**. The changes, subagents and to-dos bars share one bordered box
+(`data-slot="session-bars"`), a seam line between each, which is gone while
+none shows; a blank the width of the other bars' dot leads "14 files
+changed" so the three labels line up. It counts the session's whole worktree against
 its base, the Changes view's **All changes**, so edits made by shell
 commands count too. Its source is the newest `run.diff`
 stat set. Until the page has received one live, it reads the newest with
@@ -4727,7 +4747,7 @@ once opened. Expanded, it lists each file with its status letter and
 `+a −d`, at most 192px tall (30% of the viewport on a phone). A file opens
 the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
-A snapshot with `not_current` replaces the bar with one `state-failed` line,
+A snapshot with `not_current` replaces the bar with one `state-failed` row,
 "Diff not current since 14:02: " and the server's error, beside **Review**,
 until a snapshot succeeds; under it, `not_current.reported`, the error a
 session's VM gave for its failed snapshot, follows "Reported by the
@@ -4833,8 +4853,8 @@ tool) joins the block before the prose it follows, so a reply written before
 reporting, as a Background session writes it, stays the answer. A segment without work,
 such as `ping` and `pong`, has no block. The
 block's header names the work ("Read 12 files, ran 5 commands and edited 3
-files") with up to three tool icons, failures, plan progress and tools still
-running. While the turn is open and the stream live, the header carries the
+files") with up to three tool icons, failures, to-do progress ("To-dos
+2/5") and tools still running. While the turn is open and the stream live, the header carries the
 live state instead: the state dot, "Running npm test", "Waiting on 2
 subagents", "Waiting for your approval: <command>" (or "Waiting for your
 answer") in the needs-you colour, else "Working", with the seconds since the
@@ -4846,8 +4866,8 @@ checkout opens Files,
 a page chip a new tab; four, then **+N more**), tool calls (the command, the
 edited path with `+a −d`, or an MCP tool's name; a spinner and seconds while
 running, the duration, **Failed** or **Exit N** once returned, and "Waiting
-for approval" while its permission is pending), the plan as its segment
-last updated it, with each entry's state, subagent cards, answered requests, notices and mode changes. A tool
+for approval" while its permission is pending), the to-do list ("To-dos
+2/5") as its segment last updated it, with each entry's state, subagent cards, answered requests, notices and mode changes. A tool
 step with detail expands to the command and output tail (the last 40 lines;
 **Copy the output** copies all of it, and a copy without clipboard access first
 shows every line so the selection holds them), a `DiffBlock` per file, or its **Input** and **Result** (JSON highlighted, ten lines until

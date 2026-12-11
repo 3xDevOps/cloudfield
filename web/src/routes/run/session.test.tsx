@@ -170,6 +170,16 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByRole('button', { name: 'Copy the output' })).toBeDefined()
   })
 
+  it('stacks the bars above the composer in one box, left empty while no bar shows', async () => {
+    open()
+    const session = acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
+    await screen.findByRole('log', { name: 'Chat' })
+    const bars = document.querySelector<HTMLElement>('[data-slot="session-bars"]')!
+    expect(bars.childNodes).toHaveLength(0)
+    session.items(item('plan', 1, { plan: [{ content: 'Run the tests', status: 'in_progress' }] }))
+    expect(await within(bars).findByRole('region', { name: 'To-dos' })).toBeDefined()
+  })
+
   it('stands a skeleton in for the conversation until its replay lands', async () => {
     open()
     act(() => useStore.getState().upsertRoomMessage(roomMessage({ kind: 'steer_request', body: 'Round the totals' })))

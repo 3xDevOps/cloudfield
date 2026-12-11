@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,6 +77,55 @@ func TestTheAutomaticCaseIsDecidedAtInitialize(t *testing.T) {
 	notices := ofKind(its, KindNotice)
 	if resets := ofKind(its, KindReset); len(resets) != 1 || len(notices) != 1 || !strings.Contains(notices[0].Notice.Description, "neither session/resume nor session/load") {
 		t.Fatalf("%d resets and notices %+v, want one reset and a notice that names why", len(resets), notices)
+	}
+}
+
+func TestTheStateKeepsTheMainAgentsPlanUntilANewConversation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.items.jsonl")
+	first := newMockAgent(t, loadFixture(t, "claude"))
+	first.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		entries := make([]any, 300)
+		for i := range entries {
+			entries[i] = map[string]any{"content": strings.Repeat("x", 1000), "priority": "high", "status": "in_progress"}
+		}
+		m.update(map[string]any{"sessionUpdate": "plan", "entries": entries})
+		m.update(map[string]any{"sessionUpdate": "plan", "entries": []any{map[string]any{"content": "sub", "status": "pending"}},
+			"_meta": map[string]any{"claudeCode": map[string]any{"parentToolUseId": "task-1"}}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, first, Config{LogPath: path})
+	if _, err := s.Prompt(context.Background(), textPrompt("plan"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	logged := ofKind(items(t, s), KindPlan)[0].Plan
+	if plan := s.State().Plan; len(plan) != 256 || len(plan[0].Content) != 256 || !slices.Equal(plan, logged) {
+		t.Fatalf("state plan has %d entries, want the main agent's plan cut to 256 entries of 256 bytes as logged", len(plan))
+	}
+	end := func(s *Session, m *mockAgent) {
+		_ = s.Close()
+		_ = m.stdout.Close()
+		<-s.Done()
+	}
+	end(s, first)
+	reopen := func(sessionID bool) []PlanEntry {
+		m := newMockAgent(t, loadFixture(t, "claude"))
+		cfg := Config{LogPath: path}
+		if sessionID {
+			cfg.SessionID = m.sessionID()
+		}
+		s, _ := startMock(t, m, cfg)
+		defer end(s, m)
+		return s.State().Plan
+	}
+	if plan := reopen(true); !slices.Equal(plan, logged) {
+		t.Fatalf("resumed state plan has %d entries, want the logged plan", len(plan))
+	}
+	if plan := reopen(false); plan != nil {
+		t.Fatalf("a new conversation's state plan has %d entries, want none", len(plan))
+	}
+	if plan := reopen(true); plan != nil {
+		t.Fatalf("state plan after resuming the new conversation has %d entries, want none", len(plan))
 	}
 }
 

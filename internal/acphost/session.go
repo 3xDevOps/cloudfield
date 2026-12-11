@@ -208,7 +208,10 @@ type State struct {
 	Background bool `json:"background,omitempty"`
 	// Tasks are the live background tasks, as the latest background item
 	// records them.
-	Tasks         []Task          `json:"tasks,omitempty"`
+	Tasks []Task `json:"tasks,omitempty"`
+	// Plan is the main agent's latest plan since the conversation began, as
+	// the log records it.
+	Plan          []PlanEntry     `json:"plan,omitempty"`
 	Queued        int             `json:"queued"`
 	Pending       []Request       `json:"pending"`
 	LastActivity  time.Time       `json:"last_activity"`
@@ -395,6 +398,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 
 	last, _, openTurn := log.state()
 	s.turn, s.openSeq = last.Turn, last.Seq
+	s.state.Plan = lastPlan(log)
 	adopt := cfg.Adopt
 	if openTurn && adopt == nil {
 		s.mu.Lock()
@@ -842,6 +846,12 @@ func (s *Session) appendLocked(it Item) {
 	if err := s.log.Append(&it); err != nil {
 		s.logger.Error("acphost: item not recorded", "kind", it.Kind, "err", err)
 		return
+	}
+	switch {
+	case it.Kind == KindReset:
+		s.state.Plan = nil
+	case it.Kind == KindPlan && it.PlanParentID == "":
+		s.state.Plan = it.Plan
 	}
 	s.fanoutLocked(it)
 }

@@ -53,7 +53,7 @@ export function StepsBlockHeader({ row, open, runID }: { row: StepsRow; open: bo
   const label = live ? live.label : row.summary
   const counts = [
     row.failed > 0 && `${row.failed} failed`,
-    row.plan && `plan ${row.plan.done} of ${row.plan.total} done`,
+    row.plan && `to-dos ${row.plan.done} of ${row.plan.total} done`,
     !live && row.running > 0 && `${row.running} running`,
   ].filter(Boolean)
   return (
@@ -70,7 +70,7 @@ export function StepsBlockHeader({ row, open, runID }: { row: StepsRow; open: bo
       meta={(
         <>
           {row.failed > 0 && <span className="text-state-failed">· {row.failed} failed</span>}
-          {row.plan && <span>· Plan {row.plan.done}/{row.plan.total}</span>}
+          {row.plan && <span>· To-dos {row.plan.done}/{row.plan.total}</span>}
           {!live && row.running > 0 && <span>· {row.running} running</span>}
           {live && <span className="text-icon-faint">· <Elapsed since={row.start} /></span>}
         </>
@@ -206,7 +206,7 @@ export function StepView({ step, first, last, live, runID }: { step: Step; first
       const done = step.entries.filter((entry) => entry.status === 'completed').length
       return (
         <StepRow mark={<ListTodo />} first={first} last={last}>
-          <StepLine>Plan <span className="tabular-nums">{done}/{step.entries.length}</span></StepLine>
+          <StepLine>To-dos <span className="tabular-nums">{done}/{step.entries.length}</span></StepLine>
           <PlanEntries entries={step.entries} live={live} />
         </StepRow>
       )
