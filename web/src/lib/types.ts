@@ -339,10 +339,11 @@ export interface AutoAllow {
 }
 
 /**
- * A branch of an ended session Cloudfield has not published. `size` is at least that many bytes unless `whole`;
- * `command` raises the bound enough for it, for a refusal only. `error` is git's error of a failed commit or publish, or
- * the server's for a kept checkout. `note` is the server's words for all of it. `retry` says Publish again tries it
- * (older servers leave it out); otherwise `retry_reason` says why not.
+ * A branch Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. `size` is
+ * at least that many bytes unless `whole`; `command` raises the bound enough for it, for a refusal only. `error` is git's
+ * error of a failed commit or publish, or what keeps the checkout for `checkout-kept`. `note` is the server's words for
+ * all of it. `retry` says Publish again tries it (older servers leave it out); otherwise `retry_reason` says why not.
+ * `kept` says the server keeps the branch's checkout, so Resume takes it up and Discard deletes it.
  */
 export interface PublishRefusal {
   branch: string
@@ -356,6 +357,7 @@ export interface PublishRefusal {
   note: string
   retry?: boolean
   retry_reason?: string
+  kept?: boolean
 }
 
 export interface Run {
@@ -476,7 +478,7 @@ export interface Run {
   container_retained_until?: string
   cleanup_pending?: boolean
   cleanup_error?: string
-  /** The branches of the ended session Cloudfield has not published. */
+  /** The branches Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. */
   publish_refusals?: PublishRefusal[]
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
@@ -498,12 +500,13 @@ export interface Run {
 
 /**
  * A session's sandbox. `none`: nothing of it is left, and a use of an open session or Resume of an ended one starts
- * another. `step` is set while `starting`. `error` is why the last start failed; nothing starts another without a
- * person while it is set. `ended_before` is the status run.resume reopened the session from, kept until a start
- * succeeds: Close then writes it back.
+ * another. `ending`: the session's end is saving its work, then removing the sandbox. `step` is set while `starting` or
+ * `ending`. `error` is why the last start failed; nothing starts another without a person while it is set.
+ * `ended_before` is the status run.resume reopened the session from, kept until a start succeeds: Close then writes it
+ * back.
  */
 export interface RunSandbox {
-  state: 'awake' | 'asleep' | 'none' | 'starting'
+  state: 'awake' | 'asleep' | 'none' | 'starting' | 'ending'
   step?: string
   error?: string
   released_at?: string
@@ -3422,3 +3425,6 @@ export const launchLimitsFeature = 'launch-limits'
 
 /** The `server.info` feature of a server that reports each session's sandbox and reopens any ended session with run.resume; an older one reopens only a session that kept its sandbox, with run.relaunch. */
 export const sandboxFeature = 'sandbox'
+
+/** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
+export const discardFeature = 'discard'

@@ -1182,6 +1182,8 @@ export const api = {
   /** Publishes an ended session's unpublished branches again now; answers those still unpublished. */
   runRepublish: (runID: string) =>
     call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),
+  /** Deletes the checkouts the server keeps for a session with no sandbox, and the unpublished work in them. */
+  runDiscard: (runID: string) => call<Record<string, never>>('run.discard', { run_id: runID }),
   runSeen: (runID: string) =>
     call<{ run: Run }>('run.seen', { run_id: runID }).then((r) => r.run),
   /** The server's push key, and whether the browser behind `endpoint` is subscribed. */
