@@ -32,11 +32,10 @@ func (s *claimHookStore) ClaimRunSandbox(ctx context.Context, r *domain.Run) err
 	return s.Store.ClaimRunSandbox(ctx, r)
 }
 
-// endedWithNoSandbox launches a Standard session and closes it as merged on
-// a server that keeps no sandbox after an end.
+// endedWithNoSandbox launches a Standard session and closes it as merged.
 func endedWithNoSandbox(t *testing.T) (*testEnv, *domain.Run) {
 	t.Helper()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	e := newTestEnv(t, nil)
 	run, _ := e.launchFake(t, "resume in a new sandbox")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
@@ -307,8 +306,10 @@ func TestAFailedStartLeavesTheSessionOpenWithNoSandbox(t *testing.T) {
 	if err != nil || row.Status != domain.RunNeedsAttention || row.SandboxReleasedAt == nil {
 		t.Fatalf("row after the failed start = %+v, %v; want it open, holding no sandbox", row, err)
 	}
-	if _, statErr := os.Stat(e.git.checkoutPath(ended.ID)); e.rt.byName(string(ended.ID)) != nil || statErr != nil {
-		t.Fatalf("after the failed start: sandbox %v, checkout %v; want no sandbox and the checkout the build reused", e.rt.byName(string(ended.ID)), statErr)
+	// The end removed the session's checkout, so the build made it new, and
+	// the failed build removed what it made.
+	if _, statErr := os.Stat(e.git.checkoutPath(ended.ID)); e.rt.byName(string(ended.ID)) != nil || !os.IsNotExist(statErr) {
+		t.Fatalf("after the failed start: sandbox %v, checkout %v; want neither", e.rt.byName(string(ended.ID)), statErr)
 	}
 	// Nobody asked for the next start, so none is made.
 	if err = e.sched.WakeRun(ctx, ended.ID, ""); err == nil || !strings.Contains(err.Error(), failure) || e.rt.byName(string(ended.ID)) != nil {
@@ -495,102 +496,6 @@ func TestOnlyAPersonsPauseOutlivesTheSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	persons("after the server paused it for disk", false)
-}
-
-// A close that keeps the sandbox frozen is no person's pause: a session
-// resumed in it after a restart is not left paused, so mail still wakes it.
-func TestAKeptFrozenSandboxResumedAfterARestartIsNotPaused(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "frozen kept sandbox")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	if sc, err := e.sched.readSidecar(run.ID); err != nil || !sc.Retained || !sc.Paused || sc.PersonPaused {
-		t.Fatalf("record after the close = %+v, %v; want the sandbox kept frozen", sc, err)
-	}
-	if err := e.sched.Close(); err != nil {
-		t.Fatalf("Close scheduler: %v", err)
-	}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	t.Cleanup(func() { _ = s2.Close() })
-	if err := s2.recoverRuns(ctx); err != nil {
-		t.Fatalf("recoverRuns: %v", err)
-	}
-	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	s2.mu.Lock()
-	persons := s2.runs[run.ID].personPaused
-	s2.mu.Unlock()
-	if sc, err := s2.readSidecar(run.ID); persons || err != nil || sc.PersonPaused {
-		t.Fatalf("after the resume: a person's pause %v, record %+v, %v; want none", persons, sc, err)
-	}
-}
-
-// A wake after a kept frozen sandbox did not start thaws that sandbox with
-// the agent it kept: starting the container again would run its first task
-// again. A wake whose reattach fails freezes it again, and one that works
-// leaves nothing of the end the resume reopened the session from.
-func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
-	ctx := t.Context()
-	run, container := e.launchFake(t, "thaw on wake")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	if err := e.sched.Close(); err != nil {
-		t.Fatalf("Close scheduler: %v", err)
-	}
-	rt := &resumeFailureRuntime{Runtime: e.rt, resumeErr: errors.New("runtime resume unavailable")}
-	s2 := e.newScheduler(t, rt, newFakePTY())
-	t.Cleanup(func() { _ = s2.Close() })
-	if err := s2.recoverRuns(ctx); err != nil {
-		t.Fatalf("recoverRuns: %v", err)
-	}
-	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, rt.resumeErr) {
-		t.Fatalf("Relaunch error = %v, want the resume error", err)
-	}
-	container.mu.Lock()
-	kept := container.done
-	container.mu.Unlock()
-	process := func() (bool, string) {
-		container.mu.Lock()
-		defer container.mu.Unlock()
-		return container.done == kept, container.state
-	}
-	rt.resumeErr = nil
-
-	e.rt.mu.Lock()
-	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
-		return nil, errors.New("attach unavailable")
-	}
-	e.rt.mu.Unlock()
-	if err := s2.WakeRun(ctx, run.ID, e.member.ID); err == nil {
-		t.Fatal("a wake whose reattach fails succeeded")
-	}
-	if same, state := process(); !same || state != "paused" {
-		t.Fatalf("after a failed reattach: same process %v, state %q; want the kept process frozen again", same, state)
-	}
-
-	e.rt.mu.Lock()
-	e.rt.attachHook = nil
-	e.rt.mu.Unlock()
-	if err := s2.WakeRun(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("WakeRun: %v", err)
-	}
-	if same, state := process(); !same || state != "running" {
-		t.Fatalf("after the wake: same process %v, state %q; want the kept process thawed", same, state)
-	}
-	if sandbox := s2.Sandbox(run.ID); sandbox.State != protocol.SandboxAwake || sandbox.EndedBefore != "" {
-		t.Fatalf("sandbox after the wake = %+v; want it awake and no longer reopened from an end", sandbox)
-	}
 }
 
 // A session resumed in a new sandbox keeps its final report while that

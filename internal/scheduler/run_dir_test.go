@@ -20,10 +20,6 @@ type vmACPRuntime struct{ *acpRuntime }
 
 func (vmACPRuntime) SessionVMs() {}
 
-type vmSaveRuntime struct{ *saveRuntime }
-
-func (vmSaveRuntime) SessionVMs() {}
-
 // The server names the new session directory only in a Docker container
 // whose read-only bind there has the source of its bind at the old path.
 // A container an older server created, one whose image put a volume at the
@@ -213,32 +209,5 @@ func TestStandardCommandNamesTheContainersSessionDir(t *testing.T) {
 	c.mu.Unlock()
 	if body := command(); !names(body, coordtransport.MountDir, coordtransport.CloudfieldMountDir) {
 		t.Fatalf("next command in a container with only the old path:\n%s\nwant only %s", body, coordtransport.MountDir)
-	}
-}
-
-// A session VM is told the old path, which every helper has, and Relaunch
-// starts it with a supervisor that reads the next command there.
-func TestRelaunchedVMReadsTheNextCommandAtTheOldPath(t *testing.T) {
-	t.Parallel()
-	var sr *saveRuntime
-	e := newSwitchEnv(t, func(cfg *Config) {
-		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
-		cfg.Runtime = vmSaveRuntime{sr}
-	})
-	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
-	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-	e.sched.mu.Lock()
-	e.sched.runs[run.ID].agentSessionID = "sess-1"
-	e.sched.mu.Unlock()
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	command := sr.command(e.cid(t, run.ID))
-	want := wrapTUICommand(coordtransport.MountDir, nil)
-	if len(command) < len(want) || !slices.Equal(command[:len(want)], want) || strings.Contains(strings.Join(command, " "), coordtransport.CloudfieldMountDir+"/") {
-		t.Fatalf("the VM starts from its disk with %q, want the supervisor reading %s/%s", command, coordtransport.MountDir, coordtransport.NextCommandName)
 	}
 }

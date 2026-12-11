@@ -11,7 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -20,13 +19,13 @@ import (
 const laterRule = "Never push to main."
 
 // openDelivery is run's newest delivery once an open after launch
-// recorded it on channel.
-func openDelivery(t *testing.T, e *testEnv, run domain.RunID, launch int64, channel string) *store.KnowledgeDelivery {
+// recorded it in the system prompt.
+func openDelivery(t *testing.T, e *testEnv, run domain.RunID, launch int64) *store.KnowledgeDelivery {
 	t.Helper()
 	var d *store.KnowledgeDelivery
 	waitFor(t, "the open's delivery", func() bool {
 		d = latestDelivery(t, e, run)
-		return d.ID != launch && d.Event == store.KnowledgeOpen && d.Channel == channel
+		return d.ID != launch && d.Event == store.KnowledgeOpen && d.Channel == channelSystemPrompt
 	})
 	return d
 }
@@ -54,7 +53,7 @@ func TestKnowledgeASurvivingStandardAgentIsNotReached(t *testing.T) {
 	s2 := e.newScheduler(t, e.rt, newFakePTY())
 	s2.UseCoordination(c, bin)
 	startScheduler(t, s2)
-	d := openDelivery(t, e, run.ID, launch.ID, channelSystemPrompt)
+	d := openDelivery(t, e, run.ID, launch.ID)
 	if !d.Unreached || d.InlineBody != "" || !strings.Contains(d.Body, laterRule) || d.Notice != store.KnowledgeNoticeOwed || d.Member != e.member.ID {
 		t.Fatalf("restart's delivery %+v; want the pack resolved then, not reached, with a notice owed", d)
 	}
@@ -92,7 +91,7 @@ func TestKnowledgeASwitchToStandardGivesThePack(t *testing.T) {
 				}
 				return
 			}
-			d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
+			d := openDelivery(t, e.testEnv, run.ID, launch.ID)
 			if d.Unreached || d.File != store.KnowledgeFileWritten || !strings.Contains(d.InlineBody, laterRule) || d.Member != e.member.ID {
 				t.Fatalf("switch's delivery %+v; want the pack resolved then, given", d)
 			}
@@ -125,7 +124,7 @@ func TestKnowledgeAFailedSwitchToStandardOwesANotice(t *testing.T) {
 	e.sup.mu.Unlock()
 	done := make(chan error, 1)
 	go func() { done <- e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow) }()
-	d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
+	d := openDelivery(t, e.testEnv, run.ID, launch.ID)
 	// The Enhanced agent the rollback reopens gets no newer pack.
 	h.fail.Store(true)
 	e.sup.mu.Lock()
@@ -138,66 +137,6 @@ func TestKnowledgeAFailedSwitchToStandardOwesANotice(t *testing.T) {
 	got := latestDelivery(t, e.testEnv, run.ID)
 	if got.ID != d.ID || got.File != store.KnowledgeFileFailed || got.Notice != store.KnowledgeNoticeOwed || got.NoticeKey == "" {
 		t.Fatalf("after the rollback the newest delivery is %+v; want the switch's %d, not given, with a notice owed", got, d.ID)
-	}
-}
-
-// A closed Standard VM started from its disk gives the pack resolved for
-// the relaunch in the command that reopens its conversation. An agent that
-// exits as it starts, leaving its login shell, was not given the pack.
-func TestKnowledgeADiskStartResolvesOnce(t *testing.T) {
-	for _, exited := range []bool{false, true} {
-		t.Run(map[bool]string{false: "agent started", true: "agent exited as it started"}[exited], func(t *testing.T) {
-			diskStart(t, exited)
-		})
-	}
-}
-
-func diskStart(t *testing.T, exited bool) {
-	t.Helper()
-	h := &hookedMemory{}
-	var sr *saveRuntime
-	e := newSwitchEnv(t, withHookedMemory(t, h), func(cfg *Config) {
-		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
-		cfg.Runtime = sr
-	})
-	seedKnowledge(t, e.testEnv, h.Service, true)
-	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
-	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-	e.sched.mu.Lock()
-	e.sched.runs[run.ID].agentSessionID = "sess-1"
-	e.sched.mu.Unlock()
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	launch := latestDelivery(t, e.testEnv, run.ID)
-	addRule(t, e.testEnv, h.Service)
-	if exited {
-		e.sup.mu.Lock()
-		e.sup.state = "exited 127\n"
-		e.sup.mu.Unlock()
-	}
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	all := deliveries(t, e.testEnv, run.ID)
-	if len(all) != 2 || all[0].ID != launch.ID {
-		t.Fatalf("deliveries %+v; want the launch's and one for the relaunch", all)
-	}
-	d := all[1]
-	want := store.KnowledgeFileWritten
-	if exited {
-		want = store.KnowledgeFileFailed
-	}
-	if d.Event != store.KnowledgeOpen || d.Channel != channelSystemPrompt || d.Unreached || d.File != want || !strings.Contains(d.InlineBody, laterRule) {
-		t.Fatalf("relaunch's delivery %+v; want the pack resolved then, %s", d, want)
-	}
-	if exited && !strings.Contains(d.FileError, "exited with code 127 as it started") {
-		t.Fatalf("relaunch's delivery error %q; want the agent's exit", d.FileError)
-	}
-	command := sr.command(e.cid(t, run.ID))
-	script := command[len(command)-1]
-	if ran := ranCommand(script, filepath.Join(e.coord.root, string(run.ID))); strings.Contains(script, firstLine(d.InlineBody)) || !strings.Contains(ran, firstLine(d.InlineBody)) || strings.Contains(ran, "<team-memory") {
-		t.Fatalf("the resume is %q; want it to read the relaunch's pack from its file", script)
 	}
 }
 
@@ -245,7 +184,7 @@ func standardMove(t *testing.T, exited bool) {
 		t.Fatal(err)
 	}
 	spec := e.assertMovedToOwner(t, run.ID, notes)
-	d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
+	d := openDelivery(t, e.testEnv, run.ID, launch.ID)
 	want := store.KnowledgeFileWritten
 	if exited {
 		want = store.KnowledgeFileFailed
@@ -303,48 +242,8 @@ func TestKnowledgeAStandardOpenTriesTheHoldOnce(t *testing.T) {
 		if err = <-done; err != nil {
 			t.Fatalf("switch to Standard: %v", err)
 		}
-		if d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt); !d.Unreached {
+		if d := openDelivery(t, e.testEnv, run.ID, launch.ID); !d.Unreached {
 			t.Fatalf("delivery after the hold %+v; want the pack, not reaching the started agent", d)
-		}
-	})
-	t.Run("frozen relaunch", func(t *testing.T) {
-		h := &hookedMemory{}
-		e := newTestEnv(t, func(cfg *Config) {
-			withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
-			withHookedMemory(t, h)(cfg)
-			cfg.RunContainerTTL = time.Hour
-		})
-		rc := recordingCoordination(t, e)
-		seedKnowledge(t, e, h.Service, true)
-		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
-		if err != nil {
-			t.Fatal(err)
-		}
-		profile, _ := harness.Lookup("copilot")
-		launch := latestDelivery(t, e, run.ID)
-		if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Fatal(err)
-		}
-		addRule(t, e, h.Service)
-		release, err := e.sched.tryHoldOwnership(run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-			t.Fatalf("Relaunch: %v", err)
-		}
-		if got := rc.fileBody(run.ID, profile.InstructionsFile); strings.Contains(got, laterRule) {
-			t.Fatalf("instructions file %q rewritten while the hold was taken", got)
-		}
-		if d := latestDelivery(t, e, run.ID); d.ID != launch.ID {
-			t.Fatalf("delivery %+v recorded while the hold was taken", d)
-		}
-		release()
-		openDelivery(t, e, run.ID, launch.ID, channelFile)
-		var d *store.KnowledgeDelivery
-		waitFor(t, "the file written", func() bool { d = latestDelivery(t, e, run.ID); return d.File == store.KnowledgeFileWritten })
-		if got := rc.fileBody(run.ID, profile.InstructionsFile); d.Unreached || !strings.Contains(got, d.InlineBody) || !strings.Contains(d.InlineBody, laterRule) {
-			t.Fatalf("instructions file %q with delivery %+v; want the pack resolved after the hold", got, d)
 		}
 	})
 }
@@ -392,7 +291,7 @@ func switchToStandardAfterTheHold(t *testing.T, off bool) {
 		return
 	}
 	release()
-	if d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt); !d.Unreached {
+	if d := openDelivery(t, e.testEnv, run.ID, launch.ID); !d.Unreached {
 		t.Fatalf("delivery after the hold %+v; want the pack, not reaching the started agent", d)
 	}
 }
@@ -457,7 +356,7 @@ func TestKnowledgeAPurgeDuringASwitchKeepsItsOutcome(t *testing.T) {
 	e.sup.mu.Unlock()
 	done := make(chan error, 1)
 	go func() { done <- e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow) }()
-	d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
+	d := openDelivery(t, e.testEnv, run.ID, launch.ID)
 	if _, err := h.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
 		t.Fatal(err)
 	}

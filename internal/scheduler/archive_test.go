@@ -314,65 +314,6 @@ func TestDeleteRemovesAnOldArchivedRun(t *testing.T) {
 	}
 }
 
-// Expiring a retained container releases compute but preserves archived runs,
-// even when they were archived long ago.
-func TestArchivedRunSurvivesRetainedContainerExpiry(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "retain archived history")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	closed := e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	if closed.Reason != retainedCloseReason {
-		t.Fatalf("close reason = %q, want %q", closed.Reason, retainedCloseReason)
-	}
-	// backdateArchived both archives and backdates in one store call;
-	// SetArchived's own archived_at write only takes effect when the
-	// column is still NULL, so archiving first would make the backdate a
-	// silent no-op.
-	backdateArchived(t, e, closed, 365*24*time.Hour)
-
-	kept, err := e.db.GetRun(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("GetRun after archive: %v", err)
-	}
-	if kept.Reason != retainedCloseReason {
-		t.Fatalf("run reason after archive = %q, want %q", kept.Reason, retainedCloseReason)
-	}
-
-	// Expire the retained container the way the container TTL sweep would,
-	// exactly as TestRetainedExpiryDestroysContainerAndHidesRelaunch does.
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	past := time.Now().UTC().Add(-time.Second)
-	entry.retainedUntil = &past
-	if sidecarErr := e.sched.writeSidecar(entry.sidecar()); sidecarErr != nil {
-		e.sched.mu.Unlock()
-		t.Fatalf("write expired sidecar: %v", sidecarErr)
-	}
-	e.sched.mu.Unlock()
-	e.sched.sweepRetained(ctx)
-	waitFor(t, "expired container destroyed", func() bool {
-		return e.rt.byName(string(run.ID)) == nil
-	})
-	expired := e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	if expired.Reason != retainedExpiredReason {
-		t.Fatalf("expiry reason = %q, want %q", expired.Reason, retainedExpiredReason)
-	}
-
-	fresh, err := e.db.GetRun(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("GetRun after container expiry: %v", err)
-	}
-	if fresh.ArchivedAt == nil || kept.ArchivedAt == nil || !fresh.ArchivedAt.Equal(*kept.ArchivedAt) {
-		t.Fatalf("container expiry changed archive timestamp: %v -> %v", kept.ArchivedAt, fresh.ArchivedAt)
-	}
-}
-
 // countDeletedEvents drains what the subscription has already queued and
 // counts run.deleted events among it, mirroring countTimelineEvents.
 func countDeletedEvents(sub events.Subscription) int {

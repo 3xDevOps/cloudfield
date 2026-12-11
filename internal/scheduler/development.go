@@ -119,6 +119,8 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 // Scheduler.mu.
 func (e *supervised) noSandboxRefusal() error {
 	switch {
+	case e.endingLocked():
+		return errEnding
 	case !e.noSandbox():
 		return nil
 	case e.starting != nil:

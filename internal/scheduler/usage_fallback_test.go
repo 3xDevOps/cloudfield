@@ -1398,7 +1398,7 @@ func TestMoveThatCannotRemoveTheOldContainerKeepsIt(t *testing.T) {
 	}
 	waitFor(t, "the old container kept for cleanup", func() bool {
 		sc, scErr := e.sched.readSidecar(run.ID)
-		return scErr == nil && sc.DestroyPending && sc.ContainerID == string(first.id)
+		return scErr == nil && sc.Ending != nil && sc.ContainerID == string(first.id)
 	})
 	if e.rt.byName(string(run.ID)) != first || len(notes.all()) != 0 {
 		t.Fatal("the old container was let go")

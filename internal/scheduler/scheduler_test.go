@@ -489,8 +489,8 @@ func TestHappyPath(t *testing.T) {
 		_, err := os.Stat(e.sched.sidecarPath(run.ID))
 		return os.IsNotExist(err)
 	})
-	if _, err := os.Stat(run.Worktree); err != nil {
-		t.Fatalf("checkout must be preserved after exit: %v", err)
+	if _, err := os.Stat(run.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("the checkout of an ended session whose work is on its branch must be removed: %v", err)
 	}
 
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {

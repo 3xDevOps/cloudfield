@@ -110,7 +110,6 @@ func TestReportedSuccessParksTUIRunAtTurnEnd(t *testing.T) {
 	if err != nil || sc.Retained || sc.Paused || sc.RetainedUntil != nil || e.rt.byName(string(run.ID)) != container {
 		t.Fatalf("park changed execution lifetime: %+v, %v", sc, err)
 	}
-	before := time.Now().UTC()
 	if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
@@ -120,10 +119,9 @@ func TestReportedSuccessParksTUIRunAtTurnEnd(t *testing.T) {
 	if row := e.waitStoreStatus(t, run.ID, domain.RunMerged); row.OutcomeUnseen || row.FinishUnopened {
 		t.Fatalf("closed row = %+v, want neither flag", row)
 	}
-	sc, err = e.sched.readSidecar(run.ID)
-	if err != nil || !sc.Retained || !sc.Paused || sc.RetainedUntil == nil ||
-		sc.RetainedUntil.Before(before.Add(7*24*time.Hour)) {
-		t.Fatalf("explicit close retention = %+v, %v", sc, err)
+	e.waitEnded(t, run.ID)
+	if e.rt.byName(string(run.ID)) != nil {
+		t.Fatal("the closed session kept its container")
 	}
 }
 
@@ -211,21 +209,31 @@ func TestHumanDecisionOutranksAReportedFinish(t *testing.T) {
 	t.Parallel()
 	t.Run("close", func(t *testing.T) {
 		t.Parallel()
-		e := newTestEnv(t, nil)
+		e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
 		ctx := t.Context()
 		run, _ := e.launchFake(t, "close first")
 		if err := e.sched.FinishReported(ctx, run.ID, "report-1", domain.RunCompleted, time.Now()); err != nil {
 			t.Fatalf("FinishReported: %v", err)
 		}
+		entry := e.entryOf(run.ID)
+		saving, release := e.holdCommits()
 		if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err != nil {
 			t.Fatalf("CloseRun: %v", err)
 		}
-		sub := e.subscribe(t)
-		e.expireReportDeadlineAfterClose(t, run.ID)
-		expectNoStatusEvent(t, sub, run.ID, "an armed finish after a human close")
+		<-saving
+		e.sched.mu.Lock()
+		e.sched.startReportedFinishLocked(entry)
+		e.sched.mu.Unlock()
+		waitFor(t, "the armed finish to stand down", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			return !entry.reportFinishing
+		})
+		release()
+		e.waitEnded(t, run.ID)
 		row := e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
-		if row.Reason != retainedCloseReason || row.OutcomeUnseen {
-			t.Fatalf("row = %q, unseen %v; want the human close %q, seen", row.Reason, row.OutcomeUnseen, retainedCloseReason)
+		if row.Reason != "closed" || row.OutcomeUnseen {
+			t.Fatalf("row = %q, unseen %v; want the human close, seen", row.Reason, row.OutcomeUnseen)
 		}
 		if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "wip: close first" {
 			t.Fatalf("commits = %v, want only the close's wip: commit", got)
@@ -260,25 +268,6 @@ func TestHumanDecisionOutranksAReportedFinish(t *testing.T) {
 		if row := e.waitStoreStatus(t, run.ID, domain.RunAbandoned); row.Reason != "killed" || row.OutcomeUnseen {
 			t.Fatalf("row after the armed finish = %q, unseen %v; want killed, seen", row.Reason, row.OutcomeUnseen)
 		}
-	})
-}
-
-// expireReportDeadlineAfterClose fires the deadline trigger for a run that
-// is no longer live, as a finish already scheduled would.
-func (e *testEnv) expireReportDeadlineAfterClose(t *testing.T, run domain.RunID) {
-	t.Helper()
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run]
-	if entry == nil {
-		e.sched.mu.Unlock()
-		t.Fatalf("session %s has no owner", run)
-	}
-	e.sched.startReportedFinishLocked(entry)
-	e.sched.mu.Unlock()
-	waitFor(t, "the armed finish to stand down", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		return !entry.reportFinishing && entry.reported == ""
 	})
 }
 
@@ -407,42 +396,6 @@ func TestInteractiveRunReportsAgainWithoutRelaunch(t *testing.T) {
 	}
 }
 
-// TestRetainedExpiryRelabelsAReportedRun: the status stays, the retention
-// promise leaves the reason, relaunch is refused, and a finish a teammate
-// opened does not read as unopened again.
-func TestRetainedExpiryRelabelsAReportedRun(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "expire me")
-	e.retainLegacyReportedRun(t, run.ID)
-	if _, err := e.sched.Seen(ctx, run.ID, newSteerer(t, e, "Cody", "", "").ID); err != nil {
-		t.Fatalf("Seen by a teammate: %v", err)
-	}
-	e.sched.mu.Lock()
-	past := time.Now().UTC().Add(-time.Second)
-	e.sched.runs[run.ID].retainedUntil = &past
-	e.sched.mu.Unlock()
-	finished := e.waitStoreStatus(t, run.ID, domain.RunCompleted).StatusChangedAt
-
-	sub := e.subscribe(t)
-	e.sched.sweepRetained(ctx)
-	if p := expectOnlyStatusEvent(t, sub, run.ID, domain.RunCompleted); p.Reason != reportedSuccessReason || !p.OutcomeUnseen || p.FinishUnopened {
-		t.Fatalf("expiry relabel event = %+v, want %q with the outcome still unseen and the finish still opened", p, reportedSuccessReason)
-	}
-	waitFor(t, "expired container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
-	row := e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if row.Reason != reportedSuccessReason || !row.OutcomeUnseen || row.FinishUnopened {
-		t.Fatalf("expired row = %q, unseen %v, unopened %v; want %q, unseen, opened", row.Reason, row.OutcomeUnseen, row.FinishUnopened, reportedSuccessReason)
-	}
-	if finished == nil || !row.StatusChangedAt.Equal(*finished) {
-		t.Fatalf("expired row StatusChangedAt = %v, want the finish at %v", row.StatusChangedAt, finished)
-	}
-	if reopened, err := e.sched.Relaunch(ctx, run.ID, e.member.ID); err != nil || reopened.Status != domain.RunNeedsAttention {
-		t.Fatalf("resume after expiry = %+v, %v; want the session open while a new sandbox starts", reopened, err)
-	}
-}
-
 // TestSeenClearsEachFlagForWhoOpens: any member's open clears finish_unopened,
 // only the owner's clears outcome_unseen, and one call publishes one event:
 // run.outcome_seen with its timeline note when the outcome was unseen,
@@ -520,25 +473,6 @@ func TestSeenClearsEachFlagForWhoOpens(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("seen events =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-// retainLegacyReportedRun models a retained terminal outcome written by an
-// older server. Upgrades must still preserve its expiry and relaunch safeguards.
-func (e *testEnv) retainLegacyReportedRun(t *testing.T, run domain.RunID) {
-	t.Helper()
-	if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.FinishRunReported(t.Context(), run, domain.RunCompleted, reportedSuccessRetainedReason, "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	e.sched.mu.Lock()
-	defer e.sched.mu.Unlock()
-	entry := e.sched.runs[run]
-	entry.status, entry.reported = domain.RunCompleted, domain.RunCompleted
-	if err := e.sched.writeSidecar(entry.sidecar()); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -727,74 +661,6 @@ func TestReplayedBlockedReportStaysCleared(t *testing.T) {
 	}
 }
 
-// TestStaleReportNeverArmsAReopenedRun: the outbox can load a report before
-// a relaunch supersedes it and hand it over after the run reopened. A
-// report older than the current launch arms nothing and blocks nothing.
-func TestStaleReportNeverArmsAReopenedRun(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "stale report")
-	e.retainLegacyReportedRun(t, run.ID)
-	before := time.Now()
-	if _, err := e.sched.Relaunch(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-
-	if err := e.sched.FinishReported(ctx, run.ID, "report-1", domain.RunCompleted, before); err != nil {
-		t.Fatalf("stale FinishReported: %v", err)
-	}
-	if err := e.sched.ReportBlocked(ctx, run.ID, "report-old-blocked", "old blocker", before); err != nil {
-		t.Fatalf("stale ReportBlocked: %v", err)
-	}
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	armed, blocked := entry.reported, entry.idleReason
-	e.sched.mu.Unlock()
-	if armed != "" || blocked != "" {
-		t.Fatalf("reopened session after stale reports: armed %q, blocked %q; want neither", armed, blocked)
-	}
-}
-
-// TestRelaunchClearsTheArmBeforeReopening: the retained sidecar of a run its
-// agent finished still carries the arm. Relaunch clears it on disk before
-// it promotes the row, so a crash after the promotion cannot recover a
-// reopened run that finishes itself.
-func TestRelaunchClearsTheArmBeforeReopening(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "arm on disk")
-	e.retainLegacyReportedRun(t, run.ID)
-	if sc, err := e.sched.readSidecar(run.ID); err != nil || !sc.Retained || sc.ReportedOutcome != domain.RunCompleted {
-		t.Fatalf("retained sidecar = %+v, %v; want it still armed", sc, err)
-	}
-	if err := e.sched.Close(); err != nil {
-		t.Fatalf("Close scheduler: %v", err)
-	}
-
-	promoteErr := errors.New("row promotion unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	var atClaim sidecar
-	var readErr error
-	s2.cfg.Store = &claimHookStore{Store: e.db, claim: func(*domain.Run) error {
-		atClaim, readErr = s2.readSidecar(run.ID)
-		return promoteErr
-	}}
-	if err := s2.recoverRuns(ctx); err != nil {
-		t.Fatalf("recoverRuns: %v", err)
-	}
-	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, promoteErr) {
-		t.Fatalf("Relaunch = %v, want the promotion error", err)
-	}
-	if readErr != nil || atClaim.ReportedOutcome != "" || atClaim.EndedBefore == nil {
-		t.Fatalf("sidecar at the promotion = %+v, %v; want the arm cleared and the end it reopens from", atClaim, readErr)
-	}
-	if sc, err := s2.readSidecar(run.ID); err != nil || sc.ReportedOutcome != domain.RunCompleted || sc.EndedBefore != nil {
-		t.Fatalf("sidecar after the refused resume = %+v, %v; want it as the session ended", sc, err)
-	}
-}
-
 // crashArmedAtTurnEnd parks a reporting run at its turn end, stops the
 // scheduler, and rewrites the run's sidecar as a crash would leave it: armed
 // with a reported success, and when retained, with the retained marker a
@@ -854,47 +720,6 @@ func TestRecoveryParksLegacyArmedRunWhoseTurnEnded(t *testing.T) {
 				t.Fatalf("recovered live sidecar = %+v, %v", sc, err)
 			}
 		})
-	}
-}
-
-// TestFailedRelaunchKeepsTheReportAndUnseenOutcome: a relaunch that rolls
-// back leaves the run as it was - its terminal report still active, so the
-// same agent cannot report a second outcome, its outcome still unseen, and
-// the finish a member opened still opened.
-func TestFailedRelaunchKeepsTheReportAndUnseenOutcome(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "failed relaunch")
-	first := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: run.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "success-1"}
-	if err := e.db.AppendCoordReport(ctx, first); err != nil {
-		t.Fatalf("report: %v", err)
-	}
-	e.retainLegacyReportedRun(t, run.ID)
-	if changed, err := e.db.ClearRunFinishUnopened(ctx, run.ID); err != nil || !changed {
-		t.Fatalf("ClearRunFinishUnopened = %v, %v; want the retained finish opened", changed, err)
-	}
-	if err := e.sched.Close(); err != nil {
-		t.Fatalf("Close scheduler: %v", err)
-	}
-
-	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
-	if err := s2.recoverRuns(ctx); err != nil {
-		t.Fatalf("recoverRuns: %v", err)
-	}
-	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, resumeErr) {
-		t.Fatalf("Relaunch = %v, want the resume error", err)
-	}
-	if got, err := e.db.GetCoordReport(ctx, first.ID); err != nil || got.SupersededAt != nil {
-		t.Fatalf("report after a failed relaunch = %+v, %v; want it still active", got, err)
-	}
-	if err := s2.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err != nil {
-		t.Fatalf("CloseRun after the failed relaunch: %v", err)
-	}
-	row, err := e.db.GetRun(ctx, run.ID)
-	if err != nil || row.Status != domain.RunCompleted || row.Reason != reportedSuccessRetainedReason || !row.OutcomeUnseen || row.FinishUnopened {
-		t.Fatalf("row after a failed relaunch and a close = %+v, %v; want the retained completed row, outcome unseen, finish opened", row, err)
 	}
 }
 

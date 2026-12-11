@@ -13,7 +13,6 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -796,14 +795,15 @@ func TestRecoveredSharedRunWithoutSidecarHoldsTheLaunchersHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if err = e.sched.CloseRun(ctx, closed.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
 	unstarted, err := e.launch(t, "fake")
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
 	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// An end the server stopped in: the row is written, the sandbox is not removed.
+	if _, err = e.db.UpdateRunStatus(ctx, closed.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = e.db.UpdateRunStatus(ctx, unstarted.ID, domain.RunProvisioning, "", "", nil, nil); err != nil {
@@ -822,7 +822,7 @@ func TestRecoveredSharedRunWithoutSidecarHoldsTheLaunchersHome(t *testing.T) {
 		s2.mu.Lock()
 		entry := s2.runs[run.ID]
 		s2.mu.Unlock()
-		if entry == nil || !entry.destroyPending || entry.memberID != e.member.ID || entry.loginMember != e.owner.ID {
+		if entry == nil || !entry.destroyPending && entry.end == nil || entry.memberID != e.member.ID || entry.loginMember != e.owner.ID {
 			t.Fatalf("synthetic owner of %s = %+v, want it on the launcher's home %s and the login of %s", run.ID, entry, e.member.ID, e.owner.ID)
 		}
 	}
@@ -922,85 +922,6 @@ func TestRecoveredSharedRunWithoutSidecarHoldsTheOwnersLogin(t *testing.T) {
 	}
 	if err = probe(); err != nil {
 		t.Fatalf("login after the recovered containers are gone: %v", err)
-	}
-}
-
-// A container created before account shares were narrowed mounts the
-// owner's whole home: it stays supervised against that home, but it is never
-// relaunched, across restarts and whatever its sidecar says, including a
-// home_member key an earlier build wrote. A narrowed shared run relaunches
-// normally.
-func TestLegacySharedRunIsNotRelaunched(t *testing.T) {
-	t.Parallel()
-	e := newShareEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	writeHomeFiles(t, e.ownerHome, ".claude/.credentials.json")
-	legacy, err := e.launch(t, "fake")
-	if err != nil {
-		t.Fatalf("Launch legacy: %v", err)
-	}
-	narrowed, err := e.launch(t, "claude")
-	if err != nil {
-		t.Fatalf("Launch narrowed: %v", err)
-	}
-	for _, run := range []*domain.Run{legacy, narrowed} {
-		if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Fatalf("CloseRun: %v", err)
-		}
-		e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	}
-	if err = e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	e.clearHomeMember(t, legacy.ID)
-	path := e.sched.sidecarPath(legacy.ID)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err = json.Unmarshal(data, &fields); err != nil {
-		t.Fatal(err)
-	}
-	fields["home_member"] = string(e.member.ID)
-	if data, err = json.Marshal(fields); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var last *Scheduler
-	for restart := 1; restart <= 2; restart++ {
-		s := e.newScheduler(t, e.rt, newFakePTY())
-		if err = s.recoverRuns(t.Context()); err != nil {
-			t.Fatalf("restart %d: recoverRuns: %v", restart, err)
-		}
-		_, err = s.Relaunch(t.Context(), legacy.ID, e.member.ID)
-		if err == nil || !strings.Contains(err.Error(), "predates the narrowed account share") {
-			t.Fatalf("restart %d: Relaunch legacy = %v, want refusal", restart, err)
-		}
-		s.mu.Lock()
-		entry := s.runs[legacy.ID]
-		var werr error
-		if entry != nil {
-			werr = s.writeSidecar(entry.sidecar())
-		}
-		s.mu.Unlock()
-		if entry == nil || entry.memberID != e.owner.ID {
-			t.Fatalf("restart %d: legacy entry = %+v, want it supervised against the owner's home", restart, entry)
-		}
-		if werr != nil {
-			t.Fatal(werr)
-		}
-		last = s
-		if restart == 1 {
-			if err = s.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if _, err := last.Relaunch(t.Context(), narrowed.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch narrowed: %v", err)
 	}
 }
 

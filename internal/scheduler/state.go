@@ -213,25 +213,6 @@ func retentionPayload(info RetentionInfo) events.RunRetentionPayload {
 	return payload
 }
 
-// rememberRetentionLocked establishes the pre-mutation baseline when adopting
-// durable ownership after restart. Adoption itself is not a metadata change.
-func (s *Scheduler) rememberRetentionLocked(row *domain.Run) {
-	if _, known := s.retentionPublished[row.ID]; known || s.cfg.Bus == nil {
-		return
-	}
-	info, _, err := s.retentionLocked(row)
-	if err != nil {
-		return
-	}
-	payload := retentionPayload(info)
-	if payload != (events.RunRetentionPayload{}) {
-		if s.retentionPublished == nil {
-			s.retentionPublished = make(map[domain.RunID]events.RunRetentionPayload)
-		}
-		s.retentionPublished[row.ID] = payload
-	}
-}
-
 // publishRetentionLocked publishes only changed runtime metadata, independently
 // of business status. Persistence precedes publication; a failed sidecar write
 // still leaves the live owner authoritative. Caller holds s.mu.
@@ -589,6 +570,8 @@ type sidecar struct {
 	StartError   string       `json:"start_error,omitempty"`
 	PersonPaused bool         `json:"person_paused,omitempty"`
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
+	// Ending is the end under way, written before its agent stops.
+	Ending *endIntent `json:"ending,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -709,6 +692,7 @@ func (e *supervised) sidecar() sidecar {
 		StartError:          e.startErr,
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
+		Ending:              e.end,
 	}
 }
 

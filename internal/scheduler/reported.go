@@ -69,26 +69,25 @@ func withCleanupNote(reason, note string) string {
 type closeSpec struct {
 	outcome domain.RunStatus
 	actor   domain.MemberID
-	// reason is used when no container is retained, retained when one is.
-	reason   string
-	retained string
+	reason  string
 	// reported marks the close an agent's report causes, which leaves the
 	// outcome unseen by the run's owner.
 	reported bool
 	// reportedOnly closes only a live run whose reported success awaits
-	// review, checked under the locks Relaunch and setReview take.
+	// review, checked under the scheduler lock setReview takes.
 	reportedOnly bool
-	// allowed, when set, is asked under the same locks, and its error
+	// allowed, when set, is asked under the same lock, and its error
 	// refuses the close.
 	allowed func() error
-	// note is written on the timeline of a live session this close ends
-	// with its work committed and its sandbox kept, and of no other.
+	// note is written on the timeline of a live session this close ends,
+	// and of no other.
 	note string
-	// acknowledged is the boot error a person was shown before closing
-	// (CloseRunAnyway).
-	acknowledged string
-	// wrote, when set, is set once this close writes its outcome.
-	wrote *bool
+	// accept is Mark complete's acceptance, which the end job writes with
+	// the status.
+	accept bool
+	// wrote, when set, is set once this close writes its outcome itself,
+	// and ending once an end job takes the close.
+	wrote, ending *bool
 }
 
 func (c closeSpec) written() {
@@ -108,35 +107,14 @@ func (c closeSpec) cause() finishCause {
 }
 
 func humanClose(outcome domain.RunStatus, actor domain.MemberID) closeSpec {
-	return closeSpec{outcome: outcome, actor: actor, reason: "closed", retained: retainedCloseReason}
+	return closeSpec{outcome: outcome, actor: actor, reason: "closed"}
 }
 
 func reportedClose(outcome domain.RunStatus) closeSpec {
 	if outcome == domain.RunCompleted {
-		return closeSpec{outcome: outcome, reason: reportedSuccessReason, retained: reportedSuccessRetainedReason, reported: true}
+		return closeSpec{outcome: outcome, reason: reportedSuccessReason, reported: true}
 	}
-	return closeSpec{outcome: outcome, reason: reportedFailureReason, retained: reportedFailureRetainedReason, reported: true}
-}
-
-// retainedReason reports whether a terminal row promises a retained,
-// relaunchable container.
-func retainedReason(status domain.RunStatus, reason string) bool {
-	reason, _ = withoutCleanupNote(reason)
-	switch status {
-	case domain.RunMerged, domain.RunAbandoned:
-		return reason == retainedCloseReason
-	case domain.RunCompleted:
-		return reason == reportedSuccessRetainedReason || reason == retainedCloseReason
-	case domain.RunFailed:
-		return reason == reportedFailureRetainedReason
-	}
-	return false
-}
-
-// retentionValid reports whether a terminal row's reason matches the
-// retained container its sidecar records.
-func retentionValid(mode domain.LaunchMode, status domain.RunStatus, reason string) bool {
-	return mode.Interactive() && retainedReason(status, reason)
+	return closeSpec{outcome: outcome, reason: reportedFailureReason, reported: true}
 }
 
 // releasedReason is the reason a retained run keeps once its container is
@@ -661,15 +639,12 @@ func turnEnd(report agentstatus.Report) bool {
 	return report.State == agentstatus.Idle && report.Reason == agentstatus.ReasonIdle
 }
 
-// finishReported closes an armed run like a human close would. A human close,
-// a kill, or a process exit that got there first decides the run instead.
+// finishReported ends an armed run as its report says, through the end job.
+// A human close, a kill, or a process exit that got there first decides
+// the run instead.
 func (s *Scheduler) finishReported(entry *supervised) {
 	defer s.wg.Done()
-	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
-	defer cancel()
-	entry.lifecycleMu.Lock()
-	defer entry.lifecycleMu.Unlock()
-	if err := s.finishReportedLocked(ctx, entry); err != nil {
+	if err := s.finishReportedNow(entry); err != nil {
 		slog.Warn("scheduler: finish reported run", "run", entry.runID, "error", err)
 	}
 	s.mu.Lock()
@@ -677,9 +652,10 @@ func (s *Scheduler) finishReported(entry *supervised) {
 	s.mu.Unlock()
 }
 
-// finishReportedLocked runs under entry.lifecycleMu. A failed close restarts
-// reportFinishDeadline so the retry waits for it rather than every poll.
-func (s *Scheduler) finishReportedLocked(ctx context.Context, entry *supervised) error {
+// finishReportedNow starts the end of entry's run with its reported
+// outcome. A refused end restarts reportFinishDeadline so the retry waits
+// for it rather than every poll.
+func (s *Scheduler) finishReportedNow(entry *supervised) error {
 	s.mu.Lock()
 	outcome := entry.reported
 	if s.runs[entry.runID] != entry || outcome == "" || entry.finalizing || entry.killRequested || entry.destroyPending {
@@ -696,11 +672,10 @@ func (s *Scheduler) finishReportedLocked(ctx context.Context, entry *supervised)
 		s.mu.Unlock()
 		return err
 	}
-	status, workspace, cid := entry.status, entry.workspaceID, entry.containerID
-	mode, paused := entry.launchMode, entry.paused
 	s.mu.Unlock()
-
-	if err := s.closeLiveLocked(ctx, entry, status, workspace, cid, mode, paused, reportedClose(outcome)); err != nil {
+	spec := reportedClose(outcome)
+	_, err := s.startEnd(entry, endIntent{Outcome: outcome, Reason: spec.reason, Cause: causeReported, Prefix: commitPrefix(outcome)}, nil)
+	if err != nil && !errors.Is(err, errRecordGone) {
 		s.mu.Lock()
 		entry.reportedAt = time.Now().UTC()
 		s.mu.Unlock()

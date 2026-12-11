@@ -227,7 +227,7 @@ func (s *Scheduler) resolveStaleRunUsers(ctx context.Context, home, login domain
 		if e == nil || !other.blocks(home, login, user) {
 			continue
 		}
-		if e.runUser == unknownRecoveryRunUser || e.destroyPending || e.retained {
+		if e.runUser == unknownRecoveryRunUser || e.destroyPending || e.retained || e.end != nil {
 			candidates = append(candidates, candidate{e, e.containerID, e.runUser})
 		}
 	}

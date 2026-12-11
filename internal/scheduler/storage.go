@@ -15,15 +15,13 @@ import (
 
 // RetentionInfo describes execution ownership without probing or mutating the
 // runtime. CleanupError contains only bounded, public operation diagnostics.
+// No sandbox outlives its session's end, so RetainedUntil and BootError are
+// never set.
 type RetentionInfo struct {
 	RetainedUntil  *time.Time
 	CleanupPending bool
 	CleanupError   string
-	// BootError is CleanupError when it names a failed boot of the VM to
-	// commit its work and a close acknowledging it gives the capture up,
-	// or a sleeping session's error of a saved memory a wake could not
-	// load, which a close acknowledging it discards.
-	BootError string
+	BootError      string
 }
 
 // Retention uses the live owner first, because its latest sidecar write may
@@ -84,11 +82,7 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 	if live {
 		sc.RunID, sc.ContainerID = string(run.ID), string(entry.containerID)
 		sc.DestroyPending, sc.EvidencePending = entry.destroyPending, entry.evidencePending
-		sc.CleanupError = entry.cleanupError
-		if entry.retainedUntil != nil {
-			until := *entry.retainedUntil
-			sc.RetainedUntil = &until
-		}
+		sc.CleanupError, sc.Ending = entry.cleanupError, entry.end
 	}
 	if !live {
 		var err error
@@ -106,40 +100,23 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 	if sc.RunID != string(run.ID) {
 		return RetentionInfo{}, "", fmt.Errorf("scheduler: storage ownership does not match session %s", run.ID)
 	}
+	ending := finalizing || sc.Ending != nil
 	info := RetentionInfo{
-		CleanupPending: finalizing || sc.EvidencePending || sc.DestroyPending || sc.CleanupError != "",
+		CleanupPending: ending || sc.EvidencePending || sc.DestroyPending || sc.CleanupError != "",
 		CleanupError:   publicCleanupError(sc.CleanupError),
 	}
-	if live && entry.closesOverBootError() {
-		info.BootError = info.CleanupError
-	}
 	switch {
-	case live && entry.loadErr != "" && !entry.asleepSince.IsZero() && !entry.retained:
-		info.BootError = entry.loadErr
-	// A sleeping session recovery has yet to adopt: a close adopts it.
-	case !live && !run.Status.Terminal() && sc.AsleepSince != nil:
-		info.BootError = sc.LoadError
-	}
-	// A reopened row can precede clearing its old sidecar. Its stale deadline
-	// must not appear as an expiry of active work.
-	if run.Status.Terminal() {
-		info.RetainedUntil = sc.RetainedUntil
-	}
-	switch {
-	case finalizing:
-		return info, "Session finalization in progress", nil
+	case ending:
+		return info, "Session ending: its work is saved before its sandbox is removed", nil
 	case sc.EvidencePending:
 		return info, "Evidence preservation pending; files protected", nil
 	case sc.DestroyPending:
 		return info, "Execution cleanup pending; files protected", nil
 	case !run.Status.Terminal():
-		return RetentionInfo{BootError: info.BootError}, "Active session", nil
+		return RetentionInfo{}, "Active session", nil
 	case sc.ContainerID != "":
-		if sc.RetainedUntil != nil && !time.Now().Before(*sc.RetainedUntil) {
-			info.CleanupPending = true
-			return info, "Retention expired; waiting for execution cleanup", nil
-		}
-		return info, "Retained execution environment; files protected", nil
+		info.CleanupPending = true
+		return info, "Sandbox of an ended session; its work is saved before it is removed", nil
 	default:
 		return RetentionInfo{}, "", nil
 	}

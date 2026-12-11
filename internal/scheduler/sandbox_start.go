@@ -51,8 +51,6 @@ type endedBefore struct {
 	ArchivedAt      *time.Time       `json:"archived_at,omitempty"`
 	OutcomeUnseen   bool             `json:"outcome_unseen,omitempty"`
 	FinishUnopened  bool             `json:"finish_unopened,omitempty"`
-	// RetainedUntil is how long the sandbox the session kept was to stay.
-	RetainedUntil *time.Time `json:"retained_until,omitempty"`
 }
 
 func endedAs(r *domain.Run) *endedBefore {
@@ -119,6 +117,12 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 	switch {
 	case entry.starting != nil:
 		state.State, state.Step = protocol.SandboxStarting, entry.starting.Step
+	case entry.end != nil:
+		state.State, state.Step = protocol.SandboxEnding, entry.end.Step
+		// An earlier server's end, or one whose boot host memory refused.
+		if entry.endDone == nil && entry.end.Step == protocol.SandboxStepSave {
+			state.Step = protocol.SandboxStepWaitToSave
+		}
 	case entry.gone:
 		state.State = protocol.SandboxNone
 		if !entry.releasedAt.IsZero() {
@@ -244,6 +248,8 @@ func (s *Scheduler) startStep(entry *supervised, name string) {
 func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	var refused error
 	switch {
+	case entry.endingLocked():
+		refused = errEnding
 	case entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0:
 		refused = fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
 	case entry.personPaused && ctx.Value(resuming{}) == nil:
@@ -562,24 +568,15 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 }
 
 // endUnremoved ends, as failed, a session whose build left a sandbox the
-// runtime could not confirm removed: the record keeps that sandbox for the
-// sweep to remove, as a launch that failed the same way does.
+// runtime could not confirm removed: the end removes it, and tries again
+// until it can.
 func (s *Scheduler) endUnremoved(entry *supervised, cause error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.runs[entry.runID] != entry {
-		return
-	}
 	entry.starting = nil
-	if err := s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunFailed, "sandbox start: "+cause.Error(), ""); err != nil {
-		slog.Warn("scheduler: record the failed sandbox start", "run", entry.runID, "error", err)
-	}
-	now := time.Now().UTC()
-	entry.retained, entry.retainedUntil = true, &now
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		slog.Warn("scheduler: persist the sandbox left to remove", "run", entry.runID, "error", err)
+	s.mu.Unlock()
+	intent := endIntent{Outcome: domain.RunFailed, Reason: "sandbox start: " + cause.Error(), Prefix: commitPrefix(domain.RunFailed)}
+	if _, err := s.startEnd(entry, intent, nil); err != nil {
+		slog.Warn("scheduler: end the session whose new sandbox was not removed", "run", entry.runID, "error", err)
 	}
 }
 

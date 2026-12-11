@@ -263,7 +263,7 @@ func TestCleanupRefreshPreservesOutcomeAndFollowsDurableMarker(t *testing.T) {
 		}
 		payload, ok := event.Payload.(events.RunRetentionPayload)
 		if !ok || event.RunID != run.ID || payload.CleanupError != cause ||
-			!payload.CleanupPending || payload.ContainerRetainedUntil != deadline.Format(time.RFC3339Nano) {
+			!payload.CleanupPending || payload.ContainerRetainedUntil != "" {
 			t.Fatalf("cleanup event = %+v", event)
 		}
 		sc, err := e.sched.readSidecar(run.ID)
@@ -287,7 +287,6 @@ func TestCleanupRefreshPreservesOutcomeAndFollowsDurableMarker(t *testing.T) {
 		deadline *time.Time
 		want     events.RunRetentionPayload
 	}{
-		{&finished, events.RunRetentionPayload{ContainerRetainedUntil: finished.Format(time.RFC3339Nano), CleanupPending: true}},
 		{nil, events.RunRetentionPayload{}},
 	} {
 		e.sched.mu.Lock()

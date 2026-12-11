@@ -1,304 +1,228 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// stoppedVM closes a saved session VM that can neither wake nor boot, so its
-// uncommitted work stays in the stopped VM and the close fails with the
-// boot's error.
-func stoppedVM(t *testing.T, mutate func(*Config)) (*testEnv, *checkoutVMs, *domain.Run, func() time.Time, func(time.Duration)) {
-	t.Helper()
-	clock, advance := movableClock()
-	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
-		cfg.Now = clock
-		if mutate != nil {
-			mutate(cfg)
-		}
-	})
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.sleepRun(t, run.ID)
-	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreGone = errors.New("restore: monitor exited"), true
-	vr.saveMu.Unlock()
-	vr.mu.Lock()
-	vr.bootErr = errors.New("boot: no space left on device")
-	vr.mu.Unlock()
-	if err := e.end(t, run.ID, "close"); err == nil || !strings.Contains(err.Error(), "no space left on device") {
-		t.Fatalf("close of a VM that cannot boot = %v, want the boot's error", err)
-	}
-	e.waitTerminal(t, run.ID)
-	return e, vr, run, clock, advance
+// keptVMGit is vmCheckoutGit with the part of rule 5 an end relies on: a
+// check that finds the VM there and not running records that it did not
+// run, and the gate then keeps the checkout.
+type keptVMGit struct {
+	*vmCheckoutGit
+	unchecked atomic.Bool
 }
 
-// givenUpStoppedVM is stoppedVM polled until its capture is given up, an
-// hour into the backoff of the last boot.
-func givenUpStoppedVM(t *testing.T, mutate func(*Config)) (*testEnv, *checkoutVMs, *domain.Run) {
-	t.Helper()
-	e, vr, run, _, advance := stoppedVM(t, mutate)
-	for range 5 {
-		advance(cleanupRetryMax)
-		e.sched.sweepRetained(t.Context())
+func (g *keptVMGit) CheckUncarried(_ context.Context, run domain.RunID) error {
+	if !g.rt.serves(run) && g.rt.byName(string(run)) != nil {
+		g.unchecked.Store(true)
 	}
-	advance(time.Hour)
-	e.sched.sweepRetained(t.Context())
-	if got := vr.boots.Load(); got != 6 {
-		t.Fatalf("%d capture boots, want 6 and then no more", got)
-	}
-	return e, vr, run
+	return nil
 }
 
-// A cause that lasts hours, such as a full data disk, uses up the six tries.
-// Deleting the session afterwards threw the VM's work away without one more
-// try, although the capture would have worked by then.
-func TestDeletingAGivenUpVMTriesItsCaptureOnceMore(t *testing.T) {
+func (g *keptVMGit) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {
+	if g.unchecked.Load() {
+		return fmt.Errorf("the check did not run in the VM: %w", gitengine.ErrCheckoutKept)
+	}
+	return g.vmCheckoutGit.RemoveRunCheckout(ctx, run)
+}
+
+// bootTries is how many boots for its end host memory refused run.
+func (e *testEnv) bootTries(run domain.RunID) (int, bool) {
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	entry := e.sched.runs[run]
+	if entry == nil || entry.end == nil {
+		return 0, false
+	}
+	return entry.end.BootTries, true
+}
+
+// A saved VM that will not boot for the end's commit, or that host memory
+// never admits, takes the no-boot exit: the VM goes, the checkout disk
+// stays with the boot error on the timeline, and nothing is committed.
+func TestTheNoBootExitKeepsTheCheckoutDisk(t *testing.T) {
 	t.Parallel()
-	for _, recovered := range []bool{true, false} {
-		t.Run(fmt.Sprintf("capture works now %t", recovered), func(t *testing.T) {
+	for _, cause := range []string{"boot fails", "memory never admits it"} {
+		t.Run(cause, func(t *testing.T) {
 			t.Parallel()
-			e, vr, run := givenUpStoppedVM(t, nil)
-			commits := 0
-			if recovered {
+			clock, advance := movableClock()
+			var kg *keptVMGit
+			var short atomic.Bool
+			e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+				cfg.Now = clock
+				cfg.captureAnswer = 50 * time.Millisecond
+				cfg.hostMemory = func() (uint64, uint64, error) {
+					if short.Load() {
+						return 32 << 30, 1 << 20, nil
+					}
+					return 32 << 30, 24 << 30, nil
+				}
+				kg = &keptVMGit{vmCheckoutGit: cfg.Git.(*vmCheckoutGit)}
+				cfg.Git = kg
+			})
+			sub := e.subscribe(t)
+			run := e.launchACP(t, "say pong")
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			e.sleepRun(t, run.ID)
+			want := "no space left on device"
+			if cause == "boot fails" {
 				vr.mu.Lock()
-				vr.bootErr = nil
+				vr.bootErr = errors.New("boot: " + want)
 				vr.mu.Unlock()
-				commits = 1
+			} else {
+				short.Store(true)
+				want = ErrMemoryPressure.Error()
 			}
-			published := e.git.publishedCount(run.ID)
-			if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
-				t.Fatalf("delete of the session given up on: %v", err)
+			if err := e.end(t, run.ID, "close"); err != nil {
+				t.Fatalf("close: %v", err)
 			}
-			if got := e.git.commitsFor(run.ID); len(got) != commits || vr.boots.Load() != 7 || e.git.publishedCount(run.ID) != published+commits {
-				t.Fatalf("commits %q after %d capture boots, %d publishes more; want one more boot and %d commit published",
-					got, vr.boots.Load(), e.git.publishedCount(run.ID)-published, commits)
+			for tries := 1; cause != "boot fails"; tries++ {
+				waitFor(t, "the next refused boot", func() bool {
+					e.sched.drainOne(t.Context())
+					got, ending := e.bootTries(run.ID)
+					return !ending || got >= tries
+				})
+				if _, ending := e.bootTries(run.ID); !ending {
+					break
+				}
+				advance(cleanupRetryMax)
 			}
-			if e.rt.byName(string(run.ID)) != nil {
-				t.Fatal("delete kept the VM of the session given up on")
+			e.waitEnded(t, run.ID)
+			row := e.waitTerminal(t, run.ID)
+			if _, err := os.Stat(row.Worktree); err != nil || row.Status != domain.RunAbandoned {
+				t.Fatalf("checkout %v, status %s; want the checkout kept and the session abandoned", err, row.Status)
+			}
+			if e.rt.byName(string(run.ID)) != nil || !kg.unchecked.Load() || len(e.git.commitsFor(run.ID)) != 0 {
+				t.Fatalf("VM kept %v, check asked of the stopped VM %v, commits %q; want the VM gone after the check and no commit",
+					e.rt.byName(string(run.ID)) != nil, kg.unchecked.Load(), e.git.commitsFor(run.ID))
+			}
+			for {
+				ev := waitTimelineEvent(t, sub, run.ID, events.TimelineNote)
+				if msg := ev.Payload.(events.TimelinePayload).Message; strings.Contains(msg, "could not boot") && strings.Contains(msg, want) {
+					break
+				}
 			}
 		})
 	}
 }
 
-// Once the tries were spent, each close booted the VM again with no
-// backoff, holding the server's one capture boot each time. A close inside
-// the last boot's backoff boots none and says when one may; a delete still
-// makes its one more try.
-func TestARepeatedCloseOfAGivenUpVMWaitsForTheBackoff(t *testing.T) {
-	t.Parallel()
-	e, vr, run := givenUpStoppedVM(t, nil)
-	for range 2 {
-		if err := e.end(t, run.ID, "close"); err == nil || !strings.Contains(err.Error(), "a close after ") {
-			t.Fatalf("close inside the backoff = %v, want when a close boots the VM again", err)
-		}
-	}
-	if got := vr.boots.Load(); got != 6 {
-		t.Fatalf("%d capture boots, want the closes inside the backoff to boot none", got)
-	}
-	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("delete of the session given up on: %v", err)
-	}
-	if got := vr.boots.Load(); got != 7 {
-		t.Fatalf("%d capture boots, want the delete's one more", got)
-	}
-}
-
-// A host too short of memory to boot the VM has not tried the capture, so a
-// delete does not go ahead without it, and says when it will.
-func TestDeletingAGivenUpVMWaitsForTheMemoryToBootIt(t *testing.T) {
-	t.Parallel()
-	var short atomic.Bool
-	e, vr, run := givenUpStoppedVM(t, func(cfg *Config) {
-		cfg.hostMemory = func() (uint64, uint64, error) {
-			if short.Load() {
-				return 32 << 30, 1 << 20, nil
-			}
-			return 32 << 30, 24 << 30, nil
-		}
-	})
-	vr.mu.Lock()
-	vr.bootErr = nil
-	vr.mu.Unlock()
-	short.Store(true)
-	err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID)
-	if !errors.Is(err, ErrMemoryPressure) || !strings.Contains(err.Error(), "delete the session again once the host has the memory") {
-		t.Fatalf("delete while the host cannot boot the VM = %v, want the memory refusal and when a delete works", err)
-	}
-	if e.rt.byName(string(run.ID)) == nil || vr.boots.Load() != 6 {
-		t.Fatalf("VM kept %t after %d boots; want it kept with no boot", e.rt.byName(string(run.ID)) != nil, vr.boots.Load())
-	}
-	short.Store(false)
-	if err = e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("delete with memory back: %v", err)
-	}
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || e.rt.byName(string(run.ID)) != nil {
-		t.Fatalf("commits %q, VM kept %t; want the work committed and the VM removed", got, e.rt.byName(string(run.ID)) != nil)
-	}
-}
-
-// Before the capture is given up a delete fails with the capture's error,
-// which said nothing of the tries left or of what a delete does after them.
-func TestADeleteRefusedForItsCaptureSaysWhenItWillWork(t *testing.T) {
-	t.Parallel()
-	e, vr, run, clock, _ := stoppedVM(t, nil)
-	err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID)
-	if err == nil {
-		t.Fatal("delete of a closed VM whose work was never committed went ahead")
-	}
-	for _, want := range []string{
-		"the VM is not running",
-		"1 of 6 scheduled tries",
-		"after all 6 have failed, a delete goes ahead once it has made one more try",
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("delete refused with %q, want it to contain %q", err, want)
-		}
-	}
-	if next := clock().Add(cleanupRetryBase).Format(time.RFC3339); strings.Count(err.Error(), next) != 1 {
-		t.Errorf("delete refused with %q, want the boot's next try at %s named once", err, next)
-	}
-	if e.rt.byName(string(run.ID)) == nil || vr.boots.Load() != 1 {
-		t.Fatalf("VM kept %t after %d boots; want it kept and no boot inside the backoff", e.rt.byName(string(run.ID)) != nil, vr.boots.Load())
-	}
-}
-
-// Before the capture is given up, memory alone does not let a delete go
-// ahead: the capture must work, or its scheduled tries all fail. A delete
-// refused for memory said to delete again once the host had it, and that
-// delete was refused too.
-func TestADeleteShortOfMemoryBeforeTheGiveUpNamesTheTriesLeft(t *testing.T) {
-	t.Parallel()
-	var short atomic.Bool
-	e, vr, run, clock, advance := stoppedVM(t, func(cfg *Config) {
-		cfg.hostMemory = func() (uint64, uint64, error) {
-			if short.Load() {
-				return 32 << 30, 1 << 20, nil
-			}
-			return 32 << 30, 24 << 30, nil
-		}
-	})
-	advance(cleanupRetryBase)
-	tail := "1 of 6 scheduled tries at this capture have failed, the next no sooner than " + clock().Add(cleanupRetryBase).Format(time.RFC3339)
-	short.Store(true)
-	err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID)
-	if !errors.Is(err, ErrMemoryPressure) || !strings.Contains(err.Error(), tail) || strings.Contains(err.Error(), "delete the session again") {
-		t.Fatalf("delete while the host cannot boot the VM = %v, want the memory refusal with %q and no promise that memory alone deletes it", err, tail)
-	}
-	short.Store(false)
-	err = e.sched.DeleteRun(t.Context(), run.ID, e.member.ID)
-	if err == nil || !strings.Contains(err.Error(), "no space left on device") || !strings.Contains(err.Error(), tail) {
-		t.Fatalf("delete with memory back = %v, want its boot's error with %q: its own try is not a scheduled one", err, tail)
-	}
-	if e.rt.byName(string(run.ID)) == nil || vr.boots.Load() != 2 {
-		t.Fatalf("VM kept %t after %d boots; want it kept after the delete's one boot", e.rt.byName(string(run.ID)) != nil, vr.boots.Load())
-	}
-}
-
-// A member's Free sandbox between two periodic tries boots the VM and moves
-// the boot's own backoff past theirs. The next periodic try then only found
-// that backoff waiting, and counted it as a failed try.
-func TestACaptureWaitingForItsBootIsNotAFailedTry(t *testing.T) {
-	t.Parallel()
-	var short atomic.Bool
-	e, vr, run, _, advance := stoppedVM(t, func(cfg *Config) {
-		cfg.hostMemory = func() (uint64, uint64, error) {
-			if short.Load() {
-				return 32 << 30, 1 << 20, nil
-			}
-			return 32 << 30, 24 << 30, nil
-		}
-	})
-	sub := e.subscribe(t)
-	short.Store(true)
-	advance(cleanupRetryBase)
-	e.sched.sweepRetained(t.Context())
-	short.Store(false)
-	advance(5 * time.Minute)
-	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); err == nil || vr.boots.Load() != 2 {
-		t.Fatalf("Free sandbox once the host has memory = %v after %d boots, want its boot to fail as the second", err, vr.boots.Load())
-	}
-	advance(10 * time.Minute)
-	e.sched.sweepRetained(t.Context())
-	if got := vr.boots.Load(); got != 2 {
-		t.Fatalf("%d capture boots, want none while the boot's backoff waits", got)
-	}
-	for range 10 {
-		advance(cleanupRetryMax)
-		e.sched.sweepRetained(t.Context())
-	}
-	timelineNote(t, sub, run.ID, "could not be captured in 6 tries")
-	if got := vr.boots.Load(); got != 7 {
-		t.Fatalf("given up after %d capture boots, want 7: the member's and six counted tries that each booted the VM", got)
-	}
-}
-
-// A session that was open when its sandbox's removal became uncertain has
-// its work captured before each retry of that removal. A capture that kept
-// failing was tried on every poll, for ever.
-func TestAnOpenSessionsFailingCaptureIsGivenUpBeforeItsSandboxRemoval(t *testing.T) {
+// A boot for the end that host memory refuses is tried again once its
+// backoff passes, and then saves the work.
+func TestAnEndRetriesAfterARefusalForMemory(t *testing.T) {
 	t.Parallel()
 	clock, advance := movableClock()
-	e := newTestEnv(t, func(cfg *Config) { cfg.Now = clock })
-	ctx := t.Context()
-	r := &domain.Run{
-		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "removal pending",
-		Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunQueued,
-	}
-	if err := e.db.CreateRun(ctx, r); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.UpdateRunStatus(ctx, r.ID, domain.RunProvisioning, "", "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	cid, err := e.rt.Create(ctx, runtime.Spec{
-		Name: string(r.ID), Image: "busybox:1.36", Command: []string{"fake-agent"},
-		TTY: true, CreationKey: string(r.ID),
+	var short atomic.Bool
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.Now = clock
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.hostMemory = func() (uint64, uint64, error) {
+			if short.Load() {
+				return 32 << 30, 1 << 20, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	short.Store(true)
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatalf("close: %v", err)
 	}
-	if err = e.rt.Start(ctx, cid); err != nil {
-		t.Fatal(err)
+	waitFor(t, "the refused boot recorded", func() bool {
+		got, _ := e.bootTries(run.ID)
+		return got == 1
+	})
+	// The end waits with its job stopped, so nothing holds the session.
+	waitFor(t, "the end to wait", func() bool { return e.sched.Sandbox(run.ID).Step == protocol.SandboxStepWaitToSave })
+	if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxEnding || vr.boots.Load() != 0 {
+		t.Fatalf("sandbox %+v after %d boots; want it ending with no boot", got, vr.boots.Load())
 	}
-	if err = e.sched.Close(); err != nil {
-		t.Fatal(err)
+	short.Store(false)
+	e.sched.drainOne(t.Context())
+	if got, _ := e.bootTries(run.ID); got != 1 || vr.boots.Load() != 0 {
+		t.Fatalf("%d refused boots, %d boots before the backoff passed; want the end left waiting", got, vr.boots.Load())
 	}
-	s2 := e.newScheduler(t, &destroyRetryRuntime{Runtime: e.rt}, newFakePTY())
-	if err = s2.recoverRuns(ctx); err != nil {
-		t.Fatal(err)
+	advance(cleanupRetryBase)
+	waitFor(t, "the end run again", func() bool {
+		e.sched.drainOne(t.Context())
+		_, ending := e.bootTries(run.ID)
+		return !ending
+	})
+	e.waitEnded(t, run.ID)
+	if row := e.waitTerminal(t, run.ID); row.Status != domain.RunAbandoned || len(e.git.commitsFor(run.ID)) != 1 || vr.boots.Load() != 1 || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("status %s, commits %q, %d boots, VM kept %v; want the work committed by one boot and the VM gone",
+			row.Status, e.git.commitsFor(run.ID), vr.boots.Load(), e.rt.byName(string(run.ID)) != nil)
 	}
-	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	cause := errors.New("evidence: retain git state: gitengine: evidence base is unavailable")
-	capture.gitErr = func(domain.RunID) error { return cause }
-	s2.UseEvidence(capture)
-	sub := e.subscribe(t)
+}
 
-	for range 5 {
-		s2.sweepRetained(ctx)
+// A resume whose first step host memory refuses the boot it needs ends the
+// session again as it was and says so; the end it leaves saves the work
+// once its backoff passes.
+func TestAResumeRefusedMemoryForItsSaveEndsAsBefore(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	clock, advance := movableClock()
+	var short atomic.Bool
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.Now = clock
+		cfg.hostMemory = func() (uint64, uint64, error) {
+			if short.Load() {
+				return 32 << 30, 1 << 20, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
+	})
+	sub := e.subscribe(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	// As recovery adopts the sandbox an earlier server kept.
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatal(err)
 	}
-	if got := finishCaptures(capture, r.ID); got != 1 {
-		t.Fatalf("5 polls at one moment tried %d captures, want one and then its backoff", got)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	entry.status, entry.reason, entry.finalizing = domain.RunMerged, "closed", true
+	entry.end = &endIntent{Kind: endKindEnding, Outcome: domain.RunMerged, Reason: "closed", Prefix: commitPrefix(domain.RunMerged), Step: protocol.SandboxStepSave}
+	e.sched.mu.Unlock()
+	short.Store(true)
+	if _, err := e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
 	}
-	for range 10 {
-		advance(cleanupRetryMax)
-		s2.sweepRetained(ctx)
+	for {
+		ev := waitTimelineEvent(t, sub, run.ID, events.TimelineNote)
+		if strings.Contains(ev.Payload.(events.TimelinePayload).Message, "did not resume") {
+			break
+		}
 	}
-	if got := finishCaptures(capture, r.ID); got != 6 {
-		t.Fatalf("captures tried = %d, want 6 and then no more", got)
+	row := e.waitStoreStatus(t, run.ID, domain.RunMerged)
+	if tries, ending := e.bootTries(run.ID); row.Reason != "closed" || !ending || tries != 1 || vr.boots.Load() != 0 || e.rt.byName(string(run.ID)) == nil {
+		t.Fatalf("after the refused resume: reason %q, ending %v after %d refused boots, %d boots, VM kept %v; want the session ended as before with its VM and its end waiting",
+			row.Reason, ending, tries, vr.boots.Load(), e.rt.byName(string(run.ID)) != nil)
 	}
-	timelineNote(t, sub, r.ID, cause.Error())
-	if e.rt.byName(string(r.ID)) != nil {
-		t.Fatal("the sandbox stayed although its checkout is on the server and the capture was given up")
-	}
-	if row := e.waitStoreStatus(t, r.ID, domain.RunInterrupted); row.Status != domain.RunInterrupted {
-		t.Fatalf("session after its sandbox was removed = %s, want interrupted", row.Status)
+	short.Store(false)
+	advance(cleanupRetryBase)
+	waitFor(t, "the end run again", func() bool {
+		e.sched.drainOne(ctx)
+		_, ending := e.bootTries(run.ID)
+		return !ending
+	})
+	e.waitEnded(t, run.ID)
+	if got := e.waitTerminal(t, run.ID); got.Status != domain.RunMerged || len(e.git.commitsFor(run.ID)) != 1 || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("status %s, commits %q, VM kept %v; want the work committed once and the VM gone",
+			got.Status, e.git.commitsFor(run.ID), e.rt.byName(string(run.ID)) != nil)
 	}
 }

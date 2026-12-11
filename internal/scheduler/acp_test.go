@@ -882,11 +882,11 @@ func TestEnhancedRunCloseStopsAdapterAndReopenResumes(t *testing.T) {
 	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "resumed session", func() bool { return len(rt.all()) == 2 && e.sched.acp.session(run.ID) != nil })
 	execs := rt.all()
 	if len(execs) != 2 || !slices.Contains(execs[1].agent.Methods(), acp.AgentMethodSessionResume) {
 		t.Fatalf("reopen must resume the session in a fresh ACP server: %d execs", len(execs))
 	}
-	waitFor(t, "resumed session", func() bool { return e.sched.acp.session(run.ID) != nil })
 	if mode := e.sched.acp.session(run.ID).State().Mode; mode != "plan" || !slices.Contains(execs[1].agent.Methods(), acp.AgentMethodSessionSetMode) {
 		t.Fatalf("reopened in mode %q, want the recorded plan mode re-applied", mode)
 	}

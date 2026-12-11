@@ -300,10 +300,10 @@ type freshEnv struct {
 	to    *domain.Member
 }
 
-func newFreshEnv(t *testing.T, opts ...func(*Config)) *freshEnv {
+func newFreshEnv(t *testing.T) *freshEnv {
 	t.Helper()
 	h := &hookedMemory{}
-	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))...)
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
 	c, bin := withCoordination(t, e)
 	f := &freshEnv{testEnv: e, rt: rt, coord: c, bin: bin, seed: seedKnowledge(t, e, h.Service, true), mem: h, to: grace(t, e)}
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
@@ -355,25 +355,6 @@ func (e *freshEnv) handedOver(t *testing.T, release func(), before int) {
 // finds it held returns at once, opens nothing, and the session gets its
 // first conversation once the hold is let go, with the owner it has then.
 func TestKnowledgeAnOpenThatFindsOwnershipHeldOpensOnceAfterIt(t *testing.T) {
-	t.Run("relaunch", func(t *testing.T) {
-		e := newFreshEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-		if err := e.sched.CloseRun(t.Context(), e.run.ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Fatal(err)
-		}
-		e.forget(t, e.sched)
-		before := len(systemPrompts(t, e.rt))
-		release, _ := e.sched.TryHoldOwnership(e.run.ID)
-		start := time.Now()
-		if _, err := e.sched.Relaunch(t.Context(), e.run.ID, e.member.ID); err != nil {
-			t.Fatalf("Relaunch: %v", err)
-		}
-		// A relaunch's own steps take about a second here; one whose open
-		// waited would not return until the hold is let go below.
-		if took := time.Since(start); took > 5*time.Second {
-			t.Fatalf("the relaunch took %s with ownership held", took)
-		}
-		e.handedOver(t, release, before)
-	})
 	t.Run("wake", func(t *testing.T) {
 		e := newFreshEnv(t)
 		e.forget(t, e.sched)

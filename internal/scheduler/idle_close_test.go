@@ -1,21 +1,22 @@
 package scheduler
 
 import (
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // A session idle for 7 days, asleep or waiting for its owner, is closed as
-// its owner's Close would close it, and Relaunch reopens it. A turn that
-// made no progress in those days is no activity.
+// its owner's Close would close it: its work saved and its sandbox
+// removed, and Resume reopens it. A turn that made no progress in those
+// days is no activity.
 func TestASessionIdleForSevenDaysIsClosedAndCanBeRelaunched(t *testing.T) {
 	t.Parallel()
-	e, _, sr := newSaveEnv(t, true)
+	e, _, _ := newSaveEnv(t, true)
 	asleep := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, asleep.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, asleep.ID)
@@ -31,43 +32,37 @@ func TestASessionIdleForSevenDaysIsClosedAndCanBeRelaunched(t *testing.T) {
 		t.Fatal("a session idle for less than 7 days was closed")
 	}
 	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(idleCloseAfter+time.Hour))
+	e.waitEnded(t, asleep.ID)
 	got, err := e.db.GetRun(t.Context(), asleep.ID)
-	if err != nil || got.Status != domain.RunCompleted || got.Reason != retainedCloseReason {
-		t.Fatalf("the idle session = %+v, %v; want closed with its sandbox kept", got, err)
+	if err != nil || got.Status != domain.RunCompleted || got.Reason != "closed" || len(e.git.commitsFor(asleep.ID)) != 1 {
+		t.Fatalf("the idle session = %+v, %v, commits %q; want closed with its work committed", got, err, e.git.commitsFor(asleep.ID))
 	}
 	if ev := waitTimelineEvent(t, sub, asleep.ID, events.TimelineNote); ev.Payload.(events.TimelinePayload).Message != idleClosedNote {
 		t.Fatalf("the close's note = %+v", ev.Payload)
 	}
-	if sr.isSaved(e.cid(t, asleep.ID)) || containerState(e.container(t, asleep.ID)) != "stopped" {
-		t.Fatal("the closed VM was not stopped without saved memory, as a closed session is")
+	if e.rt.byName(string(asleep.ID)) != nil || e.sched.Sandbox(asleep.ID).State != protocol.SandboxNone {
+		t.Fatal("the idle-closed session kept its sandbox")
 	}
+	e.waitEnded(t, stuck.ID)
 	if got, _ := e.db.GetRun(t.Context(), stuck.ID); !got.Status.Terminal() {
 		t.Fatal("a session whose turn made no progress for 7 days stayed open")
 	}
-	if _, err := e.sched.Relaunch(t.Context(), asleep.ID, e.member.ID); err != nil {
-		t.Fatalf("relaunch of the idle-closed session: %v", err)
+	reopened, err := e.sched.ResumeSession(t.Context(), asleep.ID, e.member.ID, ResumeOptions{})
+	if err != nil || reopened.Status.Terminal() {
+		t.Fatalf("resume of the idle-closed session = %+v, %v; want it open", reopened, err)
 	}
 }
 
-// A sleeping VM idle for 7 days is woken to commit before its close. While
-// admission refuses the wake it stays open for the next sweep, and so does
-// one the memory guard saved while it worked.
-func TestAnIdleSleepingVMIsClosedOnlyOnceItWakes(t *testing.T) {
+// A sleeping VM idle for 7 days is closed without waking its agent; one
+// the memory guard saved while it worked stays open: its turn waits for
+// memory, not its owner.
+func TestAnIdleSleepingVMIsClosedWithoutWaking(t *testing.T) {
 	t.Parallel()
-	e, _, _ := newSaveEnv(t, true)
+	e, _, sr := newSaveEnv(t, true)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
-	var free atomic.Uint64
-	free.Store(512 << 20)
-	setFreeBytes(e, &free)
 	later := time.Now().UTC().Add(idleCloseAfter + time.Hour)
-
-	e.sched.closeIdleRuns(t.Context(), later)
-	if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status.Terminal() || e.sched.Sleep(run.ID).AsleepSince == nil {
-		t.Fatalf("with its wake refused the session is %s, asleep %v; want it open and asleep", got.Status, e.sched.Sleep(run.ID).AsleepSince != nil)
-	}
-	free.Store(80 << 30)
 	setMemorySaved := func(n uint64) {
 		e.sched.mu.Lock()
 		defer e.sched.mu.Unlock()
@@ -80,7 +75,11 @@ func TestAnIdleSleepingVMIsClosedOnlyOnceItWakes(t *testing.T) {
 	}
 	setMemorySaved(0)
 	e.sched.closeIdleRuns(t.Context(), later)
-	if got, err := e.db.GetRun(t.Context(), run.ID); err != nil || got.Status != domain.RunCompleted {
-		t.Fatalf("the idle session = %+v, %v; want it closed once it could wake", got, err)
+	e.waitEnded(t, run.ID)
+	sr.saveMu.Lock()
+	restores := sr.restores
+	sr.saveMu.Unlock()
+	if got, err := e.db.GetRun(t.Context(), run.ID); err != nil || got.Status != domain.RunCompleted || restores != 0 {
+		t.Fatalf("the idle session = %+v, %v after %d restores; want it closed with no wake", got, err, restores)
 	}
 }

@@ -7,13 +7,13 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -34,18 +34,6 @@ func (s *failingRunStatusStore) FinishRunByMember(ctx context.Context, id domain
 		return store.RunStatusStamp{}, errors.New("test: status transition failed")
 	}
 	return s.Store.FinishRunByMember(ctx, id, status, reason, activity, startedAt, finishedAt)
-}
-
-type destroyFailureRuntime struct {
-	runtime.Runtime
-	destroyErr error
-}
-
-func (r *destroyFailureRuntime) Destroy(ctx context.Context, id runtime.ID) error {
-	if r.destroyErr != nil {
-		return r.destroyErr
-	}
-	return r.Runtime.Destroy(ctx, id)
 }
 
 func TestKill(t *testing.T) {
@@ -81,16 +69,14 @@ func TestKill(t *testing.T) {
 	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "wip: long haul task" {
 		t.Fatalf("commits = %v", got)
 	}
-	if fresh.Worktree == "" {
-		t.Fatal("kill must preserve the worktree")
+	e.waitEnded(t, run.ID)
+	if fresh, _ = e.db.GetRun(ctx, run.ID); fresh.Worktree != "" || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("worktree %q, container kept %v; want both gone once the work is on the branch", fresh.Worktree, e.rt.byName(string(run.ID)) != nil)
 	}
-	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
 }
 
-// A parent's stop that had to wait for the child's other operation stops
-// nothing when its caller gave up meanwhile, or when the child is no longer
-// the parent's once the wait is over.
-func TestStopForParentAfterWaitingForTheChild(t *testing.T) {
+// A parent's stop of a child that is no longer the parent's stops nothing.
+func TestStopForParentOfAChildHandedOffStopsNothing(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	run, _ := e.launchFake(t, "busy child")
@@ -107,18 +93,8 @@ func TestStopForParentAfterWaitingForTheChild(t *testing.T) {
 		}
 	}
 
-	entry.lifecycleMu.Lock()
-	gone, leave := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer leave()
-	err := e.sched.StopForParent(gone, run.ID, "run-parent", func() error { return nil })
-	entry.lifecycleMu.Unlock()
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), string(run.ID)) {
-		t.Fatalf("stop whose caller gave up = %v, want the caller's error naming session %s", err, run.ID)
-	}
-	untouched("a stop whose caller gave up")
-
 	detached := errors.New("handed off meanwhile")
-	if err = e.sched.StopForParent(t.Context(), run.ID, "run-parent", func() error { return detached }); !errors.Is(err, detached) {
+	if err := e.sched.StopForParent(t.Context(), run.ID, "run-parent", func() error { return detached }); !errors.Is(err, detached) {
 		t.Fatalf("stop of a child handed off meanwhile = %v, want %v", err, detached)
 	}
 	untouched("a stop of a child handed off meanwhile")
@@ -388,137 +364,12 @@ func TestCloseRunResolvesStalledRun(t *testing.T) {
 	if r.FinishedAt == nil {
 		t.Fatal("closed session must have FinishedAt")
 	}
-	if e.rt.byName(string(run.ID)) == nil {
-		t.Fatal("closed TUI run lost its retained container")
-	}
-	e.sched.mu.Lock()
-	retained := e.sched.runs[run.ID] != nil && e.sched.runs[run.ID].retained
-	e.sched.mu.Unlock()
-	if !retained {
-		t.Fatal("closed TUI run was not marked retained")
+	e.waitEnded(t, run.ID)
+	if e.rt.byName(string(run.ID)) != nil {
+		t.Fatal("the closed session kept its container")
 	}
 	if err := e.sched.DeleteRun(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatalf("DeleteRun: %v", err)
-	}
-}
-
-// Kill must reconcile a durable retained owner before recoverRuns adopts it.
-// The terminal row remains, but the exact retained container and sidecar are
-// destroyed through the normal retry-owning expiry path.
-func TestKillUnsupervisedRetainedSidecar(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "kill retained sidecar")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	sc, err := e.sched.readSidecar(run.ID)
-	if err != nil {
-		t.Fatalf("read retained sidecar: %v", err)
-	}
-	if !sc.Retained || sc.ContainerID == "" {
-		t.Fatalf("retained sidecar = %+v", sc)
-	}
-	if closeErr := e.sched.Close(); closeErr != nil {
-		t.Fatalf("Close: %v", closeErr)
-	}
-
-	recovered := e.newScheduler(t, e.rt, newFakePTY())
-	if killErr := recovered.Kill(ctx, run.ID, e.member.ID); killErr != nil {
-		t.Fatalf("startup Kill: %v", killErr)
-	}
-	waitFor(t, "unsupervised retained container destroyed", func() bool {
-		return e.rt.byName(string(run.ID)) == nil
-	})
-	row, err := e.db.GetRun(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("GetRun after startup Kill: %v", err)
-	}
-	if row.Reason != retainedUnavailableReason {
-		t.Fatalf("startup Kill reason = %q, want %q", row.Reason, retainedUnavailableReason)
-	}
-	if recovered.RetainsContainer(ctx, run.ID) {
-		t.Fatal("startup Kill left a durable retained ownership promise")
-	}
-	if _, err := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(err) {
-		t.Fatalf("sidecar after startup Kill: %v", err)
-	}
-	recovered.mu.Lock()
-	entry := recovered.runs[run.ID]
-	recovered.mu.Unlock()
-	if entry != nil {
-		t.Fatalf("startup Kill left an in-memory owner: %+v", entry)
-	}
-}
-func TestReleaseRetainedRunPreservesRecordAndArchive(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "release archived session")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	archived, err := e.sched.SetArchived(ctx, run.ID, e.member.ID, true)
-	if err != nil {
-		t.Fatalf("SetArchived: %v", err)
-	}
-	sub := e.subscribe(t)
-	if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Release: %v", err)
-	}
-	if e.rt.byName(string(run.ID)) != nil {
-		t.Fatal("released container still exists")
-	}
-	fresh := e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	if fresh.Reason != retainedUnavailableReason || fresh.Worktree != archived.Worktree ||
-		fresh.Branch != archived.Branch || fresh.ArchivedAt == nil ||
-		!fresh.ArchivedAt.Equal(*archived.ArchivedAt) || fresh.FinishedAt == nil {
-		t.Fatalf("release changed retained record or archive: before %+v, after %+v", archived, fresh)
-	}
-	if _, err := os.Stat(fresh.Worktree); err != nil {
-		t.Fatalf("released run lost checkout: %v", err)
-	}
-	if _, err := os.Stat(e.sched.sidecarPath(run.ID)); !os.IsNotExist(err) {
-		t.Fatalf("release kept sidecar: %v", err)
-	}
-	status := expectOnlyStatusEvent(t, sub, run.ID, domain.RunMerged)
-	if status.From != domain.RunMerged || status.Reason != retainedUnavailableReason {
-		t.Fatalf("release event = %+v", status)
-	}
-	if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("repeat Release: %v", err)
-	}
-	expectNoStatusEvent(t, sub, run.ID, "repeat release")
-}
-
-func TestReleaseRefusesActiveAndRelaunchedRuns(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, container := e.launchFake(t, "active then relaunched")
-	if err := e.sched.Release(ctx, run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) {
-		t.Fatalf("active Release = %v, want invalid transition", err)
-	}
-	if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
-		t.Fatal("active release stopped the running container")
-	}
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	if _, err := e.sched.Relaunch(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	if err := e.sched.Release(ctx, run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) {
-		t.Fatalf("release after relaunch = %v, want invalid transition", err)
-	}
-	if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
-		t.Fatal("release destroyed relaunched container")
-	}
-	if fresh := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention); fresh.Worktree != run.Worktree {
-		t.Fatalf("reopened checkout changed: %+v", fresh)
 	}
 }
 
@@ -540,63 +391,11 @@ func TestReleaseRefusesUnsupervisedActiveRun(t *testing.T) {
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 }
 
-func TestReleaseAdoptsUnsupervisedRetainedOwner(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "release before recovery")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	if err := e.sched.Close(); err != nil {
-		t.Fatalf("Close scheduler: %v", err)
-	}
-	recovered := e.newScheduler(t, e.rt, newFakePTY())
-	if err := recovered.Release(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Release before recoverRuns: %v", err)
-	}
-	if e.rt.byName(string(run.ID)) != nil || recovered.RetainsContainer(ctx, run.ID) {
-		t.Fatal("unsupervised release kept runtime or durable ownership")
-	}
-	if fresh := e.waitStoreStatus(t, run.ID, domain.RunMerged); fresh.Reason != retainedUnavailableReason {
-		t.Fatalf("unsupervised release changed terminal status/reason: %+v", fresh)
-	}
-	if err := recovered.Release(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("repeat unsupervised release: %v", err)
-	}
-}
-
-func TestReleaseKeepsRetainedContainerOnEvidenceFailure(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, container := e.launchFake(t, "release requires evidence")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	capture.failures = 1
-	e.sched.UseEvidence(capture)
-	if err := e.sched.Release(ctx, run.ID, e.member.ID); err == nil || !strings.Contains(err.Error(), "evidence capture unavailable") {
-		t.Fatalf("Release evidence error = %v", err)
-	}
-	if e.rt.byName(string(run.ID)) != container || !e.sched.RetainsContainer(ctx, run.ID) {
-		t.Fatal("failed evidence capture released retained container")
-	}
-	if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("retry Release: %v", err)
-	}
-	if e.rt.byName(string(run.ID)) != nil {
-		t.Fatal("successful evidence retry kept container")
-	}
-}
-
 func syntheticDestroyPendingRun(t *testing.T, e *testEnv, task string) *domain.Run {
 	t.Helper()
-	run, _ := e.launchFake(t, task)
-	ctx := t.Context()
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
+	run, c := e.launchFake(t, task)
+	if err := e.rt.Pause(t.Context(), c.id); err != nil {
+		t.Fatalf("freeze the synthetic session: %v", err)
 	}
 	if err := e.sched.Close(); err != nil {
 		t.Fatalf("Close scheduler: %v", err)
@@ -606,6 +405,9 @@ func syntheticDestroyPendingRun(t *testing.T, e *testEnv, task string) *domain.R
 		DestroyPending: true, RunUser: unknownRecoveryRunUser,
 	}); err != nil {
 		t.Fatalf("write synthetic sidecar: %v", err)
+	}
+	if _, err := e.db.UpdateRunStatus(t.Context(), run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatalf("end the synthetic session: %v", err)
 	}
 	return run
 }
@@ -622,14 +424,15 @@ func TestReleaseRetriesTerminalCreationKeyCleanup(t *testing.T) {
 	if e.rt.byName(string(run.ID)) != nil || recovered.RetainsContainer(ctx, run.ID) {
 		t.Fatal("release left creation-key container or owner")
 	}
-	if fresh := e.waitStoreStatus(t, run.ID, domain.RunMerged); fresh.Worktree != run.Worktree {
-		t.Fatalf("cleanup changed terminal outcome or checkout: %+v", fresh)
-	}
+	e.waitStoreStatus(t, run.ID, domain.RunMerged)
 }
 
 func activeDestroyPendingRun(t *testing.T, e *testEnv, task string) *domain.Run {
 	t.Helper()
-	run, _ := e.launchFake(t, task)
+	run, c := e.launchFake(t, task)
+	if err := e.rt.Pause(t.Context(), c.id); err != nil {
+		t.Fatalf("freeze the synthetic session: %v", err)
+	}
 	if err := e.sched.Close(); err != nil {
 		t.Fatalf("Close scheduler: %v", err)
 	}
@@ -710,9 +513,7 @@ func TestDeleteUnsupervisedActiveEmptyCIDDestroyPendingSidecar(t *testing.T) {
 
 func TestKillUnsupervisedEmptyCIDDestroyPendingSidecar(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "kill synthetic pending")
 	recovered := e.newScheduler(t, e.rt, newFakePTY())
@@ -720,21 +521,25 @@ func TestKillUnsupervisedEmptyCIDDestroyPendingSidecar(t *testing.T) {
 	if err := recovered.Kill(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatalf("startup Kill: %v", err)
 	}
+	recovered.mu.Lock()
+	entry := recovered.runs[run.ID]
+	recovered.mu.Unlock()
+	if entry == nil || entry.end == nil || e.rt.byName(string(run.ID)) == nil {
+		t.Fatal("startup Kill did not leave the ended session's sandbox to its end")
+	}
+	recovered.runEnd(entry)
 	if e.rt.byName(string(run.ID)) != nil {
-		t.Fatal("startup Kill left the synthetic pending container")
+		t.Fatal("the end left the synthetic pending container")
 	}
 	row, err := e.db.GetRun(ctx, run.ID)
 	if err != nil {
-		t.Fatalf("GetRun after startup Kill: %v", err)
+		t.Fatalf("GetRun after the end: %v", err)
 	}
-	if row.Status != domain.RunMerged || row.Reason != retainedExpiredReason {
-		t.Fatalf("row after startup Kill = %+v, want retained terminal row", row)
-	}
-	if _, err := os.Stat(run.Worktree); err != nil {
-		t.Fatalf("startup Kill removed checkout: %v", err)
+	if row.Status != domain.RunMerged || row.Reason != "closed" {
+		t.Fatalf("row after the end = %+v, want the merged row as it was", row)
 	}
 	if _, err := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(err) {
-		t.Fatalf("synthetic sidecar after startup Kill: %v", err)
+		t.Fatalf("synthetic sidecar after the end: %v", err)
 	}
 }
 
@@ -761,68 +566,6 @@ func TestDeleteUnsupervisedEmptyCIDDestroyPendingSidecar(t *testing.T) {
 	}
 	if _, err := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(err) {
 		t.Fatalf("synthetic sidecar after startup DeleteRun: %v", err)
-	}
-}
-
-// A retained sidecar is installed before the row transition. If that write
-// fails, CloseRun must return an error and restore the exact live state rather
-// than publishing a terminal retained promise.
-func TestCloseRunRetainedSidecarFailureRollsBack(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	ctx := t.Context()
-	run, c := e.launchFake(t, "retained sidecar failure")
-	stateDir := e.cfg.StateDir
-	// Keep the original ownership marker intact while rejecting every sidecar
-	// rename, independently of development admission/terminal state writes.
-	e.sched.cfg.StateDir = t.TempDir()
-	blockedSidecar := e.sched.sidecarPath(run.ID)
-	if err := os.Mkdir(blockedSidecar, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged)
-	e.sched.cfg.StateDir = stateDir
-	var renameErr *os.LinkError
-	if !errors.As(err, &renameErr) || renameErr.New != blockedSidecar {
-		t.Fatalf("CloseRun sidecar failure = %v, want failed rename to %s", err, blockedSidecar)
-	}
-	row := e.waitStoreStatus(t, run.ID, domain.RunRunning)
-	if row.Reason != "" {
-		t.Fatalf("row reason after failed retained close = %q, want empty", row.Reason)
-	}
-	if got := c.currentState(); got != "running" {
-		t.Fatalf("container state after failed retained close = %q, want running", got)
-	}
-	if e.sched.Paused(run.ID) {
-		t.Fatal("failed retained close left the session paused")
-	}
-	sc, err := e.sched.readSidecar(run.ID)
-	if err != nil {
-		t.Fatalf("read sidecar after failed retained close: %v", err)
-	}
-	if sc.Paused || sc.Retained || sc.RetainedUntil != nil {
-		t.Fatalf("sidecar after failed retained close = %+v", sc)
-	}
-	if got := e.pty.ActiveSessions(string(ptyhost.RunSession(run.ID))); len(got) != 1 {
-		t.Fatalf("restored PTY sessions = %v, want one", got)
-	}
-	if _, watching := e.git.watchingFor(run.ID); !watching {
-		t.Fatal("diff watch was not restored after failed retained close")
-	}
-	if retryErr := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); retryErr != nil {
-		t.Fatalf("CloseRun retry after sidecar failure: %v", retryErr)
-	}
-	closed := e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	if closed.Reason != retainedCloseReason {
-		t.Fatalf("retry close reason = %q, want %q", closed.Reason, retainedCloseReason)
-	}
-	sc, err = e.sched.readSidecar(run.ID)
-	if err != nil || !sc.Retained || sc.RetainedUntil == nil {
-		t.Fatalf("sidecar after close retry = %+v, %v", sc, err)
-	}
-	if err := e.sched.DeleteRun(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("DeleteRun after close retry: %v", err)
 	}
 }
 
@@ -857,90 +600,33 @@ func TestCloseRunWithoutRetentionCommitsAndPublishes(t *testing.T) {
 	}
 }
 
-func TestCloseRunWithoutRetentionRestoresAfterTransitionFailure(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-	})
-	ctx := t.Context()
-	run, c := e.launchFake(t, "failed no-retention close")
-	failingStore := &failingRunStatusStore{Store: e.db, fail: true}
-	e.sched.cfg.Store = failingStore
-
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err == nil {
-		t.Fatal("CloseRun succeeded despite terminal transition failure")
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunRunning)
-	if got := c.currentState(); got != "running" {
-		t.Fatalf("container state after failed CloseRun = %q, want running", got)
-	}
-	if e.sched.Paused(run.ID) {
-		t.Fatal("failed CloseRun left the session paused")
-	}
-	if got := e.pty.ActiveSessions(string(ptyhost.RunSession(run.ID))); len(got) != 1 {
-		t.Fatalf("restored PTY sessions = %v, want one", got)
-	}
-	if _, watching := e.git.watchingFor(run.ID); !watching {
-		t.Fatal("diff watch was not restored")
-	}
+// refusingOnceStore refuses the first status write a member's close makes.
+type refusingOnceStore struct {
+	store.Store
+	refused atomic.Bool
 }
 
-// A failed terminal transition must restore a run that was already paused
-// without thawing its container; the interaction surface is restored while
-// the pause flag remains truthful.
-func TestCloseRunRollbackPreservesPrePausedState(t *testing.T) {
+func (s *refusingOnceStore) FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (store.RunStatusStamp, error) {
+	if s.refused.CompareAndSwap(false, true) {
+		return store.RunStatusStamp{}, errors.New("test: status transition failed")
+	}
+	return s.Store.FinishRunByMember(ctx, id, status, reason, activity, startedAt, finishedAt)
+}
+
+// A status write the store refuses once the agent has stopped is tried
+// again, never undone: the close answers, and the end goes through.
+func TestARefusedStatusWriteIsTriedAgain(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	ctx := t.Context()
-
-	run, c := e.launchFake(t, "paused close rollback")
-	if err := e.sched.Pause(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Pause: %v", err)
+	run, _ := e.launchFake(t, "refused status write")
+	refusing := &refusingOnceStore{Store: e.db}
+	e.sched.cfg.Store = refusing
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("CloseRun: %v", err)
 	}
-
-	failingStore := &failingRunStatusStore{Store: e.db, fail: true}
-	e.sched.cfg.Store = failingStore
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err == nil {
-		t.Fatal("CloseRun succeeded despite injected terminal transition failure")
-	}
-
-	if got := c.currentState(); got != "paused" {
-		t.Fatalf("container state after failed close = %q, want paused", got)
-	}
-	if !e.sched.Paused(run.ID) {
-		t.Fatal("Paused(run) = false after failed close of pre-paused session")
-	}
-	sc, err := e.sched.readSidecar(run.ID)
-	if err != nil {
-		t.Fatalf("read sidecar after failed close: %v", err)
-	}
-	if !sc.Paused {
-		t.Fatal("sidecar paused = false after failed close of pre-paused session")
-	}
-	if got := e.pty.ActiveSessions(string(ptyhost.RunSession(run.ID))); len(got) != 1 {
-		t.Fatalf("restored PTY sessions = %v, want one", got)
-	}
-	if _, watching := e.git.watchingFor(run.ID); !watching {
-		t.Fatal("diff watch was not restored after failed close")
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunRunning)
-
-	failingStore.fail = false
-	if resumeErr := e.sched.Resume(ctx, run.ID, e.member.ID); resumeErr != nil {
-		t.Fatalf("Resume after failed close: %v", resumeErr)
-	}
-	if got := c.currentState(); got != "running" {
-		t.Fatalf("container state after Resume = %q, want running", got)
-	}
-	if e.sched.Paused(run.ID) {
-		t.Fatal("Paused(run) = true after Resume")
-	}
-	sc, err = e.sched.readSidecar(run.ID)
-	if err != nil {
-		t.Fatalf("read sidecar after Resume: %v", err)
-	}
-	if sc.Paused {
-		t.Fatal("sidecar paused = true after Resume")
+	e.waitEnded(t, run.ID)
+	if row := e.waitStoreStatus(t, run.ID, domain.RunMerged); !refusing.refused.Load() || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("refused %v, row %s, container kept %v; want the refused write tried again and the container gone", refusing.refused.Load(), row.Status, e.rt.byName(string(run.ID)) != nil)
 	}
 }
 
@@ -1171,126 +857,5 @@ func TestInjectCleanExitedCompleted(t *testing.T) {
 	_, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "too late"}, false, nil)
 	if !errors.Is(err, ptyhost.ErrNoSession) {
 		t.Fatalf("Inject completed = %v, want ErrNoSession", err)
-	}
-}
-
-// DeleteRun's redundant Kill must survive the kill that is already in
-// flight: the first kill's finalize can transition the status and destroy
-// the container while the delete's own Stop call is in the air, and the
-// delete must still remove the checkout, transcripts, and run record.
-func TestDeleteRunSurvivesKillFinalizingDuringStop(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	run, _ := e.launchFake(t, "delete during kill")
-
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	e.rt.stopHook = func() {
-		close(entered)
-		<-release
-	}
-
-	errCh := make(chan error, 1)
-	go func() { errCh <- e.sched.DeleteRun(t.Context(), run.ID, e.member.ID) }()
-	<-entered // DeleteRun's Kill sits inside Stop; its status check already passed.
-
-	e.sched.mu.Lock()
-	cid := e.sched.runs[run.ID].containerID
-	e.sched.mu.Unlock()
-	// The first kill's effect: the process ends and finalization destroys
-	// the container and releases the entry while the redundant stop is parked.
-	if err := e.rt.Destroy(t.Context(), cid); err != nil {
-		t.Fatalf("Destroy: %v", err)
-	}
-	close(release)
-	waitFor(t, "finalization released the entry", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		return e.sched.runs[run.ID] == nil
-	})
-
-	if err := <-errCh; err != nil {
-		t.Fatalf("DeleteRun: %v", err)
-	}
-	if _, err := e.sched.cfg.Store.GetRun(t.Context(), run.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("GetRun after delete = %v, want not found", err)
-	}
-}
-
-func TestDeleteRunReconcilesRetainedSidecarAfterProbeError(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "delete retained sidecar")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	if err := e.sched.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	// An inconclusive recovery probe keeps the durable sidecar represented by
-	// an in-memory retry owner.
-	e.rt.setWaitError(errors.New("test: retained probe inconclusive"))
-	destroyErr := errors.New("test: retained destroy failed")
-	rt := &destroyFailureRuntime{Runtime: e.rt, destroyErr: destroyErr}
-	cfg := e.cfg
-	cfg.Runtime = rt
-	cfg.PTY = newFakePTY()
-	recovered, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New recovered scheduler: %v", err)
-	}
-	t.Cleanup(func() { _ = recovered.Close() })
-	if recoverErr := recovered.recoverRuns(ctx); recoverErr != nil {
-		t.Fatalf("recoverRuns: %v", recoverErr)
-	}
-	recovered.mu.Lock()
-	entry := recovered.runs[run.ID]
-	recovered.mu.Unlock()
-	if entry == nil || !entry.retained || !entry.waitStarted {
-		t.Fatalf("retained ownership after inconclusive recovery = %+v", entry)
-	}
-
-	err = recovered.DeleteRun(ctx, run.ID, e.member.ID)
-	if !errors.Is(err, destroyErr) || !strings.Contains(err.Error(), "destroy retained container") {
-		t.Fatalf("DeleteRun with failed destroy = %v, want contextual destroy error", err)
-	}
-	if _, statErr := os.Stat(recovered.sidecarPath(run.ID)); statErr != nil {
-		t.Fatalf("sidecar after failed delete: %v", statErr)
-	}
-	if _, statErr := os.Stat(run.Worktree); statErr != nil {
-		t.Fatalf("checkout after failed delete: %v", statErr)
-	}
-	if _, getErr := e.db.GetRun(ctx, run.ID); getErr != nil {
-		t.Fatalf("run row after failed delete: %v", getErr)
-	}
-	if e.rt.byName(string(run.ID)) == nil {
-		t.Fatal("container removed after failed delete")
-	}
-	recovered.mu.Lock()
-	entry = recovered.runs[run.ID]
-	recovered.mu.Unlock()
-	if entry == nil || !entry.retained || !entry.waitStarted {
-		t.Fatalf("retained ownership after failed delete = %+v", entry)
-	}
-
-	rt.destroyErr = nil
-	if err := recovered.DeleteRun(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("DeleteRun retry: %v", err)
-	}
-	if _, getErr := e.db.GetRun(ctx, run.ID); !errors.Is(getErr, store.ErrNotFound) {
-		t.Fatalf("run row after successful retry: %v", getErr)
-	}
-	if _, statErr := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(statErr) {
-		t.Fatalf("sidecar after successful retry: %v", statErr)
-	}
-	if _, statErr := os.Stat(run.Worktree); !os.IsNotExist(statErr) {
-		t.Fatalf("checkout after successful retry: %v", statErr)
-	}
-	if e.rt.byName(string(run.ID)) != nil {
-		t.Fatal("container remains after successful retry")
 	}
 }

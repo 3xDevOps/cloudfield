@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -623,77 +621,6 @@ func TestAShutdownDuringASaveDoesNotStopTheVM(t *testing.T) {
 	}
 }
 
-// Killing or closing a sleeping VM wakes it first, so its processes end and
-// its work is committed as in a running session.
-func TestKillingOrClosingASleepingVMWakesItFirst(t *testing.T) {
-	t.Parallel()
-	for _, how := range []string{"kill", "close"} {
-		t.Run(how, func(t *testing.T) {
-			t.Parallel()
-			e, _, sr := newSaveEnv(t, false)
-			run := e.launchACP(t, "say pong")
-			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-			e.sleepRun(t, run.ID)
-			c := e.container(t, run.ID)
-			var mu sync.Mutex
-			var committedUp []bool
-			e.git.commitHook = func(_ domain.RunID, _ string) {
-				mu.Lock()
-				defer mu.Unlock()
-				committedUp = append(committedUp, containerState(c) != "stopped" && !sr.isSaved(c.id))
-			}
-			var err error
-			if how == "kill" {
-				err = e.sched.Kill(t.Context(), run.ID, e.member.ID)
-			} else {
-				err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned)
-			}
-			if err != nil {
-				t.Fatalf("%s of a sleeping VM: %v", how, err)
-			}
-			if sr.restores != 1 {
-				t.Fatalf("%s restored %d times, want once", how, sr.restores)
-			}
-			if how == "close" {
-				mu.Lock()
-				up := slices.Clone(committedUp)
-				mu.Unlock()
-				if len(up) == 0 || !up[0] || e.git.published[run.ID] == 0 {
-					t.Fatalf("the close committed %v (true: the VM ran) and published %d times; want a commit made in the running VM and a published branch", up, e.git.published[run.ID])
-				}
-			}
-			waitFor(t, "the session ended", func() bool {
-				got, _ := e.db.GetRun(t.Context(), run.ID)
-				return got.Status.Terminal()
-			})
-		})
-	}
-}
-
-// A kill whose restore dropped the saved state, as the VM runtime does once
-// the guest wrote its disks, starts the session again from its disk, with
-// no boot error to acknowledge, and ends it.
-func TestKillingASleepingVMThatCannotWakeEndsIt(t *testing.T) {
-	t.Parallel()
-	e, _, sr := newSaveEnv(t, false)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.sleepRun(t, run.ID)
-	sr.saveMu.Lock()
-	sr.restoreErr, sr.restoreLoses = errors.New("restore: monitor exited"), true
-	sr.saveMu.Unlock()
-	if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Kill of a VM that cannot wake: %v", err)
-	}
-	if sr.command(e.cid(t, run.ID)) == nil {
-		t.Fatal("the kill did not start the session again from its disk")
-	}
-	waitFor(t, "the session ended", func() bool {
-		got, _ := e.db.GetRun(t.Context(), run.ID)
-		return got.Status.Terminal()
-	})
-}
-
 // A sleeping Standard session VM takes no mail on its own, so mail wakes it.
 func TestMailWakesASleepingStandardVM(t *testing.T) {
 	t.Parallel()
@@ -853,42 +780,6 @@ func TestAWakeTakesUpAGuestAFailedRestoreLeftRunning(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "a turn after the wake", turnEnded("end_turn", 2))
 }
 
-// A closed VM keeps its disks and no memory, and Relaunch starts it from
-// them with a command that does not run the task again.
-func TestAClosedVMKeepsOnlyItsDisksAndRelaunchStartsItFromThem(t *testing.T) {
-	t.Parallel()
-	e, rt, sr := newSaveEnv(t, false)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	cid := e.cid(t, run.ID)
-	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || state.Saved || sr.isSaved(cid) || containerState(e.container(t, run.ID)) != "stopped" {
-		t.Fatalf("a closed VM was not stopped without saved memory at the close: %+v, container %s", state, containerState(e.container(t, run.ID)))
-	}
-
-	s2 := e.restartACP(t)
-	if state := s2.Sleep(run.ID); state.AsleepSince == nil || state.Saved {
-		t.Fatalf("the restart lost the closed session's stop: %+v", state)
-	}
-	before := len(rt.all())
-	if _, err := s2.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	if containerState(e.container(t, run.ID)) != "running" || !slices.Equal(sr.command(cid), wrapTUICommand(coordtransport.MountDir, nil)) {
-		t.Fatalf("Relaunch left the VM %s with the command %q, want it running a bare shell", containerState(e.container(t, run.ID)), sr.command(cid))
-	}
-	if methods := rt.all()[before].agent.Methods(); !slices.Contains(methods, acp.AgentMethodSessionResume) {
-		t.Fatalf("reopened with %v, want session/resume", methods)
-	}
-	if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after reopen"}, false, nil); err != nil {
-		t.Fatal(err)
-	}
-	waitItems(t, s2, run.ID, "a turn after reopening", turnEnded("end_turn", 2))
-	waitItems(t, s2, run.ID, "the relaunch's notice", noticed("Relaunched", "from its disk"))
-}
-
 // forgetConversations makes every agent started from now on refuse to
 // restore a conversation, as omp's does.
 func forgetConversations(rt *acpRuntime) {
@@ -931,181 +822,6 @@ func TestAVMStartedFromItsDiskStartsANewConversationWhenTheAgentCannotRestoreIts
 				t.Fatalf("a prompt to the new conversation: %v", err)
 			}
 		})
-	}
-}
-
-// A closed Standard VM starts from its disk with the agent's terminal on the
-// conversation it reported and nothing behind it for when that is gone,
-// and never with its launch command, which holds the task.
-func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *testing.T) {
-	t.Parallel()
-	var sr *saveRuntime
-	e := newSwitchEnv(t, func(cfg *Config) {
-		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
-		cfg.Runtime = sr
-	})
-	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
-	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-	e.sched.mu.Lock()
-	// No idle wake, as a session launched by a server that recorded none.
-	e.sched.runs[run.ID].agentSessionID, e.sched.runs[run.ID].idleWake = "sess-1", false
-	e.sched.mu.Unlock()
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	sc, err := e.sched.readSidecar(run.ID)
-	if err != nil || !sc.IdleWake || sc.ConversationError != "" {
-		t.Fatalf("sidecar %+v (%v), want the idle wake the new terminal loads and an agent that runs", sc, err)
-	}
-	command := sr.command(e.cid(t, run.ID))
-	if len(command) < 3 || !slices.Equal(command[:len(command)-3], wrapTUICommand(coordtransport.CloudfieldMountDir, nil)) {
-		t.Fatalf("the VM starts from its disk with %q, want the supervisor running a script", command)
-	}
-	if script := command[len(command)-1]; strings.Contains(script, "fix the flaky test") || !strings.Contains(script, "exec 'omp' '--auto-approve'") || !strings.Contains(script, "'--resume=sess-1'") {
-		t.Fatalf("the script is %q, want omp without the task, resuming the conversation", script)
-	}
-	if next, err := os.ReadFile(filepath.Join(e.coord.root, string(run.ID), coordtransport.NextCommandName)); err == nil {
-		t.Fatalf("the boot left a next command %q, want none: a resume that fails leaves a shell", next)
-	}
-	if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status != domain.RunNeedsAttention || containerState(e.container(t, run.ID)) != "running" {
-		t.Fatalf("the relaunched session is %s in a %s VM", got.Status, containerState(e.container(t, run.ID)))
-	}
-}
-
-// A Standard VM that starts from its disk with no conversation Cloudfield
-// can bring back runs a login shell under one line that says why, and the
-// session says its agent is not running: no new conversation starts by
-// itself.
-func TestABootWithNoRecordedConversationIsAShellWithALine(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ name, agent, session, why, line string }{
-		{"none recorded", "omp", "", "no conversation was recorded",
-			"no agent was started: no conversation was recorded. omp's own resume command opens earlier conversations."},
-		{"no resume command", "pi", "sess-1", "Cloudfield has no resume command for pi",
-			"no agent was started: Cloudfield has no resume command for pi. The recorded conversation is sess-1. pi's own resume command opens earlier conversations."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var sr *saveRuntime
-			e := newSwitchEnv(t, func(cfg *Config) {
-				sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
-				cfg.Runtime = sr
-			})
-			installInHome(t, e.testEnv, tc.agent)
-			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the flaky test", tc.agent, domain.LaunchTUI)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.sup.run = run.ID
-			waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-			e.sched.mu.Lock()
-			e.sched.runs[run.ID].agentSessionID, e.sched.runs[run.ID].idleWake = tc.session, true
-			e.sched.mu.Unlock()
-			if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-				t.Fatal(err)
-			}
-			// What the supervisor of a boot with no command writes.
-			e.sup.setState("shell\n")
-			reply, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID)
-			if err != nil {
-				t.Fatalf("Relaunch: %v", err)
-			}
-			if reply.Status != domain.RunNeedsAttention || reply.Reason != agentNotRunningReason+tc.why {
-				t.Fatalf("Relaunch answered %s (%q), want the row that says no agent runs", reply.Status, reply.Reason)
-			}
-			if command := sr.command(e.cid(t, run.ID)); !slices.Equal(command, wrapShell(coordtransport.CloudfieldMountDir, tc.line)) {
-				t.Fatalf("the VM starts from its disk with %q, want a login shell under %q", command, tc.line)
-			}
-			if ran := e.sup.ran(); len(ran) != 0 {
-				t.Fatalf("the boot swapped in %q, want no agent started", ran)
-			}
-			sc, err := e.sched.readSidecar(run.ID)
-			if err != nil || sc.IdleWake || sc.ConversationError != tc.why || sc.Resumable {
-				t.Fatalf("sidecar %+v (%v), want no idle wake and the agent not running: %s", sc, err, tc.why)
-			}
-			if got, _ := e.db.GetRun(t.Context(), run.ID); got.Status != domain.RunNeedsAttention || got.Reason != agentNotRunningReason+tc.why {
-				t.Fatalf("the relaunched session is %s (%q), want it parked with why no agent runs", got.Status, got.Reason)
-			}
-			if state := e.sched.Sleep(run.ID); state.ConversationError != tc.why || state.ConversationResumable {
-				t.Fatalf("the session's record = %+v, want the agent not running and no Resume", state)
-			}
-			e.pty.mu.Lock()
-			noted := slices.ContainsFunc(e.pty.annotations, func(a fakeInject) bool {
-				return a.run == run.ID && strings.Contains(a.message, "No agent was started: "+tc.why+". The agent's terminal runs a shell.")
-			})
-			e.pty.mu.Unlock()
-			if !noted {
-				t.Fatal("the terminal was not told that no agent was started")
-			}
-		})
-	}
-}
-
-// A failed Relaunch of a closed VM rolls back and can be retried. Its
-// agent starts again from the disks, so a request the closed agent had open
-// is gone, even from the sidecar the rollback saves.
-func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
-	t.Parallel()
-	e, _, sr := newSaveEnv(t, false)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	e.sched.mu.Lock()
-	e.sched.runs[run.ID].pendingInputs = []domain.RunInputRequest{{ID: "permission-1", SessionID: "session-1", Kind: "permission"}}
-	e.sched.mu.Unlock()
-	e.rt.mu.Lock()
-	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
-		return nil, errors.New("attach refused")
-	}
-	e.rt.mu.Unlock()
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err == nil {
-		t.Fatal("Relaunch succeeded with its attach refused")
-	}
-	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || sr.isSaved(e.cid(t, run.ID)) || containerState(e.container(t, run.ID)) != "stopped" {
-		t.Fatalf("the failed Relaunch left the closed VM %s, %+v; want it stopped on its disks again", containerState(e.container(t, run.ID)), state)
-	}
-	e.sched.mu.Lock()
-	kept := e.sched.runs[run.ID].pendingInputs
-	e.sched.mu.Unlock()
-	if sc, err := e.sched.readSidecar(run.ID); err != nil || len(sc.PendingInputs) != 0 || len(kept) != 0 {
-		t.Fatalf("after the failed Relaunch: requests %v in memory, sidecar %+v (%v); want none", kept, sc.PendingInputs, err)
-	}
-	e.rt.mu.Lock()
-	e.rt.attachHook = nil
-	e.rt.mu.Unlock()
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch after a failed one: %v", err)
-	}
-	if containerState(e.container(t, run.ID)) != "running" {
-		t.Fatal("the second Relaunch left the VM stopped")
-	}
-}
-
-// A closed VM whose close could not stop it stays awake for the sleep sweep
-// and the memory guard to stop. A restart that finds one marked asleep and
-// still up, as a server stopped mid-stop leaves it, stops it without saving
-// its memory.
-func TestARestartStopsAClosedVMWithoutSavingIt(t *testing.T) {
-	t.Parallel()
-	e, _, sr := newSaveEnv(t, false)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.closeFrozen(t, run.ID)
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	s2 := e.restartACP(t)
-	waitFor(t, "the closed VM stopped", func() bool { return containerState(e.container(t, run.ID)) == "stopped" })
-	if state := s2.Sleep(run.ID); state.AsleepSince == nil || state.Saved || sr.isSaved(e.cid(t, run.ID)) {
-		t.Fatalf("the restart left the closed VM %+v, saved %v; want it asleep on its disks", state, sr.isSaved(e.cid(t, run.ID)))
 	}
 }
 
@@ -1165,34 +881,6 @@ func TestAStopDuringAWakesReattachKeepsTheAgentForTheNextServer(t *testing.T) {
 		t.Fatalf("the next server's wake did not adopt the keeper: %d agents", len(rt.all()))
 	}
 	waitItems(t, s2, run.ID, "a turn after the restart", turnEnded("end_turn", 2))
-}
-
-// Low disk takes a closed session's VM, whose work is on its branch, before
-// the saved memory of an open one, and leaves one a Relaunch is starting:
-// its capacity reservation is what runs the reclaim.
-func TestDiskReclaimRemovesAClosedVMBeforeAnOpenSessionsSavedMemory(t *testing.T) {
-	t.Parallel()
-	e, _, sr := newSaveEnv(t, true)
-	open := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, open.ID, "the open session's turn", turnEnded("end_turn", 1))
-	e.sleepRun(t, open.ID)
-	var closed [2]*domain.Run
-	for i := range closed {
-		closed[i] = e.launchACP(t, "say pong")
-		waitItems(t, e.sched, closed[i].ID, "the closed session's turn", turnEnded("end_turn", 1))
-		if err := e.sched.CloseRun(t.Context(), closed[i].ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e.sched.mu.Lock()
-	e.sched.runs[closed[0].ID].relaunching++
-	e.sched.mu.Unlock()
-	sandboxDisk(e, 100<<30, 1<<30, 79<<30, closed[1])
-	e.sched.reclaimDisk(t.Context(), "")
-	if e.rt.byName(string(closed[1].ID)) != nil || e.rt.byName(string(closed[0].ID)) == nil || !sr.isSaved(e.cid(t, open.ID)) {
-		t.Fatalf("reclaim left the closed VM %t, the one being relaunched %t and the open session's saved memory %t; want only the VM of the closed session nobody is relaunching freed",
-			e.rt.byName(string(closed[1].ID)) != nil, e.rt.byName(string(closed[0].ID)) != nil, sr.isSaved(e.cid(t, open.ID)))
-	}
 }
 
 func TestDiskReclaimDropsASavedStateAndTheWakeStartsFromDisk(t *testing.T) {

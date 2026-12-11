@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -61,97 +60,123 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		}
 	}
 	defer s.stopStart(entry)()
-	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
+	s.mu.Lock()
+	switch {
+	case s.runs[run] != entry:
+		s.mu.Unlock()
+		return s.kill(ctx, run, actor, by, allowed)
+	case entry.destroyPending:
+		s.mu.Unlock()
+		if err := entry.lockLifecycle(ctx); err != nil {
+			return err
+		}
+		defer entry.lifecycleMu.Unlock()
+		return s.retryDestroyPendingLocked(ctx, entry)
+	case entry.end != nil && entry.status.Terminal():
+		s.mu.Unlock()
+		return s.dismissFinished(ctx, run, actor)
+	case entry.end != nil:
+		s.mu.Unlock()
+		return errEnding
+	case entry.finalizing || entry.status == domain.RunProvisioning:
+		s.mu.Unlock()
+		again, err := s.stopOwned(ctx, entry, actor, by, allowed)
+		if again {
+			return s.kill(ctx, run, actor, by, allowed)
+		}
 		return err
+	}
+	terminal, workspace := entry.status.Terminal(), entry.workspaceID
+	intent := endIntent{Outcome: killedOutcome(by), Reason: killedReason(by), Actor: actor, Cause: memberCause(actor), Prefix: "wip: "}
+	if terminal {
+		// An ended session that still has a sandbox loses only the sandbox.
+		intent = endIntent{Outcome: entry.status, Reason: entry.reason, Actor: actor, Prefix: commitPrefix(entry.status)}
+	}
+	s.mu.Unlock()
+	done, err := s.startEnd(entry, intent, allowed)
+	if errors.Is(err, errRecordGone) {
+		return s.kill(ctx, run, actor, by, allowed)
+	}
+	if err != nil {
+		return err
+	}
+	if terminal {
+		s.waitEnd(ctx, done)
+		return s.dismissFinished(ctx, run, actor)
+	}
+	s.mu.Lock()
+	entry.killRequested, entry.killActor, entry.killBy, entry.killAllowed, entry.killShown = true, actor, by, nil, true
+	s.mu.Unlock()
+	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	s.waitEnd(ctx, done)
+	return nil
+}
+
+// stopOwned records a stop on entry's session, which its launch, its exit
+// or a move to another account ends with the stop's outcome, and stops its
+// container. again is set when the session is no longer theirs to end.
+func (s *Scheduler) stopOwned(ctx context.Context, entry *supervised, actor domain.MemberID, by domain.RunID, allowed func() error) (again bool, err error) {
+	run := entry.runID
+	if err = entry.lockLifecycle(ctx); err != nil {
+		return false, err
 	}
 	defer entry.lifecycleMu.Unlock()
 	ctx, release, err := s.holdRun(ctx, run)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer release()
 	if allowed != nil {
-		if err := allowed(); err != nil {
-			return err
+		if err = allowed(); err != nil {
+			return false, err
 		}
 	}
 	s.mu.Lock()
-	if s.runs[run] != entry {
+	if s.runs[run] != entry || entry.destroyPending || entry.end != nil || !entry.finalizing && entry.status != domain.RunProvisioning {
 		s.mu.Unlock()
-		release()
-		return s.killUnsupervised(ctx, run, actor, by, allowed)
-	}
-	if entry.destroyPending {
-		s.mu.Unlock()
-		return s.retryDestroyPendingLocked(ctx, entry)
-	}
-	if entry.status.Terminal() {
-		retained := entry.retained
-		s.mu.Unlock()
-		if retained {
-			if err := s.expireRetainedLocked(ctx, entry, actor); err != nil {
-				return err
-			}
-		}
-		return s.dismissFinished(ctx, run, actor)
+		return true, nil
 	}
 	if !entry.killRequested || entry.killAllowed != nil {
 		entry.killAllowed, entry.killActor, entry.killBy = allowed, actor, by
 	}
-	entry.killRequested = true
-	entry.stopping = true
+	entry.killRequested, entry.stopping = true, true
 	defer func() {
 		s.mu.Lock()
 		entry.stopping = false
 		s.mu.Unlock()
 	}()
-	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
+	workspace, cid := entry.workspaceID, entry.containerID
 	// A move between containers fails on the stop without a launch step
 	// that shows it, so the stop shows now and stands.
 	moveShows := cid == "" && entry.moving && !entry.killShown
 	if moveShows {
-		entry.killAllowed = nil
-		entry.killShown = true
+		entry.killAllowed, entry.killShown = nil, true
 	}
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
+	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
+		slog.Warn("scheduler: persist kill flag", "run", run, "error", werr)
 	}
 	s.mu.Unlock()
 	if moveShows {
 		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	}
-	// No container yet (still provisioning): the provisioning checkpoints
-	// see killRequested and abort, and the one that ends the launch shows
-	// the stop. Not-found means the desired state is gone.
-	if cid != "" {
-		// Nothing of a spare is kept, so its sandbox ends without a word
-		// from its guest, whose vCPUs are stopped while it waits.
-		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && spare {
-			if err := ender.End(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-				return err
-			}
-		}
-		if err := s.endAsleepVM(ctx, entry); err != nil {
-			return err
-		}
-		if err := s.prepareDevelopmentClose(ctx, run); err != nil {
-			return err
-		}
-		if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-			return err
-		}
-		// The stop has acted on the container; a later handoff cannot take it back.
-		s.mu.Lock()
-		entry.killAllowed = nil
-		shown := entry.killShown
-		entry.killShown = true
-		s.mu.Unlock()
-		if !shown {
-			s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
-		}
+	// No container yet: the launch's checkpoints see the stop and end the
+	// launch, and the one that ends it shows the stop.
+	if cid == "" {
+		return false, nil
 	}
-	s.finalizeAsleep(entry, 137)
-	return nil
+	if err = s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+		return false, err
+	}
+	// The stop has acted on the container; a later handoff cannot take it back.
+	s.mu.Lock()
+	entry.killAllowed = nil
+	shown := entry.killShown
+	entry.killShown = true
+	s.mu.Unlock()
+	if !shown {
+		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	}
+	return false, nil
 }
 
 // requestPendingKillLocked records a stop for a launch still being admitted,
@@ -278,6 +303,11 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	s.mu.Unlock()
 
 	if r.Status.Terminal() {
+		if allowed != nil {
+			if err = allowed(); err != nil {
+				return err
+			}
+		}
 		if sc, serr := s.readSidecar(id); serr == nil && sc.EvidencePending {
 			if resolveErr := s.resolveEvidencePending(ctx, id, r.Status, sc.EvidenceIdentity); resolveErr != nil {
 				logEvidenceFailure(id, resolveErr)
@@ -442,6 +472,7 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		pendingDestroy := entry != nil && entry.destroyPending
 		terminal := entry != nil && entry.status.Terminal()
 		retained := entry != nil && entry.retained
+		ending := entry != nil && entry.end != nil
 		var done, kept <-chan struct{}
 		if entry != nil {
 			done = entry.done
@@ -472,8 +503,11 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				}
 				continue
 			}
-			if !terminal {
-				if err := s.Kill(ctx, run, actor); err != nil {
+			switch {
+			case ending:
+				s.runEnd(entry)
+			case !terminal:
+				if err := s.Kill(ctx, run, actor); err != nil && !errors.Is(err, errEnding) {
 					return "", err
 				}
 			}
@@ -595,11 +629,11 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 }
 
 // reconcileRetainedSidecarForDelete atomically checks for a concurrently
-// installed owner and adopts a durable retained or destroy-pending sidecar
-// when no owner exists. Destroy-pending ownership is returned with pending
-// precedence so callers retry physical cleanup rather than retained expiry.
-// The adopted entry is deliberately not given a Wait owner: DeleteRun owns
-// the lifecycle until destruction is confirmed.
+// installed owner and, when none exists, adopts a durable destroy-pending
+// sidecar, or the sidecar of an ended session that names a sandbox as an
+// end that waits. Destroy-pending ownership is returned with pending
+// precedence so callers retry physical cleanup. The adopted entry is
+// deliberately not given a Wait owner.
 func (s *Scheduler) reconcileRetainedSidecarForDelete(ctx context.Context, run domain.RunID) (*supervised, bool, error) {
 	s.mu.Lock()
 	if entry := s.runs[run]; entry != nil {
@@ -652,14 +686,11 @@ func (s *Scheduler) reconcileRetainedSidecarForDelete(ctx context.Context, run d
 		mode = current.Mode
 	}
 	if sc.RunID != string(run) || sc.ContainerID == "" ||
-		mode == "" || (!sc.Retained && sc.RetainedUntil == nil) {
+		mode == "" || (!sc.Retained && sc.RetainedUntil == nil && sc.Ending == nil) {
 		s.mu.Unlock()
 		return nil, false, nil
 	}
-	entry := s.entryFromSidecar(current, sc)
-	entry.retained = true
-	s.runs[run] = entry
-	s.syncRunUserReservationsLocked()
+	entry := s.adoptEnding(current, sc)
 	s.mu.Unlock()
 	return entry, false, nil
 
@@ -673,9 +704,12 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	}
 	s.mu.Lock()
-	starting := entry.starting != nil
+	starting, ending := entry.starting != nil, entry.endingLocked()
 	s.mu.Unlock()
-	if starting {
+	switch {
+	case ending:
+		return errEnding
+	case starting:
 		return errStarting
 	}
 	if err := entry.lockLifecycle(ctx); err != nil {
@@ -766,9 +800,13 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	entry := s.runs[run]
 	waited := entry != nil && entry.shellLocked()
 	gone := entry != nil && entry.gone && !entry.status.Terminal()
+	ending := entry != nil && entry.endingLocked()
 	s.mu.Unlock()
-	if entry == nil {
+	switch {
+	case entry == nil:
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
+	case ending:
+		return errEnding
 	}
 	if gone {
 		// The boot of the new sandbox starts the agent or a shell.
@@ -1077,30 +1115,15 @@ func (s *Scheduler) persistRetainedSidecar(sc sidecar) error {
 	return nil
 }
 
-// CloseRun resolves a run's outcome on a human's say-so. Live TUI runs are
-// detached, paused, committed, published, and retained in their exact
-// container; ordinary headless runs stop immediately.
+// CloseRun resolves a run's outcome on a human's say-so: the end job saves
+// its work and removes its sandbox.
 func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
 	return s.closeByMember(ctx, run, humanClose(outcome, actor))
 }
 
-// CloseRunAnyway is CloseRun for a person shown bootError, the session's
-// cleanup error naming a failed boot of its stopped VM to commit its work,
-// or a sleeping session's loadErr. While the session still holds that
-// error, the close gives the capture up without booting again
-// (giveUpCapture), or discards the saved memory it could not load, and
-// goes ahead; otherwise it is CloseRun.
-func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
-	spec := humanClose(outcome, actor)
-	spec.acknowledged = bootError
-	return s.closeByMember(ctx, run, spec)
-}
-
-// closesOverBootError reports that a close acknowledging e's cleanup error
-// gives the capture up: a kept sandbox whose VM failed to boot to commit its
-// work, and whose removal is not pending. Caller holds Scheduler.mu.
-func (e *supervised) closesOverBootError() bool {
-	return e.retained && !e.destroyPending && strings.HasPrefix(e.cleanupError, domain.WorkNotCapturedPrefix)
+// CloseRunAnyway is CloseRun: an end needs no boot error acknowledged.
+func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, _ string) error {
+	return s.CloseRun(ctx, run, actor, outcome)
 }
 
 func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec closeSpec) error {
@@ -1141,11 +1164,11 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 	return nil
 }
 
-// closeRun shares exact-container retention between every way a run is closed.
+// closeRun is every way a session is closed: one with a sandbox through the
+// end job, one with none by a status write.
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
-	closeReason := spec.retained
-	ctx = context.WithValue(s.answering(ctx), closing{}, true)
+	ctx = s.answering(ctx)
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {
@@ -1188,15 +1211,14 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			if sc.RunID != "" && sc.RunID != string(run) {
 				return fmt.Errorf("scheduler: reconcile close sidecar: session ID mismatch")
 			}
-			s.mu.Lock()
 			if r.Status.Terminal() {
-				entry = s.adoptRetainedOwnerLocked(r, sc)
-			}
-			s.mu.Unlock()
-			if !r.Status.Terminal() {
-				entry = s.adoptLiveSidecar(r, sc)
-			}
-			if entry != nil {
+				// An ended session's sandbox goes with its end.
+				s.mu.Lock()
+				if entry = s.runs[run]; entry == nil {
+					entry = s.adoptEnding(r, sc)
+				}
+				s.mu.Unlock()
+			} else if entry = s.adoptLiveSidecar(r, sc); entry != nil {
 				// A single Wait owner is required even though recovery's
 				// short probe did not establish liveness.
 				s.startSupervision(entry)
@@ -1249,501 +1271,77 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			return err
 		}
 	}
-	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
+	if handled, err := s.closeNoSandbox(ctx, entry, spec); handled {
 		return err
 	}
-	defer entry.lifecycleMu.Unlock()
-	ctx, release, err := s.holdRun(ctx, run)
+	if handled, err := s.relabelEnded(ctx, entry, spec); handled {
+		return err
+	}
+	intent := endIntent{Outcome: outcome, Reason: spec.reason, Actor: actor, Cause: spec.cause(), Note: spec.note, Accept: spec.accept, Prefix: commitPrefix(outcome)}
+	done, err := s.startEnd(entry, intent, func() error {
+		if entry.status == domain.RunProvisioning {
+			return fmt.Errorf("%w: session %s is still provisioning", ErrInvalidTransition, run)
+		}
+		return s.closeRefusalLocked(ctx, run, spec)
+	})
+	if errors.Is(err, errRecordGone) {
+		return s.closeRun(ctx, run, spec)
+	}
 	if err != nil {
 		return err
 	}
-	defer release()
-	s.mu.Lock()
-	if err := s.closeRefusalLocked(ctx, run, spec); err != nil {
-		s.mu.Unlock()
-		return err
+	if spec.ending != nil {
+		*spec.ending = true
 	}
-	if s.runs[run] == entry && entry.gone && !entry.status.Terminal() && !entry.finalizing {
-		return s.closeNoSandboxLocked(ctx, entry, spec)
-	}
-	status, workspace := entry.status, entry.workspaceID
-	live := s.runs[run] == entry
-	if !live {
-		// Exit cleanup can release the owner after CloseRun snapshots it.
-		// A finished row is still closable, but a replacement owner or an
-		// active row belongs to another lifecycle and must not be touched.
-		if s.runs[run] != nil || s.pending[run] != nil {
-			s.mu.Unlock()
-			return retainedTransitionError()
-		}
-		fresh, err := s.cfg.Store.GetRun(ctx, run)
-		if err != nil {
-			s.mu.Unlock()
-			return err
-		}
-		if !fresh.Status.Terminal() {
-			s.mu.Unlock()
-			return retainedTransitionError()
-		}
-		status, workspace = fresh.Status, fresh.WorkspaceID
-	}
-	if live && entry.closesOverBootError() && spec.acknowledged == entry.cleanupError {
-		s.mu.Unlock()
-		if err := s.giveUpCapture(ctx, entry); err != nil {
-			return err
-		}
-		if status == outcome {
-			return nil
-		}
-		s.mu.Lock()
-	}
-	if live && entry.destroyPending {
-		s.mu.Unlock()
-		if status == outcome {
-			return s.retryDestroyPendingLocked(ctx, entry)
-		}
-		return fmt.Errorf("%w: session cleanup is pending", ErrInvalidTransition)
-	}
-	if !live || (entry.finalizing && !entry.retained) {
-		identity := entry.evidenceIdentity
-		if !status.Terminal() {
-			s.mu.Unlock()
-			return fmt.Errorf("%w: session finalization is in progress", ErrInvalidTransition)
-		}
-		if status == outcome {
-			pending := entry.evidencePending
-			s.mu.Unlock()
-			if !pending {
-				return nil
-			}
-			if err := s.resolveEvidencePending(ctx, run, outcome, identity); err != nil {
-				logEvidenceFailure(run, err)
-				return err
-			}
-			return nil
-		}
-		err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, "closed", actor, spec.cause())
-		s.mu.Unlock()
-		if err != nil {
-			return err
-		}
-		spec.written()
-		if identity == "" {
-			identity = "none"
-		}
-		if captureErr := s.captureFinishEvidence(ctx, run, outcome, identity); captureErr != nil {
-			logEvidenceFailure(run, captureErr)
-			return captureErr
-		}
-		return nil
-	}
-	status, workspace, cid := entry.status, entry.workspaceID, entry.containerID
-	mode, retained, alreadyPaused := entry.launchMode, entry.retained, entry.paused
-	if status == outcome {
-		s.mu.Unlock()
-		if !retained {
-			return nil
-		}
-	} else {
-		s.mu.Unlock()
-	}
-
-	if retained && status == outcome {
-		if err := s.settleRetainedCompletion(ctx, entry); err != nil {
-			return err
-		}
-		if s.cfg.RunContainerTTL < 0 {
-			return s.expireRetainedLocked(ctx, entry, actor)
-		}
-		return nil
-	}
-	if retained {
-		// Re-labeling an already closed retained run keeps the same deadline
-		// and container; no agent or checkout operation is repeated. Verify
-		// the ownership marker is durable before changing the row again.
-		s.mu.Lock()
-		retainedSidecar := entry.sidecar()
-		s.mu.Unlock()
-		if err := s.persistRetainedSidecar(retainedSidecar); err != nil {
-			s.recordCleanupError(entry, cleanupStateError)
-			return err
-		}
-		s.mu.Lock()
-		if s.runs[run] != entry {
-			s.mu.Unlock()
-			return retainedTransitionError()
-		}
-		err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, closeReason, actor, spec.cause())
-		s.mu.Unlock()
-		if err == nil {
-			spec.written()
-		}
-		return err
-	}
-
-	return s.closeLiveLocked(ctx, entry, status, workspace, cid, mode, alreadyPaused, spec)
+	s.waitEnd(ctx, done)
+	return nil
 }
 
-// closeLiveLocked: a TUI pause failure takes the headless stop-and-destroy
-// path. The caller holds entry.lifecycleMu and passes the status, container
-// and pause state it read under s.mu.
-func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, status domain.RunStatus, workspace domain.WorkspaceID, cid runtime.ID, mode domain.LaunchMode, alreadyPaused bool, spec closeSpec) error {
-	run, outcome, actor := entry.runID, spec.outcome, spec.actor
-	closeReason := spec.retained
+// relabelEnded writes spec's outcome on entry's session, and reports
+// whether it did, once its end has written the status: the removal of its
+// sandbox goes on.
+func (s *Scheduler) relabelEnded(ctx context.Context, entry *supervised, spec closeSpec) (bool, error) {
 	s.mu.Lock()
-	entry.closing = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		entry.closing = false
-		s.mu.Unlock()
-	}()
-	if mode.Interactive() && !status.Terminal() {
-		if err := s.endAsleepVM(ctx, entry); err != nil {
-			return err
-		}
-		if err := s.prepareDevelopmentClose(ctx, run); err != nil {
-			return err
-		}
-		// Detach before committing so no PTY client can continue typing while
-		// the close operation snapshots the worktree.
-		s.cfg.Git.StopDiffWatch(run)
-		_ = s.entryDriver(entry).Stop(context.WithoutCancel(ctx), run)
-		// A Standard session keeps its held messages and "agent not
-		// running" through a sleep, which stops its driver too.
-		s.acp.ended(run)
-		s.cfg.PTY.StopSessionsWithPrefix(context.WithoutCancel(ctx), string(ptyhost.RunShellSession(run, "")))
-		paused := alreadyPaused
-		if !paused {
-			if err := s.cfg.Runtime.Pause(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-				slog.Warn("scheduler: pause closed TUI run", "run", run, "error", err)
-			} else if err == nil {
-				paused = true
-			}
-		}
-		if paused {
-			if spec.allowed != nil {
-				if err := spec.allowed(); err != nil {
-					return errors.Join(err, s.restoreAfterCloseFailure(ctx, entry, alreadyPaused))
-				}
-			}
-			msg := "wip: "
-			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
-				msg = completedCommitPrefix
-			}
-			res := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
-			identity := finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
-			s.mu.Lock()
-			if s.runs[run] == entry {
-				entry.evidenceIdentity = identity
-			}
-			s.mu.Unlock()
-			// A VM, or a container created for Enhanced, whose main process
-			// is a bare shell, stops below and keeps only its disks. Docker
-			// starts any other container only with its launch command, with
-			// the task, so it stays frozen with its memory, which nothing
-			// reclaims, and is kept for frozenTTL.
-			_, saving := s.saver(cid)
-			s.mu.Lock()
-			enhanced := entry.acp && mode == domain.LaunchACP
-			s.mu.Unlock()
-			stops := saving || enhanced && s.launchedEnhanced(ctx, entry)
-			ttl := s.cfg.RunContainerTTL
-			if !stops {
-				ttl = s.frozenTTL
-			}
-			deadline := time.Now().UTC().Add(ttl)
-			retentionReason := closeReason
-			if ttl < 0 {
-				retentionReason = spec.reason
-			}
-			s.mu.Lock()
-			if s.runs[run] != entry {
-				s.mu.Unlock()
-				return retainedTransitionError()
-			}
-			// Install the retained ownership marker before the terminal
-			// row. If the process dies between these writes, recovery sees
-			// an active row and clears the stale marker rather than
-			// destroying the container; once the row is terminal, the
-			// marker is already durable and protects the promise.
-			preCloseSidecar := entry.sidecar()
-			rollbackSidecar := preCloseSidecar
-			rollbackSidecar.Paused = true
-			rollbackSidecar.Retained = false
-			rollbackSidecar.RetainedUntil = nil
-			retainedSidecar := preCloseSidecar
-			retainedSidecar.Paused = true
-			retainedSidecar.Retained = true
-			retainedSidecar.RetainedUntil = &deadline
-			retainedSidecar.EvidencePending = true
-			persistErr := s.persistRetainedSidecar(retainedSidecar)
-			if persistErr != nil {
-				rollbackErr := s.persistRetainedSidecar(rollbackSidecar)
-				s.mu.Unlock()
-				restoreErr := s.restoreAfterCloseFailure(ctx, entry, alreadyPaused)
-				if rollbackErr != nil || restoreErr != nil {
-					return errors.Join(persistErr, rollbackErr, restoreErr)
-				}
-				return persistErr
-			}
-			transitionErr := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, retentionReason, actor, spec.cause())
-			if transitionErr == nil {
-				entry.status = outcome
-				entry.paused = true
-				entry.retained = true
-				entry.retainedUntil = &deadline
-				entry.evidencePending = true
-			}
-			s.mu.Unlock()
-			if transitionErr != nil {
-				// A failed row write leaves entry in its pre-close
-				// state. The rollback restores that state, including
-				// replacing this marker before reattaching the session.
-				if rollbackErr := s.restoreAfterCloseFailure(ctx, entry, alreadyPaused); rollbackErr != nil {
-					return errors.Join(transitionErr, rollbackErr)
-				}
-				return transitionErr
-			}
-			spec.written()
-			if spec.note != "" {
-				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
-			}
-			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
-				return err
-			}
-			if ttl < 0 {
-				s.stopCloseContainer(ctx, cid)
-				s.destroyClosedRetained(ctx, entry)
-				return nil
-			}
-			// Relaunch starts it from its disks. One this could not stop
-			// stays paused, for the sleep sweep, where sleep is on, or for a
-			// VM the memory guard to stop.
-			if stops {
-				if err := s.sleepClosedLocked(ctx, entry); err != nil && !errors.Is(err, errStayAwake) {
-					slog.Warn("scheduler: stop a closed session's sandbox", "run", run, "error", err)
-				}
-			}
-			return nil
-		}
+	defer s.mu.Unlock()
+	if s.runs[entry.runID] != entry || entry.end == nil || !entry.status.Terminal() {
+		return false, nil
 	}
-	// Headless runs and TUI pause failures are immediate. Capture the
-	// terminal work before stopping the runtime; a failed capture retains the
-	// owner for the bounded retry sweep.
-	s.mu.Lock()
-	err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, spec.reason, actor, spec.cause())
-	if err == nil && entry != nil {
-		entry.evidenceIdentity = "none"
-		if sidecarErr := s.writeSidecar(entry.sidecar()); sidecarErr != nil {
-			slog.Warn("scheduler: persist close evidence identity", "run", run, "error", sidecarErr)
-		}
+	if err := s.closeRefusalLocked(ctx, entry.runID, spec); err != nil {
+		return true, err
 	}
-	s.mu.Unlock()
-	if err != nil {
-		// A refused write after a failed pause puts back what the
-		// preparation above stopped; the container is still running.
-		if mode.Interactive() && !status.Terminal() && spec.allowed != nil && spec.allowed() != nil {
-			return errors.Join(err, s.reattachAfterClose(ctx, entry, false))
+	if entry.status != spec.outcome {
+		if err := s.transitionOutcomeLocked(ctx, entry.runID, entry.workspaceID, entry.status, spec.outcome, spec.reason, spec.actor, spec.cause()); err != nil {
+			return true, err
 		}
-		return err
 	}
 	spec.written()
-	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
-		logEvidenceFailure(run, captureErr)
-		if entry != nil {
-			s.retainAfterEvidenceFailure(entry, captureErr)
-		} else {
-			s.persistEvidencePending(run, "none", captureErr)
-		}
-		return captureErr
-	}
-	if err := s.StopDevelopmentRun(ctx, run); err != nil {
-		s.retainAfterEvidenceFailure(entry, nil)
-		s.recordCleanupError(entry, cleanupRuntimeError)
-		return err
-	}
-	s.stopCloseContainer(ctx, cid)
-	return nil
+	return true, nil
 }
 
-// settleRetainedCompletion leaves the pending bit set until evidence and
-// development-resource cleanup are both durable. Callers own lifecycleMu.
-func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervised) (resultErr error) {
-	s.mu.Lock()
-	if s.runs[entry.runID] != entry || !entry.retained || !entry.status.Terminal() {
-		s.mu.Unlock()
-		return retainedTransitionError()
+// closeNoSandbox closes entry's open session when it has no sandbox, by
+// writing its status, and reports whether it did.
+func (s *Scheduler) closeNoSandbox(ctx context.Context, entry *supervised, spec closeSpec) (bool, error) {
+	none := func() bool {
+		return s.runs[entry.runID] == entry && entry.gone && entry.starting == nil && !entry.status.Terminal() && !entry.finalizing
 	}
-	pending, outcome, identity := entry.evidencePending, entry.status, entry.evidenceIdentity
-	paused := entry.paused
-	exited := entry.exitObserved
-	was := entry.cleanupError
+	s.mu.Lock()
+	gone := none()
 	s.mu.Unlock()
-	if !pending {
-		return nil
+	if !gone {
+		return false, nil
 	}
-	cause := cleanupRuntimeError
-	defer func() {
-		if resultErr != nil {
-			s.recordCleanupError(entry, cause)
-		}
-	}()
-	if !paused && !exited {
-		if err := s.cfg.Runtime.Pause(ctx, entry.containerID); err != nil {
-			return fmt.Errorf("scheduler: quiesce retained session: %w", err)
-		}
-		s.setPaused(entry, true)
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return true, err
 	}
-	cause = cleanupEvidenceError
-	if err := s.captureRetained(ctx, entry, outcome, identity); err != nil {
-		cause = captureCause(err, was)
-		return err
-	}
-	cause = cleanupRuntimeError
-	if exited {
-		if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
-			return err
-		}
-	}
-	if err := s.StopDevelopmentRun(ctx, entry.runID); err != nil {
-		return err
-	}
-	cause = cleanupStateError
+	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.runs[entry.runID] != entry {
-		return retainedTransitionError()
-	}
-	sc := entry.sidecar()
-	sc.EvidencePending = false
-	sc.CleanupError = ""
-	if err := s.persistRetainedSidecar(sc); err != nil {
-		return err
-	}
-	entry.evidencePending = false
-	entry.cleanupError = ""
-	entry.finalizing = false
-	s.publishRetentionLocked(entry.runID)
-	return nil
-}
-
-// restoreAfterCloseFailure returns a detached TUI run to its exact
-// pre-close interaction state after a retained close step failed. The
-// container is paused while the restoration is in progress, so every
-// confirmed runtime state is persisted before the next potentially failing
-// step.
-func (s *Scheduler) restoreAfterCloseFailure(ctx context.Context, entry *supervised, alreadyPaused bool) error {
-	// CloseRun paused every formerly-running run before reaching the store
-	// transition. Keep the in-memory and sidecar state truthful until Resume
-	// confirms that the container is running again.
-	s.setPaused(entry, true)
-
-	if !alreadyPaused {
-		if err := s.cfg.Runtime.Resume(ctx, entry.containerID); err != nil {
-			return fmt.Errorf("scheduler: restore closed session: resume: %w", err)
-		}
-		s.setPaused(entry, false)
-	}
-	return s.reattachAfterClose(ctx, entry, alreadyPaused)
-}
-
-// reattachAfterClose is restoreAfterCloseFailure once the container is back
-// in its pre-close state, running unless alreadyPaused.
-func (s *Scheduler) reattachAfterClose(ctx context.Context, entry *supervised, alreadyPaused bool) error {
-	resumed := !alreadyPaused
-	att, err := s.cfg.Runtime.Attach(ctx, entry.containerID)
-	if err != nil {
-		return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed,
-			fmt.Errorf("scheduler: restore closed session: attach: %w", err))
-	}
-	driver := s.entryDriver(entry)
-	if err := driver.Resume(ctx, entry, att); err != nil {
-		_ = att.Close()
-		_ = driver.Stop(context.WithoutCancel(ctx), entry.runID)
-		return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed,
-			fmt.Errorf("scheduler: restore closed session: pty: %w", err))
-	}
-	if err := s.cfg.Git.StartDiffWatch(ctx, entry.workspaceID, entry.runID); err != nil {
-		s.cfg.Git.StopDiffWatch(entry.runID)
-		_ = driver.Stop(context.WithoutCancel(ctx), entry.runID)
-		return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed,
-			fmt.Errorf("scheduler: restore closed session: diff watch: %w", err))
-	}
-	if err := s.reopenDevelopment(ctx, entry.runID); err != nil {
-		return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed, err)
-	}
-	if !alreadyPaused {
-		if err := s.resumeDevelopmentBrowser(ctx, entry.runID, entry.containerID); err != nil {
-			return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed, err)
-		}
-	}
-	// For an originally paused run, Attach/PTY/watch do not thaw the
-	// container, so the confirmed state remains paused. For an originally
-	// running run, Resume already established the running state.
-	s.setPaused(entry, alreadyPaused)
-	return nil
-}
-
-// closeRollbackFailure cleans up resources created by a partial rollback and
-// compensates a confirmed Resume. A failed compensating Pause leaves the last
-// confirmed state (running) in memory and in the sidecar rather than claiming
-// that the container is paused.
-func (s *Scheduler) closeRollbackFailure(ctx context.Context, entry *supervised, alreadyPaused, resumed bool, cause error) error {
-	if alreadyPaused || !resumed {
-		s.setPaused(entry, true)
-		return cause
-	}
-	if err := s.cfg.Runtime.Pause(context.WithoutCancel(ctx), entry.containerID); err != nil {
-		s.setPaused(entry, false)
-		return errors.Join(cause, fmt.Errorf("scheduler: restore closed session: pause: %w", err))
-	}
-	s.setPaused(entry, true)
-	return cause
-}
-
-func (s *Scheduler) stopCloseContainer(ctx context.Context, cid runtime.ID) {
-	if cid == "" {
-		return
-	}
-	if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-		slog.Warn("scheduler: stop container behind closed run", "container", cid, "error", err)
-	}
-}
-
-// destroyClosedRetained completes a negative-TTL TUI close while the caller
-// holds lifecycleMu. Marking the owner retained before stopping the container
-// keeps superviseWait from committing the already-snapshotted checkout again.
-func (s *Scheduler) destroyClosedRetained(ctx context.Context, entry *supervised) {
-	if entry == nil {
-		return
-	}
-	if err := s.destroyDevelopmentContainer(ctx, entry.runID, entry.containerID); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-		s.mu.Lock()
-		entry.cleanupError = cleanupRuntimeError
-		s.markRetainedDestroyDueLocked(entry)
+	if !none() {
 		s.mu.Unlock()
-		slog.Warn("scheduler: destroy container behind closed run", "run", entry.runID, "error", err)
-		return
+		return false, nil
 	}
-	s.touchRunCache(entry.memberID)
-	s.removeSidecar(entry.runID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.runs[entry.runID] != entry {
-		return
+	if err := s.closeRefusalLocked(ctx, entry.runID, spec); err != nil {
+		s.mu.Unlock()
+		return true, err
 	}
-	entry.retained = false
-	entry.retainedUntil = nil
-	entry.destroyPending = false
-	entry.evidencePending = false
-	entry.cleanupError = ""
-	if entry.userReservation != nil {
-		delete(s.credentialUsers, entry.userReservation)
-		entry.userReservation = nil
-	}
-	s.closeDone(entry)
-	delete(s.runs, entry.runID)
-	s.syncRunUserReservationsLocked()
-	s.publishRetentionLocked(entry.runID)
+	return true, s.closeNoSandboxLocked(ctx, entry, spec)
 }

@@ -25,11 +25,10 @@ const (
 )
 
 // reclaimRun is what the ladder below the reclaim line reads of one session: its
-// sandbox, and whether a pass may free that sandbox, its saved memory or
-// its checkout.
+// sandbox, and whether a pass may free its saved memory.
 type reclaimRun struct {
-	sandbox                 runtime.ID
-	closed, saved, finished bool
+	sandbox runtime.ID
+	saved   bool
 }
 
 // reclaimPass is what the ladder below the floor reads as a pass starts:
@@ -55,12 +54,12 @@ func (s *Scheduler) reclaimDisk(ctx context.Context, keep domain.MemberID) {
 // reclaimDiskLocked starts once a measured filesystem is reclaimStartUsed
 // full or below its reclaim line (disk.Lines). Its tight sweep frees what
 // nobody loses, unused images, caches past their budget or age and scratch,
-// then the checkout disks kept for the next launch, then closed sessions'
-// sandboxes, until every filesystem is down to reclaimTargetUsed. Below the
-// reclaim line it then frees what open sessions and members would lose, and
-// every cache, and stops as soon as the filesystem is back at that line. The
-// tight sweep only removes: it saves, boots and captures nothing, so freeing
-// space there needs none. The caller holds reclaimMu.
+// then the checkout disks kept for the next launch, until every filesystem
+// is down to reclaimTargetUsed. Below the reclaim line it then frees what
+// open sessions and members would lose, and every cache, and stops as soon
+// as the filesystem is back at that line. The tight sweep only removes: it
+// saves, boots and captures nothing, so freeing space there needs none. The
+// caller holds reclaimMu.
 //
 // A pass that reached the end of that ladder with the filesystem still short
 // is spent: a request that reads what it read returns at once, so refused
@@ -80,12 +79,8 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		level = after
 		return !measured || !level.short || ctx.Err() != nil
 	}
-	because := "disk space was low"
-	if !level.low {
-		because = fmt.Sprintf("the server's disk was over %d%% full", reclaimStartUsed)
-	}
 	// Short of the reclaim line, spares go before anything a member's session
-	// holds, a closed session's sandbox included.
+	// holds.
 	if level.low && s.dropSpares(ctx, true, nil) && recovered("spare sessions", 100) {
 		return
 	}
@@ -95,7 +90,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		tight := func(step string) bool { return recovered(step, reclaimTargetUsed) }
 		s.sweepCaches(ctx, false)
 		s.sweepScratch(ctx)
-		if tight("unused images, old caches and scratch") || s.reclaimClosed(ctx, because, &level, tight) {
+		if tight("unused images, old caches and scratch") || s.reclaimKeptDisks(level, tight) {
 			return
 		}
 	}
@@ -109,7 +104,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		keep:      keep,
 	}
 	for id, e := range s.runs {
-		pass.runs[id] = reclaimRun{sandbox: e.containerID, closed: s.closedRetainedLocked(e), saved: s.savedLocked(e), finished: e.status.Terminal()}
+		pass.runs[id] = reclaimRun{sandbox: e.containerID, saved: s.savedLocked(e)}
 	}
 	for member, terminal := range s.terminals {
 		pass.terminals[member] = terminal.containerID
@@ -126,7 +121,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 	floor := func(step string) bool { return recovered(step, 100) }
 	// The tight sweep of this pass has just taken them otherwise.
 	if !swept {
-		if level, ok = s.reclaimLevel(ctx, 100); !ok || !level.short || s.reclaimClosed(ctx, because, &level, floor) {
+		if level, ok = s.reclaimLevel(ctx, 100); !ok || !level.short || s.reclaimKeptDisks(level, floor) {
 			return
 		}
 	}
@@ -160,46 +155,22 @@ func (s *Scheduler) reclaimState() string {
 	return fmt.Sprintf("disk cleanup runs again within %s", s.cfg.PollInterval)
 }
 
-// reclaimClosed frees the checkout disks kept for the next launch, which
-// rebuilds them, then closed sessions' sandboxes, the soonest to expire
-// first, and reports whether recovered said that was enough. A closed
-// session's work is on its branch, so its sandbox goes before anything an
-// open one holds. Each goes only for a short filesystem that holds it, which
-// level says as of the last measurement. because is the reason each
-// session's timeline gives.
-func (s *Scheduler) reclaimClosed(ctx context.Context, because string, level *diskLevel, recovered func(step string) bool) bool {
-	if vms, ok := s.cfg.Runtime.(vmImageSweeper); ok && level.vms {
-		if err := vms.DropKeptCheckoutDisks(); err != nil {
-			slog.Warn("scheduler: disk reclaim: drop kept checkout disks", "error", err)
-		}
-		if recovered("kept checkout disks") {
-			return true
-		}
+// reclaimKeptDisks frees the checkout disks kept for the next launch, which
+// rebuilds them, when a short filesystem holds VM disks, and reports whether
+// recovered said that was enough.
+func (s *Scheduler) reclaimKeptDisks(level diskLevel, recovered func(step string) bool) bool {
+	vms, ok := s.cfg.Runtime.(vmImageSweeper)
+	if !ok || !level.vms {
+		return false
 	}
-	for _, entry := range s.closedRetainedByAge() {
-		if _, vm := s.entrySaver(entry); vm && !level.vms || !vm && !level.containers {
-			continue
-		}
-		removed, err := s.reclaimRetained(ctx, entry)
-		if err != nil {
-			slog.Warn("scheduler: disk reclaim: remove retained container", "run", entry.runID, "error", err)
-			continue
-		}
-		if !removed {
-			continue
-		}
-		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote,
-			"Removed this closed session's container early because "+because+"; Resume starts a new sandbox, and its branch and history are kept")
-		if recovered("closed session container") {
-			return true
-		}
+	if err := vms.DropKeptCheckoutDisks(); err != nil {
+		slog.Warn("scheduler: disk reclaim: drop kept checkout disks", "error", err)
 	}
-	return false
+	return recovered("kept checkout disks")
 }
 
-// reclaimSessions frees, in order, sleeping VMs' saved memory, finished
-// checkouts and members' stopped terminals, and reports whether recovered
-// said that was enough.
+// reclaimSessions frees, in order, sleeping VMs' saved memory and members'
+// stopped terminals, and reports whether recovered said that was enough.
 func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, recovered func(step string) bool) bool {
 	for _, entry := range s.savedByAge() {
 		note, err := s.dropSavedState(ctx, entry)
@@ -212,14 +183,6 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 		}
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
 		if recovered("saved session state") {
-			return true
-		}
-	}
-
-	// A negative --checkout-ttl means the operator keeps checkouts.
-	if s.cfg.CheckoutTTL > 0 {
-		s.sweepCheckouts(ctx, time.Now().UTC())
-		if recovered("finished checkouts") {
 			return true
 		}
 	}
@@ -367,61 +330,4 @@ func (s *Scheduler) dropSavedState(ctx context.Context, entry *supervised) (stri
 	}
 	s.publishSleep(entry)
 	return "Deleted this sleeping session's saved memory because disk space was low; it starts again from its disk when it next wakes, and restores its conversation", nil
-}
-
-// closedRetainedByAge returns closed runs that still hold a container a pass
-// may remove, the one expiring soonest first.
-func (s *Scheduler) closedRetainedByAge() []*supervised {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var entries []*supervised
-	for _, entry := range s.runs {
-		if s.closedRetainedLocked(entry) {
-			entries = append(entries, entry)
-		}
-	}
-	until := func(e *supervised) time.Time {
-		if e.retainedUntil == nil {
-			return time.Unix(math.MaxInt32, 0)
-		}
-		return *e.retainedUntil
-	}
-	sort.Slice(entries, func(i, j int) bool { return until(entries[i]).Before(until(entries[j])) })
-	return entries
-}
-
-// closedRetainedLocked leaves out a run whose evidence capture is still to
-// make, backing off or given up: its sandbox cannot go yet, and a capture
-// can boot its VM, which only the capture's own schedule does.
-func (s *Scheduler) closedRetainedLocked(entry *supervised) bool {
-	return entry.retained && entry.status.Terminal() && entry.relaunching == 0 && !entry.evidencePending
-}
-
-// reclaimRetained expires entry's container only if it is still a closed
-// run's retained container, checked under the lifecycle lock that reopen
-// also holds, and reports whether it did.
-func (s *Scheduler) reclaimRetained(ctx context.Context, entry *supervised) (bool, error) {
-	entry.lifecycleMu.Lock()
-	defer entry.lifecycleMu.Unlock()
-	s.mu.Lock()
-	closed := s.runs[entry.runID] == entry && s.closedRetainedLocked(entry)
-	entry.reclaimed = closed
-	s.mu.Unlock()
-	if !closed {
-		return false, nil
-	}
-	err := s.expireRetainedLocked(ctx, entry, "")
-	if err == nil {
-		return true, nil
-	}
-	s.mu.Lock()
-	retry := s.runs[entry.runID] == entry && entry.retained && entry.destroyPending
-	if !retry {
-		entry.reclaimed = false
-	}
-	s.mu.Unlock()
-	if retry {
-		s.startRetainedWaitAfterDestroyFailure(ctx, entry)
-	}
-	return false, err
 }

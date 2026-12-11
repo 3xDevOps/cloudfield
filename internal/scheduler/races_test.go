@@ -141,22 +141,15 @@ func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	}()
 	close(start)
 	releaseErr, relaunchErr := <-released, <-relaunched
-	if releaseErr == nil {
-		if !errors.Is(relaunchErr, ErrInvalidTransition) {
-			t.Fatalf("release won but relaunch succeeded: %v", relaunchErr)
-		}
-		if e.rt.byName(string(run.ID)) != nil {
-			t.Fatal("released retained container survived")
-		}
-		e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	} else {
-		if !errors.Is(releaseErr, ErrInvalidTransition) || relaunchErr != nil {
-			t.Fatalf("release = %v; relaunch = %v, want active release refusal", releaseErr, relaunchErr)
-		}
-		if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
-			t.Fatal("release destroyed the relaunched container")
-		}
-		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	if relaunchErr != nil || releaseErr != nil && !errors.Is(releaseErr, ErrInvalidTransition) {
+		t.Fatalf("release = %v; relaunch = %v, want the resume to go on and the release to find nothing or be refused", releaseErr, relaunchErr)
+	}
+	waitFor(t, "the resumed session's sandbox to run", func() bool {
+		c := e.rt.byName(string(run.ID))
+		return c != nil && c.currentState() == "running"
+	})
+	if c := e.rt.byName(string(run.ID)); c == container {
+		t.Fatal("the resume reused the sandbox the close removed")
 	}
 }
 
@@ -315,7 +308,7 @@ func TestSweepSkipsCheckoutSharedWithActiveRun(t *testing.T) {
 		t.Fatalf("CreateRun relaunched: %v", cerr)
 	}
 
-	e.sched.sweepCheckouts(ctx, time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	e.sched.sweepKept(t, ctx)
 
 	if _, serr := os.Stat(path); serr != nil {
 		t.Fatalf("shared checkout removed under the live session: %v", serr)
@@ -364,7 +357,7 @@ func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 	e.sched.runs[run.ID] = entry
 	e.sched.mu.Unlock()
 
-	e.sched.sweepCheckouts(ctx, time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	e.sched.sweepKept(t, ctx)
 
 	if _, statErr := os.Stat(path); statErr != nil {
 		t.Fatalf("reopened checkout removed from stale terminal snapshot: %v", statErr)
@@ -378,9 +371,8 @@ func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 	}
 }
 
-// TestKillRacingAgentExit pins that a Kill accepted while finalize is in
-// flight is reflected in the recorded outcome: the run lands abandoned,
-// not parked at needs-attention.
+// TestKillRacingAgentExit pins that a Kill made while an exit's end saves
+// the work is answered as ending, and the session ends as it exited.
 func TestKillRacingAgentExit(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -399,18 +391,11 @@ func TestKillRacingAgentExit(t *testing.T) {
 	c.exitNow(0)
 	<-inCommit // finalize is past its early snapshot, blocked in CommitAll
 
-	if err := e.sched.Kill(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Kill: %v", err)
+	if err := e.sched.Kill(ctx, run.ID, e.member.ID); !errors.Is(err, errEnding) {
+		t.Fatalf("Kill of a session whose exit is ending it = %v, want %v", err, errEnding)
 	}
-	waitTimelineEvent(t, sub, run.ID, events.TimelineKill)
 	close(release)
 
-	ev := waitStatusEvent(t, sub, run.ID, domain.RunAbandoned)
-	if p := ev.Payload.(events.RunStatusPayload); p.Reason != "killed" {
-		t.Fatalf("abandoned reason = %q", p.Reason)
-	}
-	if ev.ActorID != e.member.ID {
-		t.Fatalf("abandoned actor = %s", ev.ActorID)
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	waitStatusEvent(t, sub, run.ID, domain.RunCompleted)
+	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 }

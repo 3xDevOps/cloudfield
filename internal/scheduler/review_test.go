@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -134,9 +135,10 @@ func TestReviewFollowsTheReportedSuccess(t *testing.T) {
 	if completed.Status != domain.RunCompleted || completed.Review != domain.ReviewAccepted || completed.NeedsAttention(false) {
 		t.Fatalf("completed session = %s review %q, want completed and accepted", completed.Status, completed.Review)
 	}
-	if sc, err := s2.readSidecar(run.ID); err != nil || !sc.Retained || !retainedReason(completed.Status, completed.Reason) {
-		t.Fatalf("completed session retention = %+v, %v, reason %q; want the container retained as run.close retains it", sc, err, completed.Reason)
-	}
+	waitFor(t, "the end to remove the completed session's record", func() bool {
+		_, err := s2.readSidecar(run.ID)
+		return errors.Is(err, os.ErrNotExist)
+	})
 	if again, err := s2.Review(ctx, run.ID, e.member.ID, protocol.RunReviewComplete, false); err != nil || again.Review != domain.ReviewAccepted {
 		t.Fatalf("second complete = %+v, %v; want accepted again", again, err)
 	}
@@ -375,56 +377,34 @@ func handedOffAt(t *testing.T, e *testEnv, child domain.RunID, n int) func() err
 	}
 }
 
-// A live child handed off after its parent's close passed its checks is
-// not closed: before its commit the close is refused with nothing
-// committed, and during it the close's row write is refused. The child is
-// put back as it was.
+// A parent's close of a child handed off before the close's last check is
+// refused with nothing done; one handed off after it stands, as the agent
+// has stopped, and the child's status is written plainly.
 func TestCloseForParentHandedOffWhileItCloses(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		at      int
-		commits bool
-	}{{"before the commit", 2, false}, {"during the commit", 3, true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			e := newTestEnv(t, nil)
-			child := attachedChild(t, e)
-			if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunMerged, handedOffAt(t, e, child, tc.at)); !errors.Is(err, detachedMeanwhile) {
-				t.Fatalf("close of a child handed off meanwhile = %v, want %v", err, detachedMeanwhile)
-			}
-			if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunRunning {
-				t.Fatalf("child handed off meanwhile = %s, %v; want still running", row.Status, err)
-			}
-			if got := e.git.commitsFor(child); (len(got) != 0) != tc.commits {
-				t.Fatalf("commits = %v, want some: %v", got, tc.commits)
-			}
-		})
-	}
-}
-
-// A live child whose pause fails as its parent closes it, handed off before
-// the close's row write, is put back: its driver and diff watch run again.
-func TestCloseForParentRefusedAfterAFailedPause(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	child := attachedChild(t, e)
-	e.rt.mu.Lock()
-	e.rt.pauseErr = errors.New("pause unavailable")
-	e.rt.mu.Unlock()
-	attaches := e.rt.attachCount()
-	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunMerged, handedOffAt(t, e, child, 2)); !errors.Is(err, detachedMeanwhile) {
-		t.Fatalf("close of a child handed off meanwhile = %v, want %v", err, detachedMeanwhile)
-	}
-	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunRunning {
-		t.Fatalf("child handed off meanwhile = %s, %v; want still running", row.Status, err)
-	}
-	e.git.mu.Lock()
-	_, watching := e.git.watching[child]
-	e.git.mu.Unlock()
-	if got := e.rt.attachCount(); got == attaches || !watching {
-		t.Fatalf("attaches %d -> %d, diff watch %v; want the session reattached and watched", attaches, got, watching)
-	}
+	t.Run("before the last check", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		child := attachedChild(t, e)
+		if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunMerged, handedOffAt(t, e, child, 1)); !errors.Is(err, detachedMeanwhile) {
+			t.Fatalf("close of a child handed off meanwhile = %v, want %v", err, detachedMeanwhile)
+		}
+		if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunRunning || len(e.git.commitsFor(child)) != 0 {
+			t.Fatalf("child handed off meanwhile = %s, %v, commits %q; want still running and nothing committed", row.Status, err, e.git.commitsFor(child))
+		}
+	})
+	t.Run("after the last check", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		child := attachedChild(t, e)
+		if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunMerged, handedOffAt(t, e, child, 2)); err != nil {
+			t.Fatalf("close of a child handed off after its last check = %v, want nil", err)
+		}
+		e.waitEnded(t, child)
+		if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunMerged || len(e.git.commitsFor(child)) != 1 {
+			t.Fatalf("child = %s, %v, commits %q; want merged with its work committed", row.Status, err, e.git.commitsFor(child))
+		}
+	})
 }
 
 // A completed child handed off after its parent's acceptance passed its
@@ -447,19 +427,20 @@ func TestAcceptanceForParentHandedOffBeforeItIsWritten(t *testing.T) {
 	}
 }
 
-// A live child its parent's acceptance closed while attached, then handed
-// off before the acceptance is written, stays closed and unaccepted, and
-// the parent is not told the close was refused.
+// A live child its parent's acceptance ended while attached, handed off
+// after the end's last check, is completed and accepted: the acceptance
+// rides with the end, which stands once the agent has stopped.
 func TestAcceptanceForParentHandedOffAfterItsClose(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	child := attachedChild(t, e)
-	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunCompleted, handedOffAt(t, e, child, 4)); err != nil {
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunCompleted, handedOffAt(t, e, child, 2)); err != nil {
 		t.Fatalf("acceptance whose close committed = %v, want nil", err)
 	}
+	e.waitEnded(t, child)
 	row, err := e.db.GetRun(t.Context(), child)
-	if err != nil || row.Status != domain.RunCompleted || row.Review == domain.ReviewAccepted {
-		t.Fatalf("child = %s review %q, %v; want completed, not accepted", row.Status, row.Review, err)
+	if err != nil || row.Status != domain.RunCompleted || row.Review != domain.ReviewAccepted {
+		t.Fatalf("child = %s review %q, %v; want completed and accepted", row.Status, row.Review, err)
 	}
 	if c, err := e.db.GetChild(t.Context(), child); err != nil || !c.Detached {
 		t.Fatalf("child detached = %v, %v; want handed off after the close", c != nil && c.Detached, err)
@@ -492,42 +473,5 @@ func TestAcceptanceForParentOfAChildThatCompletedOnItsOwn(t *testing.T) {
 	}
 	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Review == domain.ReviewAccepted {
 		t.Fatalf("child review = %q, %v; want not accepted", row.Review, err)
-	}
-}
-
-// TestFailedRelaunchKeepsTheReview:a relaunch that fails puts the retained
-// row back with the review it had, so a success still awaits its owner.
-func TestFailedRelaunchKeepsTheReview(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, _ := e.launchFake(t, "relaunch a reviewed success")
-	e.retainLegacyReportedRun(t, run.ID)
-	ready, err := e.db.GetRun(ctx, run.ID)
-	if err != nil || ready.Review != domain.ReviewReady || ready.ReviewChangedAt == nil {
-		t.Fatalf("retained success = %+v, %v; want review ready", ready, err)
-	}
-	if err = e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
-	t.Cleanup(func() { _ = s2.Close() })
-	if err = s2.recoverRuns(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s2.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, resumeErr) {
-		t.Fatalf("Relaunch error = %v, want resume error", err)
-	}
-	if err = s2.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err != nil {
-		t.Fatalf("CloseRun after the failed relaunch: %v", err)
-	}
-	row, err := e.db.GetRun(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.Status != domain.RunCompleted || row.Review != domain.ReviewReady || row.ReviewChangedAt == nil ||
-		!row.ReviewChangedAt.Equal(*ready.ReviewChangedAt) || row.NeedKey() != ready.NeedKey() {
-		t.Fatalf("row after the failed relaunch and a close = %s review %q at %v, want completed and ready at %v", row.Status, row.Review, row.ReviewChangedAt, ready.ReviewChangedAt)
 	}
 }

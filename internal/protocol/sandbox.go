@@ -38,8 +38,8 @@ const (
 )
 
 // The steps an end goes through, worded for a person. SandboxStepWaitToSave
-// is an ended session's sandbox kept from an older server, waiting for its
-// turn to be saved and deleted.
+// is a sandbox waiting to be saved and deleted: an ended session's kept
+// from an older server, for its turn, or one whose boot waits for memory.
 const (
 	SandboxStepSave       = "Saving work"
 	SandboxStepRemove     = "Removing the sandbox"

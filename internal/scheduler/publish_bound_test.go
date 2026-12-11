@@ -14,33 +14,27 @@ import (
 // checkout cleanup publishes, never by the ordinary publish, which would
 // move the branch over a member's push made after the session ended.
 func TestAnUncapturedCheckoutIsPublishedAsCleanupDoes(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-		cfg.CheckoutTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	capture.refusal = fmt.Errorf("evidence: retain git state: %w", gitengine.ErrEvidenceStorageLimit)
 	e.sched.UseEvidence(capture)
 	run, _ := e.launchFake(t, "oversized checkout")
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
 	row, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().UTC().Add(-2 * time.Hour)
-	row.FinishedAt = &old
-	if err = e.db.UpdateRun(t.Context(), row); err != nil {
+	published := e.git.publishedCount(run.ID)
+	capture.mu.Lock()
+	capture.refusal = fmt.Errorf("evidence: retain git state: %w", gitengine.ErrEvidenceStorageLimit)
+	capture.mu.Unlock()
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
-	published := e.git.publishedCount(run.ID)
-	e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	e.waitEnded(t, run.ID)
 	if _, statErr := os.Stat(row.Worktree); !os.IsNotExist(statErr) {
 		t.Fatalf("the checkout over the evidence limit was kept: %v", statErr)
 	}
-	if got := e.git.publishedCount(run.ID); got != published || e.git.keptCount(run.ID) == 0 {
-		t.Fatalf("cleanup ran the ordinary publish %d times and the cleanup publish %d times; want only the cleanup publish", got-published, e.git.keptCount(run.ID))
+	if got := e.git.publishedCount(run.ID); got != published+1 || e.git.keptCount(run.ID) == 0 {
+		t.Fatalf("the end ran the ordinary publish %d times and the cleanup publish %d times; want the end's publish once and the cleanup publish", got-published, e.git.keptCount(run.ID))
 	}
 }
 

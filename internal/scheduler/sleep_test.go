@@ -78,21 +78,6 @@ func (e *testEnv) sleepRun(t *testing.T, run domain.RunID) {
 	})
 }
 
-// closeFrozen closes run with the close's stop failing: its container stays
-// frozen, and the run stays awake for the sleep sweep to stop.
-func (e *testEnv) closeFrozen(t *testing.T, run domain.RunID) {
-	t.Helper()
-	e.rt.stopErr = errors.New("docker: stop timed out")
-	err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged)
-	e.rt.stopErr = nil
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state := e.sched.Sleep(run); state.AsleepSince != nil || containerState(e.container(t, run)) != "paused" {
-		t.Fatalf("a closed session whose stop failed is %+v in a %s container, want awake and frozen", state, containerState(e.container(t, run)))
-	}
-}
-
 // restartACP closes the scheduler and starts another over the same state,
 // store and runtime, as a server restart does.
 func (e *testEnv) restartACP(t *testing.T) *Scheduler {
@@ -529,123 +514,6 @@ func TestSleepingRunSurvivesARestart(t *testing.T) {
 	waitItems(t, s2, run.ID, "a turn after the restart", turnEnded("end_turn", 2))
 }
 
-// A closed session's container created for Enhanced stops at the close,
-// whatever its agent, and is kept 30 days; Relaunch starts it, and an agent
-// that cannot restore its conversation starts a new one. A Standard one,
-// or one created for Standard and switched to Enhanced since, would run its
-// task again on a start, so it stays frozen with its memory and is kept 7
-// days.
-func TestAClosedContainerStopsUnlessOnlyItsTaskCouldStartIt(t *testing.T) {
-	t.Parallel()
-	e := newSwitchEnv(t)
-	rt := e.rt
-	enhanced, switched := e.launchACP(t, "say pong"), e.launchACP(t, "say pong")
-	for _, run := range []*domain.Run{enhanced, switched} {
-		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	}
-	sc := e.container(t, switched.ID)
-	sc.mu.Lock()
-	delete(sc.spec.Env, coordtransport.EnhancedEnv)
-	sc.mu.Unlock()
-	standard := e.launch(t, "fix the flaky test", domain.LaunchTUI)
-	c := e.container(t, standard.ID)
-	waitFor(t, "the Standard container running", func() bool { return containerState(c) == "running" })
-	forgetConversations(rt)
-	for _, run := range []*domain.Run{enhanced, switched, standard} {
-		if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Fatal(err)
-		}
-	}
-	kept := func(run domain.RunID) time.Duration {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		return time.Until(*e.sched.runs[run].retainedUntil).Round(time.Hour)
-	}
-	if state, days := containerState(e.container(t, enhanced.ID)), kept(enhanced.ID); state != "stopped" || days != DefaultRunContainerTTL {
-		t.Fatalf("a closed Enhanced container is %s and kept %v, want stopped and kept 30 days", state, days)
-	}
-	for _, run := range []*domain.Run{switched, standard} {
-		if state, days := containerState(e.container(t, run.ID)), kept(run.ID); state != "paused" || days != defaultFrozenTTL {
-			t.Fatalf("a closed container created for Standard is %s and kept %v, want frozen and kept 7 days", state, days)
-		}
-	}
-	if _, err := e.sched.Relaunch(t.Context(), enhanced.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	execs := rt.all()
-	if methods := execs[len(execs)-1].agent.Methods(); containerState(e.container(t, enhanced.ID)) != "running" || !slices.Contains(methods, acp.AgentMethodSessionNew) {
-		t.Fatalf("the relaunched container is %s and its agent called %v, want running on session/new", containerState(e.container(t, enhanced.ID)), methods)
-	}
-	waitItems(t, e.sched, enhanced.ID, "the new conversation's notice", noticed("Started a new agent conversation", "could not be restored"))
-	waitItems(t, e.sched, enhanced.ID, "the relaunch's notice", noticed("Relaunched", "restores its conversation if it can"))
-}
-
-// A close whose stop reports an error after the container stopped anyway,
-// as one dockerd finishes after the request gave up, leaves the session
-// asleep and relaunchable rather than taking the exit for the session's
-// end.
-func TestAClosedContainerThatStoppedDespiteAnErrorStaysRelaunchable(t *testing.T) {
-	t.Parallel()
-	e, _ := newACPEnv(t)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	c := e.container(t, run.ID)
-	e.rt.stopErr, e.rt.stopHook = errors.New("docker: context canceled"), func() { c.endProcess(137) }
-	err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged)
-	e.rt.stopErr, e.rt.stopHook = nil, nil
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || e.rt.byName(string(run.ID)) == nil {
-		t.Fatalf("the closed session is %+v, container kept %v; want it asleep with its container", state, e.rt.byName(string(run.ID)) != nil)
-	}
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-}
-
-func TestClosedRunSleepsWithoutLosingItsContainer(t *testing.T) {
-	t.Parallel()
-	e, rt := newSleepEnv(t)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	e.sleepRun(t, run.ID)
-	c := e.container(t, run.ID)
-	time.Sleep(50 * time.Millisecond)
-	if state := containerState(c); state != "stopped" {
-		t.Fatalf("a sleeping closed session's container is %s, want stopped", state)
-	}
-	if e.rt.byName(string(run.ID)) == nil {
-		t.Fatal("the retained container was destroyed when it stopped")
-	}
-	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); !errors.Is(err, ErrClosedAsleep) {
-		t.Fatalf("WakeRun on a closed session = %v, want ErrClosedAsleep", err)
-	}
-
-	s2 := e.restartACP(t)
-	if e.rt.byName(string(run.ID)) == nil || s2.Sleep(run.ID).AsleepSince == nil {
-		t.Fatal("the restart lost the sleeping closed session's container")
-	}
-	before := len(rt.all())
-	if _, err := s2.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	if state := containerState(c); state != "running" {
-		t.Fatalf("reopened container is %s, want running", state)
-	}
-	if methods := rt.all()[before].agent.Methods(); !slices.Contains(methods, acp.AgentMethodSessionResume) {
-		t.Fatalf("reopened with %v, want session/resume", methods)
-	}
-	if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after reopen"}, false, nil); err != nil {
-		t.Fatal(err)
-	}
-	waitItems(t, s2, run.ID, "a turn after reopening", turnEnded("end_turn", 2))
-}
-
 func TestKillingASleepingRunFinishesIt(t *testing.T) {
 	t.Parallel()
 	e, _ := newSleepEnv(t)
@@ -709,28 +577,6 @@ func TestARestartFinishesAKillRecordedWhileAsleep(t *testing.T) {
 	})
 }
 
-// A closed run whose sleep was recorded but whose container was never
-// stopped has it stopped at restart.
-func TestARestartFinishesAnInterruptedClosedSleep(t *testing.T) {
-	t.Parallel()
-	e, _ := newSleepEnv(t)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.closeFrozen(t, run.ID)
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	s2 := e.restartACP(t)
-	c := e.container(t, run.ID)
-	waitFor(t, "the container stopped", func() bool { return containerState(c) == "stopped" })
-	if s2.Sleep(run.ID).AsleepSince == nil {
-		t.Fatal("the restart lost the closed session's sleep")
-	}
-}
-
 // An Enhanced run whose container was created for Standard, and switched
 // since, would rerun its launch command on start, so it stays awake.
 func TestASwitchedRunStaysAwake(t *testing.T) {
@@ -746,30 +592,6 @@ func TestASwitchedRunStaysAwake(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if e.sched.Sleep(run.ID).AsleepSince != nil || containerState(c) != "running" {
 		t.Fatal("a run whose container was created for Standard fell asleep")
-	}
-}
-
-// Recovery that adopted a sleeping closed run does not stop the container
-// a Relaunch started first.
-func TestRecoveryKeepsAReopenedContainerRunning(t *testing.T) {
-	t.Parallel()
-	e, _ := newSleepEnv(t)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	e.sleepRun(t, run.ID)
-	s2 := e.restartACP(t)
-	s2.mu.Lock()
-	adopted := s2.runs[run.ID]
-	s2.mu.Unlock()
-	if _, err := s2.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	s2.stopRecoveredAsleep(t.Context(), adopted)
-	if state := containerState(e.container(t, run.ID)); state != "running" {
-		t.Fatalf("reopened container is %s after recovery's stop, want running", state)
 	}
 }
 
@@ -963,92 +785,6 @@ func TestAWakeOfARemovedContainerBuildsAnother(t *testing.T) {
 	got, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil || got.Status.Terminal() || got.SandboxReleasedAt != nil || built.id == pruned.id || e.sched.Sandbox(run.ID).State != protocol.SandboxAwake {
 		t.Fatalf("after the wake: row %+v, %v, sandbox %+v in container %s; want the session open in a new sandbox", got, err, e.sched.Sandbox(run.ID), built.id)
-	}
-}
-
-// A Relaunch that adopts a closed session recovery found asleep, and then
-// fails, leaves recovery to stop the container a crash left frozen.
-func TestRecoveryStopsAFrozenSleeperAFailedRelaunchAdopted(t *testing.T) {
-	t.Parallel()
-	e, _ := newSleepEnv(t)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.closeFrozen(t, run.ID)
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	c := e.container(t, run.ID)
-	if state := containerState(c); state != "paused" {
-		t.Fatalf("the closed session's container is %s, want paused", state)
-	}
-	cfg := e.cfg
-	cfg.PTY = newFakePTY()
-	s2, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s2.Close() })
-	r, err := e.db.GetRun(t.Context(), run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sc, err := s2.readSidecar(run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The Relaunch adopts the run while recovery inspects its container.
-	var once sync.Once
-	e.rt.mu.Lock()
-	e.rt.inspectHook = func(id runtime.ID) {
-		if id != c.id {
-			return
-		}
-		once.Do(func() {
-			s2.mu.Lock()
-			s2.runs[run.ID] = s2.entryFromSidecar(r, sc)
-			s2.mu.Unlock()
-		})
-	}
-	e.rt.mu.Unlock()
-	s2.cleanupTerminalSidecars(t.Context())
-	if state := containerState(c); state != "stopped" {
-		t.Fatalf("the frozen sleeper's container is %s after recovery, want stopped", state)
-	}
-}
-
-// A Relaunch of a closed session whose sleep a crash interrupted, with the
-// container still frozen, stops it and starts it again.
-func TestRelaunchFinishesAnInterruptedClosedSleep(t *testing.T) {
-	t.Parallel()
-	e, rt := newSleepEnv(t)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.closeFrozen(t, run.ID)
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	c := e.container(t, run.ID)
-	if state := containerState(c); state != "paused" {
-		t.Fatalf("the closed session's container is %s, want paused", state)
-	}
-	before := len(rt.all())
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	if state := containerState(c); state != "running" {
-		t.Fatalf("reopened container is %s, want running", state)
-	}
-	if methods := rt.all()[before].agent.Methods(); !slices.Contains(methods, acp.AgentMethodSessionResume) {
-		t.Fatalf("reopened with %v, want session/resume", methods)
 	}
 }
 

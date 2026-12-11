@@ -83,7 +83,13 @@ type GitEngine interface {
 	PublishRefusalNote(r domain.PublishRefusal) string
 	// PublishRefusalCommand raises r's workspace bound enough for r.
 	PublishRefusalCommand(r domain.PublishRefusal) string
+	// RemoveRunCheckout removes the checkouts of run that hold nothing their
+	// branches lack (gitengine.Engine.RemoveRunCheckout); CheckUncarried
+	// records first what each holds that a commit cannot carry, and
+	// DiscardRunCheckout removes them whatever they hold.
 	RemoveRunCheckout(ctx context.Context, run domain.RunID) error
+	CheckUncarried(ctx context.Context, run domain.RunID) error
+	DiscardRunCheckout(ctx context.Context, run domain.RunID) error
 	RemoveRunHistory(ctx context.Context, run domain.RunID) error
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error
 	// ForgetFinalTrees stops taking run's last commit for what its VM

@@ -708,21 +708,70 @@ func (s *Scheduler) saveAsleepRunning(ctx context.Context, entry *supervised) er
 	return nil
 }
 
-// endAsleepVM ends a session VM a kill or close found still asleep, which
-// lockToEnd lets through only once the runtime holds none of its state or
-// a close acknowledged its loadErr: it discards what is left of the saved
-// state and records the terminals ended, so neither needs the VM running.
-// Caller holds entry.lifecycleMu.
-func (s *Scheduler) endAsleepVM(ctx context.Context, entry *supervised) error {
+// saveLoadFailure is a wake that could not load a sleeping VM's saved
+// memory, which the runtime kept: load is the restore's own error.
+type saveLoadFailure struct{ load, err error }
+
+func (f *saveLoadFailure) Error() string { return f.err.Error() }
+func (f *saveLoadFailure) Unwrap() error { return f.err }
+
+const (
+	lostMemoryWarning    = "the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: "
+	unwokenMemoryWarning = "the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: "
+)
+
+// keptSaveError is the boot error of a sleeping VM whose wake failed with
+// err while the runtime kept its state: what is lost, then the first line
+// of the error, which carries the VM's log tail on the lines after it.
+func keptSaveError(err error) string {
+	warning := unwokenMemoryWarning
+	if load := new(saveLoadFailure); errors.As(err, &load) {
+		warning, err = lostMemoryWarning, load.load
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	return warning + first
+}
+
+// noteKeptSave records, as entry's loadErr, the boot error of a wake that
+// failed with err while the runtime still holds the sleeping VM's state,
+// and clears it when the runtime holds none. Caller holds
+// entry.lifecycleMu.
+func (s *Scheduler) noteKeptSave(ctx context.Context, entry *supervised, err error) {
 	s.mu.Lock()
-	asleep := !entry.asleepSince.IsZero() && !entry.retained
+	open := s.runs[entry.runID] == entry && !entry.asleepSince.IsZero() && !entry.retained
+	s.mu.Unlock()
+	if !open || s.superCtx.Err() != nil {
+		return
+	}
+	heldCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	loadErr := ""
+	if s.stateHeld(heldCtx, entry) {
+		loadErr = keptSaveError(err)
+	}
+	s.mu.Lock()
+	entry.loadErr = loadErr
+	s.mu.Unlock()
+}
+
+// stateHeld reports whether the runtime still holds entry's sleeping VM's
+// state: a VM that runs keeps its memory, and a stopped one may keep its
+// save. One it cannot tell counts as held.
+func (s *Scheduler) stateHeld(ctx context.Context, entry *supervised) bool {
+	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
-	if _, saving := s.saver(cid); !saving || !asleep {
-		return nil
+	saver, ok := s.saver(cid)
+	if !ok {
+		return false
 	}
-	if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-		return fmt.Errorf("discard the saved session: %w", err)
+	info, err := s.cfg.Runtime.Inspect(ctx, cid)
+	switch {
+	case errors.Is(err, runtime.ErrNotFound):
+		return false
+	case err != nil || !info.Exited:
+		return true
 	}
-	return errors.Join(s.recordSaved(entry, false), s.MarkDevelopmentContainerEnded(ctx, entry.runID))
+	saved, err := saver.SavedMemory(ctx, cid)
+	return err != nil || saved > 0
 }

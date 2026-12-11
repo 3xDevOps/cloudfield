@@ -391,22 +391,16 @@ type Scheduler struct {
 	evidenceUnavailable map[domain.RunID]string
 	// publishRefused holds what the bound refused of the last publish of a
 	// run that has not ended, for the run's rows once it ends: none when
-	// that publish succeeded. publishRetrying is whether a pass is retrying
-	// ended runs' refused publishes. Both are guarded by publishRefusedMu,
+	// that publish succeeded. publishRetrying is whether a pass over the
+	// kept checkouts is running. Both are guarded by publishRefusedMu,
 	// which may be taken under mu.
 	publishRefused   map[domain.RunID][]domain.PublishRefusal
 	publishRetrying  bool
 	publishRefusedMu sync.Mutex
-	// publishRetries holds, per run, the retry of its unpublished branches
-	// that runs, the hourly pass's or a person's (RetryPublish), until it
-	// is closed. Guarded by publishRefusedMu.
-	publishRetries map[domain.RunID]chan struct{}
-	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
-	cleanupRetries map[domain.RunID]cleanupRetry
 	// captureBoots backs off boots of stopped VMs to capture their work.
 	// Guarded by mu. captureBootGate lets one such boot run at a time.
 	captureBoots    map[domain.RunID]cleanupRetry
-	captureBootGate chan struct{}
+	captureBootGate *bootGate
 	// holds holds each run some path holds (runHold). captureFailed holds
 	// the error of each run's capture job that failed after its starter
 	// stopped waiting for it, for the run's next capture. captureBooting
@@ -414,12 +408,8 @@ type Scheduler struct {
 	holds          map[domain.RunID]*runHold
 	captureFailed  map[domain.RunID]error
 	captureBooting *captureJob
-	// checkoutSweepGate lets one checkout sweep run at a time, so no checkout
-	// is retried before its backoff is recorded. A waiter can leave on its
-	// context.
-	checkoutSweepGate chan struct{}
-	titleMu           sync.Mutex
-	titleUpdates      map[domain.RunID]*pendingRunTitle
+	titleMu        sync.Mutex
+	titleUpdates   map[domain.RunID]*pendingRunTitle
 	// coordination is nil when new containers get no coordination assets.
 	coordination *coordination
 	// waits is nil when runs register no wait conditions.
@@ -482,7 +472,7 @@ type credentialUserReservation struct {
 // runs on the same login block a run on that login with another mapping.
 // holder names the reservation's owner in a conflict; the caller holds s.mu.
 func (r *credentialUserReservation) holder() string {
-	if r.run != nil && r.run.destroyPending {
+	if r.run != nil && (r.run.destroyPending || r.run.end != nil) {
 		return "session " + string(r.run.runID) + " (cleanup pending)"
 	}
 	return r.owner
@@ -585,12 +575,14 @@ type supervised struct {
 	// replacement; a sudo command runs only from a connection accepted
 	// after it. It keeps the monotonic clock reading, so never UTC().
 	sandboxFrom time.Time
-	// closing is set while closeLiveLocked runs, so DecideSudo refuses
-	// before the pause that freezes the agent a Relaunch can thaw.
-	closing bool
-	// stopping is set while kill stops the run. Unlike killRequested, it
-	// does not outlive a kill that failed and left the session live.
+	// stopping is set while a stop acts on the container of a session its
+	// launch, exit or move ends. Unlike killRequested, it does not outlive
+	// a stop that failed.
 	stopping bool
+	// end is the end under way or waiting to go on (endIntent), and endDone
+	// closes as its job stops; nil while none runs.
+	end     *endIntent
+	endDone chan struct{}
 	// lastWorking is when the agent last said it was working. The hook leaves
 	// no other trace, so the stall detector counts it as activity.
 	lastWorking time.Time
@@ -606,8 +598,8 @@ type supervised struct {
 	// evidencePending persists a completed terminalization whose required
 	// evidence capture did not finish, so a same-status retry resolves it first.
 	evidencePending bool
-	// finalizing reserves the post-exit transition briefly; finalize's work
-	// runs without lifecycleMu so Kill can still record cancellation.
+	// finalizing is the claim on the session's end: set with end, and by an
+	// exit or a move to another account before either records one.
 	finalizing   bool
 	cleanupError string
 	done         chan struct{}
@@ -820,10 +812,6 @@ type supervised struct {
 	// The sidecar keeps both across a restart; a relaunch clears them.
 	captureRetry  cleanupRetry
 	captureWaived bool
-	// relaunching counts the Relaunch calls under way, whose capacity
-	// reservation may run a disk reclaim that must leave this run's
-	// container.
-	relaunching int
 	// waitYielded is set when the wait for the container's exit returned
 	// because a move held the claim: nothing waits on the container until
 	// the move finalizes it or restarts supervision. exitYielded stays set
@@ -1109,8 +1097,7 @@ func New(cfg Config) (*Scheduler, error) {
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
 		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
-		checkoutSweepGate:    make(chan struct{}, 1),
-		captureBootGate:      make(chan struct{}, 1),
+		captureBootGate:      newBootGate(),
 		superCtx:             ctx,
 		superCancel:          cancel,
 		recoveryReady:        make(chan struct{}),
@@ -1240,10 +1227,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
-	if s.cfg.CheckoutTTL > 0 {
-		s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
-	}
-	s.goRetryRefusedPublishes(ctx)
+	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
 		s.cfg.cachesSwept()
@@ -1265,6 +1249,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
 			s.sweepRetained(ctx)
+			s.drainOne(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
@@ -1274,10 +1259,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
-			if s.cfg.CheckoutTTL > 0 {
-				s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
-			}
-			s.goRetryRefusedPublishes(ctx)
+			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.goCloseIdleRuns()
 			s.sweepScratch(ctx)

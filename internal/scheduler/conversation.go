@@ -21,7 +21,7 @@ func (s *Scheduler) setConversationError(entry *supervised, why string, returns 
 	returns = returns && why != ""
 	s.mu.Lock()
 	changed := (entry.conversationErr != why || entry.resumable != returns) && s.runs[entry.runID] == entry
-	ending := entry.closing || entry.killRequested || entry.status.Terminal()
+	ending := entry.end != nil || entry.killRequested || entry.status.Terminal()
 	// Not an Enhanced agent taking the conversation in a switch.
 	agent := ""
 	if changed && why == "" && entry.launchMode == domain.LaunchTUI && entry.switching == "" {

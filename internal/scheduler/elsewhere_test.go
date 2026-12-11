@@ -297,7 +297,7 @@ func TestASessionOnAnotherMachineIsLeftAloneByRecoveryAndSweeps(t *testing.T) {
 	sweepCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	next.cleanupTerminalSidecars(sweepCtx)
-	next.sweepCheckouts(sweepCtx, time.Now().UTC().Add(-cfg.CheckoutTTL))
+	next.sweepKept(t, sweepCtx)
 	next.sweepBrowsers(sweepCtx)
 	if err := next.StopForParent(sweepCtx, running.ID, local.ID, nil); err == nil {
 		t.Error("StopForParent stopped a session on another machine from this server")

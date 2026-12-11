@@ -1,0 +1,312 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// sweepKept runs the hourly pass over kept checkouts in line.
+func (s *Scheduler) sweepKept(t *testing.T, ctx context.Context) {
+	t.Helper()
+	runs, err := s.keptRuns(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range runs {
+		_ = s.retryKept(ctx, run)
+	}
+}
+
+// waitEnded waits for run's end job to remove its record.
+func (e *testEnv) waitEnded(t *testing.T, run domain.RunID) {
+	t.Helper()
+	waitFor(t, "the end to remove the session's record", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.runs[run] == nil
+	})
+}
+
+// entryOf is the scheduler's entry of run.
+func (e *testEnv) entryOf(run domain.RunID) *supervised {
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	return e.sched.runs[run]
+}
+
+// holdCommits makes every commit wait for release; reached says one waits.
+func (e *testEnv) holdCommits() (reached <-chan struct{}, release func()) {
+	hold, at := make(chan struct{}), make(chan struct{}, 8)
+	e.git.mu.Lock()
+	e.git.commitHook = func(domain.RunID, string) {
+		at <- struct{}{}
+		<-hold
+	}
+	e.git.mu.Unlock()
+	return at, func() { close(hold) }
+}
+
+// haltingVMs halts a VM as the VM runtime does: halted, it reads paused and
+// its git service answers nothing until a boot for capture starts its
+// vCPUs again, with its session still frozen.
+type haltingVMs struct{ *checkoutVMs }
+
+func (r *haltingVMs) Halt(ctx context.Context, id runtime.ID) error {
+	r.setDown(id, true)
+	return r.Pause(ctx, id)
+}
+
+func (r *haltingVMs) Unhalt(ctx context.Context, id runtime.ID) error {
+	r.setDown(id, false)
+	return r.Resume(ctx, id)
+}
+
+func (r *haltingVMs) Halted(_ context.Context, id runtime.ID) bool {
+	c, err := r.get(id)
+	return err == nil && containerState(c) == "paused"
+}
+
+func (r *haltingVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
+	if !r.Halted(ctx, id) {
+		return r.checkoutVMs.BootForCapture(ctx, id)
+	}
+	r.boots.Add(1)
+	r.setDown(id, false)
+	return nil
+}
+
+// A close whose caller stopped waiting, of an awake, a halted and a saved
+// VM, still saves the work, writes the status and removes the sandbox.
+func TestAnEndFinishesAfterItsCallerLeft(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"awake", "halted", "saved"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+				cfg.captureAnswer = 50 * time.Millisecond
+				if state == "halted" {
+					cfg.VMUnloadAfter = time.Hour
+					cfg.Runtime = &haltingVMs{checkoutVMs: cfg.Runtime.(*checkoutVMs)}
+				}
+			})
+			run := e.launchACP(t, "say pong")
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			if state != "awake" {
+				e.sleepRun(t, run.ID)
+			}
+			reached, release := e.holdCommits()
+			if err := e.end(t, run.ID, "close"); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			<-reached
+			if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxEnding || got.Step != protocol.SandboxStepSave {
+				t.Fatalf("sandbox while the end saves = %+v, want ending at %q", got, protocol.SandboxStepSave)
+			}
+			if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || !row.Status.Live() {
+				t.Fatalf("row while the end saves = %+v, %v; want it still open", row, err)
+			}
+			release()
+			e.waitEnded(t, run.ID)
+			row := e.waitTerminal(t, run.ID)
+			if row.Status != domain.RunAbandoned || len(e.git.commitsFor(run.ID)) != 1 || e.rt.byName(string(run.ID)) != nil {
+				t.Fatalf("status %s, commits %q, VM kept %v; want abandoned, one commit and no VM", row.Status, e.git.commitsFor(run.ID), e.rt.byName(string(run.ID)) != nil)
+			}
+			if want := map[string]int32{"awake": 0, "halted": 1, "saved": 1}[state]; vr.boots.Load() != want {
+				t.Fatalf("%d boots for capture, want %d", vr.boots.Load(), want)
+			}
+			if row.SandboxReleasedAt == nil || e.sched.Sandbox(run.ID).State != protocol.SandboxNone {
+				t.Fatalf("released at %v, sandbox %+v; want released and none", row.SandboxReleasedAt, e.sched.Sandbox(run.ID))
+			}
+		})
+	}
+}
+
+// While an end runs, a wake, a pause, a resume and a second end are each
+// answered at once that the session is ending.
+func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
+	run, _ := e.launchFake(t, "ending")
+	reached, release := e.holdCommits()
+	if err := e.end(t, run.ID, "kill"); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	<-reached
+	for what, call := range map[string]func(context.Context) error{
+		"wake":   func(ctx context.Context) error { return e.sched.WakeRun(ctx, run.ID, e.member.ID) },
+		"pause":  func(ctx context.Context) error { return e.sched.Pause(ctx, run.ID, e.member.ID) },
+		"resume": func(ctx context.Context) error { return e.sched.Resume(ctx, run.ID, e.member.ID) },
+		"kill":   func(ctx context.Context) error { return e.sched.Kill(ctx, run.ID, e.member.ID) },
+		"open a conversation": func(ctx context.Context) error {
+			_, err := e.sched.OpenConversation(ctx, run.ID, e.member.ID, false)
+			return err
+		},
+		"close": func(ctx context.Context) error {
+			return e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged)
+		},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := call(ctx)
+		cancel()
+		if !errors.Is(err, errEnding) {
+			t.Errorf("%s during the end = %v, want %v at once", what, err, errEnding)
+		}
+	}
+	release()
+	e.waitEnded(t, run.ID)
+	if row := e.waitTerminal(t, run.ID); row.Status != domain.RunAbandoned || row.Reason != "killed" {
+		t.Fatalf("row after the kill's end: %s %q, want abandoned %q", row.Status, row.Reason, "killed")
+	}
+}
+
+// Mark complete answers before a slow end has written anything, and the
+// end writes the acceptance with the completed status.
+func TestMarkCompleteKeepsItsAcceptanceThroughASlowEnd(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
+	run, _ := e.launchFake(t, "slow end")
+	reached, release := e.holdCommits()
+	got, err := e.sched.Review(t.Context(), run.ID, e.member.ID, protocol.RunReviewComplete, false)
+	if err != nil {
+		t.Fatalf("Mark complete: %v", err)
+	}
+	<-reached
+	if !got.Status.Live() || got.Review == domain.ReviewAccepted {
+		t.Fatalf("Mark complete answered %s %q before the end wrote it", got.Status, got.Review)
+	}
+	release()
+	e.waitEnded(t, run.ID)
+	row := e.waitTerminal(t, run.ID)
+	if row.Status != domain.RunCompleted || row.Review != domain.ReviewAccepted {
+		t.Fatalf("after the end: %s, review %q; want completed and accepted", row.Status, row.Review)
+	}
+	if commits := e.git.commitsFor(run.ID); len(commits) != 1 || !strings.HasPrefix(commits[0], completedCommitPrefix) {
+		t.Fatalf("commits %q, want one completed commit", commits)
+	}
+}
+
+// A capture that fails after the work is saved is a note on the timeline:
+// the sandbox goes all the same.
+func TestAFailedEvidenceCaptureNoLongerHoldsASandbox(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	capture := newSchedulerEvidenceCapture(e.ws.ID)
+	capture.failures = 10
+	e.sched.UseEvidence(capture)
+	sub := e.subscribe(t)
+	run, _ := e.launchFake(t, "capture fails")
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	e.waitEnded(t, run.ID)
+	if e.rt.byName(string(run.ID)) != nil {
+		t.Fatal("a failed capture kept the sandbox")
+	}
+	for {
+		ev := waitTimelineEvent(t, sub, run.ID, events.TimelineNote)
+		if strings.HasPrefix(ev.Payload.(events.TimelinePayload).Message, endEvidenceNote) {
+			break
+		}
+	}
+}
+
+// A person's end waiting for the one capture boot goes ahead of a
+// background boot that waited first.
+func TestAPersonsEndGoesAheadOfABackgroundCapture(t *testing.T) {
+	t.Parallel()
+	g := newBootGate()
+	ctx := t.Context()
+	if err := g.take(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	order := make(chan string, 2)
+	took := func(who string, urgent bool) {
+		if err := g.take(ctx, urgent); err != nil {
+			t.Error(err)
+			return
+		}
+		order <- who
+		g.give()
+	}
+	go took("background", false)
+	time.Sleep(20 * time.Millisecond)
+	go took("person", true)
+	waitFor(t, "the person's end to wait", func() bool {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.urgent == 1
+	})
+	g.give()
+	if first, second := <-order, <-order; first != "person" || second != "background" {
+		t.Fatalf("the gate went to %s, then %s; want the person's end first", first, second)
+	}
+}
+
+// outdatedGuestGit is vmCheckoutGit whose VM's guest predates the check
+// for work a commit cannot carry until the VM boots again.
+type outdatedGuestGit struct {
+	*vmCheckoutGit
+	checks   atomic.Int32
+	rebooted atomic.Bool
+}
+
+func (g *outdatedGuestGit) CheckUncarried(_ context.Context, run domain.RunID) error {
+	g.checks.Add(1)
+	if g.rt.serves(run) && !g.rebooted.Load() {
+		return fmt.Errorf("fake git: %w", guest.ErrGuestCheckOutdated)
+	}
+	return nil
+}
+
+// An awake VM whose guest is too old for the check is shut down after its
+// work is saved and booted once more from its disks, where the check runs.
+func TestAnOldGuestIsBootedAgainForTheCheck(t *testing.T) {
+	t.Parallel()
+	var og *outdatedGuestGit
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		og = &outdatedGuestGit{vmCheckoutGit: cfg.Git.(*vmCheckoutGit)}
+		cfg.Git = og
+	})
+	vr.mu.Lock()
+	vr.bootHook = func(context.Context) error {
+		og.rebooted.Store(true)
+		return nil
+	}
+	vr.mu.Unlock()
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	e.waitEnded(t, run.ID)
+	if vr.boots.Load() != 1 || !og.rebooted.Load() || len(e.git.commitsFor(run.ID)) != 1 || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("%d boots, rebooted %v, commits %q, VM kept %v; want the work committed, one boot for the check and the VM gone",
+			vr.boots.Load(), og.rebooted.Load(), e.git.commitsFor(run.ID), e.rt.byName(string(run.ID)) != nil)
+	}
+}
+
+// timelineNote returns the first note published for run that contains want.
+func timelineNote(t *testing.T, sub events.Subscription, run domain.RunID, want string) string {
+	t.Helper()
+	for {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run && p.Kind == events.TimelineNote && strings.Contains(p.Message, want) {
+				return p.Message
+			}
+		case <-time.After(waitTimeout):
+			t.Fatalf("no timeline note for %s containing %q", run, want)
+		}
+	}
+}

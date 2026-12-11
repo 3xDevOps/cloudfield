@@ -265,7 +265,6 @@ func (s *Scheduler) markSaving(entry *supervised) func() {
 type memoryCandidate struct {
 	e      *supervised
 	cid    runtime.ID
-	closed bool
 	asleep bool
 	idle   bool
 	since  time.Time
@@ -274,7 +273,7 @@ type memoryCandidate struct {
 
 func (c memoryCandidate) rank() int {
 	switch {
-	case c.closed || c.asleep:
+	case c.asleep:
 		return 0
 	case c.idle:
 		return 1
@@ -283,11 +282,10 @@ func (c memoryCandidate) rank() int {
 }
 
 // memoryCandidates lists the running session VMs in the order a save takes
-// them: closed ones and those of runs recorded asleep, the longest asleep
-// first, then open ones whose agent is idle, the longest idle first, then
+// them: those of runs recorded asleep, the longest asleep first, then open ones whose agent is idle, the longest idle first, then
 // the rest, the one holding the most memory first. A run that must stay
-// awake whatever the host is short of, a Background one, one being saved,
-// one whose capture job runs and one whose save failed within
+// awake whatever the host is short of, a Background one, one being saved
+// or ending, one whose capture job runs and one whose save failed within
 // memorySaveRetry are left out.
 func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate) {
 	type open struct {
@@ -303,16 +301,14 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 	for _, e := range s.runs {
 		enhanced := e.acp && e.launchMode == domain.LaunchACP
 		_, saving := s.saver(e.containerID)
-		if !saving || e.sleeping || e.memorySaving > 0 || !enhanced && e.launchMode != domain.LaunchTUI || now.Sub(e.saveFailedAt) < memorySaveRetry || s.captureJobRunningLocked(e.runID) {
+		if !saving || e.sleeping || e.endingLocked() || e.memorySaving > 0 || !enhanced && e.launchMode != domain.LaunchTUI || now.Sub(e.saveFailedAt) < memorySaveRetry || s.captureJobRunningLocked(e.runID) {
 			continue
 		}
 		switch {
 		case !e.asleepSince.IsZero():
 			if !e.asleepSaved && memory[e.containerID] > 0 {
-				out = append(out, memoryCandidate{e: e, cid: e.containerID, closed: e.retained, asleep: true, idle: true, since: e.asleepSince, memory: memory[e.containerID]})
+				out = append(out, memoryCandidate{e: e, cid: e.containerID, asleep: true, idle: true, since: e.asleepSince, memory: memory[e.containerID]})
 			}
-		case e.retained && e.paused && !e.destroyPending && !e.evidencePending && e.retainedUntil != nil:
-			out = append(out, memoryCandidate{e: e, cid: e.containerID, closed: true, idle: true, memory: memory[e.containerID]})
 		case heldAwakeLocked(e) == "":
 			opens = append(opens, open{e: e, cid: e.containerID, facts: s.liveFactsLocked(e), enhanced: enhanced})
 		}
@@ -417,12 +413,8 @@ func (s *Scheduler) lockHoldersFirst(candidates []memoryCandidate, working bool)
 // filesystem, which holds the VMs' disks: above its reserve, in the room
 // kept for memory saves, less what the writes under way have booked. The
 // save books it again as it starts. A VM whose memory is unknown does not
-// fit: its save could write anything. A closed one always does, as it is
-// stopped and writes nothing.
+// fit: its save could write anything.
 func (s *Scheduler) saveFits(c memoryCandidate) bool {
-	if c.closed {
-		return true
-	}
 	if c.memory == 0 {
 		return false
 	}
@@ -468,31 +460,12 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	}
 	if c.asleep {
 		s.mu.Lock()
-		closed := s.runs[c.e.runID] == c.e && c.e.retained && !c.e.asleepSince.IsZero()
 		note := memorySavedIdleNote
 		if c.e.memorySaved > 0 {
 			note = memorySavedFrozenNote
 		}
 		s.mu.Unlock()
-		// A closed session keeps no memory: its VM is stopped instead. One
-		// already stopped lingers for its checkout until the runtime powers
-		// it off, and a stop frees nothing more.
-		if closed {
-			if info, err := s.cfg.Runtime.Inspect(ctx, c.cid); err == nil && info.Exited {
-				return false
-			}
-			err := s.stopLeftoverAsleep(ctx, c.e)
-			if err != nil {
-				s.mu.Lock()
-				c.e.saveFailedAt = time.Now().UTC()
-				s.mu.Unlock()
-			}
-			return s.savedForMemory(ctx, c.e, err, "")
-		}
 		return s.savedForMemory(ctx, c.e, s.saveAsleepRunning(ctx, c.e), note)
-	}
-	if c.closed {
-		return s.savedForMemory(ctx, c.e, s.sleepClosedLocked(ctx, c.e), "")
 	}
 	s.mu.Lock()
 	cid := c.e.containerID
