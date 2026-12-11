@@ -100,7 +100,10 @@ request ([What an edge stores](#what-an-edge-stores)).
   the app turns off only its HTTP cache and service workers' network loads.
   Each `cfd gui` start without `--port` is a new address, so this copy and
   the drafts above saved under earlier addresses stay in the browser until
-  its site data is cleared. The desktop app's gateway also gets a new address
+  its site data is cleared. On a shared computer, another user or program
+  that listens on an address `cfd gui` used after it stops can read this copy
+  and those drafts if the browser opens that address again. The desktop app's
+  window loads only its own gateway's address. Its gateway also gets a new address
   each launch, so the app deletes all its `localStorage` when it starts: it
   keeps this copy and the drafts only until its next start. It is keyed by
   origin, so two members who share one browser profile and one
