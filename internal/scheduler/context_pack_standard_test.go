@@ -451,18 +451,23 @@ func TestKnowledgeAPurgeDuringASwitchKeepsItsOutcome(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
 	launch := latestDelivery(t, e.testEnv, run.ID)
 	addRule(t, e.testEnv, h.Service)
-	hold := make(chan struct{})
+	hold, held := make(chan struct{}), make(chan struct{}, 1)
 	e.sup.mu.Lock()
-	e.sup.hold = hold
+	e.sup.hold, e.sup.held = hold, held
 	e.sup.mu.Unlock()
 	done := make(chan error, 1)
 	go func() { done <- e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow) }()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("switch to Standard ended before its command started: %v", err)
+	}
 	d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
 	if _, err := h.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
 		t.Fatal(err)
 	}
 	e.sup.mu.Lock()
-	e.sup.hold = nil
+	e.sup.hold, e.sup.held = nil, nil
 	e.sup.mu.Unlock()
 	close(hold)
 	if err := <-done; err != nil {
