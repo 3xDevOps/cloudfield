@@ -648,6 +648,19 @@ tab of a tile on screen carries a 2px sky bar down its left edge and has
 square left corners, so the bar meets the selected fill; the selected row
 (`aria-current="page"`) is the focused tile's session.
 
+On a desktop layout a right-click on a row, or the Menu key or Shift+F10 on
+a focused one, opens that session's menu at the cursor without opening the
+session. It is `RunActions` with `row`, one for the whole list (`RowMenuHost`),
+so it and its confirmation outlive a row that moves to another group. The
+session's name comes first, then **Close session…**, **Kill session**,
+**Delete session** and **Archive session** or **Restore session**, then
+**Open to the side** where tiles are offered, then the other verbs of the
+session's [More](#header) menu, with **Send a message to the agent…** and
+**Hand off…**, then **Copy session ID**. The row keeps its hover fill while
+its menu is open, and focus returns to it when the menu or its dialog
+closes. Shift+right-click and a touch long press keep the browser's own
+menu.
+
 ### App header
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.

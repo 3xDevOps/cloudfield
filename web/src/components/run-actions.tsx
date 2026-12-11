@@ -15,6 +15,8 @@ import type { RunRecord } from '@/store/runs'
 
 const replaced = new Set(['inject'])
 const closing = new Set(['close', 'kill', 'delete'])
+// A row lists its closing verbs first, so the way to put a session away without deleting it sits beside Delete.
+const rowClosing = new Set([...closing, 'archive', 'restore'])
 
 export interface ExtraItem {
   id: string
@@ -32,7 +34,7 @@ export interface MenuPoint {
   returnTo: HTMLElement | null
 }
 
-export function RunActions({ run, views = [], extra = [], compact = false, at, onAtClose }: {
+export function RunActions({ run, views = [], extra = [], compact = false, at, onAtClose, row = false, returnTo }: {
   run: RunRecord
   /** Places to go, listed above the commands under their own label. */
   views?: ExtraItem[]
@@ -41,6 +43,10 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   /** Opens the same menu at this viewport point, as a right-click does. */
   at?: MenuPoint | null
   onAtClose?: () => void
+  /** A session's row in a list: no More button, the closing verbs first, and Send a message, which the session's own page leaves to its composer. */
+  row?: boolean
+  /** Where focus goes back to with no More button, read when it returns: the row may have been redrawn since. */
+  returnTo?: () => HTMLElement | null
 }) {
   const paused = useStore((s) => s.pausedRuns[run.id])
   const predicting = useStore((s) => Boolean(s.predicting[run.id]))
@@ -61,10 +67,11 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   const openingDialog = useRef(false)
 
   const context: RunCommandContext = { run, paused, cap, members, self, steerOthers, predicting, stale }
-  const commands = runCommands(context).filter((command) => !replaced.has(command.id))
+  const commands = runCommands(context).filter((command) => row || !replaced.has(command.id))
   const handoffs = handoffCommands(context)
-  const everyday = commands.filter((command) => !closing.has(command.id))
-  const ending = commands.filter((command) => closing.has(command.id))
+  const last = row ? rowClosing : closing
+  const everyday = commands.filter((command) => !last.has(command.id))
+  const ending = commands.filter((command) => last.has(command.id))
 
   const start = (command: Command) => {
     if (inFlight.current || command.disabled) return
@@ -82,7 +89,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
 
   const restoreFocus = (event: Event) => {
     event.preventDefault()
-    trigger.current?.focus()
+    ;(trigger.current ?? returnTo?.())?.focus()
   }
 
   const extraItem = (entry: ExtraItem) => (
@@ -131,9 +138,12 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
         </MenuItem>
       )}
       {stale && <MenuItem disabled>Reconnect to act</MenuItem>}
+      {row && <MenuLabel className="max-w-64 truncate">{runLabel(run)}</MenuLabel>}
+      {row && ending.map(item)}
+      {row && ending.length > 0 && <MenuSeparator />}
       {views.length > 0 && (
         <>
-          <MenuLabel>Views</MenuLabel>
+          {!row && <MenuLabel>Views</MenuLabel>}
           {views.map(extraItem)}
           <MenuSeparator />
         </>
@@ -154,13 +164,14 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       )}
       {extra.length > 0 && (everyday.length > 0 || handoffs.length > 0) && <MenuSeparator />}
       {extra.map(extraItem)}
-      {ending.length > 0 && <MenuSeparator />}
-      {ending.map(item)}
+      {!row && ending.length > 0 && <MenuSeparator />}
+      {!row && ending.map(item)}
     </>
   )
 
   return (
     <>
+      {!row && (
       <Menu
         open={menuOpen}
         onOpenChange={(open) => {
@@ -185,6 +196,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
           {items}
         </MenuContent>
       </Menu>
+      )}
 
       {at && (
         <Menu key={`${at.x},${at.y}`} open modal={false} onOpenChange={(open) => !open && onAtClose?.()}>
@@ -201,7 +213,8 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
               keepDialogFocus(event)
               if (opening || event.defaultPrevented) return
               event.preventDefault()
-              if (at.returnTo?.isConnected) at.returnTo.focus()
+              const to = at.returnTo ?? returnTo?.()
+              if (to?.isConnected) to.focus()
             }}
           >
             {items}
