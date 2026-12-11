@@ -78,9 +78,11 @@ export interface Aether {
   installACPMock: (member: Member, memberID: string) => Promise<void>
   /**
    * Installs acpmock as `claude`'s Enhanced adapter (`claude-agent-acp`)
-   * beside a no-op `claude`, so a `claude` Enhanced run gets the shipped
-   * profile's background-task tracking. Adds the words `hold in background`
-   * and `release background`.
+   * and as `claude`, so a `claude` Enhanced run gets the shipped profile's
+   * background-task tracking and side questions. Adds the words `hold in
+   * background` and `release background`. As `claude` it answers a side
+   * question with `Side answer: <question>`, fails the question `fail`, and
+   * exits at once for anything else.
    */
   installClaudeACPMock: (memberID: string) => void
 }
@@ -255,7 +257,7 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
       installClaudeACPMock: (memberID) => {
         const bin = path.join(server.memberHome(memberID), '.local', 'bin')
         mkdirSync(bin, { recursive: true })
-        writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\n', { mode: 0o755 })
+        copyFileSync(buildACPMock(), path.join(bin, 'claude'))
         copyFileSync(buildACPMock(), path.join(bin, 'claude-agent-acp'))
       },
       giveCodexLogin: (memberID) => {

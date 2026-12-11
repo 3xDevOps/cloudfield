@@ -682,6 +682,9 @@ make test-integration INTEGRATION_PKGS='./internal/scheduler ./internal/server' 
   INTEGRATION_RUN='TestIntegrationEnhancedRun'
 ```
 
+Run as `claude`, acpmock answers a side question with
+`Side answer: <question>` and fails the question `fail`.
+
 `TestACPAdapterInstall` installs the pinned Claude Code and Codex adapters
 into the standard image and completes the ACP handshake with each. It needs
 the npm registry. With `ACP_LIVE=1` it also opens a session, which needs no

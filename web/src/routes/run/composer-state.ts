@@ -77,7 +77,7 @@ useStore.subscribe((state, previous) => {
   else if (state.runs !== previous.runs) useDrafts.setState(pruneRuns(useDrafts.getState(), (runID) => runID in state.runs), true)
 })
 
-export type Pill = 'send' | 'steer' | 'queue' | 'interrupt' | 'stop-waiting' | 'resume'
+export type Pill = 'send' | 'steer' | 'queue' | 'interrupt' | 'stop-waiting' | 'resume' | 'ask'
 
 export function pillFor({ paused, turnRunning, backgroundWait, steering, queueHeld, empty }: {
   paused: boolean
@@ -102,6 +102,7 @@ export const pillHint: Record<Pill, string> = {
   interrupt: 'Stops the agent’s turn and cancels its open requests.',
   'stop-waiting': 'Stops waiting for background work. Tasks already started keep running and can start a new turn.',
   resume: 'The session is paused. Resume it to continue.',
+  ask: 'Asks a side question. The agent keeps working, and the question stays out of its conversation.',
 }
 
 const releasedReason = /^retained container (?:expired|unavailable|reclaimed for disk space)$/
