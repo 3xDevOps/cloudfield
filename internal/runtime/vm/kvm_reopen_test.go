@@ -4,6 +4,7 @@ package vm
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -94,5 +95,111 @@ func TestKVMAReopenedSessionBootsAtItsBranchTip(t *testing.T) {
 	}
 	if out, err := exec.Command("git", "-C", repo, "rev-parse", "refs/heads/"+branch).Output(); err != nil || strings.TrimSpace(string(out)) != tip {
 		t.Errorf("the branch moved to %s, %v", out, err)
+	}
+}
+
+// TestKVMAReopenedSessionBootsEachRepositoryAtItsTip reopens a session with
+// an extra repository after both checkouts were removed and both base
+// branches moved on: each checkout is at its branch's tip before the setup
+// script runs, over its own fork point, and Changes count each one's work
+// from there.
+func TestKVMAReopenedSessionBootsEachRepositoryAtItsTip(t *testing.T) {
+	h := newCheckoutHost(t)
+	ctx := t.Context()
+	key := fmt.Sprintf("run-vmtwo-%x", time.Now().Unix())
+	run := domain.RunID(key)
+	repos := []struct {
+		ws                domain.WorkspaceID
+		key               domain.RunID
+		path              string
+		base, branch, tip string
+	}{{ws: "wsreopenmain", key: run, path: domain.PrimaryRepoPath}, {ws: "wsreopenextra", key: domain.RepoKey(run, 1), path: domain.ExtraReposRoot + "/extra"}}
+	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
+	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), run) })
+	checkouts := make([]string, len(repos))
+	for i := range repos {
+		r := &repos[i]
+		r.base = h.workspace(t, r.ws, 10)
+		var err error
+		if checkouts[i], r.branch, err = h.git.CreateRunCheckoutAt(ctx, r.ws, r.key, r.base, "main", "a task", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boot := func(setup string) {
+		t.Helper()
+		spec := runtime.Spec{
+			Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+			Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, SetupScript: setup,
+			Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
+			WorktreeHostPath: checkouts[0], WorktreeMountPath: repos[0].path, WorkingDir: repos[0].path,
+			ExtraWorktrees: []runtime.Mount{{HostPath: checkouts[1], ContainerPath: repos[1].path}},
+		}
+		if _, err := h.e.create(ctx, key, spec, options{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.e.start(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.git.StartDiffWatch(ctx, repos[0].ws, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boot("")
+	for i := range repos {
+		r := &repos[i]
+		h.sh(t, key, fmt.Sprintf("cd %s && echo work > work-%d.txt && git add -A && git -c user.name=Agent -c user.email=agent@localhost commit -qm work", r.path, i))
+		r.tip = h.sh(t, key, "git -C "+r.path+" rev-parse HEAD")
+		bare := filepath.Join(h.repos, string(r.ws)+".git")
+		for deadline := time.Now().Add(30 * time.Second); hostGit(t, bare, "rev-parse", "refs/heads/"+r.branch) != r.tip; time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("branch %s never reached the session's commit %s", r.branch, r.tip)
+			}
+		}
+	}
+	if _, err := h.git.CommitAll(ctx, run, "cloudfield: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.destroy(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.git.RemoveRunCheckout(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range repos {
+		upstream := t.TempDir()
+		hostGit(t, h.repos, "clone", "--quiet", filepath.Join(h.repos, string(r.ws)+".git"), upstream)
+		if err := os.WriteFile(filepath.Join(upstream, "upstream.txt"), []byte("upstream\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hostGit(t, upstream, "add", "-A")
+		hostGit(t, upstream, "commit", "--quiet", "-m", "upstream")
+		hostGit(t, upstream, "push", "--quiet", "origin", "HEAD:main")
+	}
+
+	reopened, err := h.git.ReopenRunCheckout(ctx, &domain.Run{
+		ID: run, WorkspaceID: repos[0].ws, Branch: repos[0].branch, BaseBranch: "main", BaseCommit: repos[0].base,
+		Extras: []domain.RunRepo{{WorkspaceID: repos[1].ws, Name: "extra", Path: repos[1].path, Branch: repos[1].branch, BaseBranch: "main", BaseCommit: repos[1].base, Key: repos[1].key}},
+	}, nil, false)
+	if err != nil || len(reopened) != len(repos) {
+		t.Fatalf("ReopenRunCheckout = %+v, %v; want both repositories", reopened, err)
+	}
+	for i, c := range reopened {
+		if c.Key != repos[i].key || c.How != gitengine.ReopenAtTip || c.At != repos[i].tip {
+			t.Fatalf("ReopenRunCheckout reopened %+v, want %s at its tip %s", c, repos[i].key, repos[i].tip)
+		}
+	}
+	boot(`for d in ` + repos[0].path + ` ` + repos[1].path + `; do git -C "$d" rev-parse HEAD > "$d/.git/setup-head"; done`)
+	for i, r := range repos {
+		if got := h.sh(t, key, "cat "+r.path+"/.git/setup-head"); got != r.tip {
+			t.Errorf("the setup script found %s at %s, want the tip %s", r.path, got, r.tip)
+		}
+		git := "git -C " + r.path
+		if got := h.sh(t, key, git+" symbolic-ref --short HEAD; "+git+" rev-parse HEAD; "+git+" config cloudfield.base"); got != r.branch+"\n"+r.tip+"\n"+r.base {
+			t.Errorf("%s is %q, want %s at %s over the fork point %s", r.path, got, r.branch, r.tip, r.base)
+		}
+		patch, patchErr := h.git.RunPatch(ctx, r.key, gitengine.PatchRequest{})
+		if patchErr != nil || !strings.Contains(patch.Text, fmt.Sprintf("+++ b/work-%d.txt", i)) || strings.Contains(patch.Text, "upstream.txt") {
+			t.Errorf("Changes of %s after the reopen = %+v, %v; want its work from the fork point", r.path, patch, patchErr)
+		}
 	}
 }
