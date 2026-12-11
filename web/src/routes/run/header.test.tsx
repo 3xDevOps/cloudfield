@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import { headerStateName } from '@/lib/status'
 import { HeaderNewConversation } from '@/routes/run/agent-callout'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
-import { StateLine, usePrimaryAction } from '@/routes/run/header'
+import { StateLine, useHeaderActions, usePrimaryAction } from '@/routes/run/header'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { WorkflowChip } from '@/routes/run/workflow-panel'
 import { useStore } from '@/store'
@@ -202,5 +202,104 @@ describe('the header of a Standard session whose agent is not running', () => {
     )
     expect(screen.getByRole('status').textContent).toBe('Agent not running')
     expect(screen.getByRole('button', { name: 'Resume' }).hasAttribute('disabled')).toBe(true)
+  })
+})
+
+describe('Resume in the header of an ended session or one with no sandbox', () => {
+  const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+  const agent = { hasAgentTerminal: true } as AgentTerminal
+  let identity = 0
+
+  beforeEach(() => {
+    useStore.setState({ info: { ...serverInfo, member: alice, features: ['sandbox'] }, pausedRuns: {} })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    act(() => useStore.setState({ identityKey: `resume-${++identity}` }))
+  })
+
+  const seed = (...records: Parameters<typeof run>[0][]) => act(() => {
+    for (const record of records) useStore.getState().upsertRun(run({ id: 'run_1', ...record }))
+  })
+  const actions = () => renderHook(() => useHeaderActions(useStore((s) => s.runs.run_1)!, ['session'], agent, nav))
+
+  it('is the filled action of an ended session, kept sandbox or not, and reopens it', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    for (const state of ['none', 'asleep'] as const) {
+      seed({ status: 'merged', state: 'finished', sandbox: { state } })
+      const header = actions()
+      expect(header.result.current.primary).toMatchObject({ label: 'Resume', disabled: false })
+      expect(header.result.current.beside).toBeNull()
+      header.unmount()
+    }
+    const header = actions()
+    act(() => header.result.current.primary!.act())
+    await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
+  })
+
+  it('stays plain beside a filled Review', () => {
+    seed({ status: 'completed', state: 'finished', review: 'ready', sandbox: { state: 'none' } })
+    const header = actions()
+    expect(header.result.current.primary?.label).toBe('Review')
+    expect(header.result.current.beside?.label).toBe('Resume')
+  })
+
+  it('starts a new sandbox for an open session whose sandbox is gone, and offers nothing while one starts or to a member who cannot steer', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'none', error: 'setup script exited with code 1' } })
+    const header = actions()
+    expect(header.result.current.primary?.label).toBe('Resume')
+    act(() => header.result.current.primary!.act())
+    await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
+
+    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'starting', step: 'Running setup' } })
+    expect(header.result.current.primary).toBeNull()
+    seed({ status: 'merged', state: 'finished', sandbox: { state: 'none' } })
+    useStore.setState({ info: { ...serverInfo, member: { ...alice, id: 'mem_viewer', role: 'viewer' } } })
+    expect(actions().result.current.primary).toBeNull()
+  })
+
+  it("lets Resume of a Standard session with no sandbox build one, in place of the agent's New conversation", () => {
+    seed({ status: 'needs-attention', state: 'waiting', conversation_error: 'the agent exited with code 0', sandbox: { state: 'none' } })
+    expect(actions().result.current.primary?.label).toBe('Resume')
+  })
+
+  it('asks a subsession whose parent ended whether to resume the parent too or it on its own', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    act(() => useStore.getState().upsertRun(run({ id: 'run_parent', task: 'ship the release', status: 'completed', state: 'finished', sandbox: { state: 'none' } })))
+    seed({ status: 'abandoned', state: 'finished', parent_run_id: 'run_parent', sandbox: { state: 'none' } })
+    function Header() {
+      const { primary, dialog } = useHeaderActions(useStore((s) => s.runs.run_1)!, ['session'], agent, nav)
+      return <>{primary && <button onClick={primary.act}>{primary.label}</button>}{dialog}</>
+    }
+    render(<Header />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    let dialog = await screen.findByRole('alertdialog', { name: 'Resume this subsession?' })
+    expect(dialog.textContent).toContain('ship the release')
+    expect(resume).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resume with its parent' }))
+    await waitFor(() => expect(resume.mock.calls).toEqual([['run_parent'], ['run_1']]))
+
+    resume.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    dialog = await screen.findByRole('alertdialog', { name: 'Resume this subsession?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resume on its own' }))
+    await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1', { detach: true }))
+    expect(resume).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the phone header of a session that awaits review and has ended', () => {
+  it('draws Resume plain before the filled Review', () => {
+    const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+    render(
+      <Tabs value="session">
+        <PhoneRunHeader run={runRecords(run({ id: 'run_1', status: 'completed', state: 'finished' })).run_1!} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={{ label: 'Review', act: vi.fn() }} beside={{ label: 'Resume', act: vi.fn() }} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+      </Tabs>,
+    )
+    const [resume, review] = [screen.getByRole('button', { name: 'Resume' }), screen.getByRole('button', { name: 'Review' })]
+    expect(resume.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(resume.className).not.toContain('bg-action')
+    expect(review.className).toContain('bg-action')
   })
 })

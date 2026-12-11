@@ -7,7 +7,7 @@ import { isAdminRole } from '@/lib/permissions'
 import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
 import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
-import type { Member, Run, RunWait, ServerInfo } from '@/lib/types'
+import { sandboxFeature, type Member, type Run, type RunWait, type ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
 import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
@@ -202,6 +202,10 @@ export function useIsAdmin(): boolean {
 /** Whether the server scopes access by workspace; older servers do not. */
 export function useWorkspaceAccessServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes(workspaceAccessFeature))
+}
+
+export function useSandboxServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes(sandboxFeature))
 }
 
 /** Whether the server keeps added logins: it serves agent.login.* and honours login on run.launch. */

@@ -28,8 +28,15 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
   const narrow = useMediaQuery('(max-width: 399px)')
   const { state } = agent.session
   const ended = endedStatuses.includes(run.status)
-  const showConnection = !agent.starting && !ended && state.connection !== 'live'
-  if (watching && !ended && !showConnection && !agent.steerable) return null
+  // A server without the sandbox block says only through retention whether an ended session kept its sandbox.
+  const removed = run.sandbox ? run.sandbox.state === 'none' : !isRetainedRun(run)
+  const sandbox = ended
+    ? `${removed ? 'Sandbox removed' : 'Sandbox stopped'} · read-only`
+    : run.sandbox?.state === 'starting'
+      ? 'Sandbox starting'
+      : run.sandbox?.state === 'none' && 'No sandbox'
+  const showConnection = !agent.starting && !sandbox && state.connection !== 'live'
+  if (watching && !sandbox && !showConnection && !agent.steerable) return null
   return (
     <div
       role="group"
@@ -37,7 +44,7 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       className={cn('flex min-w-0 items-center gap-2', watching ? 'h-10 shrink-0 border-t border-seam bg-chrome px-4 coarse:h-11' : 'control-matrix-clear')}
     >
       {watching && <Eye aria-hidden className="size-4 shrink-0 text-muted" />}
-      {ended && <span className="shrink-0 text-ui-sm text-muted">{isRetainedRun(run) ? 'Sandbox stopped' : 'Sandbox removed'} · read-only</span>}
+      {sandbox && <span className="shrink-0 text-ui-sm text-muted">{sandbox}</span>}
       {showConnection && <span className="shrink-0 text-ui-sm text-state-needs-you">{connectionLabel[state.connection]}</span>}
       {agent.steerable && (
         <span className={cn('min-w-0 truncate text-ui-sm text-muted tabular-nums', watching && 'flex-1')} title={title}>

@@ -40,12 +40,13 @@ export interface RepoPullRequests {
 /**
  * `status` and `panel` are separate because the row `status` sits in leaves the header while the
  * composer has focus on a phone, and a send waiting for control in `panel` has to outlive it.
- * Checks are read through the run's container, so a run that is no longer live shows only what
- * the server recorded.
+ * Checks are read through the run's sandbox, so a run that is no longer live or has no sandbox
+ * shows only what the server recorded.
  */
 export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentName: string, nav: RunNavigation): RunPullRequest {
   const caps = useCapability()
-  const watch = (run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
+  const sandbox = run.sandbox?.state
+  const watch = (run.status === 'running' || run.status === 'needs-attention') && sandbox !== 'none' && sandbox !== 'starting' && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
   const extra = useRepoRuns(run)
   const entries: { repo?: RunRepo; run: ScopedRecord }[] = extra.length > 0 ? extra : [{ run }]
   const tracked = usePullRequestList(entries.map((entry) => entry.run), watch)

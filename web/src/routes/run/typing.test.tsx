@@ -166,11 +166,27 @@ describe('useWakeOnTyping', () => {
     expect(api.runWake).toHaveBeenCalledTimes(2)
   })
 
+  it('starts the sandbox of an open session with none, once per release', () => {
+    const released = (at: string) => asleep({ asleep_since: undefined, sandbox: { state: 'none', released_at: at } })
+    const view = render(<Field record={released('2026-11-11T09:00:00Z')} />)
+    type('h')
+    type('he')
+    expect(api.runWake).toHaveBeenCalledTimes(1)
+    expect(api.runWake).toHaveBeenCalledWith(runID)
+    view.rerender(<Field record={released('2026-11-12T09:00:00Z')} />)
+    type('hel')
+    expect(api.runWake).toHaveBeenCalledTimes(2)
+  })
+
   it.each([
     ['an awake session', asleep({ asleep_since: undefined }), true],
     ['a closed session', asleep({ status: 'merged' }), true],
     ['a member who cannot steer', asleep(), false],
     ['a Standard session whose agent is not running', asleep({ mode: 'tui', conversation_error: 'the agent exited with code 0' }), true],
+    ['a paused session with no sandbox', asleep({ asleep_since: undefined, paused: true, sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z' } }), true],
+    ['a session whose sandbox is starting', asleep({ asleep_since: undefined, sandbox: { state: 'starting', step: 'Starting sandbox' } }), true],
+    ['a session whose last start failed', asleep({ asleep_since: undefined, sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z', error: 'setup script exited with status 1' } }), true],
+    ['an ended session with no sandbox', asleep({ asleep_since: undefined, status: 'merged', sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z' } }), true],
   ])('leaves %s alone', (_, record, maySteer) => {
     render(<Field record={record} maySteer={maySteer} />)
     type('h')

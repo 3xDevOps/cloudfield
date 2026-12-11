@@ -85,6 +85,7 @@ import type {
   RoomResolveResult,
   RunChildrenResult,
   RunChildrenSetting,
+  RoomMessage,
   RoomMessageListResult,
   RoomPostResult,
   RunInputRespondResult,
@@ -751,7 +752,9 @@ export const api = {
     downloadArtifact(params, signal),
   runDelete: (runID: string) => call<unknown>('run.delete', { run_id: runID }),
   runPause: (runID: string) => call<unknown>('run.pause', { run_id: runID }),
-  runResume: (runID: string) => call<unknown>('run.resume', { run_id: runID }),
+  /** On an ended session, a server with the `sandbox` feature reopens it in a new sandbox; `detach` resumes a subsession whose parent ended on its own, reporting to no parent. */
+  runResume: (runID: string, params: { account_member_id?: string; login?: string; detach?: boolean } = {}) =>
+    call<unknown>('run.resume', { run_id: runID, ...params }),
   runWake: (runID: string) => call<unknown>('run.wake', { run_id: runID }),
   /** Opens the conversation of a session whose agent did not restore it: `retry` restores it again, `new` starts another in its place. */
   runConversation: (runID: string, action: 'retry' | 'new') => call<unknown>('run.conversation', { run_id: runID, action }),
@@ -886,6 +889,9 @@ export const api = {
   }) => call<RoomDecideResult>('run.room.decide', params),
   runRoomResolve: (params: { message_id: string; outcome: RoomResolution }) =>
     call<RoomResolveResult>('run.room.resolve', params),
+  /** Withdraws the caller's own message while it waits for the agent with a cause, so it can be changed and sent again. */
+  runRoomTakeBack: (messageID: string) =>
+    call<{ message: RoomMessage }>('run.room.take_back', { message_id: messageID }).then((r) => r.message),
   runEvidenceList: (params: {
     workspace_id: string
     run_id: string

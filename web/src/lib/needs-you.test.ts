@@ -248,6 +248,14 @@ describe('needs you conditions', () => {
     }
   })
 
+  it('asks nobody to approve a message that waits for the sandbox, the agent or a conversation', () => {
+    const controlled = record({ member_id: bob.id, controller_member_id: alice.id })
+    for (const cause of ['sandbox', 'agent_not_running', 'conversation_not_open'] as const) {
+      const held = roomMessage({ actor_id: bob.id, kind: 'steer_request', state: 'sent', agent_delivery: 'queued', cause })
+      expect(needsYou(controlled, stateContext({ roomMessages: { run_1: [held] } }))).toBeUndefined()
+    }
+  })
+
   it('asks the member in control of their own session about a held mail wake', () => {
     const wake = roomMessage({ kind: 'steer_request', state: 'queued', via: 'agent mail' })
     const context = stateContext({ roomMessages: { run_1: [wake, roomMessage({ id: 'own', kind: 'steer_request', state: 'queued' })] } })

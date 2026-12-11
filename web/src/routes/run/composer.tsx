@@ -3,13 +3,13 @@ import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { useDictationState } from '@/components/dictation/state'
-import { ArrowUp, CornerUpRight, ListPlus, Play, RefreshCw, Square } from '@/components/icons'
+import { ArrowUp, CornerUpRight, ListPlus, Play, Square } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
-import { canReopenRun } from '@/lib/commands'
+import { canResumeEnded } from '@/lib/commands'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { message } from '@/lib/format'
@@ -24,13 +24,14 @@ import { hasImages, useComposerImages } from '@/routes/run/composer-images'
 import { ContextWindow } from '@/routes/run/context-window'
 import { usePromptHistory } from '@/routes/run/composer-history'
 import { commandSuggestions, currentChoice, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
-import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, enhancedBlock, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
+import { useResumeAction } from '@/routes/run/resume-action'
 import type { RunRoom } from '@/routes/run/room'
 import { TypingIndicator, useTypingSignal, useWakeOnTyping } from '@/routes/run/typing'
 import { sessionColumn } from '@/routes/run/session-rows'
-import { sameIdentity, useStore } from '@/store'
-import { useCapability, useSelf } from '@/store/hooks'
+import { useStore } from '@/store'
+import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
 import { sessionLease } from '@/store/session-stream'
@@ -76,30 +77,17 @@ function Closed({ runID, reason, action, failure }: { runID: string; reason: str
 }
 
 function ClosedRun({ run, reason, dock }: { run: RunRecord; reason: string; dock?: React.ReactNode }) {
-  const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<string>()
-  const relaunch = async () => {
-    const same = sameIdentity()
-    setBusy(true)
-    setFailure(undefined)
-    try {
-      const relaunched = await api.runRelaunch(run.id)
-      if (same()) useStore.getState().upsertRun(relaunched)
-    } catch (err) {
-      setFailure(message(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  // The header's Resume is the filled one.
+  const { action, dialog } = useResumeAction(run)
   return (
     <ComposerFrame>
       {dock}
       <Closed
         runID={run.id}
         reason={reason}
-        failure={failure}
-        action={<Button variant="primary" disabled={busy} onClick={() => void relaunch()}><RefreshCw aria-hidden="true" />{busy ? 'Relaunching…' : 'Relaunch'}</Button>}
+        action={action && <Button variant="secondary" disabled={action.disabled} onClick={action.act}><Play aria-hidden="true" />{action.label}</Button>}
       />
+      {dialog}
     </ComposerFrame>
   )
 }
@@ -113,6 +101,7 @@ const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp; variant: 'pr
   interrupt: { label: 'Interrupt', Icon: Square, variant: 'danger' },
   'stop-waiting': { label: 'Stop waiting', Icon: Square, variant: 'danger' },
   resume: { label: 'Resume', Icon: Play, variant: 'primary' },
+  'resume-send': { label: 'Resume and send', Icon: Play, variant: 'primary' },
 }
 
 function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, images, footer }: {
@@ -299,6 +288,20 @@ function SendActions({ pill, label, hint, description, disabled, onClick, onCanc
   )
 }
 
+/** Runs a call other than a send under the draft's busy mark; its refusal stays on the draft. */
+async function draftAttempt(runID: string, action: () => Promise<unknown>): Promise<boolean> {
+  if (composerDraft(runID).busy) return false
+  const request = beginDraftRequest(runID, 'busy', { error: undefined, busyPrompt: false })
+  try {
+    await action()
+    request.settle()
+    return true
+  } catch (err) {
+    request.settle({ error: message(err) })
+    return false
+  }
+}
+
 function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
@@ -313,23 +316,29 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   const hintID = useId()
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const wakeOnTyping = useWakeOnTyping(run, maySteer)
-  const block = composerBlock(run, maySteer, maySteer && cap.hasMethod('run.relaunch') && canReopenRun(run))
+  const block = composerBlock(run, maySteer, maySteer && canResumeEnded(run, cap))
   const images = useComposerImages(run.id, !block && cap.hasMethod('terminal.file'))
   const attachOff = busy || !cap.hasMethod('terminal.file')
   const drop = dropRoom(images, Boolean(block) || attachOff)
   useEffect(() => onDropStatus?.({ ...drop, upload: images.upload }), [drop.blocked, drop.limit, images.upload, onDropStatus])
   const { uploading, uploadError } = images
   const control = useImplicitControl(run, agent)
-  const hint = agentNotRunning(run)
-    ? 'The agent is not running, so the message waits until it starts.'
-    : !control.waits
-      ? 'Sends to the agent’s terminal.'
-      : 'Delivers in 45 s unless the controller decides sooner.'
-  const error = uploadError ?? (room.errorFromComposer ? room.error : undefined)
+  const noSandbox = run.sandbox?.state === 'none'
+  const pill: Pill = noSandbox ? (body.trim() ? 'resume-send' : 'resume') : 'send'
+  const hint = noSandbox
+    ? pill === 'resume' ? noSandboxHint : pillHint['resume-send']
+    : agentNotRunning(run)
+      ? 'The agent is not running, so the message waits until it starts.'
+      : !control.waits
+        ? 'Sends to the agent’s terminal.'
+        : 'Delivers in 45 s unless the controller decides sooner.'
+  const error = uploadError ?? draft.error ?? (room.errorFromComposer ? room.error : undefined)
 
+  const resume = () => draftAttempt(run.id, () => api.runResume(run.id))
   const send = () => {
     if (!body.trim() || busy || !images.isReady()) return
     const post = async () => {
+      if (noSandbox && !(await resume())) return
       const latest = composerDraft(run.id)
       const text = latest.body.trim()
       const attachments = images.getPaths()
@@ -352,6 +361,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
           <span className="min-w-0 flex-1 break-words">{error}</span>
           <Button size="sm" variant="ghost" onClick={() => {
             images.clearError()
+            saveComposerDraft(run.id, { error: undefined })
             if (room.errorFromComposer) room.clearError()
           }}>Dismiss</Button>
         </div>
@@ -369,7 +379,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         onFocusChange={onFocusChange}
         onSend={send}
         onEscape={onEscape}
-        placeholder={agentNotRunning(run) ? 'Your message waits until the agent runs again' : notFinishedYet(run) ? 'Say what is left to do' : 'Message the agent'}
+        placeholder={noSandbox ? 'Your message waits until the sandbox is up' : agentNotRunning(run) ? 'Your message waits until the agent runs again' : notFinishedYet(run) ? 'Say what is left to do' : 'Message the agent'}
         describedBy={hintID}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}
@@ -380,12 +390,12 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
               <TemplateInsert run={run} textarea={textarea} disabled={busy} />
             </div>
             <SendActions
-              pill="send"
-              label={late ? stillWaiting : busy ? 'Sending…' : 'Send'}
+              pill={pill}
+              label={late ? stillWaiting : busy ? (pill === 'resume' ? 'Resuming…' : 'Sending…') : pillLook[pill].label}
               hint={coarse ? undefined : shortcutLabel('composer-send')}
               description={hint}
-              disabled={!body.trim() || busy || !images.ready || dictating}
-              onClick={send}
+              disabled={busy || (pill !== 'resume' && (!body.trim() || !images.ready || dictating))}
+              onClick={pill === 'resume' ? () => void resume() : send}
               onCancel={late ? () => saveComposerDraft(run.id, { busy: undefined }) : undefined}
               dictation={<DictationButton textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} />}
             />
@@ -451,11 +461,12 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const lastLive = useRef<{ canAct: boolean; waiting: boolean }>(undefined)
   if (stream === 'live') lastLive.current = { canAct: control.canAct, waiting: backgroundWait(run, session) !== null }
   const shape = lastLive.current
-  const starting = session?.starting ?? false
+  const noSandbox = run.sandbox?.state === 'none'
+  const starting = session?.starting || run.sandbox?.state === 'starting'
   const gate = enhancedBlock({
     run,
     maySteer,
-    canReopen: maySteer && cap.hasMethod('run.relaunch') && canReopenRun(run),
+    canResume: maySteer && canResumeEnded(run, cap),
     refused: stream === 'refused' ? session?.streamError ?? 'The agent stream was refused.' : undefined,
     pending: session?.pending.length ?? 0,
     hasLease: shape?.canAct ?? true,
@@ -472,7 +483,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   useEffect(() => onDropStatus?.({ ...drop, upload: images.upload }), [drop.blocked, drop.limit, images.upload, onDropStatus])
   const refusedImages = !supportsImages && hasImages(images.previews)
   const hasContent = Boolean(body.trim()) || images.previews.length > 0
-  const pill = moderated ? 'send' : pillFor({ paused, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
+  const pill = moderated && !noSandbox ? 'send' : pillFor({ paused, noSandbox, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
 
   const [dismissed, setDismissed] = useState(false)
   const trigger = focused && !dismissed ? triggerAt(body, caret) : null
@@ -512,19 +523,6 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     })
   }
 
-  const attempt = async (action: () => Promise<unknown>) => {
-    if (composerDraft(run.id).busy) return false
-    const request = beginDraftRequest(run.id, 'busy', { error: undefined, busyPrompt: false })
-    try {
-      await action()
-      request.settle()
-      return true
-    } catch (err) {
-      request.settle({ error: message(err) })
-      return false
-    }
-  }
-
   const deliver = async (steer: boolean) => {
     const latest = composerDraft(run.id)
     const text = latest.body.trim()
@@ -557,7 +555,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const act = (chosen: Pill) => {
     if (connecting || composerDraft(run.id).busy || images.isUploading()) return
-    if (moderated) void deliver(false)
+    if (moderated) perform(chosen)
     else control.withControl(() => perform(chosen))
   }
   const perform = (chosen: Pill) => {
@@ -565,11 +563,16 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     const lease = sessionLease(useStore, run.id)
     switch (chosen) {
       case 'resume':
-        void attempt(() => api.runResume(run.id))
+        void draftAttempt(run.id, () => api.runResume(run.id))
+        return
+      case 'resume-send':
+        void draftAttempt(run.id, () => api.runResume(run.id)).then(async (resumed) => {
+          if (resumed) await deliver(false)
+        })
         return
       case 'interrupt':
       case 'stop-waiting':
-        if (lease) void attempt(() => api.runACPCancel(run.id, lease))
+        if (lease) void draftAttempt(run.id, () => api.runACPCancel(run.id, lease))
         return
       default:
         void deliver(chosen === 'steer')
@@ -579,8 +582,8 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const setOption = (option: ConfigOption, value: string) => new Promise<boolean>((resolve) => {
     control.withControl(() => {
       const lease = sessionLease(useStore, run.id)
-      return attempt(() => lease ? api.runACPSetOption(run.id, option.id, value, lease) : Promise.reject(new Error(optionUnsent))).then(resolve)
-    }, () => void attempt(() => Promise.reject(new Error(optionUnsent))).then(resolve))
+      return draftAttempt(run.id, () => lease ? api.runACPSetOption(run.id, option.id, value, lease) : Promise.reject(new Error(optionUnsent))).then(resolve)
+    }, () => void draftAttempt(run.id, () => Promise.reject(new Error(optionUnsent))).then(resolve))
   })
 
   if (docked && blocked) return null
@@ -606,7 +609,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
   const pillDisabled = busy || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
+  const hintText = connecting ?? (noSandbox ? (pill === 'resume' ? noSandboxHint : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
@@ -685,7 +688,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           if (hasContent) act(turnRunning ? 'queue' : 'send')
         }}
         onEscape={onEscape}
-        placeholder={connecting ?? (run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}
+        placeholder={connecting ?? (noSandbox ? 'Your message waits until the sandbox is up' : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}
         describedBy={hintID}
         combobox={{ expanded: suggestions.length > 0, controls: listID, active: suggestions.length ? `${listID}-${current}` : undefined }}
         menu={<SuggestionList id={listID} items={suggestions} active={current} onPick={pick} />}
@@ -722,11 +725,13 @@ export function Composer(props: ComposerProps) {
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
-  const canReopen = maySteer && cap.hasMethod('run.relaunch') && canReopenRun(run)
+  // canResumeEnded reads the server's features outside React.
+  useSandboxServer()
+  const canResume = maySteer && canResumeEnded(run, cap)
   useEffect(() => {
-    if (canReopen) onDropStatus({ limit: 0, blocked: 'Files cannot be attached now' })
-  }, [canReopen, onDropStatus])
-  if (canReopen) return <ClosedRun key={run.id} run={run} reason={composerBlock(run, maySteer, true)!} dock={dock} />
+    if (canResume) onDropStatus({ limit: 0, blocked: 'Files cannot be attached now' })
+  }, [canResume, onDropStatus])
+  if (canResume) return <ClosedRun key={run.id} run={run} reason={composerBlock(run, maySteer, true)!} dock={dock} />
   const ModeComposer = run.acp ? EnhancedComposer : StandardComposer
   const composer = <ModeComposer key={run.id} {...props} onDropStatus={onDropStatus} />
   if (props.onDropStatus) return composer

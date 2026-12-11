@@ -43,7 +43,7 @@ function leave() {
   else redirectRoute(useStore, { name: 'sessions', params: {} })
 }
 
-export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, detailsOpen, onDetails, onWorkflow, extra, pullRequest }: {
+export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, extra, pullRequest }: {
   run: RunRecord
   view: RunView
   views: RunView[]
@@ -51,6 +51,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   agentName: string
   keyboard: boolean
   primary: { label: string; act: () => void; disabled?: boolean } | null
+  /** A plain action before the filled one, such as Resume beside Review. */
+  beside?: { label: string; act: () => void; disabled?: boolean } | null
   detailsOpen: boolean
   onDetails: (opener: HTMLElement | null) => void
   onWorkflow: (opener: HTMLElement | null) => void
@@ -103,6 +105,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>
         </div>
+        {beside && !keyboard && <Button size="sm" variant="secondary" disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
         {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
         <RunActions run={run} compact views={[...elsewhere, ...panels]} extra={extra} />
       </header>

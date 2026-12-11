@@ -7,7 +7,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { closeAcknowledges, closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
-import { canReopenRun, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
+import { canResumeEnded, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -80,7 +80,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       owner={own ? undefined : owner}
       complete={complete}
       merged={find('close') ? { ...closeCommand(run.id, 'merged'), disabled: stale } : undefined}
-      relaunches={cap.hasMethod('run.relaunch') && canReopenRun({ ...run, status: 'completed', container_retained_until: 'kept' })}
+      resumes={canResumeEnded({ ...run, status: 'completed', container_retained_until: 'kept' }, cap)}
       notYet={find('not-yet')}
       later={find('review-later')}
       stale={stale}
@@ -124,14 +124,14 @@ function said(check: RunCloseCheck): string {
   return JSON.stringify([check.merged_pull_request ?? null, check.error?.message ?? null, check.warnings.map((w) => [w.kind, w.subsession ?? '', w.url ?? '', w.run_ids ?? [], w.count ?? 0, w.kind === 'pull_request' ? '' : w.detail]).sort()])
 }
 
-function Review({ run, owner, complete, merged, relaunches, notYet, later, stale, className }: {
+function Review({ run, owner, complete, merged, resumes, notYet, later, stale, className }: {
   run: RunRecord
   /** The owner's name when the viewer is someone else. */
   owner?: string
   complete: Command
   merged?: Command
-  /** The viewer can relaunch it after the close. */
-  relaunches: boolean
+  /** The viewer can resume it after the close. */
+  resumes: boolean
   notYet?: Command
   later?: Command
   stale: boolean
@@ -164,7 +164,7 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   const label = !live || !warned ? (asMerged ? 'Close as merged' : 'Mark complete') : 'Close anyway'
   const description = [
     live ? `${label} commits any uncommitted files to ${run.branch} and closes the session${asMerged ? ' as merged' : ''}.` : 'The session has already ended; Mark complete records that its result is accepted.',
-    live && (relaunches ? 'The branch stays; Relaunch can reopen it while its sandbox is kept.' : 'The branch stays.'),
+    live && (resumes ? 'The branch stays; Resume reopens the session.' : 'The branch stays.'),
     owner && 'The close is recorded in your name.',
   ].filter(Boolean).join(' ')
   const asleep = live && run.asleep_since && run.asleep_saved ? 'Asleep: closing tries to wake it to commit its files; its processes end either way.' : undefined

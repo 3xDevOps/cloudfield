@@ -39,11 +39,17 @@ export function useTypingSignal(runID: string, body: string): void {
   }, [runID])
 }
 
-/** What a composer calls when its own field changes: starts a sleeping session's wake for a member who may steer it, once per sleep, so it runs while they write. */
+/**
+ * What a composer calls when its own field changes: for a member who may steer the session, wakes it once per sleep, or
+ * starts the sandbox of one that has none once per release, so it runs while they write. A paused session, or one whose
+ * last start failed, starts only from a person's Resume.
+ */
 export function useWakeOnTyping(run: RunRecord, maySteer: boolean): (body: string) => void {
   const woke = useRef<string | undefined>(undefined)
+  const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
   return (body) => {
-    const since = run.asleep_since
+    const { sandbox } = run
+    const since = sandbox?.state === 'none' ? (paused || sandbox.error ? undefined : sandbox.released_at) : run.asleep_since
     // A message to an agent that is not running waits without a wake.
     if (!maySteer || since === undefined || run.waking || isTerminal(run.status) || agentNotRunning(run) || !body.trim() || woke.current === since) return
     woke.current = since

@@ -22,7 +22,6 @@ import {
   PackageX,
   Pause,
   Play,
-  RefreshCw,
   Rocket,
   Shield,
   ShieldOff,
@@ -41,7 +40,7 @@ import { runLabel } from '@/lib/status'
 import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { exporting, exportSession } from '@/lib/session-export'
-import type { CloseOutcome, LinkStatus, Member, PullResult, Run, Workspace } from '@/lib/types'
+import { sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
 import { dismissOnIdentityChange } from '@/components/failure'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { archiveState } from '@/lib/idle-archive'
@@ -157,17 +156,12 @@ export function isRetainedRun(run: RunRecord): boolean {
   }
 }
 
-/**
- * Relaunch needs an interactive run whose container is still kept. The server
- * reports the grace deadline only while it keeps the container, so its presence
- * is the evidence; the reason strings cover a snapshot read before it arrived.
- */
-export function canReopenRun(run: Pick<Run, 'mode' | 'acp' | 'status' | 'reason' | 'container_retained_until' | 'cleanup_pending'>): boolean {
-  if (!(run.mode === 'tui' || run.mode === 'acp' || run.acp) || !isTerminal(run.status) || run.cleanup_pending) return false
-  if (run.container_retained_until) return true
-  return run.reason === 'closed; retained container'
-    ? run.status === 'merged' || run.status === 'abandoned' || run.status === 'completed'
-    : agentReportRetained.has(run.reason ?? '')
+const sandboxServer = () => useStore.getState().info?.features?.includes(sandboxFeature) === true
+
+/** Resume is offered on every ended session but a Background one, which the server refuses; an older server reopens only one whose sandbox it still keeps. */
+export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'container_retained_until' | 'cleanup_pending'>, cap: Capability): boolean {
+  if (!(run.mode === 'tui' || run.mode === 'acp') || !isTerminal(run.status)) return false
+  return sandboxServer() ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
 }
 
 export function releaseFinishedPlan(
@@ -338,15 +332,58 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   const mayProtect = allowed('protect', self, target)
   const list: Command[] = []
 
+  // An ended state a pending verb predicted may not hold.
+  if (maySteer && !ctx.predicting && canResumeEnded(run, cap)) {
+    // The server refuses to reopen a subsession whose parent ended unless the person chose how.
+    const parent = sandboxServer() && outcomeHeld(run) ? useStore.getState().runs[run.parent_run_id!] : undefined
+    if (parent && isTerminal(parent.status)) {
+      if (canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })) {
+        list.push({
+          id: 'resume-with-parent',
+          label: 'Resume with its parent',
+          Icon: Play,
+          value: 'relaunch reopen restart continue',
+          done: 'Resumed',
+          perform: async (d) => {
+            await d.api.runResume(parent.id)
+            await d.api.runResume(id)
+          },
+        })
+      }
+      list.push({
+        id: 'resume-detached',
+        label: 'Resume on its own…',
+        Icon: Play,
+        value: 'relaunch reopen restart continue detach',
+        done: 'Resumed',
+        confirm: {
+          title: 'Resume this subsession on its own?',
+          body: `Its parent session, ${runLabel(parent)}, has ended. On its own this session reports to no parent from now on, and that cannot be undone.`,
+          action: 'Resume on its own',
+        },
+        perform: (d) => d.api.runResume(id, { detach: true }),
+      })
+    } else {
+      list.push({
+        id: 'resume',
+        label: 'Resume session',
+        Icon: Play,
+        value: 'relaunch reopen restart continue',
+        done: 'Resumed',
+        perform: (d) => (sandboxServer() ? d.api.runResume(id) : d.api.runRelaunch(id)),
+      })
+    }
+  }
+
   if (!finished && maySteer) {
-    if (paused === true) {
+    if (paused === true || run.sandbox?.state === 'none') {
       list.push({
         id: 'resume',
         label: 'Resume session',
         Icon: Play,
       value: 'continue unpause',
         done: 'Resumed',
-        predict: () => ({ runID: id, paused: false }),
+        predict: paused ? () => ({ runID: id, paused: false }) : undefined,
         perform: (d) => d.api.runResume(id),
       })
     }
@@ -565,20 +602,6 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       perform: (d) => d.api.runProtect(id, !run.protected),
     })
   }
-  if (
-    canReopenRun(run) &&
-    cap.hasMethod('run.relaunch') &&
-    maySteer
-  ) {
-    list.push({
-      id: 'relaunch',
-      label: 'Relaunch',
-      Icon: RefreshCw,
-      value: 'restart rerun reopen',
-      done: 'Relaunched',
-      perform: (d) => d.api.runRelaunch(id),
-    })
-  }
   if (cap.hasLocal('pull')) {
     list.push({
       id: 'pull',
@@ -675,12 +698,6 @@ export function completable(run: RunRecord): boolean {
   if (outcomeHeld(run)) return false
   return awaitsCompletion(run) || ((run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && run.review === undefined && !run.review_changed_at)
 }
-
-/** Older agent-report finishes can still have a retained interactive runtime. */
-const agentReportRetained = new Set([
-  'agent reported success; retained container',
-  'agent reported failure; retained container',
-])
 
 /** The local gateway advertises every method regardless of caller, so the role is checked too. */
 export function canLaunch({

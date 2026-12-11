@@ -34,8 +34,8 @@ export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 're
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
 
-/** The run's `cause` from the server, or `agent-start` while the open session's agent has not started. */
-export type StateCause = RunStatusCause | 'agent-start'
+/** The run's `cause` from the server, `agent-start` while the open session's agent has not started, or `sandbox-start` while its sandbox starts. */
+export type StateCause = RunStatusCause | 'agent-start' | 'sandbox-start'
 
 export interface RunPresentation {
   state: PresentationState
@@ -119,6 +119,8 @@ const stateNext: Partial<Record<PresentationState, string>> = {
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
+  if (run.sandbox?.state === 'starting') return { state: 'working', reason: run.sandbox.step || 'Starting sandbox', next: 'A message you send now is delivered once it is up.', cause: 'sandbox-start' }
+  if (run.sandbox?.state === 'none' && run.sandbox.error) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
@@ -242,7 +244,7 @@ export function stateWords(
 }
 
 export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): string {
-  if (cause === 'agent-start') return 'Starting'
+  if (cause === 'agent-start' || cause === 'sandbox-start') return 'Starting'
   return state === 'ended' && cause === 'wait-expired' ? 'Stale wait' : stateLabel[state]
 }
 
@@ -270,6 +272,7 @@ const causeWords: Record<string, string> = {
   human: 'a request waits on a person',
   disconnect: 'the agent exited',
   'agent-start': 'the session opened before its agent started',
+  'sandbox-start': 'its sandbox is starting',
 }
 
 /**

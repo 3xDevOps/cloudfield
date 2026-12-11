@@ -22,15 +22,16 @@ import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
+import { restoreDraft } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
 import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/requests'
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
-import { useStore } from '@/store'
+import { sameIdentity, useStore } from '@/store'
 import { agentMailVia, assistantVia } from '@/store/collaboration'
-import { useSelf } from '@/store/hooks'
+import { useCapability, useSelf } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
 import type { SessionRow } from '@/store/session-rows'
@@ -143,6 +144,8 @@ export interface RowContext {
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
   /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
   deliverNow?: (message: RoomMessage) => Promise<void>
+  /** Withdraws the viewer's message the server holds for the agent and puts it back in the message box. */
+  takeBack?: (message: RoomMessage) => Promise<void>
 }
 
 const leftQueued = 'The server left it queued.'
@@ -163,6 +166,20 @@ async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
   }
 }
 
+async function takeBack(runID: string, m: RoomMessage, focusComposer: () => void): Promise<void> {
+  const same = sameIdentity()
+  useStore.getState().setRoomActionError(m.id)
+  try {
+    const taken = await api.runRoomTakeBack(m.id)
+    if (!same()) return
+    useStore.getState().upsertRoomMessage(taken)
+    restoreDraft(runID, taken)
+    focusComposer()
+  } catch (err) {
+    useStore.getState().setRoomActionError(m.id, errorSentence(err))
+  }
+}
+
 export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom): RowContext {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -170,6 +187,7 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   const control = useImplicitControl(run, agent)
   // The server refuses every steer on a protected session, an admin's too.
   const delivers = Boolean(room) && maySteer && !run.protected && control.canAct
+  const takes = useCapability().hasMethod('run.room.take_back') && Boolean(room)
   // A lease the viewer holds from another device is theirs to move here.
   const free = useStore((s) => {
     const holder = run.controller_member_id ?? s.roomStatus[run.id]?.controller?.member_id
@@ -196,7 +214,8 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
       : steer === 'take-control' ? { takeControl: () => latest.current.agent.session.takeControl() }
         : undefined,
     deliverNow: delivers ? (m) => deliverQueued(run.id, m) : undefined,
-  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer, delivers])
+    takeBack: takes ? (m) => takeBack(run.id, m, () => latest.current.nav.focusComposer()) : undefined,
+  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer, delivers, takes])
 }
 
 function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
@@ -233,22 +252,16 @@ function MailWakeRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'user' }>;
   )
 }
 
-function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
+function HeldAction({ label, busyLabel, title, act }: { label: string; busyLabel: string; title: string; act: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const press = () => {
     setBusy(true)
-    void deliver().finally(() => setBusy(false))
+    void act().finally(() => setBusy(false))
   }
   return (
     <RequestActions>
-      <RequestAction
-        label={busy ? (late ? stillWaiting : 'Delivering…') : 'Deliver now'}
-        title="Send this message into the running turn instead of after it"
-        className="min-w-52"
-        disabled={busy}
-        onClick={press}
-      />
+      <RequestAction label={busy ? (late ? stillWaiting : busyLabel) : label} title={title} className="min-w-52" disabled={busy} onClick={press} />
     </RequestActions>
   )
 }
@@ -266,13 +279,15 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const other = authorID !== undefined && authorID !== self
   const asking = other && row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
-  const { deliverNow } = ctx
+  const { deliverNow, takeBack } = ctx
   const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
   const queued = deliverNow && held?.behind_turn_steerable && held.idempotency_key ? held : undefined
-  // The server holds a message to a Standard session whose agent is not running; its receipt names no cause.
+  // The server takes back only a message it holds with a cause.
+  const takable = takeBack && held?.cause ? held : undefined
+  // An older server holds a message to a Standard session whose agent is not running without a cause to name it.
   const heldForAgent = useStore((s) => {
     const run = s.runs[ctx.runID]
-    return run !== undefined && agentNotRunning(run) && s.roomMessages[ctx.runID]?.some((m) => m.id === row.id && agentQueued(m)) === true
+    return !row.cause && run !== undefined && agentNotRunning(run) && s.roomMessages[ctx.runID]?.some((m) => m.id === row.id && agentQueued(m)) === true
   })
   const refusal = useStore((s) => s.roomActionError[row.id])
   // A repeat that sent nothing can also clear behind_turn_steerable, so its reason outlives the button.
@@ -281,11 +296,13 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
     <MessageRow
       author={author}
       border={other ? { color, ...(asking && { from: row.at, until: row.deliverAfter }) } : undefined}
-      actions={((authorID && steer) || queued || shownRefusal) && (
+      actions={((authorID && steer) || queued || takable || shownRefusal) && (
         <>
           {authorID && steer
             ? <><Avatar name={name(authorID)} color={color} size="header" /><SteerDecision steer={steer} id={row.id} /></>
-            : queued && <DeliverNowButton deliver={() => deliverNow!(queued)} />}
+            : queued
+              ? <HeldAction label="Deliver now" busyLabel="Delivering…" title="Send this message into the running turn instead of after it" act={() => deliverNow!(queued)} />
+              : takable && <HeldAction label="Take back" busyLabel="Taking back…" title="Withdraw this message and put it back in the message box to change it" act={() => takeBack!(takable)} />}
           {shownRefusal && <p role="alert" className="basis-full text-right text-ui-sm text-state-failed">{shownRefusal}</p>}
         </>
       )}

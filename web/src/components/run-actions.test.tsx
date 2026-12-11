@@ -37,6 +37,7 @@ function seed(
     members?: Member[]
     self?: Member
     steerOthers?: string
+    features?: string[]
   } = {},
 ): RunRecord {
   const record = toRecord(run({ id: 'run_1', ...over.run }))
@@ -51,7 +52,7 @@ function seed(
     runs: { [record.id]: record },
     pausedRuns: over.paused === undefined ? {} : { [record.id]: over.paused },
     capabilities: over.local ? { ...every, local: over.local } : every,
-    info: { ...serverInfo, member: self },
+    info: { ...serverInfo, member: self, ...(over.features && { features: over.features }) },
     hydrated: true,
     paletteDialog: null,
     paletteRunID: null,
@@ -177,8 +178,9 @@ test.each(['merged', 'abandoned', 'failed', 'interrupted'] as const)('Archive fo
   expect(useStore.getState().runs[record.id]).toBeDefined()
 })
 
-test('an archived run offers Restore and Reopen, not Archive', async () => {
+test('an archived run offers Restore and Resume, not Archive', async () => {
   const record = seed({
+    features: ['sandbox'],
     run: {
       status: 'merged', mode: 'tui', reason: 'closed; retained container',
       archived_at: '2020-08-14T10:00:00Z',
@@ -186,7 +188,7 @@ test('an archived run offers Restore and Reopen, not Archive', async () => {
   })
   render(<RunActions run={record} />)
   const menu = await openMore()
-  expect(menu.getByRole('menuitem', { name: 'Relaunch' })).toBeTruthy()
+  expect(menu.getByRole('menuitem', { name: 'Resume session' })).toBeTruthy()
   expect(menu.queryByRole('menuitem', { name: 'Archive session' })).toBeNull()
   fireEvent.click(menu.getByRole('menuitem', { name: 'Restore session' }))
   await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith(record.id, false))
@@ -245,22 +247,20 @@ test('Pull requires local capability and a published commit', async () => {
 test.each([
   { status: 'merged', reason: 'closed; retained container' },
   { status: 'completed', reason: 'agent reported success; retained container' },
-  { status: 'failed', reason: 'agent reported failure; retained container' },
-] satisfies Partial<Run>[])('a TUI session that kept its container offers Relaunch: %j', async (over) => {
-  const record = seed({ run: { ...over, mode: 'tui' } })
+  { status: 'failed', reason: 'closed; retained container' },
+] satisfies Partial<Run>[])('an ended TUI session that kept its sandbox offers Resume, through run.relaunch on a server without the sandbox feature: %j', async (over) => {
+  const record = seed({ run: { ...over, mode: 'tui', container_retained_until: '2030-01-01T00:00:00Z' } })
   render(<RunActions run={record} />)
-  await selectMore('Relaunch')
+  await selectMore('Resume session')
   await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith(record.id))
 })
 
 test.each([
   { status: 'running' },
-  { status: 'failed', mode: 'tui', reason: 'closed; retained container' },
   { status: 'merged', mode: 'headless', reason: 'closed; retained container' },
-  { status: 'completed', mode: 'tui', reason: 'worker finished; retained container' },
-] satisfies Partial<Run>[])('Relaunch is absent when ineligible: %j', async (over) => {
-  render(<RunActions run={seed({ run: over })} />)
-  expect((await openMore()).queryByRole('menuitem', { name: 'Relaunch' })).toBeNull()
+] satisfies Partial<Run>[])('Resume is absent from a live session that is not paused and from a Background one: %j', async (over) => {
+  render(<RunActions run={seed({ paused: false, features: ['sandbox'], run: over })} />)
+  expect((await openMore()).queryByRole('menuitem', { name: 'Resume session' })).toBeNull()
 })
 
 test('release confirms, keeps the run, and shows the real gateway error', async () => {
@@ -875,11 +875,12 @@ test.each([
   { status: 'merged', reason: 'closed' },
   { status: 'abandoned', reason: 'killed' },
   { status: 'failed', reason: 'agent exited 1' },
-] satisfies Partial<Run>[])('a session inside its runtime grace offers Relaunch whatever its reason: %j', async (over) => {
-  const record = seed({ run: { ...over, mode: 'acp', acp: true, container_retained_until: '2030-01-01T00:00:00Z' } })
+] satisfies Partial<Run>[])('an ended Enhanced session offers Resume whatever its reason: %j', async (over) => {
+  const record = seed({ features: ['sandbox'], run: { ...over, mode: 'acp', acp: true } })
   render(<RunActions run={record} />)
-  await selectMore('Relaunch')
-  await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith(record.id))
+  await selectMore('Resume session')
+  await waitFor(() => expect(api.runResume).toHaveBeenCalledWith(record.id))
+  expect(api.runRelaunch).not.toHaveBeenCalled()
 })
 
 test('an admin granted another owner\'s workspace acts there by their role in it', async () => {

@@ -1301,6 +1301,21 @@ describe('terminal view', () => {
     view.unmount()
   })
 
+  it('reads from the sandbox block whether an ended session kept its sandbox, and names an open session\'s missing sandbox in place of the connection', () => {
+    let view = mount({}, { status: 'completed', finished_at: '2026-08-14T10:09:00Z', sandbox: { state: 'asleep' } })
+    expect(screen.getByText('Sandbox stopped · read-only')).toBeDefined()
+    view.unmount()
+    view = mount({}, { status: 'completed', finished_at: '2026-08-14T10:09:00Z', reason: 'closed; retained container', sandbox: { state: 'none' } })
+    expect(screen.getByText('Sandbox removed · read-only')).toBeDefined()
+    view.unmount()
+    for (const [sandbox, said] of [[{ state: 'none' }, 'No sandbox'], [{ state: 'starting', step: 'Running setup' }, 'Sandbox starting']] as const) {
+      view = mount({}, { status: 'needs-attention', state: 'waiting', sandbox })
+      expect(within(screen.getByRole('group', { name: 'Session presence' })).getByText(said)).toBeDefined()
+      expect(within(screen.getByRole('group', { name: 'Session presence' })).queryByText('Connecting')).toBeNull()
+      view.unmount()
+    }
+  })
+
   it('waits out a missing session on a running run rather than failing it', () => {
     const view = mount()
     act(() => StubSocket.last().onopen?.())

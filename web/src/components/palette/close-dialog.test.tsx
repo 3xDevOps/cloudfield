@@ -7,7 +7,7 @@ import type * as apiModule from '@/lib/api'
 import { runCommands } from '@/lib/commands'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run } from '@/test/fixtures'
+import { run, serverInfo } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -25,6 +25,7 @@ beforeEach(() => {
     paletteRunID: 'run_1',
     runs: { run_1: toRecord(run({ id: 'run_1', status: 'completed' })) },
     predicting: {},
+    info: null,
   })
 })
 
@@ -229,6 +230,7 @@ describe('ending commands by stage', () => {
   })
 
   it.each(['tui', 'acp'] as const)('keeps %s reports open and reopens only after explicit Close', (mode) => {
+    useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } })
     const commandsFor = (over: Parameters<typeof run>[0]) => runCommands({
       run: toRecord(run({ mode, ...over })),
       paused: false,
@@ -241,14 +243,14 @@ describe('ending commands by stage', () => {
     })
     expect(parked).toContain('inject')
     expect(parked).toContain('close')
-    expect(parked).not.toContain('relaunch')
+    expect(parked).not.toContain('resume')
     expect(parked).not.toContain('archive')
     const closed = commandsFor({ status: 'abandoned', reason: 'closed; retained container' })
-    expect(closed).toContain('relaunch')
+    expect(closed).toContain('resume')
     expect(closed).not.toContain('inject')
-    expect(commandsFor({ status: 'abandoned', reason: 'retained container expired' })).not.toContain('relaunch')
+    expect(commandsFor({ status: 'abandoned', reason: 'retained container expired' })).toContain('resume')
     expect(commandsFor({ mode: 'headless', status: 'completed', reason: 'agent reported success; retained container' }))
-      .not.toContain('relaunch')
+      .not.toContain('resume')
   })
 
   it('hides completed-run actions when the Kill policy denies them', () => {

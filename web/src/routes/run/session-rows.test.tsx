@@ -1,8 +1,18 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
-import { TimelineRow, type RowContext } from '@/routes/run/session-rows'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { api } from '@/lib/api'
+import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { composerDraft } from '@/routes/run/composer-state'
+import type { RunNavigation } from '@/routes/run/header'
+import type { RunRoom } from '@/routes/run/room'
+import { TimelineRow, useRowContext, type RowContext } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
 import type { SessionRow } from '@/store/session-rows'
 import { alice, bob, roomMessage, run, serverInfo } from '@/test/fixtures'
+
+vi.mock('@/lib/api', async () => {
+  const { fakeApi } = await import('@/test/fixtures')
+  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error }
+})
 
 it('shows a held mail wake as an event that the member in control types now or dismisses', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice }, roomActionError: {} })
@@ -105,4 +115,57 @@ it('says a message held for a Standard session whose agent is not running sends 
   expect(screen.queryByRole('button', { name: /Approve|Deliver now|decide/ })).toBeNull()
   act(() => useStore.getState().patchRun('run_1', { conversation_error: undefined }))
   expect(screen.queryByText('Sends when the agent runs again')).toBeNull()
+})
+
+describe('a message the server holds for the agent', () => {
+  const agent = { hasAgentTerminal: true, localControl: false, steerable: false, controlUnavailable: true, session: { takeControl: vi.fn() } } as unknown as AgentTerminal
+  const held = roomMessage({ id: 'held', kind: 'steer_request', state: 'sent', agent_delivery: 'queued', cause: 'sandbox', actor_id: alice.id, body: 'rebase first' })
+  const row: SessionRow = { kind: 'user', id: 'held', at: '2026-08-14T10:00:00Z', body: 'rebase first', authorID: alice.id, delivery: 'Waits for the sandbox', cause: 'sandbox' }
+
+  function Held({ row: shown = row, focusComposer = () => {} }: { row?: SessionRow; focusComposer?: () => void }) {
+    const record = useStore((s) => s.runs.run_1!)
+    const nav: RunNavigation = { go: () => {}, reveal: () => {}, focusComposer, focusRequest: () => {} }
+    const ctx = useRowContext(record, agent, nav, {} as RunRoom)
+    return <TimelineRow item={{ kind: 'row', key: shown.id, row: shown, open: false }} ctx={ctx} />
+  }
+
+  function seed(message = held) {
+    useStore.setState({ info: serverInfo, capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, members: { [alice.id]: alice, [bob.id]: bob }, roomActionError: {}, roomMessages: { run_1: [message] } })
+    useStore.getState().upsertRun(run({ id: 'run_1', status: 'needs-attention', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } }))
+  }
+
+  it('goes back into your message box when you take it back', async () => {
+    seed()
+    vi.mocked(api.runRoomTakeBack).mockResolvedValue({ ...held, state: 'cancelled' })
+    const focusComposer = vi.fn()
+    render(<Held focusComposer={focusComposer} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take back' }))
+
+    await waitFor(() => expect(composerDraft('run_1').body).toBe('rebase first'))
+    expect(api.runRoomTakeBack).toHaveBeenCalledWith('held')
+    expect(focusComposer).toHaveBeenCalled()
+    expect(useStore.getState().roomMessages.run_1![0]!.state).toBe('cancelled')
+    expect(screen.queryByRole('button', { name: 'Take back' })).toBeNull()
+  })
+
+  it('keeps the message and shows the refusal when the server will not give it back', async () => {
+    seed()
+    vi.mocked(api.runRoomTakeBack).mockRejectedValue(new Error('run.room.take_back: the message is no longer waiting'))
+    render(<Held />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take back' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('the message is no longer waiting')
+    expect(screen.getByRole('button', { name: 'Take back' })).toHaveProperty('disabled', false)
+  })
+
+  it.each([
+    ['a teammate’s message', { ...held, actor_id: bob.id }, { ...row, authorID: bob.id }],
+    ['a message queued behind a turn, with no cause', { ...held, cause: undefined }, { ...row, cause: undefined, delivery: 'Queued' as const }],
+  ])('offers no Take back on %s', (_, message, shown) => {
+    seed(message)
+    render(<Held row={shown} />)
+    expect(screen.queryByRole('button', { name: 'Take back' })).toBeNull()
+  })
 })
