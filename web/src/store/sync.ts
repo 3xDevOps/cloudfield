@@ -834,6 +834,10 @@ export async function applyEvent(
       // Needs you reads questions on the server; the event carries no text.
       store.getState().noteQuestionEvent()
       break
+    case 'run.side_question':
+      // Nor does a side question's: an open panel reads its list again.
+      if (ev.run_id) store.getState().noteSideQuestionEvent(ev.run_id)
+      break
     case 'workspace.room_message': {
       // Payloads carry no message body, yet a question or reply changes the
       // server-computed attention count even for a room never opened.

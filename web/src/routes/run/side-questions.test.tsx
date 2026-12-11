@@ -1,0 +1,284 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type * as apiModule from '@/lib/api'
+import { api, ApiError, codeInvalidState, codeMethodNotFound } from '@/lib/api'
+import type { SessionState } from '@/lib/session-types'
+import type { SideQuestion } from '@/lib/types'
+import { lookupRoute } from '@/routes/registry'
+import '@/routes/run'
+import { useStore } from '@/store'
+import { applyEvent } from '@/store/sync'
+import { ScriptedSession, state } from '@/test/acp-stream'
+import { alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
+import { StubSocket } from '@/test/stub-socket'
+import { atViewport } from '@/test/viewport'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof apiModule>()
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...actual, api: fakeApi() }
+})
+
+/** jsdom lays nothing out: every element reports `width`, so the session's row decides whether the panel docks. */
+class SizedObserver {
+  static width = 1400
+  constructor(private readonly callback: ResizeObserverCallback) {}
+  observe(target: Element) {
+    const height = (target as HTMLElement).style.overflowY ? 4000 : 24
+    const box = [{ blockSize: height, inlineSize: SizedObserver.width }]
+    this.callback([{ target, contentRect: { height, width: SizedObserver.width }, borderBoxSize: box, contentBoxSize: box } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+  }
+  unobserve() {}
+  disconnect() {}
+}
+
+const offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent')!
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.parentElement } })
+})
+afterAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', offsetParent)
+})
+
+const supported = { ...serverInfo, features: [...(serverInfo.features ?? []), 'side-questions'] }
+
+beforeEach(() => {
+  SizedObserver.width = 1400
+  vi.stubGlobal('ResizeObserver', SizedObserver)
+  StubSocket.install()
+  useStore.setState({
+    runs: {},
+    info: supported,
+    members: { [alice.id]: alice, [bob.id]: bob },
+    workspaces: { [workspace.id]: workspace },
+    roomMessages: {},
+    acpSessions: {},
+    capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach'] },
+  })
+  vi.mocked(api.runSideList).mockReset().mockResolvedValue([])
+  vi.mocked(api.runSideAsk).mockReset()
+  vi.mocked(api.runInject).mockClear()
+})
+
+afterEach(async () => {
+  cleanup()
+  await Promise.resolve()
+  useStore.setState(useStore.getInitialState(), true)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function question(over: Partial<SideQuestion> = {}): SideQuestion {
+  return { id: 'sq_1', run_id: 'run_1', asker_member_id: alice.id, question: 'Why is the build red?', state: 'pending', created_at: '2026-12-11T10:00:00Z', ...over }
+}
+
+/** Opens run_1's Chat with its agent stream live and holding control. */
+function open(over: Partial<SessionState> = {}) {
+  const View = lookupRoute('run')!
+  useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+  const params = { runId: 'run_1', view: 'session' }
+  useStore.setState({ route: { name: 'run', params } })
+  render(<View params={params} />)
+  const socket = StubSocket.opened.filter((s) => s.url.includes('/ws/acp/run_1')).at(-1)!
+  new ScriptedSession(socket).open({ has_control: true, control_generation: 4, state: state({ side_questions: true, ...over }) })
+}
+
+const box = () => screen.findByRole('combobox', { name: 'Message the agent' })
+const panel = () => screen.findByRole('complementary', { name: 'Side questions' })
+
+describe('/btw in the composer', () => {
+  it('lists /btw first, over an agent command of the same name, only where the server and the agent answer side questions', async () => {
+    open({ commands: [{ name: 'help', description: 'List commands' }, { name: 'btw', description: 'The agent’s own btw' }] })
+    await userEvent.type(await box(), '/')
+    const options = screen.getAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual(['/btwAsk a side question without interrupting', '/helpList commands'])
+  })
+
+  it('offers no /btw on a server without side questions', async () => {
+    useStore.setState({ info: serverInfo })
+    open({ commands: [{ name: 'help', description: 'List commands' }] })
+    await userEvent.type(await box(), '/')
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['/helpList commands'])
+    expect(screen.queryByRole('button', { name: 'Side questions' })).toBeNull()
+  })
+
+  it('asks with Enter during a running turn, never steering, and shows the question pending in the panel it opens', async () => {
+    vi.mocked(api.runSideAsk).mockResolvedValue(question())
+    open({ turn_in_flight: true, steering: true })
+    const field = await box()
+    await userEvent.type(field, '/btw Why is the build red?')
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull()
+    await userEvent.keyboard('{Enter}')
+
+    const aside = await panel()
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String))
+    expect(api.runInject).not.toHaveBeenCalled()
+    expect(within(aside).getByText('Why is the build red?')).toBeDefined()
+    expect(within(aside).getByText('Answering…')).toBeDefined()
+    expect(field).toHaveProperty('value', '')
+    expect(document.activeElement).toBe(field)
+    expect(screen.queryByRole('complementary', { name: 'Session details' }), 'one panel on the right at a time').toBeNull()
+    expect(screen.getByRole('button', { name: 'Side questions' }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('asks with the queue keys too', async () => {
+    vi.mocked(api.runSideAsk).mockResolvedValue(question())
+    open({ turn_in_flight: true, steering: true })
+    await userEvent.type(await box(), '/btw Why is the build red?')
+    await userEvent.keyboard('{Control>}{Shift>}{Enter}{/Shift}{/Control}')
+    await panel()
+    expect(api.runSideAsk).toHaveBeenCalledTimes(1)
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
+  it('shows the server’s refusal word for word and keeps the draft', async () => {
+    const refusal = 'run.side.ask: A side question is still being answered.'
+    vi.mocked(api.runSideAsk).mockRejectedValue(new ApiError(400, refusal, codeInvalidState))
+    open()
+    const field = await box()
+    await userEvent.type(field, '/btw And the tests?')
+    await userEvent.keyboard('{Enter}')
+    expect((await screen.findByRole('alert')).textContent).toContain(refusal)
+    expect(field).toHaveProperty('value', '/btw And the tests?')
+    expect(screen.queryByRole('complementary', { name: 'Side questions' })).toBeNull()
+  })
+
+  it('opens the panel for a bare /btw and asks nothing', async () => {
+    open()
+    const field = await box()
+    await userEvent.type(field, '/btw')
+    // The first Enter picks the suggestion, the second runs it.
+    await userEvent.keyboard('{Enter}{Enter}')
+    expect(await panel()).toBeDefined()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(field).toHaveProperty('value', '')
+  })
+})
+
+describe('the Side questions panel', () => {
+  const history = [
+    question({ id: 'sq_1', asker_member_id: bob.id, question: 'What does totals.go do?', state: 'answered', answer: 'It **sums** the lines.', answered_at: '2026-12-11T10:00:05Z', created_at: '2026-12-11T10:00:00Z' }),
+    question({ id: 'sq_2', question: 'Which tests cover it?', state: 'failed', error: 'claude: the side question timed out after 120s', created_at: '2026-12-11T10:01:00Z' }),
+    question({ id: 'sq_3', question: 'Is the build red?', created_at: '2026-12-11T10:02:00Z' }),
+  ]
+
+  it('lists past questions oldest first, with who asked, the answer, the failure and the one still answering', async () => {
+    vi.mocked(api.runSideList).mockResolvedValue(history)
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
+    const aside = await panel()
+    await waitFor(() => expect(within(aside).getAllByRole('listitem')).toHaveLength(3))
+    const [answered, failed, pending] = within(aside).getAllByRole('listitem')
+    expect(answered!.textContent).toContain('What does totals.go do?')
+    expect(answered!.textContent).toContain('Bob')
+    expect(within(answered!).getByText('sums').tagName).toBe('STRONG')
+    expect(within(answered!).getByRole('button', { name: 'Copy the answer' })).toBeDefined()
+    expect(failed!.textContent).not.toContain('Alice')
+    expect(within(failed!).getByText('claude: the side question timed out after 120s')).toBeDefined()
+    expect(within(pending!).getByText('Answering…')).toBeDefined()
+    expect(within(aside).getByText('Answers come from the conversation so far. Side questions cannot use tools.')).toBeDefined()
+  })
+
+  it('says how to ask when there is nothing yet', async () => {
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
+    const aside = await panel()
+    expect(await within(aside).findByRole('heading', { name: 'No side questions yet' })).toBeDefined()
+    expect(within(aside).getByText('Type /btw and a question in the composer. The agent keeps working, and the question stays out of its conversation.')).toBeDefined()
+    expect(within(aside).queryByText('Answers come from the conversation so far. Side questions cannot use tools.'), 'the note sits under a list').toBeNull()
+  })
+
+  it('reads the list again on a run.side_question event and announces the answer', async () => {
+    vi.mocked(api.runSideList).mockResolvedValueOnce([question()]).mockResolvedValueOnce([question({ state: 'answered', answer: 'A missing import.' })])
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
+    const aside = await panel()
+    expect(await within(aside).findByText('Answering…')).toBeDefined()
+    await act(() => applyEvent(useStore, {
+      id: 'evt_1', seq: 1, time: '2026-12-11T10:00:05Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
+      type: 'run.side_question', payload: { id: 'sq_1', state: 'answered' },
+    }, api))
+    expect(await within(aside).findByText('A missing import.')).toBeDefined()
+    expect(api.runSideList).toHaveBeenCalledTimes(2)
+    expect(within(aside).queryByText('Answering…')).toBeNull()
+    expect(screen.getAllByRole('status').some((region) => region.textContent === 'Side question answered')).toBe(true)
+  })
+
+  it('reads quietly on a server that has no side questions', async () => {
+    vi.mocked(api.runSideList).mockRejectedValue(new ApiError(404, 'run.side.list: method not found: run.side.list', codeMethodNotFound))
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
+    const aside = await panel()
+    expect(await within(aside).findByText('This server has no side questions.')).toBeDefined()
+    expect(within(aside).queryByRole('alert')).toBeNull()
+  })
+
+  it('shows any other read failure word for word', async () => {
+    vi.mocked(api.runSideList).mockRejectedValue(new ApiError(403, 'run.side.list: permission denied'))
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
+    expect((await within(await panel()).findByRole('alert')).textContent).toBe('run.side.list: permission denied')
+  })
+
+  it('closes on Escape and hands the keyboard back to the composer', async () => {
+    open()
+    const field = await box()
+    await userEvent.click(screen.getByRole('button', { name: 'Side questions' }))
+    const close = within(await panel()).getByRole('button', { name: 'Close side questions' })
+    act(() => close.focus())
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('complementary', { name: 'Side questions' })).toBeNull()
+    expect(document.activeElement).toBe(field)
+    expect(screen.getByRole('complementary', { name: 'Session details' }), 'Details comes back').toBeDefined()
+    expect(useStore.getState().route.name, 'the session stays open').toBe('run')
+  })
+
+  it('opens as a side sheet in a row too narrow to dock it, and gives the composer the keyboard back on close', async () => {
+    SizedObserver.width = 736
+    open()
+    const field = await box()
+    await userEvent.click(screen.getByRole('button', { name: 'Side questions' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Side questions' })
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Close side questions' }))
+    expect(screen.queryByRole('dialog', { name: 'Side questions' })).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(field))
+  })
+})
+
+describe('side questions on a phone', () => {
+  it('opens as a bottom sheet from More, and asks with the Ask button', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    SizedObserver.width = 390
+    vi.mocked(api.runSideAsk).mockResolvedValue(question())
+    open({ turn_in_flight: true, steering: true })
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Side questions' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Side questions' })
+    expect(within(sheet).getByRole('heading', { name: 'No side questions yet' })).toBeDefined()
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Close side questions' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Side questions' })).toBeNull())
+
+    await userEvent.type(await box(), '/btw Why is the build red?')
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    expect(within(await screen.findByRole('dialog', { name: 'Side questions' })).getByText('Why is the build red?')).toBeDefined()
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+})
+
+describe('side questions in the store', () => {
+  it('keeps a question asked after a read began that the read does not name', () => {
+    const asked = question({ id: 'sq_2', created_at: '2026-12-11T10:05:00Z' })
+    useStore.getState().upsertSideQuestion(asked)
+    useStore.getState().setSideQuestions('run_1', [question({ state: 'answered', answer: 'Yes.' })])
+    expect(useStore.getState().sideQuestions.run_1!.map((q) => [q.id, q.state])).toEqual([['sq_1', 'answered'], ['sq_2', 'pending']])
+    useStore.getState().upsertSideQuestion({ ...asked, state: 'answered', answer: 'No.' })
+    expect(useStore.getState().sideQuestions.run_1!.map((q) => [q.id, q.state])).toEqual([['sq_1', 'answered'], ['sq_2', 'answered']])
+  })
+
+  it('counts a run.side_question event against its session', async () => {
+    useStore.setState({ runs: {}, workspaces: { [workspace.id]: workspace } })
+    await applyEvent(useStore, { id: 'evt_1', seq: 1, time: '2026-12-11T10:00:05Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'run.side_question', payload: { id: 'sq_1', state: 'pending' } }, api)
+    expect(useStore.getState().sideQuestionEvents.run_1).toBe(1)
+  })
+})

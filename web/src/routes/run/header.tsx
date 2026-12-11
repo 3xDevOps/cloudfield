@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState, type Ref } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
+import { ArrowUpRight, Camera, Copy, Eye, MessageCircleDashed, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -45,6 +45,7 @@ import { requestCardID } from '@/routes/run/requests'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { PanelToggles, arrowHandlers, panelOrder } from '@/routes/run/panels'
+import { sideQuestionsID } from '@/routes/run/side-questions'
 import { isPanelView, runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
@@ -341,7 +342,7 @@ export function MainViewTab({ ref, views, covering, elsewhere, uncover, arrows, 
   )
 }
 
-type FoldPart = 'pile' | 'text' | 'words' | 'name' | 'count' | 'pullRequest' | 'panels' | 'account'
+type FoldPart = 'pile' | 'text' | 'words' | 'name' | 'count' | 'side' | 'pullRequest' | 'panels' | 'account'
 
 /** The multiplayer controls' parts, in the order they fold. */
 const controlParts: FoldPart[] = ['pile', 'words', 'name', 'count']
@@ -425,6 +426,7 @@ export function RunHeader({
   onWorkflow,
   controls,
   pullRequest,
+  sideQuestions,
 }: {
   run: RunRecord
   agentName: string
@@ -456,6 +458,8 @@ export function RunHeader({
   menuAt: MenuPoint | null
   onMenuClose: () => void
   pullRequest: RunPullRequest
+  /** The Side questions panel's toggle, where the session's agent answers side questions. */
+  sideQuestions?: { open: boolean; onToggle: () => void }
 }) {
   const mobile = useIsMobile()
   const [rowRef, row] = useElementSize<HTMLElement>()
@@ -483,13 +487,13 @@ export function RunHeader({
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
   const presence = controls && run.mode === 'acp' && shared
   // The viewer's own login gives way first, then the watchers, the words, the multiplayer controls' words a step at a time,
-  // the pull request, the panel switches, which people use most, and last whose account pays when it is someone else's or
-  // billed per use. Where the row draws no account line, its part frees nothing.
+  // the Side questions toggle, the pull request, the panel switches, which people use most, and last whose account pays
+  // when it is someone else's or billed per use. Where the row draws no account line, its part frees nothing.
   const ownLogin = squeeze && !run.account_login_per_use && accountOwner === null
-  const order: FoldPart[] = ['pile', 'text', 'words', 'name', 'count', 'pullRequest', 'panels']
+  const order: FoldPart[] = ['pile', 'text', 'words', 'name', 'count', 'side', 'pullRequest', 'panels']
   const sequence: FoldPart[] = ownLogin ? ['account', ...order] : [...order, 'account']
   const parts = sequence.filter((part) =>
-    part === 'pullRequest' ? pullRequestShown : part === 'panels' ? panelViews.length > 0 : part === 'account' ? squeeze : part === 'text' || presence)
+    part === 'pullRequest' ? pullRequestShown : part === 'panels' ? panelViews.length > 0 : part === 'account' ? squeeze : part === 'side' ? sideQuestions !== undefined : part === 'text' || presence)
   const fold = useRowFold(
     header,
     row.width,
@@ -503,6 +507,8 @@ export function RunHeader({
     },
   )
   const pullRequestFolded = pullRequestShown && fold.pullRequest !== undefined
+  const sideFolded = sideQuestions !== undefined && fold.side !== undefined
+  const sideItem = sideQuestions && { id: 'side-questions', label: 'Side questions', Icon: MessageCircleDashed, onSelect: sideQuestions.onToggle }
   const level = controlParts.filter((part) => fold[part]).length
   const extra = [
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
@@ -539,6 +545,7 @@ export function RunHeader({
           detailsOpen={detailsOpen}
           onDetails={onDetails}
           onWorkflow={onWorkflow}
+          sideQuestions={sideItem}
           extra={extra}
           pullRequest={pullRequest.status}
         />
@@ -584,6 +591,19 @@ export function RunHeader({
           {/* Held in every tile, so the press that moves the controls here does not move the switches out from under it. */}
           <div aria-hidden={!controls || undefined} inert={!controls} className={cn('flex items-center gap-1', !controls && 'invisible')}>
             {panelViews.length > 0 && <span aria-hidden className="mx-0.5 h-4 w-px bg-seam" />}
+            {sideQuestions && !sideFolded && (
+              <Button
+                variant="ghost"
+                size="icon"
+                label="Side questions"
+                aria-expanded={sideQuestions.open}
+                aria-controls={sideQuestionsID}
+                className={cn(sideQuestions.open && 'bg-hover-chrome text-text')}
+                onClick={sideQuestions.onToggle}
+              >
+                <MessageCircleDashed />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon"
@@ -602,6 +622,7 @@ export function RunHeader({
               extra={[
                 ...(narrow ? [{ id: 'workflow', label: 'Session tree', Icon: Network, onSelect: onWorkflow }] : []),
                 ...(narrow || pullRequestFolded ? pullRequest.more : []),
+                ...(sideItem && sideFolded ? [sideItem] : []),
                 ...extra,
               ]}
               at={menuAt}

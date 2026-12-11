@@ -89,6 +89,7 @@ import type {
   RoomPostResult,
   RunInputRespondResult,
   RoomStatusResult,
+  SideQuestion,
   SlackLinkResult,
   SlackStatusResult,
   SlackUnlinkResult,
@@ -771,6 +772,12 @@ export const api = {
       ...(opts?.steer ? { steer: true } : {}),
       ...opts?.lease,
     }),
+  /** Answers at once with the question pending; a `run.side_question` event says when the answer lands. */
+  runSideAsk: (runID: string, question: string, idempotencyKey: string) =>
+    call<{ side_question: SideQuestion }>('run.side.ask', { run_id: runID, question, idempotency_key: idempotencyKey }).then((r) => r.side_question),
+  /** The session's newest 100 side questions, oldest first. */
+  runSideList: (runID: string) =>
+    call<{ side_questions: SideQuestion[] }>('run.side.list', { run_id: runID }).then((r) => r.side_questions),
   roomImage: async (runID: string, messageID: string, index: number, signal?: AbortSignal): Promise<Blob> =>
     (await getResponse(`/run/${encodeURIComponent(runID)}/messages/${encodeURIComponent(messageID)}/attachments/${index}`, signal)).blob(),
   /** `always` goes only with a permission request's allow_once option, on a server with the auto-allow feature. */

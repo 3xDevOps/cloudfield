@@ -732,11 +732,13 @@ someone else watches or controls, then the state and its
 reason, then one primary action for the session's state, the panel switches
 (Changes, Files, Browser and an Enhanced session's Terminal), ghost icon
 buttons drawn `secondary` while their panel is open, a 1px `--seam` divider,
-a **Details** toggle and **More**; destructive verbs stay last in **More**,
+a **Side questions** toggle where the agent answers side questions, a
+**Details** toggle and **More**; destructive verbs stay last in **More**,
 behind their existing gates and confirmations. A row too narrow for all of
 it first drops the line naming your own login, then folds the multiplayer
 controls' watchers, then the state's label to its dot, then the controls'
-words, then the pull request into **More**, then the switches into one ghost
+words, then the **Side questions** toggle and then the pull request into
+**More**, then the switches into one ghost
 **Panels** icon button, and only then lets the line naming who else pays
 truncate. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled

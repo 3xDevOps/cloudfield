@@ -1144,6 +1144,19 @@ export interface RoomPostResult {
   not_delivered?: string
 }
 
+/** A question asked beside an Enhanced session's conversation, which never enters it. */
+export interface SideQuestion {
+  id: string
+  run_id: string
+  asker_member_id: string
+  question: string
+  answer?: string
+  state: 'pending' | 'answered' | 'failed'
+  error?: string
+  created_at: string
+  answered_at?: string
+}
+
 export interface RoomDecideResult {
   message: RoomMessage
   receipt?: RoomDeliveryReceipt

@@ -908,7 +908,8 @@ on a teammate's; a removed login is named by its id. The line and its
 badge hide while the on-screen keyboard is up.
 
 **More** opens with a **Views** group (Trace, Files, Browser, **Session
-details**, **Session tree**, **Search…**, **Assistant**), then the session's
+details**, **Session tree**, **Side questions** where the agent answers them,
+**Search…**, **Assistant**), then the session's
 commands, Captures and Raw events. A view opened from there joins the tabs
 while it shows. The views stay reachable while a command runs. Close, Stop
 and Delete are the same commands, with the same confirmations, as on
@@ -1533,8 +1534,8 @@ A panel docked beside other content decides from room, not from the
 viewport. `minReadableWidth` (560px, `src/lib/breakpoints.ts`) is the width
 a session's content keeps beside one. The assistant docks only while `main` keeps
 it, and otherwise floats over `main` ([Assistant panel](#assistant-panel)).
-The session's Details and Subagent inspectors dock only in a tile that is alone
-on screen, and only while the session's row,
+The session's Details, Subagent and Side questions inspectors dock only in a
+tile that is alone on screen, and only while the session's row,
 measured with `useElementSize` and with the inspector inside it, holds the
 inspector plus that width; otherwise they open as overlays
 ([Details](#details)). Measuring the row with the inspector inside it means
@@ -4160,10 +4161,11 @@ order:
    shows only its dot, still read out.
 4. The multiplayer controls' words, in three steps: short words, then none,
    then no countdown ([Multiplayer controls](#multiplayer-controls)).
-5. The pull request and its **+N PRs**, which move into **More**, as they do
+5. The **Side questions** toggle, which moves into **More**.
+6. The pull request and its **+N PRs**, which move into **More**, as they do
    under 560px.
-6. The panel switches, which become one **Panels** menu button.
-7. The account line on another member's account or a login billed per
+7. The panel switches, which become one **Panels** menu button.
+8. The account line on another member's account or a login billed per
    use, which then truncates to what the row has left; under 800px, where
    the per-use badge ("Per use · yours") names who pays instead, the badge
    keeps only its coins, with the same tooltip and accessible name.
@@ -4217,8 +4219,10 @@ The actions, in order:
    the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
 2. The [panel switches](#panels), then a 1px seam.
-3. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
-4. **More** (`components/run-actions.tsx`, an icon button): every
+3. **Side questions**, where the session answers them
+   ([Side questions](#side-questions)), filled while the panel is open.
+4. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
+5. **More** (`components/run-actions.tsx`, an icon button): every
    session verb from `lib/commands.ts` except **Send a message to the agent…**,
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
@@ -5239,7 +5243,8 @@ once that one settles, so the last pick wins; it is dropped if the agent
 refused the change before it, whose error stays at the composer.
 Picking a model closes the picker; picking an effort leaves it open. An agent that offers an effort option and no model
 option gets the effort as a menu of its own. Selections use
-`run.acp.set_option`; `/` completes the agent's commands and `@` paths from
+`run.acp.set_option`; `/` completes the agent's commands, led by the
+dashboard's own `/btw` ([Side questions](#side-questions)), and `@` paths from
 the Files tree cache. It closes with one line of reason while switching, for a
 Background session, while connecting, or while the controller has a pending
 request (keeping **Interrupt**). An authorized non-controller can **Send**
@@ -7308,6 +7313,48 @@ gathered for 1.5 seconds from the first, then up to three are read, Needs
 you and Failed first. Only Working dots pulse, and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
+
+### Side questions
+
+`routes/run/side-questions.tsx` draws
+[side questions](enhanced-sessions.md#side-questions); `store/side-questions.ts`
+holds them. They show where `server.info` lists the `side-questions` feature
+and the session's ACP state has `side_questions`: the composer's `/` menu then
+leads with the dashboard's own `/btw`, dropping an agent command of that name,
+and the header gains the **Side questions** toggle.
+
+A draft that is `/btw` or starts with `/btw ` never reaches the agent. `Enter`,
+the pill, which reads **Ask**, and `Mod+Shift+Enter` call `run.side.ask` under
+the draft's idempotency key, with no lease and no moderation; it posts nothing
+to the room and stays out of the prompt history. Success clears the draft and
+opens the panel with the pending question from the result; a refusal shows at
+the composer word for word and keeps the draft. A bare `/btw` only opens the
+panel.
+
+The panel takes the subagent inspector's place and rules: a 448px
+`complementary "Side questions"` while the row holds it plus
+`minReadableWidth`, else a side sheet, and a bottom sheet on phones, each a
+`dialog "Side questions"`. It and the inspector close each other, Details gives
+way to either and comes back, and an inline panel squeezed by the assistant
+docking closes. Which session's panel is open (`sideQuestionsPanel`) lives in
+the tab only, never in `aether.ui` or the address. Opening it reads
+`run.side.list`, and while it is open a `run.side_question` event, which
+carries no text, reads it again.
+
+Questions run oldest first, scrolled to the newest: a `MessageRow` bubble
+naming the asker when it is not the viewer, then **Answering…** on the live
+row, the answer as Markdown with **Copy the answer**, or a failed `Callout`
+with the server's error. A polite status region says "Side question answered"
+or why not. An empty list shows "No side questions yet"; a server without
+`run.side.list` reads "This server has no side questions." Under the list:
+"Answers come from the conversation so far. Side questions cannot use tools."
+
+The inline panel slides in from the right on the sheet role, two frames after
+it mounts, only when the viewer opened it in this tab; shown again by a
+session switch it appears at once, and it leaves at once. A question or answer
+that arrives while it shows plays `animate-entrance`. `Esc` closes it before it
+leaves the session, and closing hands the keyboard back to the composer, except
+on a phone, where focus returns to the opener.
 
 ### Captures
 
@@ -11176,7 +11223,7 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `[` / `]` | run | Show the previous or next session view in the focused tile: on a desktop its main views, Chat and Trace on an Enhanced session or Terminal and Chat on a Standard one; on a phone every view. Views another tab holds are skipped |
 | `⌘.` / `Ctrl+.` | run | Show or hide session details |
 | `c` | run | Message the agent: the session's Chat composer when Chat is on screen, else the focused tile's one-line field |
-| `Esc` | run | Close the subagent inspector, else restore the tiles from maximize, else leave for the board |
+| `Esc` | run | Close the subagent inspector or the Side questions panel, else restore the tiles from maximize, else leave for the board |
 | `⌘\` / `Ctrl+\` | run | Split the focused tile right; works from a field, and a terminal keeps `Ctrl+\` |
 | `⌘Shift+\` / `Ctrl+Shift+\` | run | Split the focused tile down |
 | `⌘1` to `⌘9` / `Ctrl+1` to `Ctrl+9` | run | Focus a tile by its place in reading order, from a field or a terminal too; with two or more tiles |
