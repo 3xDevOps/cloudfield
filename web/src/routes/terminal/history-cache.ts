@@ -1,5 +1,6 @@
 import { storedRow, type FrozenTerminal } from '@/components/terminal-presentation'
 import { api, type Api } from '@/lib/api'
+import { keptInBrowser, terminalHistoryDatabase } from '@/lib/snapshot-cache'
 import type { TerminalHistoryLine } from '@/lib/types'
 import { useStore, type RootState } from '@/store'
 
@@ -102,10 +103,10 @@ function queueStorage<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 function database(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  if (typeof indexedDB === 'undefined' || keptInBrowser(useStore.getState()) === false) return Promise.resolve(null)
   if (!databasePromise) {
     const { promise, resolve, reject } = Promise.withResolvers<IDBDatabase>()
-    const request = indexedDB.open('aether-terminal-history', 1)
+    const request = indexedDB.open(terminalHistoryDatabase, 1)
     let blocked = false
     request.onupgradeneeded = () => {
       const db = request.result

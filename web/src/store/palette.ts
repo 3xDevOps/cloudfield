@@ -1,4 +1,4 @@
-import { androidGateway, capability } from '@/lib/capability'
+import { keptInBrowser } from '@/lib/snapshot-cache'
 import type { Command } from '@/lib/commands'
 import type { CloseOutcome, LinearLink, RunCloseCheck, WatchTarget } from '@/lib/types'
 import { readClosedLaunchDrafts, saveClosedLaunchDrafts, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
@@ -62,7 +62,7 @@ export interface PaletteSlice {
 }
 
 /** Drafts stay in memory on the Android app's gateway and until the gateway is known. */
-const storable = (state: RootState) => state.capabilities !== null && !androidGateway(capability(state.capabilities))
+const storable = (state: RootState) => keptInBrowser(state) === true
 
 export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
   // Another tab may have changed the stored list, so every change starts from it.
