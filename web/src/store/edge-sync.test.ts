@@ -256,9 +256,11 @@ describe('the connection state on a link through an edge', () => {
     const snapshot = `aether.snapshot.v1:${window.location.origin}`
     const drafts = ['aether.launch-draft.v1:server%2Falice', 'aether.launch-drafts.closed.v1:server%2Falice']
     for (const key of [snapshot, ...drafts]) localStorage.setItem(key, '{}')
-    const store = createRootStore()
-    store.getState().setIdentityKey('server/alice')
     const named = { gateway: 'local' as const, methods: ['*'], ws: ['events'], local: ['link.status', 'link.repo'] }
+    const store = createRootStore()
+    // As a snapshot an earlier launch on a fresh port saved at this origin paints them.
+    store.getState().setCapabilities({ ...named, fresh_port: true })
+    store.getState().setIdentityKey('server/alice')
     const stop = connect(store, fakeApi({ capabilities: vi.fn(async () => named), localLinkStatus: vi.fn(async () => ({ ...edgeLink, edge_url: '' })), serverInfo: vi.fn(() => Promise.reject(new ApiError(503, 'server.info: server unreachable: refused', -32004))) }))
     await vi.waitFor(() => expect([snapshot, ...drafts].map((key) => localStorage.getItem(key))).toEqual([null, null, null]))
     expect(store.getState().hydrated).toBe(false)
