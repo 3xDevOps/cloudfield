@@ -22,11 +22,12 @@ import (
 // outlives Claude Code's own cleanup, and that restoring one after /clear
 // charges only what the agent spends after it.
 func (r *realAgents) keepCases(ctx context.Context, t *testing.T) {
-	// Not parallel: every Claude Code that starts in the member's home reads
-	// and writes the one .last-cleanup, so another session's sweep that
-	// listed the projects before these files were written can mark the
-	// cleanup done after the case removed the mark.
-	t.Run("claude-background-keeps-a-31-day-old-transcript", func(t *testing.T) {
+	// Claude Code 2.1.308 sweeps only in an interactive session, 5 s after its
+	// first prompt; a headless one never does, so the case runs a Standard
+	// session. Not parallel: a sibling's sweep that listed the projects before
+	// these files were written could mark the cleanup done after the case
+	// removed the mark.
+	t.Run("claude-standard-cleanup-keeps-a-31-day-old-transcript", func(t *testing.T) {
 		claude := filepath.Join(r.e.dataDir, "homes", string(r.e.ada.id), ".claude")
 		projects := filepath.Join(claude, "projects", "-cloudfield-keep")
 		if err := os.MkdirAll(projects, 0o700); err != nil {
@@ -48,11 +49,10 @@ func (r *realAgents) keepCases(ctx context.Context, t *testing.T) {
 		if err := os.Remove(filepath.Join(claude, ".last-cleanup")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatal(err)
 		}
-		a := &realAgentRun{srv: r.srv, ctrl: r.ctrl, model: r.model, workspace: string(r.e.ws.ID), agent: "claude", mode: domain.LaunchHeadless, marker: "real-agent-claude-keep"}
+		a := &realAgentRun{srv: r.srv, ctrl: r.ctrl, model: r.model, workspace: string(r.e.ws.ID), agent: "claude", mode: domain.LaunchTUI, marker: "real-agent-claude-keep"}
 		turn := a.marker + "/turn"
 		r.model.script(turn, step{command: reportCommand("success", turn)})
 		r.launch(t, a, tagged(turn)+" do the scripted step.")
-		a.waitFor(ctx, t, "the run to finish", func() bool { return domain.RunStatus(a.get(t).Status).Terminal() })
 		a.waitFor(ctx, t, "Claude Code's cleanup to remove the 4000-day-old transcript", func() bool {
 			_, err := os.Stat(expired)
 			return errors.Is(err, fs.ErrNotExist)
