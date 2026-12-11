@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -258,6 +259,7 @@ func (d Definition) Profile() Profile {
 		p.VMState = slices.Clone(registered.VMState)
 		p.Conversations = slices.Clone(registered.Conversations)
 		p.ConversationFiles = slices.Clone(registered.ConversationFiles)
+		p.ConversationID = registered.ConversationID
 		p.VMCacheEnv = maps.Clone(registered.VMCacheEnv)
 		p.LoginBroker = registered.LoginBroker
 		if p.ACPMode == "" {
@@ -347,6 +349,9 @@ type Profile struct {
 	// SessionPlaceholder being its id. Deleting a session removes them.
 	// Empty for a CLI whose conversation Cloudfield cannot name on disk.
 	ConversationFiles []string
+	// ConversationID matches every id the CLI gives a conversation. Deleting
+	// a session removes nothing for an id it does not match, or when it is nil.
+	ConversationID *regexp.Regexp
 	// VMCacheEnv names variables that point the CLI, in a session VM, at a
 	// directory of the member's tool caches for files it makes again when
 	// they are missing, such as a native module it unpacks at its start.
@@ -460,6 +465,10 @@ type AccountConfig struct {
 	Legacy string
 }
 
+// uuidID matches a lowercase UUID, the form of every conversation id Claude
+// Code, Codex, pi and oh-my-pi make.
+var uuidID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 // codexRollout is a Codex transcript's name. Its time is spelled out so that
 // an id never matches the end of another conversation's id.
 const codexRollout = "rollout-????-??-??T??-??-??-" + SessionPlaceholder + ".jsonl"
@@ -536,6 +545,7 @@ var profiles = map[string]Profile{
 		UpdateScript:        withAdapterUpdate("claude update", claudeACP),
 		Conversations:       []string{".claude/projects", ".claude/file-history"},
 		ConversationFiles:   []string{".claude/projects/*/" + SessionPlaceholder + ".jsonl", ".claude/projects/*/" + SessionPlaceholder, ".claude/file-history/" + SessionPlaceholder},
+		ConversationID:      uuidID,
 	},
 	"codex": {
 		Name:         "codex",
@@ -566,6 +576,7 @@ var profiles = map[string]Profile{
 		NPMPackage:         "@openai/codex",
 		Conversations:      []string{".codex/sessions", ".codex/archived_sessions"},
 		ConversationFiles:  []string{".codex/sessions/*/*/*/" + codexRollout, ".codex/archived_sessions/" + codexRollout},
+		ConversationID:     uuidID,
 		// --prefix keeps the install inside the member's persistent home.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @openai/codex; else echo \"npm is not in this environment's PATH, and codex installs through npm\" >&2; false; fi",
 		LoginCommand:  "codex login --device-auth",
@@ -602,6 +613,7 @@ var profiles = map[string]Profile{
 		// An id holds no "_", so the one after the time is the whole id.
 		Conversations:     []string{".pi/agent/sessions"},
 		ConversationFiles: []string{".pi/agent/sessions/*/*_" + SessionPlaceholder + ".jsonl"},
+		ConversationID:    uuidID,
 	},
 	// omp is a fork of pi and takes the same extension. It has a
 	// permission prompt of its own, which --auto-approve bypasses.
@@ -642,6 +654,7 @@ var profiles = map[string]Profile{
 		// tool output.
 		Conversations:     []string{".omp/agent/sessions", ".omp/agent/blobs"},
 		ConversationFiles: []string{".omp/agent/sessions/*/*_" + SessionPlaceholder, ".omp/agent/sessions/*/*_" + SessionPlaceholder + ".jsonl*"},
+		ConversationID:    uuidID,
 	},
 	"opencode": {
 		Name:            "opencode",

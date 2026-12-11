@@ -567,7 +567,7 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
 					home = r.AccountMember()
 				}
-				if err := s.cfg.Homes.RemoveConversation(home, profile.ConversationFiles, harness.SessionPlaceholder, id); err != nil {
+				if err := s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt); err != nil {
 					return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
 				}
 			}
