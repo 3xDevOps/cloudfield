@@ -530,6 +530,9 @@ func (s *Service) validateInput(ctx context.Context, in *MessageInput) error {
 	if len(in.Body) > s.cfg.BodyLimit || strings.TrimSpace(in.Body) == "" && (in.Kind != store.RoomMessageSteerRequest || len(in.Attachments) == 0) {
 		return fmt.Errorf("%w: body is required unless steering with attachments, and must not exceed %d bytes", ErrInvalidRequest, s.cfg.BodyLimit)
 	}
+	if strings.ContainsRune(in.Body, 0) {
+		return fmt.Errorf("%w: body must not contain a NUL byte", ErrInvalidRequest)
+	}
 	if len(in.IdempotencyKey) > s.cfg.IdempotencyBytes {
 		return fmt.Errorf("%w: idempotency key is too long", ErrInvalidRequest)
 	}
