@@ -5,6 +5,7 @@ import { SettingsRoute } from '@/routes/settings'
 import { categories, entries, visibleEntries } from '@/routes/settings/registry'
 import { ServerSection } from '@/routes/settings/server'
 import { createRootStore, useStore, type RootState } from '@/store'
+import { saveSnapshot } from '@/lib/snapshot-cache'
 import { runLabel } from '@/lib/status'
 import { toRecord } from '@/store/runs'
 import { alice, bob, fakeApi, run, serverInfo, serverUpdateStatus, updateStatus, workspace } from '@/test/fixtures'
@@ -413,9 +414,9 @@ describe('settings view', () => {
     })
     afterEach(() => vi.unstubAllGlobals())
 
-    it('is the last section and resets only after confirmation', async () => {
+    it('is the last section, resets only after confirmation and keeps no saved state across the reload', async () => {
       const client = fakeApi()
-      seed({ capabilities: { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] } })
+      seed({ identityKey: 'server/alice', capabilities: { ...localCaps, local: [...(localCaps.local ?? []), 'link.repo', 'link.reset'] } })
       render(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
 
       const headings = screen.getAllByRole('heading', { level: 3 })
@@ -426,6 +427,9 @@ describe('settings view', () => {
       fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Clear local state' }))
       await waitFor(() => expect(reload).toHaveBeenCalled())
       expect(client.localLinkReset).toHaveBeenCalledTimes(1)
+      // What the reload's pagehide saves.
+      saveSnapshot(useStore)
+      expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
     })
 
     it('keeps the refusal on screen and does not reload', async () => {
