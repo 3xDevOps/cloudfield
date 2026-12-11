@@ -363,6 +363,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
+	if err = legacyHome(run, run.AccountMember()); err != nil {
+		return fmt.Errorf("%w; launch a new session", err)
+	}
 	if err = s.cfg.Store.ClaimRunSandbox(ctx, run); err != nil {
 		return err
 	}
