@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,4 +88,50 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRan("setup\nmain\nmain")
+}
+
+// TestKVMTheEndOfAHaltedVMFreezesItsSession halts a session VM whose writer
+// still runs, as the disk guard does, then boots it for capture: the
+// session comes back frozen, so the writer does not run on past its end and
+// the capture's commit holds what it wrote before the halt.
+func TestKVMTheEndOfAHaltedVMFreezesItsSession(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wshaltcap")
+	base := h.workspace(t, ws, 10)
+	key := fmt.Sprintf("run-vmhc-%x", time.Now().Unix())
+	h.session(t, ws, key, base)
+	run, ctx := domain.RunID(key), t.Context()
+	h.sh(t, key, "date +%s%N > tick; (while :; do date +%s%N > tick.new && mv tick.new tick; sleep 0.05; done) >/dev/null 2>&1 &")
+	tick := func() string {
+		t.Helper()
+		got, err := h.git.FilesRead(ctx, ws, run, "", "tick", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got.Content)
+	}
+	if err := h.e.halt(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
+	if err := rt.BootForCapture(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rt.EndCapture(id) })
+	if rec, err := h.e.load(key); err != nil || !rec.Frozen {
+		t.Fatalf("the session of a halted VM booted for capture reads frozen %v, %v; want frozen", rec != nil && rec.Frozen, err)
+	}
+	frozen := tick()
+	time.Sleep(300 * time.Millisecond)
+	if now := tick(); now != frozen {
+		t.Fatalf("a halted VM booted for capture runs its session on: tick %q then %q", frozen, now)
+	}
+	commit, err := h.git.CommitAll(runtime.ForCapture(ctx), run, "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil)
+	if err != nil || commit == "" {
+		t.Fatalf("commit of a halted VM booted for capture = %q, %v", commit, err)
+	}
+	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
+	if got := hostGit(t, store, "show", commit+":tick"); got != strings.TrimSpace(frozen) {
+		t.Fatalf("the capture's commit holds tick %q, want %q", got, frozen)
+	}
 }

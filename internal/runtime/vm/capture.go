@@ -20,8 +20,8 @@ var captureMain = []string{"/bin/sh", "-c", "exec sleep infinity"}
 // served as in any boot. A saved VM is restored instead, as its saved memory
 // may hold writes its disks do not, with its session frozen, and cold-starts
 // only when the restore fails. A VM that runs with its vCPUs stopped, as the disk guard or a
-// failed save leaves it, only has them started. Either way its session's
-// processes stay frozen if they were.
+// failed save leaves it, has them started, with its session frozen. Either
+// way its session's processes stay frozen if they were.
 func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
 		return v.notHere("capture")
@@ -61,8 +61,14 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 	}
 	defer unlock()
 	if r.vms.halted(ctx, key) {
-		if err := r.vms.resumeGuest(ctx, rec); err != nil {
+		if err = r.vms.resumeGuest(ctx, rec); err != nil {
 			return fmt.Errorf("vm runtime: start the vCPUs of VM %s for capture: %w", key, err)
+		}
+		if rec, err = r.vms.load(key); err == nil && !rec.Frozen && len(rec.CheckoutDisks) > 0 {
+			err = r.vms.freezeSession(ctx, rec)
+		}
+		if err != nil {
+			return fmt.Errorf("vm runtime: freeze the session of VM %s for capture: %w", key, err)
 		}
 		return nil
 	}

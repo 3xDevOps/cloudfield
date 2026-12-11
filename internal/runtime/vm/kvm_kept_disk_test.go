@@ -101,3 +101,31 @@ func TestKVMRemovalKeepsADiskWhoseFinalCommitFailed(t *testing.T) {
 		t.Fatalf("RemoveRunCheckout = %v, want the commit's error %q", err, commitErr)
 	}
 }
+
+// TestKVMAStashKeepsTheCheckoutDisk ends a session whose agent stashed its
+// work: the final commit carries nothing of it, the guest's check finds the
+// stash, and the removal keeps the disk and names it.
+func TestKVMAStashKeepsTheCheckoutDisk(t *testing.T) {
+	h, key, run := keptSession(t, "stash")
+	h.sh(t, key, "echo parked > parked.txt && git add parked.txt && git -c user.name=Agent -c user.email=agent@localhost stash -q")
+	h.finish(t, key)
+
+	if _, err := h.git.CommitAll(t.Context(), run, "aether: a task", keptMember, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.git.PublishRunBranch(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.git.CheckUncarried(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.destroy(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+
+	err := h.git.RemoveRunCheckout(t.Context(), run)
+	h.assertDiskKept(t, key, err)
+	if !strings.Contains(err.Error(), `a stash ("stash@{0}")`) {
+		t.Fatalf("RemoveRunCheckout = %v, want it to name the stash", err)
+	}
+}
