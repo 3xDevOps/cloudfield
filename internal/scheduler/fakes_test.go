@@ -479,6 +479,10 @@ func (r *fakeRuntime) Exec(ctx context.Context, id runtime.ID, argv []string, wo
 		r.execBudget.Store(int64(time.Until(d)))
 	}
 	if handler == nil {
+		// A supervisor booted with no agent command says it runs a shell.
+		if c, err := r.get(id); err == nil && len(argv) == 5 && argv[3] == "aether-state" && len(c.spec.Command) == 4 && c.spec.Command[3] == "aether-run-supervisor" {
+			return 0, "shell\n", stderr, nil
+		}
 		return 0, "", stderr, nil
 	}
 	// Docker's Exec answers ctx.Err() when the deadline passes under a

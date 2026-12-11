@@ -322,6 +322,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		reopened gitengine.Reopened
 		open     *standardOpen
 		line     string
+		shell    string
 		// rode is told whether the held message that rides the boot command
 		// as its prompt (riding) reached an agent that kept running.
 		rode   = func(bool) {}
@@ -420,7 +421,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		// agent only in front of a message a person sent it.
 		note := s.newSandboxLine(run, reopened, false)
 		line = strings.TrimPrefix(note, fromCloudfield)
-		var boot, prompt, shell string
+		var boot, prompt string
 		if profile.ResumeTakesPrompt() {
 			if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
 				prompt = note + "\n\n" + prompt
@@ -511,7 +512,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, line)
 	}
 	s.startSupervision(entry)
-	s.syncWoken(ctx, entry)
+	if shell == "" || s.shellStarted(ctx, cid) {
+		s.syncWoken(ctx, entry)
+	}
 	// An Enhanced agent takes the messages held for it once its
 	// conversation has opened.
 	s.acp.afterOpening(run.ID, func() { s.unpark(run.ID) })

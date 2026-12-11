@@ -3,11 +3,13 @@ package scheduler
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // withoutSandbox launches a Standard session that records conversation
@@ -83,6 +85,31 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 	}
 	if state := e.sched.Sleep(row.ID); state.ConversationError != why || state.ConversationResumable {
 		t.Fatalf("the session's record = %+v, want the agent not running and no Resume", state)
+	}
+}
+
+// Docker's setup gate starts a sandbox's command up to a poll after Start
+// returns, so the login shell a new sandbox boots may not have written its
+// state when the build first reads the terminal. That is not the agent
+// running: the session still says why no agent runs.
+func TestAShellNotYetStartedIsNotReadAsTheAgent(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	failedStart(t, e, ended.ID)
+	var reads atomic.Int32
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, supervisorStateFile) && reads.Add(1) > 1 {
+			return 0, "shell\n", nil
+		}
+		return 0, "", nil
+	}
+	e.rt.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), ended.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume after the failed start: %v", err)
+	}
+	if got, want := e.sched.Sleep(ended.ID).ConversationError, "no conversation was recorded"; got != want {
+		t.Fatalf("the rebuilt session says %q, want %q", got, want)
 	}
 }
 
