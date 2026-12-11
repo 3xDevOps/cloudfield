@@ -530,17 +530,17 @@ func TestAKeptFrozenSandboxResumedAfterARestartIsNotPaused(t *testing.T) {
 	}
 }
 
-// A wake after a kept frozen sandbox did not start thaws that sandbox with
-// the agent it kept: starting the container again would run its first task
-// again. A wake whose reattach fails freezes it again, and one that works
-// leaves nothing of the end the resume reopened the session from.
-func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
+// failedKeptResume closes a Standard session with its sandbox kept frozen,
+// restarts the server and resumes the session on a runtime that cannot thaw
+// that sandbox, which leaves the session open and asleep in it. process
+// reports whether the container still runs the agent it kept, and its state.
+func failedKeptResume(t *testing.T) (e *testEnv, s2 *Scheduler, pty *fakePTY, run *domain.Run, container *fakeContainer, process func() (bool, string)) {
+	t.Helper()
+	e = newTestEnv(t, func(cfg *Config) {
 		cfg.RunContainerTTL = time.Hour
 	})
 	ctx := t.Context()
-	run, container := e.launchFake(t, "thaw on wake")
+	run, container = e.launchFake(t, "thaw on wake")
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
@@ -549,7 +549,8 @@ func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
 		t.Fatalf("Close scheduler: %v", err)
 	}
 	rt := &resumeFailureRuntime{Runtime: e.rt, resumeErr: errors.New("runtime resume unavailable")}
-	s2 := e.newScheduler(t, rt, newFakePTY())
+	pty = newFakePTY()
+	s2 = e.newScheduler(t, rt, pty)
 	t.Cleanup(func() { _ = s2.Close() })
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
@@ -560,12 +561,31 @@ func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
 	container.mu.Lock()
 	kept := container.done
 	container.mu.Unlock()
-	process := func() (bool, string) {
+	process = func() (bool, string) {
 		container.mu.Lock()
 		defer container.mu.Unlock()
 		return container.done == kept, container.state
 	}
 	rt.resumeErr = nil
+	return e, s2, pty, run, container, process
+}
+
+func annotations(pty *fakePTY) []fakeInject {
+	pty.mu.Lock()
+	defer pty.mu.Unlock()
+	return slices.Clone(pty.annotations)
+}
+
+// A wake after a kept frozen sandbox did not start thaws that sandbox with
+// the agent it kept: starting the container again would run its first task
+// again. A wake whose reattach fails freezes it again, and one that works
+// leaves nothing of the end the resume reopened the session from, tells
+// nobody that the session's processes stopped, and still ends the session
+// when its agent exits.
+func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
+	t.Parallel()
+	e, s2, pty, run, container, process := failedKeptResume(t)
+	ctx := t.Context()
 
 	e.rt.mu.Lock()
 	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
@@ -582,6 +602,7 @@ func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
 	e.rt.mu.Lock()
 	e.rt.attachHook = nil
 	e.rt.mu.Unlock()
+	notes := len(annotations(pty))
 	if err := s2.WakeRun(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatalf("WakeRun: %v", err)
 	}
@@ -590,6 +611,76 @@ func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
 	}
 	if sandbox := s2.Sandbox(run.ID); sandbox.State != protocol.SandboxAwake || sandbox.EndedBefore != "" {
 		t.Fatalf("sandbox after the wake = %+v; want it awake and no longer reopened from an end", sandbox)
+	}
+	if got := annotations(pty); len(got) != notes {
+		t.Fatalf("terminal notes after the thaw = %+v; want none", got[notes:])
+	}
+	container.exitNow(0)
+	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
+}
+
+// A session closed again after its kept sandbox did not start, and resumed,
+// carries on in that sandbox with the agent it kept, as any kept frozen
+// sandbox does, and its terminal reads no note that its processes are gone.
+func TestAResumeAfterAFailedResumeAndACloseThawsTheKeptSandbox(t *testing.T) {
+	t.Parallel()
+	e, s2, pty, run, _, process := failedKeptResume(t)
+	ctx := t.Context()
+	if err := s2.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	notes := len(annotations(pty))
+	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Relaunch: %v", err)
+	}
+	if same, state := process(); !same || state != "running" {
+		t.Fatalf("after the resume: same process %v, state %q; want the kept process thawed", same, state)
+	}
+	if got := annotations(pty); len(got) != notes {
+		t.Fatalf("terminal notes after the resume = %+v; want none", got[notes:])
+	}
+}
+
+// A server restart after a kept sandbox did not start leaves that sandbox
+// frozen, open or closed again, and the next wake or resume thaws the agent
+// it kept: stopping the container would kill that agent, and starting it
+// again would run its first task again.
+func TestAKeptSandboxThatDidNotStartStaysFrozenAcrossARestart(t *testing.T) {
+	t.Parallel()
+	for name, closed := range map[string]bool{"open": false, "closed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, s2, _, run, container, process := failedKeptResume(t)
+			ctx := t.Context()
+			if closed {
+				if err := s2.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+					t.Fatalf("CloseRun: %v", err)
+				}
+			}
+			if err := s2.Close(); err != nil {
+				t.Fatalf("Close scheduler: %v", err)
+			}
+			s3 := e.newScheduler(t, e.rt, newFakePTY())
+			t.Cleanup(func() { _ = s3.Close() })
+			if err := s3.recoverRuns(ctx); err != nil {
+				t.Fatalf("recoverRuns: %v", err)
+			}
+			if got := container.currentState(); got != "paused" {
+				t.Fatalf("container after the restart = %q, want it still frozen", got)
+			}
+			var err error
+			if closed {
+				_, err = s3.Relaunch(ctx, run.ID, e.member.ID)
+			} else {
+				err = s3.WakeRun(ctx, run.ID, e.member.ID)
+			}
+			if err != nil {
+				t.Fatalf("wake or resume after the restart: %v", err)
+			}
+			if same, state := process(); !same || state != "running" {
+				t.Fatalf("after the restart: same process %v, state %q; want the kept process thawed", same, state)
+			}
+		})
 	}
 }
 

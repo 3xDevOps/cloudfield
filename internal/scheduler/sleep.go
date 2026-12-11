@@ -411,9 +411,10 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 }
 
 // noteWake tells the session's terminal and conversation how it woke. A VM
-// halted with its agent attached only ran on, which is not noted.
+// halted with its agent attached, or a thawed container, only ran on, which
+// is not noted.
 func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
-	if how.held {
+	if how.held || how.thawed {
 		return
 	}
 	text := how.notice()
@@ -634,12 +635,8 @@ func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, e
 				return woke{}, err
 			}
 		}
-		s.mu.Lock()
-		entry.paused = false
-		entry.sleepGen++
-		s.mu.Unlock()
-		s.startSupervision(entry)
-		return woke{closed: closed}, nil
+		s.superviseWoken(entry)
+		return woke{thawed: true}, nil
 	}
 	how := woke{closed: closed}
 	if closed {

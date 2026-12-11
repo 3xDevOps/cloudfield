@@ -28,6 +28,9 @@ type woke struct {
 	restored bool
 	running  bool
 	held     bool
+	// thawed is a kept Standard container a failed resume left frozen,
+	// thawed with every process it had.
+	thawed bool
 	// restoreErr is why a VM's saved state could not be restored, so it
 	// started again from its disks.
 	restoreErr error
