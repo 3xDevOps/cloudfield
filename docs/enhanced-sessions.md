@@ -47,8 +47,8 @@ in **New session** or in the **Default mode** select on the **Agents** page, and
 agent, mode and model on the server, so every device starts from them
 ([Saved launch choices](teams.md#saved-launch-choices)). For an agent with no remembered mode, **New session** starts on Enhanced when the agent's Enhanced mode is installed, and on Standard
 otherwise; `cfd session` and the connector do so
-whenever no mode is named. **New session** lists Enhanced first and marks it
-**Recommended**. Before an agent's Enhanced mode is installed, **Set up**
+whenever no mode is named. **New session** lists Enhanced first. Before an
+agent's Enhanced mode is installed, **Set up**
 suggests Enhanced for Codex, oh-my-pi, OpenCode, Copilot, Gemini and Cursor,
 and Standard for the rest; it suggests Standard for Claude Code because its
 adapter runs on the Claude Agent SDK. Once it is installed, Set up starts on

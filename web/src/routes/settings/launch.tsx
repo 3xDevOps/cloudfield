@@ -208,10 +208,10 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
         label="Fallback"
         labelFor="settings-launch-fallback"
         help={ownLogins
-          ? 'A Claude Code launch moves only between your own logins, never to another account; any other agent\'s launch does not move. Change it in the launch dialog under Options, then Save as my default.'
+          ? 'A Claude Code launch moves only between your own logins, never to another account; any other agent\'s launch does not move. Change it in the launch dialog, then Save as default.'
           : fallback?.policy === 'ordered'
-            ? `When usage runs out, a launch moves to ${(fallback.order ?? []).map(name).join(', then ')}. Reorder the list in the launch dialog under Options.`
-            : 'Where a launch moves when its account\'s usage runs out. Order the accounts in the launch dialog under Options, then Save as my default.'}
+            ? `When usage runs out, a launch moves to ${(fallback.order ?? []).map(name).join(', then ')}. Reorder the list in the launch dialog.`
+            : 'Where a launch moves when its account\'s usage runs out. Order the accounts in the launch dialog, then Save as default.'}
         control={(
           <Select
             value={fallback?.policy ?? 'automatic'}

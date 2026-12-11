@@ -38,8 +38,8 @@ test('Add a login… in the launch dialog adds one and comes back with it picked
   await expect(page.getByRole('heading', { name: 'Added team' })).toBeHidden()
 
   await expect(launch.getByRole('combobox', { name: 'Login' })).toHaveText('team')
-  await expect(launch.getByRole('radio', { name: /^Claude Code/ })).toContainText('Ready')
-  await expect(launch.getByText('The session starts on this login, and moves to the first other automatic login in your order with usage left when it runs out.')).toBeVisible()
+  await expect(launch.getByRole('combobox', { name: 'Agent' })).toContainText(/Claude Code.*Ready/)
+  await expect(launch.getByText('Moves to your next automatic login with usage left when this one runs out.')).toBeVisible()
 })
 
 function credential(accessToken: string): string {

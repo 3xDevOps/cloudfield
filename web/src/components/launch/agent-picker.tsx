@@ -1,14 +1,13 @@
-import { useState } from 'react'
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { signedOutState, signedOutTitle } from '@/components/agents/agent-copy'
+import { Plus } from '@/components/icons'
 import { agentLabel } from '@/components/launch/modes'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Label } from '@/components/ui/label'
-import { phoneScreen, useMediaQuery } from '@/lib/hooks'
+import { FormField } from '@/components/ui/form-field'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { AgentInfo } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
 export function launchable(agent: AgentInfo): boolean {
@@ -40,6 +39,9 @@ function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin
   return agent.login_found ? 'Ready' : 'Sign in after launch'
 }
 
+const installMore = '@install'
+
+/** `onSetUp` makes the last entry Install more agents…, which calls it and picks nothing. */
 export function AgentPicker({
   label,
   agents,
@@ -59,8 +61,6 @@ export function AgentPicker({
   picked?: PickedLogin
   disabled?: boolean
 }) {
-  const phone = useMediaQuery(phoneScreen)
-  const [browsing, setBrowsing] = useState(false)
   const sorted = agents.filter((agent) => agent.installed).sort((a, b) => rank(a) - rank(b))
   const rows = [
     ...sorted.map((agent) => {
@@ -70,55 +70,38 @@ export function AgentPicker({
     { name: customAgent, glyph: customAgent, label: customAgent, status: 'Server-defined', title: 'Server-defined', warns: false, enabled: true },
   ]
   const chosen = rows.find((row) => row.name === value)
-  const collapsed = phone && !browsing && chosen !== undefined
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <Label asChild>
-          <p>{label}</p>
-        </Label>
-        {collapsed && (
-          <Button type="button" variant="link" size="sm" disabled={disabled} onClick={() => setBrowsing(true)} aria-label={`Change ${label.toLowerCase()}`}>
-            Change
-          </Button>
+    <Select value={value} onValueChange={(next) => (next === installMore ? onSetUp?.() : onChange(next))} disabled={disabled}>
+      <FormField label={label}>
+        <SelectTrigger className="w-full min-w-0">
+          <SelectValue placeholder="Pick an agent">
+            {chosen && (
+              <span className="flex min-w-0 items-center gap-2">
+                <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className="size-4" />
+                <span className="min-w-0 truncate">{chosen.label}</span>
+                <span title={chosen.title} className={cn('ml-auto max-w-[60%] shrink-0 truncate text-ui-sm', chosen.warns ? 'text-state-needs-you' : 'text-muted')}>{chosen.status}</span>
+              </span>
+            )}
+          </SelectValue>
+        </SelectTrigger>
+      </FormField>
+      <SelectContent className="max-w-(--radix-select-trigger-width)">
+        {rows.map((row) => (
+          <SelectItem key={row.name} value={row.name} disabled={!row.enabled} detail={row.status ? <span title={row.title} className={cn(row.warns && 'text-state-needs-you')}>{row.status}</span> : undefined}>
+            <span className="inline-flex items-center gap-2">
+              <AgentGlyph agent={row.glyph} colored={row.enabled} className="size-4" />
+              {row.label}
+            </span>
+          </SelectItem>
+        ))}
+        {onSetUp && (
+          <>
+            <SelectSeparator />
+            <SelectItem value={installMore}><span className="inline-flex items-center gap-2"><Plus aria-hidden className="size-3.5 text-muted" />Install more agents…</span></SelectItem>
+          </>
         )}
-      </div>
-      <RadioGroupPrimitive.Root
-        aria-label={label}
-        value={value}
-        onValueChange={(name) => {
-          onChange(name)
-          setBrowsing(false)
-        }}
-        disabled={disabled}
-        className="flex flex-col"
-      >
-        {(collapsed ? [chosen] : rows).map((row) => {
-          const selected = row.name === value
-          return (
-            <div
-              key={row.name}
-              className={cn('flex h-8 min-w-0 items-center rounded-control coarse:h-11', selected ? 'bg-selection' : row.enabled && 'hover:bg-hover-chrome')}
-            >
-              <RadioGroupPrimitive.Item
-                value={row.name}
-                disabled={!row.enabled}
-                className={cn(focusRingInset, 'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-control px-2 text-left disabled:cursor-not-allowed')}
-              >
-                <AgentGlyph agent={row.glyph} colored={row.enabled} className="size-4" />
-                <span className={cn('min-w-0 truncate text-ui', row.enabled ? 'text-text' : 'text-muted')}>{row.label}</span>
-                <span title={row.title} className={cn('ml-auto max-w-[60%] shrink-0 truncate text-ui-sm', selected ? 'text-text' : row.warns ? 'text-state-needs-you' : 'text-muted')}>{row.status}</span>
-              </RadioGroupPrimitive.Item>
-            </div>
-          )
-        })}
-      </RadioGroupPrimitive.Root>
-      {onSetUp && (
-        <Button type="button" variant="link" size="sm" className="self-start" disabled={disabled} onClick={onSetUp}>
-          Install more agents...
-        </Button>
-      )}
-    </div>
+      </SelectContent>
+    </Select>
   )
 }
 

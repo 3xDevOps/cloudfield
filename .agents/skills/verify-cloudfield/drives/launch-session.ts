@@ -54,7 +54,7 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
       await expect(dialog.getByRole('button', { name: 'More options · Enhanced' })).toBeVisible()
     } else {
       await newSession.click()
-      await expect(dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: 'mock' })).toBeChecked()
+      await expect(dialog.getByRole('combobox', { name: 'Agent' })).toHaveText('mock')
       await expect(dialog.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Enhanced' })).toBeChecked()
     }
     await dialog.getByLabel('Task').fill(task)

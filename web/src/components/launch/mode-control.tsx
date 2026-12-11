@@ -1,12 +1,10 @@
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { useId } from 'react'
 import { modes, type Refusal } from '@/components/launch/modes'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { LaunchMode } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
 
 export function ModeControl({
   label,
@@ -23,54 +21,38 @@ export function ModeControl({
 }) {
   const id = useId()
   const reasons = modes.flatMap(({ value: mode }) => (refused[mode] ? [{ mode, ...refused[mode] }] : []))
+  const chosen = modes.find((mode) => mode.value === value)
   return (
     <div className="flex flex-col gap-1">
       <Label asChild>
-        <p>{label}</p>
+        <p id={`${id}-label`}>{label}</p>
       </Label>
-      <RadioGroupPrimitive.Root
-        aria-label={label}
-        value={value ?? ''}
-        onValueChange={(next) => onChange(next as LaunchMode)}
-        className="grid gap-0.5 rounded-control bg-chrome p-0.5 sm:grid-cols-3"
-      >
+      <RadioPills aria-labelledby={`${id}-label`} value={value ?? ''} onValueChange={(next) => onChange(next as LaunchMode)} className="w-full flex-wrap">
         {modes.map((mode) => {
           const refusal = refused[mode.value]
           const item = (
-            <RadioGroupPrimitive.Item
+            <RadioPillsItem
               key={mode.value}
               value={mode.value}
               disabled={Boolean(refusal)}
-              aria-labelledby={`${id}-${mode.value}`}
               aria-describedby={refusal ? `${id}-${mode.value}-description ${id}-${mode.value}-reason` : `${id}-${mode.value}-description`}
-              className={cn(
-                focusRingInset,
-                'group flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-control px-2 py-1.5 text-left text-muted transition-colors duration-100 motion-reduce:transition-none',
-                'hover:enabled:bg-hover-chrome hover:enabled:text-text data-[state=checked]:bg-raised data-[state=checked]:text-text data-[state=checked]:ring-1 data-[state=checked]:ring-seam',
-                'disabled:cursor-not-allowed disabled:opacity-50',
-              )}
+              className="disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span id={`${id}-${mode.value}`} className="text-ui font-medium">
-                  {mode.label}
-                </span>
-                {mode.value === 'acp' && !refusal && <Badge tone="review">Recommended</Badge>}
-              </span>
-              <span id={`${id}-${mode.value}-description`} className="text-ui-sm text-muted">
-                {mode.description}
-              </span>
-            </RadioGroupPrimitive.Item>
+              {mode.label}
+              <span id={`${id}-${mode.value}-description`} hidden>{mode.description}</span>
+            </RadioPillsItem>
           )
           // A disabled button fires no pointer events, so the tooltip hangs on a wrapper.
           return refusal ? (
             <Tooltip key={mode.value} content={refusal.reason}>
-              <span className="grid">{item}</span>
+              <span className="inline-flex">{item}</span>
             </Tooltip>
           ) : (
             item
           )
         })}
-      </RadioGroupPrimitive.Root>
+      </RadioPills>
+      {chosen && <p className="text-ui-sm text-muted">{chosen.description}</p>}
       {reasons.map(({ mode, reason, setUp }) => (
         <p key={mode} id={`${id}-${mode}-reason`} className="text-ui-sm text-muted">
           {reason}

@@ -149,8 +149,8 @@ export function FallbackOptions({
             </ul>}
             <p className="text-ui-sm text-muted">
               {logins
-                ? `If a login's usage is 95% or more at launch, or the vendor reports its limit mid-session, the session moves to the first other automatic login in your order with usage left${ownOnly ? '' : `, then to ${target}`}.`
-                : `If ${owner}'s usage is 95% or more at launch, or the vendor reports the limit mid-session, the session moves to ${target}.`}
+                ? `At 95% usage at launch, or the vendor's limit mid-session, the session moves to your next automatic login with usage left${ownOnly ? '' : `, then to ${target}`}.`
+                : `At 95% of ${owner}'s usage at launch, or the vendor's limit mid-session, the session moves to ${target}.`}
             </p>
           </>
         )}
@@ -189,7 +189,7 @@ export function ChildRunsSwitch({ value, onChange, enabled, settings, readError,
         />
       </div>
       <p id="launch-child-runs-help" className="text-ui-sm text-muted">
-        {unavailable ?? (enabled === undefined ? (readError ? `Could not read your setting: ${readError}` : 'Reading your subsessions setting…') : ['Lets the agent start other agents as subsessions.', value ? 'Set for this session only.' : `Follows your setting, which is ${enabled ? 'on' : 'off'}.`].join(' ').trim())}
+        {unavailable ?? (enabled === undefined ? (readError ? `Could not read your setting: ${readError}` : 'Reading your subsessions setting…') : value ? 'Lets the agent start other agents. This session only.' : 'Lets the agent start other agents.')}
       </p>
       {on && settings && offersAgents(settings) && (
         <>
@@ -239,14 +239,14 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   const help = lowered
     ? `This session gets ${lowered}: that is the server limit. A super admin can raise it in Settings → Server → Session limits.`
     : !holds
-      ? 'Caps this run only. An empty field uses the server limit, shown in grey.'
+      ? 'Empty fields use the server limit, shown in grey.'
       : superAdmin
-      ? 'Caps this run only. An empty field uses the server limit, shown in grey. As a super admin you may go above it.'
-      : 'Caps this run only, up to the server limit. An empty field uses the server limit, shown in grey.'
+      ? 'Empty fields use the server limit, shown in grey. You may go above it.'
+      : 'Up to the server limit, shown in grey. Empty fields use it.'
   return (
     <Collapsible defaultOpen={summary !== ''}>
       <CollapsibleTrigger>
-        <span className="font-medium">Resource limits</span>
+        <span className="font-medium">Session limits</span>
         {summary && <span className="min-w-0 truncate text-muted">· {summary}</span>}
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5">

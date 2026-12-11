@@ -22,12 +22,8 @@ async function openLaunch(page: Page, onPhone: boolean): Promise<Locator> {
   await button.click()
   const dialog = page.getByRole('dialog', { name: 'New session' })
   await expect(dialog).toBeVisible()
-  if (onPhone) {
-    await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
-    await dialog.getByRole('button', { name: /^More options/ }).click()
-  } else {
-    await expect(dialog.getByRole('radio', { name: /^custom/ })).toBeVisible()
-  }
+  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
+  if (onPhone) await dialog.getByRole('button', { name: /^More options/ }).click()
   return dialog
 }
 
@@ -52,10 +48,11 @@ test('saved launch choices follow a member to every device, and each member keep
 
   const bobDesktop = await contextPage(browser, desktop, bob.url)
   let dialog = await openLaunch(bobDesktop, false)
-  await dialog.getByRole('radiogroup', { name: 'Account' }).getByRole('radio', { name: new RegExp(`^${aliceName}`) }).click()
+  await dialog.getByRole('combobox', { name: 'Account' }).click()
+  await bobDesktop.getByRole('option', { name: aliceName, exact: true }).click()
   await dialog.getByRole('button', { name: /^Fallback/ }).click()
   await dialog.getByRole('checkbox', { name: 'Fall back to another account' }).click()
-  await dialog.getByRole('button', { name: 'Save as my default' }).click()
+  await dialog.getByRole('button', { name: 'Save as default' }).click()
   await expect(dialog.getByText('Saved for every device.')).toBeVisible()
   if (shots) await bobDesktop.screenshot({ path: `${shots}/dialog-saved-desktop.png` })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -67,7 +64,7 @@ test('saved launch choices follow a member to every device, and each member keep
   if (shots) await bobPhone.screenshot({ path: `${shots}/settings-phone.png`, fullPage: true })
   await bobPhone.goto(bob.url)
   dialog = await openLaunch(bobPhone, true)
-  await expect(dialog.getByRole('radiogroup', { name: 'Account' }).getByRole('radio', { name: new RegExp(`^${aliceName}`) })).toBeChecked()
+  await expect(dialog.getByRole('combobox', { name: 'Account' })).toContainText(aliceName)
   await expect(dialog.getByRole('button', { name: /^More options/ })).toContainText(`${aliceName}'s account`)
   await expect(dialog.getByRole('button', { name: /^Fallback/ })).toContainText('Off')
   await dialog.getByRole('button', { name: /^Fallback/ }).scrollIntoViewIfNeeded()

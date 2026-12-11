@@ -40,9 +40,6 @@ function payers(logins: AgentLogin[]): string {
   return orList([...new Set(logins.map((login) => login.organization_name || 'your account'))])
 }
 
-/** Where a move goes, for every login and both ways a session starts. */
-const nextLogin = 'the first other automatic login in your order with usage left'
-
 function CostLine({ children }: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-1.5 text-ui-sm text-text">
@@ -62,7 +59,7 @@ export function MoveSwitch({ accounts, moves, onMoves, disabled }: {
   const id = useId()
   return (
     <div className="flex min-h-7 items-center justify-between gap-3 coarse:min-h-11">
-      <Label htmlFor={id}>{accounts ? 'Let this session move to another login or account' : 'Let this session move to another login'}</Label>
+      <Label htmlFor={id}>{accounts ? 'Move to another login or account when one runs out' : 'Move to another login when one runs out'}</Label>
       <Switch id={id} checked={moves} disabled={disabled} onCheckedChange={onMoves} />
     </div>
   )
@@ -97,15 +94,15 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   const when = !picked ? 'when the automatic logins before it run out' : picked.per_use ? `if Anthropic reports ${picked.name} out of credit` : `when ${picked.name} runs out`
   const help = picked
     ? !moves
-      ? `The session starts on this login and stays on it${never}.`
+      ? `Stays on this login${never}.`
       : pickedLimit
-        ? `This login is at its limit, so the session may start on ${nextLogin}.`
+        ? 'At its limit, so the session may start on your next automatic login with usage left.'
         : picked.per_use
-          ? `The session starts on this login. It has no usage windows, so it moves to ${nextLogin} only if Anthropic reports it out of credit with a usage-limit message; otherwise it stops with Anthropic's error.`
-          : `The session starts on this login, and moves to ${nextLogin} when it runs out.`
+          ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."
+          : 'Moves to your next automatic login with usage left when this one runs out.'
     : moves
-      ? 'Starts on the first automatic login in your order with usage left, and moves to the first other one with usage left when it runs out.'
-      : `Starts on the first automatic login in your order, even at its limit, and stays on it${never}.`
+      ? ''
+      : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <Label htmlFor="launch-login">Login</Label>
@@ -129,7 +126,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
       </Select>
       {known && (
         <>
-          <p className="text-ui-sm text-muted">{help}</p>
+          {help && <p className="text-ui-sm text-muted">{help}</p>}
           {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
           {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}
           {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}, {when}.</CostLine>}

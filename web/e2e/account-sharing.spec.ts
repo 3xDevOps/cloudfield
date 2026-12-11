@@ -61,15 +61,16 @@ test('a member shares their agent account and a teammate launches on it', async 
       return dialog
     }
     const chooseAliceAccount = async (dialog: Locator) => {
-      await dialog.getByRole('radiogroup', { name: 'Account' }).getByRole('radio', { name: new RegExp(`^${aliceName}`) }).click()
+      await dialog.getByRole('combobox', { name: 'Account' }).click()
+      await bobPage.getByRole('option', { name: aliceName, exact: true }).click()
     }
 
     // Before the share, Bob has only his own account, so there is no
     // account to choose.
     await bobPage.goto(bob.url)
     let dialog = await openLaunch()
-    await expect(dialog.getByRole('radio', { name: /^custom/ })).toBeVisible()
-    await expect(dialog.getByRole('radiogroup', { name: 'Account' })).toHaveCount(0)
+    await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
+    await expect(dialog.getByRole('combobox', { name: 'Account' })).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toBeHidden()
 
@@ -107,9 +108,11 @@ test('a member shares their agent account and a teammate launches on it', async 
     await expect(dialog.getByRole('status')).toHaveText(
       `${aliceName} is not logged in to Claude Code, Codex, so they cannot launch on this account. ${aliceName} logs in from their own Environment terminal; then open this dialog again.`,
     )
+    await dialog.getByRole('combobox', { name: 'Agent' }).click()
     for (const agent of [/^Claude Code/, /^Codex/]) {
-      await expect(dialog.getByRole('radio', { name: agent })).toBeDisabled()
+      await expect(bobPage.getByRole('option', { name: agent })).toBeDisabled()
     }
+    await bobPage.keyboard.press('Escape')
 
     // The login a vendor flow would leave in Alice's home.
     const login = path.join(aether.server.memberHome(aliceID), '.claude', '.credentials.json')
@@ -120,7 +123,7 @@ test('a member shares their agent account and a teammate launches on it', async 
     await expect(dialog).toBeHidden()
     dialog = await openLaunch()
     await chooseAliceAccount(dialog)
-    await expect(dialog.getByRole('radio', { name: /^Claude Code/ })).toBeChecked()
+    await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
     await expect(dialog.getByRole('status')).toHaveText(
       `${aliceName} is not logged in to Codex, so it cannot launch on this account. ${aliceName} logs in from their own Environment terminal; then open this dialog again.`,
     )

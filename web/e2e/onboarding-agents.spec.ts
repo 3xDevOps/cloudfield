@@ -66,7 +66,7 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   await expect(agent.section.getByRole('button', { name: 'Run Codex', exact: true })).toBeVisible()
   await agent.continue().click()
   await wizard.expectStep('First session')
-  await expect(wizard.firstRun.section.getByRole('radio', { name: /^Codex/ })).toHaveAttribute('aria-checked', 'true')
+  await expect(wizard.firstRun.section.getByRole('combobox', { name: 'Agent' })).toContainText('Codex')
 })
 
 test('choosing Enhanced installs the adapter with the agent and seeds the first run', async ({ page, aether }) => {
