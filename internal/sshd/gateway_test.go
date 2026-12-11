@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -144,6 +145,53 @@ func TestRunPatchSnapshotRange(t *testing.T) {
 	pe = wireErrOf(t, c.Call(protocol.MethodRunPatch, protocol.RunPatchParams{RunID: string(e.run.ID)}, nil))
 	if pe.Code != protocol.CodeUnavailable || pe.Message != "run.patch: current diff input exceeds 128 MiB or available disk headroom" {
 		t.Errorf("staging limit refusal = %+v", pe)
+	}
+}
+
+func TestRunPatchNamesWhatTheCheckoutsLatestSnapshotLeftOut(t *testing.T) {
+	t.Parallel()
+	e := newChangesEnv(t, "")
+	e.srv.cfg.Services.Patch = &fakePatcher{}
+	ctx := t.Context()
+	lib := &domain.Workspace{Name: "lib", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "fix", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	leftOut := func(path string) []events.DiffLeftOut { return []events.DiffLeftOut{{Path: path, Size: 200 << 20}} }
+	e.publish(t, e.ws.ID, run.ID, events.RunDiffPayload{Repo: lib.ID, LeftOut: leftOut("old.bin")})
+	e.publish(t, e.ws.ID, run.ID, events.RunDiffPayload{Repo: lib.ID, LeftOut: leftOut("lib.bin")})
+	e.publish(t, e.ws.ID, run.ID, events.RunDiffPayload{LeftOut: leftOut("main.bin")})
+	c := controlClient(t, e.testEnv)
+	patch := func(p protocol.RunPatchParams) []protocol.DiffLeftOut {
+		t.Helper()
+		p.RunID = string(run.ID)
+		var got protocol.RunPatchResult
+		if err := c.Call(protocol.MethodRunPatch, p, &got); err != nil {
+			t.Fatalf("run.patch %+v: %v", p, err)
+		}
+		return got.LeftOut
+	}
+	want := func(path string) []protocol.DiffLeftOut { return []protocol.DiffLeftOut{{Path: path, Size: 200 << 20}} }
+
+	if got := patch(protocol.RunPatchParams{Repo: string(lib.ID)}); !slices.Equal(got, want("lib.bin")) {
+		t.Errorf("extra repo left_out = %+v, want lib.bin", got)
+	}
+	for _, repo := range []domain.WorkspaceID{"", e.ws.ID} {
+		if got := patch(protocol.RunPatchParams{Repo: string(repo)}); !slices.Equal(got, want("main.bin")) {
+			t.Errorf("primary left_out with repo %q = %+v, want main.bin", repo, got)
+		}
+	}
+	if got := patch(protocol.RunPatchParams{Repo: string(lib.ID), From: "aaa", To: "bbb"}); got != nil {
+		t.Errorf("an interval's left_out = %+v, want none", got)
+	}
+	e.publish(t, e.ws.ID, run.ID, events.RunDiffPayload{Repo: lib.ID})
+	if got := patch(protocol.RunPatchParams{Repo: string(lib.ID)}); got != nil {
+		t.Errorf("left_out after a snapshot that left nothing out = %+v, want none", got)
 	}
 }
 

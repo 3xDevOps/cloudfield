@@ -42,6 +42,16 @@ type RunPatchResult struct {
 	// without From. Passed as From it diffs the run's current state against
 	// its starting point.
 	ForkTree string `json:"fork_tree,omitempty"`
+	// LeftOut, on renders without To, is the left_out of the checkout's
+	// newest run.diff: the untracked files its snapshot, and so this patch,
+	// left out because each alone is over the snapshot limit.
+	LeftOut []DiffLeftOut `json:"left_out,omitempty"`
+}
+
+// DiffLeftOut is a file a snapshot left out and its size in bytes.
+type DiffLeftOut struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 // ServerDiskResult keeps whole-filesystem headroom separate from Aether's

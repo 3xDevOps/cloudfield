@@ -55,7 +55,7 @@ func historyCaseOf(t *testing.T, e *Engine, ws domain.WorkspaceID, run domain.Ru
 
 func (c *historyCase) snapshot(t *testing.T) {
 	t.Helper()
-	if _, err := c.e.writeWatchSnapshot(t.Context(), c.run, c.checkout, "", func(string) error { return nil }); err != nil {
+	if _, err := c.e.writeWatchSnapshot(t.Context(), c.run, c.checkout, "", publishNothing); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
 }
@@ -321,7 +321,7 @@ func (c *historyCase) removeWithListed(t *testing.T, damaged bool) {
 	id, content := heldOnlyByTheRepository(t, c.repo)
 	newListedPack(t, damaged).put(t, filepath.Join(c.checkout, ".git", "objects"), id)
 	c.name(t, id)
-	if _, err := c.e.writeWatchSnapshot(t.Context(), c.run, c.checkout, "", func(string) error { return nil }); err == nil {
+	if _, err := c.e.writeWatchSnapshot(t.Context(), c.run, c.checkout, "", publishNothing); err == nil {
 		t.Fatal("a snapshot read the object listed under " + id)
 	}
 	alternates, packs := c.alternates(t), c.packs(t)

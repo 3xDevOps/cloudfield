@@ -6213,7 +6213,15 @@ both what it renders and the overlap set the conflict chips read.
   13:58", the server's time on the newest `run.diff` that was current
   (`verifiedAt`): a live one, else the newest in the page `readPersistedDiff`
   reads, which the view calls itself when it opens before any live snapshot,
-  as the changes bar does. One fetch per
+  as the changes bar does. While the newest `run.diff` carries `left_out`,
+  the untracked files its snapshot left out because each alone is over
+  128 MiB (at most three, largest first), a `neutral` `Callout`
+  (`left-out.tsx`) titled "Left out of the diff" lists each path as plain
+  monospace text on its own row with its size in whole MiB, rounded up,
+  then "Untracked files over 128 MiB stay in the checkout but are not in the
+  diff. Delete them, move them out of the checkout, or add them to
+  .gitignore to remove this notice."; the next snapshot that leaves none out
+  removes it. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never
   frozen or reshuffled mid-read: the strip's button becomes **New changes ·
@@ -6516,7 +6524,10 @@ gateway lists the `run.repos` method.
   snapshots, which exist for the primary repo only. The primary tab's count comes from the session's snapshot, and from a `run.patch`
   read until the first snapshot arrives. **All repos** lists each repo's changed files under its name, branch
   and pull request; a file opens in its repo. Paths in a repo are relative to
-  that repo.
+  that repo. Each repo's **All repos** section and an extra repo's tab show
+  the primary tab's "Left out of the diff" notice for that repo from the
+  `left_out` of the same `run.patch` reply its files come from, so it
+  changes when a `run.diff` of that repo refetches the patch.
 - **Files.** With extra repos the view gains a **Repos** strip above the tree.
   An extra repo's tree, files, saves and diffs send `workspace_id` of the
   primary plus `repo` (the server refuses another `workspace_id`), and open

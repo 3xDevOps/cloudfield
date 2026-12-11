@@ -192,6 +192,50 @@ func knownID(known map[string]treeEntry, file treeEntry) (string, bool) {
 	return prior.id, true
 }
 
+// untrackedOver is the set of files over limit that the checkout's own index
+// does not track. The staging index cannot say: it keeps what earlier
+// snapshots staged.
+func (e *Engine) untrackedOver(ctx context.Context, run domain.RunID, checkout string, files []treeEntry, limit uint64) (map[string]bool, error) {
+	over := make(map[string]bool)
+	args := []string{"ls-files", "-z", "--cached", "--"}
+	for _, file := range files {
+		if file.size > limit {
+			over[file.path] = true
+			args = append(args, ":(top,literal)"+file.path)
+		}
+	}
+	if len(over) == 0 {
+		return nil, nil
+	}
+	tracked, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, args...)
+	if err != nil {
+		return nil, err
+	}
+	for path := range strings.SplitSeq(tracked, "\x00") {
+		delete(over, path)
+	}
+	return over, nil
+}
+
+// stageCheckout stages checkout into index as git add -A does, but for the
+// files of leftOut, which git does not read. They go from index first, which
+// an earlier snapshot may have staged them into.
+func (e *Engine) stageCheckout(ctx context.Context, checkout, index string, leftOut []treeEntry) error {
+	var paths []string
+	remove := []string{"rm", "--cached", "-r", "-f", "-q", "--ignore-unmatch", "--"}
+	for _, file := range leftOut {
+		paths = append(paths, file.path)
+		remove = append(remove, ":(top,literal)"+file.path)
+	}
+	if len(paths) > 0 {
+		if _, _, err := e.gitStaged(ctx, checkout, index, 0, remove...); err != nil {
+			return err
+		}
+	}
+	_, _, err := e.gitStaged(ctx, checkout, index, 0, excludePathspecs([]string{"add", "-A"}, paths)...)
+	return err
+}
+
 // changedFiles lists, in checkout, the untracked files and the tracked ones
 // whose stat differs from their entry in index: the files git add must read.
 // It compares the stat itself rather than ask git ls-files --modified, which

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
@@ -44,7 +45,8 @@ func (s *Server) runPatch(ctx context.Context, member domain.MemberID, params js
 		return nil, invalidParams("run_id is required")
 	}
 	id := domain.RunID(req.RunID)
-	if _, err := s.cfg.Store.GetRun(ctx, id); err != nil {
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
 		return nil, rpcError(err)
 	}
 	checkout, _, perr := s.resolveRepo(ctx, member, req.RunID, "", req.Repo)
@@ -70,7 +72,7 @@ func (s *Server) runPatch(ctx context.Context, member domain.MemberID, params js
 	case err != nil:
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.patch: " + err.Error()}
 	}
-	return protocol.RunPatchResult{
+	result := protocol.RunPatchResult{
 		RunID:     string(id),
 		Repo:      req.Repo,
 		Base:      p.Base,
@@ -78,7 +80,21 @@ func (s *Server) runPatch(ctx context.Context, member domain.MemberID, params js
 		Truncated: p.Truncated,
 		Recorded:  p.Recorded,
 		ForkTree:  p.ForkTree,
-	}, nil
+	}
+	if req.To == "" {
+		repo := domain.WorkspaceID(req.Repo)
+		if repo == run.WorkspaceID {
+			repo = ""
+		}
+		var leftOut json.RawMessage
+		if leftOut, err = s.cfg.Store.LeftOut(ctx, run.WorkspaceID, id, repo); err == nil && leftOut != nil {
+			err = json.Unmarshal(leftOut, &result.LeftOut)
+		}
+		if err != nil {
+			return nil, rpcError(fmt.Errorf("run.patch: read what the latest snapshot left out: %w", err))
+		}
+	}
+	return result, nil
 }
 
 func (s *Server) serverDisk(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {

@@ -2,12 +2,14 @@ import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
+import type { RunPatch } from '@/lib/types'
 import { parsePatch, type PatchFile } from '@/routes/diff/parse'
 import { useStore } from '@/store'
 
 interface RepoPatch {
   patch: string
   truncated: boolean
+  leftOut?: RunPatch['left_out']
   loading: boolean
   error?: string
   revision: number
@@ -30,7 +32,7 @@ async function loadRepoPatch(runID: string, repo: string, client: Pick<Api, 'run
   usePatches.setState((all) => ({ [key]: { ...(all[key] ?? { patch: '', truncated: false }), loading: true, revision } }))
   try {
     const result = await client.runPatch(runID, undefined, repo)
-    usePatches.setState((all) => ({ [key]: { ...all[key]!, patch: result.patch, truncated: result.truncated, loading: false, error: undefined } }))
+    usePatches.setState((all) => ({ [key]: { ...all[key]!, patch: result.patch, truncated: result.truncated, leftOut: result.left_out, loading: false, error: undefined } }))
   } catch (cause) {
     usePatches.setState((all) => ({ [key]: { ...all[key]!, loading: false, error: message(cause) } }))
   } finally {
@@ -41,6 +43,7 @@ async function loadRepoPatch(runID: string, repo: string, client: Pick<Api, 'run
 interface RepoChangesData {
   files: PatchFile[]
   truncated: boolean
+  leftOut?: RunPatch['left_out']
   loading: boolean
   error?: string
   refresh: () => void
@@ -56,6 +59,7 @@ export function useRepoPatch(runID: string, repo: string, enabled = true): RepoC
   return {
     files,
     truncated: entry?.truncated ?? false,
+    leftOut: entry?.leftOut,
     loading: entry === undefined || (entry.loading && entry.patch === ''),
     error: entry?.error,
     refresh: () => void loadRepoPatch(runID, repo),

@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -162,6 +163,7 @@ type Store interface {
 	ListAncestors(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) ([]*domain.Run, error)
 	ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*RunSummary, error)
 	UpdateRun(ctx context.Context, r *domain.Run) error
+	LeftOut(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, repo domain.WorkspaceID) (json.RawMessage, error)
 
 	// UpdateRunCommit updates only the last published commit metadata.
 	UpdateRunCommit(ctx context.Context, id domain.RunID, commit string, at time.Time) error
