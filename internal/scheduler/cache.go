@@ -56,6 +56,9 @@ func (s *Scheduler) cacheOwnershipSnapshot(ctx context.Context) (cacheOwnership,
 		return owners, err
 	}
 	for _, run := range active {
+		if run.SandboxReleasedAt != nil {
+			continue
+		}
 		owners.runs[run.HomeMember()] = true
 		owners.legacy[run.HomeMember()] = true
 		owners.legacy[run.AccountMember()] = true
@@ -86,6 +89,11 @@ func (s *Scheduler) cacheOwnershipSnapshot(ctx context.Context) (cacheOwnership,
 		// Even an empty-container marker may carry unfinished evidence or
 		// creation-gap ownership. The existing owner cleanup removes it only
 		// after confirmation; cache GC does not second-guess that decision.
+		// An open session with no sandbox mounts no cache until a build
+		// starts, whose intent its record holds before the row is claimed.
+		if !run.Status.Terminal() && run.SandboxReleasedAt != nil && sc.Starting == nil {
+			continue
+		}
 		owners.runs[run.HomeMember()] = true
 		owners.legacy[run.HomeMember()] = true
 		owners.legacy[run.AccountMember()] = true
@@ -134,6 +142,9 @@ func (s *Scheduler) addLiveCacheOwners(owners *cacheOwnership) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, run := range s.runs {
+		if run.noSandbox() && run.starting == nil {
+			continue
+		}
 		owners.runs[run.memberID], owners.legacy[run.memberID] = true, true
 		owners.legacy[run.loginMember] = true
 	}

@@ -232,7 +232,12 @@ type RunController interface {
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
 	// CloseRunAnyway is CloseRun for a person shown bootError.
 	CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error
-	Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error)
+	// ResumeSession reopens an ended run, in the sandbox it kept or with
+	// the build of a new one started, and answers with the open row.
+	ResumeSession(ctx context.Context, run domain.RunID, actor domain.MemberID, opts scheduler.ResumeOptions) (*domain.Run, error)
+	// Sandbox is the run's sandbox; a run the scheduler holds no record of
+	// reports none, with no released time.
+	Sandbox(run domain.RunID) scheduler.SandboxState
 	SetArchived(ctx context.Context, run domain.RunID, actor domain.MemberID, archived bool) (*domain.Run, error)
 	// Seen clears the run's finish_unopened flag, and its outcome_unseen
 	// flag when actor owns the run. Clearing a clear flag returns the run

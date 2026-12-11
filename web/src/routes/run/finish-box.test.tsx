@@ -80,7 +80,7 @@ describe('FinishBox', () => {
     const complete = await screen.findByRole('button', { name: 'Mark complete' })
     expect(box()?.textContent).toContain('Finished · no unmerged commits')
     await waitFor(() => expect(box()?.textContent).toContain('checkout rewritten and tested'))
-    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Mark complete commits any uncommitted files to cloudfield/run_1 and closes the session. The branch stays; Relaunch can reopen it while its sandbox is kept.')
+    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Mark complete commits any uncommitted files to cloudfield/run_1 and closes the session. The branch stays; Resume reopens the session.')
     expect(document.activeElement).not.toBe(complete)
     fireEvent.click(complete)
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))

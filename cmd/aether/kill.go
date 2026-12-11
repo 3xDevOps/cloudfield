@@ -10,7 +10,7 @@ import (
 func init() {
 	register(command{
 		name:    "kill",
-		short:   "end a session for good: it cannot be reopened, and its sandbox is removed",
+		short:   "end a session and remove its sandbox; cloudfield resume reopens it only in a new one",
 		usage:   "cloudfield kill <session-id>",
 		example: "cloudfield kill run-d6ay38tj8j",
 		run:     runKill,
@@ -22,7 +22,6 @@ func runKill(args []string) error {
 		return errors.New(named("usage: cloudfield kill <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
-		_, err := actOnRun(c, os.Stdout, protocol.MethodRunKill, args[0])
-		return err
+		return actOnRun(c, os.Stdout, protocol.MethodRunKill, args[0])
 	})
 }

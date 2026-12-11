@@ -229,8 +229,12 @@ export function Row({ label, children }: { label: React.ReactNode; children: Rea
   )
 }
 
-function container(run: RunRecord): string {
+export function container(run: RunRecord): string {
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
+  if (!isTerminal(run.status)) {
+    if (run.sandbox?.state === 'starting') return 'Starting'
+    if (run.sandbox?.state === 'none') return run.sandbox.error ? 'Did not start' : 'None'
+  }
   if (run.asleep_since && !isTerminal(run.status)) {
     if (run.asleep_in_memory) return run.waking ? 'Waking from memory' : 'Kept in memory while asleep'
     if (run.asleep_saved) return run.waking ? 'Restoring (waking)' : 'Saved to disk while asleep'

@@ -29,6 +29,7 @@ type RoomService interface {
 	Deny(context.Context, string, domain.MemberID, string, uint64) (*store.RoomMessage, error)
 	Resolve(context.Context, string, domain.MemberID, store.RoomResolution) (*store.RoomMessage, error)
 	Protect(context.Context, domain.RunID, domain.MemberID) error
+	TakeBack(context.Context, domain.WorkspaceID, domain.RunID, string, domain.MemberID) (*store.RoomMessage, error)
 }
 
 // EvidenceService is the transport seam for retained evidence metadata and
@@ -61,6 +62,8 @@ func init() {
 	// author may always resolve their own note, protection notwithstanding.
 	// View only fences out non-members; Service.Resolve checks author/owner/admin.
 	registerGuarded(protocol.MethodRunRoomResolve, permissions.View, roomMessageTarget, (*Server).runRoomResolve)
+	// As for resolving: the service lets only the author take a message back.
+	registerGuarded(protocol.MethodRunRoomTakeBack, permissions.View, roomMessageTarget, (*Server).runRoomTakeBack)
 
 	registerGuarded(protocol.MethodRunEvidenceList, permissions.View, evidenceListTarget, (*Server).runEvidenceList)
 	registerGuarded(protocol.MethodRunEvidenceGet, permissions.View, evidencePacketTarget, (*Server).runEvidenceGet)
@@ -432,6 +435,29 @@ func (s *Server) runRoomResolve(ctx context.Context, member domain.MemberID, raw
 		return nil, collaborationRPCError(err)
 	}
 	return protocol.RunRoomResolveResult{Message: protocol.RoomMessageFromStore(msg)}, nil
+}
+
+func (s *Server) runRoomTakeBack(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	rooms, perr := s.rooms()
+	if perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.RunRoomTakeBackParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	held, err := s.cfg.Store.GetRoomMessage(ctx, p.MessageID)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	msg, err := rooms.TakeBack(ctx, held.WorkspaceID, held.RunID, p.MessageID, member)
+	if errors.Is(err, store.ErrConflict) {
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodRunRoomTakeBack + ": " + err.Error()}
+	}
+	if err != nil {
+		return nil, collaborationRPCError(err)
+	}
+	return protocol.RunRoomTakeBackResult{Message: protocol.RoomMessageFromStore(msg)}, nil
 }
 
 func roomMutationResult(result collab.Result) protocol.RunRoomPostResult {

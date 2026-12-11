@@ -163,6 +163,17 @@ describe('a launched session whose agent failed to start', () => {
     for (const name of ['Retry Enhanced', 'Open in Standard']) expect(screen.getByRole('button', { name })).toBeDefined()
   })
 
+  it('leaves a session with no sandbox, or one starting, to the sandbox line under it', () => {
+    const session = failed('the agent exited: signal: killed', 'Enhanced agent exited')
+    for (const sandbox of [{ state: 'none', error: 'setup script exited with code 1' }, { state: 'starting', step: 'Running setup' }] as const) {
+      const view = renderCallout(session, { sandbox })
+      expect(view.container.textContent).toBe('')
+      view.unmount()
+    }
+    renderCallout(session, { sandbox: { state: 'awake' } })
+    expect(screen.getByText('Enhanced agent exited')).toBeDefined()
+  })
+
   it('leaves a conversation the agent did not restore to its own form, and keeps the sign-in steps there', () => {
     const lost = 'open the agent conversation: restore conversation sess-1: Session not found'
     const view = renderCallout(failed(lost, 'Conversation not restored'), { conversation_error: lost })

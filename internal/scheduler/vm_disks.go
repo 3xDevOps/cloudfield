@@ -155,7 +155,8 @@ func (s *Scheduler) holdForDisk(ctx context.Context, vms runtime.DiskUseRuntime,
 }
 
 // releaseHeldVMs resumes the sessions the guard paused. One a member closed,
-// woke or already resumed is no longer the guard's to resume: its hold is
+// woke or already resumed, or whose sandbox is gone, is no longer the
+// guard's to resume: its hold is
 // just dropped, so the guard never fights the member or retries forever. A
 // resume that fails is tried again after a wait that doubles from one check,
 // and the timeline says why the first time. Once that wait would reach
@@ -172,7 +173,7 @@ func (s *Scheduler) releaseHeldVMs(ctx context.Context) {
 	s.mu.Unlock()
 	for _, e := range held {
 		s.mu.Lock()
-		resumable := e.paused && !e.retained && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal()
+		resumable := e.paused && !e.retained && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() && !e.noSandbox()
 		waiting := s.cfg.Now().Before(e.diskRetryAt)
 		s.mu.Unlock()
 		if !resumable {

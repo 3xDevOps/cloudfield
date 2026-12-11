@@ -1,10 +1,12 @@
 // A reload paints the saved state under a banner that leaves when the fresh
 // state lands. The environment terminal must reach its PTY once, at its final
-// size, rather than once under the banner and again after it.
+// size, rather than once under the banner and again after it. The strip
+// above a session terminal says where its sandbox is, a reload included.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { holdSetup, noRetention, type Session } from './new-sandbox'
 
 test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker daemon')
 
@@ -163,4 +165,62 @@ test('a resize made while the attach waits for its ack reaches the PTY', async (
     const { rows, fits } = await shape()
     return { last: sizes.at(-1)?.endsWith(`x${rows}`), fits }
   }, { timeout: 15_000 }).toEqual({ last: true, fits: true })
+})
+
+const conversation = '3b9e4f10-7c2d-4a5e-8f61-2d0c9a7b5e43'
+
+/**
+ * A `claude` that reports `conversation` through the reporter Claude Code's
+ * hooks call, retrying until the session's socket takes it, then idles.
+ * Started with `--resume <id>`, it says so instead.
+ */
+const recordingAgent = `sleep 1
+resumed=
+prev=
+for arg; do
+  [ "$prev" != --resume ] || resumed=$arg
+  prev=$arg
+done
+if [ -n "$resumed" ]; then
+  echo "agent resumed conversation $resumed"
+else
+  end=$(($(date +%s) + 60))
+  until [ -z "$(printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}","stop_hook_active":true}' | /opt/aether/aether-server report claude 2>&1 >/dev/null)" ]; do
+    if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
+    sleep 0.1
+  done
+  echo agent-ready
+fi
+exec sleep 3600`
+
+test.describe('a session that kept no sandbox', () => {
+  test.use({ serverOptions: { args: noRetention } })
+
+  test('the strip says the sandbox is gone, then starting through a reload, and the terminal comes back on the recorded conversation', async ({ page, aether }) => {
+    const alice = await aether.member('alice')
+    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+    const id = await memberID(alice)
+    aether.installAgent(id, 'claude', recordingAgent)
+    const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+    const workspace = workspaces[0].id
+    const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'claude', task: 'resume after a reload' })
+
+    await page.goto(`${alice.url}&run=${run.id}`)
+    const presence = page.getByRole('group', { name: 'Session presence' })
+    const terminal = page.locator('.xterm-rows:visible')
+    await expect(terminal).toContainText('agent-ready', { timeout: 120_000 })
+    await alice.api.rpc('run.close', { run_id: run.id, outcome: 'abandoned' })
+    await expect(presence).toHaveText(/^Sandbox removed · read-only/)
+    await expect.poll(async () => (await alice.api.rpc<{ run: Session }>('run.get', { run_id: run.id })).run.sandbox?.state).toBe('none')
+
+    const release = await holdSetup(alice, workspace, aether.server.memberHome(id))
+    await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).click()
+    await expect(presence).toHaveText(/^Sandbox starting/)
+    await page.reload()
+    await expect(presence).toHaveText(/^Sandbox starting/)
+    release()
+    await expect(terminal).toContainText(`agent resumed conversation ${conversation}`, { timeout: 120_000 })
+    await expect(terminal).toContainText('This session now runs in a new sandbox.')
+    await expect(presence).toHaveText(/^You control/)
+  })
 })

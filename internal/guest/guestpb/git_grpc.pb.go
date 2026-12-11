@@ -88,7 +88,8 @@ type GitClient interface {
 	Stage(ctx context.Context, in *StageRequest, opts ...grpc.CallOption) (*StageReply, error)
 	// Install adds a pack's objects to the checkout and moves its refs, as
 	// the checkout's owner. The first message names what to do, every
-	// message carries pack data.
+	// message carries pack data. A checkout Setup has not reached yet takes
+	// objects alone.
 	Install(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[InstallChunk, InstallReply], error)
 	// Switch moves a checkout nothing has written to from the commit it is at
 	// to another base, a commit Install brought: HEAD, the branch, the index
@@ -403,7 +404,8 @@ type GitServer interface {
 	Stage(context.Context, *StageRequest) (*StageReply, error)
 	// Install adds a pack's objects to the checkout and moves its refs, as
 	// the checkout's owner. The first message names what to do, every
-	// message carries pack data.
+	// message carries pack data. A checkout Setup has not reached yet takes
+	// objects alone.
 	Install(grpc.ClientStreamingServer[InstallChunk, InstallReply]) error
 	// Switch moves a checkout nothing has written to from the commit it is at
 	// to another base, a commit Install brought: HEAD, the branch, the index

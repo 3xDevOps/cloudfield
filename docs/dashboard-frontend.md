@@ -2924,8 +2924,8 @@ the server's error and **Check again** on a red line under the row.
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
 warning of the check as `CloseWarningLines` writes it, the line that
 describes the lead button ("Mark complete commits any uncommitted files to
-*branch* and closes the session. The branch stays; Relaunch can reopen it
-while its sandbox is kept."), for a session saved to disk "Asleep: closing
+*branch* and closes the session. The branch stays; Resume reopens the
+session.", or "The branch stays." for a viewer who cannot resume it), for a session saved to disk "Asleep: closing
 tries to wake it to commit its files; its processes end either way." on
 its own line, and the summary of the session's latest success report. The
 two lines about the close are the lead button's `aria-describedby` and its
@@ -3121,7 +3121,9 @@ capability gate, optional confirmation and call. Session verbs (`runCommands`):
 **Pause session** / **Resume session**, **Send a message to the agent…**, **Forward a
 port…** (local gateway), **Close session…**, **Kill session**, **Delete session**, **Free
 sandbox…**, **Archive session** / **Restore session**, **Protect session** /
-**Unprotect session**, **Relaunch**, **Pull branch** (local gateway), **Export
+**Unprotect session**, **Resume session** on an ended session (for a subsession
+whose parent has ended, **Resume with its parent** and **Resume on its
+own…**), **Pull branch** (local gateway), **Export
 session** and **Hand off to <member>**. Export session
 (`src/lib/session-export.ts`) is offered to anyone who can view the session,
 in every status. It reads `run.get`, then every page of `run.acp.history`
@@ -3222,19 +3224,29 @@ the server's events with an RPC response.
   focused session from the session map by `route.params.runId` rather than the session
   list, so an archived session's own page still offers Restore.
 - **Free sandbox…** removes a finished session's retained sandbox and keeps
-  the session and its history; the session can no longer be reopened. It needs
+  the session and its history; where the server has the `sandbox` feature,
+  Resume then builds a new sandbox. It needs
   `run.release`, the kill permission and a retained-container reason
   (`isRetainedRun`). A freed or expired session no longer offers it, and the
   server checks the lifecycle again if the session changed after the menu opened.
-- **Relaunch** resumes a retained Standard or Enhanced session after explicit
-  Close (`cfd reopen` on the command line). It is offered in **More** and
-  as the primary button in the composer slot of a finished session, which calls
-  `run.relaunch` and swaps the finished record for the live one the server
-  returns. A session is eligible while the server reports `container_retained_until`
-  (or, before that arrives, a retained-container reason). Relaunch clears the deadline, the status event drops
-  `finished_at` and `started_at` restarts, and the next close sets a fresh
-  deadline. Reported interactive completion needs no relaunching. Older
-  agent-finished retained sessions remain eligible.
+- **Resume session** on an ended session (`canResumeEnded` in
+  `lib/commands.ts`) is offered to a viewer who may steer, for every ended
+  Standard or Enhanced session, and calls `run.resume`
+  ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
+  A server without the `sandbox` feature in `server.info` reopens only a
+  session that kept its sandbox, so there it needs `container_retained_until`
+  and no pending cleanup, and calls `run.relaunch`. For a subsession whose
+  parent has ended it is two commands: **Resume with its parent**, for a
+  viewer who may steer the parent, resumes the parent and then the
+  subsession, and **Resume on its own…** confirms first that the subsession
+  then reports to no parent, and sends `detach: true`. A parent the store
+  does not hold, deleted or out of the viewer's reach, counts as ended: only
+  **Resume on its own…** is offered, and its confirm names the parent by ID.
+  No resume is offered
+  while another verb's prediction is pending. On an open session,
+  **Resume session** shows while it is paused or has no sandbox, where it
+  is the retry of a start that failed. The status event drops `finished_at`
+  and `started_at` restarts; the next close sets a fresh deadline.
 - **Hand off** and **Protect** need the session's owner or an admin. Before
   hydration the caller's own record has not arrived, and the mirror answers
   yes rather than making the shell's buttons appear a beat late. **Pull
@@ -3244,7 +3256,11 @@ the server's events with an RPC response.
 
 A command with a `confirm` field - Kill, Delete and Free sandbox - opens
 the session-naming confirmation (`run-command-confirmation.tsx`) from More or the
-palette, with Cancel initially focused. **Close session…** opens its own dialog,
+palette, with Cancel initially focused. The Kill confirm of a Standard or
+Enhanced session, the Free sandbox confirm and the board's release
+confirmation say Resume starts a new sandbox on the session branch only on a
+server with the `sandbox` feature; otherwise they say the session cannot be
+reopened. **Close session…** opens its own dialog,
 which asks whether the work was merged or abandoned; a choice closes it and
 shows the outcome at once. The dialog reads `run.close_check` when it opens
 and lists the warnings with `CloseWarnings` (`src/components/close-warnings.tsx`),
@@ -4227,7 +4243,18 @@ The actions, in order:
    Chat, and is absent on Chat while a request card waits there, **Open terminal** switches to Terminal and asks for the
    lease, **Answer** focuses the docked request on Chat or reveals the
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
-   card in Details, and **Review** opens Changes for a finish. On the Terminal view there is no terminal action in
+   card in Details, and **Review** opens Changes for a finish. An ended
+   session, and an open one with no sandbox, get **Resume**
+   (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
+   **More**), **Retry** after a failed start: the filled action when nothing
+   else is, and a plain button beside a filled **Review** or other action,
+   or while Chat's message box holds text, whose **Resume and send** is then
+   the filled one, on the phone header too. Its refusal stays above the
+   message box, or above a Standard session's terminal, as `Resume failed:
+   <error>` (`Retry failed: ...`) with **Dismiss** until the next press;
+   **More** and the palette toast it. For a
+   subsession whose parent has ended it opens **Resume this subsession?**
+   with **Resume with its parent** and **Resume on its own**. On the Terminal view there is no terminal action in
    the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
 2. The [panel switches](#panels), then a 1px seam.
@@ -5421,7 +5448,63 @@ failed**; the folded row drops its `invalid session state transition: `
 lead-in, and the opened row keeps the whole error. The server marks none of
 its messages `awaits_conversation`: the message box's placeholder reads
 `Your message waits until the agent runs again`, and a message it holds
-reads **Sends when the agent runs again** in the chat.
+reads **Waits for the agent** in the chat (**Sends when the agent runs
+again** from an older server, which gives no `cause`).
+
+A session's `sandbox` block (`run.get`, `run.list`, patched from
+`run.sleep` and dropped when the session ends) says whether it has a sandbox
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
+`sleep-callout.tsx` shows a start under way as one line with a spinner, the
+`step` and, after 10 seconds, the time since this page first saw the start,
+which a reload starts again; the session reads **Starting** with the step,
+and alone at the first step, `Starting sandbox`.
+A start that failed is the row **Sandbox did not start** with the server's
+error and **Retry**, which calls `run.resume`, reads **Retrying… Starting a
+new sandbox.** until the session's next sandbox record arrives and shows a refusal as **Retry failed** above
+the start error; the session header reads **Sandbox did not start** with
+the error, and a board card or row **Agent not running** with `Sandbox did
+not start: <error>`. **Close session** joins it when `ended_before` is set, and the
+**Wake failed** row of a kept sandbox a resume could not start, and calls
+`run.close`, which ends the session again as it had ended. A viewer who may
+not steer sees the error and no buttons. An open session with no sandbox
+and no error reads **No sandbox since <time>** in the header, from
+`released_at`; above a Standard session's terminal, where no message box
+is, it is the row **No sandbox since <time>** with a plain **Resume**, and
+the terminal's toolbar names the sandbox alone, with no controller or
+**Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
+row is hidden, and a Standard session's agent row offers neither **Resume**
+nor **Start a new conversation**: the header's **Resume** builds the
+sandbox.
+
+The message box of an ended session reads "This session has finished.
+Resume starts a new sandbox on its branch; running processes and installed
+packages do not come back.", or, while it keeps its sandbox, "This session
+has finished. Resume reopens it in its kept sandbox.", with a plain
+**Resume**, the same action as the header's. A viewer who cannot resume
+reads why: "Only its owner or an admin can resume it." on a protected
+session, "You can view it but not resume it." without the right to steer,
+and "A Background session cannot resume; launch a new session on its
+branch." On an open session with no sandbox the
+placeholder reads `Your message waits until the sandbox is up` and the pill
+is **Resume and send** while the box holds text, which calls `run.resume`
+and then sends; a refused resume keeps the draft and shows the error above
+the box. With the box empty the pill is a plain **Resume**, the header's
+is the filled one, and a line under the box reads "The session has no
+sandbox. Resume starts a new one on its branch.", or, where typing starts
+it, "The session has no sandbox. Start typing, or press Resume, to build a
+new one on its branch." After a failed start an empty box shows its
+disabled **Send** instead, and the row's and the header's **Retry** start
+one. Typing in the box starts the sandbox through `run.wake`,
+once each time the session lost it (`released_at`), except while the
+session is paused, after a start that failed or while one is under way.
+
+A message the server holds with a `cause` reads **Waits for the sandbox**,
+**Waits for the agent** or **Waits for a conversation**. Its author gets
+**Take back**, which calls `run.room.take_back` and puts the text back in
+the message box ahead of what it holds, with its attachments as files by
+their uploaded paths, and focuses the box; a refusal shows on the row. The
+pull request chip reads the branch and checks only while the session has a
+sandbox, and otherwise shows the pull requests the server recorded.
 
 ### Dictation
 
@@ -7237,7 +7320,9 @@ and applies again once there is room. Sections (`details.tsx`):
   call carries `was`, the session's own choice as last read (`ownChoice`); a
   refusal reads the session and the launch defaults again), Created, Changed, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
-  or "Removed"), Held back (the `lines` of `run.held` verbatim in plain
+  or "Removed"; an open session with no sandbox reads "Starting" while its
+  new sandbox is built, "Did not start" after a failed start and "None"
+  otherwise), Held back (the `lines` of `run.held` verbatim in plain
   text, one per line, with a warning icon in the needs-you colour by the
   label when there is at least one; shown only when there are lines or a
   read failed, on a server that offers `run.held`, for a session that has
@@ -10017,8 +10102,9 @@ Categories:
   that turns the view back off; and
   **Disk and performance**, a link to [Insights › System](#insights). For
   admins, **Free retained sandboxes…** opens the same confirmation as the
-  board's Finished menu for the active workspace. It prevents reopening those
-  sessions but does not delete all session data: checkouts, homes, repositories and
+  board's Finished menu for the active workspace. On a server without the
+  `sandbox` feature it prevents reopening those sessions; it does not delete
+  all session data: checkouts, homes, repositories and
   history retain their existing lifecycle.
 - **Machines**, when the server answers `server.capacity`
   (`machines.tsx`): one section per machine, today the one the server runs
@@ -11547,7 +11633,8 @@ Await the stream-disposal batch, then reset the root store to cancel its held
 notification frame and fallback timer.
 
 Session actions cover the retained-run contract: Close chooses merged or abandoned,
-while Reopen run appears only for eligible retained Standard sessions. Free
+while Resume session appears on every ended Standard or Enhanced session, and
+on an older server only on one that kept its sandbox. Free
 sandbox is also offered for finished retained subsessions; its
 confirmation and error path do not hide or delete history. Expired or
 unavailable sessions offer no Free sandbox. Sidebar tests cover group

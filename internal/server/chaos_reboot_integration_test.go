@@ -216,9 +216,9 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	if err := ctrl.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: runID}, &reopened); err != nil {
 		t.Fatalf("run.relaunch retained TUI run: %v", err)
 	}
-	if reopened.Run.ID != runID || reopened.Run.Status != string(domain.RunRunning) ||
+	if reopened.Run.ID != runID || reopened.Run.Status != string(domain.RunNeedsAttention) ||
 		reopened.Run.Mode != string(domain.LaunchTUI) {
-		t.Fatalf("reopened run = %+v, want the same running TUI row", reopened.Run)
+		t.Fatalf("reopened run = %+v, want the same TUI row, open and needing attention", reopened.Run)
 	}
 	if got := env.containerID(t, runID); got != containerID {
 		t.Fatalf("container after relaunch = %q, want retained %q", got, containerID)

@@ -316,6 +316,8 @@ type ContainerInfo struct {
 	// its exit status. A created or running container is not exited.
 	Exited   bool
 	ExitCode int
+	// Paused reports a container that is frozen. Only Docker reports it.
+	Paused bool
 }
 
 // Spec describes one run container, engine-neutrally: the image,

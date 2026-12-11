@@ -4,14 +4,17 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
@@ -25,11 +28,21 @@ import (
 // nothing. The store, scheduler and sshd tests of the limit call the
 // scheduler directly or launch onto a fake runs service; here the count is
 // of a session the real scheduler started.
+//
+// The limit counts sandboxes, not open sessions: the first session, closed
+// and resumed while the workspace's setup script fails, stays open with no
+// sandbox, and a second one launches beside it. The first one's next start
+// is refused for the slot the second holds; once that one closes, the first
+// starts in a new sandbox, whose terminal, with no conversation recorded,
+// is a shell under the line about the new sandbox.
 func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	requireBinary(t, "git")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	rt, _, verifyNoLeaks := pickRuntime(t)
+	rt, verifyNoLeaks, ok := dockerRuntime(t)
+	if !ok {
+		t.Skip("a setup script runs only in a real container; Docker daemon unreachable")
+	}
 	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh {task}")
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
@@ -75,16 +88,19 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	if err = ctrl.Call(protocol.MethodServerLiveSessionLimit, protocol.ServerLiveSessionLimitParams{MaxLiveSessionsPerMember: &one}, nil); err != nil {
 		t.Fatalf("server.live_session_limit: %v", err)
 	}
-	var launched protocol.RunResult
-	if err = ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: wsID, Task: "first", Harness: "fake", Mode: string(domain.LaunchTUI),
-	}, &launched); err != nil {
+	launch := func(task string) (protocol.RunResult, error) {
+		var launched protocol.RunResult
+		callErr := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
+			WorkspaceID: wsID, Task: task, Harness: "fake", Mode: string(domain.LaunchTUI),
+		}, &launched)
+		return launched, callErr
+	}
+	launched, err := launch("first")
+	if err != nil {
 		t.Fatalf("launch under the limit: %v", err)
 	}
 	var pe *protocol.Error
-	err = ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: wsID, Task: "second", Harness: "fake", Mode: string(domain.LaunchTUI),
-	}, nil)
+	_, err = launch("second")
 	want := ada.DisplayName + " has 1 live session, the limit; close one or ask a super admin"
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState || pe.Message != want {
 		t.Fatalf("launch at the limit = %v; want CodeInvalidState %q", err, want)
@@ -96,9 +112,90 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	if len(board.Runs) != 1 || board.Runs[0].ID != launched.Run.ID {
 		t.Fatalf("runs after the refusal = %+v; want only %s", board.Runs, launched.Run.ID)
 	}
-	if err = ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: launched.Run.ID, Outcome: string(domain.RunAbandoned)}, nil); err != nil {
-		t.Fatalf("run.close: %v", err)
+
+	closeRun := func(id string) {
+		t.Helper()
+		if callErr := ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: id, Outcome: string(domain.RunAbandoned)}, nil); callErr != nil {
+			t.Fatalf("run.close %s: %v", id, callErr)
+		}
+		waitDestroyed(ctx, t, srv, domain.RunID(id))
 	}
+	setup := func(script string) {
+		t.Helper()
+		if callErr := ctrl.Call(protocol.MethodWorkspaceEnvironmentSet, protocol.WorkspaceEnvironmentSetParams{WorkspaceID: wsID, SetupScript: &script}, nil); callErr != nil {
+			t.Fatalf("workspace.environment.set: %v", callErr)
+		}
+	}
+	resume := func(id string) {
+		t.Helper()
+		if callErr := ctrl.Call(protocol.MethodRunResume, protocol.RunResumeParams{RunID: id}, nil); callErr != nil {
+			t.Fatalf("run.resume %s: %v", id, callErr)
+		}
+	}
+	waitRun := func(id, what string, done func(protocol.Run) bool) protocol.Run {
+		t.Helper()
+		for {
+			var got protocol.RunResult
+			if callErr := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: id}, &got); callErr != nil {
+				t.Fatalf("run.get %s: %v", id, callErr)
+			}
+			if done(got.Run) {
+				return got.Run
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("no %s: the session is %s with sandbox %+v and conversation error %q", what, got.Run.Status, got.Run.Sandbox, got.Run.ConversationError)
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}
+	first := launched.Run.ID
+	closeRun(first)
+	setup("exit 3")
+	resume(first)
+	failed := waitRun(first, "failed start", func(r protocol.Run) bool {
+		return r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone && r.Sandbox.Error != ""
+	})
+	if !strings.Contains(failed.Sandbox.Error, "setup script exited 3") || domain.RunStatus(failed.Status).Terminal() {
+		t.Fatalf("after the failed start the session is %s with sandbox %+v; want it open with the script's error", failed.Status, failed.Sandbox)
+	}
+	setup("")
+	second, err := launch("second")
+	if err != nil {
+		t.Fatalf("launch beside an open session with no sandbox: %v", err)
+	}
+	resume(first)
+	waitRun(first, "start refused at the limit", func(r protocol.Run) bool {
+		return r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone && strings.Contains(r.Sandbox.Error, want)
+	})
+	closeRun(second.Run.ID)
+	resume(first)
+	waitRun(first, "new sandbox", func(r protocol.Run) bool { return r.Sandbox != nil && r.Sandbox.State == protocol.SandboxAwake })
+	waitRun(first, "shell for a session with no conversation recorded", func(r protocol.Run) bool {
+		return strings.Contains(r.ConversationError, "no conversation was recorded")
+	})
+	for {
+		var page protocol.WorkspaceTimelineResult
+		if err = ctrl.Call(protocol.MethodWorkspaceTimeline, protocol.WorkspaceTimelineParams{
+			WorkspaceID: wsID, RunID: first, Types: []string{string(events.TypeTimeline)}, Newest: true,
+		}, &page); err != nil {
+			t.Fatalf("workspace.timeline: %v", err)
+		}
+		noted := false
+		for _, ev := range page.Events {
+			var p events.TimelinePayload
+			noted = noted || json.Unmarshal(ev.Payload, &p) == nil && p.Kind == events.TimelineNote && strings.Contains(p.Message, "This session now runs in a new sandbox.")
+		}
+		if noted {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the timeline of %s has no line about its new sandbox: %+v", first, page.Events)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	closeRun(first)
 
 	stopServer()
 	select {

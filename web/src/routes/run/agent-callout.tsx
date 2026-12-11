@@ -18,6 +18,7 @@ import { useClock } from '@/lib/clock'
 import { clockTime, errorSentence } from '@/lib/format'
 import { agentNotRunning, isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
+import type { Run } from '@/lib/types'
 import { cn, focusRingShown } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
@@ -101,15 +102,21 @@ function useMaySteer(run: RunRecord): boolean {
   return allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
 }
 
+/** An open session whose sandbox is gone or still being built: nothing runs in it yet, and Resume is what starts one. */
+export function noSandbox(run: Pick<Run, 'sandbox'>): boolean {
+  return run.sandbox?.state === 'none' || run.sandbox?.state === 'starting'
+}
+
 /**
  * The header's one filled action for a Standard session whose agent is not running: Resume where Cloudfield can bring the
- * conversation back or the session is paused, else New conversation, which a paused session's server refuses.
+ * conversation back or the session is paused, else New conversation, which a paused session's server refuses. A session
+ * with no sandbox gets the header's Resume instead, whose new sandbox boots the agent or a shell.
  */
 export function useAgentAction(run: RunRecord): { label: string; act: () => void; disabled: boolean } | null {
   const maySteer = useMaySteer(run)
   const paused = useStore((s) => isPaused(run, s))
   const busy = useStarts((starts) => starts[run.id]?.action !== undefined)
-  if (!maySteer || !agentNotRunning(run) || isTerminal(run.status)) return null
+  if (!maySteer || !agentNotRunning(run) || isTerminal(run.status) || noSandbox(run)) return null
   return run.conversation_resumable || paused
     ? { label: 'Resume', act: () => void startAgent(run.id, 'resume'), disabled: busy }
     : { label: 'New conversation', act: () => useAsked.setState({ runID: run.id }, true), disabled: busy }

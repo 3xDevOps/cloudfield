@@ -115,6 +115,9 @@ type Run struct {
 	// it on a new one.
 	ConversationError     string `json:"conversation_error,omitempty"`
 	ConversationResumable bool   `json:"conversation_resumable,omitempty"`
+	// Sandbox comes from the scheduler; absent from a server without
+	// FeatureSandbox.
+	Sandbox *RunSandbox `json:"sandbox,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
@@ -874,7 +877,7 @@ type RunSubsessions struct {
 }
 
 // RunIDParams are the params of methods addressing one run by ID
-// (run.get, run.kill, run.release, run.delete, run.pause, run.resume, run.relaunch, run.pull).
+// (run.get, run.kill, run.release, run.delete, run.pause, run.pull).
 type RunIDParams struct {
 	RunID string `json:"run_id"`
 }

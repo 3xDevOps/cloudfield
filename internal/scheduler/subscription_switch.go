@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
@@ -12,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/quota"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type Subscription struct {
@@ -194,15 +196,22 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 	if _, err := s.subscriptionRun(ctx, id, owner); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	entry := s.runs[id]
+	starting := entry != nil && entry.starting != nil
+	none := entry != nil && entry.noSandbox()
+	s.mu.Unlock()
+	switch {
+	case starting:
+		return errStarting
+	case none:
+		return s.switchNoSandbox(ctx, entry, owner, target, admit)
+	}
 	awake, err := s.holdAwake(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer awake()
-
-	s.mu.Lock()
-	entry := s.runs[id]
-	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("%w: the session has no live sandbox", ErrInvalidTransition)
 	}
@@ -249,4 +258,61 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 		s.acp.reportOpenError(id)
 	}
 	return fmt.Errorf("%w: %s", ErrInvalidTransition, reason)
+}
+
+// switchNoSandbox records target as the login of entry's session, which has
+// no sandbox and so mounts none: the sandbox built for it next mounts
+// target. It is checked as a move to target is, under the authorization
+// mutex, and holds off a build until the row is written.
+func (s *Scheduler) switchNoSandbox(ctx context.Context, entry *supervised, owner domain.MemberID, target domain.Account, admit func(func() error) error) error {
+	id := entry.runID
+	f := s.usageFallbackSeam()
+	if f == nil {
+		return fmt.Errorf("%w: usage fallback is not configured on this server", ErrInvalidTransition)
+	}
+	if err := f.AuthorizationMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer f.AuthorizationMu.Unlock()
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return err
+	}
+	defer entry.lifecycleMu.Unlock()
+	var from domain.Account
+	err := admit(func() error {
+		run, err := s.subscriptionRun(ctx, id, owner)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		none := s.runs[id] == entry && entry.noSandbox()
+		s.mu.Unlock()
+		switch from = run.Account(); {
+		case !none:
+			return fmt.Errorf("%w: the session's sandbox started meanwhile; switch again", ErrInvalidTransition)
+		case target == from:
+			return fmt.Errorf("%w: the session is already on that subscription", ErrInvalidTransition)
+		}
+		for _, member := range slices.Compact([]domain.MemberID{run.HomeMember(), run.MemberID}) {
+			if err = s.mayLaunch(ctx, member, runWorkspaces(run)); err != nil {
+				return err
+			}
+		}
+		if err = s.checkSubscription(ctx, run, target); err != nil {
+			return err
+		}
+		perUse, err := s.LoginPerUse(ctx, run.HomeMember(), target, run.Harness)
+		if err != nil {
+			return err
+		}
+		if _, err = s.cfg.Store.SetRunAccount(ctx, id, target, perUse, store.RunAccountManualReason, time.Now().UTC()); err != nil {
+			return fmt.Errorf("record the session's account: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.publishAccount(ctx, id, from)
+	return nil
 }

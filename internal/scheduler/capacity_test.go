@@ -384,7 +384,7 @@ func TestCapacityRelaunchReusesRetainedCompute(t *testing.T) {
 				return errors.New("capacity unavailable")
 			}
 			reopened, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID)
-			if err != nil || reopened.ID != run.ID || reopened.Status != domain.RunRunning {
+			if err != nil || reopened.ID != run.ID || reopened.Status != domain.RunNeedsAttention {
 				t.Fatalf("reopen existing compute under pressure: %+v, %v", reopened, err)
 			}
 			if container.currentState() != "running" || probes.Load() != 0 {
@@ -418,12 +418,20 @@ func TestCapacityRelaunchDoesNotRestartStoppedCompute(t *testing.T) {
 		return errors.New("unexpected replacement")
 	}
 	_, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID)
-	if !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), `resume from state "stopped"`) {
+	if err == nil || !strings.Contains(err.Error(), `resume from state "stopped"`) {
 		t.Fatalf("stale retained runtime state must report unpause failure: %v", err)
+	}
+	// The session is open and its kept sandbox asleep with that error; a
+	// close puts back the end it had.
+	if row, getErr := e.db.GetRun(t.Context(), run.ID); getErr != nil || row.Status != domain.RunNeedsAttention || container.currentState() != "stopped" {
+		t.Fatalf("after the failed resume: %+v, %v, container %s; want the session open and the sandbox still stopped", row, getErr, container.currentState())
+	}
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatal(err)
 	}
 	row, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil || row.Status != closed.Status || row.Reason != closed.Reason || container.currentState() != "stopped" {
-		t.Fatalf("failed resume changed retained state: %+v, %v, %s", row, err, container.currentState())
+		t.Fatalf("the close after the failed resume left %+v, %v, %s; want the end the session had", row, err, container.currentState())
 	}
 	if creates.Load() != 0 {
 		t.Fatal("failed resume created a replacement container")

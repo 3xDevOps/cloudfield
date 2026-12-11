@@ -110,7 +110,7 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   await box.fill(message)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   const row = page.getByRole('log', { name: 'Chat' }).getByRole('article').filter({ hasText: message })
-  await expect(row).toContainText('Sends when the agent runs again')
+  await expect(row).toContainText('Waits for the agent')
   await expect.poll(async () => (await sent())?.agent_delivery).toBe('queued')
 
   // The shell answers the person, and the message never reached it.
@@ -132,7 +132,7 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
       await expectWaysBack(small, 'Chat')
       if (width === 390) {
         const queued = small.getByRole('log', { name: 'Chat' }).getByRole('article').filter({ hasText: message })
-        await expect(queued).toContainText('Sends when the agent runs again')
+        await expect(queued).toContainText('Waits for the agent')
         await queued.scrollIntoViewIfNeeded()
         await small.screenshot({ path: testInfo.outputPath('queued-message-390.png'), animations: 'disabled' })
       }

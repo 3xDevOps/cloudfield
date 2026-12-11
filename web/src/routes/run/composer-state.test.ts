@@ -1,4 +1,4 @@
-import { beginDraftRequest, composerBlock, composerDraft, enhancedBlock, pillFor, saveComposerDraft } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, enhancedBlock, pillFor, restoreDraft, saveComposerDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { run } from '@/test/fixtures'
@@ -52,7 +52,7 @@ describe('composer drafts', () => {
 })
 
 describe('the composer pill', () => {
-  const base = { paused: false, turnRunning: false, backgroundWait: false, steering: true, queueHeld: false, empty: false }
+  const base = { paused: false, noSandbox: false, startFailed: false, turnRunning: false, backgroundWait: false, steering: true, queueHeld: false, empty: false }
   it.each([
     [{}, 'send'],
     [{ turnRunning: true }, 'steer'],
@@ -66,6 +66,12 @@ describe('the composer pill', () => {
     [{ backgroundWait: true, turnRunning: true }, 'steer'],
     [{ backgroundWait: true, turnRunning: true, queueHeld: true }, 'queue'],
     [{ backgroundWait: true, turnRunning: true, empty: true }, 'interrupt'],
+    [{ noSandbox: true }, 'resume-send'],
+    [{ noSandbox: true, paused: true }, 'resume-send'],
+    [{ noSandbox: true, empty: true }, 'resume'],
+    [{ noSandbox: true, turnRunning: true }, 'resume-send'],
+    [{ noSandbox: true, startFailed: true }, 'resume-send'],
+    [{ noSandbox: true, startFailed: true, empty: true }, 'send'],
   ] as const)('%j reads %s', (over, pill) => {
     expect(pillFor({ ...base, ...over })).toBe(pill)
   })
@@ -75,31 +81,41 @@ describe('the Enhanced composer gate', () => {
   const open = {
     run: toRecord(run({ mode: 'acp', acp: true })),
     maySteer: true,
-    canReopen: true,
+    canResume: true,
     refused: undefined,
     pending: 0,
     hasLease: true,
   }
 
-  it.each(['success', 'failure'] as const)('accepts follow-ups after reported %s without Reopen', (outcome) => {
+  it.each(['success', 'failure'] as const)('accepts follow-ups after reported %s without Resume', (outcome) => {
     for (const mode of ['tui', 'acp'] as const) {
       const parked = toRecord(run({
         mode, acp: mode === 'acp', status: 'needs-attention',
         reason: `agent reported ${outcome}`, outcome_unseen: true,
       }))
       expect(composerBlock(parked, true, false)).toBeNull()
-      expect(enhancedBlock({ ...open, run: parked, canReopen: false })).toBeNull()
+      expect(enhancedBlock({ ...open, run: parked, canResume: false })).toBeNull()
       expect(composerBlock({ ...parked, outcome_unseen: false }, true, false)).toBeNull()
-      expect(composerBlock({ ...parked, status: 'abandoned' }, true, true))
-        .toBe('This session has finished. Relaunch it to continue the chat and files.')
-      const until = '2026-12-18T12:00:00Z'
-      expect(composerBlock({ ...parked, status: 'abandoned', container_retained_until: until }, true, true))
-        .toBe(`This session has finished. Relaunch it before ${new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} to continue the chat and files.`)
+      expect(composerBlock({ ...parked, status: 'abandoned', reason: 'retained container expired' }, true, true))
+        .toBe('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.')
     }
   })
 
   it('keeps Interrupt for the lease holder while a request waits', () => {
     expect(enhancedBlock({ ...open, pending: 1 })?.interrupt).toBe(true)
+  })
+})
+
+describe('a message taken back', () => {
+  beforeEach(() => useStore.getState().setRuns([run()]))
+
+  it('goes back into the box ahead of the draft, with its files at the paths they were uploaded to', () => {
+    saveComposerDraft('run_1', { body: 'and the docs', idempotency: { identity: '["and the docs",[]]', key: 'key' } })
+    restoreDraft('run_1', { body: 'rebase first', attachments: ['/tmp/uploads/log.txt'] })
+    const draft = composerDraft('run_1')
+    expect(draft.body).toBe('rebase first\n\nand the docs')
+    expect(draft.images.map((image) => [image.file.name, image.path])).toEqual([['log.txt', '/tmp/uploads/log.txt']])
+    expect(draft.idempotency).toBeUndefined()
   })
 })
 
@@ -112,5 +128,20 @@ describe('composerBlock for a finished run', () => {
     ['closed', 'This session has finished.'],
   ])('says why a released container is gone: %s', (reason, text) => {
     expect(composerBlock(finished(reason), true, false)).toBe(text)
+  })
+
+  it('says what Resume brings back, kept sandbox or new', () => {
+    const gone = 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
+    const kept = 'This session has finished. Resume reopens it in its kept sandbox.'
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'none' } })), true, true)).toBe(gone)
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'asleep' } })), true, true)).toBe(kept)
+    expect(composerBlock(finished('closed; retained container'), true, true)).toBe(kept)
+  })
+
+  it('says why a viewer cannot resume it', () => {
+    expect(composerBlock(toRecord(run({ status: 'merged', protected: true })), false, false)).toBe('This session has finished. Only its owner or an admin can resume it.')
+    expect(composerBlock(finished('closed'), false, false)).toBe('This session has finished. You can view it but not resume it.')
+    expect(composerBlock(toRecord(run({ status: 'completed', mode: 'headless' })), true, false))
+      .toBe('This session has finished. A Background session cannot resume; launch a new session on its branch.')
   })
 })

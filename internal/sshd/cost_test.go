@@ -127,8 +127,15 @@ func TestWorkspaceBudgetRefusesNewRunsUntilAdminOverrides(t *testing.T) {
 
 	// Reopening a retained run is also admitted against the cap; it must not
 	// bypass budget control just because it addresses an existing row.
+	ended := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "done", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, ended); err != nil {
+		t.Fatalf("create the ended session: %v", err)
+	}
+	if _, err := e.store.UpdateRunStatus(ctx, ended.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatalf("end the session: %v", err)
+	}
 	relaunchErr := control.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{
-		RunID: string(e.run.ID),
+		RunID: string(ended.ID),
 	}, nil)
 	if relaunchErr == nil || !strings.Contains(relaunchErr.Error(), "workspace budget exceeded") {
 		t.Fatalf("run.relaunch succeeded past the cap: %v", relaunchErr)

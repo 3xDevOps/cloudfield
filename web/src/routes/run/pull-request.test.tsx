@@ -169,6 +169,23 @@ it('shows nothing without a pull request, and reads nothing once the run has fin
   expect(api.runGitStatus).not.toHaveBeenCalled()
 })
 
+it('reads nothing from the branch of an open session with no sandbox, and shows the pull request it recorded', async () => {
+  const record = toRecord(run({ id: 'run_pr_released', status: 'needs-attention', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } }))
+  useStore.setState({ runs: { [record.id]: record } })
+  vi.mocked(api.runWithPullRequests).mockResolvedValue({ run: record, pull_requests: [{ repository: 'acme/app', number: 8, url: 'https://github.com/acme/app/pull/8', state: 'open', checked_at: '2026-08-14T10:00:00Z' }] })
+  function Header() {
+    useRecordedPullRequestReads(record)
+    return useRunPullRequest(record, agent, 'Claude Code', nav).status
+  }
+  render(<Header />)
+
+  const group = within(await screen.findByRole('group', { name: 'Pull request' }))
+  expect(group.getByRole('link', { name: 'Pull request #8 on GitHub' })).toBeTruthy()
+  expect(group.getByText('Open')).toBeTruthy()
+  expect(api.runGitStatus).not.toHaveBeenCalled()
+  expect(api.runPRFeedback).not.toHaveBeenCalled()
+})
+
 it('asks again from the checkout once its branch or HEAD has moved', async () => {
   const record = toRecord(run({ id: 'run_pr_moved' }))
   vi.mocked(api.runPRFeedback).mockResolvedValue(feedback())

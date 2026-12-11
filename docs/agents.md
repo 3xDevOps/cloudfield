@@ -739,12 +739,13 @@ Automatic is on when the login is added, and Use for shares is as you chose
 
 | Off | Does | Does not |
 | --- | --- | --- |
-| **Automatic** | Cloudfield never starts a session on the login unless you name it with `--login`, and never moves a session onto it unless you pick it in [Switch subscription](teams.md#switch-subscriptions-mid-session). A teammate's session no longer starts there, and reopening a teammate's kept session on it is refused. | Move or stop a session already on it, yours or a teammate's, which still wakes there from sleep, or a move already under way to it. |
+| **Automatic** | Cloudfield never starts a session on the login unless you name it with `--login`, and never moves a session onto it unless you pick it in [Switch subscription](teams.md#switch-subscriptions-mid-session). A teammate's session no longer starts there, and a teammate's resume of an ended session on it is refused with the logins they may name instead. | Move or stop a session already on it, yours or a teammate's, which still wakes there from sleep, or a move already under way to it. |
 | **Use for shares** | No new teammate's session starts or moves there. Teammates' running sessions on it are moved to another login or account they may use, or stopped, shortly after ([teams.md](teams.md#shares-and-several-logins)). | Touch your own sessions, or recall a token a session already copied. |
 
 **Remove** is refused while anything may still mount the login: a session on
-it that has not ended, a closed session's kept container
-([failure-handling.md](failure-handling.md#relaunching-a-closed-session)), a
+it that has not ended and has a sandbox or is starting one, a closed
+session's kept container
+([failure-handling.md](failure-handling.md#resuming-an-ended-session)), a
 move taking a session to it, a [subsession](teams.md#subsessions) queued or
 launching on it, or, just
 after a server start, a kept container whose record the server has not read
@@ -1023,7 +1024,7 @@ cloudfield close <session-id> --outcome merged
 cloudfield pull <session-id>
 ```
 
-Publish before you close: a finished session needs `cloudfield reopen <session-id>` first.
+Publish before you close: a finished session needs `cloudfield resume <session-id>` first.
 Publish pushes commits only; if it reports uncommitted changes, ask the agent
 to commit with `cloudfield message <session-id> "commit your changes"`, then publish
 again.

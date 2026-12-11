@@ -428,8 +428,14 @@ func (s *Service) settle(ctx context.Context) error {
 			if child.Branch != "" {
 				msg += "\nIts branch: " + child.Branch
 			}
+			key := "child-ended:" + string(c.RunID)
+			// The notice of an end the subsession was resumed after told the
+			// parent of that end, not of this one.
+			if prior, priorErr := s.cfg.Store.GetRunMessageByIdempotency(ctx, c.RunID, key); priorErr == nil && child.StartedAt != nil && child.FinishedAt != nil && prior.CreatedAt.Before(*child.StartedAt) {
+				key += ":" + child.FinishedAt.UTC().Format(time.RFC3339Nano)
+			}
 			// A notice saved under this key with an older body still told the parent.
-			if err := s.notify(ctx, c.RunID, c.ParentRunID, msg, "child-ended:"+string(c.RunID)); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
+			if err := s.notify(ctx, c.RunID, c.ParentRunID, msg, key); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
 				continue
 			}
 		}
@@ -551,7 +557,7 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		_ = s.notify(ctx, c.Child.RunID, c.Child.ParentRunID, msg, key)
+		_ = s.mailTo(ctx, c.Child.RunID, c.Child.ParentRunID, msg, key, true)
 	}
 	return nil
 }

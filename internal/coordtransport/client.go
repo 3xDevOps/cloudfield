@@ -39,7 +39,7 @@ const (
 // method it confirms is here.
 var ConfirmedMethods = []string{protocol.MethodRunKill, protocol.MethodRunClose, protocol.MethodEnvSave, protocol.MethodRunLaunch, protocol.MethodRunInject,
 	protocol.MethodRunInputRespond, protocol.MethodRunRoomPost,
-	protocol.MethodRunRelaunch, protocol.MethodRunModeSwitch, protocol.MethodRunProtect, protocol.MethodRunArchive, protocol.MethodRunHandoff,
+	protocol.MethodRunRelaunch, protocol.MethodRunResume, protocol.MethodRunModeSwitch, protocol.MethodRunProtect, protocol.MethodRunArchive, protocol.MethodRunHandoff,
 	protocol.MethodRunPRCreate, protocol.MethodRunPRMerge,
 	protocol.MethodMemoryAdd, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin, protocol.MethodTemplateLaunch, protocol.MethodLaunchDefaultsSet,
 	protocol.MethodWatchCreate, protocol.MethodWatchUpdate, protocol.MethodWatchDelete, protocol.MethodAssistantForget, protocol.MethodQuestionAnswer}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -643,27 +644,78 @@ var (
 	errAutomaticOff = errors.New("its owner turned it automatic off, so only they start sessions on it")
 )
 
-// ResolveRunRelaunch is ResolveRunLogin for actor's reopening run, whose
-// container mounts its login again. When the account's owner keeps login
-// rows, actor, the session's owner and the member whose home it mounts each
-// need ResolveLoginUse. A member who keeps none has only the default login,
-// which needs actor's share alone, as before logins existed.
-func ResolveRunRelaunch(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID) error {
-	account := run.Account()
+// ResolveRunResume returns the login actor's resume of run builds its
+// sandbox on: chosen, or the login the session records when actor names
+// none. The sandbox mounts the login again, so it must still exist, and
+// when its owner keeps login rows, actor, the session's owner and the
+// member whose home it mounts each need ResolveLoginUse. A member who keeps
+// none has only the default login, which needs the share of actor and of
+// the member whose home it mounts, as the build checks. A refusal of the
+// recorded login lists the logins a resume may name in its place.
+func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID, chosen *domain.Account) (domain.Account, error) {
+	if chosen != nil {
+		return *chosen, resumeLoginUse(ctx, st, actor, run, *chosen, workspaces)
+	}
+	recorded := run.Account()
+	err := resumeLoginUse(ctx, st, actor, run, recorded, workspaces)
+	if !errors.Is(err, permissions.ErrDenied) && !errors.Is(err, store.ErrNotFound) {
+		return recorded, err
+	}
+	owners, listErr := st.ListAccountOwners(ctx, actor)
+	if listErr != nil {
+		return recorded, errors.Join(err, listErr)
+	}
+	members := []domain.MemberID{actor}
+	for _, owner := range owners {
+		members = append(members, owner.ID)
+	}
+	var usable []string
+	for _, member := range members {
+		logins, listErr := st.ListAgentLogins(ctx, member, run.Harness)
+		if listErr != nil {
+			return recorded, errors.Join(err, listErr)
+		}
+		if len(logins) == 0 {
+			logins = []domain.AgentLogin{{ID: domain.DefaultLogin}}
+		}
+		for _, login := range logins {
+			account := domain.AccountOf(member)
+			name := account.String()
+			if login.ID.Added() {
+				account.Login = login.ID
+				name = fmt.Sprintf("%s (%s)", account, login.Name)
+			}
+			if account != recorded && resumeLoginUse(ctx, st, actor, run, account, workspaces) == nil {
+				usable = append(usable, name)
+			}
+		}
+	}
+	if len(usable) == 0 {
+		return recorded, fmt.Errorf("%w; no other login is open to this session, so add one, or ask the login's owner to turn it on again", err)
+	}
+	return recorded, fmt.Errorf("%w; resume the session on another login: %s", err, strings.Join(usable, ", "))
+}
+
+// resumeLoginUse refuses account as the login a sandbox built for actor's
+// resume of run mounts.
+func resumeLoginUse(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, account domain.Account, workspaces []domain.WorkspaceID) error {
 	logins, err := st.ListAgentLogins(ctx, account.Member, run.Harness)
 	if err != nil {
 		return err
 	}
-	if len(logins) == 0 && !account.Login.Added() {
-		_, err = ResolveLaunchAccountIn(ctx, st, actor, string(account.Member), workspaces)
-		return err
+	if account.Login.Added() && !slices.ContainsFunc(logins, func(l domain.AgentLogin) bool { return l.ID == account.Login }) {
+		return fmt.Errorf("%w: login %s of this account was removed", permissions.ErrDenied, account.Login)
+	}
+	if len(logins) == 0 {
+		for _, member := range []domain.MemberID{actor, run.HomeMember()} {
+			if _, err = ResolveLaunchAccountIn(ctx, st, member, string(account.Member), workspaces); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for _, member := range []domain.MemberID{actor, run.MemberID, run.HomeMember()} {
-		err := ResolveLoginUse(ctx, st, member, account, run.Harness, workspaces)
-		if errors.Is(err, ErrOffForShares) || errors.Is(err, errAutomaticOff) {
-			return fmt.Errorf("%w; a kept session cannot change login, so start a new session, or ask the login's owner to turn it on again", err)
-		}
-		if err != nil {
+		if err := ResolveLoginUse(ctx, st, member, account, run.Harness, workspaces); err != nil {
 			return err
 		}
 	}

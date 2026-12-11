@@ -448,10 +448,10 @@ Cloudfield checks that the host has free disk and memory, and that the server is
 not stalling on memory (its cgroup's `memory.pressure`, `some avg60` below
 10%). Otherwise the launch fails with `scheduler: insufficient disk headroom`,
 `scheduler: insufficient host memory headroom` or `scheduler: host capacity
-unavailable`. Cloudfield never stops a running agent to make room. Reopening a
-retained session whose container still runs needs no check; one whose
+unavailable`. Cloudfield never stops a running agent to make room. Resuming a
+closed session whose container still runs needs no check; one whose
 container a sleep stopped is checked as a wake, on memory and for 1 GiB of
-free disk. A refusal for low available memory first
+free disk, and a new sandbox as a launch. A refusal for low available memory first
 saves idle session VMs to disk and checks once more. When the host runs out of
 memory, a session VM can be saved to disk while it works, with every process
 kept, and woken again once memory is back. [Recover from disk
@@ -461,10 +461,12 @@ thresholds and what to do.
 
 ### Live sessions per member
 
-`max_live_sessions_per_member` is checked when a member starts or reopens a
+`max_live_sessions_per_member` is checked when a member starts or resumes a
 session: it refuses one that would give them more live sessions than the
-limit. Live means queued, provisioning, running or needing attention,
-subsessions included, in every workspace, paused or asleep or not. A
+limit. Live means queued, provisioning, running or needing attention with a
+sandbox or one starting, subsessions included, in every workspace, paused or
+asleep or not; an open session with no sandbox, as after a start that
+failed, does not count until it starts one again. A
 handoff is not checked: it moves a session and adds no load, so it can take
 the member who receives it over the limit. A finished session,
 one that only keeps its sandbox, and a
@@ -481,12 +483,16 @@ start no more until one closes. No
 role, launch option, preference or grant raises it for one member; a super
 admin's own sessions count too.
 
-At the limit, a launch, and a relaunch of a closed session, is refused with
+At the limit, a launch and a resume of an ended session are refused with
 `-32002`:
 
 ```text
 Ada has 8 live sessions, the limit; close one or ask a super admin
 ```
+
+The start of a sandbox for an open session that has none is answered at
+once and then fails as a start, with that message as the session's sandbox
+error ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 
 A launch that asked to wait for room is refused all the same. A subsession
 waits instead, as it does for room
@@ -567,7 +573,7 @@ What changes:
   server puts the unit back
   (`systemctl set-property --runtime <unit> CPUWeight=100`) once an
   Enhanced session's agent has opened, once the terminal of any other
-  session has printed for the first time, or once a wake or a relaunch has
+  session has printed for the first time, or once a wake or a resume has
   taken the session up again; a start that has not got there after a
   minute is put back then, and a server that starts puts back every VM an
   earlier server left raised. If that fails,
@@ -609,7 +615,7 @@ What changes:
   it is stopped, or deleted while stopped
   or saved. A VM that holds its session's checkout stays up for up to 10
   minutes after a stop, so its caches go back when it powers off, and a
-  reopen before then keeps them on the session. The server writes the
+  resume before then keeps them on the session. The server writes the
   member's new caches in the background, one copy at a time on the whole
   server: until that copy is written, the stopped session's layer stays in
   `<data dir>/vm/images/tmp`. A stopped VM keeps no cache disk,
@@ -783,12 +789,12 @@ What changes:
   process
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)), and closing a
   session stops its VM, which keeps its disks except the cache disk
-  ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). Closing a
+  ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). Closing a
   session while it is asleep wakes it first, so its final commit has its
   uncommitted changes.
 - Switching to `vm` moves no running session: a session already in a
-  container keeps it, through the restart and its sleeps and relaunches, and
-  gets a VM only when it needs a new container.
+  container keeps it, through the restart and its sleeps and resumes, and
+  gets a VM only when it needs a new sandbox.
 - Close or kill every session that runs in a VM before you set
   `session-runtime` back to `docker`: a Docker server does not manage VMs,
   so their units would keep running unattended.
@@ -801,10 +807,10 @@ VM ([Idle sleep](failure-handling.md#idle-sleep)). A session with no activity
 for 7 days, waiting for you or not, is closed for you as
 **Close** would close it ([What stays after a session
 ends](failure-handling.md#what-stays-after-a-session-ends)). **Close** keeps the session's container, or its VM's disks, for 30 days
-(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so you can **Relaunch** it, unless the server's disk fills to 85% first. The days pause
-while the session is relaunched and start over at its next close. Close
+(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so **Resume** continues in it, unless the server's disk fills to 85% first; after that, **Resume** builds a new sandbox on the session's branch. The days pause
+while the session is open again and start over at its next close. Close
 removes the session's browser companion, the Chromium container behind its
-Browser view; a relaunched session creates a new companion when its Browser
+Browser view; a resumed session creates a new companion when its Browser
 view is next used.
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 covers Close, Kill, **Free sandbox…** and Delete.

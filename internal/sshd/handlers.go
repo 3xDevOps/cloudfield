@@ -46,7 +46,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}
@@ -547,6 +547,8 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 	}
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
+		sandbox := s.cfg.Runs.Sandbox(run.ID)
+		out.Sandbox = &sandbox
 		sleep := s.cfg.Runs.Sleep(run.ID)
 		out.ConversationError, out.ConversationResumable = sleep.ConversationError, sleep.ConversationResumable
 		if sleep.AsleepSince != nil {
@@ -679,20 +681,6 @@ func (s *Server) runPause(ctx context.Context, member domain.MemberID, params js
 	return s.runAct(ctx, member, params, s.cfg.Runs.Pause)
 }
 
-func (s *Server) runResume(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	id, perr := runIDParams(params)
-	if perr != nil {
-		return nil, perr
-	}
-	if perr = s.admitAgentStart(ctx, member, id, protocol.MethodRunResume); perr != nil {
-		return nil, perr
-	}
-	if err := s.cfg.Runs.Resume(ctx, id, member); err != nil {
-		return nil, s.agentStartError(ctx, err, id, protocol.MethodRunResume)
-	}
-	return struct{}{}, nil
-}
-
 const agentStartTheirs = "the shell in its agent's terminal is theirs to end"
 
 // admitAgentStart refuses method while another member controls a Standard
@@ -719,10 +707,6 @@ func (s *Server) agentStartError(ctx context.Context, err error, run domain.RunI
 		return s.controlRefusal(ctx, &controlHeldError{holder: held.Holder}, method, run, agentStartTheirs)
 	}
 	return rpcError(err)
-}
-
-func (s *Server) runWake(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	return s.runAct(ctx, member, params, s.cfg.Runs.WakeRun)
 }
 
 func (s *Server) runConversation(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -802,10 +786,16 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	if err != nil {
 		return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
 	}
+	if run.Status.Terminal() {
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, endedRefusal(protocol.MethodRunInject, run.ID)
+	}
 	// Woken before the room's delivery admission, which a wake must not hold.
 	// A Standard session whose agent is not running holds the message as
-	// it is, asleep too.
-	if run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == "" {
+	// it is, asleep too. A session with no sandbox holds it for the agent
+	// its next sandbox starts, which is built once the message is stored.
+	wakes := run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == ""
+	built := !s.noSandbox(run.ID)
+	if wakes && built {
 		if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
 			return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
 		}
@@ -825,6 +815,11 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	})
 	if err != nil {
 		return protocol.RunRoomPostResult{}, nil, time.Time{}, collaborationRPCError(err)
+	}
+	if wakes && !built {
+		// Why no build starts is on the session's sandbox, where the
+		// sender reads it; the message is stored either way.
+		s.startSandbox(run.ID, member)
 	}
 	out := roomMutationResult(result)
 	marked := []protocol.RoomMessage{out.Message}
@@ -889,68 +884,6 @@ func (s *Server) runReview(ctx context.Context, member domain.MemberID, params j
 		return nil, rpcError(err)
 	}
 	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
-}
-
-// runRelaunch re-enters the addressed retained TUI run. The retained
-// container still carries the account environment it was launched with, so
-// account-share authorization must be current before the scheduler attaches.
-func (s *Server) runRelaunch(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	id, perr := runIDParams(params)
-	if perr != nil {
-		return nil, perr
-	}
-
-	// The generic guard above is defense in depth. Re-resolve every
-	// authorization fact while holding authorizationMu so a revocation
-	// cannot commit between this check and retained-run admission.
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	actor, err := resolveActor(ctx, s.cfg.Store, member)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	target, err := resolveRunTarget(ctx, s.cfg.Store, id)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	if cerr := permissions.Check(permissions.Steer, actor, target); cerr != nil {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunRelaunch + ": " + cerr.Error()}
-	}
-	run, err := s.cfg.Store.GetRun(ctx, id)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	workspaces := runWorkspaces(run)
-	if cerr := checkLaunchIn(actor, workspaces[1:]); errors.Is(cerr, permissions.ErrDenied) {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunRelaunch + ": " + cerr.Error()}
-	} else if cerr != nil {
-		return nil, rpcError(cerr)
-	}
-	// The retained container mounts its launcher's home, which a handoff
-	// does not change.
-	if home := run.HomeMember(); home != member {
-		owner, herr := s.cfg.Store.GetMember(ctx, home)
-		if errors.Is(herr, store.ErrNotFound) {
-			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: %s, whose home the session uses, is no longer a member", protocol.MethodRunRelaunch, home)}
-		}
-		if herr != nil {
-			return nil, rpcError(herr)
-		}
-		reach := permissions.ActorOf(owner)
-		for _, ws := range workspaces {
-			if !reach.Reaches(ws) {
-				return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: %s, whose home the session uses, has no access to workspace %s", protocol.MethodRunRelaunch, home, ws)}
-			}
-		}
-	}
-	if err = fallback.ResolveRunRelaunch(ctx, s.cfg.Store, member, run, workspaces); err != nil {
-		return nil, rpcError(err)
-	}
-	reopened, err := s.cfg.Runs.Relaunch(ctx, id, member)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return protocol.RunResult{Run: s.runSnapshot(reopened)}, nil
 }
 
 func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {

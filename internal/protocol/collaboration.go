@@ -102,7 +102,18 @@ type RoomMessage struct {
 	// opens one. A Standard session's, held while its agent is not running,
 	// carries none: the run's mode and conversation_error say that.
 	AwaitsConversation bool `json:"awaits_conversation,omitempty"`
+	// Cause is why a message waits for the agent (agent_delivery queued),
+	// on a server with FeatureSandbox: one of the RoomCause values.
+	Cause string `json:"cause,omitempty"`
 }
+
+// Why a message waits for the agent: its sandbox is not up, its agent is
+// not running in its terminal, or no conversation is open.
+const (
+	RoomCauseSandbox             = store.CauseSandbox
+	RoomCauseAgentNotRunning     = store.CauseAgentNotRunning
+	RoomCauseConversationNotOpen = store.CauseConversationNotOpen
+)
 
 type EvidenceTrigger string
 
@@ -374,7 +385,7 @@ func RoomMessageFromStore(m *store.RoomMessage) RoomMessage {
 		IdempotencyKey: m.IdempotencyKey, State: RoomMessageState(m.State),
 		DeliverAfter: collaborationTimePtr(m.DeliverAfter), DecidedBy: string(m.DecidedBy),
 		DecidedAt: collaborationTimePtr(m.DecidedAt), DeliveredAt: collaborationTimePtr(m.DeliveredAt),
-		AgentDelivery: string(m.AgentDelivery), Failure: roomMessageFailureFromStore(m.Failure),
+		AgentDelivery: string(m.AgentDelivery), Cause: m.Cause, Failure: roomMessageFailureFromStore(m.Failure),
 		ResolvedAt: collaborationTimePtr(m.ResolvedAt), ResolvedBy: string(m.ResolvedBy), Resolution: RoomResolution(m.Resolution),
 		CreatedAt: collaborationTime(m.CreatedAt), UpdatedAt: collaborationTime(m.UpdatedAt),
 	}

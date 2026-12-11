@@ -78,7 +78,7 @@ func TestATightDiskReleasesClosedSandboxesSoonestToExpireFirst(t *testing.T) {
 		t.Fatalf("releasing a sandbox made %d captures, want only the close's", got)
 	}
 	row, err := e.db.GetRun(t.Context(), oldest.ID)
-	if err != nil || row.Reason != retainedReclaimedReason || Relaunchable(row) {
+	if err != nil || row.Reason != retainedReclaimedReason || retentionValid(row.Mode, row.Status, row.Reason) {
 		t.Fatalf("the released session = %+v, %v; want reason %q, which no Relaunch takes", row, err, retainedReclaimedReason)
 	}
 	if note := timelineNote(t, sub, oldest.ID, "Removed this closed session's container early"); !strings.Contains(note, "85% full") {

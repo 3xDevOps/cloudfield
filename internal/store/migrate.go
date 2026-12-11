@@ -3567,6 +3567,15 @@ CREATE TABLE side_questions (
 );
 CREATE UNIQUE INDEX idx_side_questions_pending ON side_questions(run_id) WHERE state = 'pending';
 `,
+	// v159: a session can be open with no sandbox (store/session_cap.go):
+	// sandbox_released_at is when its sandbox was found gone, and such a
+	// session does not count toward the live session limit. cause is why a
+	// message waits in the room for the agent (store/collaboration.go).
+	`
+ALTER TABLE runs ADD COLUMN sandbox_released_at INTEGER;
+ALTER TABLE room_messages ADD COLUMN cause TEXT NOT NULL DEFAULT ''
+	CHECK (cause IN ('', 'sandbox', 'agent_not_running', 'conversation_not_open'));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

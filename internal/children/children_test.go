@@ -288,6 +288,8 @@ type fakeMail struct {
 	fail bool
 	db   *store.DB
 	errs []error
+	// stored counts the notices sent as ones that start no sandbox.
+	stored int
 }
 
 func (m *fakeMail) Notify(ctx context.Context, from, to domain.RunID, body, _, key string) error {
@@ -318,6 +320,13 @@ func (m *fakeMail) Notify(ctx context.Context, from, to domain.RunID, body, _, k
 	m.keys[key] = true
 	m.sent = append(m.sent, mail{from, to, body})
 	return nil
+}
+
+func (m *fakeMail) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
+	m.mu.Lock()
+	m.stored++
+	m.mu.Unlock()
+	return m.Notify(ctx, from, to, body, correlation, key)
 }
 
 type harness struct {

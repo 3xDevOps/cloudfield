@@ -36,10 +36,13 @@ func init() {
 			Attachments:  attachmentValidator,
 			Ready:        d.Runs.RecoveryReady(),
 			Reattached:   d.Runs.Reattached,
+			Awaiting:     d.Runs.Awaiting,
+			TakeBackHeld: d.Runs.TakeBackHeld,
 		})
 		if err != nil {
 			return nil, err
 		}
+		d.Runs.UseHoldChanged(svc.HoldChanged)
 		if d.SSH != nil {
 			d.SSH.Services.Rooms = svc
 			if d.Evidence != nil {

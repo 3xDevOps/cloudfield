@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func (d *DB) MarkRoomMessageAgentQueued(ctx context.Context, id string) (bool, error) {
@@ -124,6 +126,77 @@ func (d *DB) ListAgentQueuedRoomMessages(ctx context.Context, before time.Time) 
 		return nil, fmt.Errorf("store: list queued room messages: %w", err)
 	}
 	return collect(rows, scanRoomMessage)
+}
+
+func (d *DB) MarkRoomMessageAwaiting(ctx context.Context, id, cause string) (bool, error) {
+	if id == "" {
+		return false, errors.New("store: mark room message awaiting: id is required")
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = ?, cause = ?, updated_at = ?
+		WHERE id = ? AND state = ? AND agent_delivery IN ('', ?)`, AgentQueued, cause, now, id, RoomMessageSent, AgentQueued)
+	if err != nil {
+		return false, fmt.Errorf("store: mark room message %s awaiting: %w", id, err)
+	}
+	return affected(res)
+}
+
+func (d *DB) HoldRoomMessageAgain(ctx context.Context, id, cause string) error {
+	if id == "" {
+		return errors.New("store: hold room message again: id is required")
+	}
+	if _, err := d.db.ExecContext(ctx, `UPDATE room_messages SET cause = ? WHERE id = ? AND state = ? AND agent_delivery = ?`,
+		cause, id, RoomMessageSent, AgentQueued); err != nil {
+		return fmt.Errorf("store: hold room message %s again: %w", id, err)
+	}
+	return nil
+}
+
+func (d *DB) ListAwaitingRoomMessages(ctx context.Context, run domain.RunID) ([]*RoomMessage, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages
+		WHERE run_id = ? AND state = ? AND agent_delivery = ? AND cause <> '' ORDER BY created_at, rowid`,
+		run, RoomMessageSent, AgentQueued)
+	if err != nil {
+		return nil, fmt.Errorf("store: list the messages %s holds: %w", run, err)
+	}
+	return collect(rows, scanRoomMessage)
+}
+
+// TakeBackRoomMessage leaves agent_delivery as it was: every reader of a
+// queued message also requires the state sent.
+func (d *DB) TakeBackRoomMessage(ctx context.Context, id string, by domain.MemberID, at time.Time) error {
+	if id == "" || by == "" {
+		return errors.New("store: take back room message: id and member are required")
+	}
+	decidedAt, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: take back room message %s: %w", id, err)
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("store: take back room message %s: %w", id, err)
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, updated_at = ?
+		WHERE id = ? AND actor_id = ? AND state = ? AND agent_delivery = ? AND cause <> ''`,
+		RoomMessageCancelled, by, decidedAt, now, id, by, RoomMessageSent, AgentQueued)
+	if err != nil {
+		return fmt.Errorf("store: take back room message %s: %w", id, err)
+	}
+	taken, err := affected(res)
+	if err != nil || taken {
+		return err
+	}
+	m, err := d.GetRoomMessage(ctx, id)
+	if err != nil {
+		return err
+	}
+	if m.ActorID != by {
+		return fmt.Errorf("store: take back room message %s: only its author may: %w", id, ErrConflict)
+	}
+	return fmt.Errorf("store: take back room message %s: it no longer waits for the agent: %w", id, ErrConflict)
 }
 
 func affected(res sql.Result) (bool, error) {

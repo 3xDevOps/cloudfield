@@ -158,20 +158,36 @@ func sendMessage(c *protocol.Client, w io.Writer, runID, text string, attach []s
 			break
 		}
 		if m.AgentDelivery == "queued" {
-			// The receipt carries no cause: a session with no conversation
-			// open holds the message until one opens.
-			if r, err := getRun(c, runID); err == nil && r.ConversationError != "" {
-				until := "a conversation opens"
+			r, getErr := getRun(c, runID)
+			cause := m.Cause
+			if cause == "" && getErr == nil && r.ConversationError != "" {
+				// A server without FeatureSandbox sends no cause: a session
+				// with no conversation open holds the message until one opens.
+				cause = protocol.RoomCauseConversationNotOpen
 				if standardRun(r) {
-					until = "its agent runs"
+					cause = protocol.RoomCauseAgentNotRunning
 				}
-				if _, err := fmt.Fprintf(w, "message %s sent to session %s, queued until %s\n", m.ID, runID, until); err != nil {
-					return err
-				}
+			}
+			until := map[string]string{
+				protocol.RoomCauseSandbox:             "its sandbox is up",
+				protocol.RoomCauseAgentNotRunning:     "its agent runs",
+				protocol.RoomCauseConversationNotOpen: "a conversation opens",
+			}[cause]
+			if until == "" {
+				line = fmt.Sprintf("message %s sent to session %s, queued behind the agent's current turn", m.ID, runID)
+				break
+			}
+			if _, err := fmt.Fprintf(w, "message %s sent to session %s, queued until %s\n", m.ID, runID, until); err != nil || getErr != nil {
+				return err
+			}
+			if cause != protocol.RoomCauseSandbox {
 				return printConversation(w, r, true)
 			}
-			line = fmt.Sprintf("message %s sent to session %s, queued behind the agent's current turn", m.ID, runID)
-			break
+			if said, err := printSandbox(w, r); said || err != nil || !r.Paused {
+				return err
+			}
+			_, err := fmt.Fprintf(w, named("  cloudfield resume %s    # un-pauses the session and starts its sandbox\n"), runID)
+			return err
 		}
 		line = fmt.Sprintf("message %s delivered to session %s", m.ID, runID)
 	case protocol.RoomMessageQueued:

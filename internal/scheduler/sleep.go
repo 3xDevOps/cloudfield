@@ -201,6 +201,10 @@ func (s *Scheduler) holdAwakeNow(run domain.RunID) (func(), error) {
 		return nil, errFallingAsleep
 	case !entry.asleepSince.IsZero():
 		return nil, errAsleep
+	case entry.starting != nil:
+		return nil, errStarting
+	case entry.gone:
+		return nil, errNoSandbox
 	}
 	entry.awake++
 	return func() {
@@ -210,9 +214,9 @@ func (s *Scheduler) holdAwakeNow(run domain.RunID) (func(), error) {
 	}, nil
 }
 
-// holdAwake wakes run if it is asleep and keeps it from falling asleep
-// until release. A run with no live entry is left to the caller's own
-// lookup to refuse.
+// holdAwake wakes run if it is asleep, builds its sandbox if it has none,
+// and keeps it from falling asleep until release. A run with no live entry
+// is left to the caller's own lookup to refuse.
 func (s *Scheduler) holdAwake(ctx context.Context, run domain.RunID) (release func(), err error) {
 	for {
 		s.mu.Lock()
@@ -221,7 +225,7 @@ func (s *Scheduler) holdAwake(ctx context.Context, run domain.RunID) (release fu
 			s.mu.Unlock()
 			return func() {}, nil
 		}
-		if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil {
+		if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil && !entry.gone {
 			entry.awake++
 			s.mu.Unlock()
 			return func() {
@@ -287,11 +291,16 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			s.mu.Lock()
 			failed := entry.wakeErr
 			asleep := !entry.asleepSince.IsZero()
+			if entry.gone && entry.startErr != "" {
+				failed, asleep = fmt.Errorf("start the session's sandbox: %s", entry.startErr), true
+			}
 			s.mu.Unlock()
 			if asleep && failed != nil {
 				return failed
 			}
 			continue
+		case entry.gone:
+			return s.buildLocked(ctx, entry)
 		case entry.asleepSince.IsZero():
 			s.mu.Unlock()
 			return nil
@@ -330,6 +339,17 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		cpu := s.markCPU(wakeCtx, cid)
 		how, err := s.wakeLive(wakeCtx, entry)
 		cancel()
+		if errors.Is(err, errSandboxMissing) {
+			s.mu.Lock()
+			entry.waking, entry.wakingSince, entry.wakeBy = nil, time.Time{}, time.Time{}
+			close(done)
+			terminal := entry.launchMode == domain.LaunchTUI
+			s.mu.Unlock()
+			if terminal && ctx.Value(unattendedWake{}) != nil && !s.bootStartsAgent(entry) {
+				return fmt.Errorf("%w: the session's sandbox was removed while it slept, and a new one would start a shell, not its agent; resume the session to start one", ErrNoLiveEnvironment)
+			}
+			continue
+		}
 		steps := append([]any{"run", entry.runID, "attempt", try}, cpuAttrs(wakeCtx, cpu)...)
 		if err != nil {
 			err = fmt.Errorf("wake the session: %w", err)
@@ -391,9 +411,10 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 }
 
 // noteWake tells the session's terminal and conversation how it woke. A VM
-// halted with its agent attached only ran on, which is not noted.
+// halted with its agent attached, or a thawed container, only ran on, which
+// is not noted.
 func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
-	if how.held {
+	if how.held || how.thawed {
 		return
 	}
 	text := how.notice()
@@ -485,9 +506,12 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	how, err = s.startAsleep(ctx, entry)
 	if err != nil {
 		if errors.Is(err, runtime.ErrNotFound) {
-			// As for any container that disappears under a session.
-			s.finalizeAsleep(entry, -1)
-			return woke{}, fmt.Errorf("the session's container was removed while it slept, so the session ends; its checkout and branch are kept: %w", err)
+			if endErr := s.MarkDevelopmentContainerEnded(ctx, entry.runID); endErr != nil {
+				slog.Warn("scheduler: record the terminals of a sandbox removed while it slept", "run", entry.runID, "error", endErr)
+			}
+			s.removeSandboxFiles(entry.runID)
+			s.sandboxGone(entry, nil)
+			return woke{}, errSandboxMissing
 		}
 		return woke{started: true}, err
 	}
@@ -539,13 +563,14 @@ func (s *Scheduler) syncWoken(ctx context.Context, entry *supervised) {
 func (s *Scheduler) recordAwake(entry *supervised) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	asleepSince, memorySaved, loadErr := entry.asleepSince, entry.memorySaved, entry.loadErr
+	asleepSince, memorySaved, loadErr, endedBefore := entry.asleepSince, entry.memorySaved, entry.loadErr, entry.endedBefore
 	entry.asleepSince = time.Time{}
 	entry.quietFrom = time.Now().UTC()
 	entry.memorySaved = 0
 	entry.loadErr = ""
+	entry.endedBefore = nil
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		entry.asleepSince, entry.memorySaved, entry.loadErr = asleepSince, memorySaved, loadErr
+		entry.asleepSince, entry.memorySaved, entry.loadErr, entry.endedBefore = asleepSince, memorySaved, loadErr, endedBefore
 		return fmt.Errorf("record the wake: %w", err)
 	}
 	if !entry.memorySavedAt.IsZero() && !asleepSince.After(entry.memorySavedAt) {
@@ -593,22 +618,33 @@ func (s *Scheduler) untilExit(ctx context.Context, cid runtime.ID) (context.Cont
 // capacity.
 func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, error) {
 	s.mu.Lock()
-	cid, closed := entry.containerID, entry.retained
+	cid, closed, standard := entry.containerID, entry.retained, entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
 	if saver, ok := s.saver(cid); ok {
 		return s.restoreAsleep(ctx, entry, saver)
 	}
-	how := woke{closed: closed}
-	if closed {
-		run, err := s.cfg.Store.GetRun(ctx, entry.runID)
-		if err != nil {
-			return woke{}, err
-		}
-		how.unproven = !s.resumes(run.Harness)
-	}
 	info, err := s.cfg.Runtime.Inspect(ctx, cid)
 	if err != nil {
 		return woke{}, err
+	}
+	// A Standard container never sleeps without a saver, as its start runs
+	// its first task again: this is a kept one a resume left frozen, or up.
+	if standard && !info.Exited {
+		if info.Paused {
+			if err = s.cfg.Runtime.Resume(ctx, cid); err != nil {
+				return woke{}, err
+			}
+		}
+		s.superviseWoken(entry)
+		return woke{thawed: true}, nil
+	}
+	how := woke{closed: closed}
+	if closed {
+		run, getErr := s.cfg.Store.GetRun(ctx, entry.runID)
+		if getErr != nil {
+			return woke{}, getErr
+		}
+		how.unproven = !s.resumes(run.Harness)
 	}
 	// A sleep a crash interrupted left the container frozen or running,
 	// which docker start refuses, and its terminals unrecorded.
@@ -639,9 +675,10 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 		return nil
 	}
 	s.mu.Lock()
-	cid, closed := entry.containerID, entry.retained
+	cid, closed, standard := entry.containerID, entry.retained, entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
-	if saver, ok := s.saver(cid); ok && !closed {
+	saver, saving := s.saver(cid)
+	if saving && !closed {
 		return s.resaveAsleep(ctx, entry, saver)
 	}
 	_ = s.entryDriver(entry).Stop(ctx, entry.runID)
@@ -651,6 +688,10 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	entry.sleepGen++
 	entry.agentExec, entry.agentKeeper = nil, nil
 	s.mu.Unlock()
+	// Frozen again, as startAsleep found it.
+	if standard && !saving {
+		return s.cfg.Runtime.Pause(ctx, cid)
+	}
 	return s.stopSandbox(ctx, entry, cid)
 }
 
@@ -659,14 +700,14 @@ func (s *Scheduler) publishSleep(entry *supervised) { s.publishSleepAgent(entry,
 // publishSleepAgent is publishSleep with the Standard agent's state the
 // event records, which a stopped agent sets by itself.
 func (s *Scheduler) publishSleepAgent(entry *supervised, agent string) {
-	state := s.Sleep(entry.runID)
+	state, sandbox := s.Sleep(entry.runID), s.Sandbox(entry.runID)
 	if s.agentNotRunning(entry.runID) {
 		agent = events.AgentStopped
 	}
 	s.publish(context.Background(), events.Event{
 		WorkspaceID: entry.workspaceID,
 		RunID:       entry.runID,
-		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError, ConversationResumable: state.ConversationResumable, Agent: agent},
+		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError, ConversationResumable: state.ConversationResumable, Agent: agent, Sandbox: &sandbox},
 	})
 }
 
@@ -1165,11 +1206,12 @@ func (s *Scheduler) endSleep(entry *supervised, asleep bool) {
 }
 
 // finalizeAsleep finishes, with exit code, a run whose container a sleep had
-// already stopped, which no Wait is left to see exit. Caller holds
+// already stopped, or that has no sandbox, which no Wait is left to see
+// exit. Caller holds
 // entry.lifecycleMu, so the finish runs after it returns.
 func (s *Scheduler) finalizeAsleep(entry *supervised, code int) {
 	s.mu.Lock()
-	claimed := s.runs[entry.runID] == entry && !entry.asleepSince.IsZero() && !entry.finalizing
+	claimed := s.runs[entry.runID] == entry && (!entry.asleepSince.IsZero() || entry.gone && entry.starting == nil) && !entry.finalizing
 	if claimed {
 		entry.finalizing = true
 		entry.asleepSince = time.Time{}

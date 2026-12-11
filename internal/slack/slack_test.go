@@ -245,6 +245,21 @@ func TestThreadReplyReachesRun(t *testing.T) {
 		t.Fatalf("unlinked user: reply %q, %d injects; want the not-linked message and no new inject", last.Text, len(h.local.calls(protocol.MethodRunInject)))
 	}
 
+	for i, held := range []struct{ cause, want string }{
+		{protocol.RoomCauseSandbox, "Sent. The session's agent gets it once its sandbox is up."},
+		{protocol.RoomCauseAgentNotRunning, "Sent. The session's agent is not running: it gets the message once someone resumes it or starts a new conversation on the session's page."},
+		{protocol.RoomCauseConversationNotOpen, "Sent. The session has no conversation open: its agent gets the message once someone chooses Retry or Start a new conversation on the session's page."},
+	} {
+		h.local.mu.Lock()
+		h.local.inject = `{"message":{"id":"m3","state":"sent","agent_delivery":"queued","cause":"` + held.cause + `"}}`
+		h.local.mu.Unlock()
+		h.svc.handle(bg, eventEnvelope(fmt.Sprintf("eh%d", i), fmt.Sprintf("Evh%d", i), threadReply("U1", "wait for me", ts)))
+		posts = h.slack.posts()
+		if last := posts[len(posts)-1]; last.Text != held.want {
+			t.Fatalf("reply to a message held for cause %s = %q, want %q", held.cause, last.Text, held.want)
+		}
+	}
+
 	h.local.mu.Lock()
 	h.local.inject = `{"message":{"id":"m2","state":"not_sent","failure":{"code":"prompt_not_sent","message":"agent prompt was not sent: the agent is waiting for an answer in its terminal; answer it there, then send the message again"}}}`
 	h.local.mu.Unlock()

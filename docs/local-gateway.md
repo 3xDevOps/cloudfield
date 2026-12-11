@@ -870,6 +870,16 @@ Unchanged cleanup retries publish nothing. These events do not change status,
 completion timestamps, or the outcome-unseen flag and must not be treated as
 another `run.status` completion.
 
+On a server whose `server.info` lists the `sandbox` feature, session
+snapshots and `run.sleep` events carry `sandbox`: `state` (`awake`,
+`asleep`, `none` or `starting`), `step` while a start runs (`Starting
+sandbox`, `Checking out the branch`, `Running setup` or `Reopening the
+conversation`), `error`, why the last start failed or was refused, which no
+start but a person's resume clears, `released_at`, when an open session lost
+its sandbox, and `ended_before`, the status a resume reopened the session
+from, until a start succeeds. A session this server holds no record of, an
+ended one that kept no sandbox among them, reads `none`.
+
 An ended session's snapshot also carries `publish_refusals` while Cloudfield
 has not published one of its branches, apart from `reason`: one entry per
 repository with `branch`, `outcome` (`refused`, `branch-moved`,
@@ -1002,11 +1012,11 @@ main agent's turn ends with no background task it waits for: a dialog blocks
 the turn it opens in, so none is open then.
 The pending set is persisted independently from the last execution report and
 survives server restart for still-live sessions. A terminated session's set is
-hidden and never saved. A **Relaunch** that thaws the same frozen Standard
+hidden and never saved. A resume that thaws the same frozen Standard
 agent brings its requests back, sudo requests included, with the same ids. A
-Relaunch that starts the agent again from a closed VM's disks, a server
-restart while the session is closed, and a move to another account, which
-starts a new agent, all discard it; stale saved snapshots cannot restore a
+resume that starts the agent again from a closed VM's disks or in a new
+sandbox, a server restart while the session is closed, and a move to another
+account, which starts a new agent, all discard it; stale saved snapshots cannot restore a
 previous lifetime's requests. Persistence errors are returned to the reporter rather than
 announcing input state that was not saved.
 
@@ -1026,7 +1036,7 @@ so an older `run.get`/`run.list` response cannot resurrect closed input.
 `Kill` permission as `run.kill`, but only releases a finished session's retained
 container and browser companion. It preserves the outcome, archive state,
 checkout, transcript and session record under their existing retention rules.
-A session whose container was released cannot be reopened. A session that has become active is
+A session whose container was released resumes in a new sandbox. A session that has become active is
 rejected with `-32002`; repeating a successful release is a no-op. Evidence
 capture or runtime cleanup errors are returned without claiming release.
 The dashboard offers this as **Free sandbox…** on one session and, for the
@@ -1252,36 +1262,52 @@ answer. `push.active` takes no params and records that the caller is using a
 dashboard, which holds their notifications until they have left it alone for
 a minute. Every method but `push.status` returns `{}`.
 
-`run.relaunch` is another proxied control-channel method:
+`run.resume` and `run.relaunch` are one proxied control-channel method:
 
 ```sh
-cfd reopen <session-id>
+cfd resume <session-id>
 ```
 
-The equivalent gateway call is `POST /api/v1/run.relaunch` with
-`{"run_id":"run_..."}` and a `RunResult` response. It is eligible for a
-Standard or Enhanced session that retained its container and whose
-`--run-container-ttl` deadline has not passed: `merged` or `abandoned`
-after `run.close` (`reason` is `closed; retained container`). Older
-agent-finished retained sessions remain eligible. Interactive outcome reports
-now leave the session open and do not require reopening. `run.relaunch` resumes the
-same session row in the same container, or in its VM started from the disks it
-kept, and the same checkout; it does not create a new session
-or container and does not perform a new launch. Thawing a paused container
-passes no admission; starting a stopped container or VM passes the memory
-and disk checks of a wake.
-The response's `container_retained_until` is absent: the deadline is cleared
-while the session is live, `finished_at` is null, `started_at` is the relaunch, and
-the next close starts a new `--run-container-ttl` period.
+The equivalent gateway call is `POST /api/v1/run.resume` with
+`{"run_id":"run_..."}` and a `RunResult` response. Optional
+`account_member_id` and `login` name the login an ended session reopens on,
+as on `run.launch`; `detach: true` resumes on its own a subsession whose
+parent has ended, which is refused without it. On an open session it
+un-pauses, wakes or starts a Standard session's agent, and starts the build
+of a sandbox it has none of without waiting for it; a login there is
+`-32002`, naming `run.subscription.switch`.
 
-Retention expiry is swept within at most one minute and reconciled on server
-boot. Once expiry destroys the retained container, the call returns `-32002`
-(invalid state, retained container unavailable), and the session cannot be
-reopened. An expired or otherwise unavailable retained session cannot be
-reopened; a row removed by `run.delete` instead returns not found. The
-default `--run-container-ttl` is `720h` (30 days), and `168h` for a container
-that stays frozen in memory; negative values disable
-retention, so a closed interactive session is unavailable to `run.relaunch` immediately.
+On an ended Standard or Enhanced session it applies a launch's checks
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session))
+and reopens the same session row, which turns `needs-attention`. A sandbox the
+session kept until its `--run-container-ttl` deadline is used: a paused
+container is thawed with no admission, and a stopped container or VM passes
+the memory and disk checks of a wake. Otherwise the call answers at once and
+a new sandbox is built on the session's branch; its `sandbox` block and
+`run.sleep` events report the build. The response's
+`container_retained_until` is absent: the deadline is cleared while the
+session is open, `finished_at` is null, `started_at` is the resume, and the
+next close starts a new `--run-container-ttl` period. A Background session
+is `-32002`, and a row removed by `run.delete` returns not found. An older
+server, without the `sandbox` feature, reopens only a session that kept its
+sandbox, and only through `run.relaunch`.
+
+`run.wake` and `run.inject` never reopen an ended session: they answer
+`-32002` `<method>: session <id> has ended; resume it first with run.resume
+(cloudfield resume <id>)` and store nothing. A call that acts in the
+sandbox of an open session with none, such as `run.option.set`, starts the
+build and answers `-32002` `<method>: the session's sandbox is starting; try
+again when it is up`, or says that the session is paused or that its last
+start failed, with the error, and starts nothing then. Git and pull request
+reads start nothing: with no sandbox, `run.pr.status` and `run.pr.feedback`
+answer from the recorded pull requests, and `run.git.status` answers the
+recorded branch and last published commit with the reason in `error`.
+
+`run.room.take_back` takes `{"message_id":"..."}` and withdraws the
+caller's own message while the session holds it with a `cause`, returning
+`{"message": ...}` as `cancelled`. Another member's message, or one the
+agent already took, is `-32003` with the reason. The gateway does not replay
+it.
 
 ### `GET /api/v1/capabilities`
 
@@ -1461,8 +1487,11 @@ running turn `behind_turn_steerable` when its agent can take it into the turn
 this way, and `behind_turn_since`, the turn's start, once it has waited there
 ten minutes. They give a message queued for the agent of an Enhanced session
 with no conversation open `awaits_conversation`: no turn runs, and it reaches
-the agent once `run.conversation` opens one. One a Standard session holds
-while its agent is not running carries none.
+the agent once `run.conversation` opens one. On a server with the `sandbox`
+feature a message the session holds carries `cause`: `sandbox` while it has
+no sandbox up, `agent_not_running` while a Standard session's agent is not
+running, or `conversation_not_open`. Such a message is held again after a
+server restart, and is `not_sent` once the session ends.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
@@ -1633,8 +1662,8 @@ One already decided, withdrawn or timed out is `-32000`, so the gateway does
 not replay `run.input.respond`. From the moment a close or a stop begins, a
 decision is `-32001` `session <id> is closing, so its sudo request cannot be
 answered`, with `closed` or `being stopped` in place of `closing`. The
-request stays open, within its 10 minutes, for a Relaunch that thaws the
-same agent; a headless session cannot be relaunched.
+request stays open, within its 10 minutes, for a resume that thaws the
+same agent; a headless session cannot be resumed.
 
 `question.answer` and `question.dismiss` admit only the question's recipient:
 the member in control of the session while one is (`control_held` for anyone
@@ -1733,7 +1762,7 @@ The dashboard also calls these methods through the same route:
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
-| `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or reopen one (a handoff is not checked), and how many the member with the most owns now. A launch or relaunch past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin` ([environments.md](environments.md#live-sessions-per-member)) |
+| `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or resume one (a handoff is not checked), and how many the member with the most owns now; an open session with no sandbox does not count. A launch or the resume of an ended session past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin`; the start of a sandbox for an open session fails as a start, with that message as its sandbox error ([environments.md](environments.md#live-sessions-per-member)) |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo cloudfield-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |

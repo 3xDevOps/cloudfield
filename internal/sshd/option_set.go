@@ -40,6 +40,9 @@ func (s *Server) runOptionSet(ctx context.Context, member domain.MemberID, raw j
 	case !run.ACP:
 		return nil, invalidParams(fmt.Sprintf("session %s does not run its agent over ACP", run.ID))
 	}
+	if perr = s.needSandbox(run.ID, member, protocol.MethodRunOptionSet); perr != nil {
+		return nil, perr
+	}
 	// The change wakes the session, outside control admission.
 	if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
 		return nil, rpcError(err)

@@ -74,9 +74,11 @@ type Agents interface {
 }
 
 // Mailer delivers a server-written message from one run to another and
-// wakes the recipient.
+// wakes the recipient. NotifyStored is for a notice sent on a clock: a
+// recipient with no sandbox keeps it, and none is started for it.
 type Mailer interface {
 	Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
+	NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
 }
 
 // Admitter is the workspace budget gate.
@@ -298,13 +300,22 @@ func (s *Service) reconcile(ctx context.Context) {
 }
 
 func (s *Service) notify(ctx context.Context, from, to domain.RunID, body, key string) error {
+	return s.mailTo(ctx, from, to, body, key, false)
+}
+
+// mailTo is notify; stored, it starts no sandbox for a parent that has none.
+func (s *Service) mailTo(ctx context.Context, from, to domain.RunID, body, key string, stored bool) error {
 	s.mu.Lock()
 	mail := s.mail
 	s.mu.Unlock()
 	if mail == nil {
 		return errors.New("subsessions: the coordination mailbox is not connected")
 	}
-	if err := mail.Notify(ctx, from, to, body, "", key); err != nil {
+	send := mail.Notify
+	if stored {
+		send = mail.NotifyStored
+	}
+	if err := send(ctx, from, to, body, "", key); err != nil {
 		slog.Warn("children: notify parent", "child", from, "parent", to, "error", err)
 		return err
 	}

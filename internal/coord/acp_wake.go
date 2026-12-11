@@ -37,8 +37,11 @@ type SessionWaker interface {
 	// mid-turn as a steer, or a Standard session woken by typing.
 	Wakeable(run domain.RunID) bool
 	// Wake hands the session prompt, and fails unless it is still
-	// wakeable.
+	// wakeable. A session with no sandbox is built one first.
 	Wake(ctx context.Context, run domain.RunID, prompt string) error
+	// Sandbox reports run's sandbox: a wakeable session with none is one
+	// the wake builds a sandbox for.
+	Sandbox(run domain.RunID) protocol.RunSandbox
 	// InTurn reports a wakeable session in a turn, which takes a prompt as
 	// a steer.
 	InTurn(run domain.RunID) bool

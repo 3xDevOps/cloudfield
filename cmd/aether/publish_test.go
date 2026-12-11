@@ -89,7 +89,7 @@ func TestPublishRefusesAFinishedRunAndNamesReopen(t *testing.T) {
 	c, replies := publishControl(t, nil)
 	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", Status: "completed", WorkspaceID: "ws1"}})
 	err := publish(c, &bytes.Buffer{}, &bytes.Buffer{}, "r1", "")
-	if err == nil || !strings.Contains(err.Error(), named("cloudfield reopen r1, then cloudfield publish r1")) || !strings.Contains(err.Error(), named("cloudfield pull r1")) {
+	if err == nil || !strings.Contains(err.Error(), named("cloudfield resume r1, then cloudfield publish r1")) || !strings.Contains(err.Error(), named("cloudfield pull r1")) {
 		t.Fatalf("publish error = %v", err)
 	}
 	for _, m := range []string{protocol.MethodRunGitStatus, protocol.MethodRunGitPush, protocol.MethodRunPRCreate} {

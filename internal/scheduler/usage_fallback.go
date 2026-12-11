@@ -1093,7 +1093,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	switch {
 	case run.ACP:
 	case run.Mode == domain.LaunchTUI:
-		argv = profile.ResumeCommand(session, run.Model, run.Effort)
+		argv = profile.ResumeCommand(session, "", run.Model, run.Effort)
 		if m.shouldContinue() {
 			argv = append(argv, m.continuation(fromName, toName))
 		}
@@ -1105,27 +1105,25 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	s.mu.Lock()
 	entry.gitAuthorEmail = home.GitIdentity().Email
 	s.mu.Unlock()
-	unlockCaches := sync.OnceFunc(s.lockRunCaches(home.ID, to.Member))
-	plan, err := s.runPlan(ctx, entry, &next, ws, home, profile)
-	if err != nil {
-		unlockCaches()
-		return failed(err)
-	}
-	s.mu.Lock()
-	plan.Egress = entry.egress
-	s.mu.Unlock()
 	// A Standard agent's command gives the pack of the owner read under
 	// the hold, which the move only tries.
 	var move *standardOpen
 	if !run.ACP {
 		if move, err = s.openStandard(ctx, &next, profile); err != nil {
-			unlockCaches()
 			return failed(err)
 		}
 		next.MemberID = move.run.MemberID
 	}
-	_, err = s.startRunContainer(ctx, entry, &next, home, argv, profile, plan, unlockCaches, move)
-	unlockCaches()
+	_, err = s.startSandbox(ctx, entry, &next, home, profile, argv, move, func() (*EnvironmentPlan, error) {
+		plan, planErr := s.runPlan(ctx, entry, &next, ws, home, profile)
+		if planErr != nil {
+			return nil, planErr
+		}
+		s.mu.Lock()
+		plan.Egress = entry.egress
+		s.mu.Unlock()
+		return plan, nil
+	})
 	started := err
 	if err == nil && move.carried() && run.Mode == domain.LaunchTUI {
 		s.mu.Lock()

@@ -15,7 +15,8 @@ import (
 type summarizer func(s *Server, ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error
 
 var actSummaries = map[string]summarizer{
-	protocol.MethodRunRelaunch: runSummary(func(protocol.RunIDParams) string { return "Relaunch %s" }),
+	protocol.MethodRunRelaunch: resumeEnded,
+	protocol.MethodRunResume:   resumeEnded,
 	protocol.MethodRunClose:    (*Server).summarizeClose,
 	protocol.MethodRunModeSwitch: runSummary(func(p protocol.RunModeSwitchParams) string {
 		if p.Mode == "acp" {
@@ -47,7 +48,7 @@ var actSummaries = map[string]summarizer{
 }
 
 type runParams interface {
-	protocol.RunIDParams | protocol.RunCloseParams | protocol.RunModeSwitchParams | protocol.RunProtectParams | protocol.RunArchiveParams
+	protocol.RunResumeParams | protocol.RunCloseParams | protocol.RunModeSwitchParams | protocol.RunProtectParams | protocol.RunArchiveParams
 }
 
 // runSummary is the card of a method on one run: verb is what it does, with
@@ -70,6 +71,19 @@ func runSummary[P runParams](verb func(P) string) summarizer {
 		return nil
 	}
 }
+
+// resumeEnded is the card of a run.resume that reopens an ended session,
+// and of run.relaunch, which is the same call.
+var resumeEnded = runSummary(func(p protocol.RunResumeParams) string {
+	verb := "Resume ended %s"
+	if p.Detach {
+		verb += " on its own, reporting to no parent session"
+	}
+	if p.Login != "" {
+		verb += fmt.Sprintf(" on the login %q", truncate(p.Login))
+	}
+	return verb
+})
 
 var closeVerb = runSummary(func(p protocol.RunCloseParams) string {
 	if p.Outcome == "merged" {

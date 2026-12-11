@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,10 +91,11 @@ func (e *Engine) HostCheckout(run domain.RunID) bool {
 }
 
 // VMCheckoutDisk returns the qcow2 disk of the checkout at path, a checkout
-// path CreateRunCheckoutAt returned, which the VM mounts at target, making it
-// on first use: a copy-on-write disk over the prepared disk of the
-// checkout's workspace and base, whose files belong to uid:gid. ok is false
-// for a checkout on the server's disk.
+// path CreateRunCheckoutAt or ReopenRunCheckout returned, which the VM
+// mounts at target, making it on first use: a copy-on-write disk over the
+// prepared disk of the checkout's workspace and base, or of the commit a
+// reopen cuts it from, whose files belong to uid:gid. ok is false for a
+// checkout on the server's disk.
 func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 	key, err := e.checkoutRunID(filepath.Clean(path))
 	if err != nil {
@@ -132,14 +134,15 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if err != nil {
 		return "", guest.Checkout{}, false, err
 	}
-	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, meta.Base, uid, gid)
+	cut := cmp.Or(meta.Cut, meta.Base)
+	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, cut, uid, gid)
 	if err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
 	}
 	// Only the base branch's own commit is kept: a session from an older
 	// commit or from its parent session's branch must not take the place of
 	// the disk the next launch needs.
-	if meta.BaseBranch != "" && !isRunBranch(meta.BaseBranch) && readRefBestEffort(ctx, e, repo, "refs/heads/"+meta.BaseBranch) == meta.Base {
+	if meta.BaseBranch != "" && !isRunBranch(meta.BaseBranch) && readRefBestEffort(ctx, e, repo, "refs/heads/"+meta.BaseBranch) == cut {
 		if err = e.cfg.VM.Disks.KeepCheckoutDisk(ctx, string(meta.Workspace), preparedSlot(uid, gid), prepared, vmCheckoutDiskBytes, need, fill); err != nil {
 			return "", guest.Checkout{}, false, fmt.Errorf("gitengine: keep the prepared checkout disk of session %s: %w", key, err)
 		}
@@ -165,7 +168,7 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
 		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
-		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare,
+		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare, Head: meta.Head,
 	}
 }
 

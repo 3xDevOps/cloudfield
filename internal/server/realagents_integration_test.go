@@ -527,6 +527,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 		r.restoreCases(ctx, t)
 		r.keepCases(ctx, t)
 		r.terminalCases(ctx, t)
+		r.resumeCases(ctx, t)
 	})
 }
 

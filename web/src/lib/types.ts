@@ -470,6 +470,8 @@ export interface Run {
   conversation_error?: string
   /** A Standard session's Resume can start its agent on the conversation it records. */
   conversation_resumable?: boolean
+  /** Absent from a server without the `sandbox` feature. */
+  sandbox?: RunSandbox
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -492,6 +494,20 @@ export interface Run {
   base_source?: string
   base_checked_at?: string | null
   repos?: RunRepo[]
+}
+
+/**
+ * A session's sandbox. `none`: nothing of it is left, and a use of an open session or Resume of an ended one starts
+ * another. `step` is set while `starting`. `error` is why the last start failed; nothing starts another without a
+ * person while it is set. `ended_before` is the status run.resume reopened the session from, kept until a start
+ * succeeds: Close then writes it back.
+ */
+export interface RunSandbox {
+  state: 'awake' | 'asleep' | 'none' | 'starting'
+  step?: string
+  error?: string
+  released_at?: string
+  ended_before?: RunStatus
 }
 
 /** A run's pull request as the server last recorded it; `run.get` lists them newest first. */
@@ -1077,6 +1093,8 @@ export interface RoomMessageFailure {
 
 export type RoomResolution = 'done' | 'deleted'
 
+export type RoomCause = 'sandbox' | 'agent_not_running' | 'conversation_not_open'
+
 export interface RoomMessage {
   id: string
   workspace_id: string
@@ -1103,6 +1121,8 @@ export interface RoomMessage {
   behind_turn_steerable?: boolean
   /** Set on a steer queued for the agent of an Enhanced session with no conversation open: it is delivered once one opens. */
   awaits_conversation?: boolean
+  /** Why a message waits for the agent (`agent_delivery` queued); only such a message's author can take it back. Set by a server with the `sandbox` feature. */
+  cause?: RoomCause
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string
@@ -1309,6 +1329,7 @@ export interface RunSleepPayload {
   conversation_resumable?: boolean
   /** Set for a Standard session only: its agent stopped, or runs again. */
   agent?: 'stopped' | 'running'
+  sandbox?: RunSandbox
 }
 export interface RunProtectedPayload {
   protected: boolean
@@ -3413,3 +3434,6 @@ export const launchWaitFeature = 'launch-wait'
 
 /** The `server.info` feature of a server that holds a launch's limits to its own. */
 export const launchLimitsFeature = 'launch-limits'
+
+/** The `server.info` feature of a server that reports each session's sandbox and reopens any ended session with run.resume; an older one reopens only a session that kept its sandbox, with run.relaunch. */
+export const sandboxFeature = 'sandbox'

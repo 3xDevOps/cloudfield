@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -52,17 +53,19 @@ func (g budgetGate) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	return launchWithOptions(ctx, g.RunController, workspace, member, account, task, harness, mode, opts)
 }
 
-// Relaunch reopens the addressed retained run, so it remains subject to the
-// same budget admission as a launch.
-func (g budgetGate) Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+// ResumeSession reopens an ended run, so it is admitted against the budget
+// as a launch is.
+func (g budgetGate) ResumeSession(ctx context.Context, run domain.RunID, actor domain.MemberID, opts scheduler.ResumeOptions) (*domain.Run, error) {
 	r, err := g.store.GetRun(ctx, run)
 	if err != nil {
 		return nil, err
 	}
-	if err := g.svc.Admit(ctx, r.WorkspaceID, actor); err != nil {
-		return nil, err
+	if r.Status.Terminal() {
+		if err := g.svc.Admit(ctx, r.WorkspaceID, actor); err != nil {
+			return nil, err
+		}
 	}
-	return g.RunController.Relaunch(ctx, run, actor)
+	return g.RunController.ResumeSession(ctx, run, actor, opts)
 }
 
 func (s *Server) costs() (CostService, *protocol.Error) {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -32,6 +33,13 @@ type LiveRun struct {
 }
 
 var ErrNoLiveEnvironment = errors.New("scheduler: the session has no live environment")
+
+// What a call that needs a live sandbox answers for a session with none it
+// can use.
+var (
+	errSandboxNotLive      = fmt.Errorf("%w: the session has no sandbox; resume it first", ErrNoLiveEnvironment)
+	errSandboxStartingLive = fmt.Errorf("%w: the session's sandbox is starting", ErrNoLiveEnvironment)
+)
 
 func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPaused bool) (LiveRun, error) {
 	var live LiveRun
@@ -77,6 +85,14 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 		}
 		return live, nil
 	}
+	if e.noSandbox() && !e.killRequested && !e.finalizing {
+		starting := e.starting != nil
+		s.mu.Unlock()
+		if starting {
+			return live, errSandboxStartingLive
+		}
+		return live, errSandboxNotLive
+	}
 	if e.containerID == "" || e.killRequested || e.finalizing || e.destroyPending || e.retained || (e.paused && !allowPaused) {
 		s.mu.Unlock()
 		return live, fmt.Errorf("%w: the sandbox is stopping, gone or paused", ErrNoLiveEnvironment)
@@ -96,6 +112,49 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 		}
 	}
 	return live, nil
+}
+
+// noSandboxRefusal is what a call that needs e's sandbox answers while the
+// session has none it can use, nil when it has one. The caller holds
+// Scheduler.mu.
+func (e *supervised) noSandboxRefusal() error {
+	switch {
+	case !e.noSandbox():
+		return nil
+	case e.starting != nil:
+		return errStarting
+	}
+	return errNoSandbox
+}
+
+// startingSandbox is what a call that cannot wait answers for run when its
+// session has no sandbox it can use, nil when it has one or is ending. The
+// call is the first use that starts the build, which goes on after it. It
+// starts none for a paused session, nor after a start that failed, which a
+// person's Resume tries again.
+func (s *Scheduler) startingSandbox(run domain.RunID) error {
+	s.mu.Lock()
+	entry := s.runs[run]
+	if entry == nil || !entry.noSandbox() || entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	building, paused, failed := entry.starting != nil, entry.personPaused, entry.startErr
+	s.mu.Unlock()
+	switch {
+	case building:
+		return errSandboxStartingLive
+	case paused:
+		return ErrRunPaused
+	case failed != "":
+		return fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, failed)
+	}
+	s.goMove(func() {
+		if err := s.wake(s.superCtx, entry); err != nil {
+			slog.Info("scheduler: the sandbox a call asked for did not start", "run", run, "error", err)
+		}
+	})
+	return errSandboxStartingLive
 }
 
 type developmentState struct {
@@ -287,6 +346,9 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		protocol.MethodDevBrowserAction, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserReset,
 		protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserScreenshot,
 		protocol.MethodDevBrowserWait:
+		if err := s.startingSandbox(id); err != nil {
+			return nil, err
+		}
 		awake, err := s.holdAwake(ctx, id)
 		if err != nil {
 			return nil, err

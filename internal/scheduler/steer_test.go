@@ -517,7 +517,7 @@ func TestReleaseRefusesActiveAndRelaunchedRuns(t *testing.T) {
 	if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
 		t.Fatal("release destroyed relaunched container")
 	}
-	if fresh := e.waitStoreStatus(t, run.ID, domain.RunRunning); fresh.Worktree != run.Worktree {
+	if fresh := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention); fresh.Worktree != run.Worktree {
 		t.Fatalf("reopened checkout changed: %+v", fresh)
 	}
 }

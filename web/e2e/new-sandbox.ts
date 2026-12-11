@@ -1,0 +1,61 @@
+// A closed session that kept nothing of its sandbox, and a workspace setup
+// script that fails or holds the start of the next sandbox. Docker runs the
+// setup script inside Start, so a held script keeps a start on its first
+// step for as long as a spec needs to look at it.
+
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { Page } from '@playwright/test'
+
+import { expect, type Aether, type Member } from './fixtures'
+import { memberID, seedWorkspace } from './harness/setup'
+
+/** Server flags that keep no closed session's sandbox. */
+export const noRetention = ['--run-container-ttl=-1s']
+
+/** What the failing setup script prints, which the session's start error never quotes. */
+export const setupRefusal = 'the package mirror did not answer'
+
+export interface Session {
+  status: string
+  finished_at: string | null
+  container_retained_until?: string
+  sandbox?: { state: string; step?: string; error?: string; ended_before?: string }
+}
+
+/** An Enhanced Claude Code session, open in `page`, that answered `demo` and was then closed. */
+export async function closedSession(page: Page, aether: Aether) {
+  const member = await aether.member('alice')
+  await seedWorkspace(member, aether.server, await aether.seedRepo('project'))
+  const id = await memberID(member)
+  aether.installClaudeACPMock(id)
+  const { workspaces } = await member.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const workspace = workspaces[0].id
+  const { run } = await member.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'claude', mode: 'acp', task: 'demo' })
+  const read = async () => (await member.api.rpc<{ run: Session }>('run.get', { run_id: run.id })).run
+
+  await page.goto(`${member.url}&run=${run.id}`)
+  await expect(page.getByRole('log', { name: 'Chat' }).getByText('The totals now round to cents before they are returned.')).toBeVisible({ timeout: 120_000 })
+  await member.api.rpc('run.close', { run_id: run.id, outcome: 'abandoned' })
+  await expect.poll(async () => {
+    const closed = await read()
+    return [closed.status, closed.sandbox?.state]
+  }).toEqual(['abandoned', 'none'])
+  return { member, runID: run.id, workspace, home: aether.server.memberHome(id), read }
+}
+
+const setup = (member: Member, workspace: string, script: string) =>
+  member.api.rpc('workspace.environment.set', { workspace_id: workspace, setup_script: script })
+
+/** Makes every later sandbox start in the workspace fail in its setup script. */
+export const failSetup = (member: Member, workspace: string) => setup(member, workspace, `echo '${setupRefusal}'; exit 3`)
+
+/**
+ * Holds every later sandbox start in the workspace in its setup script until
+ * the returned call releases it. `home` is the member home a sandbox mounts
+ * as $HOME.
+ */
+export async function holdSetup(member: Member, workspace: string, home: string): Promise<() => void> {
+  await setup(member, workspace, 'until [ -e "$HOME/.e2e-setup-go" ]; do sleep 0.2; done')
+  return () => writeFileSync(path.join(home, '.e2e-setup-go'), '')
+}

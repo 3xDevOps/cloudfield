@@ -128,7 +128,8 @@ var writeOps = []Op{
 		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory, and a pause does not stop the server closing a Standard or Enhanced session idle for 7 days.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants a paused session to continue, or a Standard session whose agent is not running to start it again on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
+		"Use this when the user wants a paused session to continue, an ended session or one with no sandbox to start again, "+
+			"or a Standard session whose agent is not running to start it again on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
 	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
 		"Use this when the user has checked a session's reported success: complete accepts it and closes the session, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
@@ -142,7 +143,7 @@ var controlOps = []Op{
 		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule+bootRule+killRule, stopRun).
+		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox for good. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox, for a time."+closeRule+bootRule+killRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }
@@ -670,6 +671,9 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		summary = fmt.Sprintf("Message to session %s is sent and held (agent_delivery queued): the session has no conversation open, since its agent did not restore the last one. "+
 			"It reaches the agent once a person chooses Retry or Start a new conversation on the session's page, or runs `cloudfield session conversation %s retry` or `new`; no connector can. "+
 			"aether_get_session gives the agent's error. Do not send it again.", in.RunID, in.RunID)
+	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && heldUntil[m.Cause] != "":
+		out["cause"] = m.Cause
+		summary = fmt.Sprintf("Message to session %s is sent and held (agent_delivery queued): %s. Do not send it again.", in.RunID, heldUntil[m.Cause])
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && res.NotDelivered != "":
 		out["not_delivered"] = res.NotDelivered
 		summary = fmt.Sprintf("Message to session %s is still queued for the agent behind its running turn (agent_delivery queued); it was not delivered into that turn now: %s. It is delivered when the turn ends; do not send it again.", in.RunID, res.NotDelivered)
@@ -852,8 +856,13 @@ func acted(ctx context.Context, read Call, l links, id, did string) (string, any
 	if r.Paused {
 		paused = ", paused"
 	}
-	return fmt.Sprintf("%s session %s; it is %s%s.", did, r.ID, r.Status, paused),
-		map[string]any{"run_id": r.ID, "state": r.Status, "activity": r.Activity, "paused": r.Paused, "review": r.Review, "url": l.run(r.ID)}, nil
+	out := map[string]any{"run_id": r.ID, "state": r.Status, "activity": r.Activity, "paused": r.Paused, "review": r.Review, "url": l.run(r.ID)}
+	sandbox := ""
+	if r.Sandbox != nil && r.Sandbox.State == protocol.SandboxStarting {
+		out["sandbox"] = r.Sandbox.State
+		sandbox = "; its sandbox is starting, and aether_get_session says when it is up or why it is not"
+	}
+	return fmt.Sprintf("%s session %s; it is %s%s%s.", did, r.ID, r.Status, paused, sandbox), out, nil
 }
 
 func runAction(ctx context.Context, c calls, method, id, did string, params any) (string, any, error) {
@@ -893,8 +902,8 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.
-const killLoses = "killing session %s ends it for good: normally a live session ends abandoned and loses its sandbox and a finished one loses the sandbox it kept, and neither can be relaunched. " +
-	"A close of a live Standard or Enhanced session, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes an awake live session and frees no memory"
+const killLoses = "killing session %s ends it: normally a live session ends abandoned and loses its sandbox and a finished one loses the sandbox it kept, and aether_resume_session opens either again only in a new one, on its branch. " +
+	"A close of a live Standard or Enhanced session, with outcome merged or abandoned, can keep its sandbox, and aether_pause_session freezes an awake live session and frees no memory"
 
 // finishOverBootError names, for a session id and outcome, the two ways a
 // person closes over a boot error.

@@ -37,6 +37,7 @@ function seed(
     members?: Member[]
     self?: Member
     steerOthers?: string
+    features?: string[]
   } = {},
 ): RunRecord {
   const record = toRecord(run({ id: 'run_1', ...over.run }))
@@ -51,7 +52,7 @@ function seed(
     runs: { [record.id]: record },
     pausedRuns: over.paused === undefined ? {} : { [record.id]: over.paused },
     capabilities: over.local ? { ...every, local: over.local } : every,
-    info: { ...serverInfo, member: self },
+    info: { ...serverInfo, member: self, ...(over.features && { features: over.features }) },
     hydrated: true,
     paletteDialog: null,
     paletteRunID: null,
@@ -104,11 +105,11 @@ test.each(['fine', 'coarse'] as const)('every verb is labeled and keyboard reach
   await waitFor(() => expect(api.runPause).toHaveBeenCalledWith(record.id))
 })
 
-test('the kill confirmation says the sandbox is removed, that the session cannot be reopened, and points to Close', async () => {
-  render(<RunActions run={seed({ paused: false })} />)
+test('the kill confirmation says the sandbox is removed, that Resume starts a new one, and points to Close', async () => {
+  render(<RunActions run={seed({ paused: false, features: ['sandbox'] })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
-  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'cannot be reopened', 'committed to the session branch stays', 'Close session ends it too and can keep the sandbox for a later relaunch.']) {
+  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'committed to the session branch stays', 'Resume starts a new sandbox on that branch', 'Close session ends it too and can keep the sandbox for a later Resume.']) {
     expect(dialog.textContent).toContain(said)
   }
   expect(api.runKill).not.toHaveBeenCalled()
@@ -178,8 +179,9 @@ test.each(['merged', 'abandoned', 'failed', 'interrupted'] as const)('Archive fo
   expect(useStore.getState().runs[record.id]).toBeDefined()
 })
 
-test('an archived run offers Restore and Reopen, not Archive', async () => {
+test('an archived run offers Restore and Resume, not Archive', async () => {
   const record = seed({
+    features: ['sandbox'],
     run: {
       status: 'merged', mode: 'tui', reason: 'closed; retained container',
       archived_at: '2020-08-14T10:00:00Z',
@@ -187,11 +189,18 @@ test('an archived run offers Restore and Reopen, not Archive', async () => {
   })
   render(<RunActions run={record} />)
   const menu = await openMore()
-  expect(menu.getByRole('menuitem', { name: 'Relaunch' })).toBeTruthy()
+  expect(menu.getByRole('menuitem', { name: 'Resume session' })).toBeTruthy()
   expect(menu.queryByRole('menuitem', { name: 'Archive session' })).toBeNull()
   fireEvent.click(menu.getByRole('menuitem', { name: 'Restore session' }))
   await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith(record.id, false))
   expect(api.runDelete).not.toHaveBeenCalled()
+})
+
+test('a refused resume of an ended session says Resume failed with the refusal', async () => {
+  vi.mocked(api.runResume).mockRejectedValueOnce(refusal('run.resume: live session limit reached'))
+  render(<RunActions run={seed({ features: ['sandbox'], run: { status: 'abandoned', mode: 'tui' } })} />)
+  await selectMore('Resume session')
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Resume failed: live session limit reached'))
 })
 
 test('an old archived run is deleted only after explicit confirmation', async () => {
@@ -246,22 +255,20 @@ test('Pull requires local capability and a published commit', async () => {
 test.each([
   { status: 'merged', reason: 'closed; retained container' },
   { status: 'completed', reason: 'agent reported success; retained container' },
-  { status: 'failed', reason: 'agent reported failure; retained container' },
-] satisfies Partial<Run>[])('a TUI session that kept its container offers Relaunch: %j', async (over) => {
-  const record = seed({ run: { ...over, mode: 'tui' } })
+  { status: 'failed', reason: 'closed; retained container' },
+] satisfies Partial<Run>[])('an ended TUI session that kept its sandbox offers Resume, through run.relaunch on a server without the sandbox feature: %j', async (over) => {
+  const record = seed({ run: { ...over, mode: 'tui', container_retained_until: '2030-01-01T00:00:00Z' } })
   render(<RunActions run={record} />)
-  await selectMore('Relaunch')
+  await selectMore('Resume session')
   await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith(record.id))
 })
 
 test.each([
   { status: 'running' },
-  { status: 'failed', mode: 'tui', reason: 'closed; retained container' },
   { status: 'merged', mode: 'headless', reason: 'closed; retained container' },
-  { status: 'completed', mode: 'tui', reason: 'worker finished; retained container' },
-] satisfies Partial<Run>[])('Relaunch is absent when ineligible: %j', async (over) => {
-  render(<RunActions run={seed({ run: over })} />)
-  expect((await openMore()).queryByRole('menuitem', { name: 'Relaunch' })).toBeNull()
+] satisfies Partial<Run>[])('Resume is absent from a live session that is not paused and from a Background one: %j', async (over) => {
+  render(<RunActions run={seed({ paused: false, features: ['sandbox'], run: over })} />)
+  expect((await openMore()).queryByRole('menuitem', { name: 'Resume session' })).toBeNull()
 })
 
 test('release confirms, keeps the run, and shows the real gateway error', async () => {
@@ -346,13 +353,14 @@ const verbs: {
   slow?: boolean
   method: 'runPause' | 'runResume' | 'runKill' | 'runRelease' | 'runArchive' | 'runProtect'
   done: string
+  failed?: string
   over: Parameters<typeof seed>[0]
   read: (s: State) => unknown
   from: unknown
   to: unknown
 }[] = [
   { name: 'Pause session', method: 'runPause', done: 'Paused', over: { paused: false }, read: (s) => s.pausedRuns.run_1, from: false, to: true },
-  { name: 'Resume session', method: 'runResume', done: 'Resumed', over: { paused: true }, read: (s) => s.pausedRuns.run_1, from: true, to: false },
+  { name: 'Resume session', method: 'runResume', done: 'Resumed', failed: 'Resume', over: { paused: true }, read: (s) => s.pausedRuns.run_1, from: true, to: false },
   { name: 'Kill session', confirm: 'Kill session', slow: true, method: 'runKill', done: 'Killed', over: { paused: false }, read: (s) => runOne(s).status, from: 'running', to: 'abandoned' },
   {
     name: 'Free sandbox…', confirm: 'Free sandbox', slow: true, method: 'runRelease', done: 'Freed sandbox',
@@ -391,7 +399,7 @@ test.each(verbs)('$name reverts on refusal and shows the server error', async (v
   if (verb.slow) vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', ...verb.over?.run }))
   render(<RunActions run={seed(verb.over)} />)
   await choose(verb)
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`${verb.done} failed: refused by policy`))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`${verb.failed ?? verb.done} failed: refused by policy`))
   expect(verb.read(useStore.getState())).toBe(verb.from)
   expect(toast.success).not.toHaveBeenCalled()
 })
@@ -876,11 +884,12 @@ test.each([
   { status: 'merged', reason: 'closed' },
   { status: 'abandoned', reason: 'killed' },
   { status: 'failed', reason: 'agent exited 1' },
-] satisfies Partial<Run>[])('a session inside its runtime grace offers Relaunch whatever its reason: %j', async (over) => {
-  const record = seed({ run: { ...over, mode: 'acp', acp: true, container_retained_until: '2030-01-01T00:00:00Z' } })
+] satisfies Partial<Run>[])('an ended Enhanced session offers Resume whatever its reason: %j', async (over) => {
+  const record = seed({ features: ['sandbox'], run: { ...over, mode: 'acp', acp: true } })
   render(<RunActions run={record} />)
-  await selectMore('Relaunch')
-  await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith(record.id))
+  await selectMore('Resume session')
+  await waitFor(() => expect(api.runResume).toHaveBeenCalledWith(record.id))
+  expect(api.runRelaunch).not.toHaveBeenCalled()
 })
 
 test('an admin granted another owner\'s workspace acts there by their role in it', async () => {
