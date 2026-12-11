@@ -3205,7 +3205,8 @@ the server's events with an RPC response.
   focused session from the session map by `route.params.runId` rather than the session
   list, so an archived session's own page still offers Restore.
 - **Free sandbox…** removes a finished session's retained sandbox and keeps
-  the session and its history; Resume then builds a new sandbox. It needs
+  the session and its history; where the server has the `sandbox` feature,
+  Resume then builds a new sandbox. It needs
   `run.release`, the kill permission and a retained-container reason
   (`isRetainedRun`). A freed or expired session no longer offers it, and the
   server checks the lifecycle again if the session changed after the menu opened.
@@ -3219,7 +3220,10 @@ the server's events with an RPC response.
   parent has ended it is two commands: **Resume with its parent**, for a
   viewer who may steer the parent, resumes the parent and then the
   subsession, and **Resume on its own…** confirms first that the subsession
-  then reports to no parent, and sends `detach: true`. No resume is offered
+  then reports to no parent, and sends `detach: true`. A parent the store
+  does not hold, deleted or out of the viewer's reach, counts as ended: only
+  **Resume on its own…** is offered, and its confirm names the parent by ID.
+  No resume is offered
   while another verb's prediction is pending. On an open session,
   **Resume session** shows while it is paused or has no sandbox, where it
   is the retry of a start that failed. The status event drops `finished_at`
@@ -3233,7 +3237,11 @@ the server's events with an RPC response.
 
 A command with a `confirm` field - Kill, Delete and Free sandbox - opens
 the session-naming confirmation (`run-command-confirmation.tsx`) from More or the
-palette, with Cancel initially focused. **Close session…** opens its own dialog,
+palette, with Cancel initially focused. The Kill confirm of a Standard or
+Enhanced session, the Free sandbox confirm and the board's release
+confirmation say Resume starts a new sandbox on the session branch only on a
+server with the `sandbox` feature; otherwise they say the session cannot be
+reopened. **Close session…** opens its own dialog,
 which asks whether the work was merged or abandoned; a choice closes it and
 shows the outcome at once. The dialog reads `run.close_check` when it opens
 and lists the warnings with `CloseWarnings` (`src/components/close-warnings.tsx`),
@@ -5398,7 +5406,7 @@ A session's `sandbox` block (`run.get`, `run.list`, patched from
 which a reload starts again; the session reads **Starting** with the step.
 A start that failed is the row **Sandbox did not start** with the server's
 error and **Retry**, which calls `run.resume`, reads **Retrying… Starting a
-new sandbox.** while it runs and shows a refusal as **Retry failed** above
+new sandbox.** until the session's next sandbox record arrives and shows a refusal as **Retry failed** above
 the start error; the session reads **Agent not running** with `Sandbox did
 not start: <error>`. **Close** joins it when `ended_before` is set, and the
 **Wake failed** row of a kept sandbox a resume could not start, and calls
@@ -7220,7 +7228,9 @@ and applies again once there is room. Sections (`details.tsx`):
   call carries `was`, the session's own choice as last read (`ownChoice`); a
   refusal reads the session and the launch defaults again), Created, Changed, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
-  or "Removed"), Held back (the `lines` of `run.held` verbatim in plain
+  or "Removed"; an open session with no sandbox reads "Starting" while its
+  new sandbox is built, "Did not start" after a failed start and "None"
+  otherwise), Held back (the `lines` of `run.held` verbatim in plain
   text, one per line, with a warning icon in the needs-you colour by the
   label when there is at least one; shown only when there are lines or a
   read failed, on a server that offers `run.held`, for a session that has
@@ -9945,8 +9955,9 @@ Categories:
   that turns the view back off; and
   **Disk and performance**, a link to [Insights › System](#insights). For
   admins, **Free retained sandboxes…** opens the same confirmation as the
-  board's Finished menu for the active workspace. It prevents reopening those
-  sessions but does not delete all session data: checkouts, homes, repositories and
+  board's Finished menu for the active workspace. On a server without the
+  `sandbox` feature it prevents reopening those sessions; it does not delete
+  all session data: checkouts, homes, repositories and
   history retain their existing lifecycle.
 - **Machines**, when the server answers `server.capacity`
   (`machines.tsx`): one section per machine, today the one the server runs

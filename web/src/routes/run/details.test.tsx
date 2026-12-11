@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, RunContext } from '@/routes/run/details'
+import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, RunContext } from '@/routes/run/details'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, bob, roomMessage, run } from '@/test/fixtures'
-import type { KnowledgeDelivery, KnowledgeDeliveryResult, RoomMessage } from '@/lib/types'
+import type { KnowledgeDelivery, KnowledgeDeliveryResult, RoomMessage, RunSandbox } from '@/lib/types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -34,6 +34,17 @@ describe('done history', () => {
     render(<DoneNotes run={record} inset={false} />)
     const bodies = screen.getAllByText(/completed/)
     expect(bodies.map((el) => el.textContent)).toEqual(['old note, just completed', 'new note, completed earlier'])
+  })
+})
+
+describe('the Sandbox row', () => {
+  it('names an open session whose sandbox is starting, did not start or is gone, and not as running', () => {
+    const open = (sandbox: RunSandbox) => container(toRecord(run({ status: 'needs-attention', sandbox })))
+    expect(open({ state: 'starting', step: 'Checking out the branch' })).toBe('Starting')
+    expect(open({ state: 'none', error: 'setup script exited with code 1' })).toBe('Did not start')
+    expect(open({ state: 'none' })).toBe('None')
+    expect(open({ state: 'awake' })).toBe('Running')
+    expect(container(toRecord(run({ status: 'abandoned', sandbox: { state: 'none' } })))).toBe('Removed')
   })
 })
 

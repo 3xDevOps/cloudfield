@@ -22,6 +22,7 @@ import { cn, focusRingShown } from '@/lib/utils'
 import type { RunCloseCheck } from '@/lib/types'
 import { compactAge } from '@/lib/format'
 import { finishedReason, runLabel } from '@/lib/status'
+import { useSandboxServer } from '@/store/hooks'
 
 const shownNames = 5
 
@@ -306,6 +307,7 @@ export function ReleaseFinishedConfirm({
   onCancel: () => void
 }) {
   const n = plan.eligible.length
+  const sandboxServer = useSandboxServer()
   return (
     <Dialog open onOpenChange={(next) => !running && !next && onCancel()}>
       <DialogContent className="max-w-[min(440px,calc(100%-2rem))]">
@@ -320,7 +322,9 @@ export function ReleaseFinishedConfirm({
               'This acts on finished sessions you may act on that still keep their sandbox.'
             ) : (
               <>
-                Their retained sandboxes will be removed; Resume then starts a new sandbox on a session's branch.
+                {sandboxServer
+                  ? "Their retained sandboxes will be removed; Resume then starts a new sandbox on a session's branch."
+                  : 'Their retained sandboxes will be removed and the sessions cannot be reopened.'}
                 Checkouts, homes and repositories follow their existing retention rules;
                 history is kept until explicit deletion. This does not archive the sessions.
               </>

@@ -82,6 +82,8 @@ function CloseAsBefore({ run }: { run: RunRecord }) {
 function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; failure: string; maySteer: boolean; opensUp: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  // A start that fails within one frame never shows as starting, so any newer sandbox record ends the wait.
+  useEffect(() => setBusy(false), [run.sandbox])
   const retry = async () => {
     setBusy(true)
     setError(undefined)

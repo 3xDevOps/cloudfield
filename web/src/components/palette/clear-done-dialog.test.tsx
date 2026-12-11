@@ -3,7 +3,7 @@ import { vi } from 'vitest'
 import { ClearDoneDialog, ReleaseFinishedDialog } from '@/components/palette/clear-done-dialog'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run, runHistory, runsLeft } from '@/test/fixtures'
+import { run, runHistory, runsLeft, serverInfo } from '@/test/fixtures'
 
 const archiveMocks = vi.hoisted(() => ({
   runArchive: vi.fn(),
@@ -208,6 +208,21 @@ describe('release confirmation dialog', () => {
     await waitFor(() => expect(archiveMocks.runRelease).toHaveBeenCalledWith('retained'))
     expect(archiveMocks.runRelease).not.toHaveBeenCalledWith('active')
     expect(archiveMocks.runArchive).not.toHaveBeenCalled()
+  })
+
+  it('promises a Resume after the release only where the server starts a new sandbox', () => {
+    useStore.setState({
+      paletteDialog: 'release-finished',
+      runs: { retained: toRecord(run({ id: 'retained', status: 'completed', container_retained_until: '2030-02-03T04:05:06Z' })) },
+    })
+    const view = render(<ReleaseFinishedDialog />)
+    expect(screen.getByText(/the sessions cannot be reopened/)).toBeDefined()
+    view.unmount()
+    const { info } = useStore.getState()
+    onTestFinished(() => { useStore.setState({ info }) })
+    useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } })
+    render(<ReleaseFinishedDialog />)
+    expect(screen.getByText(/Resume then starts a new sandbox/)).toBeDefined()
   })
 
   it('says so when no finished run keeps its container', () => {

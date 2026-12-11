@@ -337,9 +337,11 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   // An ended state a pending verb predicted may not hold.
   if (maySteer && !ctx.predicting && canResumeEnded(run, cap)) {
     // The server refuses to reopen a subsession whose parent ended unless the person chose how.
-    const parent = sandboxServer() && outcomeHeld(run) ? useStore.getState().runs[run.parent_run_id!] : undefined
-    if (parent && isTerminal(parent.status)) {
-      if (canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })) {
+    const held = sandboxServer() && outcomeHeld(run)
+    // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
+    const parent = held ? useStore.getState().runs[run.parent_run_id!] : undefined
+    if (held && (!parent || isTerminal(parent.status))) {
+      if (parent && canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })) {
         list.push({
           id: 'resume-with-parent',
           label: 'Resume with its parent',
@@ -362,7 +364,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         failed: 'Resume',
         confirm: {
           title: 'Resume this subsession on its own?',
-          body: `Its parent session, ${runLabel(parent)}, has ended. On its own this session reports to no parent from now on, and that cannot be undone.`,
+          body: `${parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`} On its own this session reports to no parent from now on, and that cannot be undone.`,
           action: 'Resume on its own',
         },
         perform: (d) => d.api.runResume(id, { detach: true }),
@@ -519,7 +521,10 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       confirm: {
         title: 'Kill this session?',
         // A session that is still starting cannot be closed, and a Background session keeps no sandbox.
-        body: 'The agent stops immediately and the session normally ends as abandoned. Its sandbox is removed; work already committed to the session branch stays, and Resume starts a new sandbox on that branch.' +
+        body: 'The agent stops immediately and the session normally ends as abandoned. ' +
+          (sandboxServer() && (run.mode === 'tui' || run.mode === 'acp')
+            ? 'Its sandbox is removed; work already committed to the session branch stays, and Resume starts a new sandbox on that branch.'
+            : 'Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.') +
           (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later Resume.' : ''),
         action: 'Kill session',
         stopsChildren: true,
@@ -565,7 +570,8 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Freed sandbox',
       confirm: {
         title: 'Free this session’s sandbox?',
-        body: 'Its sandbox is removed with every process in it; Resume starts a new sandbox on the session branch. Files, result branches and history have separate lifetimes; this does not delete all session data or archive it.',
+        body: (sandboxServer() ? 'Its sandbox is removed with every process in it; Resume starts a new sandbox on the session branch.' : 'Its sandbox is removed and the exact process cannot be reopened.') +
+          ' Files, result branches and history have separate lifetimes; this does not delete all session data or archive it.',
         action: 'Free sandbox',
       },
       predict: () => ({ runID: id, record: { container_retained_until: undefined, cleanup_pending: undefined } }),

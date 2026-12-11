@@ -415,6 +415,17 @@ describe('the sandbox line of an open session with no sandbox', () => {
     expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain(failure)
   })
 
+  it('brings Retry back when the retried start fails again before this page saw it begin', async () => {
+    vi.spyOn(api, 'runResume').mockResolvedValue({})
+    const view = render(<SleepCallout run={none()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Retrying… Starting a new sandbox.')).toBeDefined()
+    // The new failure can read the same as the last one; only the sandbox record is new.
+    view.rerender(<SleepCallout run={none()} />)
+    expect(await screen.findByRole('button', { name: `Sandbox did not start · ${failure}` })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
   it('offers Close on a session a resume reopened, which ends it again as it had ended', async () => {
     const closed = vi.spyOn(api, 'runClose').mockResolvedValue(run({ id: 'run_1', status: 'merged' }))
     render(<SleepCallout run={none({ sandbox: { state: 'none', error: failure, ended_before: 'merged' } })} />)

@@ -147,4 +147,27 @@ describe('Resume', () => {
     server([], [parent])
     expect(find(commands({ ...child, container_retained_until: '2026-10-18T23:34:23Z' }), 'resume')).toBeDefined()
   })
+
+  it('offers only Resume on its own for a subsession whose parent the dashboard does not hold, such as a deleted one', async () => {
+    server(['sandbox'])
+    const list = commands({ ...ended, parent_run_id: 'run_0' })
+    expect(find(list, 'resume')).toBeUndefined()
+    expect(find(list, 'resume-with-parent')).toBeUndefined()
+    const alone = find(list, 'resume-detached')
+    expect(alone?.confirm?.body).toContain('run_0')
+    expect((await perform(alone)).runResume).toHaveBeenCalledWith('run_1', { detach: true })
+  })
+
+  it('promises in Kill and Free sandbox a Resume only where one follows the removed sandbox', () => {
+    const body = (id: string, over: Partial<Run>) => find(commands(over), id)?.confirm?.body
+    const live = { member_id: bob.id, mode: 'tui', status: 'running' } as const
+    const retained = { ...ended, container_retained_until: '2026-10-18T23:34:23Z' }
+    server(['sandbox'])
+    expect(body('kill', live)).toContain('Resume starts a new sandbox')
+    expect(body('kill', { ...live, mode: 'headless' })).toContain('cannot be reopened')
+    expect(body('release', retained)).toContain('Resume starts a new sandbox')
+    server([])
+    expect(body('kill', live)).toContain('cannot be reopened')
+    expect(body('release', retained)).toContain('cannot be reopened')
+  })
 })

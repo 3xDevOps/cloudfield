@@ -106,7 +106,7 @@ test.each(['fine', 'coarse'] as const)('every verb is labeled and keyboard reach
 })
 
 test('the kill confirmation says the sandbox is removed, that Resume starts a new one, and points to Close', async () => {
-  render(<RunActions run={seed({ paused: false })} />)
+  render(<RunActions run={seed({ paused: false, features: ['sandbox'] })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
   for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'committed to the session branch stays', 'Resume starts a new sandbox on that branch', 'Close session ends it too and can keep the sandbox for a later Resume.']) {
