@@ -75,6 +75,54 @@ function escapeHTML(text: string): string {
   })
 }
 
+const rowProperties = new Set([
+  'background-color', 'color', 'display', 'font-kerning', 'font-style', 'font-variant', 'font-weight', 'height',
+  'letter-spacing', 'line-height', 'text-decoration', 'text-decoration-color', 'text-decoration-line',
+  'text-decoration-style', 'text-spacing-trim', 'vertical-align', 'visibility', 'white-space', 'width',
+])
+
+/** The element's only attribute, a style of listed properties with plain values and no function but rgb and rgba, or null. */
+function rowStyleOf(element: Element): string | null {
+  const style = element.attributes.length === 1 ? element.getAttribute('style') : null
+  if (style === null) return null
+  for (const declaration of style.split(';')) {
+    if (!declaration) continue
+    const [property, value, extra] = declaration.split(':')
+    if (extra !== undefined || value === undefined || !rowProperties.has(property)) return null
+    if (!/^[\w\s#.,%()+-]*$/.test(value) || [...value.matchAll(/([\w-]*)\(/g)].some(([, name]) => name !== 'rgb' && name !== 'rgba')) return null
+  }
+  return style
+}
+
+function rowLine(element: Element | undefined): string | null {
+  const style = element?.tagName === 'DIV' ? rowStyleOf(element) : null
+  if (style === null || element!.childNodes.length !== element!.children.length) return null
+  let html = `<div style="${escapeHTML(style)}">`
+  for (const span of element!.children) {
+    const spanStyle = span.tagName === 'SPAN' ? rowStyleOf(span) : null
+    const [text, ...more] = span.childNodes
+    if (spanStyle === null || more.length || (text && text.nodeType !== Node.TEXT_NODE)) return null
+    html += `<span style="${escapeHTML(spanStyle)}">${escapeHTML(text?.textContent ?? '')}</span>`
+  }
+  return `${html}</div>`
+}
+
+/**
+ * A row read back from browser storage, rebuilt from the shape capture writes
+ * (an optional backing div around one div of styled spans holding text), or
+ * null when it is anything else. DOMParser's document runs and loads nothing.
+ */
+export function storedRow(html: string): string | null {
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  const [outer, ...rest] = body.children
+  if (!outer || rest.length || body.childNodes.length !== 1) return null
+  const inner = outer.children.length === 1 && outer.children[0].tagName === 'DIV' && outer.childNodes.length === 1 ? outer.children[0] : null
+  if (!inner) return rowLine(outer)
+  const backing = outer.tagName === 'DIV' ? rowStyleOf(outer) : null
+  const line = rowLine(inner)
+  return backing === null || line === null ? null : `<div style="${escapeHTML(backing)}">${line}</div>`
+}
+
 interface RenderedDecoration {
   start: number
   end: number

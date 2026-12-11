@@ -5744,7 +5744,11 @@ text deduplication across that boundary and no claim of exact historical VT
 reconstruction.
 
 `history-cache.ts` stores pages, continuation metadata and the frozen HTML view
-in IndexedDB, with an eight-page resident text LRU. The saved anchor is a stable
+in IndexedDB, with an eight-page resident text LRU. A saved view read back is
+drawn only after `storedRow` (`src/components/terminal-presentation.ts`)
+rebuilds each row from the shape capture writes: a `div` of `span`s holding
+text, with inline styles of the properties and colour values capture uses. A
+view with any other row is dropped. The saved anchor is a stable
 row plus its relative pixel offset and horizontal offset, not a distance from
 the ever-changing live bottom. Prepending pages and switching A to B to A
 preserve that anchor and the same cursor-linked row while output continues.
