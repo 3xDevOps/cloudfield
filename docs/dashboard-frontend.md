@@ -6305,13 +6305,30 @@ both what it renders and the overlap set the conflict chips read.
   `before_seq`), skipping an extra repo's, one without a `tree` and one that is
   `not_current`, paging back while the timeline says `more`, and requests
   `?from=<tree>`: everything that changed since the last snapshot recorded
-  before the message or commit. A snapshot trails a change by 2 to 10 seconds,
-  and by up to 60 while files keep changing, so edits made that close before
-  the message or commit, the last files of the commit itself among them, count
-  as since it. With no snapshot before it the session had changed nothing, and
-  the view shows the same patch as **All changes**; when the snapshots before
-  it all failed, the read fails with their error. The diff grows as the
-  session goes on and re-fetches on each new
+  before the message or commit. A message to a container session first
+  records the changes the watch has seen that are not yet in a snapshot, and a
+  commit or any other HEAD move records them before its `git.branch`, so edits
+  made before either count as before it. A message, or a commit the server publishes itself, as when the
+  session starts a subsession, waits at most 2 seconds for that record and
+  then goes on without it. An edit made within about 2 seconds after a commit
+  counts as before it too. While a commit the
+  [publish bound](teams.md#push-and-publish-bounds) refused waits to be
+  published, edits made in the 10 seconds before its publish count as since
+  it. On a VM session a commit made within 5 seconds of the last snapshot is
+  reported before its files, which count as since it, because the server
+  records at most two of a VM's snapshots per 10 seconds; and
+  neither a message nor a commit the server publishes itself waits:
+  a snapshot trails a change by 2 to 10 seconds, and by up to 60 while files
+  keep changing, so edits made that close before such a message or commit
+  count as since it. A watch that fell back to checking its files every 60
+  seconds ([failure-handling.md](failure-handling.md#raise-file-watch-limits))
+  may see a commit only at its next check, counting edits made until then as
+  before it, and in a VM reports the commit before recording the edits made
+  before it, which then count as since it. With no snapshot before it the
+  session had changed nothing, and the view shows the same patch as
+  **All changes**; when the snapshots before it all failed, the read fails
+  with their error. The diff grows as the session goes on and re-fetches on
+  each new
   snapshot like the whole diff. The trigger reads "Since 14:02" for a message,
   with the start of the message as its tooltip, or "Since 1a2b3c4" for a commit, drops the
   word in a strip under 640px wide, and is filled while it narrows the diff. An

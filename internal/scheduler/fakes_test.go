@@ -1096,6 +1096,8 @@ func (g *fakeGit) LastFileChange(run domain.RunID) (time.Time, bool) {
 	return t, ok
 }
 
+func (g *fakeGit) SnapshotNow(context.Context, domain.RunID) {}
+
 func (g *fakeGit) watchingFor(run domain.RunID) (domain.WorkspaceID, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

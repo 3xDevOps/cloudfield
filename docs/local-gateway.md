@@ -2492,6 +2492,13 @@ snapshot store records in the same ref transaction that publishes the
 snapshot, so the pair never splits. Stopping a session's watcher, as session
 completion does, takes one last snapshot first, so the final `run.diff` and
 the recorded diff include changes made in the seconds before the stop.
+Changes not yet recorded are also recorded before the `git.branch` of a HEAD
+move the watch sees, once per HEAD, except that in a VM a polling watch, or
+one that took a snapshot less than 5 seconds earlier, reports HEAD first.
+On a container session they are recorded before a branch publish the server
+starts itself, such as for a new subsession, and before a message's
+`workspace.timeline` event too; each of these waits at most 2 seconds for
+that snapshot.
 
 Each `run.diff` carries `base`, the effective base commit its stats are
 measured against. A fetch that moves `origin/<base branch>` schedules a
