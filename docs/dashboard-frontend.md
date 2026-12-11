@@ -3447,8 +3447,9 @@ the same browser profile restores a collapsed draft and offers the closed
 ones. Tabs in that profile share the closed drafts: each change starts from
 the stored list, and a tab shows another tab's changes once it changes the
 list itself or reloads. Another device, browser
-profile or the desktop app has separate storage, and the desktop app's
-storage starts empty each launch because its gateway's port changes. The
+profile or the desktop app has separate storage. The desktop app's gateway
+gets a new port each launch, so no page can read what an earlier launch
+saved, and the app deletes all `localStorage` when it starts. The
 Android app's gateway (Edge mode) keeps the draft in memory only, because
 another app could serve script from its fixed loopback port. Until the
 gateway's capabilities arrive, the form keeps the draft in memory; when the

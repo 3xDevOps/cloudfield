@@ -100,7 +100,10 @@ request ([What an edge stores](#what-an-edge-stores)).
   the app turns off only its HTTP cache and service workers' network loads.
   Each `cfd gui` start without `--port` is a new address, so this copy and
   the drafts above saved under earlier addresses stay in the browser until
-  its site data is cleared. It is keyed by origin, so two members who share one browser profile and one
+  its site data is cleared. The desktop app's gateway also gets a new address
+  each launch, so the app deletes all its `localStorage` when it starts: it
+  keeps this copy and the drafts only until its next start. It is keyed by
+  origin, so two members who share one browser profile and one
   dashboard address see each other's saved state until the first live load
   replaces it; sign in with separate browser profiles. It is not sent
   anywhere. In a browser, *Clear site data* deletes it.
