@@ -133,6 +133,9 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		if err == nil {
 			err = os.Rename(staging, checkout)
 		}
+		if err == nil {
+			err = e.attachHistory(ctx, r.Key)
+		}
 		if err != nil {
 			_ = os.RemoveAll(staging)
 		}
@@ -145,6 +148,49 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, fmt.Errorf("gitengine: reopen the checkout of session %s: %w", r.Key, err)
 	}
 	return ReopenedCheckout{Key: r.Key, How: how, Path: checkout, At: at, Published: published}, nil
+}
+
+// attachHistory points the diff history of key back at its checkout reader
+// when it borrows its workspace repository's objects since its checkout
+// went: such a history reads no checkout, so the session would hold none of
+// what its new checkout was given or writes. The new checkout, cloned from
+// that repository, holds every object the history borrowed, so its pins
+// there go, and the next operation on the history fills the reader. A
+// failure leaves the history borrowing as it was.
+func (e *Engine) attachHistory(ctx context.Context, key domain.RunID) error {
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return err
+	}
+	locks := e.storeLocksOf(key)
+	if err = locks.alternates.LockContext(ctx); err != nil {
+		return fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", key, err)
+	}
+	defer locks.alternates.Unlock()
+	lender, err := e.borrowedRepo(store)
+	if err != nil || lender == "" {
+		return err
+	}
+	previous, err := os.ReadFile(filepath.Join(store, "objects", "info", "alternates"))
+	if err != nil {
+		return err
+	}
+	reader := filepath.Join(store, checkoutReaderDir, "objects")
+	if err = os.MkdirAll(reader, 0o700); err == nil {
+		_, err = borrowObjects(store, reader, key)
+	}
+	if err == nil {
+		var release func()
+		if release, err = e.fenceRepo(ctx, lender); err == nil {
+			err = e.unpinHistory(ctx, key, lender)
+			release()
+		}
+	}
+	if err != nil {
+		_, restoreErr := borrowObjects(store, strings.TrimSpace(string(previous)), key)
+		return errors.Join(fmt.Errorf("gitengine: point the history of session %s at its new checkout: %w", key, err), restoreErr)
+	}
+	return nil
 }
 
 // removeReopenStaging removes what a server stopped during a reopen left in

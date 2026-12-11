@@ -188,6 +188,43 @@ func TestReopenOfAMovedBranchStartsAtItsNewTip(t *testing.T) {
 	s.checkedOut(t, pushed)
 }
 
+// A session reopened on a branch a person pushed to ends again: its
+// evidence holds the person's file, which the new checkout was given, and
+// what it commits there, with git or at its end, publishes.
+func TestAReopenedSessionEndsAgainOnABranchAPersonPushedTo(t *testing.T) {
+	s := newEndedSession(t, "run-again")
+	pushed := commitOn(t, s.repo, s.commit, s.run.Branch, "person.txt")
+	s.reopen(t)
+	checkout := s.checkedOut(t, pushed)
+	ctx := t.Context()
+	if err := s.e.writeSnapshotTreeOnce(t, s.run.ID, checkout); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.e.CaptureEvidence(ctx, s.run.ID, "packet-again"); err != nil {
+		t.Fatalf("evidence of the reopened session: %v", err)
+	}
+	for _, file := range []string{"agent.txt", "end.txt"} {
+		if err := os.WriteFile(filepath.Join(checkout, file), []byte(file+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runCheckoutGit(t, checkout, "add", "agent.txt")
+	runCheckoutGit(t, checkout, "-c", "user.name=Agent", "-c", "user.email=agent@example.com", "commit", "--quiet", "-m", "agent")
+	commit, err := s.e.CommitAll(ctx, s.run.ID, "end", domain.GitIdentity{}, nil)
+	if err != nil {
+		t.Fatalf("commit at the end of the reopened session: %v", err)
+	}
+	if _, err = s.e.PublishRunBranch(ctx, s.run.ID); err != nil {
+		t.Fatalf("publish the reopened session's branch: %v", err)
+	}
+	if tip := s.branch(t); tip != commit {
+		t.Errorf("the published branch is at %q, want %s", tip, commit)
+	}
+	if err = s.e.RemoveRunCheckout(ctx, s.run.ID); err != nil {
+		t.Fatalf("remove the reopened checkout at the end: %v", err)
+	}
+}
+
 func TestReopenOfADeletedBranchMakesItAgainAtTheLastPublish(t *testing.T) {
 	s := newEndedSession(t, "run-deleted")
 	runCheckoutGit(t, s.repo, "update-ref", "-d", "refs/heads/"+s.run.Branch)
