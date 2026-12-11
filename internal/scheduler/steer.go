@@ -983,7 +983,9 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
-	s.snapshotBeforeMessage(ctx, run)
+	// Before the hand-off: after it, the snapshot would hold the agent's
+	// first edits in answer too.
+	s.cfg.Git.SnapshotNow(ctx, run)
 	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, prompt, steer, delivered)
 	if err != nil {
 		return "", err
@@ -1003,22 +1005,6 @@ func (s *Scheduler) creditSteer(ctx context.Context, workspace domain.WorkspaceI
 	s.RecordSteer(recordCtx, run, actor)
 }
 
-// messageSnapshotTimeout is how long a message waits for the files its
-// session changed to be recorded. A snapshot takes well under a second, but
-// the watch may be busy with one that runs for up to 30 seconds.
-const messageSnapshotTimeout = 2 * time.Second
-
-// snapshotBeforeMessage records the files run changed before a message is
-// handed to its agent, so a diff since the message leaves them out. After
-// the hand-off it would record the agent's first edits in answer too. Past
-// messageSnapshotTimeout the message goes on, and the files may be recorded
-// after it.
-func (s *Scheduler) snapshotBeforeMessage(ctx context.Context, run domain.RunID) {
-	ctx, cancel := context.WithTimeout(ctx, messageSnapshotTimeout)
-	defer cancel()
-	s.cfg.Git.SnapshotNow(ctx, run)
-}
-
 // holdPrompt keeps a person's prompt for a Standard session whose agent is
 // not running until it runs again, without waking the session's sandbox,
 // and reports whether it did.
@@ -1031,7 +1017,7 @@ func (s *Scheduler) holdPrompt(ctx context.Context, entry *supervised, actor dom
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
-	s.snapshotBeforeMessage(ctx, r.ID)
+	s.cfg.Git.SnapshotNow(ctx, r.ID)
 	p := parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, delivered: delivered}
 	if !s.park(p, func() bool { return s.agentNotRunning(r.ID) }) {
 		return false, nil

@@ -105,6 +105,7 @@ type diffWatch struct {
 	headRetryAt      time.Time
 	lastSnap         time.Time
 	lastHead         string
+	snapHead         string // the HEAD the last snapshot read
 	lastTree         string
 	subjectHead      string
 	subject          string
@@ -788,13 +789,13 @@ func (w *diffWatch) loop() {
 					w.dirty = true
 				}
 				// Files changed with a HEAD move publish before its git.branch,
-				// ahead of the MinInterval floor. An unknown HEAD would make any
-				// .git write, such as an index refresh, look like a move.
-				if w.dirty && w.lastHead != "" {
+				// ahead of the MinInterval floor, once per HEAD: a refused publish
+				// leaves lastHead behind.
+				if w.dirty {
 					ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 					head, err := w.e.checkoutHead(ctx, w.run, w.checkout)
 					cancel()
-					if err == nil && head != w.lastHead {
+					if err == nil && head != w.snapHead {
 						w.dirty = false
 						w.snapshot()
 						w.lastSnap = time.Now()
@@ -825,8 +826,10 @@ func (w *diffWatch) loop() {
 			}
 			w.arm(timer, time.Now())
 		case reply := <-w.now:
-			// A polling watch marks no change between polls.
-			if w.dirty || w.polling {
+			// A polling watch marks no change between polls, and the timer
+			// counts a pending ignore refresh as one: a file written in a new
+			// folder before its watch was added has no event of its own.
+			if w.dirty || w.polling || w.ignoreRefreshPending {
 				w.dirty = false
 				w.snapshot()
 				w.lastSnap = time.Now()
@@ -918,6 +921,7 @@ func (w *diffWatch) snapshot() {
 			w.subjectHead, w.subject = head, subject
 		}
 	}
+	w.snapHead = head
 	headSubject := ""
 	if head != "" && head == w.subjectHead {
 		headSubject = w.subject
