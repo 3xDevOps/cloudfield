@@ -1103,7 +1103,7 @@ automatic login with usage left, after the requested account's own logins and,
 when your account is among the fallback accounts, your own. `--fallback` lists
 the other accounts; the requested account's own logins stay candidates. In the
 launch dialog, **Fallback → Fall back to another account** (with several logins
-of your own, the **Let this session move to another login or account** switch)
+of your own, the **Move to another login or account when one runs out** switch)
 turns it off and lists
 **Fallback accounts**, which you untick or reorder; an account a launch could
 not run on reads **Skipped:** and the reason. Your own account with no login
@@ -1180,7 +1180,7 @@ launches the last agent, mode, model and permission tier at once, and the
 panel saves the agent, mode and model after a launch or when an outside click
 discards a blank task. It saves the permission tier as soon as you change it.
 It saves the account and fallback only when you select
-**Save as my default** under **Account**. **Settings → Launch** shows them,
+**Save as default** under **Account**. **Settings → Launch** shows them,
 with each invalid choice and its reason, and changes or clears them.
 
 `launch.defaults.get` returns your choices with a `revision`, which is 0 when

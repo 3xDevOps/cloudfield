@@ -1,6 +1,6 @@
 // A run starts in Enhanced where the agent's Enhanced mode is installed: a
 // run.launch that names no mode, as aether run and the MCP connector send,
-// starts in it, and New run lists it first, marked Recommended and chosen.
+// starts in it, and New run lists it first and chosen.
 // A Standard picked in New run stays Standard.
 
 import { expect, test } from './fixtures'
@@ -26,10 +26,9 @@ test('a run starts in Enhanced unless Standard is picked', async ({ page, aether
   const launch = async (task: string, pick?: string) => {
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
     const dialog = page.getByRole('dialog', { name: 'New session' })
-    await expect(dialog.getByRole('radio', { name: /^Claude Code/ })).toBeChecked()
+    await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
     const modes = dialog.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio')
     await expect(modes.first()).toHaveAccessibleName('Enhanced')
-    await expect(modes.first()).toContainText('Recommended')
     await expect(modes.first()).toBeChecked()
     if (pick) await dialog.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: pick }).click()
     await dialog.getByLabel('Task').fill(task)

@@ -127,7 +127,7 @@ export function SelectItem({
           <span className="text-ui-sm text-muted">{description}</span>
         </span>
       )}
-      {detail !== undefined && <span className="text-ui-sm text-muted">{detail}</span>}
+      {detail !== undefined && <span className="ml-auto text-ui-sm text-muted">{detail}</span>}
       <SelectPrimitive.ItemIndicator className="absolute right-2 flex items-center">
         <Check className="size-3.5" />
       </SelectPrimitive.ItemIndicator>

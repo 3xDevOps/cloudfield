@@ -72,7 +72,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
 
   await nav.getByRole('button', { name: 'New session' }).click()
   const dialog = page.getByRole('dialog', { name: 'New session' })
-  await expect(dialog.getByRole('radio', { name: /^Claude Code/ })).toContainText('Signed out')
+  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText(/Claude Code.*Signed out/)
   await expect(dialog.locator('[data-slot="callout"]').filter({ hasText: 'Claude Code is signed out' })).toContainText(fileProblem)
   await dialog.getByLabel('Task').fill('demo')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
@@ -88,7 +88,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await recheck()
   await expect(alert).toHaveCount(0)
   await nav.getByRole('button', { name: 'New session' }).click()
-  await expect(dialog.getByRole('radio', { name: /^Claude Code/ })).toContainText('Ready')
+  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText(/Claude Code.*Ready/)
   await dialog.getByLabel('Task').fill('demo')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   if (!dockerReachable()) {

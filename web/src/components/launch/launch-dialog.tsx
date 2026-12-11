@@ -16,7 +16,7 @@ import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
-import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
+import { AgentField, AgentOptions, needsTask, TaskField, useAgentChoice } from '@/components/launch/run-fields'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
@@ -355,6 +355,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     navigate('agents')
   }
 
+  const edited = () => {
+    choiceEdited.current = true
+    setError(null)
+  }
+
   const choosePermission = (next: Permission) => {
     permissionPicked.current = true
     setPermission(next)
@@ -503,9 +508,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           title={sharedAccount ? `Neither you nor ${accountName} has an agent installed.` : 'No agent is installed in your environment.'}
           actions={<Button type="button" size="sm" onClick={setUp}>Set up an agent</Button>}
         >
-          {sharedAccount
-            ? `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none. Set up an agent opens Agents, where Add agent installs it in your environment.`
-            : 'Set up an agent opens Agents, where Add agent installs it.'}
+          {sharedAccount && `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none.`}
         </Callout>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
@@ -566,20 +569,15 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         </div>
       ))
   const fallbackOffered = accounts.length > 1 || severalLogins
-  const saves = severalLogins
-    ? accounts.length > 1
-      ? 'Saves this account, the fallback accounts and whether a session may move to another login or account, for launches on every device; not the login.'
-      : 'Saves whether a session may move to another login, for launches on every device; not the login.'
-    : `Saves ${accounts.length > 1 ? 'this account and fallback' : 'the fallback'} for launches on every device${loginChoice ? '; not the login' : ''}.`
   // A phone keeps the login and its switch above More options, in sight with it shut.
   const accountChoice = (fallbackOffered || (!phone && loginChoice)) && (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {accounts.length > 1 && <AccountPicker accounts={accounts} ownAccountID={ownAccountID} value={account} onChange={(next) => { accountPicked.current = true; setError(null); setAccount(next) }} agentName={harness ? agentLabel(choice.agent, harness) : ''} status={accountReadiness} disabled={launching} />}
       {!phone && loginChoice}
       {fallbackOffered && (
         <>
           <FallbackOptions accounts={accounts} ownAccountID={ownAccountID} account={account} logins={ownForm} fallback={fallback} onFallback={(next) => { fallbackPicked.current = true; setFallback(next) }} status={accountReadiness} />
-          {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={saves} />}
+          {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={severalLogins || loginChoice ? 'For every device. The login is not saved.' : 'For every device.'} />}
         </>
       )}
     </div>
@@ -603,6 +601,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}
     </Callout>
   )
+  const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
+  const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
+  const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
+  const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
   const launchLabel = (
     <>
       {launching && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
@@ -646,13 +648,13 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         onAddWorkspace={() => { close(); navigate('workspaces') }}
         options={
           <>
-            {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
-            {promptsChoice}
-            {accountChoice}
             <AgentOptions choice={choice} onSetUp={setUp} onChoice={() => setError(null)} disabled={launching} />
-            {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
-            {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
-            {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
+            {accountChoice}
+            {permissionChoice}
+            {promptsChoice}
+            {childRunsChoice}
+            {reposChoice}
+            {limitsChoice}
           </>
         }
         notes={notes}
@@ -695,7 +697,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       >
         <DialogHeader>
           <DialogTitle>New session</DialogTitle>
-          <DialogDescription className="text-pretty">Starts an agent in its own sandbox on the workspace's base branch.</DialogDescription>
+          <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace's base branch.</DialogDescription>
         </DialogHeader>
         <form
           id="launch-form"
@@ -703,13 +705,22 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           {closedOffer}
-          {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
-          {promptsChoice}
-          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} images={imagesOffered ? pictures : undefined} />
-          {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
-          {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
-          {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
-          {notes}
+          <TaskField mode={mode} task={task} onTask={setTask} autoFocus shared={shared} linked={linked} images={imagesOffered ? pictures : undefined} />
+          <div className={group}>
+            <AgentField choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
+            <AgentOptions choice={choice} onSetUp={setUp} onChoice={edited} disabled={launching} />
+            {notes}
+          </div>
+          <div className={group}>{accountChoice}</div>
+          <div className={group}>
+            {permissionChoice}
+            {promptsChoice}
+          </div>
+          <div className={group}>
+            {childRunsChoice}
+            {reposChoice}
+            {limitsChoice}
+          </div>
           {failure}
         </form>
         <DialogFooter className="sm:items-center">
@@ -748,6 +759,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
 }
 
+// A group that renders nothing draws no seam.
+const group = 'flex flex-col gap-3 border-t border-seam pt-4 empty:hidden'
 const sharedNotice = 'Shared from another app: review it before launching'
 const followUpNotice = 'Your answer from Needs you: review it before launching'
 

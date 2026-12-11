@@ -1,12 +1,12 @@
 import { signedOutState } from '@/components/agents/agent-copy'
 import { useEffect, useState } from 'react'
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { customAgent, needsLogin } from '@/components/launch/agent-picker'
-import { Label } from '@/components/ui/label'
+import { FormField } from '@/components/ui/form-field'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentInfo, Member, UsageProvider } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { currentWindows, tone } from '@/routes/settings/usage'
 
 export type AccountStatus = { agents?: AgentInfo[]; agentsError?: string; usage?: UsageProvider[]; usageError?: string }
@@ -111,29 +111,32 @@ export function AccountPicker({ accounts, ownAccountID, value, onChange, agentNa
   const chosen = accounts.find((member) => member.id === value)
   const shared = value !== '' && value !== ownAccountID
   return (
-    <div className="flex flex-col gap-1">
-      <Label asChild>
-        <p>Account</p>
-      </Label>
-      <RadioGroupPrimitive.Root aria-label="Account" value={value} onValueChange={onChange} disabled={disabled} className="flex flex-col">
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <FormField label="Account" help={shared && `Uses ${chosen?.display_name ?? value}'s ${agentName ? `${agentName} ` : ''}login and quota. Runs in your environment with your GitHub login.`}>
+        <SelectTrigger className="w-full min-w-0">
+          <SelectValue>
+            {chosen && (
+              <span className="flex min-w-0 items-center gap-2">
+                <span title={chosen.display_name} className="min-w-0 truncate">{chosen.display_name}</span>
+                <span className="shrink-0 text-ui-sm text-muted">{accessLabel(chosen, ownAccountID)}</span>
+                <ReadinessText ready={status(chosen)} />
+              </span>
+            )}
+          </SelectValue>
+        </SelectTrigger>
+      </FormField>
+      <SelectContent className="max-w-(--radix-select-trigger-width)">
         {accounts.map((member) => (
-          <div key={member.id} className={cn('flex h-8 min-w-0 items-center rounded-control coarse:h-11', member.id === value ? 'bg-selection' : 'hover:bg-hover-chrome')}>
-            <RadioGroupPrimitive.Item
-              value={member.id}
-              className={cn(focusRingInset, 'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-control px-2 text-left disabled:cursor-not-allowed')}
-            >
-              <span title={member.display_name} className="min-w-0 truncate text-ui text-text">{member.display_name}</span>
-              <span className="shrink-0 text-ui-sm text-muted">{accessLabel(member, ownAccountID)}</span>
-              <ReadinessText ready={status(member)} />
-            </RadioGroupPrimitive.Item>
-          </div>
+          <SelectItem
+            key={member.id}
+            value={member.id}
+            title={member.display_name}
+            detail={<span className="flex gap-2">{accessLabel(member, ownAccountID)}<ReadinessText ready={status(member)} className="ml-0 max-w-none" /></span>}
+          >
+            {member.display_name}
+          </SelectItem>
         ))}
-      </RadioGroupPrimitive.Root>
-      {shared && (
-        <p className="text-ui-sm text-muted">
-          Uses {chosen?.display_name ?? value}&apos;s {agentName ? `${agentName} ` : ''}login and quota. Runs in your environment with your GitHub login; the session stays yours.
-        </p>
-      )}
-    </div>
+      </SelectContent>
+    </Select>
   )
 }

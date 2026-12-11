@@ -131,77 +131,63 @@ export function useAgentChoice({ account, ownAccountID, saved, preferred, prefer
   }
 }
 
-export function RunFields({
-  choice,
-  task,
-  onTask,
-  onSetUp,
-  onChoice,
-  disabled = false,
-  autoFocus = false,
-  shared,
-  linked,
-  account,
-  owner,
-  picked,
-  images,
-}: {
+export function RunFields({ choice, task, onTask, onSetUp, disabled = false }: {
   choice: ReturnType<typeof useAgentChoice>
   task: string
   onTask: (task: string) => void
   onSetUp: () => void
-  onChoice?: () => void
   disabled?: boolean
-  autoFocus?: boolean
-  shared?: string
-  linked?: React.ReactNode
-  account?: React.ReactNode
-  owner?: string
-  picked?: PickedLogin
-  images?: LaunchImages
 }) {
-  const { agents, lastAgents, harness, mode, noAgents } = choice
-  const shown = agents ?? lastAgents
   return (
     <>
-      <TaskField mode={mode} task={task} onTask={onTask} autoFocus={autoFocus} shared={shared} linked={linked} images={images} />
-      {shown === null ? (
-        <div className="flex flex-col gap-1">
-          <Label asChild>
-            <p>Agent</p>
-          </Label>
-          <p role="status" className="flex h-8 items-center px-2 text-ui-sm text-muted coarse:h-11">Loading agents…</p>
-        </div>
-      ) : (
-        <div aria-busy={agents === null} className={cn(agents === null && 'opacity-60')}>
-          <AgentPicker
-            label="Agent"
-            agents={shown}
-            value={harness}
-            onChange={(name) => { onChoice?.(); choice.choose(name) }}
-            onSetUp={noAgents ? undefined : onSetUp}
-            owner={owner}
-            picked={picked}
-            disabled={disabled || agents === null}
-          />
-        </div>
-      )}
-      {account}
-      <AgentOptions choice={choice} onSetUp={onSetUp} onChoice={onChoice} disabled={disabled} />
+      <TaskField mode={choice.mode} task={task} onTask={onTask} />
+      <AgentField choice={choice} onSetUp={onSetUp} disabled={disabled} />
+      <AgentOptions choice={choice} onSetUp={onSetUp} disabled={disabled} />
     </>
   )
 }
 
+export function AgentField({ choice, onSetUp, onChoice, owner, picked, disabled = false }: {
+  choice: ReturnType<typeof useAgentChoice>
+  onSetUp: () => void
+  onChoice?: () => void
+  owner?: string
+  picked?: PickedLogin
+  disabled?: boolean
+}) {
+  const { agents, lastAgents, harness, noAgents } = choice
+  const shown = agents ?? lastAgents
+  return shown === null ? (
+    <div className="flex flex-col gap-1">
+      <Label asChild>
+        <p>Agent</p>
+      </Label>
+      <p role="status" className="flex h-8 items-center px-2 text-ui-sm text-muted coarse:h-11">Loading agents…</p>
+    </div>
+  ) : (
+    <div aria-busy={agents === null} className={cn(agents === null && 'opacity-60')}>
+      <AgentPicker
+        label="Agent"
+        agents={shown}
+        value={harness}
+        onChange={(name) => { onChoice?.(); choice.choose(name) }}
+        onSetUp={noAgents ? undefined : onSetUp}
+        owner={owner}
+        picked={picked}
+        disabled={disabled || agents === null}
+      />
+    </div>
+  )
+}
+
 /** `shared` titles a notice over text handed over from elsewhere, which shows whole until edited. */
-export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, brief = false, disabled = false, images }: {
+export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, disabled = false, images }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
   autoFocus?: boolean
   shared?: string
   linked?: React.ReactNode
-  /** One-word help, for a phone. */
-  brief?: boolean
   disabled?: boolean
   images?: LaunchImages
 }) {
@@ -209,9 +195,6 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
   const characters = [...task].length
   const lines = task.split('\n').length
   const offersImages = Boolean(images) && mode === 'acp'
-  const help = brief
-    ? (headless ? 'Required in Background mode.' : offersImages ? 'Optional. Images too.' : 'Optional.')
-    : (headless ? 'Required. A Background session starts with this task and takes no input.' : `Optional. Leave it blank to open the agent with no prompt${offersImages ? ', or paste images' : ''}.`)
   const imageNote = headless
     ? `A Background session cannot take images: its task is text only and it takes no input after it starts.${images ? ' Enhanced attaches images to the task.' : ''}`
     : images
@@ -226,7 +209,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
       )}
       <div className="flex min-w-0 flex-col gap-2">
         {linked}
-        <FormField label="Task" help={help}>
+        <FormField label="Task" help={headless && 'Required in Background mode.'}>
           <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
         </FormField>
       </div>
@@ -241,12 +224,15 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
   disabled?: boolean
 }) {
   const { agent, harness, mode } = choice
+  const effort = choice.effortLevels.length > 0
   if (!harness) return null
   return (
     <>
       <ModeControl label="Mode" value={mode} onChange={(next) => { onChoice?.(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} />
-      <ModelField harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice?.(); choice.setModel(next) }} disabled={disabled} />
-      {choice.effortLevels.length > 0 && <EffortField levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice?.(); choice.setEffort(next) }} disabled={disabled} />}
+      <div className={cn('grid gap-2', effort && 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')}>
+        <ModelField harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice?.(); choice.setModel(next) }} disabled={disabled} />
+        {effort && <EffortField levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice?.(); choice.setEffort(next) }} disabled={disabled} />}
+      </div>
     </>
   )
 }

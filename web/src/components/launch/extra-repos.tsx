@@ -2,6 +2,7 @@ import { Plus, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import type { Workspace } from '@/lib/types'
 
@@ -20,12 +21,15 @@ export function ExtraRepos({
   const toggle = (id: string, on: boolean) => onChange(on ? [...value, id] : value.filter((item) => item !== id))
   return (
     <div className="flex flex-col gap-1.5">
+      <Label asChild>
+        <p>Extra repos</p>
+      </Label>
       <div className="flex flex-wrap items-center gap-1.5">
         <Popover>
           <PopoverTrigger asChild>
-            <Button type="button" variant="secondary" size="sm" disabled={disabled}>
+            <Button type="button" variant="secondary" size="sm" aria-label="Add repos" disabled={disabled}>
               <Plus aria-hidden />
-              Add repos
+              Add
             </Button>
           </PopoverTrigger>
           <PopoverContent className="flex max-h-72 flex-col gap-0.5 p-1" aria-label="Add repos">
@@ -57,7 +61,7 @@ export function ExtraRepos({
       </div>
       {chosen.length > 0 && (
         <p className="text-ui-sm text-muted">
-          {'Each extra repo is checked out beside /workspace, at /repos/<name>, on its own session branch.'}
+          {'Each is checked out at /repos/<name>, on its own session branch.'}
         </p>
       )}
     </div>

@@ -51,7 +51,6 @@ export function SavedIssues({ issues, title }: { issues: LaunchDefaultIssue[]; t
 }
 
 /** Saves the account and fallback chosen here, which `choice` identifies; a launch never saves them on its own. */
-/** `saves` says what the button saves. */
 export function SaveAccountDefault({ choice, onSave, saves }: { choice: string; onSave: () => Promise<unknown>; saves: string }) {
   const [state, setState] = useState<{ busy: boolean; savedFor: string | null; error: string | null }>({ busy: false, savedFor: null, error: null })
   const save = () => {
@@ -64,7 +63,7 @@ export function SaveAccountDefault({ choice, onSave, saves }: { choice: string; 
   return (
     <div className="flex flex-col gap-1 pt-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" disabled={state.busy} onClick={save}>Save as my default</Button>
+        <Button type="button" size="sm" variant="secondary" disabled={state.busy} onClick={save}>Save as default</Button>
         {state.savedFor === choice
           ? <span role="status" className="text-ui-sm text-muted">Saved for every device.</span>
           : <span className="text-ui-sm text-muted">{saves}</span>}

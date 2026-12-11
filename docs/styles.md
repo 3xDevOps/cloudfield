@@ -284,7 +284,8 @@ The other primitives with motion or a fixed size:
 - `RadioPills` is a single choice as a row of 28px pills with seam borders,
   one tab stop: arrows move and select, Home and End select the ends, and the
   checked pill sits on a `SlidingIndicator` (`bg-hover-chrome`, seam ring).
-  A pill may carry a muted count. Memory's filters and kinds use it. The
+  A pill may carry a muted count. Memory's filters and kinds and New
+  session's Mode, Permission and Permission prompts use it. The
   composer's effort row is the exception: a choice there is a request to the
   agent, so its keys only move and Space, Enter or a click chooses.
 - `WorkGroup` is a disclosure row. In a list it opens downward behind a
