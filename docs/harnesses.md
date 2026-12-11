@@ -487,6 +487,15 @@ extra call, so the role card names `aether_report` first. Only Enhanced
 sessions have the `aether_report` tool, and a running session picks the
 variable up when its container is next launched.
 
+Claude Code offers its to-do tools (`TaskCreate`, `TaskUpdate`, `TaskList`,
+`TaskGet`) only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, and then shows the
+model only their names until it looks them up, so every `claude` session
+gets that variable and
+`CLAUDE_CODE_UPFRONT_TOOLS=TaskCreate,TaskUpdate,TaskList,TaskGet`, which
+loads them from the start. Claude Code 2.1.287 ignores the second
+one. Claude's ACP adapter sends the list as a plan, which the dashboard
+shows in an Enhanced session's chat.
+
 #### Codex
 
 Run `codex login --device-auth`. It prints a URL and a one-time code and needs
