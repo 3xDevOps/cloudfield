@@ -3546,6 +3546,27 @@ DELETE FROM members WHERE pending = 1 AND merged_into = ''
 ALTER TABLE runs ADD COLUMN agent_cost REAL DEFAULT 0;
 UPDATE runs SET agent_cost = -1;
 `,
+	// v158: the side questions people ask a session's agent beside its
+	// conversation (store/side_questions.go); times are nanoseconds. A
+	// session has at most one pending.
+	`
+CREATE TABLE side_questions (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	asker_member_id TEXT NOT NULL,
+	conversation TEXT NOT NULL,
+	question TEXT NOT NULL,
+	answer TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL CHECK (state IN ('pending', 'answered', 'failed')),
+	error TEXT NOT NULL DEFAULT '',
+	idempotency_key TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	UNIQUE (run_id, idempotency_key)
+);
+CREATE UNIQUE INDEX idx_side_questions_pending ON side_questions(run_id) WHERE state = 'pending';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
