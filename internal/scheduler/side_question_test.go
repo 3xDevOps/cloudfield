@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -90,22 +91,17 @@ func TestAskSideQuestion(t *testing.T) {
 		side.acpRuntime = cfg.Runtime.(*acpRuntime)
 		cfg.Runtime = side
 	})
-	custom := e.launchACP(t, "demo")
-	if e.sched.acp.session(custom.ID).State().SideQuestions {
-		t.Fatal("a custom agent's session offers side questions")
-	}
 	run := e.launchClaudeACP(t, "demo")
 	e.opened(t, run.ID)
-	if !e.sched.acp.session(run.ID).State().SideQuestions {
-		t.Fatal("an Enhanced Claude Code session offers no side questions")
-	}
 	stored, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil || stored.HarnessSessionID == "" {
 		t.Fatalf("run = %+v, %v; want its conversation recorded", stored, err)
 	}
 
 	var wire acpWire
-	long := strings.Repeat("x", 2<<20)
+	long := strings.Repeat("x", protocol.SideQuestionAnswerMaxBytes)
+	huge := strings.Repeat("e", 1<<20)
+	cut := strings.Repeat("e", sideQuestionErrorMax) + "…"
 	for _, c := range []struct {
 		name, question string
 		serve          func(io.Reader, io.Writer, io.Writer)
@@ -122,7 +118,12 @@ func TestAskSideQuestion(t *testing.T) {
 			_, _ = io.WriteString(stderr, "No conversation found with session ID\n")
 		}, err: "No conversation found with session ID"},
 		{name: "a long answer after a long line", question: "What is left?",
-			serve: reply(`{"type":"system","subtype":"hook_response","output":"` + long + `"}` + "\n" + sideAnswer(long, false)), answer: long},
+			serve: reply(`{"type":"system","subtype":"hook_response","output":"` + strings.Repeat("x", 2<<20) + `"}` + "\n" + sideAnswer(long, false)), answer: long},
+		{name: "an answer over the cap", question: "What is left?", serve: reply(sideAnswer(long+"x", false)),
+			err: "the answer is longer than 262144 bytes"},
+		{name: "a huge synthetic answer", question: "What is left?", serve: reply(sideAnswer(huge, true)), err: cut},
+		{name: "a huge error answer", question: "What is left?",
+			serve: reply(`{"type":"control_response","response":{"subtype":"error","request_id":"side_question","error":"` + huge + `"}}`), err: cut},
 	} {
 		side.mu.Lock()
 		side.serve = c.serve

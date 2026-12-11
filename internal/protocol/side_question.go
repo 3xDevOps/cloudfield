@@ -1,9 +1,5 @@
 package protocol
 
-// FeatureSideQuestions marks a server that answers run.side.ask and
-// run.side.list.
-const FeatureSideQuestions = "side-questions"
-
 const (
 	// MethodRunSideAsk asks an Enhanced session's agent a side question,
 	// which it answers from its conversation without adding to it, while it
@@ -16,7 +12,10 @@ const (
 	MethodRunSideList = "run.side.list"
 
 	SideQuestionMaxBytes = 8 << 10
-	SideQuestionListMax  = 100
+	// SideQuestionAnswerMaxBytes bounds a stored answer, which the CLI in
+	// the session's sandbox writes and run.side.list returns.
+	SideQuestionAnswerMaxBytes = 256 << 10
+	SideQuestionListMax        = 100
 )
 
 // RunSideAskParams asks Question once per IdempotencyKey: a repeat returns

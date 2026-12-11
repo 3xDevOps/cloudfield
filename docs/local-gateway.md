@@ -1543,18 +1543,22 @@ event `{id, state}` is published when it is stored and again when it is
 again. A side question is
 `{id, run_id, asker_member_id, question, answer, state, error, created_at, answered_at}`,
 times in RFC 3339. `error` is the real error of a `failed` one, such as the
-CLI's own message, the tail of its stderr when it exited without an answer,
-`no answer within 2m0s`, or `the server restarted before the answer arrived`
-for one a restart cut off. The event stays out of the workspace timeline.
+CLI's own message cut to 8192 characters, the tail of its stderr when it
+exited without an answer, `no answer within 2m0s`,
+`the answer is longer than 262144 bytes` for an answer over 256 KiB, or
+`the server restarted before the answer arrived` for one a restart cut off.
+The event stays out of the workspace timeline. Side questions are not counted
+in [cost reports](insights.md#cost) or [workspace budgets](teams.md#budgets):
+the server does not read that `claude` process's usage.
 
 A session answers one side question at a time: another while one is
 pending answers `-32003` `A side question is still being answered.` A
 session that is not Enhanced, or whose agent has no side questions, answers
 `-32002`; a server whose `--agent-definitions` replace `claude` stores the
 question and fails it instead. Repeating the call with the same `idempotency_key` returns the
-stored question and asks nothing. The session's state on `/ws/acp` carries
-`side_questions: true` when its agent can answer them, and `server.info`
-lists the feature `side-questions`. A connector is refused both methods
+stored question and asks nothing. An agent's `agent.list` entry carries
+`side_questions: true` when the agent can answer them; an older server never
+sends it. A connector is refused both methods
 (`-32001`), and the gateway does not replay `run.side.ask`.
 
 ### Methods for an external assistant

@@ -1381,7 +1381,6 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		ChildUpdates:    profile.Capabilities.ChildUpdates,
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
 		AgentCommand:    adapter[0],
-		SideQuestions:   len(profile.SideQuestionArgs) > 0,
 		TitleLookup:     titleLookup,
 		OnState: func(st acphost.TurnState) {
 			<-published

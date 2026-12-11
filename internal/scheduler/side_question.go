@@ -15,15 +15,20 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
 	sideQuestionTimeout = 2 * time.Minute
-	// sideQuestionLineMax bounds one line of the CLI's output, which can
-	// carry the whole answer.
-	sideQuestionLineMax = 32 << 20
-	sideQuestionID      = "side_question"
+	// sideQuestionLineMax bounds one line of the CLI's output: the line
+	// with an answer of protocol.SideQuestionAnswerMaxBytes, escaped as
+	// JSON, fits.
+	sideQuestionLineMax = 4 << 20
+	// sideQuestionErrorMax is how many characters of the CLI's error text
+	// are kept as the question's error.
+	sideQuestionErrorMax = 8 << 10
+	sideQuestionID       = "side_question"
 )
 
 // SideExchange is an earlier side question and its answer, which the
@@ -164,7 +169,7 @@ func askSideQuestion(in io.Writer, out io.Reader, question string, history []Sid
 			continue
 		}
 		if line.Response.Subtype != "success" {
-			return "", fmt.Errorf("the agent's CLI could not answer: %s", cmp.Or(line.Response.Error, line.Response.ErrorCode))
+			return "", fmt.Errorf("the agent's CLI could not answer: %s", truncateRunes(cmp.Or(line.Response.Error, line.Response.ErrorCode), sideQuestionErrorMax))
 		}
 		var answer struct {
 			Response  string `json:"response"`
@@ -174,8 +179,11 @@ func askSideQuestion(in io.Writer, out io.Reader, question string, history []Sid
 			return "", fmt.Errorf("read the agent's answer: %w", err)
 		}
 		// A synthetic answer is the CLI's error message.
-		if answer.Synthetic {
-			return "", errors.New(answer.Response)
+		switch {
+		case answer.Synthetic:
+			return "", errors.New(truncateRunes(answer.Response, sideQuestionErrorMax))
+		case len(answer.Response) > protocol.SideQuestionAnswerMaxBytes:
+			return "", fmt.Errorf("the answer is longer than %d bytes", protocol.SideQuestionAnswerMaxBytes)
 		}
 		return answer.Response, nil
 	}
