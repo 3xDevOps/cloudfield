@@ -114,6 +114,36 @@ func TestALegacySessionNeverResumesOnAnotherMembersHome(t *testing.T) {
 	}
 }
 
+// An open session from that time whose sandbox is gone gets no new one on
+// another member's account either: the build is refused, and the refusal is
+// the session's start error.
+func TestALegacySessionWithNoSandboxGetsNoNewOneOnAnotherMembersHome(t *testing.T) {
+	t.Parallel()
+	e := newShareEnv(t, nil)
+	ctx := t.Context()
+	run, err := e.launch(t, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session's sandbox", func() bool { return e.containerCount() == 1 })
+	e.clearHomeMember(t, run.ID)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	e.rt.mu.Lock()
+	delete(e.rt.containers, cid)
+	e.rt.mu.Unlock()
+	e.sched.sandboxGone(entry, nil)
+	const refusal = "predates the narrowed account share"
+	if err = e.sched.Resume(ctx, run.ID, e.member.ID); err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("Resume = %v; want the build refused", err)
+	}
+	if sandbox := e.sched.Sandbox(run.ID); !strings.Contains(sandbox.Error, refusal) || e.containerCount() != 0 {
+		t.Fatalf("after the refusal: sandbox %+v, %d sandboxes; want none, with the refusal", sandbox, e.containerCount())
+	}
+}
+
 // accountHookStore runs set before a session's login is written.
 type accountHookStore struct {
 	store.Store

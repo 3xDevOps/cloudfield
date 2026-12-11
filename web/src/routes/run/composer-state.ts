@@ -98,7 +98,7 @@ useStore.subscribe((state, previous) => {
   else if (state.runs !== previous.runs) useDrafts.setState(pruneRuns(useDrafts.getState(), (runID) => runID in state.runs), true)
 })
 
-export type Pill = 'send' | 'steer' | 'queue' | 'interrupt' | 'stop-waiting' | 'resume' | 'resume-send'
+export type Pill = 'send' | 'steer' | 'queue' | 'interrupt' | 'stop-waiting' | 'resume' | 'resume-send' | 'ask'
 
 /**
  * `noSandbox`: an open session whose sandbox is gone, with no start under way. `startFailed`: its last start failed, and
@@ -132,6 +132,7 @@ export const pillHint: Record<Pill, string> = {
   'stop-waiting': 'Stops waiting for background work. Tasks already started keep running and can start a new turn.',
   resume: 'The session is paused. Resume it to continue.',
   'resume-send': 'Starts a new sandbox for the session, then sends. The agent gets the message once the sandbox is up.',
+  ask: 'Asks a side question. The agent keeps working, and the question stays out of its conversation.',
 }
 
 export const noSandboxHint = 'The session has no sandbox. Resume starts a new one on its branch.'

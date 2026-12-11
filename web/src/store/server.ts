@@ -1,4 +1,5 @@
-import { clearLaunchDraft, launchDraftLinkStatusPending, readClosedLaunchDrafts, readLaunchDraft } from '@/components/launch/draft'
+import { clearLaunchDraft, launchDraftGatewayPending, readClosedLaunchDrafts, readLaunchDraft } from '@/components/launch/draft'
+import { androidGateway, capability } from '@/lib/capability'
 import { bareVersion } from '@/lib/format'
 import { compareVersions } from '@/lib/version'
 import type { ConnectionState } from '@/lib/stream'
@@ -269,11 +270,11 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
     setIdentityKey: (identityKey) => {
       set((s) => {
         if (s.identityKey === identityKey) return { identityKey }
-        const edgeLinked = Boolean(s.linkStatus?.edge_url)
-        const linkStatusPending = s.capabilities === null || (s.capabilities.local?.includes('link.status') && !s.linkStatus)
-        const restored = readLaunchDraft(identityKey, !edgeLinked && !linkStatusPending)
-        const closed = readClosedLaunchDrafts(identityKey, !edgeLinked && !linkStatusPending)
-        const storageError = edgeLinked ? clearLaunchDraft(identityKey) : null
+        const android = s.capabilities !== null && androidGateway(capability(s.capabilities))
+        const stored = s.capabilities !== null && !android
+        const restored = readLaunchDraft(identityKey, stored)
+        const closed = readClosedLaunchDrafts(identityKey, stored)
+        const storageError = android ? clearLaunchDraft(identityKey) : null
         const inMemoryDraft = s.identityKey === null ? s.launchDraft : null
         const inMemoryClosed = s.identityKey === null ? s.closedLaunchDrafts : []
         const runViewMemory = s.savedRunViews[identityKey] ?? {}
@@ -298,23 +299,22 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
           closedLaunchDrafts: [...inMemoryClosed, ...closed.drafts],
           launchDraftError: inMemoryDraft ? null : storageError
             ? `Could not remove launch draft from this browser: ${storageError}`
-            : linkStatusPending ? launchDraftLinkStatusPending : restored.error ?? closed.error,
+            : s.capabilities === null ? launchDraftGatewayPending : restored.error ?? closed.error,
         }
       })
       get().syncClosedLaunchDrafts()
     },
     setCapabilities: (capabilities) => {
       set((s) => {
-        if (s.launchDraftError !== launchDraftLinkStatusPending || !s.identityKey || capabilities === null) return { capabilities }
-        if (capabilities.local?.includes('link.status') && !s.linkStatus) return { capabilities }
-        if (s.paletteDialog === 'launch' || s.launchDraft) return { capabilities }
-        if (s.linkStatus?.edge_url) {
+        if (s.launchDraftError !== launchDraftGatewayPending || !s.identityKey || capabilities === null) return { capabilities }
+        if (androidGateway(capability(capabilities))) {
           const error = clearLaunchDraft(s.identityKey)
           return {
             capabilities,
             launchDraftError: error ? `Could not remove launch draft from this browser: ${error}` : null,
           }
         }
+        if (s.paletteDialog === 'launch' || s.launchDraft) return { capabilities }
         const restored = readLaunchDraft(s.identityKey)
         return { capabilities, launchDraft: restored.draft, launchDraftError: restored.error }
       })

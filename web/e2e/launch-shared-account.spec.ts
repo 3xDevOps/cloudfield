@@ -37,16 +37,16 @@ test('a member picks an account shared with them to launch on, and the server re
   await page.goto(bob.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const dialog = page.getByRole('dialog', { name: 'New session' })
-  await expect(dialog.getByRole('radio', { name: /^Claude Code/ })).toBeChecked()
-  const accounts = dialog.getByRole('radiogroup', { name: 'Account' })
-  await expect(accounts.getByRole('radio')).toHaveText([
+  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
+  await dialog.getByRole('combobox', { name: 'Account' }).click()
+  await expect(page.getByRole('option')).toHaveText([
     new RegExp(`^${bobName}YouSign in after launch$`),
     new RegExp(`^${aliceName}SharedReady$`),
   ])
-  await expect(accounts.getByRole('radio', { name: new RegExp(`^${carolName}`) })).toHaveCount(0)
-  await accounts.getByRole('radio', { name: new RegExp(`^${aliceName}`) }).click()
+  await expect(page.getByRole('option', { name: new RegExp(`^${carolName}`) })).toHaveCount(0)
+  await page.getByRole('option', { name: aliceName, exact: true }).click()
   await expect(dialog.getByText(`Uses ${aliceName}'s Claude Code login and quota.`, { exact: false })).toBeVisible()
-  await expect(dialog.getByRole('radio', { name: /^Claude Code/ })).toBeChecked()
+  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
   const sent = page.waitForRequest((request) => request.url().endsWith('/api/v1/run.launch'))
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   expect((await sent).postDataJSON()).toMatchObject({ harness: 'claude', account_member_id: aliceID })

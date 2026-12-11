@@ -353,8 +353,8 @@ A session VM's git service runs its git the same way inside the VM.
 
 ## Permission tiers
 
-Every session has a permission tier. Pick it under **Permission** at the top of
-the launch form, which remembers your last choice, or with
+Every session has a permission tier. Pick it under **Permission** in the
+launch form, which remembers your last choice, or with
 `cfd session --permission root|default|isolated`. The assistant and
 connectors launch at the tier they pass as `permission`, or else at your saved
 tier, as the launch form preselects it. Everything else launches at Default:

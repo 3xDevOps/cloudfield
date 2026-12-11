@@ -1,5 +1,6 @@
+import { androidGateway, capability } from '@/lib/capability'
 import type { GatewayCapabilities, MemberList, Run, ServerInfo, Workspace } from '@/lib/types'
-import type { RootStore } from '@/store'
+import type { RootState, RootStore } from '@/store'
 import type { RunsLeft, SubsessionsLeft } from '@/store/runs'
 
 // docs/privacy.md#what-the-app-stores-on-the-phone says what this holds.
@@ -25,11 +26,34 @@ function key(): string {
 
 const refused = new WeakSet<RootStore>()
 
-/** Access was refused: the saved entry goes, and nothing is saved again
- * until a live load succeeds. */
+/** Access was refused or the page is leaving for another server: the saved
+ * entry goes, and nothing is saved again until a live load succeeds. */
 export function refuseSnapshot(store: RootStore): void {
   refused.add(store)
   clearSnapshot()
+  if (keptInBrowser(store.getState()) === false) forgetTerminalHistory()
+}
+
+/** The IndexedDB database routes/terminal/history-cache.ts keeps terminal history in. */
+export const terminalHistoryDatabase = 'aether-terminal-history'
+
+/**
+ * Whether this browser keeps what the dashboard saves for its server: the
+ * snapshot here, New session drafts and terminal history. Not on the Android
+ * app's gateway, which listens on a fixed loopback port that another app can
+ * squat and serve script that would read what is saved. Undefined until the
+ * gateway's capabilities are known.
+ */
+export function keptInBrowser(s: Pick<RootState, 'capabilities'>): boolean | undefined {
+  return s.capabilities === null ? undefined : !androidGateway(capability(s.capabilities))
+}
+
+export function forgetTerminalHistory(): void {
+  try {
+    if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(terminalHistoryDatabase)
+  } catch {
+    // Storage that cannot be reached holds nothing to delete.
+  }
 }
 
 /** A live load succeeded, so its data may be saved again. */
@@ -51,10 +75,10 @@ export function saveSnapshot(store: RootStore): void {
   if (refused.has(store) || !s.info || !s.identityKey || !s.hydrated) return
   // A kill or close the server has not confirmed would read as done after a restart.
   if (Object.keys(s.deletingRuns).length > 0 || Object.values(s.runs).some((r) => r.stateChangedAtPredicted)) return
-  // The Edge gateway listens on a fixed loopback port that another app can
-  // squat and serve script that would read what is saved here.
-  if (s.linkStatus?.edge_url) {
+  const kept = keptInBrowser(s)
+  if (!kept) {
     clearSnapshot()
+    if (kept === false) forgetTerminalHistory()
     return
   }
   const { disk: _disk, diskError: _diskError, ...rest } = s.info

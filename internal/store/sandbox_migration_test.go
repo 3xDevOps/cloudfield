@@ -9,13 +9,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// v158 adds runs.sandbox_released_at and room_messages.cause: every
+// v159 adds runs.sandbox_released_at and room_messages.cause: every
 // session of an existing database still holds its sandbox and counts toward
 // the limit as before, an ended one is not marked released, and no message
 // waits with a cause.
-func TestSandboxReleasedMigrationFromV157(t *testing.T) {
+func TestSandboxReleasedMigrationFromV158(t *testing.T) {
 	t.Parallel()
-	const previous = 157
+	const previous = 158
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`

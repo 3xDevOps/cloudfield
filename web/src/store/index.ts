@@ -25,6 +25,7 @@ import { createTypingSlice, type TypingSlice } from '@/store/typing'
 import { createRunsSlice, type RunsSlice } from '@/store/runs'
 import { createServerSlice, type ServerSlice } from '@/store/server'
 import { createSessionsSlice, type SessionsSlice } from '@/store/sessions'
+import { createSideQuestionsSlice, type SideQuestionsSlice } from '@/store/side-questions'
 import { createWorkspacesSlice, type WorkspacesSlice } from '@/store/workspaces'
 import { createUpdatesSlice, type UpdatesSlice } from '@/store/updates'
 import { createTerminalSlice, type TerminalSlice } from '@/store/terminal'
@@ -99,6 +100,7 @@ export type RootState = ServerSlice &
   UpdatesSlice &
   MessagesSlice &
   SessionsSlice &
+  SideQuestionsSlice &
   TraceSlice &
   AssistantSlice &
   ViewContextSlice &
@@ -192,6 +194,7 @@ export function createRootStore() {
         ...createUpdatesSlice(...a),
         ...createMessagesSlice(...a),
         ...createSessionsSlice(...a),
+        ...createSideQuestionsSlice(...a),
         ...createTraceSlice(...a),
         ...createAssistantSlice(...a),
         ...createViewContextSlice(...a),

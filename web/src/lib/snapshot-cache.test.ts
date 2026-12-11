@@ -1,13 +1,17 @@
-import { describe, expect, it } from 'vitest'
-import { clearSnapshot, paintSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
-import type { ServerInfo } from '@/lib/types'
+import { describe, expect, it, vi } from 'vitest'
+import { allowSnapshot, clearSnapshot, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
+import type { GatewayCapabilities, ServerInfo } from '@/lib/types'
 import { createRootStore } from '@/store'
 import { alice, ownerCounts, run, runHistory, serverInfo } from '@/test/fixtures'
+
+const desktop: GatewayCapabilities = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }
+const android: GatewayCapabilities = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status'] }
 
 describe('snapshot cache', () => {
   it('paints a saved snapshot as stale, without member git identity or disk usage', () => {
     window.localStorage.clear()
     const live = createRootStore()
+    live.getState().setCapabilities(desktop)
     live.getState().setInfo({ ...serverInfo, member: { ...serverInfo.member, git_email: 'me@example.test' }, disk: { used_bytes: 1 } as ServerInfo['disk'] })
     live.getState().setIdentityKey('origin\u0000host\u0000m1')
     live.getState().setMembers([{ id: 'm1', display_name: 'Ann', color: '', role: 'admin', git_email: 'ann@example.test' }])
@@ -31,28 +35,29 @@ describe('snapshot cache', () => {
     expect(empty.getState().hydrated).toBe(false)
   })
 
-  it('does not read a launch draft before an Edge link check', () => {
+  it('keeps a relay-linked computer gateway\'s snapshot and paints its launch draft with it', () => {
     window.localStorage.clear()
     const identity = 'o\u0000h\u0000m1'
-    const draftKey = `aether.launch-draft.v1:${encodeURIComponent(identity)}`
-    window.localStorage.setItem(draftKey, JSON.stringify({
+    const savedDraft = {
       version: 1, id: 'draft', workspace: 'w1', extras: [], account: 'm1',
       fallback: { off: false, order: null, excluded: [] }, permission: 'default', childRuns: '',
       limits: { cpus: '', memory: '', pids: '' }, harness: 'claude', mode: 'tui', model: '', effort: '', task: 'keep me',
-    }))
+    }
+    window.localStorage.setItem(`aether.launch-draft.v1:${encodeURIComponent(identity)}`, JSON.stringify(savedDraft))
     const live = createRootStore()
+    live.getState().setCapabilities(desktop)
+    live.getState().setLinkStatus({ edge_url: 'https://edge.example.test' } as never)
     live.getState().setInfo(serverInfo)
     live.getState().setIdentityKey(identity)
-    live.getState().setCapabilities({ gateway: 'local', local: ['link.status'], methods: [], ws: [] })
     live.getState().setHydrated(true)
     saveSnapshot(live)
 
     const fresh = createRootStore()
     paintSnapshot(fresh)
 
-    expect(fresh.getState().launchDraft).toBeNull()
-    expect(fresh.getState().launchDraftError).toContain('Could not confirm')
-    expect(window.localStorage.getItem(draftKey)).not.toBeNull()
+    expect(fresh.getState().hydrated).toBe(true)
+    expect(fresh.getState().launchDraft).toEqual({ ...savedDraft, reopened: true })
+    expect(fresh.getState().launchDraftError).toBeNull()
   })
 
   it('keeps drafts pending when an old snapshot has no capabilities', () => {
@@ -66,13 +71,17 @@ describe('snapshot cache', () => {
     }
     window.localStorage.setItem(draftKey, JSON.stringify(savedDraft))
     const live = createRootStore()
+    live.getState().setCapabilities(desktop)
     live.getState().setInfo(serverInfo)
     live.getState().setIdentityKey(identity)
     live.getState().setHydrated(true)
     saveSnapshot(live)
+    const snapshotKey = `aether.snapshot.v1:${window.location.origin}`
+    window.localStorage.setItem(snapshotKey, JSON.stringify({ ...JSON.parse(window.localStorage.getItem(snapshotKey) ?? ''), capabilities: undefined }))
 
     const fresh = createRootStore()
     paintSnapshot(fresh)
+    expect(fresh.getState().hydrated).toBe(true)
     expect(fresh.getState().launchDraft).toBeNull()
     expect(window.localStorage.getItem(draftKey)).not.toBeNull()
 
@@ -80,9 +89,10 @@ describe('snapshot cache', () => {
     expect(fresh.getState().launchDraft).toEqual({ ...savedDraft, reopened: true })
   })
 
-  it('keeps nothing in Edge mode, paints only a cold start, and drops tool activity and git origins', () => {
+  it('keeps nothing on the Android app\'s gateway or an unknown one, paints only a cold start, and drops tool activity and git origins', () => {
     window.localStorage.clear()
     const live = createRootStore()
+    live.getState().setCapabilities(desktop)
     live.getState().setInfo(serverInfo)
     live.getState().setIdentityKey('o\u0000h\u0000m1')
     live.getState().setWorkspaces([{ id: 'w1', name: 'w', base_branch: 'main', created_at: '', origin: 'https://example.test/secret.git' }])
@@ -97,7 +107,14 @@ describe('snapshot cache', () => {
     paintSnapshot(reconnecting)
     expect(reconnecting.getState().hydrated).toBe(false)
 
-    live.setState({ linkStatus: { edge_url: 'https://edge.example.test' } as never })
+    live.getState().setCapabilities(android)
+    saveSnapshot(live)
+    expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
+
+    live.getState().setCapabilities(desktop)
+    saveSnapshot(live)
+    expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).not.toBeNull()
+    live.getState().setCapabilities(null)
     saveSnapshot(live)
     expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
   })
@@ -106,6 +123,7 @@ describe('snapshot cache', () => {
   it('paints the server\'s counts of the sessions it had not sent', () => {
     window.localStorage.clear()
     const live = createRootStore()
+    live.getState().setCapabilities(desktop)
     live.getState().setInfo(serverInfo)
     live.getState().setIdentityKey('o\u0000h\u0000m1')
     const history = [runHistory({ next_before: '1.run_x', finished: 1200, archived: 60, failed: 50, owners: [ownerCounts(alice, { finished: 300, failed: 12 })] })]
@@ -122,6 +140,7 @@ describe('snapshot cache', () => {
   it('saves the current pause and the confirmed change time', () => {
     window.localStorage.clear()
     const live = createRootStore()
+    live.getState().setCapabilities(desktop)
     live.getState().setInfo(serverInfo)
     live.getState().setIdentityKey('o\u0000h\u0000m1')
     live.getState().setRuns([
@@ -147,5 +166,28 @@ describe('snapshot cache', () => {
 
     expect(store.getState().hydrated).toBe(false)
     expect(window.localStorage.getItem(key)).toBeNull()
+  })
+
+  it('deletes terminal history on the Android app\'s gateway, and only there', () => {
+    const deleteDatabase = vi.fn()
+    vi.stubGlobal('indexedDB', { deleteDatabase })
+    const live = createRootStore()
+    live.getState().setInfo(serverInfo)
+    live.getState().setIdentityKey('o\u0000h\u0000m1')
+    live.getState().setHydrated(true)
+    saveSnapshot(live)
+    live.getState().setCapabilities(desktop)
+    saveSnapshot(live)
+    refuseSnapshot(live)
+    expect(deleteDatabase).not.toHaveBeenCalled()
+
+    live.getState().setCapabilities(android)
+    allowSnapshot(live)
+    saveSnapshot(live)
+    expect(deleteDatabase).toHaveBeenCalledTimes(1)
+    refuseSnapshot(live)
+    expect(deleteDatabase).toHaveBeenCalledTimes(2)
+    expect(deleteDatabase).toHaveBeenCalledWith('aether-terminal-history')
+    vi.unstubAllGlobals()
   })
 })

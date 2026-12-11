@@ -59,6 +59,7 @@ import {
   ScrollText as LucideScrollText,
   PanelRight as LucidePanelRight,
   PanelsRightBottom as LucidePanelsRightBottom,
+  Circle as LucideCircle,
   CircleCheck as LucideCircleCheck,
   CircleX as LucideCircleX,
   ClipboardCheck as LucideClipboardCheck,
@@ -95,6 +96,7 @@ import {
   LogIn as LucideLogIn,
   MessageCircleQuestion as LucideMessageCircleQuestion,
   MessageSquarePlus as LucideMessageSquarePlus,
+  MessagesSquare as LucideMessagesSquare,
   Monitor as LucideMonitor,
   MonitorCog as LucideMonitorCog,
   Moon as LucideMoon,
@@ -275,6 +277,7 @@ export const WrapText = icon(LucideWrapText)
 export const ScrollText = icon(LucideScrollText)
 export const PanelRight = icon(LucidePanelRight)
 export const PanelsRightBottom = icon(LucidePanelsRightBottom)
+export const Circle = icon(LucideCircle)
 export const CircleCheck = icon(LucideCircleCheck)
 export const CircleX = icon(LucideCircleX)
 export const ClipboardCheck = icon(LucideClipboardCheck)
@@ -312,6 +315,7 @@ export const List = icon(LucideList)
 export const LogIn = icon(LucideLogIn)
 export const MessageCircleQuestion = icon(LucideMessageCircleQuestion)
 export const MessageSquarePlus = icon(LucideMessageSquarePlus)
+export const MessagesSquare = icon(LucideMessagesSquare)
 export const Monitor = icon(LucideMonitor)
 export const MonitorCog = icon(LucideMonitorCog)
 export const Moon = icon(LucideMoon)

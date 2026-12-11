@@ -411,6 +411,10 @@ func TestArgvEffort(t *testing.T) {
 			[]string{"claude", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low"}},
 		{"claude before a headless resume's prompt", claude.HeadlessResumeCommand("s1", "go on", "", "low"),
 			[]string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low", "go on"}},
+		{"claude appended to a side question", claude.SideQuestionCommand("s1", "opus", "low"),
+			[]string{"claude", "-p", "--resume", "s1", "--no-session-persistence", "--input-format", "stream-json",
+				"--output-format", "stream-json", "--verbose", "--settings", `{"disableAllHooks":true}`, "--strict-mcp-config",
+				"--model", "opus", "--effort", "low"}},
 		{"codex before the task", Argv(codex.HeadlessArgs, "do it", codex.LaunchArgs("", "xhigh")),
 			[]string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=xhigh", "do it"}},
 		{"codex appended without a task", Argv(codex.TUIArgs, "", codex.LaunchArgs("", "low")),
@@ -638,6 +642,9 @@ func TestDefinitionProfileKeepsRegistryEnvironment(t *testing.T) {
 	}
 	if len(claude.EnvPassthrough) == 0 || len(claude.Env) == 0 {
 		t.Fatalf("claude declares no environment to carry: %+v", claude)
+	}
+	if claude.Env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] != "1" || claude.Env["CLAUDE_CODE_UPFRONT_TOOLS"] != "TaskCreate,TaskUpdate,TaskList,TaskGet" {
+		t.Fatalf("claude env %v does not turn on Claude Code's to-do tools and load them up front, so no session shows a plan", claude.Env)
 	}
 	override := Definition{
 		Name:         "claude",

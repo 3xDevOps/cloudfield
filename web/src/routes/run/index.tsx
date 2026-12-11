@@ -30,6 +30,7 @@ import { useRunPullRequest } from '@/routes/run/pull-request'
 import { dockedRequestID } from '@/routes/run/request-dock'
 import { notesRailMinWidth } from '@/routes/run/session-notes'
 import { SessionView } from '@/routes/run/session-view'
+import { SideQuestionsPanel, sideQuestionsID, useSideQuestionsPanel } from '@/routes/run/side-questions'
 import { WorkflowChip, WorkflowPanel, workflowPanelID } from '@/routes/run/workflow-panel'
 import { SubagentInspector } from '@/routes/run/subagent-inspector'
 import { TerminalView } from '@/routes/run/terminal-view'
@@ -219,25 +220,30 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const inlineNow = useRef(agentInline)
   inlineNow.current = agentInline
   const closeAgent = useCallback(() => redirectRoute(useStore, { name: 'run', params: { runId: run.id, view } }), [run.id, view])
+  const side = useSideQuestionsPanel(run, controls, agentID, closeAgent)
+  // Side questions dock where the subagent inspector does, so they give and take room the same way.
+  const inspecting = Boolean(agentID) || side.shown
+  const closeInspector = useCallback(() => (agentID ? closeAgent() : useStore.getState().closeSideQuestions(run.id)), [agentID, closeAgent, run.id])
   // An inline inspector squeezed out by the assistant docking closes rather than reopening as a modal over it.
   // The assistant docks a render before the row's new width arrives, so compare against the last width's state.
   const assistantDocked = useAssistantDocked()
   const rowBefore = useRef({ width: row.width, docked: assistantDocked })
   const resized = rowBefore.current.width !== row.width
-  const squeezed = Boolean(agentID) && resized && !agentInline && assistantDocked && !rowBefore.current.docked
+  const squeezed = inspecting && resized && !agentInline && assistantDocked && !rowBefore.current.docked
     && rowBefore.current.width >= agentWidth + readable
   useEffect(() => {
     if (resized) rowBefore.current = { width: row.width, docked: assistantDocked }
-    if (squeezed) replaceRouteKeepingFocus({ name: 'run', params: { runId: run.id, view } })
+    if (squeezed && agentID) replaceRouteKeepingFocus({ name: 'run', params: { runId: run.id, view } })
+    else if (squeezed) useStore.getState().closeSideQuestions(run.id)
   }, [resized, squeezed, row.width, assistantDocked, run.id, view])
 
   // The Session tree rail sits beside the session when it fits; otherwise it opens as a sheet.
   const workflowInline = alone && row.width >= workflowWidth + readable
   const besideDetails = row.width >= workflowWidth + minRunDetailsWidth + readable
   const besideAgent = row.width >= workflowWidth + agentWidth + readable
-  const detailsOpen = inline ? detailsPreference && !agentID : overlayDetails
+  const detailsOpen = inline ? detailsPreference && !inspecting : overlayDetails
   const workflowOpen = workflowInline
-    ? workflowPreference && (!agentID || besideAgent) && (!(inline && detailsOpen) || besideDetails)
+    ? workflowPreference && (!inspecting || besideAgent) && (!(inline && detailsOpen) || besideDetails)
     : overlayWorkflow
   // Inline, Details gives way to the view and to the Session tree beside it; the sheet lies over the window.
   const detailsMaxWidth = inline
@@ -245,7 +251,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     : maxRunDetailsWidth
   const detailsWidth = Math.min(preferredDetailsWidth, detailsMaxWidth)
   // The row less the inline asides, known in this render: the column docks or lies over in the very frame an aside gives way to it.
-  const work = row.width - (agentInline && agentID ? agentWidth : 0) - (workflowInline && workflowOpen ? workflowWidth : 0) - (inline && detailsOpen ? detailsWidth : 0)
+  const work = row.width - (agentInline && inspecting ? agentWidth : 0) - (workflowInline && workflowOpen ? workflowWidth : 0) - (inline && detailsOpen ? detailsWidth : 0)
   // The column sits to the left of a floating assistant over the tile, so both show.
   const aside = Math.max(0, useAssistantFloating() - right)
   const area = Math.max(0, work - aside)
@@ -257,10 +263,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   useLayoutEffect(() => onCovered(covered), [covered, onCovered])
   const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
-    if (inline && open && agentID) closeAgent()
+    if (inline && open && inspecting) closeInspector()
     if (inline) setDetailsPreference(open)
     else setOverlayDetails(open)
-  }, [inline, setDetailsPreference, agentID, closeAgent])
+  }, [inline, setDetailsPreference, inspecting, closeInspector])
   // A change to what is on screen from inside the sheet, such as the git card's Review changes opening Changes, leaves the sheet.
   const onScreen = shown.join()
   useEffect(() => setOverlayWorkflow(false), [onScreen])
@@ -269,10 +275,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       setOverlayWorkflow(open)
       return
     }
-    if (open && agentID && !besideAgent) closeAgent()
+    if (open && inspecting && !besideAgent) closeInspector()
     if (open && inline && detailsOpen && !besideDetails) setDetailsPreference(false)
     setWorkflowPreference(open)
-  }, [workflowInline, agentID, besideAgent, closeAgent, inline, detailsOpen, besideDetails, setDetailsPreference, setWorkflowPreference])
+  }, [workflowInline, inspecting, besideAgent, closeInspector, inline, detailsOpen, besideDetails, setDetailsPreference, setWorkflowPreference])
   useLayoutEffect(() => {
     if (!agentID) return
     agentOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -428,6 +434,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         agentName={agentName}
         agentEntry={agentEntry}
         controls={controls}
+        sideQuestions={side.toggle}
         workflow={(
           <WorkflowChip
             run={run}
@@ -577,6 +584,14 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         <aside aria-label="Subagent" className="flex w-[28rem] shrink-0 flex-col border-l border-seam bg-canvas">
           <SubagentInspector key={agentID} run={run} agentID={agentID} agent={agent} nav={nav} onClose={closeAgent} />
         </aside>
+      )}
+      {measured && side.shown && (agentInline || !squeezed) && (
+        <SideQuestionsPanel
+          runID={run.id}
+          inline={agentInline}
+          mobile={mobile}
+          fallback={() => [dockedTextarea.current, textarea.current, rowNode.current?.querySelector<HTMLElement>(`[aria-controls="${sideQuestionsID}"]`)]}
+        />
       )}
       {workflowInline && workflowOpen && (
         <aside id={workflowPanelID} aria-label="Session tree" className="flex w-80 shrink-0 flex-col border-l border-seam bg-canvas">

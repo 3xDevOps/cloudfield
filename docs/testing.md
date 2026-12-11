@@ -682,6 +682,9 @@ make test-integration INTEGRATION_PKGS='./internal/scheduler ./internal/server' 
   INTEGRATION_RUN='TestIntegrationEnhancedRun'
 ```
 
+Run as `claude`, acpmock answers a side question with
+`Side answer: <question>` and fails the question `fail`.
+
 `TestACPAdapterInstall` installs the pinned Claude Code and Codex adapters
 into the standard image and completes the ACP handshake with each. It needs
 the npm registry. With `ACP_LIVE=1` it also opens a session, which needs no
@@ -1472,11 +1475,7 @@ nothing listens on. `join` also grants the admin's workspaces, as an
 invitation does. A link by address alone signs in only by tailnet login, which
 the suite's server does not have. The sign-in screen is driven only as far as
 the gateway answers: `unreachableClaimLink` is a claim link through that edge
-address, so **Sign in with GitHub** shows the gateway's own refusal. A page
-linked through an edge keeps no saved state and no unfinished New session form
-across a reload ([privacy.md](privacy.md#what-the-app-stores-on-the-phone)),
-so specs about those call `keepSavedState(page)`, which shows the page its
-link without the edge.
+address, so **Sign in with GitHub** shows the gateway's own refusal.
 
 `aether.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a

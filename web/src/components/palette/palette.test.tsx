@@ -7,6 +7,7 @@ import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { agentInfo, alice, assistantOn, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
+import { openSelect, pickOption } from '@/test/select'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const { fakeApi } = await import('@/test/fixtures')
@@ -713,9 +714,10 @@ describe('command palette', () => {
 
     fireEvent.click(await screen.findByText('New session…'))
     // agent.list is the source of truth, not the shipped names.
-    expect(await screen.findByRole('radio', { name: /^myagent/ })).toBeDefined()
+    const agents = await openSelect(await screen.findByRole('combobox', { name: 'Agent' }))
+    expect(within(agents).getByRole('option', { name: 'myagent' })).toBeDefined()
     expect(api.agentList).toHaveBeenCalled()
-    expect(screen.getByRole('radio', { name: /^custom/ })).toBeDefined()
+    expect(within(agents).getByRole('option', { name: 'custom' })).toBeDefined()
   })
 
   it('launches with the selected shared account and its agent roster', async () => {
@@ -732,8 +734,8 @@ describe('command palette', () => {
     open()
 
     fireEvent.click(await screen.findByText('New session…'))
-    await userEvent.click(within(await screen.findByRole('radiogroup', { name: 'Account' })).getByRole('radio', { name: /^Bob/ }))
-    await waitFor(() => expect(screen.getByRole('radio', { name: /^bob-agent/ }).getAttribute('aria-checked')).toBe('true'))
+    await pickOption(await screen.findByRole('combobox', { name: 'Account' }), 'Bob')
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Agent' }).textContent).toMatch(/^bob-agent/))
     await launchReady()
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
 

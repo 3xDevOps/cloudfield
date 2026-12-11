@@ -1061,6 +1061,9 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
+	// Before the hand-off: after it, the snapshot would hold the agent's
+	// first edits in answer too.
+	s.cfg.Git.SnapshotNow(ctx, run)
 	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, prompt, steer, delivered)
 	if err != nil {
 		return "", err
@@ -1092,6 +1095,7 @@ func (s *Scheduler) holdPrompt(ctx context.Context, entry *supervised, actor dom
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
+	s.cfg.Git.SnapshotNow(ctx, r.ID)
 	p := parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}
 	if !s.park(p, func() bool { return s.awaits(r.ID) != "" }) {
 		return false, nil

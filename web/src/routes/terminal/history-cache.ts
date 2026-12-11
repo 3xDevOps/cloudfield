@@ -1,5 +1,6 @@
-import type { FrozenTerminal } from '@/components/terminal-presentation'
+import { storedRow, type FrozenTerminal } from '@/components/terminal-presentation'
 import { api, type Api } from '@/lib/api'
+import { keptInBrowser, terminalHistoryDatabase } from '@/lib/snapshot-cache'
 import type { TerminalHistoryLine } from '@/lib/types'
 import { useStore, type RootState } from '@/store'
 
@@ -77,6 +78,24 @@ const pageKey = (key: string, id: number) => JSON.stringify([key, id])
 const pageKeys = (key: string) => IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER])
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 
+/** A saved view as the current code writes it, with its rows rebuilt by storedRow, or null for anything else. */
+function storedView(value: unknown): SavedHistoryView | null {
+  const view = value as Partial<SavedHistoryView> | undefined
+  const screen = view?.screen
+  const anchor = view?.anchor
+  const finite = (...numbers: unknown[]) => numbers.every(Number.isFinite)
+  if (!screen || !anchor || !Array.isArray(screen.rows) || typeof screen.fontFamily !== 'string') return null
+  if (!finite(anchor.row, anchor.offset, anchor.left, screen.cols, screen.viewportY, screen.baseY, screen.cellWidth, screen.cellHeight, screen.fontSize, screen.letterSpacing)) return null
+  if (screen.wrapped !== undefined && !(Array.isArray(screen.wrapped) && screen.wrapped.every((wrapped) => typeof wrapped === 'boolean'))) return null
+  const rows: string[] = []
+  for (const row of screen.rows) {
+    const rebuilt = typeof row === 'string' ? storedRow(row) : null
+    if (rebuilt === null) return null
+    rows.push(rebuilt)
+  }
+  return { anchor, screen: { ...screen, rows } }
+}
+
 function queueStorage<T>(operation: () => Promise<T>): Promise<T> {
   const result = storageTail.then(operation)
   storageTail = result.catch(() => undefined)
@@ -84,10 +103,10 @@ function queueStorage<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 function database(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  if (typeof indexedDB === 'undefined' || keptInBrowser(useStore.getState()) === false) return Promise.resolve(null)
   if (!databasePromise) {
     const { promise, resolve, reject } = Promise.withResolvers<IDBDatabase>()
-    const request = indexedDB.open('aether-terminal-history', 1)
+    const request = indexedDB.open(terminalHistoryDatabase, 1)
     let blocked = false
     request.onupgradeneeded = () => {
       const db = request.result
@@ -390,7 +409,7 @@ class RunHistoryCache implements HistoryCache {
       ])
       if (!this.current()) return null
       this.clearStorageError('view')
-      return view?.view ?? null
+      return storedView(view?.view)
     } catch (cause) {
       if (!this.current()) return null
       this.storageError(cause, 'view')

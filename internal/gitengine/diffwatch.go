@@ -37,6 +37,7 @@ const diffWarnInterval = time.Minute
 type watcher interface {
 	stop(final bool)
 	changedAt() (time.Time, bool)
+	snapshotNow(ctx context.Context)
 }
 
 // diffWatch watches one run checkout for file changes and captures diff
@@ -93,6 +94,9 @@ type diffWatch struct {
 	final    bool
 	done     chan struct{}
 	finished chan struct{}
+	// now asks loop to snapshot the changes it has seen; loop closes the
+	// channel sent once it has.
+	now chan chan struct{}
 
 	// loop-goroutine state
 	dirty            bool
@@ -102,6 +106,7 @@ type diffWatch struct {
 	headRetryAt      time.Time
 	lastSnap         time.Time
 	lastHead         string
+	snapHead         string // the HEAD the last snapshot read
 	lastTree         string
 	subjectHead      string
 	subject          string
@@ -195,6 +200,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		metadataDirs: make(map[string]struct{}),
 		done:         make(chan struct{}),
 		finished:     make(chan struct{}),
+		now:          make(chan chan struct{}),
 		// Nothing has been published yet, so the MinInterval floor must not
 		// delay the first snapshot: only QuietPeriod gates it.
 		lastSnap:  time.Now().Add(-e.cfg.MinInterval),
@@ -783,6 +789,19 @@ func (w *diffWatch) loop() {
 					w.lastEvent = now
 					w.dirty = true
 				}
+				// Files changed with a HEAD move publish before its git.branch,
+				// ahead of the MinInterval floor, once per HEAD: a refused publish
+				// leaves lastHead behind.
+				if w.dirty && w.earlyAllowed(now) {
+					ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
+					head, err := w.e.checkoutHead(ctx, w.run, w.checkout)
+					cancel()
+					if err == nil && head != w.snapHead {
+						w.dirty = false
+						w.snapshot()
+						w.lastSnap = time.Now()
+					}
+				}
 				ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 				if w.checkHead(ctx) {
 					w.headDirty = false
@@ -806,6 +825,17 @@ func (w *diffWatch) loop() {
 					w.lastSnap = time.Now()
 				}
 			}
+			w.arm(timer, time.Now())
+		case reply := <-w.now:
+			// A polling watch marks no change between polls, and the timer
+			// counts a pending ignore refresh as one: a file written in a new
+			// folder before its watch was added has no event of its own.
+			if (w.dirty || w.polling || w.ignoreRefreshPending) && w.earlyAllowed(time.Now()) {
+				w.dirty = false
+				w.snapshot()
+				w.lastSnap = time.Now()
+			}
+			close(reply)
 			w.arm(timer, time.Now())
 		case <-w.done:
 			if w.final {
@@ -892,6 +922,7 @@ func (w *diffWatch) snapshot() {
 			w.subjectHead, w.subject = head, subject
 		}
 	}
+	w.snapHead = head
 	headSubject := ""
 	if head != "" && head == w.subjectHead {
 		headSubject = w.subject

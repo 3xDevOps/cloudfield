@@ -301,6 +301,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   },
   'run.wait.changed': (p) => `A wait condition is now ${typeof p.state === 'string' ? p.state : 'changed'}`,
   'run.question': (p) => `A question to the owner is now ${typeof p.state === 'string' ? p.state.replaceAll('_', ' ') : 'changed'}`,
+  'run.side_question': (p) => (p.state === 'answered' ? 'A side question was answered' : p.state === 'failed' ? 'A side question failed' : 'A side question was asked'),
   'run.protected': (p, e) => <><Who id={e.actor_id} /> {p.protected ? 'protected the session' : 'removed the session’s protection'}</>,
   'run.controller': (p, e) => {
     if (p.member_id) return <><Who id={p.member_id} /> took control</>

@@ -96,7 +96,7 @@ test('with no agent installed the first run sends you back to Agent', async ({
   await wizard.expectStep('First session')
   await expect(wizard.firstRun.section).toContainText('No agent is installed yet')
   await expect(
-    wizard.firstRun.section.getByRole('radiogroup', { name: 'Agent' }),
+    wizard.firstRun.section.getByRole('combobox', { name: 'Agent' }),
   ).toHaveCount(0)
   await expect(wizard.firstRun.button('Launch')).toHaveCount(0)
 

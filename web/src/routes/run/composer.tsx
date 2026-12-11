@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { useDictationState } from '@/components/dictation/state'
-import { ArrowUp, CornerUpRight, ListPlus, Play, Square } from '@/components/icons'
+import { ArrowUp, CornerUpRight, ListPlus, MessagesSquare, Play, Square } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -27,6 +27,7 @@ import { commandSuggestions, currentChoice, OptionPills, SuggestionList, trigger
 import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, typingStartsHint, useComposerDraft, useDraftError, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
 import { useResumeAction } from '@/routes/run/resume-action'
+import { btwCommand, sideQuestionOf, useSideQuestionsSupported } from '@/routes/run/side-questions'
 import type { RunRoom } from '@/routes/run/room'
 import { TypingIndicator, typingWakes, useTypingSignal, useWakeOnTyping } from '@/routes/run/typing'
 import { sessionColumn } from '@/routes/run/session-rows'
@@ -115,6 +116,7 @@ const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp; variant: 'pr
   'stop-waiting': { label: 'Stop waiting', Icon: Square, variant: 'danger' },
   resume: { label: 'Resume', Icon: Play, variant: 'primary' },
   'resume-send': { label: 'Resume and send', Icon: Play, variant: 'primary' },
+  ask: { label: 'Ask', Icon: MessagesSquare, variant: 'primary' },
 }
 
 function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, images, footer }: {
@@ -503,12 +505,15 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   useEffect(() => onDropStatus?.({ ...drop, upload: images.upload }), [drop.blocked, drop.limit, images.upload, onDropStatus])
   const refusedImages = !supportsImages && hasImages(images.previews)
   const hasContent = Boolean(body.trim()) || images.previews.length > 0
-  const pill = moderated && !noSandbox ? 'send' : pillFor({ paused, noSandbox, startFailed, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
+  const sideQuestions = useSideQuestionsSupported(run)
+  const side = sideQuestions ? sideQuestionOf(body) : null
+  const pill = side !== null ? 'ask' : moderated && !noSandbox ? 'send' : pillFor({ paused, noSandbox, startFailed, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
 
   const [dismissed, setDismissed] = useState(false)
   const trigger = focused && !dismissed ? triggerAt(body, caret) : null
   const files = useFileSuggestions(run.workspace_id, run.id, trigger?.kind === '@' ? trigger.query : null)
-  const suggestions: Suggestion[] = trigger?.kind === '/' ? commandSuggestions(state?.commands ?? [], trigger.query) : trigger?.kind === '@' ? files : []
+  const commands = sideQuestions ? [btwCommand, ...(state?.commands ?? []).filter((command) => command.name !== btwCommand.name)] : state?.commands ?? []
+  const suggestions: Suggestion[] = trigger?.kind === '/' ? commandSuggestions(commands, trigger.query) : trigger?.kind === '@' ? files : []
   const current = Math.min(active, Math.max(0, suggestions.length - 1))
   const recall = usePromptHistory(run.id, body, (next) => {
     setBody(next)
@@ -573,9 +578,35 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     }
   }
 
+  // Asked beside the conversation: no control, no moderation, and nothing reaches the agent's turn.
+  const ask = async () => {
+    const latest = composerDraft(run.id)
+    const question = sideQuestionOf(latest.body)
+    if (question === null || latest.busy) return
+    if (!question) {
+      saveComposerDraft(run.id, { body: '' })
+      useStore.getState().openSideQuestions(run.id)
+      return
+    }
+    if (latest.images.length) {
+      saveComposerDraft(run.id, { error: 'A side question takes no attached files. Remove them to ask it.' })
+      return
+    }
+    const idempotency = draftSendKey(latest, question, [])
+    const request = beginDraftRequest(run.id, 'busy', { idempotency, error: undefined, busyPrompt: true })
+    try {
+      useStore.getState().upsertSideQuestion(await api.runSideAsk(run.id, question, idempotency.key))
+      useStore.getState().openSideQuestions(run.id)
+      request.settle(sentDraft)
+    } catch (err) {
+      request.settle({ error: message(err) })
+    }
+  }
+
   const act = (chosen: Pill) => {
     if (connecting || composerDraft(run.id).busy || images.isUploading()) return
-    if (moderated) perform(chosen)
+    if (chosen === 'ask') void ask()
+    else if (moderated) perform(chosen)
     else control.withControl(() => perform(chosen))
   }
   const perform = (chosen: Pill) => {
@@ -629,7 +660,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
   const pillDisabled = busy || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (noSandbox ? (pill === 'resume' ? (!docked && typingWakes(run, paused) ? typingStartsHint : noSandboxHint) : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
+  const hintText = connecting ?? (pill === 'ask' ? pillHint.ask : noSandbox ? (pill === 'resume' ? (!docked && typingWakes(run, paused) ? typingStartsHint : noSandboxHint) : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
@@ -701,7 +732,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           if (hasContent) act(pill)
         }}
         onQueue={() => {
-          if (hasContent) act(turnRunning ? 'queue' : 'send')
+          if (hasContent) act(side !== null ? 'ask' : turnRunning ? 'queue' : 'send')
         }}
         onEscape={onEscape}
         placeholder={connecting ?? (noSandbox ? 'Your message waits until the sandbox is up' : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}

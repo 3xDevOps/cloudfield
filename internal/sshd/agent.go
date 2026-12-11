@@ -199,6 +199,7 @@ func (s *Server) describeAgent(member, account domain.MemberID, profile harness.
 		Source:          source,
 		Enhanced:        string(profile.EnhancedSupport()),
 		Switchable:      profile.Capabilities.ModeSwitch,
+		SideQuestions:   len(profile.SideQuestionArgs) > 0,
 		DefaultMode:     string(domain.LaunchTUI),
 		EnhancedDefault: profile.Capabilities.EnhancedDefault,
 		EffortLevels:    profile.EffortLevels,

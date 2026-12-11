@@ -187,6 +187,10 @@ type RunController interface {
 	// held back, under one lock.
 	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 	Inject(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error)
+	// AskSideQuestion answers question from the conversation of an
+	// Enhanced run's agent without adding to it, history being the earlier
+	// side questions and their answers, oldest first.
+	AskSideQuestion(ctx context.Context, run domain.RunID, question string, history []scheduler.SideExchange) (string, error)
 	ReadImage(ctx context.Context, runID domain.RunID, reference string) ([]byte, string, error)
 	ACPSubscribe(run domain.RunID, afterSeq int64) (scheduler.ACPStream, error)
 	// ACPPending lists an enhanced run's open requests with their options;

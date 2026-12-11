@@ -81,9 +81,8 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if opts.Account != nil {
 		mounted = opts.Account.Member
 	}
-	if old.HomeMemberID == "" && old.MemberID != mounted {
-		return nil, fmt.Errorf("%w: session %s predates the narrowed account share, and its sandbox would mount the account owner's whole home; it stays closed, so launch a new session",
-			ErrInvalidTransition, run)
+	if err = legacyHome(old, mounted); err != nil {
+		return nil, fmt.Errorf("%w; it stays closed, so launch a new session", err)
 	}
 	var login *resumeLogin
 	if opts.Account != nil && *opts.Account != old.Account() {
@@ -93,6 +92,17 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		}
 	}
 	return s.resumeFresh(ctx, run, actor, login, opts.Detach)
+}
+
+// legacyHome refuses a sandbox for session run on account when run is a row
+// from before account shares were narrowed and account is not its owner's:
+// such a row records no home member, so the sandbox would mount the
+// account's whole home.
+func legacyHome(run *domain.Run, account domain.MemberID) error {
+	if run.HomeMemberID != "" || run.MemberID == account {
+		return nil
+	}
+	return fmt.Errorf("%w: session %s predates the narrowed account share, and its sandbox would mount the account owner's whole home", ErrInvalidTransition, run.ID)
 }
 
 // resumeLogin is a login a resume moves a session to, and whether it is billed

@@ -328,6 +328,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		reopened gitengine.Reopened
 		open     *standardOpen
 		line     string
+		shell    string
 		// rode is told whether the held message that rides the boot command
 		// as its prompt (riding) reached an agent that kept running.
 		rode   = func(bool) {}
@@ -367,6 +368,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err != nil {
 		return err
+	}
+	if err = legacyHome(run, run.AccountMember()); err != nil {
+		return fmt.Errorf("%w; launch a new session", err)
 	}
 	if err = s.cfg.Store.ClaimRunSandbox(ctx, run); err != nil {
 		return err
@@ -426,7 +430,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		// agent only in front of a message a person sent it.
 		note := s.newSandboxLine(run, reopened, false)
 		line = strings.TrimPrefix(note, fromCloudfield)
-		var boot, prompt, shell string
+		var boot, prompt string
 		if profile.ResumeTakesPrompt() {
 			if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
 				prompt = note + "\n\n" + prompt
@@ -437,12 +441,18 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		riding = prompt != "" && argv != nil
 		if riding {
-			// Written with the step that records the agent started.
+			// On disk before the room stops showing it held, so a restart
+			// before the agent starts holds it again.
 			s.mu.Lock()
 			intent := *entry.starting
 			intent.Boot = boot
 			entry.starting = &intent
+			err = s.writeSidecar(entry.sidecar())
 			s.mu.Unlock()
+			if err != nil {
+				return fmt.Errorf("record the message the agent starts with: %w", err)
+			}
+			s.changedHold(run.ID, boot)
 		}
 		if open != nil {
 			run.MemberID = open.run.MemberID
@@ -511,7 +521,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, line)
 	}
 	s.startSupervision(entry)
-	s.syncWoken(ctx, entry)
+	if shell == "" || s.shellStarted(ctx, cid) {
+		s.syncWoken(ctx, entry)
+	}
 	// An Enhanced agent takes the messages held for it once its
 	// conversation has opened.
 	s.acp.afterOpening(run.ID, func() { s.unpark(run.ID) })
@@ -624,6 +636,13 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 			slog.Warn("scheduler: recovery: remove the checkouts of a sandbox that did not start", "run", r.ID, "error", err)
 		}
 		s.removeSandboxFiles(r.ID)
+	}
+	// No agent took the message riding the undone boot: the room sends it
+	// again, and the session holds it for its next sandbox.
+	if held, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && sc.Starting != nil && sc.Starting.Boot != "" {
+		if err := held.HoldRoomMessageAgain(ctx, sc.Starting.Boot, store.CauseSandbox); err != nil {
+			slog.Warn("scheduler: recovery: hold the message the agent did not start with", "run", r.ID, "message", sc.Starting.Boot, "error", err)
+		}
 	}
 	sc.RunID, sc.WorkspaceID = string(r.ID), string(r.WorkspaceID)
 	sc.ContainerID, sc.Starting, sc.AsleepSince, sc.AsleepSaved, sc.WakeError, sc.LoadError, sc.RunUser, sc.MemorySaved = "", nil, nil, false, "", "", "", 0

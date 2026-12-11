@@ -242,6 +242,16 @@ describe('the connection state on a link through an edge', () => {
     return socket
   }
 
+  it('deletes terminal history once the gateway turns out to be the Android app\'s, even with the server down', async () => {
+    const deleteDatabase = vi.fn()
+    vi.stubGlobal('indexedDB', { deleteDatabase })
+    const store = createRootStore()
+    const stop = connect(store, fakeApi({ ...localEdge, serverInfo: vi.fn(() => Promise.reject(new ApiError(503, 'server.info: server unreachable: refused', -32004))) }))
+    await vi.waitFor(() => expect(deleteDatabase).toHaveBeenCalledWith('aether-terminal-history'))
+    expect(store.getState().hydrated).toBe(false)
+    stop()
+  })
+
   it('clears a stale edge refusal when a replay reconnect goes live without re-hydrating', async () => {
     const client = fakeApi(localEdge)
     const { store, stop } = await live(client)

@@ -28,7 +28,7 @@ function savedView(row = -197): SavedHistoryView {
   return {
     anchor: { row, offset: 7.25, left: 123.5 },
     screen: {
-      rows: ['<span style="color: #ff0000;">current &lt;screen&gt;</span>', 'wide screen content'],
+      rows: ['<div style="color:#eeeeee;"><span style="color:#ff0000;">current &lt;screen&gt;</span></div>', '<div style="color:#eeeeee;"><span style="color:#eeeeee;">wide screen content</span></div>'],
       cols: 160,
       viewportY: 11,
       baseY: 20,
@@ -510,5 +510,39 @@ describe('retained terminal history', () => {
     expect(await next.readRows(-1, 0)).toEqual([])
     useStore.getState().upsertRun(run())
     expect(await getHistoryCache(nextScope, client).readView()).toBeNull()
+  })
+
+  it.each([
+    ['a row that is not the shape capture writes', { rows: ['<div style="color:#fff;"><img src="x" onerror="bad()"></div>'] }],
+    ['a row that is not a string', { rows: [1] }],
+    ['a font that is not a string', { fontFamily: 1 }],
+    ['a size that is not a number', { cellHeight: '15px' }],
+  ])('drops a stored view with %s on reload', async (_, change) => {
+    const cache = getHistoryCache(scope, archive(3))
+    await cache.loadOlder()
+    const view = savedView(-1)
+    await cache.saveView({ ...view, screen: { ...view.screen, ...change } as never })
+    cache.cancel()
+
+    vi.resetModules()
+    const { useStore: restoredStore } = await import('@/store')
+    restoredStore.setState({ identityKey: scope.identityKey, terminalCacheEpoch: scope.epoch, runs: {}, hydrated: false })
+    const { getHistoryCache: restoreCache } = await import('@/routes/terminal/history-cache')
+    const restored = restoreCache(scope, { terminalHistory: vi.fn().mockRejectedValue(new Error('offline')) })
+
+    expect(await restored.readView()).toBeNull()
+    expect(await restored.readRows(-1, 0)).toEqual([{ index: -1, line: archive(3).lines[2] }])
+  })
+
+  it('keeps history in memory only on the Android app\'s gateway', async () => {
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put')
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['link.status'] } })
+    const cache = getHistoryCache(scope, archive(3))
+    await cache.loadOlder()
+    await cache.saveView(savedView(-1))
+    expect(cache.snapshot()).toMatchObject({ count: 3, error: null })
+    expect((await cache.readRows(-1, 0)).map(({ line }) => line.text)).toEqual(['recorded line 2'])
+    expect(put).not.toHaveBeenCalled()
+    useStore.setState({ capabilities: null })
   })
 })

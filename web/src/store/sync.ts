@@ -3,7 +3,7 @@ import { api, ApiError, type Api, type ApiErrorData } from '@/lib/api'
 import { edgeHost, errorSentence } from '@/lib/format'
 import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
-import { allowSnapshot, clearSnapshot, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
+import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import { redirectRoute } from '@/lib/url-state'
 import type {
   CoordMessageAckedPayload,
@@ -30,6 +30,7 @@ import type {
   RunStatusPayload,
   RunTitlePayload,
   ServerUpdatePayload,
+  SideQuestion,
 } from '@/lib/types'
 import type { RootStore } from '@/store'
 import type { AgentPayload } from '@/store/activity'
@@ -297,8 +298,6 @@ export async function hydrate(
       store.setState({ invitations: null, revokingInvitations: [], agentModels: {}, mergedInto: {}, deletingRuns: {}, laneHistory: {}, laneBudget: historyBudget, watches: {}, watchNotices: {}, watchesFor: null, closeConfirmation: null, waitingLaunches: {}, ownLaunches: [] })
     }
     s.setCapabilities(capabilities)
-    // Resolve Edge before restoring drafts: another app can serve script on
-    // the gateway's loopback port after the local GUI exits.
     if (capabilities?.local?.includes('link.status')) {
       try {
         const linkStatus = await client.localLinkStatus()
@@ -834,6 +833,10 @@ export async function applyEvent(
       // Needs you reads questions on the server; the event carries no text.
       store.getState().noteQuestionEvent()
       break
+    case 'run.side_question':
+      // Nor does a side question's: an open panel reads its list again.
+      if (ev.run_id) store.getState().noteSideQuestionEvent(ev.run_id, (ev.payload as { state?: SideQuestion['state'] } | null)?.state)
+      break
     case 'workspace.room_message': {
       // Payloads carry no message body, yet a question or reply changes the
       // server-computed attention count even for a room never opened.
@@ -938,6 +941,7 @@ async function probeGateway(
   if (signal.aborted) return null
   // Classifying a hydration failure needs to know which gateway serves the page.
   store.getState().setCapabilities(capabilities)
+  if (keptInBrowser(store.getState()) === false) forgetTerminalHistory()
   try {
     if (!capabilities.local?.includes('link.status')) return null
     const status = await client.localLinkStatus()

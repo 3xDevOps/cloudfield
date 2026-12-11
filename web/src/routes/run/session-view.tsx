@@ -20,6 +20,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { AgentsBar } from '@/routes/run/agents-bar'
 import { ChangesBar } from '@/routes/run/changes-bar'
 import { FinishBox } from '@/routes/run/finish-box'
+import { PlanBar } from '@/routes/run/plan-bar'
 import { Composer } from '@/routes/run/composer'
 import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
@@ -540,8 +541,13 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         <SleepCallout run={run} opensUp />
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
-      {!changesBeside && <ChangesBar run={run} go={nav.go} />}
-      <AgentsBar runID={run.id} />
+      <div className={cn(sessionColumn, 'shrink-0')}>
+        <div data-slot="session-bars" className="mb-2 flex flex-col rounded-control border border-seam bg-chrome px-2 empty:hidden [&>*+section>[data-bar-row]]:border-t [&>*+section>[data-bar-row]]:border-seam">
+          {!changesBeside && <ChangesBar run={run} go={nav.go} />}
+          <AgentsBar runID={run.id} />
+          {enhanced && <PlanBar runID={run.id} />}
+        </div>
+      </div>
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>

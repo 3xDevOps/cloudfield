@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,7 +13,7 @@ import (
 
 // heldRoom is the room of run, following what run's session holds, and its
 // post of body, which the session holds for its sandbox.
-func heldRoom(t *testing.T, e *testEnv, run domain.RunID) func(body string) string {
+func heldRoom(t *testing.T, e *testEnv, run domain.RunID) (*collab.Service, func(body string) string) {
 	t.Helper()
 	r, err := e.db.GetRun(t.Context(), run)
 	if err != nil {
@@ -19,7 +21,7 @@ func heldRoom(t *testing.T, e *testEnv, run domain.RunID) func(body string) stri
 	}
 	room, send := roomSender(t, e, r, func(cfg *collab.Config) { cfg.Awaiting, cfg.TakeBackHeld = e.sched.Awaiting, e.sched.TakeBackHeld })
 	e.sched.UseHoldChanged(room.HoldChanged)
-	return func(body string) string {
+	return room, func(body string) string {
 		t.Helper()
 		result, err := send(body, false)
 		if err != nil || result.Message.AgentDelivery != store.AgentQueued || result.Message.Cause != store.CauseSandbox {
@@ -62,7 +64,7 @@ func TestHeldMessagesTheAgentTookNoLongerWaitForTheSandbox(t *testing.T) {
 	})
 	failedStart(t, e, run.ID)
 	forgetStartError(t, e.sched, run.ID)
-	post := heldRoom(t, e, run.ID)
+	_, post := heldRoom(t, e, run.ID)
 	first, second := post("carry on"), post("then push")
 	if err := e.sched.WakeRun(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatalf("WakeRun: %v", err)
@@ -77,7 +79,7 @@ func TestHeldMessagesTheAgentTookNoLongerWaitForTheSandbox(t *testing.T) {
 func TestHeldMessagesWaitForTheAgentWhenTheNewSandboxRunsAShell(t *testing.T) {
 	t.Parallel()
 	e, run := bootEnv(t)
-	post := heldRoom(t, e.testEnv, run)
+	_, post := heldRoom(t, e.testEnv, run)
 	ids := []string{post("run the tests again"), post("then push")}
 	e.sup.setState("exited 1\n")
 	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
@@ -85,5 +87,43 @@ func TestHeldMessagesWaitForTheAgentWhenTheNewSandboxRunsAShell(t *testing.T) {
 	}
 	for _, id := range ids {
 		waitCause(t, e.testEnv, id, store.CauseAgentNotRunning, store.AgentQueued)
+	}
+}
+
+// The message riding the command of a new sandbox's agent is not offered to
+// be taken back while that sandbox starts, as the session no longer holds
+// it, and is again once the start fails and the session holds it again.
+func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
+	t.Parallel()
+	e, run := bootEnv(t)
+	room, post := heldRoom(t, e.testEnv, run)
+	id := post("run the tests again")
+	takeBack := func() error {
+		_, err := room.TakeBack(t.Context(), e.ws.ID, run, id, e.member.ID)
+		return err
+	}
+	creating, fail := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.rt.createHook = func() { once.Do(func() { close(creating); <-fail }) }
+	resumed := make(chan error, 1)
+	go func() { resumed <- e.sched.Resume(t.Context(), run, e.member.ID) }()
+	select {
+	case <-creating:
+	case <-time.After(waitTimeout):
+		t.Fatal("the new sandbox was never created")
+	}
+	waitCause(t, e.testEnv, id, "", store.AgentQueued)
+	if err := takeBack(); !errors.Is(err, store.ErrConflict) {
+		close(fail)
+		t.Fatalf("take back while the message rides the boot = %v; want it refused", err)
+	}
+	e.rt.mu.Lock()
+	e.rt.createErr = errors.New("fake runtime: no room to create")
+	e.rt.mu.Unlock()
+	close(fail)
+	<-resumed
+	waitCause(t, e.testEnv, id, store.CauseSandbox, store.AgentQueued)
+	if err := takeBack(); err != nil {
+		t.Fatalf("take back once the start failed: %v", err)
 	}
 }

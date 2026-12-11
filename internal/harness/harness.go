@@ -310,6 +310,10 @@ type Profile struct {
 	// SessionPlaceholder being its id and TaskPlaceholder the next prompt.
 	// Empty when Aether cannot continue the agent's headless run.
 	HeadlessResumeArgs []string
+	// SideQuestionArgs start the CLI on a stored session, SessionPlaceholder
+	// being its id, to answer side questions about it without adding to it.
+	// Empty when Cloudfield cannot ask the agent one.
+	SideQuestionArgs []string
 	// EnvPassthrough names server environment variables copied into run
 	// containers when set; keys are never baked into images.
 	EnvPassthrough []string
@@ -496,6 +500,10 @@ var profiles = map[string]Profile{
 		EffortLevels:    []string{"low", "medium", "high", "xhigh", "max"},
 		HeadlessResumeArgs: []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
 			"--resume", SessionPlaceholder, TaskPlaceholder},
+		SideQuestionArgs: []string{"claude", "-p", "--resume", SessionPlaceholder, "--no-session-persistence",
+			"--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+			// Claude Code's own /btw runs no hook and starts no MCP server.
+			"--settings", `{"disableAllHooks":true}`, "--strict-mcp-config"},
 		EnvPassthrough: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
 		// Claude Code refuses --dangerously-skip-permissions as root unless the
 		// environment declares a sandbox; the run container is one.
@@ -503,8 +511,12 @@ var profiles = map[string]Profile{
 		// end-of-turn report does, unless a tool listed here succeeded since
 		// the last user message. The server updates Claude Code (UpdateScript),
 		// so no CLI it starts downloads its own update into the shared home.
+		// Claude Code offers its to-do tools, whose lists ACP sends as plans,
+		// only with CLAUDE_CODE_ENABLE_TODO_TOOLS set, and shows the model
+		// no more than their names unless CLAUDE_CODE_UPFRONT_TOOLS lists them.
 		Env: map[string]string{"IS_SANDBOX": "1", "CLAUDE_CODE_TERMINAL_MCP_TOOLS": "mcp__aether__aether_report",
-			"DISABLE_AUTOUPDATER": "1"},
+			"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
+			"CLAUDE_CODE_UPFRONT_TOOLS": "TaskCreate,TaskUpdate,TaskList,TaskGet"},
 		CredentialPaths: []string{".claude/.credentials.json"},
 		// The native installer links ~/.local/bin/claude, by absolute
 		// path, to ~/.local/share/claude/versions/<version>.

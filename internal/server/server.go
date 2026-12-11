@@ -966,6 +966,18 @@ func (s *Server) Run(ctx context.Context) error {
 	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
 		return errors.Join(err, s.Close())
 	}
+	// Before SSH serves: a side question asked from then on is not one the
+	// previous server process left without its answer.
+	cut, cutErr := s.db.FailPendingSideQuestions(ctx, "the server restarted before the answer arrived")
+	if cutErr != nil {
+		return errors.Join(cutErr, s.Close())
+	}
+	for _, q := range cut {
+		if _, pubErr := s.bus.Publish(ctx, events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
+			Payload: events.RunSideQuestionPayload{ID: q.ID, State: q.State}}); pubErr != nil {
+			return errors.Join(fmt.Errorf("server: publish a side question the restart cut off: %w", pubErr), s.Close())
+		}
+	}
 	if err := s.assistant.Resume(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}

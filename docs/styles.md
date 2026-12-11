@@ -284,15 +284,20 @@ The other primitives with motion or a fixed size:
 - `RadioPills` is a single choice as a row of 28px pills with seam borders,
   one tab stop: arrows move and select, Home and End select the ends, and the
   checked pill sits on a `SlidingIndicator` (`bg-hover-chrome`, seam ring).
-  A pill may carry a muted count. Memory's filters and kinds use it. The
+  A pill may carry a muted count. Memory's filters and kinds and New
+  session's Mode, Permission and Permission prompts use it. The
   composer's effort row is the exception: a choice there is a request to the
   agent, so its keys only move and Space, Enter or a click chooses.
 - `WorkGroup` is a disclosure row. In a list it opens downward behind a
   right-pointing arrow that turns down. The rows stacked above the session
-  composer (changes, subagents, finish, sleep and the folded callouts) pass
-  `opensUp`: the arrow points up, the panel opens above the row and the
+  composer (changes, subagents, to-dos, finish, sleep and the folded
+  callouts) pass `opensUp`: the arrow points up, the panel opens above the row and the
   arrow turns down, so the row stays under the pointer and repeated clicks
   open and close it in place. The notes strip's own button does the same.
+  The changes, subagents and to-dos rows share one seam-bordered
+  `bg-chrome` box, divided by seam lines. One of their lists is open at a
+  time, at the top of the box above all three rows (`order-first` in a
+  `contents` section), so opening one never moves another's row.
   The sleep row at the top of the Terminal view, and the **Wake failed**
   row it turns into (a `CalloutRow` with `opensUp={false}`), open downward.
 - `FadeStrip` scrolls a row sideways with no scrollbar and masks whichever
@@ -702,7 +707,7 @@ commands.
 `focusRing`, `fieldFocus` and `field` in `web/src/lib/utils.ts` are the shared
 focus and field styles. Buttons and navigation show their outlines only
 after Tab, never after a click or another key. One exception: Cancel in a
-close confirmation takes focus when the confirmation opens and shows its
+session's close, kill, delete or free-sandbox confirmation takes focus when the confirmation opens and shows its
 outline then (`focusRingShown`), so the safe default is visible; text fields use a 1px inset accent outline over the existing border with a
 faint 4px glow and no offset gap. The outline remains visible in forced-colors
 mode, where box shadows disappear. The Chat composer draws this treatment
@@ -727,11 +732,15 @@ someone else watches or controls, then the state and its
 reason, then one primary action for the session's state, the panel switches
 (Changes, Files, Browser and an Enhanced session's Terminal), ghost icon
 buttons drawn `secondary` while their panel is open, a 1px `--seam` divider,
-a **Details** toggle and **More**; destructive verbs stay last in **More**,
+a **Side questions** toggle where the agent answers side questions, with a
+6px `bg-accent` dot at its top right while an answer waits unseen (on
+**More** and its item when the toggle is folded there), a
+**Details** toggle and **More**; destructive verbs stay last in **More**,
 behind their existing gates and confirmations. A row too narrow for all of
 it first drops the line naming your own login, then folds the multiplayer
 controls' watchers, then the state's label to its dot, then the controls'
-words, then the pull request into **More**, then the switches into one ghost
+words, then the **Side questions** toggle and then the pull request into
+**More**, then the switches into one ghost
 **Panels** icon button, and only then lets the line naming who else pays
 truncate. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled

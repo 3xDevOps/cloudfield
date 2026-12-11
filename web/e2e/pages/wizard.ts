@@ -196,7 +196,8 @@ class FirstRunStep extends Step {
    * account has installed can be picked, so a scenario installs one first.
    */
   async launch(agent: string, task: string): Promise<void> {
-    await this.section.getByRole('radio', { name: new RegExp(`^${agent}`, 'i') }).click()
+    await this.section.getByRole('combobox', { name: 'Agent' }).click()
+    await this.page.getByRole('option', { name: new RegExp(`^${agent}`, 'i') }).click()
     await this.section.getByRole('textbox', { name: 'Task' }).fill(task)
     await this.button('Launch').click()
   }

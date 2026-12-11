@@ -37,6 +37,11 @@ const LEGACY_REMOTE_METHODS: Record<string, true> = {
   'template.launch': true,
 }
 
+/** The Android app's gateway: it links a server but has no filesystem to link a clone from. */
+export function androidGateway(caps: Pick<Capability, 'hasLocal'>): boolean {
+  return caps.hasLocal('link.status') && !caps.hasLocal('link.repo')
+}
+
 /** Null means a legacy remote monitor that predates /capabilities: the
  * fallback allowlist, both sockets, no local verbs. "*" means every method. */
 export function capability(caps: GatewayCapabilities | null): Capability {
