@@ -30,7 +30,7 @@ func TestDispatchHelp(t *testing.T) {
 	if strings.Contains(out, "knowledge") {
 		t.Errorf("help lists the unlisted knowledge command:\n%s", out)
 	}
-	if !strings.Contains(out, "reopen an ended session in a new sandbox") || !strings.Contains(out, "the same as "+cli.SelfCommand()+" resume") {
+	if !strings.Contains(out, "reopen an ended session, in its kept sandbox or a new one on its branch") || !strings.Contains(out, "the same as "+cli.SelfCommand()+" resume") {
 		t.Errorf("help = %q, want resume to cover an ended session and reopen named as the same command", out)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")

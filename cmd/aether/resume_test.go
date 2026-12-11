@@ -70,6 +70,37 @@ func TestResumeReopensAnEndedSessionInANewSandbox(t *testing.T) {
 	}
 }
 
+// A closed session that keeps its frozen container reads paused, with its
+// agent's last error: a reopen is not an un-pause, and a refusal that
+// leaves it ended prints only the server's words, since no command on an
+// ended session opens its conversation.
+func TestResumeOfAFrozenEndedSession(t *testing.T) {
+	frozen := protocol.Run{ID: "r1", Status: "completed", Mode: "tui", Paused: true, ConversationError: shellReason, ConversationResumable: true}
+	reopened := protocol.Run{ID: "r1", Status: "needs-attention", Mode: "tui", Sandbox: &protocol.RunSandbox{State: protocol.SandboxAwake}}
+	refusal := "scheduler: invalid session state transition: session r1 is still ending; try again"
+	for _, tc := range []struct {
+		name  string
+		call  *fakeReply
+		after protocol.Run
+		want  string
+	}{
+		{"reopened", &fakeReply{result: struct{}{}}, reopened,
+			"session r1 needs-attention\nreopened the session, then started its agent on the conversation it records\n"},
+		{"refused", &fakeReply{err: &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal}}, frozen, ""},
+	} {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodServerInfo: {result: protocol.ServerInfoResult{ServerVersion: "v1", Member: protocol.Member{ID: "m1"}, Features: []string{protocol.FeatureSandbox}}},
+			protocol.MethodRunGet:     reads(frozen, tc.after),
+			protocol.MethodRunResume:  tc.call,
+		})
+		var out bytes.Buffer
+		err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"})
+		if (err != nil) != (tc.call.err != nil) || out.String() != tc.want {
+			t.Errorf("%s: resume printed %q (%v), want %q", tc.name, out.String(), err, tc.want)
+		}
+	}
+}
+
 // An open session is resumed without asking the server what it supports.
 func TestResumeOfAnOpenSessionWithNoSandboxSaysItIsStarting(t *testing.T) {
 	released := "2026-12-08T09:00:00Z"

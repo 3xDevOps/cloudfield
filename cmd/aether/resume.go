@@ -16,7 +16,7 @@ const resumeUsage = "usage: cloudfield resume <session-id> [--account <member-id
 func init() {
 	register(command{
 		name:  "resume",
-		short: "resume a session: un-pause or wake it, start a Standard session's agent that is not running, or reopen an ended session in a new sandbox",
+		short: "resume a session: un-pause or wake it, start a Standard session's agent that is not running, or reopen an ended session, in its kept sandbox or a new one on its branch",
 		usage: "cloudfield resume <session-id> [--account <member-id>] [--login <name>] [--on-its-own]",
 		example: "cloudfield resume run-d6ay38tj8j\n" +
 			"cloudfield resume run-d6ay38tj8j --login work",
@@ -45,7 +45,8 @@ func runResume(name string, args []string) error {
 // un-paused it, or started a Standard session's agent on the conversation
 // it records. A sandbox still starting, or one that did not start, is said
 // instead of the conversation. When no conversation is open after it, or
-// the server refused, it says why and how to open one.
+// the server refused and the session is still open, it says why and how to
+// open one.
 func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) error {
 	before, err := getRun(c, p.RunID)
 	if err != nil {
@@ -75,7 +76,7 @@ func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) erro
 		}
 	}
 	if err = c.Call(method, p, nil); err != nil {
-		if got, getErr := getRun(c, p.RunID); getErr == nil {
+		if got, getErr := getRun(c, p.RunID); getErr == nil && !domain.RunStatus(got.Status).Terminal() {
 			_ = printConversation(w, got, !denied(err))
 		}
 		return runNotFound(p.RunID, err)
@@ -98,7 +99,7 @@ func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) erro
 	if before.AsleepSince != nil && r.AsleepSince == nil {
 		did = append(did, "woke the session")
 	}
-	if before.Paused && !r.Paused {
+	if !ended && before.Paused && !r.Paused {
 		did = append(did, "un-paused the session")
 	}
 	if standardRun(r) && before.ConversationError != "" && r.ConversationError == "" {
