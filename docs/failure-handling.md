@@ -3028,8 +3028,9 @@ longer be used, the refusal ends with the logins you may name in its place:
 
 A subsession whose parent has ended would be stopped again with it, so its
 resume is refused: `session <id> is a subsession of <parent>, which has
-ended, so it would be stopped again at once. Resume it on its own, after
-which it reports to no parent, or resume <parent> first`. The dashboard
+ended, so it would be stopped again at once. Resume it on its own
+(cloudfield resume <id> --on-its-own), after which it reports to no parent,
+or resume <parent> first`. The dashboard
 asks which, with **Resume with its parent** and **Resume on its own**; the
 command line takes `--on-its-own`. A subsession resumed on its own reports
 to no parent from then on.
