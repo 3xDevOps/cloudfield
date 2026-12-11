@@ -298,9 +298,10 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 // buildSandbox builds the sandbox of entry's session, which has none: a
 // checkout of each repository again, the one still there as it is, then the
 // one start a launch makes, with the agent on the conversation the session
-// records. A failure removes what it built, never a checkout it reused, and
-// leaves the session open with no sandbox and the error; a kill, close or
-// delete that stopped it leaves no error.
+// records. A failure removes the container and, if it made none, the
+// checkouts it made, never one it reused, and leaves the session open with
+// no sandbox and the error; a kill, close or delete that stopped it leaves
+// no error.
 func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err error) {
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return s.startFailed(ctx, entry, err)
@@ -327,6 +328,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		// as its prompt (riding) reached an agent that kept running.
 		rode   = func(bool) {}
 		riding bool
+		// created is set once the build made a container, whose agent may
+		// have written to the checkouts.
+		created bool
 	)
 	defer func() { rode(false) }()
 	defer func() {
@@ -335,8 +339,10 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		clean := context.WithoutCancel(ctx)
 		s.finishStandard(clean, entry, open, err)
-		if dropErr := s.cfg.Git.DropReopenedCheckout(clean, reopened); dropErr != nil {
-			slog.Warn("scheduler: remove the checkouts of a sandbox that did not start", "run", entry.runID, "error", dropErr)
+		if !created {
+			if dropErr := s.cfg.Git.DropReopenedCheckout(clean, reopened); dropErr != nil {
+				slog.Warn("scheduler: remove the checkouts of a sandbox that did not start", "run", entry.runID, "error", dropErr)
+			}
 		}
 		s.mu.Lock()
 		uncertain := entry.destroyPending
@@ -481,6 +487,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
+	created = cid != ""
 	started := err
 	if err == nil && (open.carried() || riding) {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
