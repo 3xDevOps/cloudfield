@@ -796,3 +796,18 @@ func TestAKillAfterTheNewSandboxsAgentStartedKeepsItsWork(t *testing.T) {
 		t.Fatal("the kill made no wip commit of what the agent wrote")
 	}
 }
+
+// A sandbox that was made but did not start ran no agent: the checkout its
+// build made goes with it.
+func TestASandboxThatDidNotStartTakesTheCheckoutItsBuildMade(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	if err := e.git.RemoveRunCheckout(t.Context(), ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	failedStart(t, e, ended.ID)
+	waitFor(t, "the checkout the failed start made to go", func() bool {
+		_, err := os.Stat(e.git.checkoutPath(ended.ID))
+		return os.IsNotExist(err)
+	})
+}
