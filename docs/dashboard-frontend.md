@@ -6288,14 +6288,18 @@ both what it renders and the overlap set the conflict chips read.
   `not_current`, paging back while the timeline says `more`, and requests
   `?from=<tree>`: everything that changed since the last snapshot recorded
   before the message or commit. A message to a container session first
-  records the changes not yet in a snapshot, and a commit or any other HEAD
-  move records them before its `git.branch`, so edits made before either count
-  as before it. A message, or a commit the server publishes itself, as when the
+  records the changes the watch has seen that are not yet in a snapshot, and a
+  commit or any other HEAD move records them before its `git.branch`, so edits
+  made before either count as before it. A message, or a commit the server publishes itself, as when the
   session starts a subsession, waits at most 2 seconds for that record and
   then goes on without it. An edit made within about 2 seconds after a commit
-  counts as before it too, as does one made before a commit the
-  [publish bound](teams.md#push-and-publish-bounds) refused is published. On a
-  VM session neither a message nor a commit the server publishes itself waits:
+  counts as before it too. While a commit the
+  [publish bound](teams.md#push-and-publish-bounds) refused waits to be
+  published, edits made in the 10 seconds before its publish count as since
+  it. On a VM session a commit made within 5 seconds of the last snapshot is
+  reported before its files, which count as since it, because the server
+  records at most two of a VM's snapshots per 10 seconds; and
+  neither a message nor a commit the server publishes itself waits:
   a snapshot trails a change by 2 to 10 seconds, and by up to 60 while files
   keep changing, so edits made that close before such a message or commit
   count as since it. A watch that fell back to checking its files every 60

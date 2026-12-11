@@ -790,8 +790,9 @@ func (w *diffWatch) loop() {
 				}
 				// Files changed with a HEAD move publish before its git.branch,
 				// ahead of the MinInterval floor, once per HEAD: a refused publish
-				// leaves lastHead behind.
-				if w.dirty {
+				// leaves lastHead behind. A VM's server records no more than
+				// vmWatchBurst snapshots per MinInterval.
+				if w.dirty && (w.e.cfg.Relay == nil || now.Sub(w.lastSnap) >= w.e.cfg.MinInterval/vmWatchBurst) {
 					ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 					head, err := w.e.checkoutHead(ctx, w.run, w.checkout)
 					cancel()
