@@ -504,7 +504,7 @@ describe('saved launch draft', () => {
     useStore.setState({ paletteDialog: null })
     useStore.getState().setIdentityKey('server/alice')
     expect(useStore.getState().launchDraft).toBeNull()
-    expect(useStore.getState().launchDraftError).toContain('Could not yet read')
+    expect(useStore.getState().launchDraftError).toContain('has not answered yet')
 
     useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'] })
 

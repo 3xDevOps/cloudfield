@@ -461,7 +461,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         >
           {launchDraftError}
           {launchDraftError === launchDraftGatewayPending
-            ? ' The current form stays in memory until the gateway answers.'
+            ? ' A reload would lose this form until it answers.'
             : ' Start a new draft to replace the unreadable saved data.'}
         </Callout>
       )}
