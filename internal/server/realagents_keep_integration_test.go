@@ -22,8 +22,11 @@ import (
 // outlives Claude Code's own cleanup, and that restoring one after /clear
 // charges only what the agent spends after it.
 func (r *realAgents) keepCases(ctx context.Context, t *testing.T) {
+	// Not parallel: every Claude Code that starts in the member's home reads
+	// and writes the one .last-cleanup, so another session's sweep that
+	// listed the projects before these files were written can mark the
+	// cleanup done after the case removed the mark.
 	t.Run("claude-background-keeps-a-31-day-old-transcript", func(t *testing.T) {
-		t.Parallel()
 		claude := filepath.Join(r.e.dataDir, "homes", string(r.e.ada.id), ".claude")
 		projects := filepath.Join(claude, "projects", "-cloudfield-keep")
 		if err := os.MkdirAll(projects, 0o700); err != nil {
