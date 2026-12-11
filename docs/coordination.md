@@ -246,7 +246,13 @@ earlier message to that peer got at least as far, unless it was retired.
 The `recipient_status` in a send or ask receipt is the recipient's lifecycle
 status when the receipt is returned: `queued`, `provisioning`, `running`, or
 `needs-attention`, or `held` while a member controls the recipient subsession
-and the message waits for them to let go. An idempotent retry reports the current status, which is a
+and the message waits for them to let go. For a recipient that has no
+sandbox and that this message does not start, because it is paused, its
+last start failed or its terminal's agent would not come back, the status
+goes on: ``needs-attention, with no sandbox, and this message starts none: it
+is read once its owner <id>, or another member who may steer it, resumes the
+session with Resume or `cloudfield resume <to>` ``, with `whose sandbox did
+not start` in place of `with no sandbox` after a failed start. An idempotent retry reports the current status, which is a
 terminal status if the recipient has since finished. The message waits in the
 inbox whatever the status. A refused send names its reason:
 
@@ -256,7 +262,7 @@ inbox whatever the status. A refused send names its reason:
 | `-32001` `session <to> is not an authorized peer of session <from>: its owner <id> is no longer a member; ...` | The sender session's owner was removed; no route applies. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: session is protected: ...; ...` | No parent, subsession or radar route, and the target is a protected session of another member. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: workspace restricts messaging others' runs ...; ...` | No parent, subsession or radar route, and the workspace's message-others policy is `admins-only`. |
-| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner can reopen it with Relaunch or `cloudfield reopen <to>` while its sandbox is kept, or launch a session on that branch `` | The target is no longer live. Once its sandbox is gone, or for a session that keeps none, the message reads `...: it cannot be reopened, but its owner can launch a session on that branch`. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
+| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner <id>, or another member who may steer it, can resume it with Resume or `cloudfield resume <to>`, or launch a session on that branch `` | The target is no longer live. A Background session cannot be resumed: its message reads `...: it cannot be resumed, but its owner can launch a session on that branch`. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
 
 Denials end with ``run `aether-internal status` to list the sessions it can
 message``.
@@ -437,6 +443,13 @@ A session owes a wake while it has unread mail that no wake has yet started a tu
 does not settle it. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
+
+Mail to an open session with no sandbox is stored, and starts a sandbox
+only when the session is not paused, no start has failed since a person last
+resumed it and, for a Standard session, its agent ran when the sandbox went
+and comes back at boot. The server's own notices, such as one about a
+subsession idle for an hour, never start one. The receipt's
+`recipient_status` says when mail starts nothing.
 
 An Enhanced session is not woken for mail its agent already read: a
 `coord.inbox` read that began and was answered during one turn settles the
@@ -1858,13 +1871,17 @@ its result. Under a parent that completed but is not yet accepted, such a
 subsession stays under the parent and closes with it. A subsession that
 shows its reported success and sees no activity for 24 hours is closed as
 its owner's **Close** would close it, with its work committed and published
-and its sandbox kept for **Relaunch**; one that still runs or waits for
+and its sandbox kept to resume in; one that still runs or waits for
 something is not ([What stays after a session
 ends](failure-handling.md#what-stays-after-a-session-ends)). Its parent is
 not mailed, as it has the result: `subsession list` still shows it
 `finished` with its report and branch, now with its `ended_at`,
 `subsession fetch` still copies its branch, and a message to it is refused
-with `-32004` and what to do ([Wire v3](#wire-v3)). A subsession's result is for its parent
+with `-32004` and what to do ([Wire v3](#wire-v3)). A subsession a person
+resumes while its parent is open reports to it again, and its parent hears of
+its next end too; one whose parent has ended is resumed only with its parent
+or on its own, which detaches it for good
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A subsession's result is for its parent
 alone, never shown to a person as needing review
 ([failure-handling.md](failure-handling.md#needs-you)). Their own subsessions follow. Pausing a
 parent does not pause its subsessions.
@@ -1952,8 +1969,8 @@ included, is a
 
 **Background sessions have one terminal outcome per launch.**
 After success or failure, any new report key, including `blocked`, conflicts.
-Blocked is nonterminal and may repeat before the terminal outcome. Reopening
-an eligible retained session supersedes its terminal report.
+Blocked is nonterminal and may repeat before the terminal outcome. Resuming
+an ended interactive session supersedes its terminal report.
 
 What a report does depends on the session:
 
@@ -1970,10 +1987,11 @@ What a report does depends on the session:
   input request. A report does not start a retention timer or publish a
   result commit. Use the normal Git workflow to deliver changes, then
   **Close** when finished with the session. Close commits and publishes
-  remaining work and keeps the sandbox for **Relaunch**: by default 30
+  remaining work and keeps the sandbox to resume in: by default 30
   days, or 7 for a container that stays frozen in memory
-  (`--run-container-ttl`;
-  [Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
+  (`--run-container-ttl`). **Resume** reopens the session there, or in a
+  new sandbox on its branch once that is gone
+  ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 - **Background session** (`headless`). Success or failure still finishes the session
   after its turn ends, or on process exit. For an agent without a status
   reporter, the first `--poll-interval` check two minutes after the report
@@ -2046,7 +2064,7 @@ What a report does depends on the session:
   or expires (7 days), the server writes what it saw and what to do next to
   the session's inbox once, which wakes it. A new waiting report with
   `--until` replaces the conditions; waiting without it keeps them; any
-  other report, a person's prompt or a relaunch cancels them
+  other report, a person's prompt or a resume of the ended session cancels them
   ([session waits](watches.md#session-waits)). Session details shows them
   under **Waiting until**
   ([dashboard-frontend.md](dashboard-frontend.md#details)). A parent with unfinished

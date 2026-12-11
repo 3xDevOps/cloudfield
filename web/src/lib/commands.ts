@@ -22,7 +22,6 @@ import {
   PackageX,
   Pause,
   Play,
-  RefreshCw,
   Rocket,
   Shield,
   ShieldOff,
@@ -41,7 +40,7 @@ import { runLabel } from '@/lib/status'
 import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { exporting, exportSession } from '@/lib/session-export'
-import type { CloseOutcome, LinkStatus, Member, PullResult, Run, Workspace } from '@/lib/types'
+import { sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
 import { dismissOnIdentityChange } from '@/components/failure'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { archiveState } from '@/lib/idle-archive'
@@ -74,6 +73,8 @@ export interface Command {
   value?: string
   /** Success toast and failure-toast prefix; set only on gateway calls. */
   done?: string
+  /** The failure-toast prefix where `done` would read wrong before "failed". */
+  failed?: string
   /** A success toast naming something the call returned, such as a pull's branch, with any next step as its buttons. */
   report?: (result: unknown) => [string, ExternalToast?]
   disabled?: boolean
@@ -157,17 +158,12 @@ export function isRetainedRun(run: RunRecord): boolean {
   }
 }
 
-/**
- * Relaunch needs an interactive run whose container is still kept. The server
- * reports the grace deadline only while it keeps the container, so its presence
- * is the evidence; the reason strings cover a snapshot read before it arrived.
- */
-export function canReopenRun(run: Pick<Run, 'mode' | 'acp' | 'status' | 'reason' | 'container_retained_until' | 'cleanup_pending'>): boolean {
-  if (!(run.mode === 'tui' || run.mode === 'acp' || run.acp) || !isTerminal(run.status) || run.cleanup_pending) return false
-  if (run.container_retained_until) return true
-  return run.reason === 'closed; retained container'
-    ? run.status === 'merged' || run.status === 'abandoned' || run.status === 'completed'
-    : agentReportRetained.has(run.reason ?? '')
+const sandboxServer = () => useStore.getState().info?.features?.includes(sandboxFeature) === true
+
+/** Resume is offered on every ended session but a Background one, which the server refuses; an older server reopens only one whose sandbox it still keeps. */
+export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'container_retained_until' | 'cleanup_pending'>, cap: Capability): boolean {
+  if (!(run.mode === 'tui' || run.mode === 'acp') || !isTerminal(run.status)) return false
+  return sandboxServer() ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
 }
 
 export function releaseFinishedPlan(
@@ -338,15 +334,65 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   const mayProtect = allowed('protect', self, target)
   const list: Command[] = []
 
+  // An ended state a pending verb predicted may not hold.
+  if (maySteer && !ctx.predicting && canResumeEnded(run, cap)) {
+    // The server refuses to reopen a subsession whose parent ended unless the person chose how.
+    const held = sandboxServer() && outcomeHeld(run)
+    // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
+    const parent = held ? useStore.getState().runs[run.parent_run_id!] : undefined
+    if (held && (!parent || isTerminal(parent.status))) {
+      const withParent = parent && canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })
+      if (withParent) {
+        list.push({
+          id: 'resume-with-parent',
+          label: 'Resume with its parent',
+          Icon: Play,
+          value: 'relaunch reopen restart continue',
+          done: 'Resumed',
+          failed: 'Resume',
+          perform: async (d) => {
+            await d.api.runResume(parent.id)
+            await d.api.runResume(id)
+          },
+        })
+      }
+      list.push({
+        id: 'resume-detached',
+        label: 'Resume on its own…',
+        Icon: Play,
+        value: 'relaunch reopen restart continue detach',
+        done: 'Resumed',
+        failed: 'Resume',
+        confirm: {
+          title: 'Resume this subsession on its own?',
+          body: `${parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`}${withParent ? ' Resume with its parent reopens the parent first, and this session reports to it as before.' : ''} Resume on its own cannot be undone: this session reports to no parent from then on.`,
+          action: 'Resume on its own',
+        },
+        perform: (d) => d.api.runResume(id, { detach: true }),
+      })
+    } else {
+      list.push({
+        id: 'resume',
+        label: 'Resume session',
+        Icon: Play,
+        value: 'relaunch reopen restart continue',
+        done: 'Resumed',
+        failed: 'Resume',
+        perform: (d) => (sandboxServer() ? d.api.runResume(id) : d.api.runRelaunch(id)),
+      })
+    }
+  }
+
   if (!finished && maySteer) {
-    if (paused === true) {
+    if (paused === true || run.sandbox?.state === 'none') {
       list.push({
         id: 'resume',
         label: 'Resume session',
         Icon: Play,
       value: 'continue unpause',
         done: 'Resumed',
-        predict: () => ({ runID: id, paused: false }),
+        failed: 'Resume',
+        predict: paused ? () => ({ runID: id, paused: false }) : undefined,
         perform: (d) => d.api.runResume(id),
       })
     }
@@ -476,8 +522,11 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       confirm: {
         title: 'Kill this session?',
         // A session that is still starting cannot be closed, and a Background session keeps no sandbox.
-        body: 'The agent stops immediately and the session normally ends as abandoned. Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.' +
-          (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later relaunch.' : ''),
+        body: 'The agent stops immediately and the session normally ends as abandoned. ' +
+          (sandboxServer() && (run.mode === 'tui' || run.mode === 'acp')
+            ? 'Its sandbox is removed; work already committed to the session branch stays, and Resume starts a new sandbox on that branch.'
+            : 'Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.') +
+          (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later Resume.' : ''),
         action: 'Kill session',
         stopsChildren: true,
       },
@@ -522,7 +571,8 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Freed sandbox',
       confirm: {
         title: 'Free this session’s sandbox?',
-        body: 'Its sandbox is removed and the exact process cannot be reopened. Files, result branches and history have separate lifetimes; this does not delete all session data or archive it.',
+        body: (sandboxServer() ? 'Its sandbox is removed with every process in it; Resume starts a new sandbox on the session branch.' : 'Its sandbox is removed and the exact process cannot be reopened.') +
+          ' Files, result branches and history have separate lifetimes; this does not delete all session data or archive it.',
         action: 'Free sandbox',
       },
       predict: () => ({ runID: id, record: { container_retained_until: undefined, cleanup_pending: undefined } }),
@@ -563,20 +613,6 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: run.protected ? 'Unprotected' : 'Protected',
       predict: () => ({ runID: id, record: { protected: !run.protected } }),
       perform: (d) => d.api.runProtect(id, !run.protected),
-    })
-  }
-  if (
-    canReopenRun(run) &&
-    cap.hasMethod('run.relaunch') &&
-    maySteer
-  ) {
-    list.push({
-      id: 'relaunch',
-      label: 'Relaunch',
-      Icon: RefreshCw,
-      value: 'restart rerun reopen',
-      done: 'Relaunched',
-      perform: (d) => d.api.runRelaunch(id),
     })
   }
   if (cap.hasLocal('pull')) {
@@ -675,12 +711,6 @@ export function completable(run: RunRecord): boolean {
   if (outcomeHeld(run)) return false
   return awaitsCompletion(run) || ((run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && run.review === undefined && !run.review_changed_at)
 }
-
-/** Older agent-report finishes can still have a retained interactive runtime. */
-const agentReportRetained = new Set([
-  'agent reported success; retained container',
-  'agent reported failure; retained container',
-])
 
 /** The local gateway advertises every method regardless of caller, so the role is checked too. */
 export function canLaunch({
@@ -1033,7 +1063,7 @@ function predicted(
   }
 }
 
-async function settle(done: string, runID: string, attempt: () => Attempt, press: Press): Promise<void> {
+async function settle(done: string, failed: string, runID: string, attempt: () => Attempt, press: Press): Promise<void> {
   const { outcome: pending, landed, lostError } = attempt()
   const outcome = await pending
   if (!press.same()) return
@@ -1042,7 +1072,7 @@ async function settle(done: string, runID: string, attempt: () => Attempt, press
     return
   }
   if (!outcome.unanswered) {
-    toast.error(`${done} failed: ${outcome.error}`)
+    toast.error(`${failed} failed: ${outcome.error}`)
     return
   }
   const landing = await landed
@@ -1052,15 +1082,15 @@ async function settle(done: string, runID: string, attempt: () => Attempt, press
     return
   }
   const id = landing === 'lost'
-    ? toast.error(`${done} failed: ${lostError() ?? outcome.error}`, {
+    ? toast.error(`${failed} failed: ${lostError() ?? outcome.error}`, {
       duration: Infinity,
       action: {
         label: 'Retry',
         onClick: (event) => {
           if (!press.same()) return
-          if (!useStore.getState().predicting[runID]) return void settle(done, runID, attempt, press)
+          if (!useStore.getState().predicting[runID]) return void settle(done, failed, runID, attempt, press)
           event.preventDefault()
-          toast.error(`${done} not retried: another action on this session is still waiting for the server.`)
+          toast.error(`${failed} not retried: another action on this session is still waiting for the server.`)
         },
       },
     })
@@ -1068,13 +1098,14 @@ async function settle(done: string, runID: string, attempt: () => Attempt, press
   if (id !== undefined) dismissOnIdentityChange(id, press.same)
   press.toast = id
   void outcome.refused?.then((error) => {
-    if (!press.confirmed && press.same()) toast.error(`${done} failed: ${error}`, { id, action: undefined, duration: undefined })
+    if (!press.confirmed && press.same()) toast.error(`${failed} failed: ${error}`, { id, action: undefined, duration: undefined })
   })
 }
 
 /** Gateway verbs toast their past-tense name or the server's refusal verbatim; dialog openers report nothing. */
+/** `onFailed` shows a refusal in place of its toast; a predicted verb's failure still toasts, with its Retry. */
 export function useCommandRunner(
-  opts: { onDone?: () => void; onTemplates?: () => void } = {},
+  opts: { onDone?: () => void; onTemplates?: () => void; onFailed?: (text: string) => void } = {},
 ): (command: Command) => Promise<void> {
   const navigate = useStore((s) => s.navigate)
   const openDialog = useStore((s) => s.openPaletteDialog)
@@ -1084,7 +1115,7 @@ export function useCommandRunner(
   const recordPull = useStore((s) => s.recordPull)
   const removeRun = useStore((s) => s.removeRun)
   const setTheme = useStore((s) => s.setTheme)
-  const { onDone, onTemplates } = opts
+  const { onDone, onTemplates, onFailed } = opts
 
   return useCallback(
     async (command: Command) => {
@@ -1121,6 +1152,7 @@ export function useCommandRunner(
         onTemplates: onTemplates ?? (() => {}),
       }
       const done = command.done
+      const failed = command.failed ?? done
       if (command.predict && done) {
         const press: Press = { confirmed: false, same: sameIdentity() }
         const prediction = command.predict()
@@ -1132,7 +1164,7 @@ export function useCommandRunner(
           }
           return { outcome: optimistic({ ...mutation, confirm }), landed: mutation.landed, lostError: mutation.lostError }
         }
-        await settle(done, prediction.runID, attempt, press)
+        await settle(done, failed ?? done, prediction.runID, attempt, press)
         return
       }
       const result = command.perform(deps)
@@ -1142,12 +1174,15 @@ export function useCommandRunner(
         const [text, options] = command.report?.(value) ?? [done]
         toast.success(text, options)
       } catch (err) {
-        toast.error(`${done} failed: ${errorSentence(err)}`)
+        const text = `${failed} failed: ${errorSentence(err)}`
+        if (onFailed) onFailed(text)
+        else toast.error(text)
       }
     },
     [
       navigate,
       onDone,
+      onFailed,
       onTemplates,
       openCloseConfirmation,
       setCloseChecking,

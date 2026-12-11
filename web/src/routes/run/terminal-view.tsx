@@ -9,6 +9,8 @@ import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import { isRetainedRun } from '@/lib/commands'
 import { message } from '@/lib/format'
 import { endedStatuses, type AgentTerminal } from '@/routes/run/agent-terminal'
+import { DraftFailure } from '@/routes/run/composer'
+import { useDraftError } from '@/routes/run/composer-state'
 import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
 import { ShellTerminal } from '@/routes/run/shell-terminal'
 import { SleepCallout } from '@/routes/run/sleep-callout'
@@ -28,8 +30,17 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
   const narrow = useMediaQuery('(max-width: 399px)')
   const { state } = agent.session
   const ended = endedStatuses.includes(run.status)
-  const showConnection = !agent.starting && !ended && state.connection !== 'live'
-  if (watching && !ended && !showConnection && !agent.steerable) return null
+  // A server without the sandbox block says only through retention whether an ended session kept its sandbox.
+  const removed = run.sandbox ? run.sandbox.state === 'none' : !isRetainedRun(run)
+  const sandbox = ended
+    ? `${removed ? 'Sandbox removed' : 'Sandbox stopped'} · read-only`
+    : run.sandbox?.state === 'starting'
+      ? 'Sandbox starting'
+      : run.sandbox?.state === 'none' && 'No sandbox'
+  const showConnection = !agent.starting && !sandbox && state.connection !== 'live'
+  // Without a sandbox there is no terminal to control.
+  const steerable = agent.steerable && !sandbox
+  if (watching && !sandbox && !showConnection && !steerable) return null
   return (
     <div
       role="group"
@@ -37,14 +48,14 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       className={cn('flex min-w-0 items-center gap-2', watching ? 'h-10 shrink-0 border-t border-seam bg-chrome px-4 coarse:h-11' : 'control-matrix-clear')}
     >
       {watching && <Eye aria-hidden className="size-4 shrink-0 text-muted" />}
-      {ended && <span className="shrink-0 text-ui-sm text-muted">{isRetainedRun(run) ? 'Sandbox stopped' : 'Sandbox removed'} · read-only</span>}
+      {sandbox && <span className="shrink-0 text-ui-sm text-muted">{sandbox}</span>}
       {showConnection && <span className="shrink-0 text-ui-sm text-state-needs-you">{connectionLabel[state.connection]}</span>}
-      {agent.steerable && (
+      {steerable && (
         <span className={cn('min-w-0 truncate text-ui-sm text-muted tabular-nums', watching && 'flex-1')} title={title}>
           {narrow ? summary.replace(/^Nobody controls/, 'No one') : summary}
         </span>
       )}
-      {agent.steerable && (
+      {steerable && (
         <ControlButton
           ownsControl={agent.localControl}
           unavailable={agent.controlUnavailable}
@@ -151,6 +162,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
   const mirror = useRef(false)
   if (state.connection === 'live') mirror.current = !agent.localControl
   const watching = !useMediaQuery(phoneScreen) && mirror.current
+  const resumeError = useDraftError(run.id)
 
   return (
     <div className="tab-room-first relative flex h-full min-h-0 flex-col">
@@ -160,8 +172,10 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
           {retryShellList && <Button size="sm" variant="ghost" onClick={retryShellList}>Retry</Button>}
         </div>
       )}
-      <div className="shrink-0 px-3 pt-tab-2 empty:hidden">
-        <SleepCallout run={run} />
+      {/* A Standard session's main view, with no message box to hold a refused Resume or offer one. */}
+      <div className="flex shrink-0 flex-col gap-2 px-3 pt-tab-2 empty:hidden">
+        {!run.acp && <DraftFailure runID={run.id} failure={resumeError} />}
+        <SleepCallout run={run} noComposer={!run.acp} />
       </div>
       <div className="relative min-h-0 flex-1">
       {shellShown && (

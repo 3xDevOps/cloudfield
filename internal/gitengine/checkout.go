@@ -66,6 +66,11 @@ type runMeta struct {
 	// RecordsWatch marks a VM checkout made by a server whose diff watch
 	// writes vmWatchedFile; an older server's left no record of its watch.
 	RecordsWatch bool `json:"records_watch,omitempty"`
+	// Head is the commit a VM checkout reopened on a new disk puts its
+	// branch at on its first boot, and Cut the commit that disk is cut
+	// from, Base when empty. Both stay until the session first starts there.
+	Head string `json:"head,omitempty"`
+	Cut  string `json:"cut,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
@@ -185,11 +190,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
 	}
 
-	objects := "--local"
-	if copyObjects {
-		objects = "--no-hardlinks"
-	}
-	if cloneErr := e.cloneRepo(ctx, ws, checkoutPath, objects, "--no-checkout", repo, checkoutPath); cloneErr != nil {
+	if cloneErr := e.cloneCheckout(ctx, ws, repo, checkoutPath, copyObjects); cloneErr != nil {
 		return "", "", cloneErr
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
@@ -209,33 +210,47 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 				"run", run, "branch", branch, "error", delErr)
 		}
 	}
-	if _, err := e.git(ctx, checkoutPath, "checkout", "-b", branch, baseCommit); err != nil {
-		cleanup()
-		return "", "", err
-	}
-	for key, val := range map[string]string{
-		cfgBase:      baseCommit,
-		cfgBranch:    branch,
-		cfgWorkspace: string(ws),
-	} {
-		if _, err := e.git(ctx, checkoutPath, "config", key, val); err != nil {
-			cleanup()
-			return "", "", err
-		}
-	}
-	if origin != "" {
-		if _, err := e.git(ctx, checkoutPath, "remote", "set-url", "origin", origin); err != nil {
-			cleanup()
-			// git repeats the origin in its arguments and its own message, and it may hold a
-			// credential: this error becomes the session's failure reason, which every reader sees.
-			return "", "", fmt.Errorf("gitengine: point session %s at its workspace's origin: %s", run, strings.ReplaceAll(err.Error(), origin, "<origin>"))
-		}
-	}
-	if err := e.writeRunMeta(run, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, Spare: spare}); err != nil {
+	if err := e.checkOutAt(ctx, run, checkoutPath, baseCommit, origin, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, Spare: spare}); err != nil {
 		cleanup()
 		return "", "", err
 	}
 	return checkoutPath, branch, nil
+}
+
+// cloneCheckout clones repo, the repository of ws, into checkout with no
+// files checked out, its objects hard-linked or, with copyObjects, copied.
+func (e *Engine) cloneCheckout(ctx context.Context, ws domain.WorkspaceID, repo, checkout string, copyObjects bool) error {
+	objects := "--local"
+	if copyObjects {
+		objects = "--no-hardlinks"
+	}
+	return e.cloneRepo(ctx, ws, checkout, objects, "--no-checkout", repo, checkout)
+}
+
+// checkOutAt puts the clone at checkout on meta's branch at commit, records
+// meta in its git config and as run's identity, and points its origin
+// remote at origin when that is set.
+func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, commit, origin string, meta runMeta) error {
+	if _, err := e.git(ctx, checkout, "checkout", "-B", meta.Branch, commit); err != nil {
+		return err
+	}
+	for key, val := range map[string]string{
+		cfgBase:      meta.Base,
+		cfgBranch:    meta.Branch,
+		cfgWorkspace: string(meta.Workspace),
+	} {
+		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
+			return err
+		}
+	}
+	if origin != "" {
+		if _, err := e.git(ctx, checkout, "remote", "set-url", "origin", origin); err != nil {
+			// git repeats the origin in its arguments and its own message, and it may hold a
+			// credential: this error becomes the session's failure reason, which every reader sees.
+			return fmt.Errorf("gitengine: point session %s at its workspace's origin: %s", run, strings.ReplaceAll(err.Error(), origin, "<origin>"))
+		}
+	}
+	return e.writeRunMeta(run, meta)
 }
 
 // uniqueRunBranch picks and reserves the run's branch name: the readable
@@ -847,9 +862,10 @@ const publishedTipRef = "refs/cloudfield/published-tip"
 const publishingTipRef = "refs/cloudfield/publishing-tip"
 
 // removeRunCheckout deletes the checkout and identity, not recorded diff
-// history or source branches. Snapshot objects are detached from the checkout's
-// alternate object database before removal. Idempotent on missing paths.
-func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error {
+// history or source branches, once keepUnpublished lets it go, or at once
+// without keep. Snapshot objects are detached from the checkout's alternate
+// object database before removal. Idempotent on missing paths.
+func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID, keep bool) error {
 	checkout, err := e.checkoutPath(run)
 	if err != nil {
 		return err
@@ -859,8 +875,10 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 		return err
 	}
 	e.stopDiffWatch(run, true)
-	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
-		return err
+	if keep {
+		if err = e.keepUnpublished(ctx, run, checkout); err != nil {
+			return err
+		}
 	}
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)

@@ -230,6 +230,11 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 	if err := c.Call(protocol.MethodRunDelete, protocol.RunIDParams{RunID: string(e.run.ID)}, nil); err != nil {
 		t.Fatalf("run.delete: %v", err)
 	}
+	// The fake scheduler's close writes no row, and only an ended session
+	// is reopened.
+	if _, err := e.store.UpdateRunStatus(context.Background(), e.run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatalf("end the session: %v", err)
+	}
 	var rr protocol.RunResult
 	if err := c.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(e.run.ID)}, &rr); err != nil {
 		t.Fatalf("run.relaunch: %v", err)

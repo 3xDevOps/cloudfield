@@ -197,7 +197,6 @@ func TestSendCaps(t *testing.T) {
 func TestSendToAClosedSubsessionSaysHowToContinue(t *testing.T) {
 	var parent *domain.Run
 	h := newHarness(t, 1, func(cfg *Config) {
-		cfg.Relaunchable = func(r *domain.Run) bool { return r.Reason == "closed; retained container" }
 		cfg.CLI = func(_ context.Context, run domain.RunID) string {
 			if run == parent.ID {
 				return coordhooks.NewCLI
@@ -228,20 +227,11 @@ func TestSendToAClosedSubsessionSaysHowToContinue(t *testing.T) {
 		t.Fatalf("close subsession: %v", err)
 	}
 	_, rpcErr := h.svc.Send(ctx, parent.ID, sendParams(child.ID, "one more thing"))
-	want := fmt.Sprintf("coord.send: session %[1]s has finished (completed: closed; retained container) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: its owner can reopen it with Relaunch or `cloudfield reopen %[1]s` while its sandbox is kept, or launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID)
+	want := fmt.Sprintf("coord.send: session %[1]s has finished (completed: closed; retained container) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: its owner %[2]s, or another member who may steer it, can resume it with Resume or `cloudfield resume %[1]s`, or launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID, parent.MemberID)
 	if rpcErr == nil || rpcErr.Code != protocol.CodeUnavailable || rpcErr.Message != want {
 		t.Fatalf("send to a closed subsession = %v, want CodeUnavailable %q", rpcErr, want)
 	}
 
-	// Its sandbox went to disk pressure since: Relaunch would be refused.
-	if _, err = h.db.UpdateRunStatus(ctx, child.ID, domain.RunCompleted, "retained container reclaimed for disk space", "", nil, nil); err != nil {
-		t.Fatalf("release the subsession's sandbox: %v", err)
-	}
-	_, rpcErr = h.svc.Send(ctx, parent.ID, sendParams(child.ID, "and another"))
-	want = fmt.Sprintf("coord.send: session %[1]s has finished (completed: retained container reclaimed for disk space) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: it cannot be reopened, but its owner can launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID)
-	if rpcErr == nil || rpcErr.Code != protocol.CodeUnavailable || rpcErr.Message != want {
-		t.Fatalf("send to a subsession whose sandbox is gone = %v, want CodeUnavailable %q", rpcErr, want)
-	}
 }
 
 // TestSendRejectsFinishedAndSelfTargets covers the remaining rejection

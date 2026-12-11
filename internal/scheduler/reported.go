@@ -139,12 +139,6 @@ func retentionValid(mode domain.LaunchMode, status domain.RunStatus, reason stri
 	return mode.Interactive() && retainedReason(status, reason)
 }
 
-// Relaunchable reports whether Relaunch takes run: a closed interactive
-// session whose row still promises its sandbox.
-func Relaunchable(run *domain.Run) bool {
-	return retentionValid(run.Mode, run.Status, run.Reason)
-}
-
 // releasedReason is the reason a retained run keeps once its container is
 // gone, and whether the row needs it.
 func releasedReason(status domain.RunStatus, reason, closed string) (string, bool) {

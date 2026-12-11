@@ -451,7 +451,7 @@ func TestRelaunchOnALoginTurnedAutomaticOffIsRefusedUpFront(t *testing.T) {
 	}
 	_, perr := e.call(t, e.member.ID, protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)})
 	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "login lgn-work000000 of this account is not available to you: its owner turned it automatic off") ||
-		!strings.Contains(perr.Message, "start a new session, or ask the login's owner to turn it on again") {
+		!strings.Contains(perr.Message, "resume the session on another login: ") {
 		t.Fatalf("relaunch on a login turned automatic off: %v; want refused as provisioning refuses it", perr)
 	}
 	if calls := e.runs.Calls(); len(calls) != 0 {
@@ -464,7 +464,7 @@ func TestRelaunchOnALoginTurnedAutomaticOffIsRefusedUpFront(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, perr = e.call(t, e.member.ID, protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)})
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "its owner turned it off for shares; a kept session cannot change login, so start a new session") {
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "its owner turned it off for shares; resume the session on another login: ") {
 		t.Fatalf("relaunch on a login turned off for shares: %v; want refused, saying so", perr)
 	}
 	if err := e.db.SetAgentLoginShared(ctx, grace.ID, "claude", "lgn-work000000", true); err != nil {

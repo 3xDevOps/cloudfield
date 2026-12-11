@@ -151,6 +151,35 @@ func TestSessionSaysSinceWhenItWakes(t *testing.T) {
 	}
 }
 
+// A session with no sandbox says so in aether_get_session: the step of a
+// start under way, or the error of the one that failed under untrusted, and
+// the tool that starts the next.
+func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
+	f := newFake(t)
+	get := func(sb *protocol.RunSandbox) (string, map[string]any) {
+		r := testRun
+		r.Sandbox = sb
+		f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+		return run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
+	}
+	if text, out := get(&protocol.RunSandbox{State: protocol.SandboxAwake}); strings.Contains(text, "sandbox") || out["sandbox"] != nil {
+		t.Fatalf("a session whose sandbox is up = %q %v, want no word of it", text, out)
+	}
+	text, out := get(&protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepSetup})
+	if !strings.Contains(text, "Its sandbox is starting (Running setup).") || out["sandbox"].(map[string]any)["state"] != protocol.SandboxStarting {
+		t.Fatalf("a session whose sandbox starts = %q %v", text, out)
+	}
+	failed := "run the setup script: exit status 3"
+	text, out = get(&protocol.RunSandbox{State: protocol.SandboxNone, Error: failed})
+	if !strings.Contains(text, "It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does.") ||
+		strings.Contains(text, failed) || out["untrusted"].(map[string]any)["sandbox_error"] != failed {
+		t.Fatalf("a session whose start failed = %q %v, want the error under untrusted only", text, out)
+	}
+	if text, _ = get(&protocol.RunSandbox{State: protocol.SandboxNone}); !strings.Contains(text, "It has no sandbox; aether_resume_session starts one.") {
+		t.Fatalf("a session with no sandbox = %q", text)
+	}
+}
+
 // A session whose agent did not restore its conversation says so in
 // aether_get_session, with the agent's error under untrusted, and names
 // the two choices that are a person's.

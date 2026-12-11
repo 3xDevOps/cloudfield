@@ -3,16 +3,21 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // parked are the prompts people sent to a run while its conversation was
-// not open to take them, in the order they came: an Enhanced one that waits
-// for a person's choice, a Standard one whose agent is not running.
+// not open to take them, in the order they came: one whose session has no
+// sandbox, an Enhanced one that waits for a person's choice, a Standard one
+// whose agent is not running.
 type parked struct {
 	prompts []parkedPrompt
 	// draining says deliverParked is handing them to the agent.
@@ -50,6 +55,26 @@ func (s *Scheduler) park(p parkedPrompt, shut func() bool) bool {
 	return true
 }
 
+// UseHoldChanged has f told which messages people sent a run the hold let
+// go, or holds for another reason, so the room can say why each waits.
+func (s *Scheduler) UseHoldChanged(f func(run domain.RunID, messages []string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdChanged = f
+}
+
+func (s *Scheduler) changedHold(run domain.RunID, messages ...string) {
+	s.mu.Lock()
+	f := s.holdChanged
+	s.mu.Unlock()
+	if f == nil || len(messages) == 0 {
+		return
+	}
+	if err := f(run, messages); err != nil {
+		slog.Warn("scheduler: record why held messages wait", "run", run, "error", err)
+	}
+}
+
 // unpark starts handing the prompts parked for run to the conversation that
 // opened, unless that is under way. Its caller has made the change that
 // opened it.
@@ -67,13 +92,105 @@ func (s *Scheduler) unpark(run domain.RunID) {
 }
 
 // shut reports whether run's conversation is not open to a parked prompt:
-// it waits for a person, or a mode switch or a move to another account is
-// replacing its agent.
+// its session has no sandbox, it waits for a person, or a mode switch or a
+// move to another account is replacing its agent.
 func (s *Scheduler) shut(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && (entry.conversationErr != "" || entry.switching != "" || entry.moving)
+	return entry != nil && (entry.gone || entry.conversationErr != "" || entry.switching != "" || entry.moving)
+}
+
+// awaits is what run's session must get before its agent takes a person's
+// message, as one of the store's causes; "" when nothing that lasts holds
+// one back.
+func (s *Scheduler) awaits(run domain.RunID) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	switch {
+	case entry == nil:
+		return ""
+	case entry.gone:
+		return store.CauseSandbox
+	case entry.conversationErr == "":
+		return ""
+	case entry.launchMode == domain.LaunchTUI:
+		return store.CauseAgentNotRunning
+	}
+	return store.CauseConversationNotOpen
+}
+
+// Awaiting is why room message message, which a person sent run, is still
+// held here: one of the store's causes, or "" when it is not held or waits
+// only for a change under way.
+func (s *Scheduler) Awaiting(run domain.RunID, message string) string {
+	s.parkedMu.Lock()
+	q := s.parked[run]
+	held := q != nil && slices.ContainsFunc(q.prompts, func(p parkedPrompt) bool { return p.prompt.MessageID == message })
+	s.parkedMu.Unlock()
+	if !held {
+		return ""
+	}
+	return s.awaits(run)
+}
+
+// TakeBackHeld takes room message message out of what is held for run, for
+// its author to change and send again, and reports whether it was still
+// held: one already on its way to the agent is not.
+func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
+	s.parkedMu.Lock()
+	defer s.parkedMu.Unlock()
+	q := s.parked[run]
+	if q == nil {
+		return false
+	}
+	i := slices.IndexFunc(q.prompts, func(p parkedPrompt) bool { return p.prompt.MessageID == message })
+	if i < 0 {
+		return false
+	}
+	q.prompts = slices.Delete(q.prompts, i, i+1)
+	return true
+}
+
+// bootPrompt takes the oldest message held for run's Standard session out
+// of the hold, to ride as the prompt of the command its new sandbox boots,
+// and returns its room message id and text. settle is told once whether the
+// agent's command took it: it then counts as delivered, and otherwise goes
+// back to the front of the hold, which its row says again.
+func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
+	s.parkedMu.Lock()
+	q := s.parked[run]
+	if q == nil || q.draining || len(q.prompts) == 0 {
+		s.parkedMu.Unlock()
+		return "", "", func(bool) {}
+	}
+	p := q.prompts[0]
+	q.prompts = q.prompts[1:]
+	s.parkedMu.Unlock()
+	var once sync.Once
+	return p.prompt.MessageID, p.prompt.TextWithAttachments(), func(rode bool) {
+		once.Do(func() {
+			s.parkedMu.Lock()
+			q := s.parked[run]
+			switch {
+			case !rode && q == nil:
+				s.parked[run] = &parked{prompts: []parkedPrompt{p}}
+			case !rode:
+				q.prompts = append([]parkedPrompt{p}, q.prompts...)
+			// An empty hold left behind would keep every later prompt.
+			case q != nil && len(q.prompts) == 0 && !q.draining:
+				delete(s.parked, run)
+			}
+			s.parkedMu.Unlock()
+			switch {
+			case !rode:
+				s.changedHold(run, p.prompt.MessageID)
+			case p.delivered != nil:
+				p.delivered(nil)
+			}
+		})
+	}
 }
 
 // deliverParked hands p's prompts to run's agent in order. Those left when
@@ -89,12 +206,19 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			if len(p.prompts) == 0 && s.parked[run] == p {
 				delete(s.parked, run)
 			}
+			var left []string
+			for _, q := range p.prompts {
+				left = append(left, q.prompt.MessageID)
+			}
 			s.parkedMu.Unlock()
+			// What they wait for may have changed while they were held.
+			s.changedHold(run, left...)
 			return
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
 		s.parkedMu.Unlock()
+		s.changedHold(run, next.prompt.MessageID)
 		s.mu.Lock()
 		entry := s.runs[run]
 		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI

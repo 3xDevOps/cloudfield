@@ -312,6 +312,9 @@ func (noAgentTurn) AgentTurn(domain.RunID) (time.Time, string, int64, bool) {
 }
 func (noAgentTurn) AgentTurnStop(domain.RunID, time.Time, int64) (string, bool) { return "", false }
 func (noAgentTurn) AgentConversation(domain.RunID) string                       { return "" }
+func (noAgentTurn) Sandbox(domain.RunID) protocol.RunSandbox {
+	return protocol.RunSandbox{State: protocol.SandboxAwake}
+}
 
 type typedWaker struct {
 	noAgentTurn

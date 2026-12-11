@@ -74,6 +74,43 @@ func TestAHeldMessageSaysWhyItIsQueued(t *testing.T) {
 	}
 }
 
+// A server that sends the cause words the wait by it, whatever the session
+// says of its conversation.
+func TestAQueuedMessageIsWordedByItsCause(t *testing.T) {
+	shell := protocol.Run{ID: "r1", Status: "needs-attention", Mode: "tui", ConversationError: "the agent exited with code 0", ConversationResumable: true}
+	starting := shell
+	starting.Sandbox = &protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepSetup}
+	failed := shell
+	failed.Sandbox = &protocol.RunSandbox{State: protocol.SandboxNone, Error: "no memory for the session"}
+	paused := shell
+	paused.Paused, paused.Sandbox = true, &protocol.RunSandbox{State: protocol.SandboxNone}
+	var ways bytes.Buffer
+	if err := printConversation(&ways, shell, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cause string
+		run   protocol.Run
+		want  string
+	}{
+		{protocol.RoomCauseSandbox, starting, "queued until its sandbox is up\nits sandbox is starting: Running setup; a message sent now is delivered once it is up\n"},
+		{protocol.RoomCauseSandbox, failed, "queued until its sandbox is up\nits sandbox did not start: no memory for the session\n" + named("  cloudfield resume r1    # starts a new sandbox\n")},
+		{protocol.RoomCauseSandbox, paused, "queued until its sandbox is up\n" + named("  cloudfield resume r1    # un-pauses the session and starts its sandbox\n")},
+		{protocol.RoomCauseAgentNotRunning, shell, "queued until its agent runs\n" + ways.String()},
+		{protocol.RoomCauseConversationNotOpen, protocol.Run{ID: "r1", Mode: "acp"}, "queued until a conversation opens\n"},
+	} {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodRunInject: {result: protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "m1", State: protocol.RoomMessageSent, AgentDelivery: "queued", Cause: tc.cause}}},
+			protocol.MethodRunGet:    {result: protocol.RunResult{Run: tc.run}},
+		})
+		var out bytes.Buffer
+		want := "message m1 sent to session r1, " + tc.want
+		if err := sendMessage(c, &out, "r1", "hi", nil, false, "k-1"); err != nil || out.String() != want {
+			t.Errorf("cause %s: message printed %q (%v), want %q", tc.cause, out.String(), err, want)
+		}
+	}
+}
+
 func TestMessageSteersAndAttachesUploadedFiles(t *testing.T) {
 	dir := t.TempDir()
 	shot, notes := filepath.Join(dir, "shot.png"), filepath.Join(dir, "notes.txt")
@@ -179,10 +216,10 @@ func TestRunActionsPrintTheStatusAndNameMissingRuns(t *testing.T) {
 		protocol.MethodRunKill:  {err: &protocol.Error{Code: protocol.CodeNotFound, Message: "store: not found"}},
 	})
 	var out bytes.Buffer
-	if _, err := actOnRun(c, &out, protocol.MethodRunPause, "r1"); err != nil || out.String() != "session r1 paused\n" {
+	if err := actOnRun(c, &out, protocol.MethodRunPause, "r1"); err != nil || out.String() != "session r1 paused\n" {
 		t.Fatalf("pause printed %q (%v), want session r1 paused", out.String(), err)
 	}
-	if _, err := actOnRun(c, &out, protocol.MethodRunKill, "r9"); err == nil || err.Error() != named("session r9 not found; cloudfield sessions lists sessions") {
+	if err := actOnRun(c, &out, protocol.MethodRunKill, "r9"); err == nil || err.Error() != named("session r9 not found; cloudfield sessions lists sessions") {
 		t.Fatalf("kill of an unknown run = %v", err)
 	}
 	if strings.Contains(out.String(), "r9") {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestRoomMessageAgentDeliveryInEitherOrder(t *testing.T) {
@@ -174,5 +176,83 @@ func TestMarkRoomMessageAgentUncertainTakesOnlyAQueuedSteer(t *testing.T) {
 	}
 	if ok, err := db.SettleRoomMessageAgentDelivery(ctx, queued, nil); err != nil || !ok {
 		t.Fatalf("settle delivered = (%v, %v)", ok, err)
+	}
+}
+
+// A sent message the session holds keeps its cause, is listed with the
+// session's others oldest first, and only its author takes it back while it
+// waits.
+func TestHeldRoomMessagesKeepTheirCause(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	sent := func(m *RoomMessage, key string) string {
+		t.Helper()
+		msg := *m
+		msg.IdempotencyKey = key
+		if _, err := db.CreateClaimedRoomMessage(ctx, &msg); err != nil {
+			t.Fatalf("CreateClaimedRoomMessage: %v", err)
+		}
+		if err := db.TransitionRoomMessage(ctx, msg.ID, RoomMessageSent, nil, nil); err != nil {
+			t.Fatalf("TransitionRoomMessage: %v", err)
+		}
+		return msg.ID
+	}
+	ada := testRoomMessage(t, db, RoomMessageSteerRequest, "")
+	first, second, behindTurn := sent(ada, "first"), sent(ada, "second"), sent(ada, "behind-turn")
+	elsewhere := sent(testRoomMessage(t, db, RoomMessageSteerRequest, ""), "elsewhere")
+	for id, cause := range map[string]string{first: CauseSandbox, second: CauseAgentNotRunning, elsewhere: CauseConversationNotOpen} {
+		if ok, err := db.MarkRoomMessageAwaiting(ctx, id, cause); err != nil || !ok {
+			t.Fatalf("MarkRoomMessageAwaiting(%s) = %v, %v", cause, ok, err)
+		}
+	}
+	if ok, err := db.MarkRoomMessageAgentQueued(ctx, behindTurn); err != nil || !ok {
+		t.Fatalf("MarkRoomMessageAgentQueued = %v, %v", ok, err)
+	}
+	if _, err := db.MarkRoomMessageAwaiting(ctx, first, "later"); err == nil {
+		t.Fatal("a cause the store does not know was stored")
+	}
+	held, err := db.ListAwaitingRoomMessages(ctx, ada.RunID)
+	if err != nil || len(held) != 2 || held[0].ID != first || held[0].Cause != CauseSandbox ||
+		held[1].ID != second || held[1].Cause != CauseAgentNotRunning || held[1].AgentDelivery != AgentQueued {
+		t.Fatalf("ListAwaitingRoomMessages = %+v, %v; want first then second with their causes", held, err)
+	}
+
+	bo := &domain.Member{DisplayName: "Bo", PublicKey: testKey(t, "bo@laptop"), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := db.CreateMember(ctx, bo); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	for name, take := range map[string]func() error{
+		"by someone else":        func() error { return db.TakeBackRoomMessage(ctx, first, bo.ID, at) },
+		"queued behind the turn": func() error { return db.TakeBackRoomMessage(ctx, behindTurn, ada.ActorID, at) },
+	} {
+		if err := take(); !errors.Is(err, ErrConflict) {
+			t.Errorf("TakeBackRoomMessage %s = %v; want ErrConflict", name, err)
+		}
+	}
+	if err := db.TakeBackRoomMessage(ctx, "room-missing", ada.ActorID, at); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("TakeBackRoomMessage of a missing message = %v; want ErrNotFound", err)
+	}
+	if err := db.TakeBackRoomMessage(ctx, first, ada.ActorID, at); err != nil {
+		t.Fatalf("TakeBackRoomMessage by its author: %v", err)
+	}
+	if m, err := db.GetRoomMessage(ctx, first); err != nil || m.State != RoomMessageCancelled || m.DecidedBy != ada.ActorID || m.DecidedAt == nil || !m.DecidedAt.Equal(at) {
+		t.Fatalf("message taken back = %+v, %v; want it cancelled by its author", m, err)
+	}
+	if err := db.TakeBackRoomMessage(ctx, first, ada.ActorID, at); !errors.Is(err, ErrConflict) {
+		t.Fatalf("TakeBackRoomMessage twice = %v; want ErrConflict", err)
+	}
+	if ok, err := db.MarkRoomMessageAwaiting(ctx, first, CauseSandbox); err != nil || ok {
+		t.Fatalf("MarkRoomMessageAwaiting of a message taken back = %v, %v; want false", ok, err)
+	}
+	if held, err := db.ListAwaitingRoomMessages(ctx, ada.RunID); err != nil || len(held) != 1 || held[0].ID != second {
+		t.Fatalf("ListAwaitingRoomMessages after the take back = %+v, %v; want only second", held, err)
+	}
+	// The session let it go: it waits for the agent with no cause.
+	if ok, err := db.MarkRoomMessageAwaiting(ctx, second, ""); err != nil || !ok {
+		t.Fatalf("MarkRoomMessageAwaiting with no cause = %v, %v", ok, err)
+	}
+	if m, err := db.GetRoomMessage(ctx, second); err != nil || m.State != RoomMessageSent || m.AgentDelivery != AgentQueued || m.Cause != "" {
+		t.Fatalf("message the session let go = %+v, %v; want it sent, queued, with no cause", m, err)
 	}
 }

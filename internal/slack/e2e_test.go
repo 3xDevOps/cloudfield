@@ -80,6 +80,7 @@ func (*e2eRuns) Warning(domain.RunID, domain.RunActivity) string               {
 func (*e2eRuns) Paused(domain.RunID) bool                                      { return false }
 func (*e2eRuns) Sleep(domain.RunID) scheduler.SleepState                       { return scheduler.SleepState{} }
 func (*e2eRuns) WakeRun(context.Context, domain.RunID, domain.MemberID) error  { return nil }
+func (*e2eRuns) Sandbox(domain.RunID) scheduler.SandboxState                   { return scheduler.SandboxState{} }
 func (*e2eRuns) SettleSleep(context.Context, domain.RunID) error               { return nil }
 func (*e2eRuns) Switching(domain.RunID) domain.LaunchMode                      { return "" }
 func (*e2eRuns) Owned() ([]domain.RunID, error)                                { return nil, nil }

@@ -116,18 +116,12 @@ func (s *gitService) switchCheckout(ctx context.Context, id guest.Checkout, from
 		return err
 	}
 	at = steps.end("checkout", at)
-	for name := range strings.SplitSeq(changed, "\x00") {
-		// git writes again only the files whose content differs, so one
-		// whose attributes alone changed would keep the old conversion.
-		if path.Base(name) == ".gitattributes" {
-			for _, args := range [][]string{{"read-tree", "--empty"}, {"read-tree", "--reset", "-u", id.Base}} {
-				if _, err = git(args...); err != nil {
-					return err
-				}
-			}
-			at = steps.end("attributes", at)
-			break
-		}
+	reconverted, err := reconvert(git, changed, id.Base)
+	if err != nil {
+		return err
+	}
+	if reconverted {
+		at = steps.end("attributes", at)
 	}
 	if id.BaseBranch != "" {
 		if _, err = git("update-ref", "refs/remotes/origin/"+id.BaseBranch, id.Base); err != nil {
@@ -149,4 +143,25 @@ func (s *gitService) switchCheckout(ctx context.Context, id guest.Checkout, from
 	err = s.engine.WatchCheckout(ctx, domain.WorkspaceID(id.Workspace), domain.RunID(id.Key))
 	steps.end("watch", at)
 	return err
+}
+
+// reconvert writes every file of the checkout git runs in again, from the
+// commit to it was just checked out at, when a .gitattributes is among
+// changed, the NUL-separated files that differ from the commit it was at:
+// git writes again only the files whose content differs, so one whose
+// attributes alone changed would keep the old conversion. It reports
+// whether it did.
+func reconvert(git func(args ...string) (string, error), changed, to string) (bool, error) {
+	for name := range strings.SplitSeq(changed, "\x00") {
+		if path.Base(name) != ".gitattributes" {
+			continue
+		}
+		for _, args := range [][]string{{"read-tree", "--empty"}, {"read-tree", "--reset", "-u", to}} {
+			if _, err := git(args...); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	return false, nil
 }

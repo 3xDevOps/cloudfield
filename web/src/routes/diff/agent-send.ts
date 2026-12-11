@@ -1,19 +1,21 @@
 import { useRef } from 'react'
-import { canReopenRun } from '@/lib/commands'
+import { canResumeEnded } from '@/lib/commands'
 import { allowed } from '@/lib/permissions'
 import { sendToAgent } from '@/lib/send-to-agent'
-import type { RoomMessage } from '@/lib/types'
+import type { RoomCause, RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { composerBlock } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
-import { useCapability, useSelf } from '@/store/hooks'
+import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
 /** The Session composer's rules for a message another surface sends to the run's agent. */
 export function useAgentSend(run: RunRecord, agent: AgentTerminal) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
+  // canResumeEnded reads the server's features outside React.
+  useSandboxServer()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const control = useImplicitControl(run, agent)
   const held = useRef(agent.roomControl)
@@ -24,7 +26,7 @@ export function useAgentSend(run: RunRecord, agent: AgentTerminal) {
     ? `Switching to ${modeLabel[run.switching] ?? run.switching}…`
     : run.acp && run.mode === 'headless'
       ? 'Background sessions take no input.'
-      : composerBlock(run, maySteer, maySteer && cap.hasMethod('run.relaunch') && canReopenRun(run))
+      : composerBlock(run, maySteer, maySteer && canResumeEnded(run, cap))
 
   return {
     blocked,
@@ -59,7 +61,17 @@ export function receipt(sent: RoomMessage, what: string, agentName: string): { t
       return { text: `The controller declined your ${what}. The text is in the chat.`, tone: 'failed' }
     case 'cancelled':
       return { text: `Delivery of your ${what} was cancelled. The text is in the chat.`, tone: 'failed' }
-    default:
-      return { text: `Sent ${what} to ${agentName}${sent.awaits_conversation ? ', held until a conversation opens' : sent.agent_delivery === 'queued' ? ', queued behind its current turn' : ''}.`, tone: 'done' }
+    default: {
+      // The server keeps a message's cause after it is delivered.
+      const queued = sent.agent_delivery === 'queued'
+      const held = queued && sent.cause ? heldUntil[sent.cause] : sent.awaits_conversation ? heldUntil.conversation_not_open : undefined
+      return { text: `Sent ${what} to ${agentName}${held ? `, held until ${held}` : queued ? ', queued behind its current turn' : ''}.`, tone: 'done' }
+    }
   }
+}
+
+const heldUntil: Record<RoomCause, string> = {
+  sandbox: 'the session’s sandbox is up',
+  agent_not_running: 'the agent runs again',
+  conversation_not_open: 'a conversation opens',
 }

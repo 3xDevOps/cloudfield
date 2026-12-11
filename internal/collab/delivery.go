@@ -248,7 +248,9 @@ func (s *Service) dropAgentQueued(ctx context.Context) error {
 // settleAgentQueued settles the steers an earlier server process left queued
 // behind an agent turn: delivered when the agent's keeper reported they
 // reached the agent, sent again when the session was adopted and they did
-// not, and not sent when the session was restored. It leaves those of a
+// not, and not sent when the session was restored. One the session itself
+// held, which has a cause, never reached an agent: it is sent again, and a
+// session that still cannot take it holds it again. It leaves those of a
 // paused run queued. settled holds the steers earlier calls settled, which a
 // redelivery can leave queued; unsaved holds those whose settlement failed to
 // save, with the delivery error to save again, so none is sent twice. It
@@ -281,7 +283,7 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 		settled[msg.ID] = true
 		var deliveryErr error
 		switch {
-		case state == Restored:
+		case state == Restored && msg.Cause == "":
 			deliveryErr = acphost.ErrClosed
 		case slices.Contains(delivered, msg.ID):
 		default:
@@ -312,7 +314,7 @@ func (s *Service) redeliver(ctx context.Context, msg *store.RoomMessage) (bool, 
 	var outcome string
 	var failure *store.RoomMessageFailure
 	if err == nil {
-		receipt, outcome, failure = s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), false)
+		receipt, outcome, failure = s.deliver(withRedelivery(ctx), msg, actor, run, s.deliveryAdmission(run.ID), false)
 	}
 	switch {
 	case err != nil:
@@ -321,8 +323,113 @@ func (s *Service) redeliver(ctx context.Context, msg *store.RoomMessage) (bool, 
 		return true, notSentError{failure}
 	case receipt != ReceiptSent:
 		return true, acphost.ErrClosed
+	case outcome != acphost.OutcomeQueued:
+		return true, nil
 	}
-	return outcome != acphost.OutcomeQueued, nil
+	// What the session waits for may have changed over the restart.
+	if err = s.markAgentQueued(ctx, msg); err != nil {
+		slog.Warn("collab: record why a message is held again", "message", msg.ID, "error", err)
+	}
+	return false, nil
+}
+
+type redelivery struct{}
+
+func withRedelivery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, redelivery{}, true)
+}
+
+// Redelivered reports the context of a message sent again after a restart:
+// the session recorded who sent it the first time.
+func Redelivered(ctx context.Context) bool { return ctx.Value(redelivery{}) != nil }
+
+// markAgentQueued records that the agent has not taken msg yet, with the
+// cause when the session itself holds it.
+func (s *Service) markAgentQueued(ctx context.Context, msg *store.RoomMessage) error {
+	if held, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && s.cfg.Awaiting != nil {
+		s.heldMu.Lock()
+		defer s.heldMu.Unlock()
+		if cause := s.cfg.Awaiting(msg.RunID, msg.ID); cause != "" {
+			_, err := held.MarkRoomMessageAwaiting(ctx, msg.ID, cause)
+			return err
+		}
+	}
+	_, err := s.cfg.Store.MarkRoomMessageAgentQueued(ctx, msg.ID)
+	return err
+}
+
+// HoldChanged stores why run's session holds each of messages now, after
+// the session let them go or holds them for another reason, and publishes
+// each that changed: one let go has no cause. A message not recorded as
+// queued yet is left to markAgentQueued.
+func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
+	held, ok := s.cfg.Store.(store.OpenRoomRequestStore)
+	if !ok || s.cfg.Awaiting == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), agentDeliveryTimeout)
+	defer cancel()
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	var errs []error
+	for _, id := range messages {
+		msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("collab: read held message %s: %w", id, err))
+			continue
+		}
+		cause := s.cfg.Awaiting(run, id)
+		if msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == cause {
+			continue
+		}
+		changed, err := held.MarkRoomMessageAwaiting(ctx, id, cause)
+		if err == nil && changed {
+			if msg, err = s.cfg.Store.GetRoomMessage(ctx, id); err == nil {
+				err = s.publishMessage(ctx, msg)
+			}
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("collab: record why message %s is held: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// TakeBack withdraws message id, which by sent to run and the session still
+// holds for its agent, so its author can change it and send it again. Only
+// the author may, and only while the session holds it: store.ErrConflict
+// otherwise.
+func (s *Service) TakeBack(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, id string, by domain.MemberID) (*store.RoomMessage, error) {
+	held, ok := s.cfg.Store.(store.OpenRoomRequestStore)
+	if !ok || s.cfg.TakeBackHeld == nil {
+		return nil, fmt.Errorf("%w: this server cannot take a message back", ErrInvalidRequest)
+	}
+	if _, _, _, err := s.scope(ctx, workspace, run, by); err != nil {
+		return nil, err
+	}
+	msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case msg.RunID != run || msg.WorkspaceID != workspace:
+		return nil, fmt.Errorf("collab: take back message %s: %w", id, store.ErrNotFound)
+	case msg.ActorID != by:
+		return nil, fmt.Errorf("collab: take back message %s: only its author may: %w", id, store.ErrConflict)
+	case msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == "" || !s.cfg.TakeBackHeld(run, id):
+		return nil, fmt.Errorf("collab: take back message %s: it no longer waits for the agent: %w", id, store.ErrConflict)
+	}
+	// The session no longer holds it, so the row must say so whether or not
+	// the caller stays connected.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentDeliveryTimeout)
+	defer cancel()
+	if err = held.TakeBackRoomMessage(ctx, id, by, s.now()); err != nil {
+		return nil, err
+	}
+	if msg, err = s.cfg.Store.GetRoomMessage(ctx, id); err != nil {
+		return nil, err
+	}
+	return msg, s.publishMessage(ctx, msg)
 }
 
 // DeliverDue delivers every bounded page of overdue steer requests. It is

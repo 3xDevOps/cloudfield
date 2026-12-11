@@ -311,6 +311,7 @@ func New(cfg Config) (*Engine, error) {
 		return nil, errors.Join(err, e.Close())
 	}
 	e.removeShareScratches()
+	e.removeReopenStaging()
 	return e, nil
 }
 

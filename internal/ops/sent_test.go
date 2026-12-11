@@ -32,6 +32,8 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"a-notice":     {State: protocol.RoomMessageSent, Via: "agent mail"},
 		"held":         {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
 		"unopened":     {State: protocol.RoomMessageSent, AgentDelivery: "queued", AwaitsConversation: true},
+		"no-sandbox":   {State: protocol.RoomMessageSent, AgentDelivery: "queued", Cause: protocol.RoomCauseSandbox},
+		"rode-boot":    {State: protocol.RoomMessageSent, AgentDelivery: "delivered", Cause: protocol.RoomCauseSandbox},
 		"steerable":    {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSteerable: true},
 		"behind":       {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z", BehindTurnSteerable: true},
 		"stuck":        {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z"},
@@ -114,6 +116,12 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	}
 	if text, _, m := status("unopened"); m["awaits_conversation"] != true || !strings.Contains(text, "no conversation open") || !strings.Contains(text, "a person chooses Retry or Start a new conversation") {
 		t.Fatalf("a message that waits for a conversation = %q %v", text, m)
+	}
+	if text, _, m := status("no-sandbox"); m["cause"] != protocol.RoomCauseSandbox || !strings.Contains(text, "It is held: the session's sandbox is not up") || !strings.Contains(text, "Do not send it again") {
+		t.Fatalf("a message that waits for a sandbox = %q %v", text, m)
+	}
+	if text, _, m := status("rode-boot"); m["cause"] != nil || m["agent_delivery"] != "delivered" || strings.Contains(text, "held") {
+		t.Fatalf("a message the agent took after it waited for a sandbox = %q %v", text, m)
 	}
 	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true") {
 		t.Fatalf("a message queued behind the turn of an agent that steers = %q %v", text, m)
@@ -252,6 +260,26 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 		if out["awaits_conversation"] != true || strings.Contains(text, "turn") || !strings.Contains(text, "no conversation open") ||
 			!strings.Contains(text, "a person chooses Retry or Start a new conversation") || !strings.Contains(text, "Do not send it again") {
 			t.Fatalf("a message held for a conversation, steer %v = %q %v", steer, text, out)
+		}
+	}
+	// A message that waits for a sandbox or for a terminal's agent says
+	// which, and what brings it, with or without steer.
+	for cause, says := range map[string][]string{
+		protocol.RoomCauseSandbox:         {"the session's sandbox is not up", "aether_get_session says whether one is starting", "aether_resume_session starts one when none is"},
+		protocol.RoomCauseAgentNotRunning: {"the session's agent is not running in its terminal", "aether_resume_session starts it again on its recorded conversation"},
+	} {
+		waits := queued
+		waits.Cause = cause
+		for _, steer := range []bool{false, true} {
+			text, out := send(protocol.RunRoomPostResult{Message: waits, Outcome: "queued"}, steer)
+			if out["cause"] != cause || strings.Contains(text, "turn") || !strings.Contains(text, "Do not send it again") {
+				t.Fatalf("a message held for cause %s, steer %v = %q %v", cause, steer, text, out)
+			}
+			for _, want := range says {
+				if !strings.Contains(text, want) {
+					t.Fatalf("a message held for cause %s, steer %v = %q, want it to say %q", cause, steer, text, want)
+				}
+			}
 		}
 	}
 	// A repeat with steer that sent nothing answers with the queued row and

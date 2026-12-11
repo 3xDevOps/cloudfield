@@ -141,22 +141,29 @@ func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	}()
 	close(start)
 	releaseErr, relaunchErr := <-released, <-relaunched
-	if releaseErr == nil {
+	switch {
+	case releaseErr == nil && relaunchErr == nil:
+		// The resume came second and built a new sandbox.
+		if e.rt.byName(string(run.ID)) == container {
+			t.Fatal("the resumed session runs in the container the release destroyed")
+		}
+		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	case releaseErr == nil:
 		if !errors.Is(relaunchErr, ErrInvalidTransition) {
-			t.Fatalf("release won but relaunch succeeded: %v", relaunchErr)
+			t.Fatalf("release won; relaunch = %v, want a refusal or a new sandbox", relaunchErr)
 		}
 		if e.rt.byName(string(run.ID)) != nil {
 			t.Fatal("released retained container survived")
 		}
 		e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	} else {
+	default:
 		if !errors.Is(releaseErr, ErrInvalidTransition) || relaunchErr != nil {
 			t.Fatalf("release = %v; relaunch = %v, want active release refusal", releaseErr, relaunchErr)
 		}
 		if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
 			t.Fatal("release destroyed the relaunched container")
 		}
-		e.waitStoreStatus(t, run.ID, domain.RunRunning)
+		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
 	}
 }
 

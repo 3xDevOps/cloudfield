@@ -37,7 +37,7 @@ count of sessions that need you follows the
 [Needs you](failure-handling.md#needs-you) rule.
 
 A session counts on the day it finished, even if it started before the 7 days. A
-relaunched session is one session: while it is live again it counts in no finished
+resumed session is one session: while it is live again it counts in no finished
 total, and after it closes again it counts once, on the day of its latest
 finish, with that outcome.
 
@@ -69,7 +69,7 @@ shows `Could not refresh this pull request: <error>`.
 
 Time covers sessions that finished in the period.
 
-- Session time: from the latest start (the relaunch, for a relaunched session) to finish. **Slowest 10% take over** is the 90th
+- Session time: from the latest start (the resume, for a resumed session) to finish. **Slowest 10% take over** is the 90th
   percentile.
 - Agent working: time the agent spent working, including waiting for other
   agents, CI or tools.

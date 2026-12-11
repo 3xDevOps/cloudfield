@@ -1072,6 +1072,10 @@ func (f *fakeRuns) launches() []string {
 	return slices.Clone(f.launched)
 }
 
+func (*fakeRuns) Sandbox(domain.RunID) scheduler.SandboxState {
+	return scheduler.SandboxState{State: protocol.SandboxAwake}
+}
+
 func (*fakeRuns) Paused(domain.RunID) bool                                     { return false }
 func (*fakeRuns) Sleep(domain.RunID) scheduler.SleepState                      { return scheduler.SleepState{} }
 func (*fakeRuns) WakeRun(context.Context, domain.RunID, domain.MemberID) error { return nil }

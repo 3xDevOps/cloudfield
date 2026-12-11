@@ -496,8 +496,9 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       if (isTerminal(to)) {
         next.finished_at = time
         next.pending_inputs = []
-        // The server publishes no run.sleep that clears it for a session that ends.
+        // The server publishes no run.sleep that clears them for a session that ends.
         delete next.conversation_error
+        delete next.sandbox
       }
       if (!isTerminal(to)) {
         next.finished_at = null

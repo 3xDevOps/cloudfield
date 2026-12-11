@@ -580,6 +580,15 @@ type sidecar struct {
 	LoadError   string     `json:"load_error,omitempty"`
 	// Spare is what the next server takes a spare session up by.
 	Spare *spareRecord `json:"spare,omitempty"`
+	// Starting is the build of a new sandbox under way, written before the
+	// row is claimed for it. StartError is why the last build failed or was
+	// refused. PersonPaused is a person's pause, which outlives the sandbox.
+	// EndedBefore is how the session had ended before a resume reopened it,
+	// kept until a sandbox starts.
+	Starting     *startIntent `json:"starting,omitempty"`
+	StartError   string       `json:"start_error,omitempty"`
+	PersonPaused bool         `json:"person_paused,omitempty"`
+	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -696,6 +705,10 @@ func (e *supervised) sidecar() sidecar {
 		WakeError:           wakeError,
 		LoadError:           e.loadErr,
 		Spare:               e.spare.record(),
+		Starting:            e.starting,
+		StartError:          e.startErr,
+		PersonPaused:        e.personPaused,
+		EndedBefore:         e.endedBefore,
 	}
 }
 
@@ -827,6 +840,12 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 		slog.Warn("scheduler: remove sidecar failed", "run", run, "error", err)
 	}
 	s.releaseCoordination(run)
+	s.removeSandboxFiles(run)
+}
+
+// removeSandboxFiles removes what the server keeps for run's sandbox alone.
+// The session's record, coordination directory and mail stay.
+func (s *Scheduler) removeSandboxFiles(run domain.RunID) {
 	s.removeScratch(string(run))
 	s.removeAccountConfig(run)
 	if s.ompFront != nil {

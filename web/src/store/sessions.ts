@@ -5,7 +5,7 @@ import { needsInputPrefix, plainReason, stalledPrefix } from '@/lib/reasons'
 import { liveStateOf, showsSummary, stateLabel, stateTone } from '@/lib/status'
 import type { StreamState } from '@/lib/acp-stream'
 import type { BackgroundTask, SessionFrame, SessionItem, SessionRequest, SessionState, SessionStreamAck } from '@/lib/session-types'
-import type { Event, RoomMessage, RoomMessageState } from '@/lib/types'
+import type { Event, RoomCause, RoomMessage, RoomMessageState } from '@/lib/types'
 import type { ControlMetadata } from '@/routes/terminal/attach'
 import type { TakeoverSnapshot } from '@/routes/terminal/session'
 import type { RootStore } from '@/store'
@@ -400,10 +400,19 @@ export function agentQueued(m: RoomMessage): boolean {
   return m.state === 'sent' && m.agent_delivery === 'queued'
 }
 
-export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'behindTurnSince' | 'failure'> {
+const causeWord: Record<RoomCause, Delivery> = {
+  sandbox: 'Waits for the sandbox',
+  agent_not_running: 'Waits for the agent',
+  conversation_not_open: 'Waits for a conversation',
+}
+
+export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'cause' | 'deliverAfter' | 'behindTurnSince' | 'failure'> {
   const queued = agentQueued(m)
+  // The server keeps a message's cause after it is delivered.
+  const cause = queued ? m.cause : undefined
   return {
-    delivery: m.awaits_conversation ? 'Waits for a conversation' : queued ? 'Queued' : deliveryWord[m.state],
+    delivery: cause ? causeWord[cause] : m.awaits_conversation ? 'Waits for a conversation' : queued ? 'Queued' : deliveryWord[m.state],
+    cause,
     deliverAfter: m.state === 'queued' ? m.deliver_after : undefined,
     behindTurnSince: queued ? m.behind_turn_since : undefined,
     failure: m.failure?.message,

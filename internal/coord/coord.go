@@ -144,9 +144,6 @@ type Config struct {
 	// RetainsContainer reports whether a terminal run's retained container
 	// is still valid and owns its coordination assets.
 	RetainsContainer func(context.Context, domain.RunID) bool
-	// Relaunchable reports whether a finished run's owner can still reopen
-	// it. Nil says of every run that it cannot be.
-	Relaunchable func(*domain.Run) bool
 	// Mail persists the mailbox.
 	Mail store.MessageStore
 	// Bus carries the radar's overlap changes in and

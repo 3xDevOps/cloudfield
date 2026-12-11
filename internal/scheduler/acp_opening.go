@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -29,8 +31,11 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 		return err
 	}
 	d.s.mu.Lock()
-	moved := entry.accountSwap != nil
+	moved, build := entry.accountSwap != nil, entry.starting
 	d.s.mu.Unlock()
+	if !moved && build != nil {
+		return d.startRebuilt(ctx, entry, build.Reopened)
+	}
 	if !moved {
 		// A Background run takes no prompt, so nothing waits on its launch
 		// returning early.
@@ -48,6 +53,42 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 	} else if err != nil {
 		d.disconnected(entry, err)
 	}
+	return nil
+}
+
+func (d *acpDriver) takeRebuilt(run domain.RunID) (gitengine.Reopened, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	reopened, built := d.rebuilt[run]
+	delete(d.rebuilt, run)
+	return reopened, built
+}
+
+// startRebuilt opens the conversation of entry's session in the sandbox
+// built for it anew, never as a launch's first. Restoring the one the
+// session records is required: a restore that fails leaves the sandbox up
+// with no conversation open, for a person's choice. One that went with the
+// earlier sandbox is forgotten first, so a session that had a turn gets a
+// new one with a brief. The conversation that opens, now or at a person's
+// choice, is told of the new sandbox, whose checkouts are as reopened says,
+// with the next prompt it takes.
+func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopened gitengine.Reopened) error {
+	run, err := d.s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("load session: %w", err)
+	}
+	d.s.mu.Lock()
+	session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+	d.s.mu.Unlock()
+	if profile, _ := harness.Lookup(run.Harness); session != "" && d.s.wentWithSandbox(run, profile) {
+		if err = d.s.forgetLost(ctx, entry, run, session); err != nil {
+			return err
+		}
+	}
+	d.mu.Lock()
+	d.rebuilt[entry.runID] = reopened
+	d.mu.Unlock()
+	d.connect(ctx, entry, openRestore)
 	return nil
 }
 

@@ -27,7 +27,7 @@ func TestResumeNamesTheTwoChoicesForAConversationNotRestored(t *testing.T) {
 		named("  cloudfield session conversation r1 retry    # asks the agent to restore it again\n") +
 		named("  cloudfield session conversation r1 new    # starts another in its place; the earlier one cannot be continued\n")
 	var out bytes.Buffer
-	if err := resumeRun(c, &out, "r1"); err != nil || out.String() != "session r1 needs-attention\n"+want {
+	if err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"}); err != nil || out.String() != "session r1 needs-attention\n"+want {
 		t.Fatalf("resume printed %q (%v), want the session, then\n%s", out.String(), err, want)
 	}
 
@@ -35,7 +35,7 @@ func TestResumeNamesTheTwoChoicesForAConversationNotRestored(t *testing.T) {
 	resume.err = &protocol.Error{Code: protocol.CodeInvalidState, Message: "invalid state: session is not paused"}
 	resume.mu.Unlock()
 	out.Reset()
-	if err := resumeRun(c, &out, "r1"); err == nil || !strings.Contains(err.Error(), "session is not paused") || out.String() != want {
+	if err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"}); err == nil || !strings.Contains(err.Error(), "session is not paused") || out.String() != want {
 		t.Fatalf("refused resume printed %q (%v), want the refusal and\n%s", out.String(), err, want)
 	}
 
@@ -44,7 +44,7 @@ func TestResumeNamesTheTwoChoicesForAConversationNotRestored(t *testing.T) {
 	resume.err = &protocol.Error{Code: protocol.CodeDenied, Message: "run.resume: permission denied: session is protected: only its owner or an admin may steer"}
 	resume.mu.Unlock()
 	out.Reset()
-	if err := resumeRun(c, &out, "r1"); err == nil || !strings.Contains(err.Error(), "session is protected") || out.String() != "conversation not restored: "+lostConversation+"\n" {
+	if err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"}); err == nil || !strings.Contains(err.Error(), "session is protected") || out.String() != "conversation not restored: "+lostConversation+"\n" {
 		t.Fatalf("denied resume printed %q (%v), want the denial and the agent's error without the commands", out.String(), err)
 	}
 }
@@ -164,7 +164,7 @@ func TestResumeSaysWhatItDidToAStandardSession(t *testing.T) {
 			protocol.MethodRunGet:    reads(tc.before, tc.after),
 		})
 		var out bytes.Buffer
-		if err := resumeRun(c, &out, "r1"); err != nil || out.String() != tc.want {
+		if err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"}); err != nil || out.String() != tc.want {
 			t.Errorf("%s: resume printed %q (%v), want %q", tc.name, out.String(), err, tc.want)
 		}
 	}
@@ -204,7 +204,9 @@ func TestARefusedStartPrintsTheServersReasonAndTheWaysOn(t *testing.T) {
 	} {
 		refused := &fakeReply{err: &protocol.Error{Code: protocol.CodeInvalidState, Message: tc.refusal}}
 		for name, call := range map[string]func(*protocol.Client, *bytes.Buffer) error{
-			"resume": func(c *protocol.Client, w *bytes.Buffer) error { return resumeRun(c, w, "r1") },
+			"resume": func(c *protocol.Client, w *bytes.Buffer) error {
+				return resumeRun(c, w, protocol.RunResumeParams{RunID: "r1"})
+			},
 			"session conversation new": func(c *protocol.Client, w *bytes.Buffer) error {
 				return openConversation(c, w, "r1", protocol.RunConversationNew)
 			},

@@ -2,8 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement, Fragment } from 'react'
 import { CommandPalette } from '@/components/palette'
 import { ThemeEffect } from '@/components/theme'
+import { runCommands, type Command, type CommandDeps, type RunCommandContext } from '@/lib/commands'
+import type { Run } from '@/lib/types'
 import { createRootStore, useStore } from '@/store'
-import { alice, serverInfo, workspace } from '@/test/fixtures'
+import { toRecord } from '@/store/runs'
+import { alice, bob, fakeApi, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async () => {
   // Vitest hoists this factory before static imports; load its fixture after hoisting.
@@ -76,4 +79,95 @@ it('changes and persists appearance through explicit palette choices on a server
   expect(root.classList.contains('dark')).toBe(true)
   expect(root.dataset.theme).toBe('dark')
   expect(createRootStore().getState().theme).toBe('system')
+})
+
+describe('Resume', () => {
+  const cap = { hasMethod: () => true, hasLocal: () => false, hasWS: () => true }
+  const commands = (over: Partial<Run>, ctx: Partial<RunCommandContext> = {}) =>
+    runCommands({ run: toRecord(run(over)), paused: false, cap, members: {}, self: { id: bob.id, role: 'collaborator' }, ...ctx })
+  const find = (list: Command[], id: string) => list.find((command) => command.id === id)
+  const perform = async (command: Command | undefined) => {
+    const deps = { api: fakeApi() } as unknown as CommandDeps
+    await command!.perform(deps)
+    return deps.api
+  }
+  const server = (features: string[], runs: Run[] = []) =>
+    useStore.setState({ info: { ...serverInfo, features }, runs: Object.fromEntries(runs.map((r) => [r.id, toRecord(r)])) })
+  let previous = useStore.getState()
+  beforeEach(() => { previous = useStore.getState() })
+  afterEach(() => useStore.setState(previous))
+  const ended = { member_id: bob.id, mode: 'tui', status: 'abandoned', reason: 'closed' } as const
+
+  it('reopens every ended interactive session the viewer may steer, kept sandbox or not', async () => {
+    server(['sandbox'])
+    for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted'] as const) {
+      for (const mode of ['tui', 'acp'] as const) {
+        const api = await perform(find(commands({ ...ended, status, mode }), 'resume'))
+        expect(api.runResume).toHaveBeenCalledWith('run_1')
+        expect(api.runRelaunch).not.toHaveBeenCalled()
+      }
+    }
+    expect(find(commands({ ...ended, mode: 'headless' }), 'resume')).toBeUndefined()
+    expect(find(commands(ended, { self: { id: vera.id, role: 'viewer' } }), 'resume')).toBeUndefined()
+  })
+
+  it('reopens only a kept sandbox, through run.relaunch, on a server without the sandbox feature', async () => {
+    server([])
+    const api = await perform(find(commands({ ...ended, container_retained_until: '2026-10-18T23:34:23Z' }), 'resume'))
+    expect(api.runRelaunch).toHaveBeenCalledWith('run_1')
+    expect(api.runResume).not.toHaveBeenCalled()
+    expect(find(commands(ended), 'resume')).toBeUndefined()
+    expect(find(commands({ ...ended, container_retained_until: '2026-10-18T23:34:23Z', cleanup_pending: true }), 'resume')).toBeUndefined()
+  })
+
+  it('resumes an open session with no sandbox, and none whose sandbox is starting', async () => {
+    server(['sandbox'])
+    const open = { member_id: bob.id, status: 'needs-attention' } as const
+    const resume = find(commands({ ...open, sandbox: { state: 'none', error: 'setup script exited 1' } }), 'resume')
+    expect(resume?.predict).toBeUndefined()
+    expect((await perform(resume)).runResume).toHaveBeenCalledWith('run_1')
+    expect(find(commands({ ...open, sandbox: { state: 'starting', step: 'Running setup' } }), 'resume')).toBeUndefined()
+  })
+
+  it('asks how to resume a subsession whose parent ended: on its own, or with its parent', async () => {
+    const parent = run({ ...ended, id: 'run_0', title: 'Ship the parser' })
+    server(['sandbox'], [parent])
+    const child = { ...ended, parent_run_id: 'run_0' }
+    const list = commands(child)
+    expect(find(list, 'resume')).toBeUndefined()
+    const alone = find(list, 'resume-detached')
+    expect(alone?.confirm?.body).toContain('Ship the parser')
+    expect((await perform(alone)).runResume).toHaveBeenCalledWith('run_1', { detach: true })
+    const both = await perform(find(list, 'resume-with-parent'))
+    expect(vi.mocked(both.runResume).mock.calls).toEqual([['run_0'], ['run_1']])
+
+    expect(find(commands({ ...child, detached: true }), 'resume')).toBeDefined()
+    server(['sandbox'], [{ ...parent, status: 'needs-attention' }])
+    expect(find(commands(child), 'resume')).toBeDefined()
+    server([], [parent])
+    expect(find(commands({ ...child, container_retained_until: '2026-10-18T23:34:23Z' }), 'resume')).toBeDefined()
+  })
+
+  it('offers only Resume on its own for a subsession whose parent the dashboard does not hold, such as a deleted one', async () => {
+    server(['sandbox'])
+    const list = commands({ ...ended, parent_run_id: 'run_0' })
+    expect(find(list, 'resume')).toBeUndefined()
+    expect(find(list, 'resume-with-parent')).toBeUndefined()
+    const alone = find(list, 'resume-detached')
+    expect(alone?.confirm?.body).toContain('run_0')
+    expect((await perform(alone)).runResume).toHaveBeenCalledWith('run_1', { detach: true })
+  })
+
+  it('promises in Kill and Free sandbox a Resume only where one follows the removed sandbox', () => {
+    const body = (id: string, over: Partial<Run>) => find(commands(over), id)?.confirm?.body
+    const live = { member_id: bob.id, mode: 'tui', status: 'running' } as const
+    const retained = { ...ended, container_retained_until: '2026-10-18T23:34:23Z' }
+    server(['sandbox'])
+    expect(body('kill', live)).toContain('Resume starts a new sandbox')
+    expect(body('kill', { ...live, mode: 'headless' })).toContain('cannot be reopened')
+    expect(body('release', retained)).toContain('Resume starts a new sandbox')
+    server([])
+    expect(body('kill', live)).toContain('cannot be reopened')
+    expect(body('release', retained)).toContain('cannot be reopened')
+  })
 })

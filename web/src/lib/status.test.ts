@@ -180,6 +180,19 @@ describe('run presentation', () => {
     expect(stateName(failed)).toBe('Disconnected')
   })
 
+  it("reads Starting with the step while a session's sandbox starts, and the real error once the start failed", () => {
+    const resumed = { status: 'needs-attention', state: 'waiting' } as const
+    const starting = shown({ ...resumed, sandbox: { state: 'starting', step: 'Running setup' } })
+    expect(stateLine(starting)).toBe('Starting · Running setup')
+    expect(groupOf(starting)).toBe('working')
+    expect(stateLine(shown({ ...resumed, sandbox: { state: 'starting', step: 'Starting sandbox' } }))).toBe('Starting')
+    expect(stateLine(shown({ ...resumed, sandbox: { state: 'starting' } }))).toBe('Starting')
+    const failed = shown({ ...resumed, sandbox: { state: 'none', error: 'setup script exited 1' } })
+    expect(stateLine(failed)).toBe('Agent not running · Sandbox did not start: setup script exited 1')
+    expect(failed.next).toBe('Resume the session to try again.')
+    expect(groupOf(failed)).toBe('working')
+  })
+
   it('reads a reported success as Finished: review, never Needs you, until the owner answers it', () => {
     const ready = shown({ status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
     expect(ready).toEqual({ state: 'ready', reason: 'Agent reported success', next: 'Mark it complete, or send a message to keep going.' })

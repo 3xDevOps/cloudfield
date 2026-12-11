@@ -102,6 +102,40 @@ func TestEnhancedSupport(t *testing.T) {
 	}
 }
 
+// Each CLI reads the prompt from its own place on the resume command line;
+// one with no place for it gets the command without it.
+func TestResumeCommandCarriesAPromptWhereTheAgentTakesOne(t *testing.T) {
+	tests := []struct {
+		agent, prompt string
+		want          []string
+	}{
+		{"claude", "go on", []string{"claude", "--dangerously-skip-permissions", "--resume", "s1", "--model", "m", "--effort", "high", "go on"}},
+		{"codex", "go on", []string{"codex", "resume", "s1", "--model", "m", "-c", "model_reasoning_effort=high", "go on"}},
+		{"omp", "go on", []string{"omp", "--auto-approve", "--resume=s1", "--model=m", "--thinking=high", "go on"}},
+		{"omp", "", []string{"omp", "--auto-approve", "--resume=s1", "--model=m", "--thinking=high"}},
+		{"opencode", "go on", []string{"opencode", "--session=s1", "--model", "m"}},
+	}
+	for _, tt := range tests {
+		p, _ := Lookup(tt.agent)
+		effort := "high"
+		if tt.agent == "opencode" {
+			effort = ""
+		}
+		if got := p.ResumeCommand("s1", tt.prompt, "m", effort); !slices.Equal(got, tt.want) {
+			t.Errorf("%s ResumeCommand(%q) = %q, want %q", tt.agent, tt.prompt, got, tt.want)
+		}
+	}
+	var takes []string
+	for _, p := range Profiles() {
+		if p.ResumeTakesPrompt() {
+			takes = append(takes, p.Name)
+		}
+	}
+	if want := []string{"claude", "codex", "omp"}; !slices.Equal(takes, want) {
+		t.Errorf("agents whose resume takes a prompt = %v, want %v", takes, want)
+	}
+}
+
 func TestInstallCommand(t *testing.T) {
 	claude, _ := Lookup("claude")
 	if got := claude.InstallCommand(false); got != claude.InstallScript {

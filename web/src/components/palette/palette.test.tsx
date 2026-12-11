@@ -679,8 +679,8 @@ describe('command palette', () => {
       expect(api.runKill).not.toHaveBeenCalled()
     })
 
-    it('offers no Relaunch by "restart" on a live session', async () => {
-      expect(await search('restart')).not.toContain('Relaunch')
+    it('offers no Resume by "restart" on a live session', async () => {
+      expect(await search('restart')).not.toContain('Resume session')
     })
 
     it('offers Kill session by "stop" only with a session in view', async () => {
@@ -962,7 +962,7 @@ describe('command palette', () => {
     await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith(done.id, true))
   })
 
-  it('offers Reopen only on a retained TUI Done run', async () => {
+  it('finds Resume on an ended session by "restart"', async () => {
     useStore.setState({
       runs: {
         [active.id]: toRecord(
@@ -970,6 +970,7 @@ describe('command palette', () => {
             status: 'merged',
             mode: 'tui',
             reason: 'closed; retained container',
+            container_retained_until: '2030-01-01T00:00:00Z',
           }),
         ),
       },
@@ -985,7 +986,7 @@ describe('command palette', () => {
     await userEvent.type(await screen.findByRole('combobox'), 'restart')
     expect(api.runRelaunch).not.toHaveBeenCalled()
 
-    fireEvent.click(await screen.findByText('Relaunch'))
+    fireEvent.click(await screen.findByText('Resume session'))
 
     await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith('run_1'))
   })

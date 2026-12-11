@@ -34,8 +34,8 @@ export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 're
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
 
-/** The run's `cause` from the server, or `agent-start` while the open session's agent has not started. */
-export type StateCause = RunStatusCause | 'agent-start'
+/** The run's `cause` from the server, `agent-start` while the open session's agent has not started, or `sandbox-start` while its sandbox starts. */
+export type StateCause = RunStatusCause | 'agent-start' | 'sandbox-start'
 
 export interface RunPresentation {
   state: PresentationState
@@ -119,6 +119,9 @@ const stateNext: Partial<Record<PresentationState, string>> = {
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
+  // The first step, "Starting sandbox", only repeats the state's name.
+  if (run.sandbox?.state === 'starting') return { state: 'working', reason: run.sandbox.step && run.sandbox.step !== 'Starting sandbox' ? run.sandbox.step : 'Starting', next: 'A message you send now is delivered once it is up.', cause: 'sandbox-start' }
+  if (run.sandbox?.state === 'none' && run.sandbox.error) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
@@ -242,12 +245,19 @@ export function stateWords(
 }
 
 export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): string {
-  if (cause === 'agent-start') return 'Starting'
+  if (cause === 'agent-start' || cause === 'sandbox-start') return 'Starting'
   return state === 'ended' && cause === 'wait-expired' ? 'Stale wait' : stateLabel[state]
 }
 
-/** A session header's state name: an Enhanced session's sandbox is fine when only the conversation is missing. */
-export function headerStateName(run: Pick<RunRecord, 'mode' | 'conversation_error'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
+/**
+ * A session header's state name: an open session with no sandbox says so, and an Enhanced session's sandbox is fine when
+ * only the conversation is missing.
+ */
+export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
+  if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
+    if (run.sandbox.error) return 'Sandbox did not start'
+    return run.sandbox.released_at ? `No sandbox since ${clockTime(run.sandbox.released_at)}` : 'No sandbox'
+  }
   return run.conversation_error && !agentNotRunning(run) && shown.state === 'disconnected' ? 'Conversation not restored' : stateName(shown)
 }
 
@@ -270,6 +280,7 @@ const causeWords: Record<string, string> = {
   human: 'a request waits on a person',
   disconnect: 'the agent exited',
   'agent-start': 'the session opened before its agent started',
+  'sandbox-start': 'its sandbox is starting',
 }
 
 /**

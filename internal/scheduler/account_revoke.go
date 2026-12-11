@@ -148,7 +148,8 @@ func (s *Scheduler) RevokeLogin(login domain.Account) {
 
 // leaveRevokedAccounts starts a move off its account for every live run
 // match selects, nil for every one, whose owner or home member may no longer
-// use that account.
+// use that account. A run with no sandbox mounts no login, so it has nothing
+// to move; the start of its next sandbox checks again (leaveIfRevoked).
 func (s *Scheduler) leaveRevokedAccounts(ctx context.Context, match func(*domain.Run) bool) {
 	runs, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
@@ -158,8 +159,9 @@ func (s *Scheduler) leaveRevokedAccounts(ctx context.Context, match func(*domain
 	for _, run := range runs {
 		s.mu.Lock()
 		entry := s.runs[run.ID]
+		none := entry != nil && entry.noSandbox()
 		s.mu.Unlock()
-		if entry == nil || (match != nil && !match(run)) {
+		if entry == nil || none || (match != nil && !match(run)) {
 			continue
 		}
 		revoked, err := s.accountRevoked(ctx, run)
@@ -209,6 +211,21 @@ func (s *Scheduler) resolveRunAccount(ctx context.Context, run *domain.Run) erro
 		return nil
 	}
 	return fallback.LoginShared(ctx, s.cfg.Store, run.Account(), run.Harness)
+}
+
+// checkAccountShare refuses the start of a sandbox for run on another
+// member's account once the share or the login it starts on is gone.
+func (s *Scheduler) checkAccountShare(ctx context.Context, run *domain.Run) error {
+	if run.AccountMember() == run.HomeMember() {
+		return nil
+	}
+	if err := s.resolveRunAccount(ctx, run); err != nil {
+		return fmt.Errorf("check the account share: %w", err)
+	}
+	if err := fallback.ResolveLoginUse(ctx, s.cfg.Store, run.HomeMember(), run.Account(), run.Harness, runWorkspaces(run)); err != nil {
+		return fmt.Errorf("check the account share: %w", err)
+	}
+	return nil
 }
 
 // checkRunReach refuses the run when its launcher or the member whose home

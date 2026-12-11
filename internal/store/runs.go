@@ -175,6 +175,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		statusChangedAt       *int64
 		reviewChangedAt       *int64
 		oldestUnacked         *int64
+		sandboxReleasedAt     *int64
 		fallbackOrder         string
 	)
 	if err := row.Scan(&r.ID, &r.WorkspaceID, &r.MemberID, &r.AccountMemberID, &r.HomeMemberID, &r.Task, &r.Harness,
@@ -184,7 +185,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &r.UnansweredQuestions,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
 		return nil, err
@@ -195,6 +196,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 	r.CreatedAt = decodeTime(createdAt)
 	r.StartedAt = decodeTimePtr(startedAt)
 	r.FinishedAt = decodeTimePtr(finishedAt)
+	r.SandboxReleasedAt = decodeTimePtr(sandboxReleasedAt)
 	r.OldestUnackedAt = decodeTimePtr(oldestUnacked)
 	if lastCommitAt != nil {
 		r.LastCommitAt = decodeTime(*lastCommitAt)
@@ -214,7 +216,7 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at`
 
 // runSnapshotQuery returns one grouped query for a snapshot of the runs in
 // table, visible_runs or runs. Questions with a denied/cancelled state are
@@ -393,6 +395,27 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 // increases when status, reason or activity changes; r.StatusSeq is set to
 // the stored value.
 func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: update session: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if !r.Status.Terminal() {
+		if err = reopenWithinLimit(ctx, tx, r.ID); err != nil {
+			return fmt.Errorf("store: update session: %w", err)
+		}
+	}
+	if err = updateRun(ctx, tx, r); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: update session: commit: %w", err)
+	}
+	return nil
+}
+
+// updateRun is UpdateRun's write in tx, without the live session limit.
+func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	if err := validateRun(r, "update"); err != nil {
 		return err
 	}
@@ -433,16 +456,6 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 	if statusChangedAt != nil {
 		changed = *statusChangedAt
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: update session: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if !r.Status.Terminal() {
-		if err = reopenWithinLimit(ctx, tx, r.ID); err != nil {
-			return fmt.Errorf("store: update session: %w", err)
-		}
-	}
 	if err = recordTransition(ctx, tx, r.ID, r.Status, r.Reason, activity, changed, now); err != nil {
 		return fmt.Errorf("store: update session: %w", err)
 	}
@@ -477,9 +490,6 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 	}
 	if err := endAutoAllow(ctx, tx, r.ID, r.Status); err != nil {
 		return fmt.Errorf("store: update session: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: update session: commit: %w", err)
 	}
 	return nil
 }

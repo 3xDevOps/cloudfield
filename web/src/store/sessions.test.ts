@@ -25,6 +25,15 @@ describe('session rows', () => {
     expect(deliveryOf({ ...held, awaits_conversation: true }).delivery).toBe('Waits for a conversation')
   })
 
+  it('words a held message by its cause, and keeps the cause only while it waits', () => {
+    const held = roomMessage({ id: 'msg_1', kind: 'steer_request', state: 'sent', agent_delivery: 'queued' })
+    expect(deliveryOf({ ...held, cause: 'sandbox' })).toMatchObject({ delivery: 'Waits for the sandbox', cause: 'sandbox' })
+    expect(deliveryOf({ ...held, cause: 'agent_not_running' })).toMatchObject({ delivery: 'Waits for the agent', cause: 'agent_not_running' })
+    expect(deliveryOf({ ...held, cause: 'conversation_not_open' })).toMatchObject({ delivery: 'Waits for a conversation', cause: 'conversation_not_open' })
+    expect(deliveryOf({ ...held, cause: 'sandbox', agent_delivery: 'delivered' })).toMatchObject({ delivery: 'Sent', cause: undefined })
+    expect(deliveryOf({ ...held, cause: 'sandbox', state: 'cancelled' })).toMatchObject({ delivery: 'Cancelled', cause: undefined })
+  })
+
 
   it('folds consecutive tool calls into one closed block of verb-first steps', () => {
     const events = [

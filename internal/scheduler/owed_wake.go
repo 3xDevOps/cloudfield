@@ -282,7 +282,7 @@ func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) str
 // item stays true. Caller holds s.mu.
 func (e *supervised) applyOwedWake(o owedWake, read bool, now time.Time) {
 	switch {
-	case e.paused && e.asleepSince.IsZero(), read && o.held && o.turn.Equal(e.turnStartedAt) && o.parked.Equal(e.parkedSince),
+	case e.paused && e.asleepSince.IsZero(), e.personPaused, read && o.held && o.turn.Equal(e.turnStartedAt) && o.parked.Equal(e.parkedSince),
 		// A state the rule does not replace, such as a disconnected agent,
 		// is one no wake reaches: leaving it is when a wake is tried.
 		e.stalled == "" && !owedWakeShows(e.activity):

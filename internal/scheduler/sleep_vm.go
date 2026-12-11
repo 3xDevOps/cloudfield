@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +28,9 @@ type woke struct {
 	restored bool
 	running  bool
 	held     bool
+	// thawed is a kept Standard container a failed resume left frozen,
+	// thawed with every process it had.
+	thawed bool
 	// restoreErr is why a VM's saved state could not be restored, so it
 	// started again from its disks.
 	restoreErr error
@@ -521,15 +523,13 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 // setBootCommand replaces the command entry's VM runs when it next starts
 // from its disk, which was its launch command with the task: a bare shell
 // for an Enhanced session, whose agent the server starts, and for a Standard
-// one the agent's terminal on the conversation it reported, when Cloudfield
-// can bring that back (conversationReturns), or else a login shell under a
-// line that says why no agent runs. It notes in how what becomes of the
-// conversation, and on entry whether that terminal loads an idle wake and
-// why no agent runs. The agent's terminal is an open: its command carries
-// the one pack it resolves, which the caller finishes once the VM starts.
+// one what terminalBoot chooses. It notes in how what becomes of the
+// conversation, and on entry whether that terminal loads an idle wake. The
+// agent's terminal is an open: its command carries the one pack it
+// resolves, which the caller finishes once the VM starts.
 func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver runtime.SaveRuntime, how *woke) (_ *standardOpen, err error) {
 	s.mu.Lock()
-	cid, mode, session := entry.containerID, entry.launchMode, entry.agentSessionID
+	cid, mode := entry.containerID, entry.launchMode
 	s.mu.Unlock()
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err != nil {
@@ -544,45 +544,31 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	if err != nil {
 		return nil, err
 	}
-	session = cmp.Or(session, run.HarnessSessionID)
-	returns, why := conversationReturns(profile, run.Harness, session)
-	if ctx.Value(shellWake{}) != nil {
-		returns, why = false, "a new conversation was asked for"
+	argv, opened, shell, err := s.terminalBoot(ctx, entry, run, profile, "")
+	if err != nil {
+		return nil, err
 	}
-	if !returns {
-		if err = saver.SetCommand(ctx, cid, wrapShell(dir, shellNotice(run.Harness, session, why))); err != nil {
-			return nil, err
-		}
-		how.shell = why
+	if shell != "" {
 		s.mu.Lock()
-		entry.idleWake = false
+		how.shell = entry.conversationErr
 		s.mu.Unlock()
-		s.setConversationError(entry, why, false)
-		return nil, nil
+		return nil, saver.SetCommand(ctx, cid, wrapShell(dir, shell))
 	}
-	how.unproven = true
-	c := s.coordinationSeam()
-	var opened *standardOpen
-	if c != nil {
-		if opened, err = s.openStandard(ctx, run, profile); err != nil {
-			return nil, err
+	defer func() {
+		if err != nil {
+			s.finishStandard(ctx, entry, opened, err)
 		}
-		defer func() {
-			if err != nil {
-				s.finishStandard(ctx, entry, opened, err)
-			}
-		}()
+	}()
+	how.unproven = true
+	// As a launch without coordination, which adds nothing to the command.
+	boot := nextCommand("", dir, argv, nil)
+	var idleWake bool
+	if c := s.coordinationSeam(); c != nil {
 		unlock := s.lockPackFiles(entry.runID)
 		defer unlock()
 		if err = s.standingPack(ctx, opened); err != nil {
 			return nil, err
 		}
-	}
-	argv := profile.ResumeCommand(session, run.Model, run.Effort)
-	// As a launch without coordination, which adds nothing to the command.
-	boot := nextCommand("", dir, argv, nil)
-	var idleWake bool
-	if c != nil {
 		sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
 		var files map[string][]byte
 		if boot, files, _, idleWake, err = sw.terminalScript(ctx, opened, "", argv, run.Model); err != nil {

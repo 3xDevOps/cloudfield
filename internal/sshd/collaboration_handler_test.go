@@ -22,6 +22,9 @@ import (
 )
 
 type handlerRoomService struct {
+	tookBack          string
+	takeBackResult    *store.RoomMessage
+	takeBackErr       error
 	listPage          *store.RoomMessagePage
 	status            collab.Status
 	postResult        collab.Result
@@ -82,6 +85,11 @@ func (f *handlerRoomService) Protect(_ context.Context, run domain.RunID, _ doma
 	return nil
 }
 
+func (f *handlerRoomService) TakeBack(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, id string, by domain.MemberID) (*store.RoomMessage, error) {
+	f.tookBack = id + ":" + string(by)
+	return f.takeBackResult, f.takeBackErr
+}
+
 type persistentRoomService struct {
 	db   store.Store
 	last collab.MessageInput
@@ -123,6 +131,13 @@ func (f *persistentRoomService) Resolve(ctx context.Context, id string, by domai
 
 func (f *persistentRoomService) Protect(ctx context.Context, run domain.RunID, _ domain.MemberID) error {
 	return f.db.SetRunProtected(ctx, run, true)
+}
+
+func (f *persistentRoomService) TakeBack(ctx context.Context, _ domain.WorkspaceID, _ domain.RunID, id string, by domain.MemberID) (*store.RoomMessage, error) {
+	if err := f.db.TakeBackRoomMessage(ctx, id, by, time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	return f.db.GetRoomMessage(ctx, id)
 }
 
 type handlerEvidenceService struct {

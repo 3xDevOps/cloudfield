@@ -384,7 +384,7 @@ func TestArgvModel(t *testing.T) {
 			[]string{"opencode", "--model", "anthropic/claude-sonnet-4-5", "--prompt=do it"}},
 		{"appended without a task", Argv(claude.TUIArgs, "", claude.LaunchArgs("opus", "")),
 			[]string{"claude", "--dangerously-skip-permissions", "--model", "opus"}},
-		{"appended to resume", claude.ResumeCommand("s1", "opus", ""),
+		{"appended to resume", claude.ResumeCommand("s1", "", "opus", ""),
 			[]string{"claude", "--dangerously-skip-permissions", "--resume", "s1", "--model", "opus"}},
 	}
 	for _, tt := range tests {
@@ -407,7 +407,7 @@ func TestArgvEffort(t *testing.T) {
 			[]string{"claude", "--dangerously-skip-permissions", "--model", "opus", "--effort", "high", "do it"}},
 		{"claude appended without a task", Argv(claude.TUIArgs, "", claude.LaunchArgs("", "max")),
 			[]string{"claude", "--dangerously-skip-permissions", "--effort", "max"}},
-		{"claude appended to resume", claude.ResumeCommand("s1", "", "low"),
+		{"claude appended to resume", claude.ResumeCommand("s1", "", "", "low"),
 			[]string{"claude", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low"}},
 		{"claude before a headless resume's prompt", claude.HeadlessResumeCommand("s1", "go on", "", "low"),
 			[]string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low", "go on"}},
@@ -419,7 +419,7 @@ func TestArgvEffort(t *testing.T) {
 			[]string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=xhigh", "do it"}},
 		{"codex appended without a task", Argv(codex.TUIArgs, "", codex.LaunchArgs("", "low")),
 			[]string{"codex", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=low"}},
-		{"codex appended to resume", codex.ResumeCommand("s1", "gpt-5", "high"),
+		{"codex appended to resume", codex.ResumeCommand("s1", "", "gpt-5", "high"),
 			[]string{"codex", "resume", "s1", "--model", "gpt-5", "-c", "model_reasoning_effort=high"}},
 		{"copilot before a prompt flag", Argv(copilot.HeadlessArgs, "do it", copilot.LaunchArgs("", "high")),
 			[]string{"copilot", "--allow-all", "--reasoning-effort", "high", "--prompt=do it"}},

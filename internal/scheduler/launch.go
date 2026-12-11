@@ -6,17 +6,17 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -547,52 +547,54 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		s.keepLaunchHold(run.ID, release)
 		defer s.dropLaunchHold(run.ID)
 	}
-	unlockCaches := sync.OnceFunc(s.lockRunCaches(run.HomeMember(), run.AccountMember()))
-	defer unlockCaches()
-	runtime.Step(ctx, "cache_lock")
-	plan, err := s.runPlan(ctx, entry, run, ws, actor, profile)
-	if err != nil {
+	var (
+		plan   *EnvironmentPlan
+		billed string
+		perUse bool
+	)
+	driver, err := s.startSandbox(ctx, entry, run, actor, profile, argv, nil, func() (*EnvironmentPlan, error) {
+		p, planErr := s.runPlan(ctx, entry, run, ws, actor, profile)
+		if planErr != nil {
+			return nil, planErr
+		}
+		// A share or workspace grant revoked since admission is refused here,
+		// before any agent starts; leaveIfRevoked covers a revoke after.
+		if planErr = s.checkRunReach(ctx, run); planErr != nil {
+			return nil, fmt.Errorf("check workspace access: %w", planErr)
+		}
+		if planErr = s.checkAccountShare(ctx, run); planErr != nil {
+			return nil, planErr
+		}
+		if entry.spare != nil {
+			// Before the start adds what is the run's own to the plan. An
+			// update of the agent would change what the claim compares.
+			spec, specErr := s.specDigest(ctx, run, actor, p)
+			if specErr != nil {
+				return nil, specErr
+			}
+			s.mu.Lock()
+			entry.spare.spec = spec
+			s.mu.Unlock()
+		} else {
+			s.updateHarness(run, p, profile)
+		}
+		// Recorded before coordination is provisioned, because the co-author
+		// list written there already leaves this address out: the agent's own
+		// commits carry it, so telling the agent to credit it would make it
+		// its own co-author.
+		s.mu.Lock()
+		entry.gitAuthorEmail = actor.GitIdentity().Email
+		entry.egress = p.Egress
+		s.mu.Unlock()
+		if billed, perUse = s.billedPerUse(ctx, run.HomeMember(), run.Account(), run.Harness); perUse && run.ACP {
+			s.acp.switchNotice(run.ID, "info", "Billed per use", billed)
+		}
+		plan = p
+		return p, nil
+	})
+	if plan == nil {
 		return err
 	}
-	// A share or workspace grant revoked since admission is refused here,
-	// before any agent starts; leaveIfRevoked covers a revoke after.
-	if err = s.checkRunReach(ctx, run); err != nil {
-		return fmt.Errorf("check workspace access: %w", err)
-	}
-	if run.AccountMember() != run.HomeMember() {
-		if err = s.resolveRunAccount(ctx, run); err != nil {
-			return fmt.Errorf("check the account share: %w", err)
-		}
-		if err = fallback.ResolveLoginUse(ctx, s.cfg.Store, run.HomeMember(), run.Account(), run.Harness, runWorkspaces(run)); err != nil {
-			return fmt.Errorf("check the account share: %w", err)
-		}
-	}
-	if entry.spare != nil {
-		// Before the start adds what is the run's own to the plan. An
-		// update of the agent would change what the claim compares.
-		spec, specErr := s.specDigest(ctx, run, actor, plan)
-		if specErr != nil {
-			return specErr
-		}
-		s.mu.Lock()
-		entry.spare.spec = spec
-		s.mu.Unlock()
-	} else {
-		s.updateHarness(run, plan, profile)
-	}
-	// Recorded before coordination is provisioned, because the co-author
-	// list written there already leaves this address out: the agent's own
-	// commits carry it, so telling the agent to credit it would make it
-	// its own co-author.
-	s.mu.Lock()
-	entry.gitAuthorEmail = actor.GitIdentity().Email
-	entry.egress = plan.Egress
-	s.mu.Unlock()
-	billed, perUse := s.billedPerUse(ctx, run.HomeMember(), run.Account(), run.Harness)
-	if perUse && run.ACP {
-		s.acp.switchNotice(run.ID, "info", "Billed per use", billed)
-	}
-	driver, err := s.startRunContainer(ctx, entry, run, actor, argv, profile, plan, unlockCaches, nil)
 	if err != nil {
 		canRetry := func() bool {
 			s.mu.Lock()
@@ -607,12 +609,15 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 			}
 			entry.runUser = ""
 			s.mu.Unlock()
-			retry, planErr := s.runPlan(ctx, entry, run, ws, older, profile)
-			if planErr != nil {
-				return nil, planErr
-			}
-			var startErr error
-			driver, startErr = s.startRunContainer(ctx, entry, run, actor, argv, profile, retry, unlockCaches, nil)
+			var (
+				retry    *EnvironmentPlan
+				startErr error
+			)
+			driver, startErr = s.startSandbox(ctx, entry, run, actor, profile, argv, nil, func() (*EnvironmentPlan, error) {
+				var planErr error
+				retry, planErr = s.runPlan(ctx, entry, run, ws, older, profile)
+				return retry, planErr
+			})
 			return retry, startErr
 		})
 		if err != nil {
@@ -705,8 +710,10 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 // A Standard move gives move's pack.
 func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, run *domain.Run, actor *domain.Member, argv []string, profile harness.Profile, plan *EnvironmentPlan, unlockCaches func(), move *standardOpen) (AgentDriver, error) {
 	var native harness.NativeLaunch
+	// A terminal that boots a login shell runs no agent command to prepare.
+	boot, _ := ctx.Value(bootNoticeKey{}).(bootNotice)
 	coordination := s.coordinationSeam()
-	if coordination != nil && coordination.enabled && run.Mode == domain.LaunchTUI {
+	if coordination != nil && coordination.enabled && run.Mode == domain.LaunchTUI && !boot.shell {
 		var err error
 		native, err = profile.PrepareNativeLaunch(s.createdDir(), argv, plan.Env)
 		if err != nil {
@@ -714,7 +721,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 	}
 	// The app-server wrapper is the staged binary, mounted with coordination.
-	appServer := coordination != nil && run.Mode == domain.LaunchTUI && profile.Capabilities.Steer
+	appServer := coordination != nil && run.Mode == domain.LaunchTUI && profile.Capabilities.Steer && !boot.shell
 	if appServer && coordination.enabled {
 		native.IdleWake = true
 		native.Env = map[string]string{coordtransport.ManagedHooksEnv: "1"}
@@ -723,8 +730,11 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	// before the member's cache lock. A failed start let go of it before
 	// destroying its container, so the start from an older image tries it
 	// again: it is under the cache lock, so it never waits.
+	// A new sandbox for a session made before takes its conversation up
+	// again: it gives no launch pack, and its command is not the launch's.
 	s.mu.Lock()
-	packed := entry.packed && entry.accountSwap == nil
+	build := entry.starting != nil
+	packed := entry.packed && entry.accountSwap == nil && !build
 	s.mu.Unlock()
 	owned := run
 	if packed {
@@ -746,9 +756,11 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if coordErr != nil {
 		return nil, coordErr
 	}
-	argv, taskErr := s.taskPack(ctx, entry, owned, argv, packed, move == nil)
-	if taskErr != nil {
-		return nil, taskErr
+	if !build {
+		var taskErr error
+		if argv, taskErr = s.taskPack(ctx, entry, owned, argv, packed, move == nil); taskErr != nil {
+			return nil, taskErr
+		}
 	}
 	if run.ACP {
 		// The session host reports both ends of every turn itself.
@@ -762,7 +774,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	if appServer {
 		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, coordArgs, argv)
-	} else {
+	} else if !boot.shell {
 		argv = append(argv, coordArgs...)
 	}
 	argv = native.Command(argv)
@@ -800,7 +812,15 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
-	cid, err := s.createContainer(ctx, s.containerSpec(run, actor, argv, plan, limits))
+	spec := s.containerSpec(run, actor, argv, plan, limits)
+	if boot.text != "" {
+		var agent []string
+		if !boot.shell {
+			agent = argv
+		}
+		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
+	}
+	cid, err := s.createContainer(ctx, spec)
 	if err != nil {
 		s.spareVMEnded(run.ID)
 		return nil, fmt.Errorf("create container: %w", err)
@@ -832,10 +852,11 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
+	runtime.Step(ctx, "sandbox")
 	if !run.ACP {
 		s.dropLaunchHold(run.ID)
 	}
-	if run.Mode == domain.LaunchTUI {
+	if run.Mode == domain.LaunchTUI && !boot.shell {
 		s.agentStarted(entry)
 	}
 	driver := s.entryDriver(entry)

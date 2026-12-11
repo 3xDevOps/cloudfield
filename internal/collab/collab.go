@@ -141,7 +141,14 @@ type Config struct {
 	// agent if so. With it, steers an earlier server process left queued
 	// behind an agent turn are settled once Ready closes and each run's
 	// reattach is decided: delivered, sent again, or not sent.
-	Reattached       func(domain.RunID) (delivered []string, state Reattach)
+	Reattached func(domain.RunID) (delivered []string, state Reattach)
+	// Awaiting says why the session itself still holds a message Inject
+	// answered as queued, as one of the store's causes, and TakeBackHeld
+	// takes one out of that hold, reporting whether it was in it. With
+	// both, a held message is stored with its cause, is held again after a
+	// restart and can be taken back by its author.
+	Awaiting         func(run domain.RunID, messageID string) string
+	TakeBackHeld     func(run domain.RunID, messageID string) bool
 	BodyLimit        int
 	AttachmentLimit  int
 	AttachmentBytes  int
@@ -221,6 +228,9 @@ type Service struct {
 	// wakeTyped holds the notices whose line a wake typed and whose claim
 	// the store then failed: the next try claims one without typing again.
 	wakeTyped map[string]struct{}
+	// heldMu orders each read of why the session holds a message with the
+	// write of it, so the last write follows the session's last change.
+	heldMu sync.Mutex
 }
 
 // OverdueDeliveryError reports the latest overdue worker failure, kept after
@@ -657,7 +667,7 @@ func (s *Service) settleRoomMessage(ctx context.Context, msg *store.RoomMessage,
 		return err
 	}
 	if agentQueued {
-		if _, err := s.cfg.Store.MarkRoomMessageAgentQueued(ctx, msg.ID); err != nil {
+		if err := s.markAgentQueued(ctx, msg); err != nil {
 			return err
 		}
 	}

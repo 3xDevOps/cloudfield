@@ -219,8 +219,8 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	}, &reopened); err != nil {
 		t.Fatalf("run.relaunch retained fixture below the free-space floor: %v", err)
 	}
-	if reopened.Run.ID != retained.Run.ID || reopened.Run.Status != string(domain.RunRunning) {
-		t.Fatalf("reopened fixture = ID %q status %q, want same ID %q running",
+	if reopened.Run.ID != retained.Run.ID || reopened.Run.Status != string(domain.RunNeedsAttention) {
+		t.Fatalf("reopened fixture = ID %q status %q, want same ID %q needs-attention",
 			reopened.Run.ID, reopened.Run.Status, retained.Run.ID)
 	}
 	if after, statErr := os.Stat(retainedCheckout); statErr != nil {

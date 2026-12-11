@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { toast } from 'sonner'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,22 +15,159 @@ import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
-import { useClock } from '@/lib/clock'
-import { clockTime, errorSentence } from '@/lib/format'
+import { useClock, useSecondClock } from '@/lib/clock'
+import { clockTime, errorSentence, formatDuration } from '@/lib/format'
 import { agentNotRunning, isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
-import { useStore } from '@/store'
+import { noSandboxHint } from '@/routes/run/composer-state'
+import { useResumeAction } from '@/routes/run/resume-action'
+import { sameIdentity, useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
+// The session's record carries no start time, so the elapsed time counts from when this page first saw the start.
+const startsSeen = new Map<string, number>()
+
+useStore.subscribe((state, previous) => {
+  if (state.runs === previous.runs) return
+  for (const runID of startsSeen.keys()) {
+    if (state.runs[runID]?.sandbox?.state !== 'starting') startsSeen.delete(runID)
+  }
+})
+
+/** A sandbox being built for the session: the step it is at, and after 10 seconds how long it has taken. */
+function StartingLine({ run }: { run: RunRecord }) {
+  const [since] = useState(() => startsSeen.get(run.id) ?? Date.now())
+  useEffect(() => {
+    startsSeen.set(run.id, since)
+  }, [run.id, since])
+  const took = useSecondClock(true) - since
+  return (
+    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
+        <Spinner label="Starting the sandbox" />
+        <span className="min-w-0 flex-1 break-words">
+          {run.sandbox?.step || 'Starting sandbox'}…{took >= 10_000 && <> · <span className="tabular-nums">{formatDuration(took)}</span></>}
+        </span>
+      </p>
+    </Callout>
+  )
+}
+
+/** Close session on a session a resume reopened and whose sandbox did not start: the server ends it again as it had ended. */
+function CloseAsBefore({ run }: { run: RunRecord }) {
+  const [busy, setBusy] = useState(false)
+  const before = run.sandbox?.ended_before
+  if (!before) return null
+  const close = async () => {
+    const same = sameIdentity()
+    setBusy(true)
+    try {
+      const closed = await api.runClose(run.id, 'abandoned')
+      if (same()) useStore.getState().upsertRun(closed)
+    } catch (err) {
+      toast.error(`Close failed: ${errorSentence(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Button size="sm" variant="secondary" disabled={busy} hint={`Ends the session again as ${before}, as it was before it was resumed`} onClick={() => void close()}>
+      Close session
+    </Button>
+  )
+}
+
+/** An open session with no sandbox where no message box is on screen: since when, and Resume, plain beside the header's. */
+function NoSandbox({ run }: { run: RunRecord }) {
+  const now = useClock()
+  const { action } = useResumeAction(run)
+  const [open, setOpen] = useState(false)
+  const aboutID = useId()
+  const released = run.sandbox?.released_at
+  return (
+    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <WorkGroup
+            summary={<>No sandbox{released && <> since <time dateTime={released}>{clockTime(released, now)}</time></>}</>}
+            expanded={open}
+            controls={aboutID}
+            wrap
+            onToggle={() => setOpen(!open)}
+          />
+        </div>
+        {action && <Button size="sm" variant="secondary" disabled={action.disabled} onClick={action.act}>{action.label}</Button>}
+      </div>
+      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint}</p>
+    </Callout>
+  )
+}
+
+/** The real error of a sandbox start that failed or was refused, Retry, and Close session when a resume reopened the session. */
+function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; failure: string; maySteer: boolean; opensUp: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  // A start that fails within one frame never shows as starting, so any newer sandbox record ends the wait.
+  useEffect(() => setBusy(false), [run.sandbox])
+  const retry = async () => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await api.runResume(run.id)
+    } catch (err) {
+      setError(errorSentence(err))
+      setBusy(false)
+    }
+  }
+  // The start this press asked for replaces the row once the session's record says it began.
+  if (busy) {
+    return (
+      <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+        <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
+          <Spinner label="Retrying" />
+          <span className="min-w-0 flex-1 break-words">Retrying… Starting a new sandbox.</span>
+        </p>
+      </Callout>
+    )
+  }
+  const before = run.sandbox?.ended_before
+  return (
+    <CalloutRow
+      tone="failed"
+      title={error ? 'Retry failed' : 'Sandbox did not start'}
+      inline={error ?? failure}
+      opensUp={opensUp}
+      actions={maySteer && (
+        <>
+          <Button size="sm" variant="secondary" hint="Starts a new sandbox on the session's branch" onClick={() => void retry()}>
+            Retry
+          </Button>
+          <CloseAsBefore run={run} />
+        </>
+      )}
+    >
+      {error && <p className="font-code break-words">{error}</p>}
+      <p className="font-code break-words">{failure}</p>
+      <p className="mt-1 text-muted">
+        The session is open with no sandbox, so nothing runs in it, and a message sent now waits until one is up.
+        {maySteer
+          ? ` Retry starts a new sandbox on the session's branch.${before ? ` Close session ends it again as ${before}, as it was before it was resumed.` : ''}`
+          : ' A member who may steer the session can retry.'}
+      </p>
+    </CalloutRow>
+  )
+}
+
 /**
  * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
- * or an awake one whose agent did not restore its conversation, and the two ways to open one; or a Standard one whose
- * terminal runs a shell, awake, asleep or paused, and the ways to start its agent again.
+ * or one whose sandbox is starting or did not start; or an awake one whose agent did not restore its conversation, and the
+ * two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or paused, and the ways to start its
+ * agent again. `noComposer`: no message box is on screen, so a session with no sandbox gets its own row with Resume.
  */
-export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp?: boolean }) {
+export function SleepCallout({ run, opensUp = false, noComposer = false }: { run: RunRecord; opensUp?: boolean; noComposer?: boolean }) {
   const now = useClock()
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -42,8 +180,14 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   const since = run.asleep_since
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
-  // A closed session reopens through Relaunch, which its composer offers.
+  // A closed session reopens through Resume, which the header and its composer offer.
   if (isTerminal(run.status)) return null
+  if (run.sandbox?.state === 'starting') return <StartingLine run={run} />
+  if (run.sandbox?.state === 'none') {
+    if (run.sandbox.error) return <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} />
+    // Beside a message box the box offers Resume and says why.
+    return noComposer ? <NoSandbox run={run} /> : null
+  }
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error
   const wake = async () => {
@@ -82,9 +226,12 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   )
   if (failed) {
     return (
-      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={wakeButton('secondary')} opensUp={opensUp}>
+      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton('secondary')}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
         <p>{failure}</p>
-        <p className="mt-1 text-muted">Asleep since {at}. {about}</p>
+        <p className="mt-1 text-muted">
+          Asleep since {at}. {about}
+          {maySteer && run.sandbox?.ended_before && ` Close session ends it again as ${run.sandbox.ended_before}, as it was before it was resumed.`}
+        </p>
       </CalloutRow>
     )
   }

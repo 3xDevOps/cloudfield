@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -378,6 +379,72 @@ func TestFollowIsToldOnlyOfSuccessfulLaunchesAndMessages(t *testing.T) {
 	_ = call(protocol.MethodRunPause, protocol.RunIDParams{RunID: "run-1"})
 	if want := []string{"run-9", "run-1", "run-1"}; !slices.Equal(followed, want) {
 		t.Fatalf("followed %v, want %v", followed, want)
+	}
+}
+
+type endedCaller struct {
+	fakeCaller
+	status string
+}
+
+func (c *endedCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodRunGet {
+		_, _ = c.fakeCaller.Call(ctx, method, params)
+		return json.RawMessage(`{"run":{"id":"run-1","title":"Fix login","member_id":"m1","status":"` + c.status + `"}}`), nil
+	}
+	return c.fakeCaller.Call(ctx, method, params)
+}
+
+// A resume that reopens an ended session starts a sandbox, so the member
+// approves it on a card as they do a relaunch; a resume of an open session
+// runs at once.
+func TestResumeOfAnEndedSessionAsksTheMemberFirst(t *testing.T) {
+	var cards, followed []string
+	verdict := errors.New("no")
+	caller := &endedCaller{status: "running"}
+	srv := &Server{
+		Caller: caller, Member: "m1",
+		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+			cards = append(cards, c.Summary)
+			return verdict
+		},
+		Follow: func(_ context.Context, run string) { followed = append(followed, run) },
+	}
+	resume := func(p protocol.RunResumeParams) *protocol.Error {
+		raw, _ := json.Marshal(p)
+		_, perr := srv.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunResume, Params: raw})
+		return perr
+	}
+	resumed := func() bool { return slices.Contains(caller.called(), protocol.MethodRunResume) }
+
+	if perr := resume(protocol.RunResumeParams{RunID: "run-1"}); perr != nil || len(cards) != 0 || !resumed() {
+		t.Fatalf("resume of an open session: %v, cards %q, called %v; want it called with no card", perr, cards, caller.called())
+	}
+
+	for _, status := range []domain.RunStatus{domain.RunCompleted, domain.RunMerged, domain.RunAbandoned, domain.RunFailed, domain.RunInterrupted} {
+		caller.status, caller.calls, cards = string(status), nil, nil
+		if perr := resume(protocol.RunResumeParams{RunID: "run-1"}); perr == nil || perr.Code != protocol.CodeDenied || resumed() ||
+			!slices.Equal(cards, []string{`Resume ended session run-1 ("Fix login")`}) {
+			t.Fatalf("declined resume of a %s session: %v, cards %q, called %v; want one card and no call", status, perr, cards, caller.called())
+		}
+	}
+	if len(followed) != 0 {
+		t.Fatalf("followed %v before any ended session was resumed", followed)
+	}
+
+	verdict, cards = nil, nil
+	if perr := resume(protocol.RunResumeParams{RunID: "run-1", Detach: true, Login: "work"}); perr != nil || !resumed() ||
+		!slices.Equal(cards, []string{`Resume ended session run-1 ("Fix login") on its own, reporting to no parent session on the login "work"`}) ||
+		!slices.Equal(followed, []string{"run-1"}) {
+		t.Fatalf("approved resume: %v, cards %q, followed %v, called %v", perr, cards, followed, caller.called())
+	}
+}
+
+// The assistant's client waits for a card only on the methods
+// coordtransport lists, so a resume that can ask for one is listed.
+func TestAResumeCallOutlastsItsCard(t *testing.T) {
+	if !slices.Contains(coordtransport.ConfirmedMethods, protocol.MethodRunResume) {
+		t.Fatalf("%s can wait for a card, but coordtransport.ConfirmedMethods does not list it: the call gives up before the member decides", protocol.MethodRunResume)
 	}
 }
 

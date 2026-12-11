@@ -6,6 +6,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -50,6 +51,11 @@ type TeamMemory interface {
 
 type GitEngine interface {
 	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error)
+	// ReopenRunCheckout gives a session made before its checkouts again:
+	// each one still there as it is, or else a new one at its branch tip.
+	// DropReopenedCheckout removes the ones it made new.
+	ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects bool) (gitengine.Reopened, error)
+	DropReopenedCheckout(ctx context.Context, reopened gitengine.Reopened) error
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
 	// which has no branch in the workspace's repository until a launch
 	// claims it.

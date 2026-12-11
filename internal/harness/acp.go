@@ -64,21 +64,27 @@ func (p Profile) EnhancedSupport() Enhanced {
 	return EnhancedNone
 }
 
-func (p Profile) ResumeCommand(session, model, effort string) []string {
-	out := make([]string, len(p.ResumeArgs))
-	for i, a := range p.ResumeArgs {
-		out[i] = strings.ReplaceAll(a, SessionPlaceholder, session)
-	}
-	return append(out, p.LaunchArgs(model, effort)...)
+// ResumeCommand reopens session in the agent's terminal. prompt is its first
+// message where ResumeTakesPrompt, and dropped otherwise.
+func (p Profile) ResumeCommand(session, prompt, model, effort string) []string {
+	return resumeArgv(p.ResumeArgs, session, prompt, p.LaunchArgs(model, effort))
+}
+
+func (p Profile) ResumeTakesPrompt() bool {
+	return slices.ContainsFunc(p.ResumeArgs, func(a string) bool { return strings.Contains(a, TaskPlaceholder) })
 }
 
 // HeadlessResumeCommand continues session as a headless run with prompt.
 func (p Profile) HeadlessResumeCommand(session, prompt, model, effort string) []string {
-	out := make([]string, len(p.HeadlessResumeArgs))
-	for i, a := range p.HeadlessResumeArgs {
+	return resumeArgv(p.HeadlessResumeArgs, session, prompt, p.LaunchArgs(model, effort))
+}
+
+func resumeArgv(template []string, session, prompt string, launch []string) []string {
+	out := make([]string, len(template))
+	for i, a := range template {
 		out[i] = strings.ReplaceAll(a, SessionPlaceholder, session)
 	}
-	return Argv(out, prompt, p.LaunchArgs(model, effort))
+	return Argv(out, prompt, launch)
 }
 
 // SideQuestionCommand starts the CLI that answers side questions about session.

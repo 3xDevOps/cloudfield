@@ -142,6 +142,12 @@ func (s *Service) message(ctx context.Context, cb eventCallback) string {
 	switch m := res.Message; {
 	case m.State == protocol.RoomMessageQueued && m.DeliverAfter != nil:
 		return fmt.Sprintf("Queued: the member in control can approve or deny it, else it is delivered at %s.", *m.DeliverAfter)
+	case m.State == protocol.RoomMessageSent && m.Cause == protocol.RoomCauseSandbox:
+		return "Sent. The session's agent gets it once its sandbox is up."
+	case m.State == protocol.RoomMessageSent && m.Cause == protocol.RoomCauseAgentNotRunning:
+		return "Sent. The session's agent is not running: it gets the message once someone resumes it or starts a new conversation on the session's page."
+	case m.State == protocol.RoomMessageSent && m.Cause == protocol.RoomCauseConversationNotOpen:
+		return "Sent. The session has no conversation open: its agent gets the message once someone chooses Retry or Start a new conversation on the session's page."
 	case m.State == protocol.RoomMessageSent:
 		return "Sent to the session."
 	case m.Failure != nil:

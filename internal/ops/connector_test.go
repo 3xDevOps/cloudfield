@@ -248,9 +248,9 @@ func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	says := map[string][]string{
-		"aether_stop_session":   {"Without outcome it is killed, never a way to park one", "ends abandoned", "loses its sandbox", "cannot be relaunched", "can then keep its sandbox for a relaunch, for a time"},
+		"aether_stop_session":   {"Without outcome it is killed, never a way to park one", "ends abandoned", "loses its sandbox for good", "can then keep its sandbox, for a time"},
 		"aether_pause_session":  {"keeps its memory", "does not stop the server closing", "aether_resume_session"},
-		"aether_resume_session": {"a Standard session whose agent is not running"},
+		"aether_resume_session": {"an ended session or one with no sandbox to start again", "a Standard session whose agent is not running"},
 	}
 	for _, tool := range res.Tools {
 		for _, want := range says[tool.Name] {
@@ -1400,7 +1400,7 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 	if want := fmt.Sprintf(killLoses, "run-1") + "; tell the user, and retry with acknowledge true only if they want it killed, not parked"; !failed || text != want {
 		t.Fatalf("a plain stop of a session with no warnings = %q, want the refusal %q", text, want)
 	}
-	for _, fact := range []string{"ends abandoned", "loses its sandbox", "neither can be relaunched", "a finished one loses the sandbox it kept", "A close of a live Standard or Enhanced session, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
+	for _, fact := range []string{"ends abandoned", "loses its sandbox", "aether_resume_session opens either again only in a new one", "a finished one loses the sandbox it kept", "A close of a live Standard or Enhanced session, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
 		if !strings.Contains(text, fact) {
 			t.Fatalf("the refusal %q does not say %q", text, fact)
 		}

@@ -62,10 +62,21 @@ func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, corre
 	return err
 }
 
+// NotifyStored is Notify for a notice the server sends on its own clock: a
+// recipient with no sandbox keeps it unread, and none is started for it.
+func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
+	_, err := s.notifyRun(ctx, from, to, body, correlation, key, true)
+	return err
+}
+
 // NotifyRun is Notify reporting whether the message is in the recipient's
 // inbox: false for a run that ended, which gets nothing. Each line of body
 // is kept.
 func (s *Service) NotifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string) (bool, error) {
+	return s.notifyRun(ctx, from, to, body, correlation, key, false)
+}
+
+func (s *Service) notifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string, stored bool) (bool, error) {
 	target, err := s.cfg.Store.GetRun(ctx, to)
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)
@@ -82,6 +93,13 @@ func (s *Service) NotifyRun(ctx context.Context, from, to domain.RunID, body, co
 		return false, fmt.Errorf("notify session %s: %w", to, err)
 	}
 	if created {
+		if stored && s.cfg.Waker != nil && s.cfg.Waker.Sandbox(to).State == protocol.SandboxNone {
+			// Counted as woken for, so it starts no sandbox by itself; the
+			// agent reads it with the mail that does.
+			s.mu.Lock()
+			s.markWokenLocked(to, []string{msg.ID})
+			s.mu.Unlock()
+		}
 		s.wakeInbox(to)
 	}
 	return true, nil

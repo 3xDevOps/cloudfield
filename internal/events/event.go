@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // Type identifies the kind of event carried in an envelope. Each Type has
@@ -297,19 +298,21 @@ func init() { registerPayload[RunEffortPayload](TypeRunEffort) }
 // session's agent did not restore it, or a Standard session's terminal runs
 // a shell and not the agent. ConversationResumable says run.resume can
 // start a Standard session's agent on the conversation the run records.
+// Sandbox is the run's sandbox, as on the run's wire form.
 // Agent is set for a Standard session only, so the event reads the same
 // after the session changes mode: AgentStopped with a ConversationError,
 // and AgentRunning on the event that clears it because the agent runs again.
 type RunSleepPayload struct {
-	AsleepSince           *time.Time `json:"asleep_since,omitempty"`
-	AsleepSaved           bool       `json:"asleep_saved,omitempty"`
-	AsleepInMemory        bool       `json:"asleep_in_memory,omitempty"`
-	Waking                bool       `json:"waking,omitempty"`
-	WakeError             string     `json:"wake_error,omitempty"`
-	WakeErrorSince        *time.Time `json:"wake_error_since,omitempty"`
-	ConversationError     string     `json:"conversation_error,omitempty"`
-	ConversationResumable bool       `json:"conversation_resumable,omitempty"`
-	Agent                 string     `json:"agent,omitempty"`
+	AsleepSince           *time.Time           `json:"asleep_since,omitempty"`
+	AsleepSaved           bool                 `json:"asleep_saved,omitempty"`
+	AsleepInMemory        bool                 `json:"asleep_in_memory,omitempty"`
+	Waking                bool                 `json:"waking,omitempty"`
+	WakeError             string               `json:"wake_error,omitempty"`
+	WakeErrorSince        *time.Time           `json:"wake_error_since,omitempty"`
+	ConversationError     string               `json:"conversation_error,omitempty"`
+	ConversationResumable bool                 `json:"conversation_resumable,omitempty"`
+	Agent                 string               `json:"agent,omitempty"`
+	Sandbox               *protocol.RunSandbox `json:"sandbox,omitempty"`
 }
 
 const (

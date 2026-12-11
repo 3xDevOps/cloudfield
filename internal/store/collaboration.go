@@ -53,6 +53,14 @@ const (
 	AgentDelivered AgentDelivery = "delivered"
 )
 
+// The causes RoomMessage.Cause names: the session has no sandbox, its agent
+// is not running, or no conversation is open.
+const (
+	CauseSandbox             = "sandbox"
+	CauseAgentNotRunning     = "agent_not_running"
+	CauseConversationNotOpen = "conversation_not_open"
+)
+
 // RoomResolution is how a member settled a comment: a done note stays
 // visible in history, a deleted one is hidden everywhere.
 type RoomResolution string
@@ -124,7 +132,11 @@ type RoomMessage struct {
 	DecidedAt     *time.Time
 	DeliveredAt   *time.Time
 	AgentDelivery AgentDelivery
-	Failure       *RoomMessageFailure
+	// Cause is why the session holds a queued message instead of handing
+	// it to the agent; empty for one queued behind the agent's running
+	// turn.
+	Cause   string
+	Failure *RoomMessageFailure
 	// ResolvedAt, ResolvedBy, and Resolution record who completed or deleted
 	// a comment and when. Resolution is empty for every other kind.
 	ResolvedAt *time.Time
@@ -337,12 +349,30 @@ type RoomMessageStore interface {
 	ListAgentQueuedRoomMessages(context.Context, time.Time) ([]*RoomMessage, error)
 }
 
-// OpenRoomRequestStore reads what a run's room waits on.
+// OpenRoomRequestStore reads what a run's room waits on, and keeps the
+// messages its agent cannot take yet.
 type OpenRoomRequestStore interface {
 	// ListOpenRoomRequests returns a run's questions to its owner that the
 	// run snapshot counts in UnansweredQuestions and its queued steer
 	// requests, oldest first, however deep in the room history.
 	ListOpenRoomRequests(context.Context, domain.RunID) ([]*RoomMessage, error)
+	// MarkRoomMessageAwaiting is MarkRoomMessageAgentQueued with the cause
+	// the session holds the sent message for; it may change the cause of
+	// one already queued, and an empty cause says the session no longer
+	// holds it.
+	MarkRoomMessageAwaiting(ctx context.Context, id, cause string) (bool, error)
+	// HoldRoomMessageAgain gives a message still queued the cause a session
+	// holds it for again after a restart. It keeps the row's updated time,
+	// so the room still sends it again as one an earlier server process
+	// left queued.
+	HoldRoomMessageAgain(ctx context.Context, id, cause string) error
+	// ListAwaitingRoomMessages returns run's queued messages that have a
+	// cause, oldest first.
+	ListAwaitingRoomMessages(context.Context, domain.RunID) ([]*RoomMessage, error)
+	// TakeBackRoomMessage cancels a queued message that has a cause, for
+	// its author only: ErrConflict once it is not theirs or no longer
+	// waits.
+	TakeBackRoomMessage(ctx context.Context, id string, by domain.MemberID, at time.Time) error
 }
 
 // EvidencePacketStore is the durable evidence packet persistence surface.
@@ -398,7 +428,7 @@ type CollaborationStore interface {
 
 var _ CollaborationStore = (*DB)(nil)
 
-const roomMessageCols = `id, workspace_id, run_id, actor_id, actor_display_name, kind, body, attachments, anchor, correlation_id, idempotency_key, state, deliver_after, decided_by, decided_at, delivered_at, failure, created_at, updated_at, agent_delivery, via, resolved_at, resolved_by, resolution`
+const roomMessageCols = `id, workspace_id, run_id, actor_id, actor_display_name, kind, body, attachments, anchor, correlation_id, idempotency_key, state, deliver_after, decided_by, decided_at, delivered_at, failure, created_at, updated_at, agent_delivery, via, resolved_at, resolved_by, resolution, cause`
 const evidencePacketCols = `id, workspace_id, run_id, origin_kind, origin_id, owner_id, creator_id, publication_owner, trigger, objective, captured_at, expires_at, availability, expired_at, event_boundary, base_revision, retained_revision, changed_files, sources, related_room_message_ids, unresolved_facts, next_action, provenance, idempotency_key, created_at, updated_at, captures, verification_notes`
 
 func marshalCollaborationJSON(v any, empty string) (string, error) {
@@ -482,7 +512,7 @@ func (d *DB) createRoomMessage(ctx context.Context, m *RoomMessage, steerState R
 		return false, fmt.Errorf("store: create room message: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx, `INSERT INTO room_messages (`+roomMessageCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, NULL, ?, ?, '', ?, NULL, '', '')
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, NULL, ?, ?, '', ?, NULL, '', '', '')
 		ON CONFLICT (actor_id, run_id, idempotency_key) DO NOTHING`,
 		id, m.WorkspaceID, m.RunID, m.ActorID, m.ActorDisplayName, m.Kind, m.Body, attachments, nullableJSON(anchor),
 		m.CorrelationID, m.IdempotencyKey, state, deliverAfter, deliveredAt, createdAt, updatedAt, m.Via)
@@ -1013,7 +1043,7 @@ func scanRoomMessage(row interface{ Scan(...any) error }) (*RoomMessage, error) 
 	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.RunID, &m.ActorID, &m.ActorDisplayName, &m.Kind, &m.Body, &attachments, &anchor,
 		&m.CorrelationID, &m.IdempotencyKey, &m.State, &deliverAfter, &m.DecidedBy, &decidedAt,
 		&deliveredAt, &failure, &createdAt, &updatedAt, &m.AgentDelivery, &m.Via,
-		&resolvedAt, &m.ResolvedBy, &m.Resolution); err != nil {
+		&resolvedAt, &m.ResolvedBy, &m.Resolution, &m.Cause); err != nil {
 		return nil, err
 	}
 	if attachments.Valid && attachments.String != "" {

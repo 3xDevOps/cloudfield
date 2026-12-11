@@ -1,0 +1,100 @@
+package scheduler
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+)
+
+// carryOn sends run's agent a message and returns the texts of the prompt
+// the newest agent process got for it.
+func carryOn(t *testing.T, e *testEnv, rt *acpRuntime, run domain.RunID) []string {
+	t.Helper()
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "carry on"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	execs := rt.all()
+	agent := execs[len(execs)-1]
+	waitFor(t, "the message at the agent", func() bool { return len(agent.wire.prompts(t)) > 0 })
+	prompts := agent.wire.prompts(t)
+	return textOf(prompts[len(prompts)-1])
+}
+
+// startBuilt starts run's driver as the build of a new sandbox does.
+func startBuilt(t *testing.T, e *testEnv, run domain.RunID, reopened gitengine.Reopened) {
+	t.Helper()
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	att, err := e.sched.cfg.Runtime.Attach(t.Context(), cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setIntent := func(intent *startIntent) {
+		e.sched.mu.Lock()
+		entry.starting = intent
+		e.sched.mu.Unlock()
+	}
+	setIntent(&startIntent{Reopened: reopened})
+	defer setIntent(nil)
+	if err = e.sched.acp.Start(t.Context(), entry, att); err != nil {
+		t.Fatalf("start the driver in the built sandbox: %v", err)
+	}
+}
+
+// The agent of a sandbox built for a session that had one before restores
+// the conversation the session records, and hears of the new sandbox once,
+// with the next message it takes.
+func TestABuiltSandboxRestoresTheConversationAndTellsTheAgentOnce(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	run, conversation := e.launchTalked(t)
+	startBuilt(t, e, run, gitengine.Reopened{{Key: run, How: gitengine.ReopenAtTip, At: "0123456789abcdef", Published: "0123456789abcdef"}})
+	if sess := e.sched.acp.session(run); sess == nil || sess.SessionID() != conversation || startedAnew(rt) != 1 {
+		t.Fatalf("the built sandbox's agent was asked for %d new conversations, want %s restored", startedAnew(rt), conversation)
+	}
+	waitItems(t, e.sched, run, "the new sandbox in the transcript", hasNotice("New sandbox"))
+	sent := carryOn(t, e, rt, run)
+	if len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "new sandbox") || !strings.Contains(sent[1], "at 0123456789ab.") || !strings.Contains(sent[1], "The conversation was restored.") {
+		t.Fatalf("the first prompt in the built sandbox is %q, want the message, then the line about the new sandbox", sent)
+	}
+	if again := carryOn(t, e, rt, run); len(again) != 1 {
+		t.Fatalf("the next prompt is %q, want the message alone", again)
+	}
+}
+
+// An Isolated session's agent kept its conversation in a copy of the home
+// that went with the sandbox: the one built next starts a new conversation
+// by itself, told of the new sandbox and of what the earlier one did.
+func TestABuiltIsolatedSandboxStartsANewConversationWithABrief(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), func(cfg *Config) { cfg.Egress = fakeEgress{} })
+	launched, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{Permission: domain.PermissionIsolated})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	run := launched.ID
+	e.opened(t, run)
+	waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+	conversation := e.sched.acp.session(run).SessionID()
+	sub := e.subscribe(t)
+	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"second"}`)
+	startBuilt(t, e, run, gitengine.Reopened{{Key: run, How: gitengine.ReopenReused}})
+	if sess := e.sched.acp.session(run); sess == nil || sess.SessionID() != "second" {
+		t.Fatal("the built sandbox's agent holds no new conversation")
+	}
+	if note := timelineNote(t, sub, run, conversation); !strings.Contains(note, "went with its sandbox") {
+		t.Fatalf("the timeline says %q, want the conversation that went with the sandbox", note)
+	}
+	if state := e.sched.Sleep(run); state.ConversationError != "" {
+		t.Fatalf("the session waits for a person with %q, want none", state.ConversationError)
+	}
+	sent := carryOn(t, e, rt, run)
+	if len(sent) != 2 || !strings.Contains(sent[1], "new sandbox") || strings.Contains(sent[1], "was restored") || !strings.Contains(sent[1], "already worked on:\n    say pong") {
+		t.Fatalf("the first prompt in the built sandbox is %q, want the message, then the new sandbox and the brief", sent)
+	}
+}

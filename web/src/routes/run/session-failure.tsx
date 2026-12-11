@@ -21,6 +21,7 @@ import { closeWarned } from '@/lib/close-check'
 import { errorSentence } from '@/lib/format'
 import { focusRingShown } from '@/lib/utils'
 import type { AuthMethod, SessionItem } from '@/lib/session-types'
+import { noSandbox } from '@/routes/run/agent-callout'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunShells } from '@/routes/run/shells'
 import { useStore } from '@/store'
@@ -193,7 +194,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const signedOut = own && !added && agent?.login_problem ? agent : undefined
   // The conversation form under the sleep callout shows a restore's error with its own Retry; a sign-in can still be its cause.
   const conversationWaits = Boolean(run.conversation_error)
-  if (!failure || isTerminal(run.status) || conversationWaits && failure.kind === 'adapter') return null
+  // With no sandbox the agent's last failure is history: the sandbox line under it says why none runs and how to start one.
+  if (!failure || isTerminal(run.status) || noSandbox(run) || conversationWaits && failure.kind === 'adapter') return null
   const target = { kind: 'failure' as const, workspace_id: run.workspace_id, run_id: run.id, failure: failure.kind, seq: failure.seq, label: failure.kind === 'auth' ? 'Agent not signed in' : failure.title }
   const retry = async () => {
     setRetrying(true)

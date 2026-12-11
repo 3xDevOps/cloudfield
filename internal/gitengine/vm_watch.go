@@ -891,8 +891,13 @@ func (e *Engine) vmPatch(ctx context.Context, run domain.RunID, checkout string,
 		p, err = g.Patch(ctx, string(run), req.From, maxBytes)
 		err = outdatedGuest(vmErr(err))
 	}
+	if err = vmErr(err); req.From != "" && errors.Is(err, ErrSnapshotTreeMissing) {
+		// A VM's history starts with the VM: one recorded before it, as by
+		// the session's sandbox before a resume, is the server's.
+		return e.recordedPatch(ctx, run, req.From, maxBytes)
+	}
 	if err != nil {
-		return Patch{}, vmErr(err)
+		return Patch{}, err
 	}
 	if !validObjectID(p.Base) || p.ForkTree != "" && !validObjectID(p.ForkTree) {
 		return Patch{}, fmt.Errorf("gitengine: session %s rendered a diff against %q", run, p.Base)

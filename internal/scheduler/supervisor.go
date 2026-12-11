@@ -383,6 +383,25 @@ func (s *Scheduler) supervisorState(ctx context.Context, cid runtime.ID) (string
 	return stdout, err
 }
 
+// shellStarted reports whether the supervisor of cid, booted as a login
+// shell, wrote its state within terminalReadTimeout. Until then no file reads
+// as the agent running, and Docker's setup gate starts the supervisor up to a
+// poll after Start returns.
+func (s *Scheduler) shellStarted(ctx context.Context, cid runtime.ID) bool {
+	ctx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
+	defer cancel()
+	for {
+		if state, err := s.supervisorState(ctx, cid); err != nil || strings.TrimSpace(state) != "" {
+			return err == nil
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // The session user can replace the state file with a pipe, which cat would
 // wait on until somebody wrote to it.
 func stateReadCommand(stateFile string) []string {

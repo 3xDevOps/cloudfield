@@ -111,6 +111,10 @@ func (l launcher) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, 
 	return run, l.db.CreateRun(ctx, run)
 }
 
+func (launcher) Sandbox(domain.RunID) scheduler.SandboxState {
+	return scheduler.SandboxState{State: protocol.SandboxAwake}
+}
+
 func (launcher) Paused(domain.RunID) bool                                     { return false }
 func (launcher) Sleep(domain.RunID) scheduler.SleepState                      { return scheduler.SleepState{} }
 func (launcher) WakeRun(context.Context, domain.RunID, domain.MemberID) error { return nil }

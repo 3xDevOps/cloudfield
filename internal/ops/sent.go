@@ -40,6 +40,17 @@ func neverReached(f *protocol.RoomMessageFailure) bool {
 	return false
 }
 
+// heldUntil says, by the cause a server with protocol.FeatureSandbox gives a
+// message that waits for the agent, what it waits for and what brings that.
+// A message that waits for a conversation carries awaits_conversation too
+// and is worded from that.
+var heldUntil = map[string]string{
+	protocol.RoomCauseSandbox: "the session's sandbox is not up, and the message reaches the agent once it is. " +
+		"aether_get_session says whether one is starting; aether_resume_session starts one when none is, as after a pause or a start that failed",
+	protocol.RoomCauseAgentNotRunning: "the session's agent is not running in its terminal, and the message reaches the agent once it runs. " +
+		"aether_resume_session starts it again on its recorded conversation, or a person chooses Start a new conversation on the session's page",
+}
+
 // deliverNowFailed reports the failure the server stores on a queued message
 // whose steer into the running turn, repeated by its sender, failed.
 func deliverNowFailed(f *protocol.RoomMessageFailure) bool {
@@ -163,6 +174,11 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	if m.AwaitsConversation {
 		row["awaits_conversation"] = true
 	}
+	// The server keeps a cause on a message the agent has since taken.
+	held := m.AgentDelivery == "queued" && m.Cause != ""
+	if held {
+		row["cause"] = m.Cause
+	}
 	out["message"] = row
 	untrusted := map[string]any{}
 	summary := fmt.Sprintf("Your message to session %s with that idempotency_key is %s.", r.ID, m.State)
@@ -177,6 +193,8 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		switch {
 		case m.AwaitsConversation:
 			summary += " The session has no conversation open, since its agent did not restore the last one: the message reaches the agent once a person chooses Retry or Start a new conversation on the session's page. Do not send it again."
+		case held && heldUntil[m.Cause] != "":
+			summary += " It is held: " + heldUntil[m.Cause] + ". Do not send it again."
 		case m.BehindTurnSteerable:
 			summary += " While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true delivers it into that turn now; only its sender can, and a new key would send it twice."
 		case m.BehindTurnSince != "":

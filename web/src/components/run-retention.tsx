@@ -1,8 +1,11 @@
-import { canReopenRun } from '@/lib/commands'
+import { canResumeEnded } from '@/lib/commands'
 import type { Run } from '@/lib/types'
+import { useCapability, useSandboxServer } from '@/store/hooks'
 
 /** Ownership metadata is authoritative; neither status age nor silence proves expiry. */
 export function RunRetention({ run, className = '' }: { run: Run; className?: string }) {
+  const cap = useCapability()
+  const sandboxServer = useSandboxServer()
   if (!run.container_retained_until && !run.cleanup_pending && !run.cleanup_error) return null
   const until = run.container_retained_until && (
     <time className="text-text" dateTime={run.container_retained_until}>
@@ -13,8 +16,8 @@ export function RunRetention({ run, className = '' }: { run: Run; className?: st
     <div className={`space-y-1 text-ui-sm text-muted ${className}`} aria-label="Runtime retention">
       {until && (
         <p>
-          {canReopenRun(run)
-            ? <>Relaunch is available until {until}, or sooner if the server needs the disk space. Then the sandbox is deleted, but the branch and chat history stay. Relaunching and closing it again sets a new date.</>
+          {canResumeEnded(run, cap) && !run.cleanup_pending
+            ? <>Resume continues in this sandbox until {until}, or sooner if the server needs the disk space. Then the sandbox is deleted, but the branch and chat history stay{sandboxServer && ', and Resume starts a new sandbox on the branch'}. Resuming and closing it again sets a new date.</>
             : <>Runtime grace ends {until}.</>}
           {run.asleep_saved
             ? ' The saved session holds no memory, only disk.'

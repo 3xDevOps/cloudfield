@@ -639,7 +639,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 	for _, e := range entries {
 		s.mu.Lock()
 		// A person typing in the shell an agent left is not its activity.
-		live := s.runs[e.runID] == e && !e.finalizing && !e.sleeping && e.asleepSince.IsZero() && e.spare == nil && !e.shellLocked()
+		live := s.runs[e.runID] == e && !e.finalizing && !e.sleeping && e.asleepSince.IsZero() && e.spare == nil && !e.shellLocked() && !e.noSandbox()
 		paused, status, started, acp := e.paused, e.status, e.startedAt, e.acp
 		if e.quietFrom.After(started) {
 			started = e.quietFrom

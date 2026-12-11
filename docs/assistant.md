@@ -262,13 +262,13 @@ you run.
 | What | Examples | Asks first? |
 | --- | --- | --- |
 | Read | List sessions, workspaces and agents. Read one session and its conversation. See your remaining agent quota and your environment's state. Search and show [team memory](memory.md) notes. | No |
-| Pause and resume | Pause or resume a session | No |
+| Pause and resume | Pause or resume a session | No; Yes for a resume of an ended session, which reopens it in its kept sandbox or a new one |
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
-| Kill or close a session | Kill a session, which removes its sandbox for good, or close it as merged or abandoned | Yes |
+| Kill or close a session | Kill a session, which removes its sandbox, or close it as merged or abandoned | Yes |
 | Save your environment | Save it as the image new sessions and terminals start from | Yes |
-| Session lifecycle | Relaunch a closed session that kept its sandbox, switch its mode, protect or archive it, hand it to a teammate | Yes |
+| Session lifecycle | Relaunch an ended session, switch its mode, protect or archive it, hand it to a teammate | Yes |
 | Open and merge | Open or merge a session's pull request | Yes |
 | Team memory | Add a note, pin or unpin one; it cannot remove notes | Yes |
 
@@ -280,7 +280,7 @@ has no source, as for releases and deployments. An agent's success report alone
 is not proof. "Continue" never repeats a launch, message or merge; the
 assistant proposes the next step and launches only when you ask.
 
-Pausing and resuming a session take effect at once. The session's events name you as the actor.
+Pausing and resuming an open session take effect at once; a resume of an ended session asks first, as a launch does. The session's events name you as the actor.
 After each action the assistant says what it did, to which session, and the result.
 
 An approved message reaches the agent at once when you control the session, or
@@ -697,7 +697,7 @@ agent asks you still appears as a card.
 
 ## Notifications
 
-Cloudfield watches every session the assistant launches, relaunches or messages
+Cloudfield watches every session the assistant launches, reopens or messages
 for you: it
 creates a [watch](watches.md#assistant-watches) with source `assistant`,
 listed in **Settings > Watches**, where you pause it to stop the notices. If

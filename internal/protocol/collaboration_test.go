@@ -13,12 +13,16 @@ func TestRoomMessageFromStorePreservesTimestampPrecisionAndActorSnapshot(t *test
 	message := RoomMessageFromStore(&store.RoomMessage{
 		ActorID:          "member-former",
 		ActorDisplayName: "Former participant",
+		Cause:            store.CauseSandbox,
 		CreatedAt:        created,
 		UpdatedAt:        updated,
 	})
 	if message.ActorID != "member-former" || message.ActorDisplayName != "Former participant" {
 		t.Fatalf("actor attribution = %q/%q, want member-former/Former participant",
 			message.ActorID, message.ActorDisplayName)
+	}
+	if message.Cause != RoomCauseSandbox {
+		t.Errorf("cause = %q, want %q", message.Cause, RoomCauseSandbox)
 	}
 
 	tests := []struct {

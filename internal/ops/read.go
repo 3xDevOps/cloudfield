@@ -453,6 +453,18 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 			summary += " Cloudfield has been waking it since " + *r.WakingSince + "."
 		}
 	}
+	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting) {
+		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt}
+		switch {
+		case sb.State == protocol.SandboxStarting:
+			summary += fmt.Sprintf(" Its sandbox is starting (%s).", sb.Step)
+		case sb.Error != "":
+			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
+			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does."
+		default:
+			summary += " It has no sandbox; aether_resume_session starts one."
+		}
+	}
 	if len(r.WaitConditions) > 0 {
 		waits := make([]protocol.WaitCondition, len(r.WaitConditions))
 		var texts []waitText

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/docs"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/templates"
 )
@@ -256,16 +257,41 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if len(relay) > 0 {
+	ended, rpcErr := s.resumesEnded(ctx, req)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if len(relay) > 0 || ended != "" {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
 	outcome := "ok"
 	if rpcErr != nil {
 		outcome = fmt.Sprintf("error %d", rpcErr.Code)
+	} else if ended != "" && s.Follow != nil {
+		s.Follow(context.WithoutCancel(ctx), ended)
 	}
 	slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", outcome)
 	return result, rpcErr
+}
+
+// resumesEnded is the session a run.resume would reopen, or "" for one that
+// is open. Reopening starts a sandbox on the member's login as a launch
+// does, so such a call is confirmed like run.relaunch.
+func (s *Server) resumesEnded(ctx context.Context, req protocol.Request) (string, *protocol.Error) {
+	if req.Method != protocol.MethodRunResume {
+		return "", nil
+	}
+	p, err := protocol.DecodeParams[protocol.RunIDParams](req.Params)
+	if err != nil || p.RunID == "" {
+		return "", nil
+	}
+	params, _ := json.Marshal(p)
+	run, rpcErr := s.getRun(ctx, params)
+	if rpcErr != nil || !domain.RunStatus(run.Status).Terminal() {
+		return "", rpcErr
+	}
+	return run.ID, nil
 }
 
 // answersQuestions refuses question.answer to a member who does not use

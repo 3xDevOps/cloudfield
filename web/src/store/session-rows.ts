@@ -1,9 +1,10 @@
 import type { Tone } from '@/components/ui/status-dot'
 import type { SessionItem, SessionRequest, SessionToolCall } from '@/lib/session-types'
+import type { RoomCause } from '@/lib/types'
 import { toolTenses } from '@/store/activity'
 import { segmentTurn, type Part, type Step, type WorkItem, type WorkStatus } from '@/store/session-steps'
 
-export type Delivery = 'Queued' | 'Waits for a conversation' | 'Sent' | 'Not sent' | 'Delivery uncertain' | 'Denied' | 'Cancelled'
+export type Delivery = 'Queued' | 'Waits for the sandbox' | 'Waits for the agent' | 'Waits for a conversation' | 'Sent' | 'Not sent' | 'Delivery uncertain' | 'Denied' | 'Cancelled'
 
 export interface MessageImageRef {
   messageID: string
@@ -31,6 +32,8 @@ export type SessionRow =
       /** The Assistant transcript's door a prompt came through when not a named connector, such as phone. */
       door?: string
       delivery?: Delivery
+      /** Why the message still waits for the agent; its author may take it back meanwhile. */
+      cause?: RoomCause
       deliverAfter?: string
       behindTurnSince?: string
       failure?: string

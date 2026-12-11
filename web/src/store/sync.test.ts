@@ -1386,6 +1386,18 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1).toMatchObject({ conversation_error: undefined, conversation_resumable: undefined })
   })
 
+  it("takes a session's sandbox from run.sleep, and drops a failed start's error when the session ends", async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: { sandbox: { state: 'starting', step: 'Running setup' } } }), fakeApi())
+    expect(store.getState().runs.run_1?.sandbox).toEqual({ state: 'starting', step: 'Running setup' })
+    const failed = { state: 'none', error: 'setup script exited 1', ended_before: 'completed' }
+    await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: { sandbox: failed } }), fakeApi())
+    expect(store.getState().runs.run_1?.sandbox).toEqual(failed)
+    await applyEvent(store, statusEvent({ seq: 8, payload: { from: 'needs-attention', to: 'completed', status_seq: 91 } }), fakeApi())
+    expect(store.getState().runs.run_1?.sandbox).toBeUndefined()
+  })
+
   it('drops why a conversation was not restored when the session ends, for a page that missed its clear', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

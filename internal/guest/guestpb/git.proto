@@ -49,7 +49,8 @@ service Git {
   rpc Stage(StageRequest) returns (StageReply);
   // Install adds a pack's objects to the checkout and moves its refs, as
   // the checkout's owner. The first message names what to do, every
-  // message carries pack data.
+  // message carries pack data. A checkout Setup has not reached yet takes
+  // objects alone.
   rpc Install(stream InstallChunk) returns (InstallReply);
   // Switch moves a checkout nothing has written to from the commit it is at
   // to another base, a commit Install brought: HEAD, the branch, the index
@@ -108,6 +109,10 @@ message Checkout {
   // index, whose stat data are the server's, so that Switch's check of a
   // claim reads no file.
   bool spare = 9;
+  // head, when set, is the commit the first boot puts the run branch at in
+  // place of the commit the disk was cut at, as for a session reopened on a
+  // new disk. Install brings its objects first; base stays the fork point.
+  string head = 10;
 }
 
 message SetupReply {}
