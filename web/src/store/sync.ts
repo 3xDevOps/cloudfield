@@ -5,6 +5,7 @@ import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
 import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import { redirectRoute } from '@/lib/url-state'
+import { clearLaunchDraft } from '@/components/launch/draft'
 import type {
   CoordMessageAckedPayload,
   CoordMessagePayload,
@@ -941,7 +942,13 @@ async function probeGateway(
   if (signal.aborted) return null
   // Classifying a hydration failure needs to know which gateway serves the page.
   store.getState().setCapabilities(capabilities)
-  if (keptInBrowser(store.getState()) === false) forgetTerminalHistory()
+  // A snapshot painted at this origin can carry capabilities that kept what
+  // this gateway's answer does not.
+  if (keptInBrowser(store.getState()) === false) {
+    clearSnapshot()
+    clearLaunchDraft(store.getState().identityKey)
+    forgetTerminalHistory()
+  }
   try {
     if (!capabilities.local?.includes('link.status')) return null
     const status = await client.localLinkStatus()

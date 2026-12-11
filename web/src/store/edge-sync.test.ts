@@ -252,6 +252,19 @@ describe('the connection state on a link through an edge', () => {
     stop()
   })
 
+  it('deletes a saved snapshot and drafts on a named port, even with the server down', async () => {
+    const snapshot = `aether.snapshot.v1:${window.location.origin}`
+    const drafts = ['aether.launch-draft.v1:server%2Falice', 'aether.launch-drafts.closed.v1:server%2Falice']
+    for (const key of [snapshot, ...drafts]) localStorage.setItem(key, '{}')
+    const store = createRootStore()
+    store.getState().setIdentityKey('server/alice')
+    const named = { gateway: 'local' as const, methods: ['*'], ws: ['events'], local: ['link.status', 'link.repo'] }
+    const stop = connect(store, fakeApi({ capabilities: vi.fn(async () => named), localLinkStatus: vi.fn(async () => ({ ...edgeLink, edge_url: '' })), serverInfo: vi.fn(() => Promise.reject(new ApiError(503, 'server.info: server unreachable: refused', -32004))) }))
+    await vi.waitFor(() => expect([snapshot, ...drafts].map((key) => localStorage.getItem(key))).toEqual([null, null, null]))
+    expect(store.getState().hydrated).toBe(false)
+    stop()
+  })
+
   it('clears a stale edge refusal when a replay reconnect goes live without re-hydrating', async () => {
     const client = fakeApi(localEdge)
     const { store, stop } = await live(client)
