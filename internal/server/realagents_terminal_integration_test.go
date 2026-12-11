@@ -72,6 +72,9 @@ func (r *realAgents) terminalCases(ctx context.Context, t *testing.T) {
 			if err != nil || row.HarnessSessionID == "" {
 				t.Fatalf("the session's recorded conversation: %v", err)
 			}
+			// The file goes once the agent is dead: Claude Code still appends
+			// to it after the turn the session saw settle, making it again.
+			r.exitAgent(ctx, t, a)
 			removed := 0
 			kept := filepath.Join(r.e.dataDir, "homes", string(r.e.ada.id), conversations)
 			if err := filepath.WalkDir(kept, func(path string, d fs.DirEntry, err error) error {
@@ -83,7 +86,6 @@ func (r *realAgents) terminalCases(ctx context.Context, t *testing.T) {
 			}); err != nil || removed == 0 {
 				t.Fatalf("remove the conversation %s under %s: %d removed, %v", row.HarnessSessionID, kept, removed, err)
 			}
-			r.exitAgent(ctx, t, a)
 			requests := len(a.model.bodies(a.marker))
 			lines := strings.Count(a.transcript(), supervisorExitLine)
 			// run.resume returns the agent's exit only when it comes within
