@@ -508,13 +508,16 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
     expect(useStore.getState().launchDraftError).toContain('has not answered yet')
 
-    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'] })
+    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'], fresh_port: true })
 
     expect(useStore.getState().launchDraft).toEqual({ ...saved, reopened: true })
     expect(useStore.getState().launchDraftError).toBeNull()
   })
 
-  it('never reads a draft from browser storage once the gateway proves to be the Android app\'s', () => {
+  it.each([
+    ['the Android app\'s', androidCaps],
+    ['on a named port', { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }],
+  ])('never reads a draft from browser storage once the gateway proves to be %s', (_, caps) => {
     const saved = draft()
     const key = 'aether.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
@@ -522,7 +525,7 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
     expect(localStorage.getItem(key)).not.toBeNull()
 
-    useStore.getState().setCapabilities(androidCaps)
+    useStore.getState().setCapabilities(caps)
 
     expect(useStore.getState().launchDraft).toBeNull()
     expect(useStore.getState().launchDraftError).toBeNull()
