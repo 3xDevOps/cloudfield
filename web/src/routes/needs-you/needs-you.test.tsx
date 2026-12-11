@@ -100,6 +100,22 @@ describe('Needs you cards', () => {
     expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_e' } })
   })
 
+  it('lets a blocked report be paused when its external blocker is not actionable here', async () => {
+    const pause = vi.spyOn(api, 'runPause').mockResolvedValue(undefined)
+    onTestFinished(() => pause.mockRestore())
+    const cards = await showNeedsYou([{
+      ...base,
+      kind: 'blocked',
+      run_id: 'run_blocked',
+      title: 'waiting for CI approval',
+      reason: 'Blocked: a maintainer must approve the fork CI run',
+    }])
+    const card = within(cards.getByLabelText('waiting for CI approval'))
+    expect(card.getByRole('button', { name: 'Pause' })).toBeDefined()
+    fireEvent.click(card.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => expect(pause).toHaveBeenCalledWith('run_blocked'))
+  })
+
   it('opens a Standard request on Terminal and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'question', run_id: 'run_q', title: 'pick a port', reason: 'Question: answer in the terminal',
