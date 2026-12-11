@@ -280,8 +280,8 @@ func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, ac
 		return fmt.Errorf("%w: session %s stays a subsession of %s, which is open, and %s",
 			permissions.ErrDenied, ended.ID, c.ParentRunID, offDetail(settings.Off, ended.Harness, account.Member, name))
 	case !detach:
-		return fmt.Errorf("%w: session %s is a subsession of %s, which has ended, so it would be stopped again at once. Resume it on its own, after which it reports to no parent, or resume %s first",
-			store.ErrConflict, ended.ID, c.ParentRunID, c.ParentRunID)
+		return fmt.Errorf("%w: session %s is a subsession of %s, which has ended, so it would be stopped again at once. Resume it on its own (cloudfield resume %s --on-its-own), after which it reports to no parent, or resume %s first",
+			store.ErrConflict, ended.ID, c.ParentRunID, ended.ID, c.ParentRunID)
 	}
 	return nil
 }
