@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,10 +69,13 @@ func TestSnapshotNowInAVMRecordsChangesBeforeAMessage(t *testing.T) {
 }
 
 // oldGit answers SnapshotNow as a helper from before the call does.
-type oldGit struct{ *gitService }
+type failingGit struct {
+	*gitService
+	err error
+}
 
-func (oldGit) SnapshotNow(context.Context, *guestpb.SnapshotNowRequest) (*guestpb.SnapshotNowReply, error) {
-	return nil, status.Error(codes.Unimplemented, "method SnapshotNow not implemented")
+func (g failingGit) SnapshotNow(context.Context, *guestpb.SnapshotNowRequest) (*guestpb.SnapshotNowReply, error) {
+	return nil, g.err
 }
 
 // warnings keeps the messages logged at Warn and above.
@@ -92,14 +96,19 @@ func (w *warnings) Handle(_ context.Context, r slog.Record) error {
 func (w *warnings) WithAttrs([]slog.Attr) slog.Handler { return w }
 func (w *warnings) WithGroup(string) slog.Handler      { return w }
 
-// A message to a VM that runs a helper from before SnapshotNow, or does not
-// run, goes on at once and logs nothing.
+// A message to a VM that runs a helper from before SnapshotNow, answers
+// with an error, or does not run, goes on at once and logs nothing: the VM
+// writes an error's text.
 func TestSnapshotNowInAVMThatTakesNoneGoesOnQuietly(t *testing.T) {
-	for name, old := range map[string]bool{"an older helper": true, "a VM that does not run": false} {
+	for name, failure := range map[string]error{
+		"an older helper":        status.Error(codes.Unimplemented, "method SnapshotNow not implemented"),
+		"a VM that fails":        status.Error(codes.Internal, strings.Repeat("x", 1<<20)),
+		"a VM that does not run": nil,
+	} {
 		t.Run(name, func(t *testing.T) {
 			var server func(*gitService) guestpb.GitServer
-			if old {
-				server = func(real *gitService) guestpb.GitServer { return oldGit{real} }
+			if failure != nil {
+				server = func(real *gitService) guestpb.GitServer { return failingGit{real, failure} }
 			}
 			p := newGitPair(t, server)
 			ctx := testContext(t)
@@ -107,7 +116,7 @@ func TestSnapshotNowInAVMThatTakesNoneGoesOnQuietly(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.watched(t)
-			p.down.Store(!old)
+			p.down.Store(failure == nil)
 			logged := &warnings{}
 			previous := slog.Default()
 			slog.SetDefault(slog.New(logged))
@@ -118,7 +127,7 @@ func TestSnapshotNowInAVMThatTakesNoneGoesOnQuietly(t *testing.T) {
 			logged.mu.Lock()
 			defer logged.mu.Unlock()
 			if took > time.Second || len(logged.msgs) > 0 {
-				t.Fatalf("SnapshotNow took %s and logged %q", took, logged.msgs)
+				t.Fatalf("SnapshotNow took %s and logged %d messages", took, len(logged.msgs))
 			}
 		})
 	}

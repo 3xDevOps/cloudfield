@@ -222,9 +222,9 @@ func (g *Git) Flush(ctx context.Context, key string) error {
 
 // SnapshotNow takes a snapshot of the changes the checkout's diff watch has
 // seen and returns once its Watch delivered it. A helper from before the
-// call takes none, which is no error.
+// call answers Unimplemented.
 func (g *Git) SnapshotNow(ctx context.Context, key string) error {
-	if _, err := g.api.SnapshotNow(ctx, &guestpb.SnapshotNowRequest{Key: key}); err != nil && status.Code(err) != codes.Unimplemented {
+	if _, err := g.api.SnapshotNow(ctx, &guestpb.SnapshotNowRequest{Key: key}); err != nil {
 		return gitErr("snapshot now", key, err)
 	}
 	return nil
