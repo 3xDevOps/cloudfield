@@ -67,7 +67,7 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	if profile, _ := harness.Lookup(run.Harness); len(profile.SideQuestionArgs) == 0 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: cmp.Or(profile.Label(), run.Harness) + " cannot answer side questions"}
 	}
-	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Question: p.Question, IdempotencyKey: p.IdempotencyKey}
+	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Conversation: run.HarnessSessionID, Question: p.Question, IdempotencyKey: p.IdempotencyKey}
 	created, err := sides.CreateSideQuestion(ctx, q)
 	if errors.Is(err, store.ErrSideQuestionBusy) {
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "A side question is still being answered."}
@@ -93,9 +93,11 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 	answered, err := sides.SideQuestions(ctx, q.RunID, store.SideQuestionAnswered, sideQuestionHistory)
 	var answer string
 	if err == nil {
-		history := make([]scheduler.SideExchange, len(answered))
-		for i, a := range answered {
-			history[i] = scheduler.SideExchange{Question: a.Question, Response: a.Answer}
+		var history []scheduler.SideExchange
+		for _, a := range answered {
+			if a.Conversation == q.Conversation {
+				history = append(history, scheduler.SideExchange{Question: a.Question, Response: a.Answer})
+			}
 		}
 		answer, err = s.cfg.Runs.AskSideQuestion(ctx, q.RunID, q.Question, history)
 	}

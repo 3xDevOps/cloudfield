@@ -76,8 +76,8 @@ func sideSettled(t *testing.T, e *testEnv, run domain.RunID) []protocol.SideQues
 }
 
 // A side question returns pending, is answered after the call with the
-// earlier answers as its history, and publishes each change; a repeat under
-// its key asks nothing.
+// earlier answers about the same conversation as its history, and publishes
+// each change; a repeat under its key asks nothing.
 func TestSideQuestionIsAnsweredAfterTheCall(t *testing.T) {
 	t.Parallel()
 	e, run := newSideQuestionEnv(t, "claude", domain.LaunchACP)
@@ -122,7 +122,14 @@ func TestSideQuestionIsAnsweredAfterTheCall(t *testing.T) {
 	if len(list) != 2 || list[1].Question != "And then?" || list[1].State != "answered" {
 		t.Fatalf("list = %+v", list)
 	}
-	want := [][]scheduler.SideExchange{{}, {{Question: "What is left?", Response: "Side answer: What is left?"}}}
+	if err = e.store.SetRunAgentSession(t.Context(), run.ID, "a-new-conversation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr = askSide(t, e, e.member.ID, run.ID, "k3", "Where were we?"); perr != nil {
+		t.Fatal(perr)
+	}
+	sideSettled(t, e, run.ID)
+	want := [][]scheduler.SideExchange{{}, {{Question: "What is left?", Response: "Side answer: What is left?"}}, {}}
 	mu.Lock()
 	defer mu.Unlock()
 	if fmt.Sprint(histories) != fmt.Sprint(want) {

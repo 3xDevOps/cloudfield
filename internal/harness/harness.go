@@ -500,7 +500,9 @@ var profiles = map[string]Profile{
 		HeadlessResumeArgs: []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
 			"--resume", SessionPlaceholder, TaskPlaceholder},
 		SideQuestionArgs: []string{"claude", "-p", "--resume", SessionPlaceholder, "--no-session-persistence",
-			"--input-format", "stream-json", "--output-format", "stream-json", "--verbose"},
+			"--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+			// Claude Code's own /btw runs no hook and starts no MCP server.
+			"--settings", `{"disableAllHooks":true}`, "--strict-mcp-config"},
 		EnvPassthrough: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
 		// Claude Code refuses --dangerously-skip-permissions as root unless the
 		// environment declares a sandbox; the run container is one.

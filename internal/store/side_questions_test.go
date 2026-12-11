@@ -47,8 +47,8 @@ func TestSideQuestionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.FailPendingSideQuestions(ctx, "the server restarted"); err != nil {
-		t.Fatal(err)
+	if cut, cutErr := db.FailPendingSideQuestions(ctx, "the server restarted"); cutErr != nil || len(cut) != 1 || cut[0].ID != second.ID || cut[0].State != SideQuestionFailed {
+		t.Fatalf("failed pending = %+v, %v; want the second", cut, cutErr)
 	}
 	list, err := db.SideQuestions(ctx, run.ID, "", 100)
 	if err != nil || len(list) != 2 || list[0].ID != first.ID || list[1].ID != second.ID {

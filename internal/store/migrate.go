@@ -3555,6 +3555,7 @@ CREATE TABLE side_questions (
 	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
 	asker_member_id TEXT NOT NULL,
+	conversation TEXT NOT NULL,
 	question TEXT NOT NULL,
 	answer TEXT NOT NULL DEFAULT '',
 	state TEXT NOT NULL CHECK (state IN ('pending', 'answered', 'failed')),

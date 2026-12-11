@@ -1531,10 +1531,11 @@ that was deleted answers without its text and attachments.
 question, as Claude Code's `/btw` does: the agent answers from its
 conversation while it works, and neither the question nor the answer enters
 that conversation. The server starts
-`claude -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose`,
+`claude -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`,
 with the session's model and effort, in the session's sandbox, sends it the
-question and the session's newest 20 answered side questions, and stops it
-once it answered. A sleeping session wakes for it.
+question and, of the session's newest 20 answered side questions, those
+asked about the same conversation, and stops it once it answered. It runs
+no hook and starts no MCP server. A sleeping session wakes for it.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is
@@ -1549,7 +1550,8 @@ for one a restart cut off. The event stays out of the workspace timeline.
 A session answers one side question at a time: another while one is
 pending answers `-32003` `A side question is still being answered.` A
 session that is not Enhanced, or whose agent has no side questions, answers
-`-32002`. Repeating the call with the same `idempotency_key` returns the
+`-32002`; a server whose `--agent-definitions` replace `claude` stores the
+question and fails it instead. Repeating the call with the same `idempotency_key` returns the
 stored question and asks nothing. The session's state on `/ws/acp` carries
 `side_questions: true` when its agent can answer them, and `server.info`
 lists the feature `side-questions`. A connector is refused both methods

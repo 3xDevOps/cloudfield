@@ -10,7 +10,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// The states of a side question.
 const (
 	SideQuestionPending  = "pending"
 	SideQuestionAnswered = "answered"
@@ -24,10 +23,13 @@ var ErrSideQuestionBusy = errors.New("store: a side question of the session is s
 // SideQuestion is a question a person asked a session's agent beside its
 // conversation, and its answer, or the error it failed with.
 type SideQuestion struct {
-	ID             string
-	RunID          domain.RunID
-	WorkspaceID    domain.WorkspaceID
-	AskerMemberID  domain.MemberID
+	ID            string
+	RunID         domain.RunID
+	WorkspaceID   domain.WorkspaceID
+	AskerMemberID domain.MemberID
+	// Conversation is the agent's conversation the question was asked
+	// about: a session can start a new one.
+	Conversation   string
 	Question       string
 	Answer         string
 	State          string
@@ -37,17 +39,16 @@ type SideQuestion struct {
 	AnsweredAt     *time.Time
 }
 
-// SideQuestionStore keeps side questions.
 type SideQuestionStore interface {
 	CreateSideQuestion(ctx context.Context, q *SideQuestion) (bool, error)
 	FinishSideQuestion(ctx context.Context, id, answer, failure string) (*SideQuestion, error)
 	SideQuestions(ctx context.Context, run domain.RunID, state string, limit int) ([]*SideQuestion, error)
-	FailPendingSideQuestions(ctx context.Context, reason string) error
+	FailPendingSideQuestions(ctx context.Context, reason string) ([]*SideQuestion, error)
 }
 
 var _ SideQuestionStore = (*DB)(nil)
 
-const sideQuestionCols = `id, run_id, workspace_id, asker_member_id, question, answer, state, error, idempotency_key, created_at, answered_at`
+const sideQuestionCols = `id, run_id, workspace_id, asker_member_id, conversation, question, answer, state, error, idempotency_key, created_at, answered_at`
 
 func scanSideQuestion(row interface{ Scan(...any) error }) (*SideQuestion, error) {
 	var (
@@ -55,7 +56,7 @@ func scanSideQuestion(row interface{ Scan(...any) error }) (*SideQuestion, error
 		created    int64
 		answeredAt *int64
 	)
-	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.AskerMemberID, &q.Question, &q.Answer, &q.State, &q.Error,
+	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.AskerMemberID, &q.Conversation, &q.Question, &q.Answer, &q.State, &q.Error,
 		&q.IdempotencyKey, &created, &answeredAt); err != nil {
 		return nil, err
 	}
@@ -86,8 +87,8 @@ func (d *DB) CreateSideQuestion(ctx context.Context, q *SideQuestion) (bool, err
 		if txErr = tx.QueryRowContext(ctx, `SELECT workspace_id FROM visible_runs WHERE id = ?`, q.RunID).Scan(&q.WorkspaceID); txErr != nil {
 			return mapNoRows(txErr)
 		}
-		_, txErr = tx.ExecContext(ctx, `INSERT INTO side_questions (`+sideQuestionCols+`) VALUES (?, ?, ?, ?, ?, '', ?, '', ?, ?, NULL)`,
-			id, q.RunID, q.WorkspaceID, q.AskerMemberID, q.Question, SideQuestionPending, q.IdempotencyKey, ts.UnixNano())
+		_, txErr = tx.ExecContext(ctx, `INSERT INTO side_questions (`+sideQuestionCols+`) VALUES (?, ?, ?, ?, ?, ?, '', ?, '', ?, ?, NULL)`,
+			id, q.RunID, q.WorkspaceID, q.AskerMemberID, q.Conversation, q.Question, SideQuestionPending, q.IdempotencyKey, ts.UnixNano())
 		switch txErr = mapConstraint(txErr, ErrNotFound); {
 		case errors.Is(txErr, ErrConflict):
 			return ErrSideQuestionBusy
@@ -134,12 +135,17 @@ func (d *DB) SideQuestions(ctx context.Context, run domain.RunID, state string, 
 	return list, nil
 }
 
-// FailPendingSideQuestions fails every pending side question with reason:
-// at a server's start, no answer is coming for one.
-func (d *DB) FailPendingSideQuestions(ctx context.Context, reason string) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE side_questions SET state = ?, error = ?, answered_at = ? WHERE state = ?`,
-		SideQuestionFailed, reason, time.Now().UnixNano(), SideQuestionPending); err != nil {
-		return fmt.Errorf("store: fail pending side questions: %w", err)
+// FailPendingSideQuestions fails every pending side question with reason
+// and returns them: at a server's start, no answer is coming for one.
+func (d *DB) FailPendingSideQuestions(ctx context.Context, reason string) ([]*SideQuestion, error) {
+	rows, err := d.db.QueryContext(ctx, `UPDATE side_questions SET state = ?, error = ?, answered_at = ? WHERE state = ?
+		RETURNING `+sideQuestionCols, SideQuestionFailed, reason, time.Now().UnixNano(), SideQuestionPending)
+	if err != nil {
+		return nil, fmt.Errorf("store: fail pending side questions: %w", err)
 	}
-	return nil
+	failed, err := collect(rows, scanSideQuestion)
+	if err != nil {
+		return nil, fmt.Errorf("store: fail pending side questions: %w", err)
+	}
+	return failed, nil
 }
