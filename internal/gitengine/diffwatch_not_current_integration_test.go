@@ -58,14 +58,25 @@ func TestDiffWatchSaysWhenTheDiffIsNotCurrent(t *testing.T) {
 		}
 	}
 
-	// A file in place of the snapshot store fails every snapshot.
+	// A file in place of the snapshot store fails every snapshot. The store
+	// is swapped under the snapshot and alternates locks, since a snapshot or
+	// a checkout read creates a missing store.
 	store := checkout + snapshotStoreSuffix
-	if err := os.Rename(store, store+".away"); err != nil {
-		t.Fatal(err)
+	swap := func(steps ...func() error) {
+		t.Helper()
+		lock := e.snapshotLock("run1")
+		lock.Lock()
+		defer lock.Unlock()
+		alternates := e.storeLocksOf("run1").alternates
+		alternates.Lock()
+		defer alternates.Unlock()
+		for _, step := range steps {
+			if err := step(); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	if err := os.WriteFile(store, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	swap(func() error { return os.Rename(store, store+".away") }, func() error { return os.WriteFile(store, nil, 0o600) })
 	extra := filepath.Join(checkout, "extra.txt")
 	if err := os.WriteFile(extra, []byte("B\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -81,12 +92,7 @@ func TestDiffWatchSaysWhenTheDiffIsNotCurrent(t *testing.T) {
 	}
 	none("a retry that failed with the same error")
 
-	if err := os.Remove(store); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(store+".away", store); err != nil {
-		t.Fatal(err)
-	}
+	swap(func() error { return os.Remove(store) }, func() error { return os.Rename(store+".away", store) })
 	recovered := next("retry after the store returned")
 	if recovered.NotCurrent != nil || recovered.Tree != current.Tree || len(recovered.Files) != len(current.Files) {
 		t.Fatalf("recovered snapshot = %+v, want the tree of %+v and no not_current", recovered, current)
