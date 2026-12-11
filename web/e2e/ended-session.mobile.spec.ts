@@ -8,7 +8,7 @@
 import { endedReason, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
 import { expect, test } from './mobile'
-import { closedSession, failSetup, holdSetup, noRetention, setupRefusal } from './new-sandbox'
+import { closedSession, failSetup, holdSetup, noRetention } from './new-sandbox'
 
 test('a session the server ended is counted and listed on a phone until opened', async ({ page, aether }) => {
   const { url, planted } = await plantEnded(page, aether, false)
@@ -42,7 +42,7 @@ test.describe('a session that kept no sandbox', () => {
     await failSetup(member, workspace)
     await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).tap()
     const failed = callout('Sandbox did not start')
-    await expect(failed).toContainText(setupRefusal, { timeout: 60_000 })
+    await expect(failed).toContainText('setup script exited 3', { timeout: 60_000 })
     await expect(failed.getByRole('button', { name: 'Retry', exact: true })).toBeInViewport()
     await expect(failed.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)

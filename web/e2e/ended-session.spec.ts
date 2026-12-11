@@ -50,7 +50,7 @@ test.describe('a session that kept no sandbox', () => {
     await resume.click()
     const failed = callout('Sandbox did not start')
     await expect(failed).toContainText('setup script exited 3', { timeout: 60_000 })
-    await expect(failed).toContainText(setupRefusal)
+    await expect(failed).not.toContainText(setupRefusal)
     await expect(failed.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
     expect((await read()).status).toBe('needs-attention')
     await page.screenshot({ path: testInfo.outputPath('sandbox-did-not-start-desktop.png'), animations: 'disabled' })

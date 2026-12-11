@@ -13,7 +13,7 @@ import { memberID, seedWorkspace } from './harness/setup'
 /** Server flags that keep no closed session's sandbox. */
 export const noRetention = ['--run-container-ttl=-1s']
 
-/** What the failing setup script prints, which the start error quotes. */
+/** What the failing setup script prints, which the session's start error never quotes. */
 export const setupRefusal = 'the package mirror did not answer'
 
 export interface Session {

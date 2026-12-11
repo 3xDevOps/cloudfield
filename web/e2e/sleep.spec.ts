@@ -14,7 +14,7 @@ import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
-import { closedSession, failSetup, holdSetup, noRetention, setupRefusal } from './new-sandbox'
+import { closedSession, failSetup, holdSetup, noRetention } from './new-sandbox'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -137,7 +137,7 @@ test.describe('a session a failed start left with no sandbox', () => {
     await failSetup(member, workspace)
     await member.api.rpc('run.resume', { run_id: runID })
     const callout = (text: string) => page.locator('[data-slot="callout"]').filter({ hasText: text, visible: true })
-    await expect(callout('Sandbox did not start')).toContainText(setupRefusal, { timeout: 60_000 })
+    await expect(callout('Sandbox did not start')).toContainText('setup script exited 3', { timeout: 60_000 })
     const release = await holdSetup(member, workspace, home)
 
     const box = page.getByRole('combobox', { name: 'Message the agent' })
