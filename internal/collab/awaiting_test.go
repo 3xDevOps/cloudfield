@@ -24,6 +24,8 @@ type heldSession struct {
 	held      map[string]func(error)
 	redeliver []bool
 	ended     bool
+	// onTakeBack runs after takeBack took a message out of the hold.
+	onTakeBack func()
 }
 
 func (h *heldSession) inject(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, delivered func(error)) (string, error) {
@@ -48,9 +50,13 @@ func (h *heldSession) awaiting(_ domain.RunID, id string) string {
 
 func (h *heldSession) takeBack(_ domain.RunID, id string) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	_, ok := h.held[id]
 	delete(h.held, id)
+	after := h.onTakeBack
+	h.mu.Unlock()
+	if ok && after != nil {
+		after()
+	}
 	return ok
 }
 
@@ -246,5 +252,34 @@ func TestAHeldMessageFollowsTheSessionsHold(t *testing.T) {
 	}
 	if _, err = svc.TakeBack(context.Background(), f.ws.ID, f.run.ID, first.ID, f.owner.ID); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("take back of the message the session let go = %v; want a conflict", err)
+	}
+}
+
+// A change of the session's hold that lands while its author takes the
+// message back leaves it taken back, not queued where nothing delivers it.
+func TestATakeBackRacingAHoldChangeTakesTheMessageBack(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.service(t)
+	sent := f.send(t, svc, "use the staging key")
+	changed := make(chan error, 1)
+	f.session.mu.Lock()
+	f.session.onTakeBack = func() {
+		go func() { changed <- svc.HoldChanged(f.run.ID, []string{sent.ID}) }()
+		select {
+		case err := <-changed:
+			changed <- err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	f.session.mu.Unlock()
+	taken, err := svc.TakeBack(context.Background(), f.ws.ID, f.run.ID, sent.ID, f.owner.ID)
+	if err != nil || taken.State != store.RoomMessageCancelled {
+		t.Fatalf("take back during a change of the hold = %+v, %v; want the message cancelled", taken, err)
+	}
+	if err = <-changed; err != nil {
+		t.Fatalf("HoldChanged: %v", err)
+	}
+	if got := f.row(t, sent.ID); got.State != store.RoomMessageCancelled {
+		t.Fatalf("after both the message is %s; want cancelled", got.State)
 	}
 }
