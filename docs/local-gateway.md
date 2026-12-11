@@ -2493,12 +2493,13 @@ snapshot, so the pair never splits. Stopping a session's watcher, as session
 completion does, takes one last snapshot first, so the final `run.diff` and
 the recorded diff include changes made in the seconds before the stop.
 Changes not yet recorded are also recorded before the `git.branch` of a HEAD
-move the watch sees, once per HEAD, except that in a VM a polling watch, or
-one that took a snapshot less than 5 seconds earlier, reports HEAD first.
-On a container session they are recorded before a branch publish the server
-starts itself, such as for a new subsession, and before a message's
-`workspace.timeline` event too; each of these waits at most 2 seconds for
-that snapshot.
+move the watch sees, once per HEAD, before a branch publish the server starts
+itself, such as for a new subsession, and before a message's
+`workspace.timeline` event; the last two wait at most 2 seconds for that
+snapshot. In a VM a watch that took a snapshot less than 5 seconds earlier
+records none of these first, nor does a polling watch before a HEAD move, nor
+a guest helper from before [`SnapshotNow`](vm-guest.md#the-git-service) before
+a publish or message.
 
 Each `run.diff` carries `base`, the effective base commit its stats are
 measured against. A fetch that moves `origin/<base branch>` schedules a
