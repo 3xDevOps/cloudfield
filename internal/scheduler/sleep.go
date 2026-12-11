@@ -643,9 +643,9 @@ func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, e
 	}
 	how := woke{closed: closed}
 	if closed {
-		run, err := s.cfg.Store.GetRun(ctx, entry.runID)
-		if err != nil {
-			return woke{}, err
+		run, getErr := s.cfg.Store.GetRun(ctx, entry.runID)
+		if getErr != nil {
+			return woke{}, getErr
 		}
 		how.unproven = !s.resumes(run.Harness)
 	}
