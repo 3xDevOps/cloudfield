@@ -100,6 +100,30 @@ func (e *Engine) LastFileChange(run domain.RunID) (time.Time, bool) {
 	return newest, found
 }
 
+// SnapshotNow publishes the changes run's watch has seen in its main
+// checkout before it returns, or returns once ctx ends. It does nothing for a
+// checkout in a VM.
+func (e *Engine) SnapshotNow(ctx context.Context, run domain.RunID) {
+	e.mu.Lock()
+	w, _ := e.watches[run].(*diffWatch)
+	e.mu.Unlock()
+	if w == nil {
+		return
+	}
+	reply := make(chan struct{})
+	select {
+	case w.now <- reply:
+	case <-w.finished:
+		return
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-reply:
+	case <-ctx.Done():
+	}
+}
+
 // StopDiffWatch takes one last snapshot per checkout, so the final run.diff and
 // published tree include changes still waiting on the quiet-period timer.
 func (e *Engine) StopDiffWatch(run domain.RunID) {

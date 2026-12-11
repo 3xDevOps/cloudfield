@@ -2491,7 +2491,9 @@ against the tree of the effective base that snapshot's stats used, which the
 snapshot store records in the same ref transaction that publishes the
 snapshot, so the pair never splits. Stopping a session's watcher, as session
 completion does, takes one last snapshot first, so the final `run.diff` and
-the recorded diff include changes made in the seconds before the stop.
+the recorded diff include changes made in the seconds before the stop. A
+moved HEAD and, on a container session, a message do the same before their
+`git.branch` and `workspace.timeline` events.
 
 Each `run.diff` carries `base`, the effective base commit its stats are
 measured against. A fetch that moves `origin/<base branch>` schedules a

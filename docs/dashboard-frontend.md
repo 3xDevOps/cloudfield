@@ -6287,12 +6287,16 @@ both what it renders and the overlap set the conflict chips read.
   `before_seq`), skipping an extra repo's, one without a `tree` and one that is
   `not_current`, paging back while the timeline says `more`, and requests
   `?from=<tree>`: everything that changed since the last snapshot recorded
-  before the message or commit. A snapshot trails a change by 2 to 10 seconds,
-  and by up to 60 while files keep changing, so edits made that close before
-  the message or commit, the last files of the commit itself among them, count
-  as since it. With no snapshot before it the session had changed nothing, and
-  the view shows the same patch as **All changes**; when the snapshots before
-  it all failed, the read fails with their error. The diff grows as the
+  before the message or commit. A message to a container session first
+  records the changes not yet in a snapshot, waiting at most 2 seconds before
+  the agent gets it anyway, and a commit or any other HEAD move records them
+  before its `git.branch`, so edits made before either count as before it. So
+  does an edit made within about 2 seconds after a commit. A message to a VM
+  session does not wait: a snapshot trails a change by 2 to 10 seconds, and by
+  up to 60 while files keep changing, so edits made that close before such a
+  message count as since it. With no snapshot before it the session had
+  changed nothing, and the view shows the same patch as **All changes**; when
+  the snapshots before it all failed, the read fails with their error. The diff grows as the
   session goes on and re-fetches on each new
   snapshot like the whole diff. The trigger reads "Since 14:02" for a message,
   with the start of the message as its tooltip, or "Since 1a2b3c4" for a commit, drops the

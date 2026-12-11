@@ -136,13 +136,15 @@ test('the diff since a message leaves out what the session had changed before it
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server, repo)
-  // Writes one file, then a second once a message arrives.
+  // Rewrites one file until a message arrives, so no timed snapshot records
+  // it before the message, then writes a second the moment one does.
   aether.installAgent(await memberID(alice), 'claude', `sleep 1
-printf 'first\\n' > before.txt
+while :; do printf 'first\\n' > before.txt; sleep 0.2; done &
 echo agent-ready
-while IFS= read -r line; do
-  printf 'second\\n' > after.txt
-done`)
+IFS= read -r line
+kill $!
+printf 'second\\n' > after.txt
+while IFS= read -r line; do :; done`)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -159,14 +161,6 @@ done`)
       await expect(page.getByRole('region', { name })).toBeVisible({ timeout: 2000 })
     }).toPass({ timeout: 3 * 60 * 1000 })
   await shows('before.txt')
-  // The diff since the message starts at the last recorded snapshot, which trails the file by seconds.
-  await expect.poll(async () => {
-    const page = await alice.api.rpc<{ events: { payload: { tree?: string; files?: { path: string }[] } }[] }>(
-      'workspace.timeline', { workspace_id: workspaces[0].id, run_id: run.id, types: ['run.diff'], newest: true },
-    )
-    return page.events.some((event) => event.payload.tree && event.payload.files?.some((file) => file.path === 'before.txt'))
-  }, { timeout: 60_000 }).toBe(true)
-
   await alice.api.rpc('run.inject', { run_id: run.id, message: 'now write the second file', idempotency_key: `compare-${run.id}` })
   await shows('after.txt')
 

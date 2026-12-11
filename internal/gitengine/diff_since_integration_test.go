@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 // checkpoint snapshots the run and resumes its watch, so the next one starts
@@ -118,5 +121,98 @@ func TestRunDiffHeadSubjectIsBounded(t *testing.T) {
 	gitc(t, r.checkout, "commit", "-m", strings.Repeat("€", 70))
 	if _, _, subject := r.checkpoint(t); subject != strings.Repeat("€", 66) {
 		t.Errorf("head_subject = %q, want 66 euro signs", subject)
+	}
+}
+
+// startFlooredWatch watches run1 with a MinInterval long enough that no timed
+// snapshot can record a change made right after the first one, and returns
+// once that first one, of a.txt, is published.
+func startFlooredWatch(t *testing.T, types ...events.Type) (*Engine, events.Bus, string, events.Subscription) {
+	t.Helper()
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	e := newTestEngine(t, bus)
+	e.cfg.QuietPeriod = 200 * time.Millisecond
+	e.cfg.MinInterval = 3 * time.Second
+	e.cfg.MaxInterval = 30 * time.Second
+	seedWorkspace(t, e, serveTransport(t, e), "ws1")
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "watch me", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := subscribeTypes(t, bus, append(types, events.TypeRunDiff)...)
+	if err := e.StartDiffWatch(t.Context(), "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(checkout, "a.txt"), "a\n")
+	for {
+		ev, ok := nextEvent(t, sub, 5*time.Second)
+		if !ok {
+			t.Fatal("no run.diff holding a.txt")
+		}
+		if p, isDiff := ev.Payload.(events.RunDiffPayload); isDiff && holds(p, "a.txt") {
+			return e, bus, checkout, sub
+		}
+	}
+}
+
+// A diff since a commit starts at the last snapshot before its git.branch,
+// which must hold the files the commit added even within MinInterval.
+func TestDiffWatchRecordsACommitsFilesBeforeItsBranch(t *testing.T) {
+	_, _, checkout, sub := startFlooredWatch(t, events.TypeGitBranch)
+	writeFile(t, filepath.Join(checkout, "b.txt"), "b\n")
+	gitc(t, checkout, "add", "-A")
+	gitc(t, checkout, "commit", "-qm", "add b")
+	recorded := false
+	for {
+		ev, ok := nextEvent(t, sub, 5*time.Second)
+		if !ok {
+			t.Fatal("no git.branch for the commit")
+		}
+		if p, isDiff := ev.Payload.(events.RunDiffPayload); isDiff {
+			recorded = holds(p, "b.txt")
+			continue
+		}
+		if !recorded {
+			t.Error("no run.diff holding b.txt came right before the commit's git.branch")
+		}
+		return
+	}
+}
+
+// A message is published after SnapshotNow, so the diff since it leaves out
+// a file changed just before it, even within MinInterval.
+func TestSnapshotNowRecordsChangesBeforeAMessage(t *testing.T) {
+	e, bus, checkout, sub := startFlooredWatch(t)
+	written := time.Now()
+	writeFile(t, filepath.Join(checkout, "before.txt"), "before\n")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if changed, ok := e.LastFileChange("run1"); ok && !changed.Before(written) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the watch never saw before.txt")
+		}
+	}
+	e.SnapshotNow(t.Context(), "run1")
+	steer, err := bus.Publish(t.Context(), events.Event{WorkspaceID: "ws1", RunID: "run1",
+		Payload: events.TimelinePayload{Kind: events.TimelineSteer, Message: "go on"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		ev, ok := nextEvent(t, sub, 5*time.Second)
+		if !ok {
+			t.Fatal("no run.diff holding before.txt")
+		}
+		if holds(ev.Payload.(events.RunDiffPayload), "before.txt") {
+			if ev.Seq > steer.Seq {
+				t.Errorf("before.txt was recorded at seq %d, after the message at seq %d", ev.Seq, steer.Seq)
+			}
+			return
+		}
 	}
 }
