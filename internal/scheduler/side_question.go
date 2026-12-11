@@ -24,7 +24,7 @@ const (
 	// sideQuestionLineMax bounds one line of the CLI's output: the line
 	// with an answer of protocol.SideQuestionAnswerMaxBytes, escaped as
 	// JSON, fits.
-	sideQuestionLineMax = 4 << 20
+	sideQuestionLineMax  = 4 << 20
 	sideQuestionErrorMax = 8 << 10
 	sideQuestionID       = "side_question"
 )
