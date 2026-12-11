@@ -53,13 +53,10 @@ export function RunDetails({ label, held = false, children, ...shown }: Shown & 
   const mobile = useIsMobile()
   const row = useRef<HTMLButtonElement>(null)
   const [offset, setOffset] = useState(0)
-  const [open, setOpen] = useState(false)
   if (!hover || mobile) return children
   return (
     <TooltipPrimitive.Root
-      open={open && !held}
       onOpenChange={(open) => {
-        setOpen(open && !held)
         const button = row.current
         // The row's own buttons end the trigger short of the row's edge, where the box docks.
         if (open && button?.parentElement) {
@@ -70,6 +67,7 @@ export function RunDetails({ label, held = false, children, ...shown }: Shown & 
       <TooltipPrimitive.Trigger asChild ref={row} onFocus={(event) => event.preventDefault()}>
         {children}
       </TooltipPrimitive.Trigger>
+      {!held && (
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           data-slot="run-details"
@@ -86,6 +84,7 @@ export function RunDetails({ label, held = false, children, ...shown }: Shown & 
           <Details {...shown} />
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
+      )}
     </TooltipPrimitive.Root>
   )
 }

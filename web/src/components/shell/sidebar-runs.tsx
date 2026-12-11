@@ -140,7 +140,8 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
   const roving = useRovingRows(region)
   const [moreBelow, setMoreBelow] = useState(false)
   const [menu, setMenu] = useState<RowMenu | null>(null)
-  const openID = menu?.at ? menu.runID : undefined
+  // A session someone else deletes takes its menu with it.
+  const openID = useStore((s) => (menu?.at && s.runs[menu.runID] ? menu.runID : undefined))
   const rowMenu = useMemo(() => ({ openID, open: (runID: string, at: MenuPoint) => setMenu({ runID, at }) }), [openID])
   const measure = useCallback(() => {
     const el = region.current

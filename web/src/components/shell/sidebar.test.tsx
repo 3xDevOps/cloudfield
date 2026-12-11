@@ -461,6 +461,39 @@ describe('run rows', () => {
       }
     })
 
+    it('holds the run details while a row menu is open, until the menu closes or its session is gone', () => {
+      vi.useFakeTimers()
+      try {
+        seed({ member_id: bob.id })
+        render(<AppShell />)
+        const rest = () => {
+          fireEvent.pointerMove(row())
+          act(() => {
+            vi.advanceTimersByTime(400)
+          })
+        }
+        const other = runList().getByRole('button', { name: /tidy the readme/ })
+
+        rest()
+        expect(details()).not.toBeNull()
+        fireEvent.contextMenu(other, { button: 2 })
+        expect(screen.getByRole('menu')).toBeDefined()
+        expect(details()).toBeNull()
+        fireEvent.pointerLeave(row())
+        fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+        expect(screen.queryByRole('menu')).toBeNull()
+        expect(details()).toBeNull()
+
+        fireEvent.contextMenu(other, { button: 2 })
+        act(() => useStore.getState().removeRun('run_4'))
+        expect(screen.queryByRole('menu')).toBeNull()
+        rest()
+        expect(details()).not.toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('opens the run details beside a row a mouse rests on, in place of a native tooltip', () => {
       vi.useFakeTimers()
       try {
