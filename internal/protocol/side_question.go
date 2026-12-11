@@ -14,7 +14,7 @@ const (
 	SideQuestionMaxBytes = 8 << 10
 	// SideQuestionAnswerMaxBytes bounds a stored answer, which the CLI in
 	// the session's sandbox writes and run.side.list returns.
-	SideQuestionAnswerMaxBytes = 256 << 10
+	SideQuestionAnswerMaxBytes = 128 << 10
 	SideQuestionListMax        = 100
 )
 

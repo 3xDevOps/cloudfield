@@ -25,8 +25,6 @@ const (
 	// with an answer of protocol.SideQuestionAnswerMaxBytes, escaped as
 	// JSON, fits.
 	sideQuestionLineMax = 4 << 20
-	// sideQuestionErrorMax is how many characters of the CLI's error text
-	// are kept as the question's error.
 	sideQuestionErrorMax = 8 << 10
 	sideQuestionID       = "side_question"
 )

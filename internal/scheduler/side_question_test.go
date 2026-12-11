@@ -120,7 +120,7 @@ func TestAskSideQuestion(t *testing.T) {
 		{name: "a long answer after a long line", question: "What is left?",
 			serve: reply(`{"type":"system","subtype":"hook_response","output":"` + strings.Repeat("x", 2<<20) + `"}` + "\n" + sideAnswer(long, false)), answer: long},
 		{name: "an answer over the cap", question: "What is left?", serve: reply(sideAnswer(long+"x", false)),
-			err: "the answer is longer than 262144 bytes"},
+			err: "the answer is longer than 131072 bytes"},
 		{name: "a huge synthetic answer", question: "What is left?", serve: reply(sideAnswer(huge, true)), err: cut},
 		{name: "a huge error answer", question: "What is left?",
 			serve: reply(`{"type":"control_response","response":{"subtype":"error","request_id":"side_question","error":"` + huge + `"}}`), err: cut},
