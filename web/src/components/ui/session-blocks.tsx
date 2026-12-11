@@ -1,11 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { CircleCheck } from '@/components/icons'
+import { Circle, CircleCheck } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Highlighted } from '@/components/ui/markdown'
-import { Shimmer } from '@/components/ui/shimmer'
 import { StatusDot } from '@/components/ui/status-dot'
 import { cn, focusRingInset } from '@/lib/utils'
 import { parsePatch, type PatchFile } from '@/routes/diff/parse'
@@ -14,29 +13,27 @@ import type { PlanEntry } from '@/store/session-steps'
 
 const planFold = 20
 
-export function PlanEntries({ entries, live }: { entries: PlanEntry[]; live: boolean }) {
+export function PlanEntries({ entries, live, fold = true }: { entries: PlanEntry[]; live: boolean; fold?: boolean }) {
   const [open, setOpen] = useState(false)
-  const shown = open ? entries : entries.slice(0, planFold)
+  const shown = open || !fold ? entries : entries.slice(0, planFold)
   const done = entries.filter((entry) => entry.status === 'completed').length
   return (
     <div data-slot="plan-entries" className="flex flex-col pb-1 text-ui-sm">
-      <ol aria-label="Plan" className="flex flex-col">
+      <ol aria-label="To-dos" className="flex flex-col">
         {shown.map((entry, index) => (
-          <li key={index} className="flex min-h-6 items-start gap-2">
+          <li key={index} aria-current={entry.status === 'in_progress' ? 'step' : undefined} className="flex min-h-6 items-start gap-2">
             <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
               {entry.status === 'completed' ? <CircleCheck aria-label="Done" className="size-3.5 text-icon-faint" />
                 : entry.status === 'in_progress' ? <StatusDot tone="working" pulse={live} label="In progress" />
-                : <span role="img" aria-label="To do" className="size-1.5 rounded-full border border-icon-faint" />}
+                : <Circle role="img" aria-label="To do" className="size-3.5 text-icon-faint" />}
             </span>
-            {entry.status === 'in_progress' && live ? <Shimmer text={entry.content} className="min-w-0 py-0.5 break-words" /> : (
-              <span className={cn('min-w-0 py-0.5 break-words', entry.status === 'completed' ? 'text-muted' : 'text-text')}>
-                {entry.content}
-              </span>
-            )}
+            <span className={cn('min-w-0 py-0.5 break-words', entry.status === 'in_progress' ? 'text-text' : 'text-muted')}>
+              {entry.content}
+            </span>
           </li>
         ))}
       </ol>
-      {entries.length > planFold && (
+      {fold && entries.length > planFold && (
         <button
           type="button"
           aria-expanded={open}

@@ -43,7 +43,12 @@ export function RunDetailsGroup(props: ComponentProps<'div'>) {
 }
 
 /** The child is the run's `ListRow`: its button is the trigger and its root is the edge the box docks to. */
-export function RunDetails({ label, children, ...shown }: Shown & { label: string; children: ReactElement }) {
+export function RunDetails({ label, held = false, children, ...shown }: Shown & {
+  label: string
+  /** A menu is open over the list, which the box would cover. */
+  held?: boolean
+  children: ReactElement
+}) {
   const hover = !useMediaQuery(coarsePointer)
   const mobile = useIsMobile()
   const row = useRef<HTMLButtonElement>(null)
@@ -62,6 +67,7 @@ export function RunDetails({ label, children, ...shown }: Shown & { label: strin
       <TooltipPrimitive.Trigger asChild ref={row} onFocus={(event) => event.preventDefault()}>
         {children}
       </TooltipPrimitive.Trigger>
+      {!held && (
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           data-slot="run-details"
@@ -78,6 +84,7 @@ export function RunDetails({ label, children, ...shown }: Shown & { label: strin
           <Details {...shown} />
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
+      )}
     </TooltipPrimitive.Root>
   )
 }

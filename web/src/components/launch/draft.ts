@@ -31,7 +31,7 @@ export interface LaunchDraft {
   closedAt?: string
 }
 
-export const launchDraftLinkStatusPending = 'Could not confirm this browser gateway link; launch drafts are staying in memory.'
+export const launchDraftGatewayPending = 'This browser\'s gateway has not answered yet, so launch drafts are kept in memory only.'
 
 const storageKey = (identity: string, closed: boolean) => `aether.launch-draft${closed ? 's.closed' : ''}.v1:${encodeURIComponent(identity)}`
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')

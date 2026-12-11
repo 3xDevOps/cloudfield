@@ -206,6 +206,8 @@ export interface SessionState {
   auth_methods?: AuthMethod[]
   agent_command?: string
   usage?: SessionUsage
+  /** The main agent's latest to-do list. */
+  plan?: SessionItem['plan']
 }
 
 export interface ConfigOption {

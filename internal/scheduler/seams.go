@@ -91,6 +91,9 @@ type GitEngine interface {
 	ForgetFinalTrees(run domain.RunID) error
 	StopDiffWatch(run domain.RunID)
 	LastFileChange(run domain.RunID) (time.Time, bool)
+	// SnapshotNow publishes the changes run's watch has seen, so an event
+	// published after it falls after them (gitengine.Engine.SnapshotNow).
+	SnapshotNow(ctx context.Context, run domain.RunID)
 	// IsVMCheckout reports a checkout on a disk of the session's VM, whose
 	// files the VM's own user already owns.
 	IsVMCheckout(run domain.RunID) bool

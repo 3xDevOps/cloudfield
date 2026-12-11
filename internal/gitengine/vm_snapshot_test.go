@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -314,5 +316,69 @@ func TestAPollingVMWatchReportsHeadBesideASlowSnapshot(t *testing.T) {
 				t.Fatal("the watch reported no HEAD within 20 s")
 			}
 		})
+	}
+}
+
+type ratedRelay struct {
+	snapshotRelay
+	server        *vmWatch
+	sent, refused atomic.Int32
+}
+
+func (r *ratedRelay) Snapshot(context.Context, domain.RunID, events.RunDiffPayload) error {
+	r.sent.Add(1)
+	if !r.server.allow(&r.server.tokens, &r.server.tokensAt) {
+		r.refused.Add(1)
+	}
+	return nil
+}
+
+// A snapshot the server refuses for its rate leaves a history gap, and the
+// commit it came with is then reported before its files.
+func TestAVMWatchsCommitSnapshotsStayWithinTheServersRate(t *testing.T) {
+	run := domain.RunID("run-vm-rate")
+	e, checkout := gitFilesCheckout(t, "ws-vm-rate", run)
+	e.cfg.QuietPeriod = 100 * time.Millisecond
+	e.cfg.MinInterval = 2 * time.Second
+	relay := &ratedRelay{server: &vmWatch{e: e, tokens: vmWatchBurst, tokensAt: time.Now()}}
+	e.cfg.Relay = relay
+	if err := e.WatchCheckout(t.Context(), "ws-vm-rate", run); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 8 {
+		writeGitFile(t, filepath.Join(checkout, fmt.Sprintf("f%d.txt", i)), "f\n")
+		for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "c"}} {
+			if out, err := exec.Command("git", append([]string{"-C", checkout}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if n := relay.refused.Load(); n != 0 {
+		t.Fatalf("the server's rate refused %d of the snapshots 8 commits half a second apart made", n)
+	}
+}
+
+// The snapshots a message or publish asks a VM for keep within the server's
+// rate too.
+func TestAVMWatchsOnDemandSnapshotsStayWithinTheServersRate(t *testing.T) {
+	run := domain.RunID("run-vm-now-rate")
+	e, checkout := gitFilesCheckout(t, "ws-vm-now-rate", run)
+	// Only the snapshots SnapshotNow asks for.
+	e.cfg.QuietPeriod, e.cfg.MinInterval, e.cfg.MaxInterval = time.Minute, 2*time.Second, time.Minute
+	relay := &ratedRelay{server: &vmWatch{e: e, tokens: vmWatchBurst, tokensAt: time.Now()}}
+	e.cfg.Relay = relay
+	if err := e.WatchCheckout(t.Context(), "ws-vm-now-rate", run); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 8 {
+		written := time.Now()
+		writeGitFile(t, filepath.Join(checkout, fmt.Sprintf("f%d.txt", i)), "f\n")
+		waitFor(t, func() bool { changed, _ := e.LastFileChange(run); return !changed.Before(written) })
+		e.SnapshotNow(t.Context(), run)
+		time.Sleep(300 * time.Millisecond)
+	}
+	if sent, refused := relay.sent.Load(), relay.refused.Load(); refused != 0 || sent < 2 {
+		t.Fatalf("the server's rate refused %d of the %d snapshots 8 messages 300 ms apart asked for", refused, sent)
 	}
 }

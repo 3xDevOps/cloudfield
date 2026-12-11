@@ -10,7 +10,7 @@ import { actionRow } from '@/routes/onboarding/layout'
 import { RepoStep } from '@/routes/onboarding/repo-step'
 import { OnboardingSourceOption } from '@/routes/onboarding/source-option'
 import { useStore } from '@/store'
-import type { Capability } from '@/lib/capability'
+import { androidGateway, type Capability } from '@/lib/capability'
 import { useCommandName, useIsAdmin } from '@/store/hooks'
 
 type WorkspaceRepositoryProps = {
@@ -43,8 +43,7 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
     if (scope.current.generation === generation) setOwnership({ generation, status })
   }, [generation])
 
-  // A packaged gateway links a server but has no filesystem to read a clone from.
-  const packaged = caps.hasLocal('link.status') && !caps.hasLocal('link.repo')
+  const packaged = androidGateway(caps)
   const notReady = source?.enabled === true && (source.status !== 'ready' || !source.accepted_commit)
 
   return <section aria-label="Workspace repository" className="flex min-w-0 flex-col gap-4">

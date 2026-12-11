@@ -648,6 +648,19 @@ tab of a tile on screen carries a 2px sky bar down its left edge and has
 square left corners, so the bar meets the selected fill; the selected row
 (`aria-current="page"`) is the focused tile's session.
 
+On a desktop layout a right-click on a row, or the Menu key or Shift+F10 on
+a focused one, opens that session's menu at the cursor without opening the
+session. It is `RunActions` with `row`, one for the whole list (`RowMenuHost`),
+so it and its confirmation outlive a row that moves to another group. The
+session's name comes first, then **Close session…**, **Kill session**,
+**Delete session** and **Archive session** or **Restore session**, then
+**Open to the side** where tiles are offered, then the other verbs of the
+session's [More](#header) menu, with **Send a message to the agent…** and
+**Hand off…**, then **Copy session ID**. The row keeps its hover fill while
+its menu is open, and focus returns to it when the menu or its dialog
+closes. Shift+right-click and a touch long press keep the browser's own
+menu.
+
 ### App header
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
@@ -895,7 +908,8 @@ on a teammate's; a removed login is named by its id. The line and its
 badge hide while the on-screen keyboard is up.
 
 **More** opens with a **Views** group (Trace, Files, Browser, **Session
-details**, **Session tree**, **Search…**, **Assistant**), then the session's
+details**, **Session tree**, **Side questions** where the agent answers them,
+**Search…**, **Assistant**), then the session's
 commands, Captures and Raw events. A view opened from there joins the tabs
 while it shows. The views stay reachable while a command runs. Close, Stop
 and Delete are the same commands, with the same confirmations, as on
@@ -1520,8 +1534,8 @@ A panel docked beside other content decides from room, not from the
 viewport. `minReadableWidth` (560px, `src/lib/breakpoints.ts`) is the width
 a session's content keeps beside one. The assistant docks only while `main` keeps
 it, and otherwise floats over `main` ([Assistant panel](#assistant-panel)).
-The session's Details and Subagent inspectors dock only in a tile that is alone
-on screen, and only while the session's row,
+The session's Details, Subagent and Side questions inspectors dock only in a
+tile that is alone on screen, and only while the session's row,
 measured with `useElementSize` and with the inspector inside it, holds the
 inspector plus that width; otherwise they open as overlays
 ([Details](#details)). Measuring the row with the inspector inside it means
@@ -1562,9 +1576,7 @@ layout viewport for the keyboard, so `useKeyboardInset()`
 `visualViewport` and the sheet sits that far above the bottom edge; it is 0 on
 browsers that resize. `md` is a width breakpoint, so a desktop window
 narrower than 768px is treated as a phone here too. A menu with more than six
-items also opens as a bottom sheet below `md`. On a phone (`phoneScreen`)
-onboarding's First session agent list shows only the chosen agent with **Change**,
-so **Mode** sits above the fold; picking an agent collapses the list again.
+items also opens as a bottom sheet below `md`.
 New session has its own phone sheet ([the forms](#the-forms)).
 
 What gives way first:
@@ -1809,7 +1821,12 @@ Removal also repairs the selection and open route before any refresh awaits.
   hidden, `saveSnapshot` (`src/lib/snapshot-cache.ts`) writes the
   workspaces, sessions, members, server info and capabilities to
   `localStorage` (`aether.snapshot.v1:<origin>`; contents and deletion in
-  [privacy.md](privacy.md#what-the-app-stores-on-the-phone)). `connect`
+  [privacy.md](privacy.md#what-the-app-stores-on-the-phone)). It deletes
+  the entry instead while the capabilities are unknown or name the Android
+  app's gateway, which lists `link.status` without `link.repo`
+  (`androidGateway` in `src/lib/capability.ts`): another app could serve
+  script from that gateway's fixed loopback port. How the server is linked,
+  directly or through an edge, plays no part. `connect`
   calls `paintSnapshot` first, on a cold start only (a reconnect to another
   server never repaints the last one): it fills the store, sets `hydrated` and
   `staleSince` (the save time), and seeds `identityKey` so hydration treats a
@@ -1838,7 +1855,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   calls `refuseSnapshot`: it deletes the saved entry and blocks every save
   until a hydration succeeds. On a painted snapshot it also shows the
   connection error instead. A rejected link token does the same and shows
-  the expired-link page as before.
+  the expired-link page as before. Switching servers calls it before the
+  reload, whose `pagehide` save would otherwise leave this server's state
+  for the next one to paint under its error.
 - **Resuming from the pocket also reconnects without an event.**
   `connectEvents` runs a 5 s watchdog; a tick more than 15 s late while the
   tab is visible means the page was frozen, and it replaces the socket like
@@ -3339,10 +3358,14 @@ does not include it. Its body is the composer's template library (see
 session with `template.launch`, sending the name and the filled-in parameters,
 then reveals it. A refusal shows the server's error and any setup output.
 
-The launch form lives in `components/launch/`. It asks for a
-task, an agent, an account when one is shared with the caller, a mode and a
-model. The agent picker is a list of rows from `agent.list`: the vendor glyph
-in its colour, the display name, and "Ready" or "Sign in after launch"
+The launch form lives in `components/launch/`. Top to bottom, seams separate
+its groups: the task; the agent, its mode, model and effort, with the form's
+notes and callouts under them; the account, login and fallback, where there
+is a choice; the permission tier and permission prompts; then subsessions,
+extra repositories and session limits. The agent picker is a select over
+`agent.list`. Each agent shows the vendor glyph in its colour and the display
+name, with a status at the right of the closed field and of each entry in
+the list: "Ready" or "Sign in after launch"
 for a shipped agent (`login_found` checks the launch home for a login, not
 for a working session; a server that does not report it shows nothing), or
 "Signed out" in the needs-you colour, with `login_problem` as its tooltip,
@@ -3351,7 +3374,7 @@ for any agent whose login file cannot sign it in (`login_blocks_launch`), or
 an agent stays selectable: the server refuses the launch itself when
 `login_blocks_launch` is set, unless a workspace variable signs the agent in.
 `login_found` and `login_problem` speak of the default login only, so while an
-added login is picked in **Login** the row speaks of that login instead:
+added login is picked in **Login** the status speaks of that login instead:
 "Ready", or "Signed out" with its `problem` as the tooltip, and then a
 needs-you callout "Your login <name> is signed out" with the problem verbatim
 and **Sign in to <name> again** (where the gateway serves the terminal
@@ -3371,13 +3394,14 @@ account, "Until then a launch here is refused, …"), left out while a healthy
 added login is picked. While
 the list is read again for another account the last one stays, dimmed and
 disabled, and Launch stays off until it answers. An agent
-that is not installed is not listed. **Install more agents...** below the
-list closes the dialog and opens Agents. The last row is `custom`, the escape hatch that
+that is not installed is not listed. **Install more agents…**, the list's last
+entry after a separator, picks no agent: it closes the dialog and opens
+Agents. The last agent is `custom`, the escape hatch that
 `agent.list` never returns and that only launches where the deployment pinned
 an agent definition with `--agent-definitions`. With nothing installed,
 nothing is preselected, Launch stays disabled, and the form says "No agent is
 installed in your environment." with a **Set up an agent** button in place of
-**Install more agents...**. The list is read each time the dialog opens; a failed read
+**Install more agents…**. The list is read each time the dialog opens; a failed read
 shows its error and no setup button, and Launch stays disabled.
 
 The Task textarea grows as text is typed or pasted, up to 12rem; longer tasks
@@ -3388,8 +3412,8 @@ The image button under the Task box (`launch-images.tsx`), left of the
 dictation mic, attaches images; pasting or dropping images onto the box does
 the same. It takes up to eight PNG, JPEG, GIF or WebP images of at most 8 MiB
 each, shows them as thumbnails with a remove button in the button's row, and
-says why when it refuses a file. The Task help mentions images while
-they are offered: in Enhanced mode only, where the gateway serves
+says why when it refuses a file. The button shows only while images are
+offered: in Enhanced mode only, where the gateway serves
 `terminal.image` and `run.inject`. A Standard terminal gives the dashboard no
 sign that the agent takes input yet, and a Background session takes none.
 `run.launch` carries no images: the dashboard holds them in memory and the
@@ -3443,22 +3467,28 @@ the same browser profile restores a collapsed draft and offers the closed
 ones. Tabs in that profile share the closed drafts: each change starts from
 the stored list, and a tab shows another tab's changes once it changes the
 list itself or reloads. Another device, browser
-profile or the desktop app has separate storage. Edge-linked gateways keep
-the draft in memory only because another app could serve script from the
-gateway's loopback port. A read error is shown; the current form is kept in
+profile or the desktop app has separate storage. The desktop app's gateway
+gets a new port each launch, so no page can read what an earlier launch
+saved, and the app deletes all `localStorage` when it starts. The
+Android app's gateway (Edge mode) keeps the draft in memory only, because
+another app could serve script from its fixed loopback port. Until the
+gateway's capabilities arrive, the form keeps the draft in memory; when the
+signed-in member is known before them, it also says it is waiting for the
+gateway. A read error is shown; the current form is kept in
 memory until the user starts a fresh draft. Clearing site data removes it. A
 successful launch clears the draft; a failed launch keeps it. Collapsing
 during launch keeps the pending request, so reopening does not launch twice.
 Shared text waits while a draft exists rather than replacing it.
 
 Below 768px the same form is a bottom sheet (`phone-launch.tsx`): **Task**
-first, focused, with one-word help; then the **Repository** chip, the base
+first, focused; then the **Repository** chip, the base
 branch as muted text ("from main"; sessions always start from it) and the
-**Agent** chip; then **Launch** pinned under the form. Permission, the
-account and fallback, Mode, Model, Effort, Resource limits, Subsessions and
-extra repositories sit under **More options**, whose caption names the mode
-and, on a shared account, "<owner>'s account", only the name truncated, with **Install more
-agents...** at its end. Closing the sheet returns focus to what opened it. The repository starts
+**Agent** chip; then **Launch** pinned under the form. Mode, Model, Effort,
+the account and fallback, Permission, Subsessions, extra repositories and
+Session limits sit under **More options**, whose caption names the mode
+and, on a shared account, "<owner>'s account", only the name truncated.
+The Agent chip's list ends with **Install more agents…**, as on desktop.
+Closing the sheet returns focus to what opened it. The repository starts
 on the workspace of your newest session that you started yourself (not a
 subsession or a connector launch) in a workspace that still exists, read once
 when the sheet opens; without one, the active workspace. The agent is your
@@ -3491,12 +3521,12 @@ member who cannot launch gets a toast with the reason: the gateway has no
 `run.launch`, or the role cannot launch. On desktop the panel opens the same
 way.
 
-**Mode** is a segmented control with one line per mode: **Enhanced** (`acp`,
-"Native messages, approvals and progress", see
-[enhanced-sessions.md](enhanced-sessions.md)) with a **Recommended** badge,
-**Standard** (`tui`, "Your agent's own terminal") and **Background**
-(`headless`, "Runs the task once, no interaction"). Enhanced is disabled,
-without the badge, with the reason under the control when the agent reports
+**Mode**, under Agent, is a row of pills: **Enhanced** (`acp`, see
+[enhanced-sessions.md](enhanced-sessions.md)), **Standard** (`tui`) and
+**Background** (`headless`). A line under it describes the chosen one:
+"Native messages, approvals and progress.", "Your agent's own terminal." or
+"Runs the task once, no interaction.". Enhanced is disabled, with the reason
+as its tooltip and under the control, when the agent reports
 `enhanced: none` ("<agent> has no Enhanced support.") or the adapter is not
 installed ("The Enhanced adapter for <agent> is not installed.", with
 **Set up**). A launch never switches mode on its own: the mode sent is the
@@ -3527,7 +3557,8 @@ the answer the button reads "Launching…" with a spinner,
 and past the deadline "Still waiting for the server…". A refusal that
 arrives after the dialog was closed shows as a toast. The task is
 optional in Standard and Enhanced - a taskless launch opens the agent with
-no prompt - and required in Background, which takes no input, so Launch
+no prompt - and required in Background, which takes no input: the Task help
+then says "Required in Background mode." and Launch
 stays disabled until one is written (`runLaunch` in
 `internal/sshd/handlers.go` is the same rule). The mode always goes on the
 wire, since a `run.launch` without one starts Enhanced where it is
@@ -3550,7 +3581,7 @@ including for agents with no discovery. A saved model missing from the list
 stays selected. A model that is not a single argument is
 refused by `run.launch` and shown under "Launch failed".
 
-**Effort**, under Model, shows only for an agent whose `agent.list` entry has
+**Effort**, beside Model, shows only for an agent whose `agent.list` entry has
 `effort_levels`. It is a select (`EffortPicker` in
 `src/components/launch/effort-picker.tsx`) of **Agent default**, which sends
 no `effort`, then those levels in the agent's order
@@ -3559,11 +3590,11 @@ default and is not remembered; switching to an agent without the chosen level
 resets it.
 
 **Permission** (`PermissionControl` in
-`src/components/launch/permission-control.tsx`) is the session tab's first field
-when `server.info` lists the `permission` feature. Its three segments are
-**Root access**, **Default** (marked Recommended) and **Isolated**
+`src/components/launch/permission-control.tsx`) heads the group below the
+account fields when `server.info` lists the `permission` feature. Its three
+pills are **Root access**, **Default** and **Isolated**
 ([permission tiers](security.md#permission-tiers)); Root access is ringed in
-the needs-you color when chosen, and a line under the segments says what the
+the needs-you color when chosen, and a line under the pills says what the
 chosen tier allows. It starts on the saved `permission`, else Default, saves
 each change through `launch.defaults.set` at once, and goes on the wire as
 `permission`. A server without the feature gets no field and no `permission`.
@@ -3572,12 +3603,11 @@ each change through `launch.defaults.set` at once, and goes on the wire as
 `src/components/launch/permission-prompts-control.tsx`) follows it when
 `server.info` lists `auto-allow` and `launch.defaults.get` returned
 `permission_prompts`: **Ask me** or **Always allow**, starting on the member's
-setting, which is marked **Your setting**. A line under it says Always allow
-makes Cloudfield allow the agent's tool requests in an Enhanced session, and
-what still asks (`stillAsked` in `routes/run/auto-allow.ts`, the one sentence
-the card and Settings also use). The launch sends `permission_prompts` with
-`client: "dashboard"` whenever the person picked one, the setting's own value
-included, so the pick holds if the setting changes elsewhere; untouched, it
+setting, which is marked **Your setting**. While **Always allow** is chosen, a
+line under it says what still asks (`stillAsked` in `routes/run/auto-allow.ts`,
+the one sentence the card and Settings also use). The launch sends
+`permission_prompts` with `client: "dashboard"` whenever the person picked
+one, the setting's own value included, so the pick holds if the setting changes elsewhere; untouched, it
 sends neither and the session follows the setting. A
 launch that is not Enhanced hides the field and sends neither: the server
 refuses it for Background, and `allow` for Standard. It is not saved in the
@@ -3600,13 +3630,10 @@ failed save shows "Launch choices not saved: " and the server's error. The
 saved account is preselected when `account.list` still lists it and `get`
 does not mark it invalid, and the saved fallback policy fills the fallback
 list, keeping only listed accounts. A launch never saves the account or the
-fallback; **Save as my default** under **Account** does, and says "Saved
-for every device." until the account or fallback changes again. Beside it,
-it says what it saves: "Saves this account and fallback for launches on
-every device.", "Saves the fallback …" with only the caller's own account,
-and "; not the login" while the **Login** field shows, since the login is
-not saved; with several logins it names the move switch instead (see
-**Login** below). It saves the fallback list as the session sends
+fallback; **Save as default** under **Account** does, and says "Saved
+for every device." until the account or fallback changes again. Beside it
+reads "For every device.", or "For every device. The login is not saved."
+while the **Login** field shows or the caller has several logins. It saves the fallback list as the session sends
 it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
@@ -3635,16 +3662,17 @@ old one open on the same choices. The form starts over when a different
 member signs in while it is open. An Enhanced or remembered mode the agent cannot
 use (no Enhanced support, or its adapter not installed) shows as Standard.
 
-**Account** (`account-picker.tsx`), below Agent and above Mode, appears when
-`account.list` returns more than the caller. It is a radio list: the caller
-first, marked "You", then each account shared with them, marked "Shared".
+**Account** (`account-picker.tsx`), at the top of the group below the agent's
+fields, appears when `account.list` returns more than the caller. It is a
+select: the caller first, marked "You", then each account shared with them,
+marked "Shared".
 Launch stays disabled while `account.list` is pending or failed. A failure
 shows the server error and **Retry account read**; the saved account is only
 replaced after a successful read confirms it is no longer available.
 If the gateway does not offer `account.list`, the form uses the caller's
 account and does not offer shared-account launches.
-Each row ends with what a launch of the chosen agent there meets, read once
-per open with `agent.list` and `account.usage` for every account, four reads
+The closed field and each entry show what a launch of the chosen agent there
+meets, read once per open with `agent.list` and `account.usage` for every account, four reads
 at a time, and nothing until that account's `agent.list` answers: "Not
 installed", "Needs <owner>'s login", "Your account only" or "Unavailable"
 (its error as the tooltip) from the `agent.list` fields below, else the
@@ -3655,13 +3683,13 @@ tooltip when its last read failed), else "Sign in after launch" when
 (needs-you, `login_problem` as the tooltip) comes before the usage window. A failed `agent.list` reads "Not
 checked" with the error as the tooltip; a failed `account.usage` puts its
 error on the status's tooltip. Expired windows drop on the half-minute
-clock. A status takes at most 60% of its row, here and in the agent list,
-and clips an owner name past 13 characters, whole in the tooltip. A shared
-selection says "Uses <owner>'s <agent> login and quota. Runs
-in your environment with your GitHub login; the session stays yours.", and
+clock. In the closed **Account** and **Agent** fields a status takes at
+most 60% of its line; list entries are not capped. A status clips an owner
+name past 13 characters, whole in the tooltip. A shared selection says "Uses <owner>'s <agent> login and quota.
+Runs in your environment with your GitHub login.", and
 sends its ID as `account_member_id` on `agent.list` and `run.launch`;
 `run.launch` refuses an account not shared with the caller with the server's
-error under "Launch failed". Under the list sit **Fallback** and **Save as my
+error under "Launch failed". Under the field sit **Fallback** and **Save as
 default**. `agent.list` still
 returns the caller's own agents and installations, since the session executes
 in the caller's environment, and marks each agent the account's owner has no
@@ -3670,11 +3698,11 @@ member-defined agent with `own_account_only`, and each agent whose owner
 login exists but cannot be shared with `unavailable` and the launch's own
 error. The form takes the reason from those fields, never from `source`: a
 member-defined name that is also a server-wide definition launches the
-server-wide one, so it can be `login_missing`. Refused rows are disabled
-("Needs <owner>'s login", "Your account only", "Unavailable"), and one note under
-the picker says "<owner> is not logged in to <agent>" and that the owner logs
-in from their own Environment, that the caller's own definitions run only
-on their own account (choose your own under Account, or More options →
+server-wide one, so it can be `login_missing`. Refused agents are disabled in
+the agent list ("Needs <owner>'s login", "Your account only", "Unavailable"),
+and one note under the agent's fields says "<owner> is not logged in to
+<agent>" and that the owner logs in from their own Environment, that the
+caller's own definitions run only on their own account (choose your own under Account, or More options →
 Account on a phone), and "<agent> cannot launch on this account: " with
 the server's error unchanged. On a shared account with nothing installed the
 heading reads "Neither you nor <owner> has an agent installed." and the note
@@ -3689,33 +3717,29 @@ which opens the sign-in dialog to add one over the launch dialog and, once
 one is added, picks it. Where `agent.login.list` returns `added_refused`, the
 entry is disabled with that reason verbatim under it. Its value is short:
 **Automatic**, which sends no `login`, or the picked login's name; it sends
-that login's id as `run.launch` `login` (`default` for the default login). A line under it says what happens: Automatic
-"Starts on the first automatic login in your order with usage left, and
-moves to the first other one with usage left when it runs out." (the Agents
-page's lead says the same), and a picked login "The session starts on this
-login, and moves to the first other automatic login in your order with usage
-left when it runs out.", or, for a login billed per use, which has no usage
-windows, "… It has no usage windows, so it moves to the first other
-automatic login … only if Anthropic reports it out of credit with a
-usage-limit message; otherwise it stops with Anthropic's error.", or, when the dialog read it at
-its limit, "This login is at its limit, so the session may start on the
-first other automatic login in your order with usage left." A move goes only
+that login's id as `run.launch` `login` (`default` for the default login). A
+line under a picked login says what happens: "Moves to your first other
+automatic login with usage left when this one runs out.", or, for a login billed per
+use, which has no usage windows, "No usage windows: it moves on only if
+Anthropic reports it out of credit; otherwise it stops with Anthropic's
+error.", or, when the dialog read it at its limit, "At its limit, so the
+session may start on your first other automatic login with usage left." Automatic
+has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
-automatic changes off the server weighs no usage, so they read "Starts on the
-first automatic login in your order, even at its limit, and stays on it: it
-never moves to <name>." and "The session starts on this login and stays on
-it: it never moves to <name>.", naming the logins billed per use a move could
-have reached, if any. Under them, on lines of their own led by a coins icon,
+automatic changes off the server weighs no usage, so Automatic and a picked
+login read "Starts on your first automatic login, even at its limit, and
+stays on it: it never moves to <name>." and "Stays on this login: it never
+moves to <name>.", naming the logins billed per use a move could have
+reached, if any. Under them, on lines of their own led by a coins icon,
 it says what can cost and whom it charges, the login's organisation or else
 "your account": "<name> is billed per use to <organisation>." for a picked
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>, when the automatic logins before it run out." ("when
-<picked> runs out" for a picked login, "if Anthropic reports <picked> out of
-credit" for one billed per use). Under those lines sits the dialog's one
-control for moves, the **Let this session move to another login** switch
-(**… login or account** when another account is shared with the caller;
+use to <organisation>.". Under those lines sits the dialog's one
+control for moves, the **Move to another login when one runs out** switch
+(**Move to another login or account when one runs out** when another account
+is shared with the caller;
 `MoveSwitch` in `login-picker.tsx`), for Automatic and for a picked login
 alike, which sets `no_fallback`. On a phone the Login field, its lines and
 the switch sit in the sheet above **More options**, in view whether it is
@@ -3743,14 +3767,11 @@ for a member with several logins in the last read or a saved "your logins
 only", **Launch** also waits for the read under "Login · Reading your
 logins…", and a failed read keeps the several-logins form, so the saved
 choice is sent and saved unchanged. When the caller's only
-login has Automatic off, a line above **Launch** says a session that names no
+login has Automatic off, a note says a session that names no
 login is refused until Automatic is on, on Agents or with `cloudfield agent
 logins auto default on`. With several
-logins, **Save as my default** still shows, since `no_fallback` also stops
-moves between one account's logins, and names what it saves: "Saves
-whether a session may move to another login, for launches on every device;
-not the login.", or with other accounts "Saves this account, the fallback
-accounts and whether a session may move to another login or account, …".
+logins, **Save as default** still shows, since `no_fallback` also stops
+moves between one account's logins.
 **Fallback** then holds only what the switch does not: **Fallback accounts ·
 Most usage left first** (or **In your order**) **· after your logins**, which
 wraps between words on a narrow sheet and never breaks "after your logins", the
@@ -3765,7 +3786,7 @@ which has one meaning wherever it is read: on the caller's own account, for
 Claude Code on a server with `logins`, it is sent as their own logins only
 while they have several or the list cannot be read, and as `no_fallback`
 otherwise (another agent, one login). The right half of **New session**
-reads `agent.login.list` to send exactly that. **Save as my default** in a
+reads `agent.login.list` to send exactly that. **Save as default** in a
 dialog that reads it as Off keeps it saved unless the fallback was changed. Settings
 → **Launch** and the assistant's launch card name it "Your logins only".
 
@@ -3787,13 +3808,13 @@ each account with a checkbox, "You" or "Shared", the account list's status
 skips too, and "No saved login" for "Sign in after launch", whose tooltip
 says a launch may still fall back there, last, but a running session moves
 there only with an API key),
-and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "If
-<owner>'s usage is 95% or more at launch, or the vendor reports the limit
-mid-session, the session moves to the ticked account with the most usage
-left.", with "the first ticked account, top to bottom, with usage left" once
-the list was changed; with several logins, "If a login's usage is 95% or more
-at launch, or the vendor reports its limit mid-session, the session moves to
-the first other automatic login in your order with usage left", then to those accounts. Untouched,
+and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "At
+95% of <owner>'s usage at launch, or the vendor's limit mid-session, the
+session moves to the ticked account with the most usage left.", with "the
+first ticked account, top to bottom, with usage left" once the list was
+changed; with several logins, "Moves at 95% usage at launch, or at the
+vendor's limit mid-session.", since the caption already gives the order.
+Untouched,
 the form sends neither field and the server
 orders by usage left. After a reorder or untick it sends the ticked accounts
 in order as `fallback_account_member_ids`; with the checkbox off, or every
@@ -4168,10 +4189,11 @@ order:
    shows only its dot, still read out.
 4. The multiplayer controls' words, in three steps: short words, then none,
    then no countdown ([Multiplayer controls](#multiplayer-controls)).
-5. The pull request and its **+N PRs**, which move into **More**, as they do
+5. The **Side questions** toggle, which moves into **More**.
+6. The pull request and its **+N PRs**, which move into **More**, as they do
    under 560px.
-6. The panel switches, which become one **Panels** menu button.
-7. The account line on another member's account or a login billed per
+7. The panel switches, which become one **Panels** menu button.
+8. The account line on another member's account or a login billed per
    use, which then truncates to what the row has left; under 800px, where
    the per-use badge ("Per use · yours") names who pays instead, the badge
    keeps only its coins, with the same tooltip and accessible name.
@@ -4236,8 +4258,10 @@ The actions, in order:
    the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
 2. The [panel switches](#panels), then a 1px seam.
-3. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
-4. **More** (`components/run-actions.tsx`, an icon button): every
+3. **Side questions**, where the session answers them
+   ([Side questions](#side-questions)), filled while the panel is open.
+4. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
+5. **More** (`components/run-actions.tsx`, an icon button): every
    session verb from `lib/commands.ts` except **Send a message to the agent…**,
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
@@ -4726,10 +4750,33 @@ one carries `aria-current`. Once every one is done the bar leaves a
 finished or ended session; the transcript's cards and the Session tree
 still list them.
 
+The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) sits under the
+subagents bar in an Enhanced session's Chat and shows the main agent's
+to-do list, `state.plan`. Folded, it is one line: a dot (`working` and
+pulsing while an entry is `in_progress` and a turn runs, else `neutral`), "To-dos 2/5"
+(completed of all), and the current entry: the `in_progress` one, else the
+first not completed. Open, the line drops the entry and the whole list,
+never folded, opens upward, at most 192px tall (30% of the viewport on a
+phone), scrolled once as it opens so the current entry sits mid-box. Only
+the `in_progress` entry (`aria-current="step"`) is full contrast; done and
+pending entries are muted behind a check or an empty circle. Its open state is
+`expandedRows[runID]['plan-bar']`, not persisted. It is hidden while there
+is no list, once every entry is completed, and once the session is
+finished or ended. `state.plan` arrives in the subscribe ack; after that,
+`advance` in `store/sessions.ts` replaces it with each main-agent `plan`
+item (one without `plan_parent_id`): an emptied list arrives without
+entries and clears it, a `truncated` item that lost its entries leaves it,
+and a `reset` item clears it.
+
 The changes bar (`changes-bar.tsx`) sits above the subagents bar, or above
 the composer when there is none: one line, "14 files changed +612 −140" and
-**Review**, in a bordered box like the subagents bar's so the two
-disclosure arrows line up. It counts the session's whole worktree against
+**Review**. The changes, subagents and to-dos bars share one bordered box
+(`data-slot="session-bars"`), a seam line between each, which is gone while
+none shows. Opening one bar's list closes the other two
+(`toggleSessionBar`, `session-bars.ts`), since three open lists are taller
+than a phone, and the open list leads the box, above all three rows, so
+no row moves; a blank the width of the other bars' dot leads "14 files
+changed" so the three labels line up. It counts the session's whole worktree against
 its base, the Changes view's **All changes**, so edits made by shell
 commands count too. Its source is the newest `run.diff`
 stat set. Until the page has received one live, it reads the newest with
@@ -4741,7 +4788,7 @@ once opened. Expanded, it lists each file with its status letter and
 `+a −d`, at most 192px tall (30% of the viewport on a phone). A file opens
 the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
-A snapshot with `not_current` replaces the bar with one `state-failed` line,
+A snapshot with `not_current` replaces the bar with one `state-failed` row,
 "Diff not current since 14:02: " and the server's error, beside **Review**,
 until a snapshot succeeds; under it, `not_current.reported`, the error a
 session's VM gave for its failed snapshot, follows "Reported by the
@@ -4847,8 +4894,8 @@ tool) joins the block before the prose it follows, so a reply written before
 reporting, as a Background session writes it, stays the answer. A segment without work,
 such as `ping` and `pong`, has no block. The
 block's header names the work ("Read 12 files, ran 5 commands and edited 3
-files") with up to three tool icons, failures, plan progress and tools still
-running. While the turn is open and the stream live, the header carries the
+files") with up to three tool icons, failures, to-do progress ("To-dos
+2/5") and tools still running. While the turn is open and the stream live, the header carries the
 live state instead: the state dot, "Running npm test", "Waiting on 2
 subagents", "Waiting for your approval: <command>" (or "Waiting for your
 answer") in the needs-you colour, else "Working", with the seconds since the
@@ -4860,8 +4907,8 @@ checkout opens Files,
 a page chip a new tab; four, then **+N more**), tool calls (the command, the
 edited path with `+a −d`, or an MCP tool's name; a spinner and seconds while
 running, the duration, **Failed** or **Exit N** once returned, and "Waiting
-for approval" while its permission is pending), the plan as its segment
-last updated it, with each entry's state, subagent cards, answered requests, notices and mode changes. A tool
+for approval" while its permission is pending), the to-do list ("To-dos
+2/5") as its segment last updated it, with each entry's state, subagent cards, answered requests, notices and mode changes. A tool
 step with detail expands to the command and output tail (the last 40 lines;
 **Copy the output** copies all of it, and a copy without clipboard access first
 shows every line so the selection holds them), a `DiffBlock` per file, or its **Input** and **Result** (JSON highlighted, ten lines until
@@ -5235,7 +5282,8 @@ once that one settles, so the last pick wins; it is dropped if the agent
 refused the change before it, whose error stays at the composer.
 Picking a model closes the picker; picking an effort leaves it open. An agent that offers an effort option and no model
 option gets the effort as a menu of its own. Selections use
-`run.acp.set_option`; `/` completes the agent's commands and `@` paths from
+`run.acp.set_option`; `/` completes the agent's commands, led by the
+dashboard's own `/btw` ([Side questions](#side-questions)), and `@` paths from
 the Files tree cache. It closes with one line of reason while switching, for a
 Background session, while connecting, or while the controller has a pending
 request (keeping **Interrupt**). An authorized non-controller can **Send**
@@ -6357,13 +6405,31 @@ both what it renders and the overlap set the conflict chips read.
   `before_seq`), skipping an extra repo's, one without a `tree` and one that is
   `not_current`, paging back while the timeline says `more`, and requests
   `?from=<tree>`: everything that changed since the last snapshot recorded
-  before the message or commit. A snapshot trails a change by 2 to 10 seconds,
-  and by up to 60 while files keep changing, so edits made that close before
-  the message or commit, the last files of the commit itself among them, count
-  as since it. With no snapshot before it the session had changed nothing, and
-  the view shows the same patch as **All changes**; when the snapshots before
-  it all failed, the read fails with their error. The diff grows as the
-  session goes on and re-fetches on each new
+  before the message or commit. A message first records the changes the watch
+  has seen that are not yet in a snapshot, and a commit or any other HEAD move
+  records them before its `git.branch`, so edits made before either count as
+  before it. A message, or a commit the server publishes itself, as when the
+  session starts a subsession, waits at most 2 seconds for that record and
+  then goes on without it. An edit made within about 2 seconds after a commit
+  counts as before it too. While a commit the
+  [publish bound](teams.md#push-and-publish-bounds) refused waits to be
+  published, edits made in the 10 seconds before its publish count as since
+  it. The server records at most two of a VM's snapshots per 10 seconds, so on
+  a VM session a message or commit within 5 seconds of the last snapshot
+  records nothing first, and neither does a message or a commit the server
+  publishes itself while the VM runs a guest helper from before
+  [`SnapshotNow`](vm-guest.md#the-git-service): a snapshot trails a change by
+  2 to 10 seconds, and by up to 60 while files keep changing, so edits made
+  that close before such a message or commit count as since it. A watch that
+  fell back to checking its files every 60 seconds
+  ([failure-handling.md](failure-handling.md#raise-file-watch-limits))
+  may see a commit only at its next check, counting edits made until then as
+  before it, and in a VM reports the commit before recording the edits made
+  before it, which then count as since it. With no snapshot before it the
+  session had changed nothing, and the view shows the same patch as
+  **All changes**; when the snapshots before it all failed, the read fails
+  with their error. The diff grows as the session goes on and re-fetches on
+  each new
   snapshot like the whole diff. The trigger reads "Since 14:02" for a message,
   with the start of the message as its tooltip, or "Since 1a2b3c4" for a commit, drops the
   word in a strip under 640px wide, and is filled while it narrows the diff. An
@@ -6587,8 +6653,8 @@ name, container path, branch, `primary`), the primary first; a single-repo sessi
 has none and shows none of what follows. The dashboard offers it only when the
 gateway lists the `run.repos` method.
 
-- **Launch.** With another workspace to add, the launch dialog shows **Add
-  repos** (`launch/extra-repos.tsx`) in the launch form, a checklist of the
+- **Launch.** With another workspace to add, the launch dialog shows **Extra
+  repos** (`launch/extra-repos.tsx`), whose **Add** opens a checklist of the
   member's other workspaces. Each pick becomes a chip and goes out as
   `extra_workspace_ids` on `run.launch`; the repo
   is checked out at `/repos/<name>`. A subsession inherits its parent's
@@ -7344,6 +7410,61 @@ gathered for 1.5 seconds from the first, then up to three are read, Needs
 you and Failed first. Only Working dots pulse, and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
+
+### Side questions
+
+`routes/run/side-questions.tsx` draws
+[side questions](enhanced-sessions.md#side-questions); `store/side-questions.ts`
+holds them. They show in an Enhanced session (`mode: 'acp'`) whose agent's
+`agent.list` entry has `side_questions`, read from the session's `agentEntry`
+as `switchable` is, so they hold while the session sleeps, starts or has no
+live agent: the composer's `/` menu then leads with the dashboard's own `/btw`,
+dropping an agent command of that name, and the header gains the **Side
+questions** toggle.
+
+A draft that is `/btw` or starts with `/btw ` never reaches the agent. `Enter`,
+the pill, which reads **Ask**, and `Mod+Shift+Enter` call `run.side.ask` under
+the draft's idempotency key, with no lease and no moderation; it posts nothing
+to the room and stays out of the prompt history. Success clears the draft and
+opens the panel with the pending question from the result; a refusal shows at
+the composer word for word and keeps the draft. A bare `/btw` only opens the
+panel.
+
+The panel takes the subagent inspector's place and rules: a 448px
+`complementary "Side questions"` while the row holds it plus
+`minReadableWidth`, else a side sheet, and a bottom sheet on phones as tall as
+its list, up to the sheet's 85dvh, each a `dialog "Side questions"`. It and the
+inspector close each other, Details gives way to either and comes back, and an
+inline panel squeezed by the assistant docking closes. Which session's panel is
+open (`sideQuestionsPanel`) lives in the tab only, never in `aether.ui` or the
+address. Opening it reads `run.side.list`, and while it is open a
+`run.side_question` event, which carries only the question's id and state,
+reads it again. Any read failure shows word for word in a failed `Callout`.
+
+A `run.side_question` event whose state is `answered` or `failed` for a session
+whose panel is not open in this tab marks it in `sideQuestionsUnseen`, which
+opening the panel clears. The toggle then carries a 6px `bg-accent` dot and
+reads "Side questions, new answer"; folded into **More**, or on a phone, the
+item carries the dot (`ExtraItem.dot`) and **More** reads "More, new answer".
+Nothing opens the panel by itself.
+
+Questions run oldest first, scrolled to the newest, and again when its answer
+lands: a `MessageRow` bubble
+naming the asker when it is not the viewer, then **Answering…** on the live
+row, the answer as Markdown with **Copy the answer**, or a failed `Callout`
+with the server's error. A polite status region names the question, shortened
+by `clipLabel`, and says it was answered, or why not. An empty list shows "No
+side questions yet"; a list has a fixed footer under its scroller: "Answers
+use the conversation so far, without tools."
+
+The inline panel slides in from the right with the sheet easing,
+`--ease-sheet` over 220 ms, two frames after it mounts, only when the viewer
+opened it in this tab; shown again by a session switch it appears at once, and
+it leaves at once. A question or answer that arrives while it shows plays
+`animate-entrance`. `Esc` closes it before it leaves the session. Closing
+gives the keyboard back to what had it when the panel opened, else to the
+composer on screen, else to the toggle; on a phone, Radix returns it to the
+opener.
 
 ### Captures
 
@@ -9927,7 +10048,7 @@ Categories:
   the order without them, or fallback off when none are left. **Account** and **Fallback** (any account, off, or the saved
   ordered list, "Your logins only" when it names your own account alone)
   save on change; the order itself is set in the launch
-  dialog with **Save as my default**. **Clear** asks first, then clears
+  dialog with **Save as default**. **Clear** asks first, then clears
   them. Each change uses `launch.defaults.set` with the revision read and
   retries once on a conflict, as the launch dialog does. The section starts
   over, closing **Clear**'s confirmation, when a different member signs in. Subsessions keep
@@ -10108,13 +10229,13 @@ Categories:
   been edited since it loaded sends the limit's exact bytes, so memory stays as it
   was; an edit typed back to the same text counts as typed. The launch
   dialog reads the same method for the grey values and sends a
-  session's own `limits` under **Resource limits**. A server whose
+  session's own `limits` under **Session limits**. A server whose
   `server.info` lists `launch-limits` holds a non-super-admin's `limits` to
   its own, field by field; on such a server, for a member a typed value above the grey one turns the help line into `This session gets
   8 CPUs, not 64: that is the server limit. A super admin can raise it in
   Settings → Server → Session limits.`, naming each such field, and the
-  section's header shows what the session gets; Launch stays enabled. A super admin's help line adds `As a super admin you may go
-  above it.` When the `run.launch` result carries `limits_asked`, the toast
+  section's header shows what the session gets; Launch stays enabled. A super admin's help line adds `As a super
+  admin you may go above it.` When the `run.launch` result carries `limits_asked`, the toast
   reads `Session launched within the server limit: 8 CPUs, not 64.` (a
   waiting launch appends the same clause), built from the result's `limits`
   and `limits_asked`, not from the form.
@@ -10634,9 +10755,10 @@ sub-screen's Back row scrolls with the page rather than sticking over the
 cards. A gateway that cannot
 install agents says to run `cloudfield agent add` from a terminal instead.
 
-First session is the launch form, not a copy of it: `RunFields` and
-`useAgentChoice` from `src/components/launch/run-fields.tsx` are what the
-**New session** dialog's session tab renders, so the task, the agent picker and the
+First session is the launch form, not a copy of it: `RunFields` in
+`src/components/launch/run-fields.tsx` renders the **New session** dialog's
+own `TaskField`, `AgentField` and `AgentOptions` over `useAgentChoice`, so
+the task, the agent picker and the
 **Mode** control follow the same rules - task optional except for
 Background, a mode the agent cannot use disabled with its reason. The persisted
 draft's agent wins the first pick, then the most recently remembered launch
@@ -11212,7 +11334,7 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `[` / `]` | run | Show the previous or next session view in the focused tile: on a desktop its main views, Chat and Trace on an Enhanced session or Terminal and Chat on a Standard one; on a phone every view. Views another tab holds are skipped |
 | `⌘.` / `Ctrl+.` | run | Show or hide session details |
 | `c` | run | Message the agent: the session's Chat composer when Chat is on screen, else the focused tile's one-line field |
-| `Esc` | run | Close the subagent inspector, else restore the tiles from maximize, else leave for the board |
+| `Esc` | run | Close the subagent inspector or the Side questions panel, else restore the tiles from maximize, else leave for the board |
 | `⌘\` / `Ctrl+\` | run | Split the focused tile right; works from a field, and a terminal keeps `Ctrl+\` |
 | `⌘Shift+\` / `Ctrl+Shift+\` | run | Split the focused tile down |
 | `⌘1` to `⌘9` / `Ctrl+1` to `Ctrl+9` | run | Focus a tile by its place in reading order, from a field or a terminal too; with two or more tiles |

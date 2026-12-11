@@ -340,7 +340,7 @@ A **session** is one agent on one task, in its own sandbox and on its own git
 branch. It uses your home, so your agent login and configuration come along.
 
 In the dashboard, click **New session**, or continue to onboarding's **First session**,
-which always launches at Default. In **New session**, **Permission** at the top
+which always launches at Default. In **New session**, **Permission**
 starts on **Default**: the agent runs unprivileged and every `sudo` waits for
 you to allow it. **Root access** lets `sudo` run
 without asking, and **Isolated** keeps every change outside the checkout

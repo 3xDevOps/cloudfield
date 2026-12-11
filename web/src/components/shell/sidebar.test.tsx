@@ -461,6 +461,39 @@ describe('run rows', () => {
       }
     })
 
+    it('holds the run details while a row menu is open, until the menu closes or its session is gone', () => {
+      vi.useFakeTimers()
+      try {
+        seed({ member_id: bob.id })
+        render(<AppShell />)
+        const rest = () => {
+          fireEvent.pointerMove(row())
+          act(() => {
+            vi.advanceTimersByTime(400)
+          })
+        }
+        const other = runList().getByRole('button', { name: /tidy the readme/ })
+
+        rest()
+        expect(details()).not.toBeNull()
+        fireEvent.contextMenu(other, { button: 2 })
+        expect(screen.getByRole('menu')).toBeDefined()
+        expect(details()).toBeNull()
+        fireEvent.pointerLeave(row())
+        fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+        expect(screen.queryByRole('menu')).toBeNull()
+        expect(details()).toBeNull()
+
+        fireEvent.contextMenu(other, { button: 2 })
+        act(() => useStore.getState().removeRun('run_4'))
+        expect(screen.queryByRole('menu')).toBeNull()
+        rest()
+        expect(details()).not.toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('opens the run details beside a row a mouse rests on, in place of a native tooltip', () => {
       vi.useFakeTimers()
       try {
@@ -653,6 +686,33 @@ describe('run rows', () => {
     expect(document.activeElement).toBe(rows[0])
     expect(rows[0].tabIndex).toBe(0)
     expect(rows[1].tabIndex).toBe(-1)
+  })
+
+  it('opens a session\'s menu at a right-click on its row, the closing verbs first', async () => {
+    atViewport(1280)
+    useStore.setState({ pausedRuns: { run_1: false } })
+    render(<AppShell />)
+    const row = runList().getAllByRole('button').find((b) => b.hasAttribute('data-run-row') && b.textContent?.includes(runs[0].task))!
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+
+    expect(fireEvent.contextMenu(row, { button: 2, shiftKey: true })).toBe(true)
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    expect(fireEvent.contextMenu(row, { button: 2, clientX: 40, clientY: 200 })).toBe(false)
+    const menu = within(await screen.findByRole('menu', { name: 'Session actions' }))
+    const items = menu.getAllByRole('menuitem').map((item) => item.textContent)
+    expect(items.slice(0, 4)).toEqual(['Close session…', 'Kill session', 'Delete session', 'Open to the side'])
+    expect(items).toContain('Send a message to the agent…')
+    expect(items.at(-1)).toBe('Copy session ID')
+    expect(useStore.getState().route.name).toBe('board')
+
+    fireEvent.click(menu.getByRole('menuitem', { name: 'Delete session' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    // The agent asks something meanwhile, which redraws the row under Needs you.
+    act(() => useStore.getState().upsertRun({ ...runs[0], status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }))
+    expect(row.isConnected).toBe(false)
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-run-row')).toBe(runs[0].id))
   })
 
   it('opens a Needs you row on the last chosen view', () => {

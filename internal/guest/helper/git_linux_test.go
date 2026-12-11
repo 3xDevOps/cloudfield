@@ -2,6 +2,7 @@ package helper
 
 import (
 	"bytes"
+	"cmp"
 	"compress/zlib"
 	"context"
 	"crypto/sha1"
@@ -48,8 +49,12 @@ type gitPair struct {
 	checkout string
 	guestDir string
 	socket   string
+	bus      events.Bus
 	diffs    <-chan events.Event
 	stop     func()
+	// quiet, set before serve, is how long the guest's watch waits after a
+	// change, and at most, before a snapshot of its own.
+	quiet time.Duration
 	// down makes the VM read as not running, and gone as not found.
 	down, gone atomic.Bool
 	// told is what the server told the session, by idempotency key.
@@ -118,7 +123,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.diffs = sub.Events()
+	p.bus, p.diffs = bus, sub.Events()
 	p.host, err = gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"), Bus: bus,
 		VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
@@ -161,7 +166,7 @@ func (p *gitPair) serve(t *testing.T, server func(*gitService) guestpb.GitServer
 	t.Helper()
 	git, err := newGitService(gitengine.Config{
 		ReposDir: filepath.Join(p.guestDir, "repos"), CheckoutsDir: p.guestDir,
-		QuietPeriod: 50 * time.Millisecond, MinInterval: 100 * time.Millisecond, MaxInterval: time.Second,
+		QuietPeriod: cmp.Or(p.quiet, 50*time.Millisecond), MinInterval: 100 * time.Millisecond, MaxInterval: cmp.Or(p.quiet, time.Second),
 	}, mounts)
 	if err != nil {
 		t.Fatal(err)

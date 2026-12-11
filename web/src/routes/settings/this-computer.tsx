@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { Api } from '@/lib/api'
 import { linkTarget, message } from '@/lib/format'
 import { savedServers, switchServer } from '@/lib/saved-servers'
+import { refuseSnapshot } from '@/lib/snapshot-cache'
 import { runLabel } from '@/lib/status'
 import type { DaemonStatusResult } from '@/lib/types'
 import { SyncPanel } from '@/routes/run-sync'
@@ -305,6 +306,8 @@ function ResetSection({ client }: { client: Api }) {
           pending="Clearing…"
           onConfirm={() => client.localLinkReset()}
           onDone={() => {
+            // The reload's pagehide would otherwise save the forgotten server's state again.
+            refuseSnapshot(useStore)
             window.localStorage.clear()
             window.location.reload()
           }}

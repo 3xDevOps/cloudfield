@@ -100,6 +100,40 @@ func (e *Engine) LastFileChange(run domain.RunID) (time.Time, bool) {
 	return newest, found
 }
 
+// snapshotNowTimeout bounds SnapshotNow. A snapshot takes well under a
+// second, but the watch may be busy with one that runs for up to
+// snapshotTimeout.
+const snapshotNowTimeout = 2 * time.Second
+
+// SnapshotNow publishes the changes run's watch has seen in its main
+// checkout before it returns, waiting at most snapshotNowTimeout or until ctx
+// ends.
+func (e *Engine) SnapshotNow(ctx context.Context, run domain.RunID) {
+	ctx, cancel := context.WithTimeout(ctx, snapshotNowTimeout)
+	defer cancel()
+	e.mu.Lock()
+	w := e.watches[run]
+	e.mu.Unlock()
+	if w != nil {
+		w.snapshotNow(ctx)
+	}
+}
+
+func (w *diffWatch) snapshotNow(ctx context.Context) {
+	reply := make(chan struct{})
+	select {
+	case w.now <- reply:
+	case <-w.finished:
+		return
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-reply:
+	case <-ctx.Done():
+	}
+}
+
 // StopDiffWatch takes one last snapshot per checkout, so the final run.diff and
 // published tree include changes still waiting on the quiet-period timer.
 func (e *Engine) StopDiffWatch(run domain.RunID) {
@@ -143,6 +177,9 @@ func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string
 // checkout as CommitAll does. Each repository's failure other than a
 // refusal is a FinalFailure.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	// Changes the watch has seen publish before this git.branch, as they do
+	// before one the watch publishes.
+	e.SnapshotNow(ctx, run)
 	commit, err := e.publishRunBranch(ctx, run, "")
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, errPackTooLarge) {
 		return "", e.finalFailure(ctx, run, domain.PublishFailed, err)

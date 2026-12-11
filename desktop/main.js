@@ -9,7 +9,7 @@
 
 'use strict'
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -625,12 +625,17 @@ function main() {
 
   // --- app lifecycle -------------------------------------------------------
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     installMenu()
     // Windows/Linux hand a cold-start link to the first instance's argv;
     // handleDeepLink queues it until the gateway is up.
     const link = findDeepLink(process.argv)
     if (link) handleDeepLink(link)
+    // Each launch's gateway gets a new port, so no later page can reach what
+    // an earlier launch's page saved; the window opens only after this.
+    await session.defaultSession.clearStorageData({ storages: ['localstorage'] }).catch((err) => {
+      console.error('could not delete local storage left by earlier launches:', err)
+    })
     startSidecar()
   })
 

@@ -47,8 +47,8 @@ in **New session** or in the **Default mode** select on the **Agents** page, and
 agent, mode and model on the server, so every device starts from them
 ([Saved launch choices](teams.md#saved-launch-choices)). For an agent with no remembered mode, **New session** starts on Enhanced when the agent's Enhanced mode is installed, and on Standard
 otherwise; `cfd session` and the connector do so
-whenever no mode is named. **New session** lists Enhanced first and marks it
-**Recommended**. Before an agent's Enhanced mode is installed, **Set up**
+whenever no mode is named. **New session** lists Enhanced first. Before an
+agent's Enhanced mode is installed, **Set up**
 suggests Enhanced for Codex, oh-my-pi, OpenCode, Copilot, Gemini and Cursor,
 and Standard for the rest; it suggests Standard for Claude Code because its
 adapter runs on the Claude Agent SDK. Once it is installed, Set up starts on
@@ -405,7 +405,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   the time on hover (always shown on a touch screen). Everything the agent
   writes to you renders Markdown under them; its last message is the answer,
   with the turn's outcome ("Finished in 12s") and **Copy the reply**.
-- The work between two of its messages, its thoughts, tool calls, plan,
+- The work between two of its messages, its thoughts, tool calls, to-dos,
   subagents and answered requests, folds into one header ("Read 2 files, ran
   1 command and edited 1 file"). Click it for one step per call, and click a
   call for its command, output, diff, or input and result. A command's
@@ -426,6 +426,11 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   with the first one and starts folded. Click it for one row each, running
   ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
   chat.
+- Under it, in the same box, while the agent keeps a to-do list, a folded
+  bar shows how many are done and the one in progress ("To-dos 2/5 Run the
+  tests"). Click it for the whole list, scrolled to the one in progress. It
+  leaves once every to-do is done or the session ends. Opening one of the
+  box's lists closes the others.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent
   under its phase with its state and what it is doing; click an agent for
@@ -469,9 +474,11 @@ and the button sends. The button changes with the turn:
 | **Interrupt**, a round red stop button | a turn runs and the box is empty | stops the turn and cancels its requests |
 | **Stop waiting**, the same stop button | the agent waits on background work and the box is empty | stops the wait; tasks already started keep running |
 | **Resume** | the session is paused | resumes it |
+| **Ask** | the message starts with `/btw` | asks a [side question](#side-questions); the turn goes on |
 
-`Enter` never interrupts. `Mod+Shift+Enter` always queues. `/` lists the agent's
-commands and `@` completes a path in the session's checkout. The menus under the box
+`Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
+message. `/` lists the agent's commands, led by `/btw` where the agent answers
+side questions, and `@` completes a path in the session's checkout. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 / High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
@@ -517,6 +524,32 @@ message waits for the controller. `--attach <path>` is **Attach files**; a
 message with an image is `not sent` to an agent without image support. Both
 flags go before the session id ([Messages and
 notes](terminal.md#messages-and-notes)).
+
+### Side questions
+
+`/btw <question>` asks the agent something while it works. `Enter`, `Mod+Shift+Enter`
+or **Ask** sends it beside the conversation, never into it: the agent keeps
+working, and neither the question nor the answer enters its conversation. The
+answer uses the conversation so far, without tools.
+
+A **Side questions** panel opens on the right with the question and
+**Answering…**, then the answer and **Copy the answer**, or the error that stopped
+it. It lists the session's last 100 side questions, oldest first, naming who asked
+each one that is not yours. `/btw` alone opens it, as does the **Side questions**
+button beside **Details** in the header (under **More** on a phone); `Esc` closes it.
+An answer that lands while the panel is closed puts a dot on that button.
+
+Anyone who may message the agent can ask, without control of the session, and
+anyone who can see the session can read the panel. A session answers one side
+question at a time; another asked meanwhile is refused with "A side question is
+still being answered." Side questions are not counted in the session's
+[Insights](insights.md#cost) cost.
+
+`/btw` is offered in an Enhanced session whose agent's entry in the agent
+catalogue (`agent.list`) has `side_questions`, also while the session sleeps or
+starts. Only Claude Code answers side questions for now: the server asks a
+second Claude Code CLI in the session's sandbox, and the other agents have no
+such request.
 
 ## Permissions and input
 

@@ -1164,6 +1164,19 @@ export interface RoomPostResult {
   not_delivered?: string
 }
 
+/** A question asked beside an Enhanced session's conversation, which never enters it. */
+export interface SideQuestion {
+  id: string
+  run_id: string
+  asker_member_id: string
+  question: string
+  answer?: string
+  state: 'pending' | 'answered' | 'failed'
+  error?: string
+  created_at: string
+  answered_at?: string
+}
+
 export interface RoomDecideResult {
   message: RoomMessage
   receipt?: RoomDeliveryReceipt
@@ -1729,6 +1742,8 @@ export interface AgentInfo {
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean
+  /** Whether the agent's Enhanced sessions answer side questions (`/btw`). */
+  side_questions?: boolean
   /** Shared account: refused because its owner has no login for this agent. */
   login_missing?: boolean
   /** Shared account: refused because the caller's own definition runs only on their account. */

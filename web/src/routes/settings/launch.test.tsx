@@ -79,7 +79,7 @@ describe('saved launch defaults settings', () => {
     show(['*'], { revision: 2, defaults: { agent: 'claude', fallback: { policy: 'ordered', order: [alice.id] } } })
     const fallback = await screen.findByRole('combobox', { name: 'Fallback' })
     await waitFor(() => expect(fallback.textContent).toBe('Your logins only'))
-    expect(screen.getByText(/^A Claude Code launch moves only/).textContent).toBe("A Claude Code launch moves only between your own logins, never to another account; any other agent's launch does not move. Change it in the launch dialog under Options, then Save as my default.")
+    expect(screen.getByText(/^A Claude Code launch moves only/).textContent).toBe("A Claude Code launch moves only between your own logins, never to another account; any other agent's launch does not move. Change it in the launch dialog, then Save as default.")
     expect(screen.queryByText(/moves to Your own account/)).toBeNull()
   })
 

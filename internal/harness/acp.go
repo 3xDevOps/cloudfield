@@ -87,6 +87,11 @@ func resumeArgv(template []string, session, prompt string, launch []string) []st
 	return Argv(out, prompt, launch)
 }
 
+// SideQuestionCommand starts the CLI that answers side questions about session.
+func (p Profile) SideQuestionCommand(session, model, effort string) []string {
+	return append(expand(p.SideQuestionArgs, SessionPlaceholder, session), p.LaunchArgs(model, effort)...)
+}
+
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI
 // runs cli from PATH instead when it is at least the bundled version and the
 // environment names no CLI. version is that of cli in ~/.local/bin, the first

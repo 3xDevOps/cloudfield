@@ -1307,6 +1307,7 @@ type AgentInfo struct {
 	Enhanced          string `json:"enhanced"`
 	EnhancedInstalled bool   `json:"enhanced_installed"`
 	Switchable        bool   `json:"switchable"`
+	SideQuestions     bool   `json:"side_questions,omitempty"`
 	// Executable is the command the agent runs, which a member's agent may
 	// name differently from the agent.
 	Executable string `json:"executable"`

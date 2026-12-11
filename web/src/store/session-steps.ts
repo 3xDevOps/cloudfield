@@ -48,7 +48,7 @@ const categories: [RegExp, string, string, string][] = [
   [/^(edit|multiedit|notebookedit|write|delete|move)$/, 'Edited', 'file', 'files'],
   [/^(grep|glob|websearch|search)$/, 'Ran', 'search', 'searches'],
   [/^(webfetch|fetch)$/, 'Fetched', 'page', 'pages'],
-  [/^(todowrite)$/, 'Updated', 'plan', 'plans'],
+  [/^(todowrite)$/, 'Updated', 'to-do list', 'to-do lists'],
   [/^(subagent)$/, 'Delegated', 'task', 'tasks'],
 ]
 
@@ -87,7 +87,7 @@ function withLookups(steps: Step[]): Step[] {
 
 const fallbackSummary: Partial<Record<Step['kind'], string>> = {
   thought: 'Thought',
-  plan: 'Updated the plan',
+  plan: 'Updated the to-dos',
   answered: 'Answered a request',
 }
 

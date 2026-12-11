@@ -29,6 +29,7 @@ import {
   workspace,
 } from '@/test/fixtures'
 import { chooseModel } from '@/test/model'
+import { openSelect, pickOption } from '@/test/select'
 
 // The local gateway's descriptor: full method map, event and attach sockets,
 // plus the client-machine verbs the wizard rides on.
@@ -1494,8 +1495,7 @@ describe('onboarding wizard', () => {
     const step = await screen.findByRole('region', { name: 'First session' })
     expect(step.textContent).toContain('A session is one agent working on its own branch in its own sandbox')
     // The launch dialog's own fields, not a copy.
-    expect(within(step).getByRole('radiogroup', { name: 'Agent' })).toBeDefined()
-    fireEvent.click(within(step).getByRole('radio', { name: /^Claude Code/ }))
+    await pickOption(within(step).getByRole('combobox', { name: 'Agent' }), 'Claude Code')
     expect(within(step).getByRole('radiogroup', { name: 'Mode' })).toBeDefined()
     expect(step.textContent).toContain('about 5 s in Enhanced')
     fireEvent.change(screen.getByLabelText('Task'), {
@@ -1549,7 +1549,7 @@ describe('onboarding wizard', () => {
     seed({ runs: {}, launchDefaults: {}, savedLaunchDefaults: {} })
     render(<OnboardingRoute params={{}} client={client} />)
     await toFirstRunStep()
-    fireEvent.click(await screen.findByRole('radio', { name: /^Claude Code/ }))
+    await pickOption(await screen.findByRole('combobox', { name: 'Agent' }), 'Claude Code')
     fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'write a result file' } })
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
     await waitFor(() => expect(client.runLaunch).toHaveBeenCalledTimes(1))
@@ -1596,9 +1596,9 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{}} client={client} />)
     await toFirstRunStep()
 
-    await screen.findByRole('radiogroup', { name: 'Agent' })
-    expect(screen.getByRole('radio', { name: /^Claude Code/ })).toHaveProperty('disabled', false)
-    expect(screen.queryByRole('radio', { name: /^Codex/ })).toBeNull()
+    const agents = await openSelect(await screen.findByRole('combobox', { name: 'Agent' }))
+    expect(within(agents).getByRole('option', { name: 'Claude Code' }).getAttribute('aria-disabled')).toBeNull()
+    expect(within(agents).queryByRole('option', { name: 'Codex' })).toBeNull()
   })
 
   it('sends the reader back to Agent when nothing is installed', async () => {
@@ -1610,7 +1610,7 @@ describe('onboarding wizard', () => {
     await toFirstRunStep()
 
     expect(await screen.findByText('No agent is installed yet')).toBeDefined()
-    expect(screen.queryByRole('radiogroup', { name: 'Agent' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Agent' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Launch' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Set up an agent' }))
@@ -1678,7 +1678,7 @@ describe('onboarding wizard', () => {
     await toFirstRunStep()
 
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: /^codex/ }).getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByRole('combobox', { name: 'Agent' }).textContent).toMatch(/^codex/)
     })
     expect(useStore.getState().onboardingFirstRun.harness).toBe('codex')
   })
@@ -1713,7 +1713,7 @@ describe('onboarding wizard', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: /^myagent/ }).getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByRole('combobox', { name: 'Agent' }).textContent).toMatch(/^myagent/)
     })
   })
 
@@ -1755,7 +1755,7 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{}} client={client} />)
     await toFirstRunStep()
 
-    fireEvent.click(await screen.findByRole('radio', { name: /^Claude Code/ }))
+    await pickOption(await screen.findByRole('combobox', { name: 'Agent' }), 'Claude Code')
     fireEvent.change(screen.getByLabelText('Task'), {
       target: { value: 'write a result file' },
     })

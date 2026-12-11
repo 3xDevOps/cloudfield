@@ -766,3 +766,35 @@ func hasEntry(entries []gitengine.TreeEntry, name string) bool {
 	}
 	return false
 }
+
+// TestKVMSnapshotNowRecordsBeforeItReturns has a real guest snapshot a change
+// its watch saw when the server asks, as before a message, and the server
+// record it before the call returns, sooner than the watch's own timer.
+func TestKVMSnapshotNowRecordsBeforeItReturns(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wssnapnow")
+	base := h.workspace(t, ws, 10)
+	key := fmt.Sprintf("run-vmnow-%x", time.Now().Unix())
+	run := domain.RunID(key)
+	h.session(t, ws, key, base)
+	h.sh(t, key, "echo one > first.txt")
+	waitDiff(t, h.diffs, "first.txt", time.Minute)
+	// Past half the guest's 10-second MinInterval an early snapshot may go;
+	// the watch's own waits for all of it.
+	time.Sleep(6 * time.Second)
+	written := time.Now()
+	h.sh(t, key, "echo two > before-message.txt")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if changed, ok := h.git.LastFileChange(run); ok && !changed.Before(written) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the guest never reported writing before-message.txt")
+		}
+	}
+	h.git.SnapshotNow(t.Context(), run)
+	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
+	if got := hostGit(t, store, "ls-tree", "--name-only", "refs/aether/published", "before-message.txt"); got != "before-message.txt" {
+		t.Fatalf("SnapshotNow returned before the server recorded the change the guest's watch saw: %q", got)
+	}
+}

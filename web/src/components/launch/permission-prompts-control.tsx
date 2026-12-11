@@ -1,8 +1,7 @@
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { useId } from 'react'
 import { Label } from '@/components/ui/label'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import type { PermissionPrompts } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
 import { stillAsked } from '@/routes/run/auto-allow'
 
 type State = PermissionPrompts['state']
@@ -24,35 +23,31 @@ export function PermissionPromptsControl({ value, setting, onChange, disabled = 
       <Label asChild>
         <p id={`${id}-label`}>Permission prompts</p>
       </Label>
-      <RadioGroupPrimitive.Root
+      <RadioPills
         aria-labelledby={`${id}-label`}
-        aria-describedby={`${id}-detail`}
+        aria-describedby={value === 'allow' ? `${id}-detail` : undefined}
         value={value}
         onValueChange={(next) => onChange(next as State)}
         disabled={disabled}
-        className="grid grid-cols-2 gap-0.5 rounded-control bg-chrome p-0.5"
       >
         {choices.map((choice) => (
-          <RadioGroupPrimitive.Item
+          <RadioPillsItem
             key={choice.value}
             value={choice.value}
             // A click on the choice already shown is a pick too, which the group's change event does not report.
             onClick={() => onChange(choice.value)}
-            className={cn(
-              focusRingInset,
-              'flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-control px-2 py-1 text-left text-ui font-medium text-muted transition-colors duration-100 motion-reduce:transition-none coarse:min-h-11',
-              'hover:enabled:bg-hover-chrome hover:enabled:text-text data-[state=checked]:bg-raised data-[state=checked]:text-text data-[state=checked]:ring-1 data-[state=checked]:ring-seam',
-              'disabled:cursor-not-allowed disabled:opacity-50',
-            )}
+            className="disabled:cursor-not-allowed disabled:opacity-50"
           >
             {choice.label}
             {choice.value === setting && <span className="text-ui-sm font-normal text-muted">Your setting</span>}
-          </RadioGroupPrimitive.Item>
+          </RadioPillsItem>
         ))}
-      </RadioGroupPrimitive.Root>
-      <p id={`${id}-detail`} className="text-ui-sm text-muted">
-        Always allow makes Cloudfield allow the agent&apos;s tool requests in an Enhanced session. {stillAsked}
-      </p>
+      </RadioPills>
+      {value === 'allow' && (
+        <p id={`${id}-detail`} className="text-ui-sm text-muted">
+          {stillAsked}
+        </p>
+      )}
     </div>
   )
 }

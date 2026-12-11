@@ -8,12 +8,16 @@
 // A file named .acp-mock-lost in $HOME when it starts makes it fail every
 // session/resume and session/load, as an agent does whose conversation
 // files are gone.
+// Run as claude, it plays only the Claude Code CLI that answers Cloudfield's
+// side questions (claude ... --input-format stream-json), and exits at once
+// for any other argv.
 package main
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -24,6 +28,12 @@ import (
 var ballast []byte
 
 func main() {
+	if filepath.Base(os.Args[0]) == "claude" {
+		if slices.Contains(os.Args, "--input-format") {
+			acpmock.ServeSideQuestions(os.Stdin, os.Stdout)
+		}
+		return
+	}
 	name := "claude"
 	if len(os.Args) > 1 {
 		name = os.Args[1]

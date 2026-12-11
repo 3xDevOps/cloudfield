@@ -13,7 +13,7 @@ export function StaleBanner() {
   const now = useClock()
   const [open, setOpen] = useState(false)
   if (staleSince === null && error === null) return null
-  const saved = staleSince === null ? '' : `Saved state from ${timeAgo(new Date(staleSince).toISOString(), Math.max(now, staleSince))}`
+  const saved = staleSince === null ? '' : `Saved state from ${now - staleSince < 60_000 ? 'just now' : timeAgo(new Date(staleSince).toISOString(), now)}`
   const state = error ?? (connection === 'live' ? 'refreshing' : 'reconnecting')
   return (
     <div className="flex min-w-0 items-start gap-2 border-b border-seam bg-chrome px-3 py-1 text-ui-sm text-muted">

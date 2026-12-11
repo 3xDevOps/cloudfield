@@ -247,7 +247,7 @@ describe('indexing subagents', () => {
     expect(activityLabel(say(1, 'assistant', 'first\nsecond line\n\n'))).toBe('second line')
     expect(activityLabel(say(1, 'assistant', ' \n'))).toBeUndefined()
     expect(activityLabel(item('thought', 1, { message: { role: 'thought', message_id: 't', text: 'x' } }))).toBe('Thinking')
-    expect(activityLabel(item('plan', 1, { plan: [] }))).toBe('Updated the plan')
+    expect(activityLabel(item('plan', 1, { plan: [] }))).toBe('Updated the to-dos')
     const agent = index([launch(1, 'a'), read(1, 'a', 'r')]).index.agents.a!
     expect(agentTurn(agent)).toBe(agentTurn(agent))
     expect(agentTurn(agent)).toMatchObject({ turn: 1, closed: false })

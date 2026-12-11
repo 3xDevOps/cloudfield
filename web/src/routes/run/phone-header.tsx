@@ -43,7 +43,7 @@ function leave() {
   else redirectRoute(useStore, { name: 'sessions', params: {} })
 }
 
-export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, extra, pullRequest }: {
+export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, pullRequest }: {
   run: RunRecord
   view: RunView
   views: RunView[]
@@ -56,6 +56,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   detailsOpen: boolean
   onDetails: (opener: HTMLElement | null) => void
   onWorkflow: (opener: HTMLElement | null) => void
+  sideQuestions?: ExtraItem
   extra: ExtraItem[]
   /** Kept to the Changes tab, where it cannot crowd the tabs. */
   pullRequest: React.ReactNode
@@ -78,6 +79,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const panels: ExtraItem[] = [
     { id: 'details', label: detailsOpen ? 'Hide details' : 'Session details', Icon: PanelRight, onSelect: onDetails },
     { id: 'workflow', label: 'Session tree', Icon: Network, onSelect: onWorkflow },
+    ...(sideQuestions ? [sideQuestions] : []),
     { id: 'search', label: 'Search…', Icon: Search, onSelect: () => useStore.getState().togglePalette(true) },
     ...(assistant ? [{ id: 'assistant', label: 'Assistant', Icon: Sparkles, onSelect: () => useStore.getState().setAssistantOpen(true) }] : []),
   ]

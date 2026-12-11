@@ -41,6 +41,7 @@ var memberRefs = map[string]bool{
 	"run_children.owner_member_id":             true,
 	"questions.owner_member_id":                true,
 	"questions.answered_by":                    false,
+	"side_questions.asker_member_id":           false,
 	"launch_intents.member_id":                 true,
 	"member_auto_allow.member_id":              false,
 	"run_auto_allow.set_by":                    false,

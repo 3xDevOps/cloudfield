@@ -1,5 +1,6 @@
 // A right-click on Chat opens the session's More menu at the cursor, and
 // Leave a comment, from there or from More, puts the cursor in the note field.
+// A right-click on the session's sidebar row opens its menu there, closing verbs first.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -54,4 +55,13 @@ test('right-click on Chat opens the session menu at the cursor', async ({ page, 
   // The closing menu would restore focus to More a moment later.
   await page.waitForTimeout(300)
   await expect(note).toBeFocused()
+
+  const row = page.locator('#sidebar-runs [data-run-row]').filter({ hasText: task })
+  await row.click({ button: 'right' })
+  const rowMenu = page.getByRole('menu', { name: 'Session actions' })
+  await expect(rowMenu.getByRole('menuitem').first()).toHaveText('Close session…')
+  await page.screenshot({ path: info.outputPath('sidebar-menu.png') })
+  await rowMenu.getByRole('menuitem', { name: 'Delete session' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete session' }).click()
+  await expect(row).toHaveCount(0)
 })
