@@ -64,7 +64,13 @@ func failedStart(t *testing.T, e *testEnv, run domain.RunID) string {
 	if _, err := e.sched.ResumeSession(t.Context(), run, e.member.ID, ResumeOptions{}); err != nil {
 		t.Fatalf("ResumeSession: %v", err)
 	}
-	waitFor(t, "the start to fail", func() bool { return e.sched.Sandbox(run).Error != "" })
+	// The error is shown before the build lets go of the session.
+	waitFor(t, "the start to fail and end", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run]
+		return entry != nil && entry.startErr != "" && entry.waking == nil
+	})
 	e.rt.startErr = nil
 	return failure
 }
