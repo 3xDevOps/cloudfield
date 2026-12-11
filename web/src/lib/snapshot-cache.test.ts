@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { allowSnapshot, clearSnapshot, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
+import { allowSnapshot, clearSnapshot, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import type { GatewayCapabilities, ServerInfo } from '@/lib/types'
 import { createRootStore } from '@/store'
 import { alice, ownerCounts, run, runHistory, serverInfo } from '@/test/fixtures'
 
-const desktop: GatewayCapabilities = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }
+const desktop: GatewayCapabilities = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'], fresh_port: true }
 const android: GatewayCapabilities = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status'] }
 
 describe('snapshot cache', () => {
@@ -189,5 +189,14 @@ describe('snapshot cache', () => {
     expect(deleteDatabase).toHaveBeenCalledTimes(2)
     expect(deleteDatabase).toHaveBeenCalledWith('aether-terminal-history')
     vi.unstubAllGlobals()
+  })
+
+  it('keeps things only on a gateway that picked its port for this launch, or the server\'s own', () => {
+    expect(keptInBrowser({ capabilities: desktop })).toBe(true)
+    expect(keptInBrowser({ capabilities: { ...desktop, fresh_port: false } })).toBe(false)
+    expect(keptInBrowser({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] } })).toBe(false)
+    expect(keptInBrowser({ capabilities: android })).toBe(false)
+    expect(keptInBrowser({ capabilities: { gateway: 'server', methods: ['*'], ws: [] } })).toBe(true)
+    expect(keptInBrowser({ capabilities: null })).toBeUndefined()
   })
 })

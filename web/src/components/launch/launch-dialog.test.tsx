@@ -319,7 +319,7 @@ describe('saved launch draft', () => {
     useStore.getState().setIdentityKey('server/alice')
     useStore.getState().closeLaunchDraft(draft({ task: 'closed while pending' }))
     expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
-    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'] })
+    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'], fresh_port: true })
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed while pending'])
   })
 

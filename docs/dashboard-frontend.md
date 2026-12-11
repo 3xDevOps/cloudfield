@@ -3469,9 +3469,11 @@ the stored list, and a tab shows another tab's changes once it changes the
 list itself or reloads. Another device, browser
 profile or the desktop app has separate storage. The desktop app's gateway
 gets a new port each launch, so no page can read what an earlier launch
-saved, and the app deletes all `localStorage` when it starts. The
-Android app's gateway (Edge mode) keeps the draft in memory only, because
-another app could serve script from its fixed loopback port. Until the
+saved, and the app deletes all `localStorage` when it starts. A local
+gateway that did not pick its port for this launch (no `fresh_port` in its
+capabilities), such as the Android app's (Edge mode) or `cfd gui --port`,
+keeps the draft in memory only, because another program could later serve
+script from that port. Until the
 gateway's capabilities arrive, the form keeps the draft in memory; when the
 signed-in member is known before them, it also says it is waiting for the
 gateway. A read error is shown; the current form is kept in
@@ -5846,9 +5848,9 @@ reconstruction.
 `history-cache.ts` stores pages, continuation metadata and the frozen HTML view
 in IndexedDB, with an eight-page resident text LRU. Where `keptInBrowser`
 (`src/lib/snapshot-cache.ts`) says this browser keeps nothing, which is on
-the Android app's gateway, it keeps pages in memory only, and the gateway
-probe, `saveSnapshot` and `refuseSnapshot` delete the database. A saved view
-read back is drawn only after `storedRow`
+a local gateway that did not pick its port for this launch, it keeps pages in
+memory only, and the gateway probe, `saveSnapshot` and `refuseSnapshot` delete
+the database. A saved view read back is drawn only after `storedRow`
 (`src/components/terminal-presentation.ts`) matches each row to the text
 capture writes: a `div` of `span`s holding escaped text, with inline styles
 of the properties and colour values capture uses. A view with any other row is
