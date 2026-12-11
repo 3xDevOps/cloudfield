@@ -403,6 +403,9 @@ type Scheduler struct {
 	publishRetries map[domain.RunID]chan struct{}
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
+	// sweeping holds each ended run with no lifecycle whose checkout the
+	// sweep is removing; a resume of it is refused meanwhile. Guarded by mu.
+	sweeping map[domain.RunID]bool
 	// captureBoots backs off boots of stopped VMs to capture their work.
 	// Guarded by mu. captureBootGate lets one such boot run at a time.
 	captureBoots    map[domain.RunID]cleanupRetry
