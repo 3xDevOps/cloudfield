@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,6 +87,33 @@ func (f *githubRepositoryFixture) searches() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.lookups)
+}
+
+// timedSearches notes when each search ran, and the test's reports, in
+// milliseconds since start.
+type timedSearches struct {
+	*githubRepositoryFixture
+	start time.Time
+	mu    sync.Mutex
+	log   []string
+}
+
+func (f *timedSearches) note(what string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log = append(f.log, fmt.Sprintf("%dms %s", time.Since(f.start).Milliseconds(), what))
+}
+
+func (f *timedSearches) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.log)
+}
+
+func (f *timedSearches) SessionPullRequests(ctx context.Context, member domain.MemberID, run domain.RunID) ([]githubservice.SessionPullRequest, error) {
+	prs, err := f.githubRepositoryFixture.SessionPullRequests(ctx, member, run)
+	f.note(fmt.Sprintf("search found %d, error %v", len(prs), err))
+	return prs, err
 }
 
 // A pull request the agent opened with gh is recorded for its session
@@ -217,20 +245,36 @@ func TestAgentPullRequestInAnExtraRepositoryIsRecorded(t *testing.T) {
 func TestAgentPullRequestOpenedWithinTheMinuteIsRecordedWhenItEnds(t *testing.T) {
 	t.Parallel()
 	gh := newGitHubRepositoryFixture()
+	timed := &timedSearches{githubRepositoryFixture: gh, start: time.Now()}
 	e := newTestEnv(t, func(c *Config) {
-		c.Services.GitHub = gh
+		c.Services.GitHub = timed
 		c.prSearchEvery = time.Second
 	})
 	run := agentPRSession(t, e, e.member.ID, "bbbb")
 	agentReport(t, e, run)
+	timed.note("report 1")
 	eventually(t, "the first search", func() bool { return len(gh.searches()) == 1 })
 	gh.mu.Lock()
 	gh.session = []githubservice.SessionPullRequest{{Repository: "acme/api", Number: 7,
 		PullRequest: githubservice.PullRequest{URL: "https://github.com/acme/api/pull/7", State: "open"}}}
 	gh.mu.Unlock()
 	agentReport(t, e, run)
+	timed.note("report 2")
 	agentReport(t, e, run)
-	eventually(t, "the pull request opened within the minute", func() bool { return slices.Equal(recordedPRs(t, e, run), []string{"acme/api#7"}) })
+	timed.note("report 3")
+	for deadline := time.Now().Add(30 * time.Second); !slices.Equal(recordedPRs(t, e, run), []string{"acme/api#7"}); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			e.srv.prMu.Lock()
+			again, searching := e.srv.prSearched[run.ID]
+			e.srv.prMu.Unlock()
+			row, err := e.db.GetRun(context.Background(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Fatalf("timed out waiting for the pull request opened within the minute\nseen: %s\nprSearched: held %t, again %t\nrecorded: %q\nlast commit %q, base commit %q",
+				strings.Join(timed.seen(), "; "), searching, again, recordedPRs(t, e, run), row.LastCommit, row.BaseCommit)
+		}
+	}
 	eventually(t, "the second search's minute to end", func() bool {
 		e.srv.prMu.Lock()
 		defer e.srv.prMu.Unlock()
