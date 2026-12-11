@@ -1300,7 +1300,12 @@ cfd subsessions on --agent codex
 An agent's `subsession start` on a choice you turned off fails with `-32001
 claude on <name>'s account is off for subsessions in the owner's settings
 ...`, `subsession options` lists it as `off`, and a subsession queued before
-you turned its choice off is refused when its turn comes. A subsession's usage
+you turned its choice off is refused when its turn comes. Resuming an ended
+subsession whose parent is open onto such a choice, with `cfd resume <id>
+--account` or `--login`, fails the same way with `permission denied: session
+<id> stays a subsession of <parent>, which is open, and claude on <name>'s
+account is off for subsessions ...`; a resume on the login it records is not
+refused. A subsession's usage
 fallback, at launch or while it runs, never moves it onto an account you turned
 its agent off on, even one turned off after it started.
 

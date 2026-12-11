@@ -53,12 +53,6 @@ type ChildStore interface {
 	SetAttachedChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error
 	// MarkChildEndNotified reports whether this call set the flag.
 	MarkChildEndNotified(ctx context.Context, run domain.RunID) (bool, error)
-	// ClearChildEndNotified takes the flag back for a child that is resumed,
-	// so its parent is told of its next end too.
-	ClearChildEndNotified(ctx context.Context, run domain.RunID) error
-	// DetachChild detaches run from its parent for good, as a handoff to
-	// another member does.
-	DetachChild(ctx context.Context, run domain.RunID) error
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
@@ -354,20 +348,6 @@ func (d *DB) MarkChildEndNotified(ctx context.Context, run domain.RunID) (bool, 
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
-}
-
-func (d *DB) ClearChildEndNotified(ctx context.Context, run domain.RunID) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE run_children SET end_notified = 0 WHERE run_id = ?`, run); err != nil {
-		return fmt.Errorf("store: clear subsession end notified: %w", err)
-	}
-	return nil
-}
-
-func (d *DB) DetachChild(ctx context.Context, run domain.RunID) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE run_children SET detached = 1 WHERE run_id = ?`, run); err != nil {
-		return fmt.Errorf("store: detach subsession %s: %w", run, err)
-	}
-	return nil
 }
 
 func (d *DB) UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (int, int, error) {

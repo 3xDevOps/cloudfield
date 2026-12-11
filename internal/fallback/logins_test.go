@@ -221,7 +221,7 @@ func TestResolveRunLoginNeedsTheLoginShared(t *testing.T) {
 // the member resuming it, the session's owner and the member whose home
 // it mounts, the login on for shares and automatic unless they own it. An
 // owner who keeps no rows has only the default login, which needs the
-// resuming member's share alone, as before logins existed.
+// share of the resuming member and of the member whose home it mounts.
 func TestResolveRunResumeChecksEveryMemberAndBothSwitches(t *testing.T) {
 	w := newLoginWorld(t, "Ada/work")
 	ctx := context.Background()
@@ -292,6 +292,25 @@ func TestResumeAcceptsAnotherLoginWhenTheRecordedOneIsGone(t *testing.T) {
 	}
 	if _, err := ResolveRunResume(ctx, w.db, lena, run, []domain.WorkspaceID{w.ws}, &work); !errors.Is(err, permissions.ErrDenied) {
 		t.Fatalf("resume naming the removed login = %v; want denied", err)
+	}
+}
+
+// A teammate's resume of a session never builds on a default login the
+// member whose home the sandbox mounts may not launch on, and the refusal
+// never offers one.
+func TestAResumeOnADefaultLoginNeedsTheHomeMembersShare(t *testing.T) {
+	w := newLoginWorld(t)
+	ctx := context.Background()
+	lena, ada, lenas := w.ids["Lena"], w.ids["Ada"], w.logins["Lena/default"]
+	adas := &domain.Run{MemberID: ada, HomeMemberID: ada, AccountMemberID: ada, Harness: "claude"}
+	if _, err := w.db.RevokeAccountShare(ctx, ada, lena); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveRunResume(ctx, w.db, lena, adas, nil, nil); !errors.Is(err, permissions.ErrDenied) || strings.Contains(err.Error(), "another login") {
+		t.Fatalf("Lena resuming Ada's session on its recorded login = %v; want denied, offering no login Ada holds no share of", err)
+	}
+	if _, err := ResolveRunResume(ctx, w.db, lena, adas, nil, &lenas); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("Lena resuming Ada's session on her own default login = %v; want denied, as Lena never shared it with Ada", err)
 	}
 }
 

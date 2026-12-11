@@ -401,8 +401,8 @@ type fakeRuns struct {
 	// rows, when set, is where ResumeSession reads the ended row its
 	// caller's checks are asked about.
 	rows store.Store
-	// resumedOn is the login the last ResumeSession was given.
-	resumedOn       *domain.Account
+	// resumed is what the last ResumeSession was given.
+	resumed         scheduler.ResumeOptions
 	relaunchStarted chan<- struct{}
 	relaunchRelease <-chan struct{}
 	terminalStarted chan<- struct{}
@@ -1090,7 +1090,7 @@ func (f *fakeRuns) ResumeSession(ctx context.Context, run domain.RunID, actor do
 		}
 	}
 	f.mu.Lock()
-	f.resumedOn = opts.Account
+	f.resumed = opts
 	f.mu.Unlock()
 	if err := f.record(fmt.Sprintf("relaunch:%s:%s", run, actor)); err != nil {
 		return nil, err

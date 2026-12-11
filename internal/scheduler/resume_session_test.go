@@ -342,6 +342,44 @@ func TestCloseAfterAFailedStartWritesBackTheEarlierStatus(t *testing.T) {
 	}
 }
 
+// A second resume of a session whose new sandbox is still being built
+// answers at once with the open session and never waits for the build.
+func TestAResumeOfAnOpenSessionNeverWaitsForItsBuild(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	ctx := t.Context()
+	if err := e.git.RemoveRunCheckout(ctx, ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	reached, release := make(chan struct{}), make(chan struct{})
+	e.git.mu.Lock()
+	e.git.reopenHook = func(ctx context.Context) error {
+		close(reached)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+	e.git.mu.Unlock()
+	if _, err := e.sched.ResumeSession(ctx, ended.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	<-reached
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	again, err := e.sched.ResumeSession(bounded, ended.ID, e.member.ID, ResumeOptions{})
+	if err != nil || again.Status != domain.RunNeedsAttention {
+		t.Fatalf("second ResumeSession during the build = %+v, %v; want the open session at once", again, err)
+	}
+	if got := e.sched.Sandbox(ended.ID); got.State != protocol.SandboxStarting {
+		t.Fatalf("sandbox after the second resume = %+v; want the build still under way", got)
+	}
+	close(release)
+	waitAwake(t, e.sched, ended.ID)
+}
+
 func TestAKillDuringABuildCancelsItAtTheNextStep(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string]struct {

@@ -242,13 +242,15 @@ func (s *Service) SetLimits(ctx context.Context, p protocol.WorkspaceChildLimits
 	return limitsWire(l), nil
 }
 
-// Resume settles the tie of ended session run to its parent before a person
-// resumes it. A subsession whose parent is open stays attached, and its
-// parent is told of its next end too. One whose parent has ended would be
-// stopped with it again: it is refused, unless detach resumes it on its own,
-// after which it reports to no parent.
-func (s *Service) Resume(ctx context.Context, run domain.RunID, detach bool) error {
-	c, err := s.cfg.Store.GetChild(ctx, run)
+// Resume refuses a person's resume of ended session ended that its tie to
+// its parent forbids, and writes nothing: the reopening of the row applies
+// the tie. A subsession whose parent is open stays attached, so account, a
+// login chosen in place of the one it records, may not be on an account its
+// owner turned off for subsessions. One whose parent has ended would be
+// stopped with it again: it is refused, unless detach resumes it on its
+// own, after which it reports to no parent.
+func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, account *domain.Account) error {
+	c, err := s.cfg.Store.GetChild(ctx, ended.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
@@ -264,10 +266,22 @@ func (s *Service) Resume(ctx context.Context, run domain.RunID, detach bool) err
 	case err != nil && !gone:
 		return err
 	case !gone && !parent.Status.Terminal():
-		return s.cfg.Store.ClearChildEndNotified(ctx, run)
+		if account == nil || *account == ended.Account() {
+			return nil
+		}
+		settings, settingsErr := s.cfg.Store.ChildSettings(ctx, ended.MemberID)
+		if settingsErr != nil || !settings.Off.Covers(ended.Harness, account.Member) {
+			return settingsErr
+		}
+		name, nameErr := s.memberName(ctx, account.Member)
+		if nameErr != nil {
+			return nameErr
+		}
+		return fmt.Errorf("%w: session %s stays a subsession of %s, which is open, and %s",
+			permissions.ErrDenied, ended.ID, c.ParentRunID, offDetail(settings.Off, ended.Harness, account.Member, name))
 	case !detach:
 		return fmt.Errorf("%w: session %s is a subsession of %s, which has ended, so it would be stopped again at once. Resume it on its own, after which it reports to no parent, or resume %s first",
-			store.ErrConflict, run, c.ParentRunID, c.ParentRunID)
+			store.ErrConflict, ended.ID, c.ParentRunID, c.ParentRunID)
 	}
-	return s.cfg.Store.DetachChild(ctx, run)
+	return nil
 }

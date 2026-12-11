@@ -36,7 +36,9 @@ type SessionCapStore interface {
 	// (*LiveSessionLimitError) and clears the released time and, when
 	// run.HomeMemberID is set, writes it. A stored row that is ended is
 	// also written from run as UpdateRun does, and unarchived. A row that
-	// already counts is left alone.
+	// already counts is left alone. Reopening a subsession writes its tie
+	// to its parent in the same transaction: the parent is told of its next
+	// end, and run.Detached detaches it from a parent that has ended.
 	ClaimRunSandbox(ctx context.Context, run *domain.Run) error
 }
 
@@ -194,6 +196,12 @@ func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
 	if status.Terminal() {
 		if err = updateRun(ctx, tx, r); err != nil {
 			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE run_children SET end_notified = 0,
+			detached = CASE WHEN ? AND NOT EXISTS (SELECT 1 FROM visible_runs parent
+				WHERE parent.id = run_children.parent_run_id AND parent.status NOT IN (`+terminalStatuses+`)) THEN 1 ELSE detached END
+			WHERE run_id = ?`, r.Detached, r.ID); err != nil {
+			return fmt.Errorf("store: claim a sandbox for %s: tie to the parent: %w", r.ID, err)
 		}
 	}
 	if err = tx.Commit(); err != nil {

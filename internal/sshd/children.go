@@ -17,9 +17,11 @@ type ChildService interface {
 	Children(ctx context.Context, run domain.RunID) (protocol.RunChildrenResult, error)
 	Limits(ctx context.Context, ws domain.WorkspaceID) (protocol.ChildLimits, error)
 	SetLimits(ctx context.Context, p protocol.WorkspaceChildLimitsParams) (protocol.ChildLimits, error)
-	// Resume settles an ended run's tie to its parent before it is
-	// resumed, and refuses a subsession of an ended parent without detach.
-	Resume(ctx context.Context, run domain.RunID, detach bool) error
+	// Resume refuses the resume of an ended run that its tie to its parent
+	// forbids: a subsession of an ended parent without detach, or one that
+	// stays with its open parent on an account its owner turned off for
+	// subsessions. It writes nothing.
+	Resume(ctx context.Context, ended *domain.Run, detach bool, account *domain.Account) error
 }
 
 func init() {

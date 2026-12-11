@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ type resumeChildren struct {
 	detached []bool
 }
 
-func (c *resumeChildren) Resume(_ context.Context, _ domain.RunID, detach bool) error {
+func (c *resumeChildren) Resume(_ context.Context, _ *domain.Run, detach bool, _ *domain.Account) error {
 	c.detached = append(c.detached, detach)
 	return c.err
 }
@@ -101,13 +102,70 @@ func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
 	if calls := e.runs.Calls(); len(calls) != 2 || calls[1] != fmt.Sprintf("relaunch:%s:%s", e.run.ID, grace.ID) {
 		t.Fatalf("scheduler calls = %v; want the ended session reopened", calls)
 	}
-	if reopened.Run.ID != string(e.run.ID) || reopened.Run.Sandbox == nil || !slices.Equal(children.detached, []bool{false, true}) {
-		t.Fatalf("reopened = %+v, detach asked %v; want the session with its sandbox, resumed on its own", reopened.Run, children.detached)
+	e.runs.mu.Lock()
+	detach := e.runs.resumed.Detach
+	e.runs.mu.Unlock()
+	if reopened.Run.ID != string(e.run.ID) || reopened.Run.Sandbox == nil || !slices.Equal(children.detached, []bool{false, true}) || !detach {
+		t.Fatalf("reopened = %+v, detach asked %v, passed to the reopening %v; want the session with its sandbox, resumed on its own", reopened.Run, children.detached, detach)
 	}
 
 	_, viewer := addMember(t, e, "Vera", domain.RoleViewer, false)
 	if perr = call(t, e, viewer.ID, protocol.MethodRunResume, params, nil); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("run.resume by a viewer = %+v; want denied", perr)
+	}
+}
+
+// reopenedOnRead reopens the session once a call armed it has read the
+// row ended, as a resume that took the lock first does.
+type reopenedOnRead struct {
+	store.Store
+	armed  atomic.Bool
+	reopen func()
+}
+
+func (s *reopenedOnRead) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	run, err := s.Store.GetRun(ctx, id)
+	if s.armed.CompareAndSwap(true, false) {
+		s.reopen()
+	}
+	return run, err
+}
+
+// A second resume that read the session ended before the first reopened it
+// resumes it open: it never holds the server's lock on the build the first
+// one started.
+func TestASecondResumeNeverWaitsOnTheBuildOfTheFirst(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	endRun(t, e)
+	gate := &reopenedOnRead{Store: e.store}
+	e.srv.cfg.Store = gate
+	gate.reopen = func() {
+		row, err := e.db.GetRun(t.Context(), e.run.ID)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		row.Status, row.Reason, row.FinishedAt = domain.RunNeedsAttention, "", nil
+		if err = e.db.UpdateRun(t.Context(), row); err != nil {
+			t.Error(err)
+		}
+		e.runs.noSandbox(e.run.ID, scheduler.SandboxState{State: protocol.SandboxStarting})
+	}
+	raw, err := json.Marshal(protocol.RunResumeParams{RunID: string(e.run.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate.armed.Store(true)
+	out, perr := e.srv.runResume(t.Context(), e.member.ID, raw)
+	if perr != nil {
+		t.Fatalf("run.resume of the session another resume reopened: %+v", perr)
+	}
+	if calls := e.runs.Calls(); len(calls) != 0 {
+		t.Fatalf("scheduler calls = %v; want none while the first resume's build runs", calls)
+	}
+	if run := out.(protocol.RunResult).Run; run.Status != string(domain.RunNeedsAttention) {
+		t.Fatalf("answered status %q; want the open session", run.Status)
 	}
 }
 

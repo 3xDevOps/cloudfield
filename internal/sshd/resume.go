@@ -43,7 +43,17 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 		return nil, rpcError(err)
 	}
 	if run.Status.Terminal() {
-		return s.reopen(ctx, member, run, p, method)
+		s.authorizationMu.Lock()
+		// Another resume may have reopened the session while this one waited
+		// for the lock: it is then resumed open, never waiting on that build.
+		if run, err = s.cfg.Store.GetRun(ctx, id); err == nil && run.Status.Terminal() {
+			defer s.authorizationMu.Unlock()
+			return s.reopen(ctx, member, run, p, method)
+		}
+		s.authorizationMu.Unlock()
+		if err != nil {
+			return nil, rpcError(err)
+		}
 	}
 	if p.AccountMemberID != "" || p.Login != "" {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is open, and only the resume of an ended session takes a login; change an open session's login with %s",
@@ -67,13 +77,12 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
 }
 
-// reopen resumes ended session run for member. Every authorization fact is
-// resolved under authorizationMu, on the row the scheduler reopens, so a
-// revocation cannot commit between the checks and the reopening.
+// reopen resumes ended session run for member. The caller holds
+// authorizationMu, and every authorization fact is resolved under it, on
+// the row the scheduler reopens, so a revocation cannot commit between the
+// checks and the reopening.
 func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain.Run, p protocol.RunResumeParams, method string) (any, *protocol.Error) {
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	var opts scheduler.ResumeOptions
+	opts := scheduler.ResumeOptions{Detach: p.Detach}
 	if p.AccountMemberID != "" || p.Login != "" {
 		login, perr := s.launchLogin(ctx, run.WorkspaceID, member, domain.MemberID(p.AccountMemberID), run.Harness, p.Login, run.Mode, run.Permission)
 		if perr != nil {
@@ -94,8 +103,8 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 // reopenAllowed refuses member's resume of ended session ended: they steer
 // it and may launch in each of its workspaces, the member whose home its
 // sandbox mounts still reaches them, and the login it starts on, chosen or
-// the one it records, is theirs to use. The tie of a subsession to its
-// parent is settled last, as the one check that writes.
+// the one it records, is theirs to use. A subsession's tie to its parent
+// may refuse it too.
 func (s *Server) reopenAllowed(ctx context.Context, member domain.MemberID, ended *domain.Run, method string, chosen *domain.Account, detach bool) error {
 	denied := func(format string, args ...any) error {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": " + fmt.Sprintf(format, args...)}
@@ -148,7 +157,7 @@ func (s *Server) reopenAllowed(ctx context.Context, member domain.MemberID, ende
 	if s.cfg.Services.Children == nil {
 		return nil
 	}
-	return s.cfg.Services.Children.Resume(ctx, ended.ID, detach)
+	return s.cfg.Services.Children.Resume(ctx, ended, detach, chosen)
 }
 
 // endedRefusal answers a call that works on an open session only: nothing

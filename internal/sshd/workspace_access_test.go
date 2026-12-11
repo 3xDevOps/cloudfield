@@ -469,8 +469,10 @@ func TestRelaunchNeedsTheHomeMemberInEveryWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.db.ShareAccount(ctx, account.ID, e.u.ID); err != nil {
-		t.Fatal(err)
+	for _, m := range []domain.MemberID{e.u.ID, launcher.ID} {
+		if _, err := e.db.ShareAccount(ctx, account.ID, m); err != nil {
+			t.Fatal(err)
+		}
 	}
 	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, HomeMemberID: launcher.ID, AccountMemberID: account.ID,
 		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-home"}

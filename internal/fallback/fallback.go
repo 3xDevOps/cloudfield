@@ -649,9 +649,9 @@ var (
 // none. The sandbox mounts the login again, so it must still exist, and
 // when its owner keeps login rows, actor, the session's owner and the
 // member whose home it mounts each need ResolveLoginUse. A member who keeps
-// none has only the default login, which needs actor's share alone, as
-// before logins existed. A refusal of the recorded login lists the logins a
-// resume may name in its place.
+// none has only the default login, which needs the share of actor and of
+// the member whose home it mounts, as the build checks. A refusal of the
+// recorded login lists the logins a resume may name in its place.
 func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID, chosen *domain.Account) (domain.Account, error) {
 	if chosen != nil {
 		return *chosen, resumeLoginUse(ctx, st, actor, run, *chosen, workspaces)
@@ -707,8 +707,12 @@ func resumeLoginUse(ctx context.Context, st store.Store, actor domain.MemberID, 
 		return fmt.Errorf("%w: login %s of this account was removed", permissions.ErrDenied, account.Login)
 	}
 	if len(logins) == 0 {
-		_, err = ResolveLaunchAccountIn(ctx, st, actor, string(account.Member), workspaces)
-		return err
+		for _, member := range []domain.MemberID{actor, run.HomeMember()} {
+			if _, err = ResolveLaunchAccountIn(ctx, st, member, string(account.Member), workspaces); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for _, member := range []domain.MemberID{actor, run.MemberID, run.HomeMember()} {
 		if err := ResolveLoginUse(ctx, st, member, account, run.Harness, workspaces); err != nil {
