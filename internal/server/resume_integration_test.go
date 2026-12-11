@@ -26,8 +26,10 @@ import (
 // person pushed to the branch, a start whose setup script fails leaves the
 // session open with no sandbox and the script's error, a message sent then
 // is held, and the next resume builds a new checkout at the branch's tip,
-// over the same fork point, whose agent takes the held message.
-func TestIntegrationAnEndedSessionResumesInANewSandboxOnItsBranch(t *testing.T) {
+// over the same fork point, whose agent takes the held message. The name
+// stays short: t.TempDir holds it, and the data directory under it holds
+// unix sockets, whose paths are capped at 107 bytes.
+func TestIntegrationResumeInANewSandbox(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	env := startEnhancedServer(ctx, t)
