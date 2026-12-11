@@ -1,4 +1,5 @@
 import type { Api } from '@/lib/api'
+import { refuseSnapshot } from '@/lib/snapshot-cache'
 import type { LinkStatus } from '@/lib/types'
 import { useStore } from '@/store'
 
@@ -39,5 +40,7 @@ export async function switchServer(client: Api, name: string): Promise<void> {
     throw new Error('Save or discard your unsaved file edits before switching servers.')
   }
   await client.localLinkSwitch(name)
+  // The reload's pagehide would otherwise save this server's state for the next one to paint.
+  refuseSnapshot(useStore)
   window.location.reload()
 }

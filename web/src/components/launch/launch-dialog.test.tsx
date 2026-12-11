@@ -65,6 +65,7 @@ const launchButton = () => screen.getByRole('button', { name: 'Launch' }) as HTM
 const agentRow = (name: RegExp | string) => screen.getByRole('radio', { name }) as HTMLButtonElement
 const modeSegment = (name: string) => within(screen.getByRole('radiogroup', { name: 'Mode' })).getByRole('radio', { name }) as HTMLButtonElement
 const allowDraftStorage = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] })
+const androidCaps = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.switch'] }
 
 async function open() {
   render(<LaunchDialog />)
@@ -311,12 +312,12 @@ describe('saved launch draft', () => {
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed during a read error'])
   })
 
-  it('stores a draft closed before the local link status was known', () => {
-    useStore.setState({ paletteDialog: null, capabilities: { gateway: 'local', methods: [], ws: [], local: ['link.status'] } })
+  it('stores a draft closed before the gateway\'s capabilities were known', () => {
+    useStore.setState({ paletteDialog: null })
     useStore.getState().setIdentityKey('server/alice')
     useStore.getState().closeLaunchDraft(draft({ task: 'closed while pending' }))
     expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
-    useStore.getState().setLinkStatus({ linked: false } as never)
+    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'] })
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed while pending'])
   })
 
@@ -482,54 +483,47 @@ describe('saved launch draft', () => {
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('Alice private draft')
   })
 
-  it('keeps an Edge-linked draft in memory and removes its browser copy', () => {
-    const saved = draft()
-    allowDraftStorage()
-    useStore.setState({ identityKey: 'server/alice', launchDraft: saved })
-    useStore.getState().setLaunchDraft(saved)
-    expect(localStorage.getItem('aether.launch-draft.v1:server%2Falice')).not.toBeNull()
-
-    useStore.getState().setLinkStatus({ edge_url: 'http://127.0.0.1:4173' } as never)
-
-    expect(useStore.getState().launchDraft).toEqual(saved)
-    expect(localStorage.getItem('aether.launch-draft.v1:server%2Falice')).toBeNull()
-    useStore.getState().setLaunchDraft({ ...saved, task: 'still in memory' })
-    expect(localStorage.getItem('aether.launch-draft.v1:server%2Falice')).toBeNull()
-    useStore.setState({ identityKey: null, launchDraft: null })
-    useStore.getState().setIdentityKey('server/alice')
-    expect(useStore.getState().launchDraft).toBeNull()
-  })
-
-  it('waits for the local link status before reading a saved draft', () => {
+  it('keeps a draft in memory on the Android app\'s gateway and removes its browser copy', () => {
     const saved = draft()
     const key = 'aether.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
-    useStore.setState({
-      paletteDialog: null,
-      capabilities: { gateway: 'local', methods: [], ws: [], local: ['link.status'] },
-    })
+    useStore.getState().setCapabilities(androidCaps)
+    useStore.getState().setIdentityKey('server/alice')
+
+    expect(useStore.getState().launchDraft).toBeNull()
+    expect(localStorage.getItem(key)).toBeNull()
+    useStore.getState().setLaunchDraft({ ...saved, task: 'still in memory' })
+    expect(useStore.getState().launchDraft?.task).toBe('still in memory')
+    expect(localStorage.getItem(key)).toBeNull()
+  })
+
+  it('waits for the gateway\'s capabilities before reading a saved draft', () => {
+    const saved = draft()
+    const key = 'aether.launch-draft.v1:server%2Falice'
+    localStorage.setItem(key, JSON.stringify(saved))
+    useStore.setState({ paletteDialog: null })
     useStore.getState().setIdentityKey('server/alice')
     expect(useStore.getState().launchDraft).toBeNull()
-    expect(useStore.getState().launchDraftError).toContain('Could not confirm')
+    expect(useStore.getState().launchDraftError).toContain('Could not yet read')
 
-    useStore.getState().setLinkStatus({ linked: false } as never)
+    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'] })
 
     expect(useStore.getState().launchDraft).toEqual({ ...saved, reopened: true })
     expect(useStore.getState().launchDraftError).toBeNull()
   })
 
-  it('never reads an Edge-linked draft from browser storage', () => {
+  it('never reads a draft from browser storage once the gateway proves to be the Android app\'s', () => {
     const saved = draft()
     const key = 'aether.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
-    useStore.setState({ capabilities: { gateway: 'local', methods: [], ws: [], local: ['link.status'] } })
     useStore.getState().setIdentityKey('server/alice')
     expect(useStore.getState().launchDraft).toBeNull()
     expect(localStorage.getItem(key)).not.toBeNull()
 
-    useStore.getState().setLinkStatus({ edge_url: 'http://127.0.0.1:4173' } as never)
+    useStore.getState().setCapabilities(androidCaps)
 
     expect(useStore.getState().launchDraft).toBeNull()
+    expect(useStore.getState().launchDraftError).toBeNull()
     expect(localStorage.getItem(key)).toBeNull()
   })
 

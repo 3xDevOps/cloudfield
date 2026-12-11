@@ -1,7 +1,8 @@
 import { savedServers, switchServer } from '@/lib/saved-servers'
+import { saveSnapshot } from '@/lib/snapshot-cache'
 import type { LinkStatus } from '@/lib/types'
 import { useStore } from '@/store'
-import { fakeApi } from '@/test/fixtures'
+import { fakeApi, serverInfo } from '@/test/fixtures'
 
 const link = (over: Partial<LinkStatus>): LinkStatus => ({ server_configured: true, linked: false, addr: '', user: 'alice', repo: '', ...over })
 
@@ -47,11 +48,18 @@ describe('switchServer', () => {
     useStore.setState({ drafts: {} })
   })
 
-  it('moves the gateway, then reloads onto the new server', async () => {
+  it('moves the gateway, then reloads onto the new server without the old one\'s saved state', async () => {
+    const key = `aether.snapshot.v1:${window.location.origin}`
+    window.localStorage.setItem(key, '{}')
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }, info: serverInfo, identityKey: 'old-server', hydrated: true })
     const client = fakeApi({ localLinkSwitch: vi.fn(async () => ({ active: 'lab' })) })
     await switchServer(client, 'lab')
     expect(client.localLinkSwitch).toHaveBeenCalledWith('lab')
     expect(reload).toHaveBeenCalledOnce()
+    expect(window.localStorage.getItem(key)).toBeNull()
+    // What the reload's pagehide saves.
+    saveSnapshot(useStore)
+    expect(window.localStorage.getItem(key)).toBeNull()
   })
 
   it('refuses over an unsaved file edit, before the gateway moves', async () => {

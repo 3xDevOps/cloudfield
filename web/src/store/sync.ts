@@ -297,8 +297,6 @@ export async function hydrate(
       store.setState({ invitations: null, revokingInvitations: [], agentModels: {}, mergedInto: {}, deletingRuns: {}, laneHistory: {}, laneBudget: historyBudget, watches: {}, watchNotices: {}, watchesFor: null, closeConfirmation: null, waitingLaunches: {}, ownLaunches: [] })
     }
     s.setCapabilities(capabilities)
-    // Resolve Edge before restoring drafts: another app can serve script on
-    // the gateway's loopback port after the local GUI exits.
     if (capabilities?.local?.includes('link.status')) {
       try {
         const linkStatus = await client.localLinkStatus()

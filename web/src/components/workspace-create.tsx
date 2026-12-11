@@ -6,6 +6,7 @@ import { Code, CodeBlock } from '@/components/ui/code'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { ApiError, type Api } from '@/lib/api'
+import { androidGateway } from '@/lib/capability'
 import { message } from '@/lib/format'
 import { shellQuote } from '@/lib/shell'
 import { cn } from '@/lib/utils'
@@ -69,8 +70,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
     }
   }
 
-  // A packaged gateway links a server but has no filesystem to read a clone from.
-  const packaged = caps.hasLocal('link.status') && !caps.hasLocal('link.repo')
+  const packaged = androidGateway(caps)
   const canImport = isAdmin && caps.hasMethod('workspace.import')
   const canAdd = isAdmin && caps.hasMethod('workspace.add')
   const canGitHub = canImport && caps.hasMethod('github.oauth.start') && caps.hasMethod('github.repositories.list')

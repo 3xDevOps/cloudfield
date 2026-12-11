@@ -5,7 +5,7 @@
 
 
 import { dockerReachable } from './harness/server'
-import { keepSavedState, memberID, seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace } from './harness/setup'
 import { expect, test } from './mobile'
 
 const idleAgent = 'sleep 600'
@@ -91,7 +91,6 @@ test('closing the phone sheet keeps the form as a draft to restore', async ({ pa
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'))
   aether.installAgent(await memberID(alice), 'claude')
-  await keepSavedState(page)
   await page.goto(alice.url)
 
   const open = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' })
