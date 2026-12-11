@@ -358,7 +358,8 @@ type OpenRoomRequestStore interface {
 	ListOpenRoomRequests(context.Context, domain.RunID) ([]*RoomMessage, error)
 	// MarkRoomMessageAwaiting is MarkRoomMessageAgentQueued with the cause
 	// the session holds the sent message for; it may change the cause of
-	// one already queued.
+	// one already queued, and an empty cause says the session no longer
+	// holds it.
 	MarkRoomMessageAwaiting(ctx context.Context, id, cause string) (bool, error)
 	// ListAwaitingRoomMessages returns run's queued messages that have a
 	// cause, oldest first.

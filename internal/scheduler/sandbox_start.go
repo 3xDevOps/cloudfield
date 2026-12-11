@@ -33,6 +33,9 @@ type startIntent struct {
 	Step     string             `json:"step,omitempty"`
 	Agent    bool               `json:"agent,omitempty"`
 	Reopened gitengine.Reopened `json:"reopened,omitempty"`
+	// Boot is the held message that rides the agent's command as its
+	// prompt: the agent has it once Agent is set.
+	Boot string `json:"boot,omitempty"`
 }
 
 // endedBefore is the end a resume reopened a session from.
@@ -407,9 +410,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		// agent only in front of a message a person sent it.
 		note := s.newSandboxLine(run, reopened, false)
 		line = strings.TrimPrefix(note, fromCloudfield)
-		var prompt, shell string
+		var boot, prompt, shell string
 		if profile.ResumeTakesPrompt() {
-			if prompt, rode = s.bootPrompt(run.ID); prompt != "" {
+			if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
 				prompt = note + "\n\n" + prompt
 			}
 		}
@@ -417,6 +420,14 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			return err
 		}
 		riding = prompt != "" && argv != nil
+		if riding {
+			// Written with the step that records the agent started.
+			s.mu.Lock()
+			intent := *entry.starting
+			intent.Boot = boot
+			entry.starting = &intent
+			s.mu.Unlock()
+		}
 		if open != nil {
 			run.MemberID = open.run.MemberID
 		}
@@ -537,6 +548,12 @@ func (s *Scheduler) endUnremoved(entry *supervised, cause error) {
 func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sidecar) bool {
 	built := r.SandboxReleasedAt == nil
 	if built && sc.Starting.Agent && sc.ContainerID != "" {
+		// The agent's command took it, so it is not sent again.
+		if boot := sc.Starting.Boot; boot != "" {
+			if _, err := s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, boot, nil); err != nil {
+				slog.Warn("scheduler: recovery: record the message the agent started with", "run", r.ID, "message", boot, "error", err)
+			}
+		}
 		sc.Starting, sc.EndedBefore = nil, nil
 		if err := s.writeSidecar(*sc); err != nil {
 			slog.Warn("scheduler: recovery: record the started sandbox", "run", r.ID, "error", err)

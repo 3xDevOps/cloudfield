@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 
@@ -52,6 +53,26 @@ func (s *Scheduler) park(p parkedPrompt, shut func() bool) bool {
 	}
 	q.prompts = append(q.prompts, p)
 	return true
+}
+
+// UseHoldChanged has f told which messages people sent a run the hold let
+// go, or holds for another reason, so the room can say why each waits.
+func (s *Scheduler) UseHoldChanged(f func(run domain.RunID, messages []string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdChanged = f
+}
+
+func (s *Scheduler) changedHold(run domain.RunID, messages ...string) {
+	s.mu.Lock()
+	f := s.holdChanged
+	s.mu.Unlock()
+	if f == nil || len(messages) == 0 {
+		return
+	}
+	if err := f(run, messages); err != nil {
+		slog.Warn("scheduler: record why held messages wait", "run", run, "error", err)
+	}
 }
 
 // unpark starts handing the prompts parked for run to the conversation that
@@ -133,21 +154,22 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 }
 
 // bootPrompt takes the oldest message held for run's Standard session out
-// of the hold, to ride as the prompt of the command its new sandbox boots.
-// settle is told once whether the agent's command took it: it then counts
-// as delivered, and otherwise goes back to the front of the hold.
-func (s *Scheduler) bootPrompt(run domain.RunID) (text string, settle func(rode bool)) {
+// of the hold, to ride as the prompt of the command its new sandbox boots,
+// and returns its room message id and text. settle is told once whether the
+// agent's command took it: it then counts as delivered, and otherwise goes
+// back to the front of the hold.
+func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
 	s.parkedMu.Lock()
 	q := s.parked[run]
 	if q == nil || q.draining || len(q.prompts) == 0 {
 		s.parkedMu.Unlock()
-		return "", func(bool) {}
+		return "", "", func(bool) {}
 	}
 	p := q.prompts[0]
 	q.prompts = q.prompts[1:]
 	s.parkedMu.Unlock()
 	var once sync.Once
-	return p.prompt.TextWithAttachments(), func(rode bool) {
+	return p.prompt.MessageID, p.prompt.TextWithAttachments(), func(rode bool) {
 		once.Do(func() {
 			s.parkedMu.Lock()
 			q := s.parked[run]
@@ -181,12 +203,19 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			if len(p.prompts) == 0 && s.parked[run] == p {
 				delete(s.parked, run)
 			}
+			var left []string
+			for _, q := range p.prompts {
+				left = append(left, q.prompt.MessageID)
+			}
 			s.parkedMu.Unlock()
+			// What they wait for may have changed while they were held.
+			s.changedHold(run, left...)
 			return
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
 		s.parkedMu.Unlock()
+		s.changedHold(run, next.prompt.MessageID)
 		s.mu.Lock()
 		entry := s.runs[run]
 		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI

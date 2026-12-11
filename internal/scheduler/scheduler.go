@@ -451,6 +451,7 @@ type Scheduler struct {
 	// never under them.
 	parkedMu      sync.Mutex
 	parked        map[domain.RunID]*parked
+	holdChanged   func(domain.RunID, []string) error
 	itemLogs      acphost.ReadOnlyLogCache
 	usageFallback *UsageFallback
 	// sudoWait is sudoTimeout outside tests.

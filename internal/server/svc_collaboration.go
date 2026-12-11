@@ -42,6 +42,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
+		d.Runs.UseHoldChanged(svc.HoldChanged)
 		if d.SSH != nil {
 			d.SSH.Services.Rooms = svc
 			if d.Evidence != nil {

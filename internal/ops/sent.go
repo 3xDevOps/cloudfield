@@ -174,7 +174,9 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	if m.AwaitsConversation {
 		row["awaits_conversation"] = true
 	}
-	if m.Cause != "" {
+	// The server keeps a cause on a message the agent has since taken.
+	held := m.AgentDelivery == "queued" && m.Cause != ""
+	if held {
 		row["cause"] = m.Cause
 	}
 	out["message"] = row
@@ -191,7 +193,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		switch {
 		case m.AwaitsConversation:
 			summary += " The session has no conversation open, since its agent did not restore the last one: the message reaches the agent once a person chooses Retry or Start a new conversation on the session's page. Do not send it again."
-		case heldUntil[m.Cause] != "":
+		case held && heldUntil[m.Cause] != "":
 			summary += " It is held: " + heldUntil[m.Cause] + ". Do not send it again."
 		case m.BehindTurnSteerable:
 			summary += " While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true delivers it into that turn now; only its sender can, and a new key would send it twice."

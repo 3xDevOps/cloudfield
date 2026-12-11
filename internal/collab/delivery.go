@@ -347,6 +347,8 @@ func Redelivered(ctx context.Context) bool { return ctx.Value(redelivery{}) != n
 // cause when the session itself holds it.
 func (s *Service) markAgentQueued(ctx context.Context, msg *store.RoomMessage) error {
 	if held, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && s.cfg.Awaiting != nil {
+		s.heldMu.Lock()
+		defer s.heldMu.Unlock()
 		if cause := s.cfg.Awaiting(msg.RunID, msg.ID); cause != "" {
 			_, err := held.MarkRoomMessageAwaiting(ctx, msg.ID, cause)
 			return err
@@ -354,6 +356,43 @@ func (s *Service) markAgentQueued(ctx context.Context, msg *store.RoomMessage) e
 	}
 	_, err := s.cfg.Store.MarkRoomMessageAgentQueued(ctx, msg.ID)
 	return err
+}
+
+// HoldChanged stores why run's session holds each of messages now, after
+// the session let them go or holds them for another reason, and publishes
+// each that changed: one let go has no cause. A message not recorded as
+// queued yet is left to markAgentQueued.
+func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
+	held, ok := s.cfg.Store.(store.OpenRoomRequestStore)
+	if !ok || s.cfg.Awaiting == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), agentDeliveryTimeout)
+	defer cancel()
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	var errs []error
+	for _, id := range messages {
+		msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("collab: read held message %s: %w", id, err))
+			continue
+		}
+		cause := s.cfg.Awaiting(run, id)
+		if msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == cause {
+			continue
+		}
+		changed, err := held.MarkRoomMessageAwaiting(ctx, id, cause)
+		if err == nil && changed {
+			if msg, err = s.cfg.Store.GetRoomMessage(ctx, id); err == nil {
+				err = s.publishMessage(ctx, msg)
+			}
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("collab: record why message %s is held: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // TakeBack withdraws message id, which by sent to run and the session still

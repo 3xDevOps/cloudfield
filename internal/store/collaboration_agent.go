@@ -129,8 +129,8 @@ func (d *DB) ListAgentQueuedRoomMessages(ctx context.Context, before time.Time) 
 }
 
 func (d *DB) MarkRoomMessageAwaiting(ctx context.Context, id, cause string) (bool, error) {
-	if id == "" || cause == "" {
-		return false, errors.New("store: mark room message awaiting: id and cause are required")
+	if id == "" {
+		return false, errors.New("store: mark room message awaiting: id is required")
 	}
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {

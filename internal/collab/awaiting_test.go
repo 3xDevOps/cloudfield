@@ -10,6 +10,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -55,6 +56,7 @@ func (h *heldSession) takeBack(_ domain.RunID, id string) bool {
 
 type heldFixture struct {
 	db      *store.DB
+	bus     events.Bus
 	session *heldSession
 	ws      *domain.Workspace
 	owner   *domain.Member
@@ -100,7 +102,7 @@ func (f *heldFixture) service(t *testing.T) *Service {
 	ready := make(chan struct{})
 	close(ready)
 	svc, err := New(Config{
-		Store: f.db, Runs: f.db, Workspaces: f.db, Ready: ready, WorkerInterval: time.Hour,
+		Store: f.db, Runs: f.db, Workspaces: f.db, Bus: f.bus, Ready: ready, WorkerInterval: time.Hour,
 		Inject: f.session.inject, Awaiting: f.session.awaiting, TakeBackHeld: f.session.takeBack,
 		Reattached: func(domain.RunID) ([]string, Reattach) { return nil, Restored },
 	})
@@ -208,5 +210,41 @@ func TestAHeldMessageIsTakenBackByItsAuthorOnly(t *testing.T) {
 	}
 	if got := f.row(t, onItsWay.ID); got.State != store.RoomMessageSent {
 		t.Fatalf("a refused take back left the message %s; want it as it was", got.State)
+	}
+}
+
+// A message the session lets go, as to an agent that queues it behind its
+// turn, no longer says it is held, and one the session holds for another
+// reason says that one; each change reaches the room's readers.
+func TestAHeldMessageFollowsTheSessionsHold(t *testing.T) {
+	f := newHeldFixture(t)
+	inproc, err := events.NewInProc(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = inproc.Close() })
+	bus := &failingCollabBus{Bus: inproc}
+	f.bus = bus
+	svc := f.service(t)
+	first, second := f.send(t, svc, "run the tests again"), f.send(t, svc, "then push")
+	f.session.mu.Lock()
+	delete(f.session.held, first.ID)
+	f.session.cause = store.CauseAgentNotRunning
+	f.session.mu.Unlock()
+	published := bus.successes
+	if err = svc.HoldChanged(f.run.ID, []string{first.ID, second.ID}); err != nil {
+		t.Fatalf("HoldChanged: %v", err)
+	}
+	if got := f.row(t, first.ID); got.State != store.RoomMessageSent || got.AgentDelivery != store.AgentQueued || got.Cause != "" {
+		t.Fatalf("the message the session let go is %s, %q, cause %q; want it queued for the agent with no cause", got.State, got.AgentDelivery, got.Cause)
+	}
+	if got := f.row(t, second.ID); got.Cause != store.CauseAgentNotRunning {
+		t.Fatalf("the message still held has cause %q; want %q", got.Cause, store.CauseAgentNotRunning)
+	}
+	if bus.successes-published != 2 {
+		t.Fatalf("the hold's change published %d messages; want both", bus.successes-published)
+	}
+	if _, err = svc.TakeBack(context.Background(), f.ws.ID, f.run.ID, first.ID, f.owner.ID); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("take back of the message the session let go = %v; want a conflict", err)
 	}
 }

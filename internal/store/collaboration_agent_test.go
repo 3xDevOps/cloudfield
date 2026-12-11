@@ -248,4 +248,11 @@ func TestHeldRoomMessagesKeepTheirCause(t *testing.T) {
 	if held, err := db.ListAwaitingRoomMessages(ctx, ada.RunID); err != nil || len(held) != 1 || held[0].ID != second {
 		t.Fatalf("ListAwaitingRoomMessages after the take back = %+v, %v; want only second", held, err)
 	}
+	// The session let it go: it waits for the agent with no cause.
+	if ok, err := db.MarkRoomMessageAwaiting(ctx, second, ""); err != nil || !ok {
+		t.Fatalf("MarkRoomMessageAwaiting with no cause = %v, %v", ok, err)
+	}
+	if m, err := db.GetRoomMessage(ctx, second); err != nil || m.State != RoomMessageSent || m.AgentDelivery != AgentQueued || m.Cause != "" {
+		t.Fatalf("message the session let go = %+v, %v; want it sent, queued, with no cause", m, err)
+	}
 }

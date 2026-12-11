@@ -228,6 +228,9 @@ type Service struct {
 	// wakeTyped holds the notices whose line a wake typed and whose claim
 	// the store then failed: the next try claims one without typing again.
 	wakeTyped map[string]struct{}
+	// heldMu orders each read of why the session holds a message with the
+	// write of it, so the last write follows the session's last change.
+	heldMu sync.Mutex
 }
 
 // OverdueDeliveryError reports the latest overdue worker failure, kept after
