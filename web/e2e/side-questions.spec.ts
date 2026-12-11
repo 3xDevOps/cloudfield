@@ -33,18 +33,19 @@ test('/btw answers a side question in the Side questions panel while the turn ru
   await expect(page.getByRole('listbox', { name: 'Suggestions' }).getByRole('option').first()).toHaveText(/^\/btw/)
 
   const panel = page.getByRole('complementary', { name: 'Side questions' })
+  const questions = panel.getByRole('listitem')
   await box.fill('/btw what is left?')
   await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible()
   await box.press('Enter')
-  await expect(panel.getByText('what is left?', { exact: true })).toBeVisible()
-  await expect(panel.getByText('Side answer: what is left?')).toBeVisible({ timeout: 30_000 })
+  await expect(questions.first().getByText('what is left?', { exact: true })).toBeVisible()
+  await expect(questions.first()).toContainText('Side answer: what is left?', { timeout: 30_000 })
   await expect(box).toHaveValue('')
   await expect(log.getByText('what is left?')).toHaveCount(0)
   await expect(interrupt).toBeVisible()
 
   await box.fill('/btw fail')
   await box.press('Enter')
-  await expect(panel.getByText("the agent's CLI could not answer: acpmock: the side question failed as asked")).toBeVisible({ timeout: 30_000 })
+  await expect(questions.nth(1)).toContainText("the agent's CLI could not answer: acpmock: the side question failed as asked", { timeout: 30_000 })
   await expect(interrupt).toBeVisible()
 
   const toggle = page.getByRole('button', { name: 'Side questions', exact: true })
@@ -54,9 +55,9 @@ test('/btw answers a side question in the Side questions panel while the turn ru
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   const pastQuestions = async () => {
     await toggle.click()
-    await expect(panel.getByRole('listitem')).toHaveCount(2)
-    await expect(panel.getByRole('listitem').first()).toContainText('Side answer: what is left?')
-    await expect(panel.getByRole('listitem').last()).toContainText('acpmock: the side question failed as asked')
+    await expect(questions).toHaveCount(2)
+    await expect(questions.first()).toContainText('Side answer: what is left?')
+    await expect(questions.last()).toContainText('acpmock: the side question failed as asked')
   }
   await pastQuestions()
 

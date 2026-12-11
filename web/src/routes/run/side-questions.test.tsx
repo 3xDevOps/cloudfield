@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as apiModule from '@/lib/api'
-import { api, ApiError, codeInvalidState, codeMethodNotFound } from '@/lib/api'
+import { api, ApiError, codeInvalidState } from '@/lib/api'
 import type { SessionState } from '@/lib/session-types'
 import type { SideQuestion } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
@@ -9,7 +9,7 @@ import '@/routes/run'
 import { useStore } from '@/store'
 import { applyEvent } from '@/store/sync'
 import { ScriptedSession, state } from '@/test/acp-stream'
-import { alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
+import { agentInfo, alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -40,15 +40,14 @@ afterAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetParent', offsetParent)
 })
 
-const supported = { ...serverInfo, features: [...(serverInfo.features ?? []), 'side-questions'] }
-
 beforeEach(() => {
   SizedObserver.width = 1400
   vi.stubGlobal('ResizeObserver', SizedObserver)
   StubSocket.install()
   useStore.setState({
     runs: {},
-    info: supported,
+    info: serverInfo,
+    agentList: { identity: null, agents: [agentInfo({ side_questions: true })] },
     members: { [alice.id]: alice, [bob.id]: bob },
     workspaces: { [workspace.id]: workspace },
     roomMessages: {},
@@ -72,30 +71,30 @@ function question(over: Partial<SideQuestion> = {}): SideQuestion {
   return { id: 'sq_1', run_id: 'run_1', asker_member_id: alice.id, question: 'Why is the build red?', state: 'pending', created_at: '2026-12-11T10:00:00Z', ...over }
 }
 
-/** Opens run_1's Chat with its agent stream live and holding control. */
-function open(over: Partial<SessionState> = {}) {
+/** Opens run_1's Chat with its agent stream live and holding control; `null` is a session with no agent running, as one asleep. */
+function open(over: Partial<SessionState> | null = {}) {
   const View = lookupRoute('run')!
   useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
   const params = { runId: 'run_1', view: 'session' }
   useStore.setState({ route: { name: 'run', params } })
   render(<View params={params} />)
   const socket = StubSocket.opened.filter((s) => s.url.includes('/ws/acp/run_1')).at(-1)!
-  new ScriptedSession(socket).open({ has_control: true, control_generation: 4, state: state({ side_questions: true, ...over }) })
+  new ScriptedSession(socket).open({ has_control: true, control_generation: 4, state: over ? state(over) : undefined })
 }
 
 const box = () => screen.findByRole('combobox', { name: 'Message the agent' })
 const panel = () => screen.findByRole('complementary', { name: 'Side questions' })
 
 describe('/btw in the composer', () => {
-  it('lists /btw first, over an agent command of the same name, only where the server and the agent answer side questions', async () => {
+  it('lists /btw first, over an agent command of the same name, where the agent catalogue says the agent answers side questions', async () => {
     open({ commands: [{ name: 'help', description: 'List commands' }, { name: 'btw', description: 'The agent’s own btw' }] })
     await userEvent.type(await box(), '/')
     const options = screen.getAllByRole('option')
     expect(options.map((option) => option.textContent)).toEqual(['/btwAsk a side question without interrupting', '/helpList commands'])
   })
 
-  it('offers no /btw on a server without side questions', async () => {
-    useStore.setState({ info: serverInfo })
+  it('offers no /btw for an agent whose catalogue entry does not answer side questions', async () => {
+    useStore.setState({ agentList: { identity: null, agents: [agentInfo()] } })
     open({ commands: [{ name: 'help', description: 'List commands' }] })
     await userEvent.type(await box(), '/')
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['/helpList commands'])
@@ -120,6 +119,17 @@ describe('/btw in the composer', () => {
     expect(document.activeElement).toBe(field)
     expect(screen.queryByRole('complementary', { name: 'Session details' }), 'one panel on the right at a time').toBeNull()
     expect(screen.getByRole('button', { name: 'Side questions' }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('asks while the session has no agent running, as when it sleeps, and keeps the header toggle', async () => {
+    vi.mocked(api.runSideAsk).mockResolvedValue(question({ question: 'what is left?' }))
+    open(null)
+    expect(screen.getByRole('button', { name: 'Side questions' })).toBeDefined()
+    await userEvent.type(await box(), '/btw what is left?')
+    await userEvent.keyboard('{Enter}')
+    await panel()
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'what is left?', expect.any(String))
+    expect(api.runInject).not.toHaveBeenCalled()
   })
 
   it('asks with the queue keys too', async () => {
@@ -177,16 +187,17 @@ describe('the Side questions panel', () => {
     expect(failed!.textContent).not.toContain('Alice')
     expect(within(failed!).getByText('claude: the side question timed out after 120s')).toBeDefined()
     expect(within(pending!).getByText('Answering…')).toBeDefined()
-    expect(within(aside).getByText('Answers come from the conversation so far. Side questions cannot use tools.')).toBeDefined()
+    expect(within(aside).getByText('Answers use the conversation so far, without tools.')).toBeDefined()
   })
 
   it('says how to ask when there is nothing yet', async () => {
     open()
     await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
     const aside = await panel()
-    expect(await within(aside).findByRole('heading', { name: 'No side questions yet' })).toBeDefined()
-    expect(within(aside).getByText('Type /btw and a question in the composer. The agent keeps working, and the question stays out of its conversation.')).toBeDefined()
-    expect(within(aside).queryByText('Answers come from the conversation so far. Side questions cannot use tools.'), 'the note sits under a list').toBeNull()
+    const heading = await within(aside).findByRole('heading', { name: 'No side questions yet' })
+    expect(heading.nextElementSibling!.textContent).toBe('Type /btw and a question in the composer. The agent keeps working, and the question stays out of its conversation.')
+    expect(within(aside).getByText('/btw').tagName).toBe('CODE')
+    expect(within(aside).queryByText('Answers use the conversation so far, without tools.'), 'the note sits under a list').toBeNull()
   })
 
   it('reads the list again on a run.side_question event and announces the answer', async () => {
@@ -195,23 +206,16 @@ describe('the Side questions panel', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
     const aside = await panel()
     expect(await within(aside).findByText('Answering…')).toBeDefined()
+    const scrolled = vi.spyOn(Element.prototype, 'scrollTo')
     await act(() => applyEvent(useStore, {
       id: 'evt_1', seq: 1, time: '2026-12-11T10:00:05Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
       type: 'run.side_question', payload: { id: 'sq_1', state: 'answered' },
     }, api))
     expect(await within(aside).findByText('A missing import.')).toBeDefined()
+    expect(scrolled, 'the newest answer scrolls into view').toHaveBeenCalled()
     expect(api.runSideList).toHaveBeenCalledTimes(2)
     expect(within(aside).queryByText('Answering…')).toBeNull()
-    expect(screen.getAllByRole('status').some((region) => region.textContent === 'Side question answered')).toBe(true)
-  })
-
-  it('reads quietly on a server that has no side questions', async () => {
-    vi.mocked(api.runSideList).mockRejectedValue(new ApiError(404, 'run.side.list: method not found: run.side.list', codeMethodNotFound))
-    open()
-    await userEvent.click(await screen.findByRole('button', { name: 'Side questions' }))
-    const aside = await panel()
-    expect(await within(aside).findByText('This server has no side questions.')).toBeDefined()
-    expect(within(aside).queryByRole('alert')).toBeNull()
+    expect(screen.getAllByRole('status').some((region) => region.textContent === 'Side question “Why is the build red?” answered')).toBe(true)
   })
 
   it('shows any other read failure word for word', async () => {
@@ -221,28 +225,61 @@ describe('the Side questions panel', () => {
     expect((await within(await panel()).findByRole('alert')).textContent).toBe('run.side.list: permission denied')
   })
 
-  it('closes on Escape and hands the keyboard back to the composer', async () => {
+  it('closes on Escape and hands the keyboard back to what opened it', async () => {
     open()
-    const field = await box()
-    await userEvent.click(screen.getByRole('button', { name: 'Side questions' }))
+    await box()
+    const toggle = screen.getByRole('button', { name: 'Side questions' })
+    await userEvent.click(toggle)
     const close = within(await panel()).getByRole('button', { name: 'Close side questions' })
     act(() => close.focus())
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('complementary', { name: 'Side questions' })).toBeNull()
-    expect(document.activeElement).toBe(field)
+    expect(document.activeElement).toBe(toggle)
     expect(screen.getByRole('complementary', { name: 'Session details' }), 'Details comes back').toBeDefined()
     expect(useStore.getState().route.name, 'the session stays open').toBe('run')
   })
 
-  it('opens as a side sheet in a row too narrow to dock it, and gives the composer the keyboard back on close', async () => {
+  it('opens as a side sheet in a row too narrow to dock it, and gives the keyboard back to what opened it on close', async () => {
     SizedObserver.width = 736
     open()
-    const field = await box()
-    await userEvent.click(screen.getByRole('button', { name: 'Side questions' }))
+    await box()
+    const toggle = screen.getByRole('button', { name: 'Side questions' })
+    await userEvent.click(toggle)
     const sheet = await screen.findByRole('dialog', { name: 'Side questions' })
     await userEvent.click(within(sheet).getByRole('button', { name: 'Close side questions' }))
     expect(screen.queryByRole('dialog', { name: 'Side questions' })).toBeNull()
-    await waitFor(() => expect(document.activeElement).toBe(field))
+    await waitFor(() => expect(document.activeElement).toBe(toggle))
+  })
+
+  it('gives the keyboard to the composer when what had it at open is gone', async () => {
+    open()
+    const field = await box()
+    const elsewhere = document.body.appendChild(document.createElement('button'))
+    act(() => elsewhere.focus())
+    fireEvent.click(screen.getByRole('button', { name: 'Side questions' }))
+    const aside = await panel()
+    elsewhere.remove()
+    await userEvent.click(within(aside).getByRole('button', { name: 'Close side questions' }))
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('marks an answer that lands while the panel is closed, never opening it, until the panel opens', async () => {
+    open()
+    await box()
+    let seq = 0
+    const answered = (state: SideQuestion['state']) => act(() => applyEvent(useStore, {
+      id: `evt_${++seq}`, seq, time: '2026-12-11T10:00:05Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
+      type: 'run.side_question', payload: { id: 'sq_1', state },
+    }, api))
+    await answered('pending')
+    expect(screen.getByRole('button', { name: 'Side questions' })).toBeDefined()
+    await answered('answered')
+    expect(screen.queryByRole('complementary', { name: 'Side questions' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Side questions, new answer' }))
+    await panel()
+    expect(screen.getByRole('button', { name: 'Side questions' }).getAttribute('aria-expanded')).toBe('true')
+    await answered('failed')
+    expect(screen.getByRole('button', { name: 'Side questions' }), 'an answer the open panel shows is seen').toBeDefined()
   })
 })
 
@@ -263,6 +300,21 @@ describe('side questions on a phone', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
     expect(within(await screen.findByRole('dialog', { name: 'Side questions' })).getByText('Why is the build red?')).toBeDefined()
     expect(api.runInject).not.toHaveBeenCalled()
+  })
+})
+
+describe('an unseen side question on a phone', () => {
+  it('puts the dot on More and on its Side questions item', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    SizedObserver.width = 390
+    open()
+    await act(() => applyEvent(useStore, {
+      id: 'evt_1', seq: 1, time: '2026-12-11T10:00:05Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
+      type: 'run.side_question', payload: { id: 'sq_1', state: 'failed' },
+    }, api))
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'More, new answer' }), { button: 0, ctrlKey: false })
+    const item = within(await screen.findByRole('menu')).getByRole('menuitem', { name: /^Side questions/ })
+    expect(within(item).getByRole('img', { name: 'new answer' })).toBeDefined()
   })
 })
 

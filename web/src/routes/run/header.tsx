@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState, type Ref } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Copy, Eye, MessageCircleDashed, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
+import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, MessagesSquare, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -459,7 +459,7 @@ export function RunHeader({
   onMenuClose: () => void
   pullRequest: RunPullRequest
   /** The Side questions panel's toggle, where the session's agent answers side questions. */
-  sideQuestions?: { open: boolean; onToggle: () => void }
+  sideQuestions?: { open: boolean; unseen: boolean; onToggle: () => void }
 }) {
   const mobile = useIsMobile()
   const [rowRef, row] = useElementSize<HTMLElement>()
@@ -508,7 +508,7 @@ export function RunHeader({
   )
   const pullRequestFolded = pullRequestShown && fold.pullRequest !== undefined
   const sideFolded = sideQuestions !== undefined && fold.side !== undefined
-  const sideItem = sideQuestions && { id: 'side-questions', label: 'Side questions', Icon: MessageCircleDashed, onSelect: sideQuestions.onToggle }
+  const sideItem = sideQuestions && { id: 'side-questions', label: 'Side questions', Icon: MessagesSquare, onSelect: sideQuestions.onToggle, dot: sideQuestions.unseen ? 'new answer' : undefined }
   const level = controlParts.filter((part) => fold[part]).length
   const extra = [
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
@@ -595,13 +595,14 @@ export function RunHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                label="Side questions"
+                label={sideQuestions.unseen ? 'Side questions, new answer' : 'Side questions'}
                 aria-expanded={sideQuestions.open}
                 aria-controls={sideQuestionsID}
                 className={cn(sideQuestions.open && 'bg-hover-chrome text-text')}
                 onClick={sideQuestions.onToggle}
               >
-                <MessageCircleDashed />
+                <MessagesSquare />
+                {sideQuestions.unseen && <span aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent coarse:top-2.5 coarse:right-2.5" />}
               </Button>
             )}
             <Button

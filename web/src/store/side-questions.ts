@@ -8,9 +8,11 @@ export interface SideQuestionsSlice {
   sideQuestionEvents: Record<string, number>
   /** The session whose Side questions panel is open in this tab; never persisted. `asked` until a panel the viewer opened has slid in. */
   sideQuestionsPanel: { runID: string; asked: boolean } | null
+  /** Sessions with an answer or failure that landed while their panel was closed in this tab, until it opens. */
+  sideQuestionsUnseen: Record<string, boolean>
   setSideQuestions: (runID: string, questions: SideQuestion[]) => void
   upsertSideQuestion: (question: SideQuestion) => void
-  noteSideQuestionEvent: (runID: string) => void
+  noteSideQuestionEvent: (runID: string, state: SideQuestion['state'] | undefined) => void
   openSideQuestions: (runID: string, asked?: boolean) => void
   closeSideQuestions: (runID: string) => void
 }
@@ -19,6 +21,7 @@ export const createSideQuestionsSlice: SliceCreator<SideQuestionsSlice> = (set) 
   sideQuestions: {},
   sideQuestionEvents: {},
   sideQuestionsPanel: null,
+  sideQuestionsUnseen: {},
   setSideQuestions: (runID, questions) => set((s) => {
     // A read that began before a question was asked does not name it.
     const newest = Date.parse(questions.at(-1)?.created_at ?? '') || 0
@@ -30,7 +33,10 @@ export const createSideQuestionsSlice: SliceCreator<SideQuestionsSlice> = (set) 
     const list = held.some((q) => q.id === question.id) ? held.map((q) => (q.id === question.id ? question : q)) : [...held, question]
     return { sideQuestions: { ...s.sideQuestions, [question.run_id]: list } }
   }),
-  noteSideQuestionEvent: (runID) => set((s) => ({ sideQuestionEvents: { ...s.sideQuestionEvents, [runID]: (s.sideQuestionEvents[runID] ?? 0) + 1 } })),
-  openSideQuestions: (runID, asked = true) => set({ sideQuestionsPanel: { runID, asked } }),
+  noteSideQuestionEvent: (runID, state) => set((s) => ({
+    sideQuestionEvents: { ...s.sideQuestionEvents, [runID]: (s.sideQuestionEvents[runID] ?? 0) + 1 },
+    ...((state === 'answered' || state === 'failed') && s.sideQuestionsPanel?.runID !== runID && { sideQuestionsUnseen: { ...s.sideQuestionsUnseen, [runID]: true } }),
+  })),
+  openSideQuestions: (runID, asked = true) => set((s) => ({ sideQuestionsPanel: { runID, asked }, sideQuestionsUnseen: { ...s.sideQuestionsUnseen, [runID]: false } })),
   closeSideQuestions: (runID) => set((s) => (s.sideQuestionsPanel?.runID === runID ? { sideQuestionsPanel: null } : s)),
 })

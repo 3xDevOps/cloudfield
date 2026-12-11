@@ -25,6 +25,8 @@ export interface ExtraItem {
   onSelect: (returnTo: HTMLElement | null) => void
   description?: string
   disabled?: boolean
+  /** Words for an accent dot on the item and the More button, such as `new answer`. */
+  dot?: string
 }
 
 export interface MenuPoint {
@@ -66,6 +68,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   const trigger = useRef<HTMLButtonElement>(null)
   const openingDialog = useRef(false)
 
+  const dot = [...views, ...extra].find((entry) => entry.dot)?.dot
   const context: RunCommandContext = { run, paused, cap, members, self, steerOthers, predicting, stale }
   const commands = runCommands(context).filter((command) => row || !replaced.has(command.id))
   const handoffs = handoffCommands(context)
@@ -101,6 +104,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       onSelect={() => entry.onSelect(trigger.current)}
     >
       {entry.label}
+      {entry.dot && <span role="img" aria-label={entry.dot} className="ml-auto size-1.5 shrink-0 rounded-full bg-accent" />}
     </MenuItem>
   )
 
@@ -182,8 +186,9 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       >
         <MenuTrigger asChild>
           {compact ? (
-            <Button ref={trigger} variant="ghost" size="icon" label="More" aria-disabled={(running !== null && views.length === 0) || undefined}>
+            <Button ref={trigger} variant="ghost" size="icon" label={dot ? `More, ${dot}` : 'More'} aria-disabled={(running !== null && views.length === 0) || undefined}>
               {running !== null ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Ellipsis />}
+              {dot && <span aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent coarse:top-2.5 coarse:right-2.5" />}
             </Button>
           ) : (
             <Button ref={trigger} variant="ghost" size="sm" aria-disabled={running !== null || undefined}>

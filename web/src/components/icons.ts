@@ -94,9 +94,9 @@ import {
   KeyRound as LucideKeyRound,
   List as LucideList,
   LogIn as LucideLogIn,
-  MessageCircleDashed as LucideMessageCircleDashed,
   MessageCircleQuestion as LucideMessageCircleQuestion,
   MessageSquarePlus as LucideMessageSquarePlus,
+  MessagesSquare as LucideMessagesSquare,
   Monitor as LucideMonitor,
   MonitorCog as LucideMonitorCog,
   Moon as LucideMoon,
@@ -313,9 +313,9 @@ export const House = icon(LucideHouse)
 export const KeyRound = icon(LucideKeyRound)
 export const List = icon(LucideList)
 export const LogIn = icon(LucideLogIn)
-export const MessageCircleDashed = icon(LucideMessageCircleDashed)
 export const MessageCircleQuestion = icon(LucideMessageCircleQuestion)
 export const MessageSquarePlus = icon(LucideMessageSquarePlus)
+export const MessagesSquare = icon(LucideMessagesSquare)
 export const Monitor = icon(LucideMonitor)
 export const MonitorCog = icon(LucideMonitorCog)
 export const Moon = icon(LucideMoon)

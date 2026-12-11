@@ -527,19 +527,26 @@ notes](terminal.md#messages-and-notes)).
 `/btw <question>` asks the agent something while it works. `Enter`, `Mod+Shift+Enter`
 or **Ask** sends it beside the conversation, never into it: the agent keeps
 working, and neither the question nor the answer enters its conversation. The
-answer comes from the conversation so far; a side question cannot use tools.
+answer uses the conversation so far, without tools.
 
 A **Side questions** panel opens on the right with the question and
 **Answering…**, then the answer and **Copy the answer**, or the error that stopped
 it. It lists the session's last 100 side questions, oldest first, naming who asked
 each one that is not yours. `/btw` alone opens it, as does the **Side questions**
 button beside **Details** in the header (under **More** on a phone); `Esc` closes it.
+An answer that lands while the panel is closed puts a dot on that button.
 
 Anyone who may message the agent can ask, without control of the session, and
 anyone who can see the session can read the panel. A session answers one side
 question at a time; another asked meanwhile is refused with "A side question is
-still being answered." Only Claude Code answers side questions for now: the
-other agents' ACP servers offer no side-question request.
+still being answered." Side questions are not counted in the session's
+[Insights](insights.md#cost) cost.
+
+`/btw` is offered in an Enhanced session whose agent's entry in the agent
+catalogue (`agent.list`) has `side_questions`, also while the session sleeps or
+starts. Only Claude Code answers side questions for now: the server asks a
+second Claude Code CLI in the session's sandbox, and the other agents have no
+such request.
 
 ## Permissions and input
 

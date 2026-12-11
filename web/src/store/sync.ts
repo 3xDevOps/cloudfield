@@ -30,6 +30,7 @@ import type {
   RunStatusPayload,
   RunTitlePayload,
   ServerUpdatePayload,
+  SideQuestion,
 } from '@/lib/types'
 import type { RootStore } from '@/store'
 import type { AgentPayload } from '@/store/activity'
@@ -836,7 +837,7 @@ export async function applyEvent(
       break
     case 'run.side_question':
       // Nor does a side question's: an open panel reads its list again.
-      if (ev.run_id) store.getState().noteSideQuestionEvent(ev.run_id)
+      if (ev.run_id) store.getState().noteSideQuestionEvent(ev.run_id, (ev.payload as { state?: SideQuestion['state'] } | null)?.state)
       break
     case 'workspace.room_message': {
       // Payloads carry no message body, yet a question or reply changes the

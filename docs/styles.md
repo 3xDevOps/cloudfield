@@ -732,7 +732,9 @@ someone else watches or controls, then the state and its
 reason, then one primary action for the session's state, the panel switches
 (Changes, Files, Browser and an Enhanced session's Terminal), ghost icon
 buttons drawn `secondary` while their panel is open, a 1px `--seam` divider,
-a **Side questions** toggle where the agent answers side questions, a
+a **Side questions** toggle where the agent answers side questions, with a
+6px `bg-accent` dot at its top right while an answer waits unseen (on
+**More** and its item when the toggle is folded there), a
 **Details** toggle and **More**; destructive verbs stay last in **More**,
 behind their existing gates and confirmations. A row too narrow for all of
 it first drops the line naming your own login, then folds the multiplayer

@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { useDictationState } from '@/components/dictation/state'
-import { ArrowUp, CornerUpRight, ListPlus, MessageCircleDashed, Play, RefreshCw, Square } from '@/components/icons'
+import { ArrowUp, CornerUpRight, ListPlus, MessagesSquare, Play, RefreshCw, Square } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -114,7 +114,7 @@ const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp; variant: 'pr
   interrupt: { label: 'Interrupt', Icon: Square, variant: 'danger' },
   'stop-waiting': { label: 'Stop waiting', Icon: Square, variant: 'danger' },
   resume: { label: 'Resume', Icon: Play, variant: 'primary' },
-  ask: { label: 'Ask', Icon: MessageCircleDashed, variant: 'primary' },
+  ask: { label: 'Ask', Icon: MessagesSquare, variant: 'primary' },
 }
 
 function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, images, footer }: {
@@ -474,7 +474,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   useEffect(() => onDropStatus?.({ ...drop, upload: images.upload }), [drop.blocked, drop.limit, images.upload, onDropStatus])
   const refusedImages = !supportsImages && hasImages(images.previews)
   const hasContent = Boolean(body.trim()) || images.previews.length > 0
-  const sideQuestions = useSideQuestionsSupported(run.id)
+  const sideQuestions = useSideQuestionsSupported(run)
   const side = sideQuestions ? sideQuestionOf(body) : null
   const pill = side !== null ? 'ask' : moderated ? 'send' : pillFor({ paused, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
 

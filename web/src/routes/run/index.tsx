@@ -30,7 +30,7 @@ import { useRunPullRequest } from '@/routes/run/pull-request'
 import { dockedRequestID } from '@/routes/run/request-dock'
 import { notesRailMinWidth } from '@/routes/run/session-notes'
 import { SessionView } from '@/routes/run/session-view'
-import { SideQuestionsPanel, useSideQuestionsPanel } from '@/routes/run/side-questions'
+import { SideQuestionsPanel, sideQuestionsID, useSideQuestionsPanel } from '@/routes/run/side-questions'
 import { WorkflowChip, WorkflowPanel, workflowPanelID } from '@/routes/run/workflow-panel'
 import { SubagentInspector } from '@/routes/run/subagent-inspector'
 import { TerminalView } from '@/routes/run/terminal-view'
@@ -220,7 +220,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const inlineNow = useRef(agentInline)
   inlineNow.current = agentInline
   const closeAgent = useCallback(() => redirectRoute(useStore, { name: 'run', params: { runId: run.id, view } }), [run.id, view])
-  const side = useSideQuestionsPanel(run.id, controls, agentID, closeAgent)
+  const side = useSideQuestionsPanel(run, controls, agentID, closeAgent)
   // Side questions dock where the subagent inspector does, so they give and take room the same way.
   const inspecting = Boolean(agentID) || side.shown
   const closeInspector = useCallback(() => (agentID ? closeAgent() : useStore.getState().closeSideQuestions(run.id)), [agentID, closeAgent, run.id])
@@ -586,7 +586,12 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         </aside>
       )}
       {measured && side.shown && (agentInline || !squeezed) && (
-        <SideQuestionsPanel runID={run.id} inline={agentInline} mobile={mobile} onClosed={() => textarea.current?.focus()} />
+        <SideQuestionsPanel
+          runID={run.id}
+          inline={agentInline}
+          mobile={mobile}
+          fallback={() => [dockedTextarea.current, textarea.current, rowNode.current?.querySelector<HTMLElement>(`[aria-controls="${sideQuestionsID}"]`)]}
+        />
       )}
       {workflowInline && workflowOpen && (
         <aside id={workflowPanelID} aria-label="Session tree" className="flex w-80 shrink-0 flex-col border-l border-seam bg-canvas">

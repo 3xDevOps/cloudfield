@@ -7318,10 +7318,12 @@ reduced motion requested, neither animates.
 
 `routes/run/side-questions.tsx` draws
 [side questions](enhanced-sessions.md#side-questions); `store/side-questions.ts`
-holds them. They show where `server.info` lists the `side-questions` feature
-and the session's ACP state has `side_questions`: the composer's `/` menu then
-leads with the dashboard's own `/btw`, dropping an agent command of that name,
-and the header gains the **Side questions** toggle.
+holds them. They show in an Enhanced session (`mode: 'acp'`) whose agent's
+`agent.list` entry has `side_questions`, read from the session's `agentEntry`
+as `switchable` is, so they hold while the session sleeps, starts or has no
+live agent: the composer's `/` menu then leads with the dashboard's own `/btw`,
+dropping an agent command of that name, and the header gains the **Side
+questions** toggle.
 
 A draft that is `/btw` or starts with `/btw ` never reaches the agent. `Enter`,
 the pill, which reads **Ask**, and `Mod+Shift+Enter` call `run.side.ask` under
@@ -7333,28 +7335,39 @@ panel.
 
 The panel takes the subagent inspector's place and rules: a 448px
 `complementary "Side questions"` while the row holds it plus
-`minReadableWidth`, else a side sheet, and a bottom sheet on phones, each a
-`dialog "Side questions"`. It and the inspector close each other, Details gives
-way to either and comes back, and an inline panel squeezed by the assistant
-docking closes. Which session's panel is open (`sideQuestionsPanel`) lives in
-the tab only, never in `aether.ui` or the address. Opening it reads
-`run.side.list`, and while it is open a `run.side_question` event, which
-carries no text, reads it again.
+`minReadableWidth`, else a side sheet, and a bottom sheet on phones as tall as
+its list, up to the sheet's 85dvh, each a `dialog "Side questions"`. It and the
+inspector close each other, Details gives way to either and comes back, and an
+inline panel squeezed by the assistant docking closes. Which session's panel is
+open (`sideQuestionsPanel`) lives in the tab only, never in `aether.ui` or the
+address. Opening it reads `run.side.list`, and while it is open a
+`run.side_question` event, which carries only the question's id and state,
+reads it again. Any read failure shows word for word in a failed `Callout`.
 
-Questions run oldest first, scrolled to the newest: a `MessageRow` bubble
+A `run.side_question` event whose state is `answered` or `failed` for a session
+whose panel is not open in this tab marks it in `sideQuestionsUnseen`, which
+opening the panel clears. The toggle then carries a 6px `bg-accent` dot and
+reads "Side questions, new answer"; folded into **More**, or on a phone, the
+item carries the dot (`ExtraItem.dot`) and **More** reads "More, new answer".
+Nothing opens the panel by itself.
+
+Questions run oldest first, scrolled to the newest, and again when its answer
+lands: a `MessageRow` bubble
 naming the asker when it is not the viewer, then **Answering…** on the live
 row, the answer as Markdown with **Copy the answer**, or a failed `Callout`
-with the server's error. A polite status region says "Side question answered"
-or why not. An empty list shows "No side questions yet"; a server without
-`run.side.list` reads "This server has no side questions." Under the list:
-"Answers come from the conversation so far. Side questions cannot use tools."
+with the server's error. A polite status region names the question, shortened
+by `clipLabel`, and says it was answered, or why not. An empty list shows "No
+side questions yet"; a list has a fixed footer under its scroller: "Answers
+use the conversation so far, without tools."
 
-The inline panel slides in from the right on the sheet role, two frames after
-it mounts, only when the viewer opened it in this tab; shown again by a
-session switch it appears at once, and it leaves at once. A question or answer
-that arrives while it shows plays `animate-entrance`. `Esc` closes it before it
-leaves the session, and closing hands the keyboard back to the composer, except
-on a phone, where focus returns to the opener.
+The inline panel slides in from the right with the sheet easing,
+`--ease-sheet` over 220 ms, two frames after it mounts, only when the viewer
+opened it in this tab; shown again by a session switch it appears at once, and
+it leaves at once. A question or answer that arrives while it shows plays
+`animate-entrance`. `Esc` closes it before it leaves the session. Closing
+gives the keyboard back to what had it when the panel opened, else to the
+composer on screen, else to the toggle; on a phone, Radix returns it to the
+opener.
 
 ### Captures
 

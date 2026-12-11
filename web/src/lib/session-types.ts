@@ -202,7 +202,6 @@ export interface SessionState {
   commands?: SessionCommand[]
   auth?: AuthStatusUpdate
   steering?: boolean
-  side_questions?: boolean
   prompt_images: boolean
   auth_methods?: AuthMethod[]
   agent_command?: string

@@ -1721,6 +1721,8 @@ export interface AgentInfo {
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean
+  /** Whether the agent's Enhanced sessions answer side questions (`/btw`). */
+  side_questions?: boolean
   /** Shared account: refused because its owner has no login for this agent. */
   login_missing?: boolean
   /** Shared account: refused because the caller's own definition runs only on their account. */

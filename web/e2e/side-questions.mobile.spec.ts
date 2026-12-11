@@ -21,7 +21,7 @@ test('/btw opens the Side questions bottom sheet with the answer, and More opens
   await page.getByRole('button', { name: 'Ask', exact: true }).tap()
 
   const sheet = page.getByRole('dialog', { name: 'Side questions' })
-  await expect(sheet.getByText('Side answer: what is left?')).toBeVisible({ timeout: 30_000 })
+  await expect(sheet.getByRole('listitem')).toContainText('Side answer: what is left?', { timeout: 30_000 })
   const viewport = page.viewportSize()!
   await expect.poll(async () => {
     const box = await sheet.boundingBox()
@@ -32,5 +32,5 @@ test('/btw opens the Side questions bottom sheet with the answer, and More opens
 
   await page.getByRole('button', { name: 'More', exact: true }).tap()
   await page.getByRole('menuitem', { name: 'Side questions' }).tap()
-  await expect(sheet.getByText('Side answer: what is left?')).toBeVisible()
+  await expect(sheet.getByRole('listitem')).toContainText('Side answer: what is left?')
 })
