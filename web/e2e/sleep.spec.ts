@@ -3,7 +3,9 @@
 // sleeps, and a message or Wake starts it again into the same conversation.
 // Then an Enhanced session whose agent cannot restore its conversation:
 // the sandbox stays up, and only a person's Retry or Start a new
-// conversation opens one.
+// conversation opens one. Last, a session a failed start left with no
+// sandbox: Resume and send starts one and hands it the message once it is
+// up.
 
 import { execFileSync } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
@@ -12,6 +14,7 @@ import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { closedSession, failSetup, holdSetup, noRetention, setupRefusal } from './new-sandbox'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -122,5 +125,32 @@ test.describe('a conversation the agent did not restore', () => {
     await box.fill('ping')
     await box.press('Enter')
     await expect(log.getByText('pong', { exact: true })).toBeVisible({ timeout: 60_000 })
+  })
+})
+
+test.describe('a session a failed start left with no sandbox', () => {
+  test.use({ serverOptions: { args: noRetention } })
+
+  test('keeps what is typed until Resume and send starts a sandbox, then hands it the message', async ({ page, aether }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const { member, runID, workspace, home } = await closedSession(page, aether)
+    await failSetup(member, workspace)
+    await member.api.rpc('run.resume', { run_id: runID })
+    const callout = (text: string) => page.locator('[data-slot="callout"]').filter({ hasText: text, visible: true })
+    await expect(callout('Sandbox did not start')).toContainText(setupRefusal, { timeout: 60_000 })
+    const release = await holdSetup(member, workspace, home)
+
+    const box = page.getByRole('combobox', { name: 'Message the agent' })
+    await expect(box).toHaveAttribute('placeholder', 'Your message waits until the sandbox is up')
+    await box.fill('ping')
+    await page.getByRole('button', { name: 'Resume and send', exact: true }).click()
+    const log = page.getByRole('log', { name: 'Chat' })
+    await expect(callout('Starting sandbox…')).toBeVisible()
+    await expect(log.getByText('Waits for the sandbox')).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('message-waits-for-the-sandbox-desktop.png'), animations: 'disabled' })
+
+    release()
+    await expect(log.getByText('pong', { exact: true })).toBeVisible({ timeout: 120_000 })
+    await expect(log.getByText('Waits for the sandbox')).toHaveCount(0)
   })
 })

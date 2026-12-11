@@ -40,6 +40,7 @@ interface Reviewed {
   container_retained_until?: string
   outcome_unseen?: boolean
   review?: string
+  sandbox?: { state: string }
 }
 
 test('a reported success waits in Finished, never Needs you, until answered, Not yet withdraws it, and the same run accepts a follow-up', async ({ page, aether }) => {
@@ -119,8 +120,8 @@ test('Mark complete closes a reported success as completed', async ({ page, aeth
   await expect(card('Finished').getByRole('img', { name: 'Completed' })).toBeVisible()
 })
 
-test('a completed run inside its grace relaunches from the composer and its grace restarts at the next close', async ({ page, aether }) => {
-  const task = 'an agent that is relaunched after completion'
+test('a completed session that kept its sandbox resumes in it from the message box and waits for its next turn', async ({ page, aether }) => {
+  const task = 'an agent that is resumed after completion'
   const { alice, run } = await launch(aether, task)
   const read = async () => (await alice.api.rpc<{ run: Reviewed }>('run.get', { run_id: run.id })).run
 
@@ -136,10 +137,17 @@ test('a completed run inside its grace relaunches from the composer and its grac
   expect(closed.container_retained_until).toBeTruthy()
 
   await new SessionViews(page).show('Chat')
-  await page.getByRole('button', { name: 'Relaunch', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Message the agent' })).toBeVisible({ timeout: 60_000 })
-  await expect.poll(async () => (await read()).status).toBe('running')
+  const ended = page.getByRole('status').filter({ hasText: /^This session has finished\./ })
+  await ended.locator('..').getByRole('button', { name: 'Resume', exact: true }).click()
+  const composer = page.getByRole('textbox', { name: 'Message the agent' })
+  await expect(composer).toBeVisible({ timeout: 60_000 })
+  await expect.poll(async () => (await read()).sandbox?.state, { timeout: 60_000 }).toBe('awake')
   const live = await read()
+  expect(live.status).toBe('needs-attention')
   expect(live.finished_at).toBeNull()
   expect(live.container_retained_until).toBeUndefined()
+
+  await composer.fill('one more pass over the retry path')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect.poll(async () => (await read()).status).toBe('running')
 })
