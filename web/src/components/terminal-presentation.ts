@@ -75,6 +75,45 @@ function escapeHTML(text: string): string {
   })
 }
 
+const rowProperties = new Set([
+  'background-color', 'color', 'display', 'font-kerning', 'font-style', 'font-variant', 'font-weight', 'height',
+  'letter-spacing', 'line-height', 'text-decoration', 'text-decoration-color', 'text-decoration-line',
+  'text-decoration-style', 'text-spacing-trim', 'vertical-align', 'visibility', 'white-space', 'width',
+])
+
+const allowedStyles = new Set<string>()
+
+/** Listed properties with plain values and no function but rgb and rgba. */
+function rowStyleAllowed(style: string): boolean {
+  if (allowedStyles.has(style)) return true
+  const allowed = style.split(';').every((declaration) => {
+    if (!declaration) return true
+    const [property, value, extra] = declaration.split(':')
+    return extra === undefined && value !== undefined && rowProperties.has(property) && /^[\w\s#.,%()+-]*$/.test(value) &&
+      [...value.matchAll(/([\w-]*)\(/g)].every(([, name]) => name === 'rgb' || name === 'rgba')
+  })
+  // A terminal's cells share few styles; the bound keeps distinct ones from piling up.
+  if (allowed && allowedStyles.size < 4096) allowedStyles.add(style)
+  return allowed
+}
+
+const styleAttribute = `style="([^"'<>&]*)"`
+const escapedText = `(?:[^"'<>&]|&(?:amp|lt|gt|quot|#39);)*`
+const rowShape = new RegExp(`^(?:<div ${styleAttribute}>)?<div ${styleAttribute}>((?:<span style="[^"'<>&]*">${escapedText}</span>)*)</div>(</div>)?$`)
+const spanStyle = new RegExp(`<span ${styleAttribute}>`, 'g')
+
+/**
+ * A row read back from browser storage, or null unless it is exactly what
+ * capture writes: an optional backing div around one div of spans holding
+ * escaped text, each with only a style attribute that rowStyleAllowed accepts.
+ */
+export function storedRow(html: string): string | null {
+  const match = rowShape.exec(html)
+  if (!match || (match[1] === undefined) !== (match[4] === undefined)) return null
+  const styles = [match[1] ?? '', match[2], ...Array.from(match[3].matchAll(spanStyle), ([, style]) => style)]
+  return styles.every(rowStyleAllowed) ? html : null
+}
+
 interface RenderedDecoration {
   start: number
   end: number

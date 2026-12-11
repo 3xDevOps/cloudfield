@@ -1,5 +1,5 @@
 import { Terminal } from '@xterm/xterm'
-import { captureTerminalPresentation, type FrozenTerminal } from './terminal-presentation'
+import { captureTerminalPresentation, storedRow, type FrozenTerminal } from './terminal-presentation'
 
 const terminals: Terminal[] = []
 const hosts: HTMLElement[] = []
@@ -293,5 +293,46 @@ describe('frozen terminal presentation', () => {
 
     expect(renderFrozen(retained).children[0].textContent?.trimEnd()).toBe('saved')
     expect(candidates.map((candidate) => candidate.rows)).toEqual([[], [], []])
+  })
+})
+
+describe('a row read back from storage', () => {
+  it('rebuilds every captured row exactly, coloured, wrapped, translucent or holding markup as text', async () => {
+    const styled = openTerminal(6, 4)
+    await writeTerminal(styled, '\x1b[38;2;10;20;30;1;3;4mabcdefghi\x1b[0m\r\n\x1b[38;2;17;34;51;48;2;68;85;102;7mI\x1b[0m\x1b[38;5;9;2mD\x1b[8mH')
+    const translucent = openTerminal(8, 2)
+    translucent.options.allowTransparency = true
+    translucent.options.theme = { foreground: '#eeeeee', background: '#11223380' }
+    supplyRenderedMeasurements(translucent)
+    await writeTerminal(translucent, 'D\x1b[48;2;10;20;30mE\x1b[0;7mI\x1b[0m')
+    const markup = openTerminal(80, 2)
+    await writeTerminal(markup, '<img src=x onerror="alert(1)"> & <script>bad()</script> 界')
+    const rows = [styled, translucent, markup].flatMap((terminal) => captureTerminalPresentation(terminal).rows)
+
+    // jsdom computes no viewport background, so wrap one row the way capture does for a translucent one.
+    rows.push(`<div style="height:100%;background-color:rgba(17, 34, 51, 0.5)">${rows[0]}</div>`)
+    expect(rows.map(storedRow)).toEqual(rows)
+  })
+
+  it.each([
+    ['a script', '<div style="color:#fff;"><span style="color:#fff;">a</span><script>bad()</script></div>'],
+    ['an event handler', '<div style="color:#fff;"><span style="color:#fff;" onerror="bad()">a</span></div>'],
+    ['an image', '<div style="color:#fff;"><img src="x"></div>'],
+    ['a link', '<div style="color:#fff;"><a href="javascript:bad()"><span style="color:#fff;">a</span></a></div>'],
+    ['a link inside a span', '<div style="color:#fff;"><span style="color:#fff;"><a href="javascript:bad()">a</a></span></div>'],
+    ['a stylesheet', '<div style="color:#fff;"><style>*{background:url(https://example.test/x)}</style></div>'],
+    ['CSS that fetches', '<div style="color:#fff;"><span style="background-color:#fff;background-image:url(https://example.test/x);">a</span></div>'],
+    ['a fetch hidden in an allowed property', '<div style="color:#fff;"><span style="color:url(https://example.test/x);">a</span></div>'],
+    ['a function that is not a colour', '<div style="color:#fff;"><span style="width:image-set(x);">a</span></div>'],
+    ['an escape in a value', '<div style="color:#fff;"><span style="color:\\75 rl(x);">a</span></div>'],
+    ['an entity in a style', '<div style="color:#fff;"><span style="color:u&#114;l(x);">a</span></div>'],
+    ['a backing div left open', '<div style="height:100%;"><div style="color:#fff;"></div>'],
+    ['an unknown element','<div style="color:#fff;"><marquee>a</marquee></div>'],
+    ['a second attribute', '<div style="color:#fff;" class="x"><span style="color:#fff;">a</span></div>'],
+    ['text outside a span', '<div style="color:#fff;">a</div>'],
+    ['two rows', '<div style="color:#fff;"></div><div style="color:#fff;"></div>'],
+    ['nothing but text', 'plain text'],
+  ])('drops a row holding %s', (_, html) => {
+    expect(storedRow(html)).toBeNull()
   })
 })
