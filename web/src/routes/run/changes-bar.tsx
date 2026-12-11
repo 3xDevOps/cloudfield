@@ -6,6 +6,7 @@ import { ChangedFileRow } from '@/routes/diff/file-list'
 import { Counts } from '@/routes/diff/patch-view'
 import { SessionReported } from '@/routes/diff/session-reported'
 import type { RunNavigation } from '@/routes/run/header'
+import { toggleSessionBar } from '@/routes/run/session-bars'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine, readPersistedDiff } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
@@ -80,7 +81,7 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
             expanded={expanded}
             controls={listID}
             opensUp
-            onToggle={() => useStore.getState().toggleChanges(run.id)}
+            onToggle={() => toggleSessionBar(run.id, 'changes', !expanded)}
           />
         </div>
         <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>

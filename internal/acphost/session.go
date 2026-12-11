@@ -399,6 +399,8 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	last, _, openTurn := log.state()
 	s.turn, s.openSeq = last.Turn, last.Seq
 	s.state.Plan = lastPlan(log)
+	// The agent's next update is compared with the plan the state shows.
+	s.proj.plans[""] = s.state.Plan
 	adopt := cfg.Adopt
 	if openTurn && adopt == nil {
 		s.mu.Lock()
@@ -850,6 +852,7 @@ func (s *Session) appendLocked(it Item) {
 	switch {
 	case it.Kind == KindReset:
 		s.state.Plan = nil
+		delete(s.proj.plans, "")
 	case it.Kind == KindPlan && it.PlanParentID == "":
 		s.state.Plan = it.Plan
 	}

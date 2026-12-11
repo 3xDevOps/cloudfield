@@ -129,6 +129,44 @@ func TestTheStateKeepsTheMainAgentsPlanUntilANewConversation(t *testing.T) {
 	}
 }
 
+func TestAReopenedSessionTakesTheAgentsNextPlanAgainstTheRestoredOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.items.jsonl")
+	list := []any{map[string]any{"content": "a", "status": "in_progress"}}
+	run := func(sessionID bool, entries []any) []PlanEntry {
+		m := newMockAgent(t, loadFixture(t, "claude"))
+		m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+			m.update(map[string]any{"sessionUpdate": "plan", "entries": entries})
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
+		cfg := Config{LogPath: path}
+		if sessionID {
+			cfg.SessionID = m.sessionID()
+		}
+		s, rec := startMock(t, m, cfg)
+		if _, err := s.Prompt(context.Background(), textPrompt("plan"), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		rec.waitIdle(t)
+		plan := s.State().Plan
+		_ = s.Close()
+		_ = m.stdout.Close()
+		<-s.Done()
+		return plan
+	}
+	if plan := run(false, list); len(plan) != 1 {
+		t.Fatalf("state plan has %d entries, want 1", len(plan))
+	}
+	if plan := run(true, []any{}); len(plan) != 0 {
+		t.Fatalf("state plan has %d entries after the resumed agent emptied its list, want none", len(plan))
+	}
+	if plan := run(true, list); len(plan) != 1 {
+		t.Fatalf("state plan has %d entries, want 1", len(plan))
+	}
+	if plan := run(false, list); len(plan) != 1 {
+		t.Fatalf("a new conversation's state plan has %d entries after the agent sent the earlier list again, want 1", len(plan))
+	}
+}
+
 func TestANewSessionAfterAnEarlierOnesTurnStartsANewEpoch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.items.jsonl")
 	first := newMockAgent(t, loadFixture(t, "codex"))

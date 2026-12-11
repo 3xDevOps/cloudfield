@@ -67,6 +67,18 @@ describe('PlanBar', () => {
     expect(useStore.getState().expandedRows.run_1).toEqual({ 'plan-bar': true })
   })
 
+  it('closes the other open lists as it opens, and shows no work once the turn ends', () => {
+    seed(plan)
+    useStore.setState({ expandedRows: { run_1: { 'agents-bar': true } }, changesOpen: { run_1: true } })
+    render(<PlanBar runID="run_1" />)
+    fireEvent.click(screen.getByRole('button', { name: /^To-dos, 1 of 3 done, now:/ }))
+    expect(useStore.getState().expandedRows.run_1).toEqual({ 'agents-bar': false, 'plan-bar': true })
+    expect(useStore.getState().changesOpen.run_1).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: 'To-dos, 1 of 3 done' }))
+    act(() => useStore.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: false, state: state({ turn_in_flight: false, plan }) }))
+    expect(screen.getByRole('button', { name: /^To-dos, 1 of 3 done, next:/ })).toBeTruthy()
+  })
+
   it('opens a long list whole, centred on the entry in progress', () => {
     const long: Plan = Array.from({ length: 30 }, (_, index) => ({
       content: `Step ${index + 1}`,

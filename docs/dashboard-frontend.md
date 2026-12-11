@@ -4734,7 +4734,9 @@ The changes bar (`changes-bar.tsx`) sits above the subagents bar, or above
 the composer when there is none: one line, "14 files changed +612 −140" and
 **Review**. The changes, subagents and to-dos bars share one bordered box
 (`data-slot="session-bars"`), a seam line between each, which is gone while
-none shows; a blank the width of the other bars' dot leads "14 files
+none shows, and opening one bar's list closes the other two
+(`toggleSessionBar`, `session-bars.ts`), since three open lists are taller
+than a phone; a blank the width of the other bars' dot leads "14 files
 changed" so the three labels line up. It counts the session's whole worktree against
 its base, the Changes view's **All changes**, so edits made by shell
 commands count too. Its source is the newest `run.diff`

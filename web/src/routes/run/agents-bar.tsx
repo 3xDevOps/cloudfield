@@ -3,6 +3,7 @@ import { StatusDot } from '@/components/ui/status-dot'
 import { AgentEntry, WorkGroup } from '@/components/ui/timeline'
 import { cn } from '@/lib/utils'
 import { useRunParams } from '@/routes/run/agent-context'
+import { toggleSessionBar } from '@/routes/run/session-bars'
 import { AgentDot, AgentElapsed, agentStateWord, openAgent, summary, useAgent } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { isTerminal } from '@/store/runs'
@@ -66,7 +67,7 @@ export function AgentsBar({ runID }: { runID: string }) {
         expanded={open}
         controls={listID}
         opensUp
-        onToggle={() => useStore.getState().setSessionRow(runID, rowID, !open)}
+        onToggle={() => toggleSessionBar(runID, rowID, !open)}
       />
     </section>
   )

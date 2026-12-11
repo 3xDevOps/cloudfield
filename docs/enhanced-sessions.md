@@ -429,7 +429,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - Under it, in the same box, while the agent keeps a to-do list, a folded
   bar shows how many are done and the one in progress ("To-dos 2/5 Run the
   tests"). Click it for the whole list, scrolled to the one in progress. It
-  leaves once every to-do is done or the session ends.
+  leaves once every to-do is done or the session ends. Opening one of the
+  box's lists closes the others.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent
   under its phase with its state and what it is doing; click an agent for
