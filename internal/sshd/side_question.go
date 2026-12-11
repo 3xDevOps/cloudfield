@@ -1,0 +1,155 @@
+package sshd
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// sideQuestionHistory is how many earlier answered side questions the agent
+// is given with the next, as Claude Code's /btw gives it.
+const sideQuestionHistory = 20
+
+func init() {
+	registerGuarded(protocol.MethodRunSideAsk, permissions.Steer, runTarget, (*Server).runSideAsk)
+	registerGuarded(protocol.MethodRunSideList, permissions.View, runTarget, (*Server).runSideList)
+}
+
+func (s *Server) sideQuestionStore() (store.SideQuestionStore, *protocol.Error) {
+	sides, ok := s.cfg.Store.(store.SideQuestionStore)
+	if !ok {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server keeps no side questions"}
+	}
+	return sides, nil
+}
+
+// runSideAsk stores the question pending and answers it after it returns:
+// the answer takes seconds, longer than a call may wait.
+func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.RunSideAskParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	switch {
+	case strings.TrimSpace(p.Question) == "":
+		return nil, invalidParams("question is required")
+	case len(p.Question) > protocol.SideQuestionMaxBytes:
+		return nil, invalidParams(fmt.Sprintf("question is longer than %d bytes", protocol.SideQuestionMaxBytes))
+	case p.IdempotencyKey == "":
+		return nil, invalidParams("idempotency_key is required")
+	case len(p.IdempotencyKey) > protocol.CollaborationMaxIdempotencyKeyBytes:
+		return nil, invalidParams("idempotency_key is too long")
+	}
+	sides, perr := s.sideQuestionStore()
+	if perr != nil {
+		return nil, perr
+	}
+	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if run.Mode != domain.LaunchACP {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "side questions need an Enhanced session"}
+	}
+	if profile, _ := harness.Lookup(run.Harness); len(profile.SideQuestionArgs) == 0 {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: cmp.Or(profile.Label(), run.Harness) + " cannot answer side questions"}
+	}
+	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Question: p.Question, IdempotencyKey: p.IdempotencyKey}
+	created, err := sides.CreateSideQuestion(ctx, q)
+	if errors.Is(err, store.ErrSideQuestionBusy) {
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "A side question is still being answered."}
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if created {
+		s.publishSideQuestion(ctx, q)
+		if s.beginHandler() {
+			go s.answerSideQuestion(sides, q)
+		}
+	}
+	return protocol.RunSideAskResult{SideQuestion: sideQuestionWire(q)}, nil
+}
+
+// answerSideQuestion asks the agent q and stores its answer, or the error
+// it failed with. One a shutdown cuts off stays pending: the next start
+// fails it.
+func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.SideQuestion) {
+	defer s.wg.Done()
+	ctx := s.authCtx()
+	answered, err := sides.SideQuestions(ctx, q.RunID, store.SideQuestionAnswered, sideQuestionHistory)
+	var answer string
+	if err == nil {
+		history := make([]scheduler.SideExchange, len(answered))
+		for i, a := range answered {
+			history[i] = scheduler.SideExchange{Question: a.Question, Response: a.Answer}
+		}
+		answer, err = s.cfg.Runs.AskSideQuestion(ctx, q.RunID, q.Question, history)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	failure := ""
+	if err != nil {
+		failure = err.Error()
+	}
+	finished, err := sides.FinishSideQuestion(ctx, q.ID, answer, failure)
+	if err != nil {
+		slog.Warn("sshd: store the answer to a side question", "run", q.RunID, "question", q.ID, "error", err)
+		return
+	}
+	s.publishSideQuestion(ctx, finished)
+}
+
+// publishSideQuestion has the session's viewers read its side questions
+// again. q is already stored, so a failed publish is logged, not returned.
+func (s *Server) publishSideQuestion(ctx context.Context, q *store.SideQuestion) {
+	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
+		Payload: events.RunSideQuestionPayload{ID: q.ID, State: q.State}}); err != nil {
+		slog.Warn("sshd: publish run.side_question", "run", q.RunID, "question", q.ID, "error", err)
+	}
+}
+
+func (s *Server) runSideList(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.RunIDParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	sides, perr := s.sideQuestionStore()
+	if perr != nil {
+		return nil, perr
+	}
+	list, err := sides.SideQuestions(ctx, domain.RunID(p.RunID), "", protocol.SideQuestionListMax)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	out := make([]protocol.SideQuestion, len(list))
+	for i, q := range list {
+		out[i] = sideQuestionWire(q)
+	}
+	return protocol.RunSideListResult{SideQuestions: out}, nil
+}
+
+func sideQuestionWire(q *store.SideQuestion) protocol.SideQuestion {
+	out := protocol.SideQuestion{
+		ID: q.ID, RunID: string(q.RunID), AskerMemberID: string(q.AskerMemberID), Question: q.Question, Answer: q.Answer,
+		State: q.State, Error: q.Error, CreatedAt: q.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if q.AnsweredAt != nil {
+		out.AnsweredAt = q.AnsweredAt.UTC().Format(time.RFC3339)
+	}
+	return out
+}

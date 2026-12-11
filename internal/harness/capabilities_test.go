@@ -15,8 +15,8 @@ func TestCapabilityTable(t *testing.T) {
 	yes := map[bool]string{true: "yes", false: "no"}
 	suggests := map[bool]string{true: "Enhanced", false: "Standard"}
 	var want strings.Builder
-	want.WriteString("| `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Set up suggests |\n")
-	want.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	want.WriteString("| `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Side questions | Set up suggests |\n")
+	want.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, p := range Profiles() {
 		if p.Name == "custom" {
 			continue
@@ -35,8 +35,8 @@ func TestCapabilityTable(t *testing.T) {
 		if len(mail) == 0 {
 			mail = []string{"none"}
 		}
-		fmt.Fprintf(&want, "| `%s` | %s | %s | %s | %s | %s | %s | %s |\n", p.Name, status[c.Status], strings.Join(mail, " and "),
-			enhanced[p.EnhancedSupport()], yes[c.ModeSwitch], yes[c.BackgroundTasks], yes[c.Sleep], suggests[c.EnhancedDefault])
+		fmt.Fprintf(&want, "| `%s` | %s | %s | %s | %s | %s | %s | %s | %s |\n", p.Name, status[c.Status], strings.Join(mail, " and "),
+			enhanced[p.EnhancedSupport()], yes[c.ModeSwitch], yes[c.BackgroundTasks], yes[c.Sleep], yes[len(p.SideQuestionArgs) > 0], suggests[c.EnhancedDefault])
 	}
 	doc, err := os.ReadFile("../../docs/harnesses.md")
 	if err != nil {

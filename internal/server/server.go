@@ -966,6 +966,11 @@ func (s *Server) Run(ctx context.Context) error {
 	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
 		return errors.Join(err, s.Close())
 	}
+	// Before SSH serves: a side question asked from then on is not one the
+	// previous server process left without its answer.
+	if err := s.db.FailPendingSideQuestions(ctx, "the server restarted before the answer arrived"); err != nil {
+		return errors.Join(err, s.Close())
+	}
 	if err := s.assistant.Resume(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}

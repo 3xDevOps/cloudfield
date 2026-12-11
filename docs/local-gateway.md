@@ -1353,6 +1353,8 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session is asleep, while the session is paused, ended, switching or moving, has its conversation open or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
+| `run.side.ask` | `{run_id, question, idempotency_key}`, `question` at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
+| `run.side.list` | `{run_id}` (View) | `{side_questions: [...]}`, the session's newest 100, oldest first |
 
 Use the option IDs and values from the session's `config_options` snapshot,
 including selectors synthesized from an agent's separate `models` or `modes`.
@@ -1522,6 +1524,36 @@ under the caller alone, so a key another member used answers like one nobody
 did. The answer has `by_key: true`. `before` and `limit` are checked as always
 and then not used. A comment
 that was deleted answers without its text and attachments.
+
+#### Side questions
+
+`run.side.ask` asks the agent of an Enhanced Claude Code session a side
+question, as Claude Code's `/btw` does: the agent answers from its
+conversation while it works, and neither the question nor the answer enters
+that conversation. The server starts
+`claude -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose`,
+with the session's model and effort, in the session's sandbox, sends it the
+question and the session's newest 20 answered side questions, and stops it
+once it answered. A sleeping session wakes for it.
+
+The call returns at once with the question `pending`. A `run.side_question`
+event `{id, state}` is published when it is stored and again when it is
+`answered` or `failed`; it never carries the text, so read `run.side.list`
+again. A side question is
+`{id, run_id, asker_member_id, question, answer, state, error, created_at, answered_at}`,
+times in RFC 3339. `error` is the real error of a `failed` one, such as the
+CLI's own message, the tail of its stderr when it exited without an answer,
+`no answer within 2m0s`, or `the server restarted before the answer arrived`
+for one a restart cut off. The event stays out of the workspace timeline.
+
+A session answers one side question at a time: another while one is
+pending answers `-32003` `A side question is still being answered.` A
+session that is not Enhanced, or whose agent has no side questions, answers
+`-32002`. Repeating the call with the same `idempotency_key` returns the
+stored question and asks nothing. The session's state on `/ws/acp` carries
+`side_questions: true` when its agent can answer them, and `server.info`
+lists the feature `side-questions`. A connector is refused both methods
+(`-32001`), and the gateway does not replay `run.side.ask`.
 
 ### Methods for an external assistant
 

@@ -1427,6 +1427,7 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 		profile.ACPSystemPrompt = false
 		profile.UpdateScript = ""
 		profile.HeadlessResumeArgs = nil
+		profile.SideQuestionArgs = nil
 	case inRegistry:
 		tui, headless, acp = profile.TUIArgs, profile.HeadlessArgs, profile.ACPArgs
 	default:

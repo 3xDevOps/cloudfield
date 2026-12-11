@@ -471,6 +471,8 @@ type fakeRuns struct {
 	perUse map[domain.LoginID]bool
 	// environmentPays is whether LoginPayer names a payer.
 	environmentPays bool
+	// sideAnswer answers AskSideQuestion.
+	sideAnswer func(question string, history []scheduler.SideExchange) (string, error)
 }
 
 func (f *fakeRuns) Owned() ([]domain.RunID, error) {

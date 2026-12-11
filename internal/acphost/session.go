@@ -113,6 +113,9 @@ type Config struct {
 	// AgentCommand is the ACP server's executable. A terminal auth method's
 	// args belong to it.
 	AgentCommand string
+	// SideQuestions marks an agent Cloudfield can ask side questions
+	// beside this session (scheduler.AskSideQuestion).
+	SideQuestions bool
 
 	OnState func(TurnState)
 	// OnInputs reports the complete set of pending requests whenever it
@@ -217,6 +220,7 @@ type State struct {
 	Commands      json.RawMessage `json:"commands,omitempty"`
 	Auth          json.RawMessage `json:"auth,omitempty"`
 	Steering      bool            `json:"steering,omitempty"`
+	SideQuestions bool            `json:"side_questions,omitempty"`
 	PromptImages  bool            `json:"prompt_images"`
 	AuthMethods   json.RawMessage `json:"auth_methods,omitempty"`
 	AgentCommand  string          `json:"agent_command,omitempty"`
@@ -747,7 +751,7 @@ func (s *Session) State() State {
 	info := s.conn.Info()
 	st.Steering, st.AuthMethods = info.Steering, info.AuthMethods
 	st.PromptImages = info.PromptImages
-	st.AgentCommand = s.cfg.AgentCommand
+	st.AgentCommand, st.SideQuestions = s.cfg.AgentCommand, s.cfg.SideQuestions
 	return st
 }
 

@@ -538,6 +538,7 @@ var noReplay = map[string]bool{
 	protocol.MethodRunACPCancel:         true,
 	protocol.MethodRunInterrupt:         true,
 	protocol.MethodRunOptionSet:         true,
+	protocol.MethodRunSideAsk:           true,
 	protocol.MethodTemplateLaunch:       true,
 	protocol.MethodTemplateDelete:       true,
 	protocol.MethodScheduleDelete:       true,

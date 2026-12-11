@@ -1,0 +1,203 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+)
+
+func (f *fakeRuns) AskSideQuestion(_ context.Context, run domain.RunID, question string, history []scheduler.SideExchange) (string, error) {
+	if err := f.record(fmt.Sprintf("side:%s:%s", run, question)); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	answer := f.sideAnswer
+	f.mu.Unlock()
+	return answer(question, history)
+}
+
+func newSideQuestionEnv(t *testing.T, agent string, mode domain.LaunchMode) (*testEnv, *domain.Run) {
+	t.Helper()
+	e := newTestEnv(t, nil)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: agent, Mode: mode, ACP: mode == domain.LaunchACP, Status: domain.RunRunning}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	return e, run
+}
+
+func askSide(t *testing.T, e *testEnv, member domain.MemberID, run domain.RunID, key, question string) (protocol.SideQuestion, *protocol.Error) {
+	t.Helper()
+	raw, perr := callJSON(t, e, member, protocol.MethodRunSideAsk, protocol.RunSideAskParams{RunID: string(run), Question: question, IdempotencyKey: key})
+	if perr != nil {
+		return protocol.SideQuestion{}, perr
+	}
+	var res protocol.RunSideAskResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res.SideQuestion, nil
+}
+
+func listSide(t *testing.T, e *testEnv, member domain.MemberID, run domain.RunID) ([]protocol.SideQuestion, *protocol.Error) {
+	t.Helper()
+	raw, perr := callJSON(t, e, member, protocol.MethodRunSideList, protocol.RunIDParams{RunID: string(run)})
+	if perr != nil {
+		return nil, perr
+	}
+	var res protocol.RunSideListResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res.SideQuestions, nil
+}
+
+// sideSettled waits until the session's side questions hold none pending and
+// returns them.
+func sideSettled(t *testing.T, e *testEnv, run domain.RunID) []protocol.SideQuestion {
+	t.Helper()
+	var list []protocol.SideQuestion
+	eventually(t, "the side questions to settle", func() bool {
+		var perr *protocol.Error
+		list, perr = listSide(t, e, e.member.ID, run)
+		return perr == nil && !slices.ContainsFunc(list, func(q protocol.SideQuestion) bool { return q.State == "pending" })
+	})
+	return list
+}
+
+// A side question returns pending, is answered after the call with the
+// earlier answers as its history, and publishes each change; a repeat under
+// its key asks nothing.
+func TestSideQuestionIsAnsweredAfterTheCall(t *testing.T) {
+	t.Parallel()
+	e, run := newSideQuestionEnv(t, "claude", domain.LaunchACP)
+	var (
+		mu        sync.Mutex
+		histories [][]scheduler.SideExchange
+	)
+	e.runs.sideAnswer = func(question string, history []scheduler.SideExchange) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		histories = append(histories, history)
+		return "Side answer: " + question, nil
+	}
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunSideQuestion}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+
+	first, perr := askSide(t, e, e.member.ID, run.ID, "k1", "What is left?")
+	if perr != nil || first.State != "pending" || first.AskerMemberID != string(e.member.ID) || first.Answer != "" {
+		t.Fatalf("ask = %+v, %v; want it pending", first, perr)
+	}
+	for _, state := range []string{"pending", "answered"} {
+		waitForPayload(t, sub, "a "+state+" side question event", func(p events.Payload) bool {
+			q, ok := p.(events.RunSideQuestionPayload)
+			return ok && q.ID == first.ID && q.State == state
+		})
+	}
+	list := sideSettled(t, e, run.ID)
+	if len(list) != 1 || list[0].Answer != "Side answer: What is left?" || list[0].AnsweredAt == "" {
+		t.Fatalf("list = %+v", list)
+	}
+	again, perr := askSide(t, e, e.member.ID, run.ID, "k1", "What is left?")
+	if perr != nil || again.ID != first.ID || again.State != "answered" {
+		t.Fatalf("repeat = %+v, %v; want the answered question", again, perr)
+	}
+	if _, perr = askSide(t, e, e.member.ID, run.ID, "k2", "And then?"); perr != nil {
+		t.Fatal(perr)
+	}
+	list = sideSettled(t, e, run.ID)
+	if len(list) != 2 || list[1].Question != "And then?" || list[1].State != "answered" {
+		t.Fatalf("list = %+v", list)
+	}
+	want := [][]scheduler.SideExchange{{}, {{Question: "What is left?", Response: "Side answer: What is left?"}}}
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(histories) != fmt.Sprint(want) {
+		t.Fatalf("histories = %v, want %v", histories, want)
+	}
+}
+
+// A failed answer keeps the agent's real error, and a session answers one
+// side question at a time.
+func TestSideQuestionFailsWithTheRealErrorOneAtATime(t *testing.T) {
+	t.Parallel()
+	e, run := newSideQuestionEnv(t, "claude", domain.LaunchACP)
+	release := make(chan struct{})
+	answer := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(answer)
+	e.runs.sideAnswer = func(string, []scheduler.SideExchange) (string, error) {
+		<-release
+		return "", errors.New("the agent's CLI could not answer: Unsupported control request subtype: side_question")
+	}
+	if _, perr := askSide(t, e, e.member.ID, run.ID, "k1", "What is left?"); perr != nil {
+		t.Fatal(perr)
+	}
+	_, perr := askSide(t, e, e.member.ID, run.ID, "k2", "And then?")
+	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != "A side question is still being answered." {
+		t.Fatalf("second question while the first is pending: %v", perr)
+	}
+	answer()
+	list := sideSettled(t, e, run.ID)
+	if len(list) != 1 || list[0].State != "failed" || !strings.Contains(list[0].Error, "Unsupported control request subtype") || list[0].Answer != "" {
+		t.Fatalf("list = %+v", list)
+	}
+}
+
+// Asking needs Steer and listing View; a question the session cannot answer
+// is refused before it is stored.
+func TestSideQuestionRefusals(t *testing.T) {
+	t.Parallel()
+	e, run := newSideQuestionEnv(t, "claude", domain.LaunchACP)
+	e.runs.sideAnswer = func(string, []scheduler.SideExchange) (string, error) { return "a", nil }
+	_, viewer := addMember(t, e, "Vic", domain.RoleViewer, false)
+	if _, perr := askSide(t, e, viewer.ID, run.ID, "k1", "What is left?"); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("ask from a viewer: %v", perr)
+	}
+	if list, perr := listSide(t, e, viewer.ID, run.ID); perr != nil || list == nil || len(list) != 0 {
+		t.Fatalf("list from a viewer = %v, %v; want an empty list", list, perr)
+	}
+	for _, c := range []struct {
+		name, key, question string
+		code                int
+	}{
+		{"no question", "k1", " ", protocol.CodeInvalidParams},
+		{"a question too long", "k1", strings.Repeat("x", protocol.SideQuestionMaxBytes+1), protocol.CodeInvalidParams},
+		{"no key", "", "What is left?", protocol.CodeInvalidParams},
+	} {
+		if _, perr := askSide(t, e, e.member.ID, run.ID, c.key, c.question); perr == nil || perr.Code != c.code {
+			t.Errorf("%s: %v, want code %d", c.name, perr, c.code)
+		}
+	}
+	for _, c := range []struct {
+		agent string
+		mode  domain.LaunchMode
+		want  string
+	}{
+		{"codex", domain.LaunchACP, "Codex cannot answer side questions"},
+		{"claude", domain.LaunchTUI, "side questions need an Enhanced session"},
+	} {
+		other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: c.agent, Mode: c.mode, Status: domain.RunRunning}
+		if err := e.store.CreateRun(t.Context(), other); err != nil {
+			t.Fatal(err)
+		}
+		if _, perr := askSide(t, e, e.member.ID, other.ID, "k1", "What is left?"); perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != c.want {
+			t.Errorf("%s %s session: %v, want %q", c.agent, c.mode, perr, c.want)
+		}
+	}
+	if list := sideSettled(t, e, run.ID); len(list) != 0 {
+		t.Fatalf("refused questions were stored: %+v", list)
+	}
+}
