@@ -320,7 +320,7 @@ export function ReleaseFinishedConfirm({
               'This acts on finished sessions you may act on that still keep their sandbox.'
             ) : (
               <>
-                Their retained sandboxes will be removed and the sessions cannot be reopened.
+                Their retained sandboxes will be removed; Resume then starts a new sandbox on a session's branch.
                 Checkouts, homes and repositories follow their existing retention rules;
                 history is kept until explicit deletion. This does not archive the sessions.
               </>

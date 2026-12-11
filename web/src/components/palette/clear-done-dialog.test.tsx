@@ -214,7 +214,7 @@ describe('release confirmation dialog', () => {
     useStore.setState({ paletteDialog: 'release-finished' })
     render(<ReleaseFinishedDialog />)
     expect(screen.getByText('No finished sessions keep a sandbox')).toBeDefined()
-    expect(screen.queryByText(/cannot be reopened/)).toBeNull()
+    expect(screen.queryByText(/starts a new sandbox/)).toBeNull()
     expect(screen.queryByRole('button', { name: /Free/ })).toBeNull()
     fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
     expect(useStore.getState().paletteDialog).toBeNull()

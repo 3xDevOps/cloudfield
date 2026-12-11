@@ -73,6 +73,8 @@ export interface Command {
   value?: string
   /** Success toast and failure-toast prefix; set only on gateway calls. */
   done?: string
+  /** The failure-toast prefix where `done` would read wrong before "failed". */
+  failed?: string
   /** A success toast naming something the call returned, such as a pull's branch, with any next step as its buttons. */
   report?: (result: unknown) => [string, ExternalToast?]
   disabled?: boolean
@@ -344,6 +346,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
           Icon: Play,
           value: 'relaunch reopen restart continue',
           done: 'Resumed',
+          failed: 'Resume',
           perform: async (d) => {
             await d.api.runResume(parent.id)
             await d.api.runResume(id)
@@ -356,6 +359,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         Icon: Play,
         value: 'relaunch reopen restart continue detach',
         done: 'Resumed',
+        failed: 'Resume',
         confirm: {
           title: 'Resume this subsession on its own?',
           body: `Its parent session, ${runLabel(parent)}, has ended. On its own this session reports to no parent from now on, and that cannot be undone.`,
@@ -370,6 +374,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         Icon: Play,
         value: 'relaunch reopen restart continue',
         done: 'Resumed',
+        failed: 'Resume',
         perform: (d) => (sandboxServer() ? d.api.runResume(id) : d.api.runRelaunch(id)),
       })
     }
@@ -383,6 +388,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         Icon: Play,
       value: 'continue unpause',
         done: 'Resumed',
+        failed: 'Resume',
         predict: paused ? () => ({ runID: id, paused: false }) : undefined,
         perform: (d) => d.api.runResume(id),
       })
@@ -513,8 +519,8 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       confirm: {
         title: 'Kill this session?',
         // A session that is still starting cannot be closed, and a Background session keeps no sandbox.
-        body: 'The agent stops immediately and the session normally ends as abandoned. Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.' +
-          (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later relaunch.' : ''),
+        body: 'The agent stops immediately and the session normally ends as abandoned. Its sandbox is removed; work already committed to the session branch stays, and Resume starts a new sandbox on that branch.' +
+          (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later Resume.' : ''),
         action: 'Kill session',
         stopsChildren: true,
       },
@@ -559,7 +565,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Freed sandbox',
       confirm: {
         title: 'Free this session’s sandbox?',
-        body: 'Its sandbox is removed and the exact process cannot be reopened. Files, result branches and history have separate lifetimes; this does not delete all session data or archive it.',
+        body: 'Its sandbox is removed with every process in it; Resume starts a new sandbox on the session branch. Files, result branches and history have separate lifetimes; this does not delete all session data or archive it.',
         action: 'Free sandbox',
       },
       predict: () => ({ runID: id, record: { container_retained_until: undefined, cleanup_pending: undefined } }),
@@ -1050,7 +1056,7 @@ function predicted(
   }
 }
 
-async function settle(done: string, runID: string, attempt: () => Attempt, press: Press): Promise<void> {
+async function settle(done: string, failed: string, runID: string, attempt: () => Attempt, press: Press): Promise<void> {
   const { outcome: pending, landed, lostError } = attempt()
   const outcome = await pending
   if (!press.same()) return
@@ -1059,7 +1065,7 @@ async function settle(done: string, runID: string, attempt: () => Attempt, press
     return
   }
   if (!outcome.unanswered) {
-    toast.error(`${done} failed: ${outcome.error}`)
+    toast.error(`${failed} failed: ${outcome.error}`)
     return
   }
   const landing = await landed
@@ -1069,15 +1075,15 @@ async function settle(done: string, runID: string, attempt: () => Attempt, press
     return
   }
   const id = landing === 'lost'
-    ? toast.error(`${done} failed: ${lostError() ?? outcome.error}`, {
+    ? toast.error(`${failed} failed: ${lostError() ?? outcome.error}`, {
       duration: Infinity,
       action: {
         label: 'Retry',
         onClick: (event) => {
           if (!press.same()) return
-          if (!useStore.getState().predicting[runID]) return void settle(done, runID, attempt, press)
+          if (!useStore.getState().predicting[runID]) return void settle(done, failed, runID, attempt, press)
           event.preventDefault()
-          toast.error(`${done} not retried: another action on this session is still waiting for the server.`)
+          toast.error(`${failed} not retried: another action on this session is still waiting for the server.`)
         },
       },
     })
@@ -1085,7 +1091,7 @@ async function settle(done: string, runID: string, attempt: () => Attempt, press
   if (id !== undefined) dismissOnIdentityChange(id, press.same)
   press.toast = id
   void outcome.refused?.then((error) => {
-    if (!press.confirmed && press.same()) toast.error(`${done} failed: ${error}`, { id, action: undefined, duration: undefined })
+    if (!press.confirmed && press.same()) toast.error(`${failed} failed: ${error}`, { id, action: undefined, duration: undefined })
   })
 }
 
@@ -1138,6 +1144,7 @@ export function useCommandRunner(
         onTemplates: onTemplates ?? (() => {}),
       }
       const done = command.done
+      const failed = command.failed ?? done
       if (command.predict && done) {
         const press: Press = { confirmed: false, same: sameIdentity() }
         const prediction = command.predict()
@@ -1149,7 +1156,7 @@ export function useCommandRunner(
           }
           return { outcome: optimistic({ ...mutation, confirm }), landed: mutation.landed, lostError: mutation.lostError }
         }
-        await settle(done, prediction.runID, attempt, press)
+        await settle(done, failed ?? done, prediction.runID, attempt, press)
         return
       }
       const result = command.perform(deps)
@@ -1159,7 +1166,7 @@ export function useCommandRunner(
         const [text, options] = command.report?.(value) ?? [done]
         toast.success(text, options)
       } catch (err) {
-        toast.error(`${done} failed: ${errorSentence(err)}`)
+        toast.error(`${failed} failed: ${errorSentence(err)}`)
       }
     },
     [

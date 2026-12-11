@@ -105,11 +105,11 @@ test.each(['fine', 'coarse'] as const)('every verb is labeled and keyboard reach
   await waitFor(() => expect(api.runPause).toHaveBeenCalledWith(record.id))
 })
 
-test('the kill confirmation says the sandbox is removed, that the session cannot be reopened, and points to Close', async () => {
+test('the kill confirmation says the sandbox is removed, that Resume starts a new one, and points to Close', async () => {
   render(<RunActions run={seed({ paused: false })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
-  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'cannot be reopened', 'committed to the session branch stays', 'Close session ends it too and can keep the sandbox for a later relaunch.']) {
+  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'committed to the session branch stays', 'Resume starts a new sandbox on that branch', 'Close session ends it too and can keep the sandbox for a later Resume.']) {
     expect(dialog.textContent).toContain(said)
   }
   expect(api.runKill).not.toHaveBeenCalled()
@@ -193,6 +193,13 @@ test('an archived run offers Restore and Resume, not Archive', async () => {
   fireEvent.click(menu.getByRole('menuitem', { name: 'Restore session' }))
   await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith(record.id, false))
   expect(api.runDelete).not.toHaveBeenCalled()
+})
+
+test('a refused resume of an ended session says Resume failed with the refusal', async () => {
+  vi.mocked(api.runResume).mockRejectedValueOnce(refusal('run.resume: live session limit reached'))
+  render(<RunActions run={seed({ features: ['sandbox'], run: { status: 'abandoned', mode: 'tui' } })} />)
+  await selectMore('Resume session')
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Resume failed: live session limit reached'))
 })
 
 test('an old archived run is deleted only after explicit confirmation', async () => {
@@ -345,13 +352,14 @@ const verbs: {
   slow?: boolean
   method: 'runPause' | 'runResume' | 'runKill' | 'runRelease' | 'runArchive' | 'runProtect'
   done: string
+  failed?: string
   over: Parameters<typeof seed>[0]
   read: (s: State) => unknown
   from: unknown
   to: unknown
 }[] = [
   { name: 'Pause session', method: 'runPause', done: 'Paused', over: { paused: false }, read: (s) => s.pausedRuns.run_1, from: false, to: true },
-  { name: 'Resume session', method: 'runResume', done: 'Resumed', over: { paused: true }, read: (s) => s.pausedRuns.run_1, from: true, to: false },
+  { name: 'Resume session', method: 'runResume', done: 'Resumed', failed: 'Resume', over: { paused: true }, read: (s) => s.pausedRuns.run_1, from: true, to: false },
   { name: 'Kill session', confirm: 'Kill session', slow: true, method: 'runKill', done: 'Killed', over: { paused: false }, read: (s) => runOne(s).status, from: 'running', to: 'abandoned' },
   {
     name: 'Free sandbox…', confirm: 'Free sandbox', slow: true, method: 'runRelease', done: 'Freed sandbox',
@@ -390,7 +398,7 @@ test.each(verbs)('$name reverts on refusal and shows the server error', async (v
   if (verb.slow) vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', ...verb.over?.run }))
   render(<RunActions run={seed(verb.over)} />)
   await choose(verb)
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`${verb.done} failed: refused by policy`))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`${verb.failed ?? verb.done} failed: refused by policy`))
   expect(verb.read(useStore.getState())).toBe(verb.from)
   expect(toast.success).not.toHaveBeenCalled()
 })

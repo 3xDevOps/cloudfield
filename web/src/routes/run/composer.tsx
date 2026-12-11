@@ -245,8 +245,10 @@ function ComposerHint({ id, uploading, shown, description }: { id: string; uploa
     : <p id={id} className={shown ? 'line-clamp-2 px-4 text-ui-sm text-muted' : 'sr-only'}>{description}</p>
 }
 
-function SendActions({ pill, label, hint, description, disabled, onClick, onCancel, dictation }: {
+function SendActions({ pill, plain, label, hint, description, disabled, onClick, onCancel, dictation }: {
   pill: Pill
+  /** The header holds the filled button for this state. */
+  plain?: boolean
   label: string
   hint?: string
   description: string
@@ -256,6 +258,7 @@ function SendActions({ pill, label, hint, description, disabled, onClick, onCanc
   dictation: React.ReactNode
 }) {
   const look = pillLook[pill]
+  const variant = plain ? 'secondary' : look.variant
   const tip = [hint ? `${look.label} (${hint})` : look.label, description].filter(Boolean).join('. ')
   const stop = pill === 'interrupt' ? 'Interrupt the agent' : pill === 'stop-waiting' ? 'Stop waiting for background work' : undefined
   const icon = <look.Icon className={cn(stop && 'size-3 fill-current coarse:size-4')} />
@@ -266,13 +269,13 @@ function SendActions({ pill, label, hint, description, disabled, onClick, onCanc
       <Tooltip content={tip}>
         <span className="inline-flex">
           {(pill === 'send' || stop) && label === look.label ? (
-            <Button size="round" variant={look.variant} label={stop ?? look.label} hint={false} disabled={disabled} onClick={onClick}>
+            <Button size="round" variant={variant} label={stop ?? look.label} hint={false} disabled={disabled} onClick={onClick}>
               {icon}
             </Button>
           ) : (
             <Button
               size="pill"
-              variant={look.variant}
+              variant={variant}
               hint={false}
               aria-label={stop}
               disabled={disabled}
@@ -391,6 +394,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
             </div>
             <SendActions
               pill={pill}
+              plain={noSandbox && pill === 'resume'}
               label={late ? stillWaiting : busy ? (pill === 'resume' ? 'Resuming…' : 'Sending…') : pillLook[pill].label}
               hint={coarse ? undefined : shortcutLabel('composer-send')}
               description={hint}
@@ -659,6 +663,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
             )}
             <SendActions
               pill={pill}
+              plain={noSandbox && pill === 'resume'}
               label={late ? stillWaiting : busy && draft.busyPrompt ? 'Sending…' : pillLook[pill].label}
               hint={keyHint}
               description={hintText}

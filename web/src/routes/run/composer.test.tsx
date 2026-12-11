@@ -129,8 +129,11 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
   it('resumes the session, then sends what the box holds', async () => {
     open()
     expect(box().getAttribute('placeholder')).toBe('Your message waits until the sandbox is up')
-    expect(screen.getByRole('button', { name: 'Resume' })).toHaveProperty('disabled', false)
+    const empty = screen.getByRole('button', { name: 'Resume' })
+    expect(empty).toHaveProperty('disabled', false)
+    expect(empty.className).not.toContain('bg-action')
     fireEvent.change(box(), { target: { value: 'carry on with the tests' } })
+    expect(screen.getByRole('button', { name: 'Resume and send' }).className).toContain('bg-action')
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
 
