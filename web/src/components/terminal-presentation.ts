@@ -81,46 +81,37 @@ const rowProperties = new Set([
   'text-decoration-style', 'text-spacing-trim', 'vertical-align', 'visibility', 'white-space', 'width',
 ])
 
-/** The element's only attribute, a style of listed properties with plain values and no function but rgb and rgba, or null. */
-function rowStyleOf(element: Element): string | null {
-  const style = element.attributes.length === 1 ? element.getAttribute('style') : null
-  if (style === null) return null
-  for (const declaration of style.split(';')) {
-    if (!declaration) continue
+const allowedStyles = new Set<string>()
+
+/** Listed properties with plain values and no function but rgb and rgba. */
+function rowStyleAllowed(style: string): boolean {
+  if (allowedStyles.has(style)) return true
+  const allowed = style.split(';').every((declaration) => {
+    if (!declaration) return true
     const [property, value, extra] = declaration.split(':')
-    if (extra !== undefined || value === undefined || !rowProperties.has(property)) return null
-    if (!/^[\w\s#.,%()+-]*$/.test(value) || [...value.matchAll(/([\w-]*)\(/g)].some(([, name]) => name !== 'rgb' && name !== 'rgba')) return null
-  }
-  return style
+    return extra === undefined && value !== undefined && rowProperties.has(property) && /^[\w\s#.,%()+-]*$/.test(value) &&
+      [...value.matchAll(/([\w-]*)\(/g)].every(([, name]) => name === 'rgb' || name === 'rgba')
+  })
+  // A terminal's cells share few styles; the bound keeps distinct ones from piling up.
+  if (allowed && allowedStyles.size < 4096) allowedStyles.add(style)
+  return allowed
 }
 
-function rowLine(element: Element | undefined): string | null {
-  const style = element?.tagName === 'DIV' ? rowStyleOf(element) : null
-  if (style === null || element!.childNodes.length !== element!.children.length) return null
-  let html = `<div style="${escapeHTML(style)}">`
-  for (const span of element!.children) {
-    const spanStyle = span.tagName === 'SPAN' ? rowStyleOf(span) : null
-    const [text, ...more] = span.childNodes
-    if (spanStyle === null || more.length || (text && text.nodeType !== Node.TEXT_NODE)) return null
-    html += `<span style="${escapeHTML(spanStyle)}">${escapeHTML(text?.textContent ?? '')}</span>`
-  }
-  return `${html}</div>`
-}
+const styleAttribute = `style="([^"'<>&]*)"`
+const escapedText = `(?:[^"'<>&]|&(?:amp|lt|gt|quot|#39);)*`
+const rowShape = new RegExp(`^(?:<div ${styleAttribute}>)?<div ${styleAttribute}>((?:<span style="[^"'<>&]*">${escapedText}</span>)*)</div>(</div>)?$`)
+const spanStyle = new RegExp(`<span ${styleAttribute}>`, 'g')
 
 /**
- * A row read back from browser storage, rebuilt from the shape capture writes
- * (an optional backing div around one div of styled spans holding text), or
- * null when it is anything else. DOMParser's document runs and loads nothing.
+ * A row read back from browser storage, or null unless it is exactly what
+ * capture writes: an optional backing div around one div of spans holding
+ * escaped text, each with only a style attribute that rowStyleAllowed accepts.
  */
 export function storedRow(html: string): string | null {
-  const body = new DOMParser().parseFromString(html, 'text/html').body
-  const [outer, ...rest] = body.children
-  if (!outer || rest.length || body.childNodes.length !== 1) return null
-  const inner = outer.children.length === 1 && outer.children[0].tagName === 'DIV' && outer.childNodes.length === 1 ? outer.children[0] : null
-  if (!inner) return rowLine(outer)
-  const backing = outer.tagName === 'DIV' ? rowStyleOf(outer) : null
-  const line = rowLine(inner)
-  return backing === null || line === null ? null : `<div style="${escapeHTML(backing)}">${line}</div>`
+  const match = rowShape.exec(html)
+  if (!match || (match[1] === undefined) !== (match[4] === undefined)) return null
+  const styles = [match[1] ?? '', match[2], ...Array.from(match[3].matchAll(spanStyle), ([, style]) => style)]
+  return styles.every(rowStyleAllowed) ? html : null
 }
 
 interface RenderedDecoration {
