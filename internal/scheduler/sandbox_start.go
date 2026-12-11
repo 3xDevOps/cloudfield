@@ -431,12 +431,18 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		riding = prompt != "" && argv != nil
 		if riding {
-			// Written with the step that records the agent started.
+			// On disk before the room stops showing it held, so a restart
+			// before the agent starts holds it again.
 			s.mu.Lock()
 			intent := *entry.starting
 			intent.Boot = boot
 			entry.starting = &intent
+			err = s.writeSidecar(entry.sidecar())
 			s.mu.Unlock()
+			if err != nil {
+				return fmt.Errorf("record the message the agent starts with: %w", err)
+			}
+			s.changedHold(run.ID, boot)
 		}
 		if open != nil {
 			run.MemberID = open.run.MemberID
@@ -627,6 +633,13 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 			slog.Warn("scheduler: recovery: remove the checkouts of a sandbox that did not start", "run", r.ID, "error", err)
 		}
 		s.removeSandboxFiles(r.ID)
+	}
+	// No agent took the message riding the undone boot: the room sends it
+	// again, and the session holds it for its next sandbox.
+	if held, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && sc.Starting != nil && sc.Starting.Boot != "" {
+		if err := held.HoldRoomMessageAgain(ctx, sc.Starting.Boot, store.CauseSandbox); err != nil {
+			slog.Warn("scheduler: recovery: hold the message the agent did not start with", "run", r.ID, "message", sc.Starting.Boot, "error", err)
+		}
 	}
 	sc.RunID, sc.WorkspaceID = string(r.ID), string(r.WorkspaceID)
 	sc.ContainerID, sc.Starting, sc.AsleepSince, sc.AsleepSaved, sc.WakeError, sc.LoadError, sc.RunUser, sc.MemorySaved = "", nil, nil, false, "", "", "", 0

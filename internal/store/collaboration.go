@@ -361,6 +361,11 @@ type OpenRoomRequestStore interface {
 	// one already queued, and an empty cause says the session no longer
 	// holds it.
 	MarkRoomMessageAwaiting(ctx context.Context, id, cause string) (bool, error)
+	// HoldRoomMessageAgain gives a message still queued the cause a session
+	// holds it for again after a restart. It keeps the row's updated time,
+	// so the room still sends it again as one an earlier server process
+	// left queued.
+	HoldRoomMessageAgain(ctx context.Context, id, cause string) error
 	// ListAwaitingRoomMessages returns run's queued messages that have a
 	// cause, oldest first.
 	ListAwaitingRoomMessages(context.Context, domain.RunID) ([]*RoomMessage, error)

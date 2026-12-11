@@ -157,7 +157,7 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 // of the hold, to ride as the prompt of the command its new sandbox boots,
 // and returns its room message id and text. settle is told once whether the
 // agent's command took it: it then counts as delivered, and otherwise goes
-// back to the front of the hold.
+// back to the front of the hold, which its row says again.
 func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
 	s.parkedMu.Lock()
 	q := s.parked[run]
@@ -183,7 +183,10 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 				delete(s.parked, run)
 			}
 			s.parkedMu.Unlock()
-			if rode && p.delivered != nil {
+			switch {
+			case !rode:
+				s.changedHold(run, p.prompt.MessageID)
+			case p.delivered != nil:
 				p.delivered(nil)
 			}
 		})

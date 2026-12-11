@@ -144,6 +144,17 @@ func (d *DB) MarkRoomMessageAwaiting(ctx context.Context, id, cause string) (boo
 	return affected(res)
 }
 
+func (d *DB) HoldRoomMessageAgain(ctx context.Context, id, cause string) error {
+	if id == "" {
+		return errors.New("store: hold room message again: id is required")
+	}
+	if _, err := d.db.ExecContext(ctx, `UPDATE room_messages SET cause = ? WHERE id = ? AND state = ? AND agent_delivery = ?`,
+		cause, id, RoomMessageSent, AgentQueued); err != nil {
+		return fmt.Errorf("store: hold room message %s again: %w", id, err)
+	}
+	return nil
+}
+
 func (d *DB) ListAwaitingRoomMessages(ctx context.Context, run domain.RunID) ([]*RoomMessage, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages
 		WHERE run_id = ? AND state = ? AND agent_delivery = ? AND cause <> '' ORDER BY created_at, rowid`,

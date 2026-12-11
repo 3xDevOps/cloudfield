@@ -3124,7 +3124,8 @@ finished after 5 minutes fails.
 - **Messages** sent while the sandbox starts wait, labelled **Waits for the
   sandbox**, and reach the agent once it is up. For Claude Code, Codex and
   oh-my-pi in a Standard session the first rides on the resume command as its
-  prompt, with the line in front.
+  prompt, with the line in front, and reads **Queued** with no **Take back**
+  from then on, unless the agent does not start and it waits again.
 
 A start that fails removes what it built, never a checkout it reused. The
 session stays open with no sandbox and shows **Sandbox did not start** with
