@@ -304,9 +304,11 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 // buildSandbox builds the sandbox of entry's session, which has none: a
 // checkout of each repository again, the one still there as it is, then the
 // one start a launch makes, with the agent on the conversation the session
-// records. A failure removes what it built, never a checkout it reused, and
-// leaves the session open with no sandbox and the error; a kill, close or
-// delete that stopped it leaves no error.
+// records. A failure removes the container, and the checkouts it made unless
+// the sandbox started, when its agent may have written there, or the
+// container is not confirmed removed; never a checkout it reused. It leaves
+// the session open with no sandbox and the error; a kill, close or delete
+// that stopped it leaves no error.
 func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err error) {
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return s.startFailed(ctx, entry, err)
@@ -341,12 +343,17 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		clean := context.WithoutCancel(ctx)
 		s.finishStandard(clean, entry, open, err)
-		if dropErr := s.cfg.Git.DropReopenedCheckout(clean, reopened); dropErr != nil {
-			slog.Warn("scheduler: remove the checkouts of a sandbox that did not start", "run", entry.runID, "error", dropErr)
-		}
 		s.mu.Lock()
 		uncertain := entry.destroyPending
+		// The "sandbox" step ends once the runtime started the sandbox and its
+		// setup passed, which lets the agent's command run.
+		started := entry.starting != nil && entry.starting.Step == protocol.SandboxStepConversation
 		s.mu.Unlock()
+		if !started && !uncertain {
+			if dropErr := s.cfg.Git.DropReopenedCheckout(clean, reopened); dropErr != nil {
+				slog.Warn("scheduler: remove the checkouts of a sandbox that did not start", "run", entry.runID, "error", dropErr)
+			}
+		}
 		if uncertain {
 			s.endUnremoved(entry, err)
 			return

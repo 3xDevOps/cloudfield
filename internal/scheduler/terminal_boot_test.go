@@ -137,6 +137,25 @@ func TestAQueuedMessageIsTheBootPromptOfATerminalResume(t *testing.T) {
 	}
 }
 
+// No command can carry a NUL byte, so a held message with one waits for the
+// agent's terminal instead of failing every start of the session.
+func TestAHeldMessageWithANULByteDoesNotRideTheBootCommand(t *testing.T) {
+	t.Parallel()
+	const run = domain.RunID("run-1")
+	held := []parkedPrompt{{prompt: domain.AgentPrompt{Text: "a\x00b", MessageID: "m1"}}, {prompt: domain.AgentPrompt{Text: "next", MessageID: "m2"}}}
+	s := &Scheduler{parked: map[domain.RunID]*parked{run: {prompts: slices.Clone(held)}}}
+	if message, text, _ := s.bootPrompt(run); message != "" || text != "" {
+		t.Fatalf("the boot command carries %q (%q), want nothing", message, text)
+	}
+	if got := s.parked[run].prompts; len(got) != 2 || got[0].prompt.MessageID != "m1" {
+		t.Fatalf("held = %+v, want both messages still held in order", got)
+	}
+	s.parked[run].prompts = held[1:]
+	if message, text, _ := s.bootPrompt(run); message != "m2" || text != "next" {
+		t.Fatalf("the boot command carries %q (%q), want m2", message, text)
+	}
+}
+
 func TestTheNewSandboxLineSaysWhereEachCheckoutStands(t *testing.T) {
 	t.Parallel()
 	run := &domain.Run{ID: "run-1", Branch: "cloudfield/run-1", Extras: []domain.RunRepo{{Key: "run-1-1", Branch: "cloudfield/run-1", Path: "/repos/docs"}}}

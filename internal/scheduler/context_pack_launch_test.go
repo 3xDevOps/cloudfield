@@ -474,11 +474,11 @@ func handOff(t *testing.T, s *Scheduler, e *testEnv, run domain.RunID, to domain
 			done <- false
 			return
 		}
-		defer release()
 		first := delivered()
 		if err := e.db.TransferRun(context.WithoutCancel(t.Context()), run, to); err != nil {
 			t.Error(err)
 		}
+		release()
 		done <- first
 	}()
 	return done

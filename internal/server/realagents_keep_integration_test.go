@@ -23,6 +23,7 @@ import (
 // charges only what the agent spends after it.
 func (r *realAgents) keepCases(ctx context.Context, t *testing.T) {
 	t.Run("claude-background-keeps-a-31-day-old-transcript", func(t *testing.T) {
+		t.Skip("#2586: Claude Code sweeps only in an interactive session, 10 minutes after its last interaction, so this case waits on another session")
 		t.Parallel()
 		claude := filepath.Join(r.e.dataDir, "homes", string(r.e.ada.id), ".claude")
 		projects := filepath.Join(claude, "projects", "-cloudfield-keep")

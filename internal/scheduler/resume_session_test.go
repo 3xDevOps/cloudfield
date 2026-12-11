@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,7 +64,13 @@ func failedStart(t *testing.T, e *testEnv, run domain.RunID) string {
 	if _, err := e.sched.ResumeSession(t.Context(), run, e.member.ID, ResumeOptions{}); err != nil {
 		t.Fatalf("ResumeSession: %v", err)
 	}
-	waitFor(t, "the start to fail", func() bool { return e.sched.Sandbox(run).Error != "" })
+	// The error is shown before the build lets go of the session.
+	waitFor(t, "the start to fail and end", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run]
+		return entry != nil && entry.startErr != "" && entry.waking == nil
+	})
 	e.rt.startErr = nil
 	return failure
 }
@@ -520,4 +528,62 @@ func TestTheFinalReportStandsUntilTheNewSandboxStarts(t *testing.T) {
 	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt == nil {
 		t.Fatalf("final report once the new sandbox started = %+v, %v; want it superseded", got, err)
 	}
+}
+
+func TestAKillAfterTheNewSandboxsAgentStartedKeepsItsWork(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	ctx := t.Context()
+	if err := e.git.RemoveRunCheckout(ctx, ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(e.git.checkoutPath(ended.ID), "work.txt")
+	killed := make(chan error, 1)
+	var committed atomic.Bool
+	e.git.commitHook = func(run domain.RunID, message string) {
+		if _, err := os.Stat(work); err == nil && run == ended.ID && strings.HasPrefix(message, "wip: ") {
+			committed.Store(true)
+		}
+	}
+	e.git.mu.Lock()
+	e.git.watchHook = func(domain.RunID) {
+		if err := os.WriteFile(work, []byte("the agent wrote this"), 0o600); err != nil {
+			t.Error(err)
+		}
+		go func() { killed <- e.sched.Kill(ctx, ended.ID, e.member.ID) }()
+		waitFor(t, "the kill to stop the build", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			entry := e.sched.runs[ended.ID]
+			return entry != nil && entry.ending > 0
+		})
+	}
+	e.git.mu.Unlock()
+	if _, err := e.sched.ResumeSession(ctx, ended.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-killed; err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	// The kill's end commits the work before its status, then removes the
+	// checkout by rule 5.
+	e.waitStoreStatus(t, ended.ID, domain.RunAbandoned)
+	if !committed.Load() {
+		t.Fatal("the kill made no wip commit of what the agent wrote")
+	}
+}
+
+// A sandbox that was made but did not start ran no agent: the checkout its
+// build made goes with it.
+func TestASandboxThatDidNotStartTakesTheCheckoutItsBuildMade(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	if err := e.git.RemoveRunCheckout(t.Context(), ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	failedStart(t, e, ended.ID)
+	waitFor(t, "the checkout the failed start made to go", func() bool {
+		_, err := os.Stat(e.git.checkoutPath(ended.ID))
+		return os.IsNotExist(err)
+	})
 }

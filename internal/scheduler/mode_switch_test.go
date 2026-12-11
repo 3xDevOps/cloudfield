@@ -40,6 +40,8 @@ type fakeSupervisor struct {
 	exitStatus string
 	// hold, when set, keeps the swap exec waiting until it is closed.
 	hold chan struct{}
+	// held, when set, is sent to as a swap exec starts waiting on hold.
+	held chan struct{}
 	// faults fail the next swap execs in order: "down" before the swap
 	// reaches the supervisor, "lost" after it swapped.
 	faults []string
@@ -71,13 +73,16 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 		return 0, "", nil
 	}
 	f.mu.Lock()
-	hold := f.hold
+	hold, held := f.hold, f.held
 	var fault string
 	if len(f.faults) > 0 {
 		fault, f.faults = f.faults[0], f.faults[1:]
 	}
 	f.mu.Unlock()
 	if hold != nil {
+		if held != nil {
+			held <- struct{}{}
+		}
 		<-hold
 	}
 	if fault == "down" {

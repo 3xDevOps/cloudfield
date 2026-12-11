@@ -1632,6 +1632,7 @@ func TestImageOnlySteeringValidationAndIdentity(t *testing.T) {
 	}{
 		{name: "empty", want: ErrInvalidRequest},
 		{name: "whitespace", body: " \n", want: ErrInvalidRequest},
+		{name: "NUL byte", body: "a\x00b", want: ErrInvalidRequest},
 		{name: "unknown image", refs: []string{"unknown"}, want: ErrInvalidAttachment},
 		{name: "empty reference", refs: []string{""}, want: ErrInvalidAttachment},
 		{name: "reference newline", refs: []string{"image-one\n"}, want: ErrInvalidAttachment},

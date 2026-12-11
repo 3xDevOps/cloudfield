@@ -407,6 +407,10 @@ func (s *Service) TakeBack(ctx context.Context, workspace domain.WorkspaceID, ru
 	if _, _, _, err := s.scope(ctx, workspace, run, by); err != nil {
 		return nil, err
 	}
+	// Held from the read to the write, so no change of the hold lands between
+	// the session letting the message go and its row saying so.
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
 	msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
 	if err != nil {
 		return nil, err

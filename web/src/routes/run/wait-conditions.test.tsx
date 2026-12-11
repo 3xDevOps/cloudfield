@@ -192,7 +192,7 @@ describe('waiting until', () => {
     rerender(<WaitConditions run={toRecord(run({ wait_conditions: [{ ...done.wait_conditions![0]!, revision: 3 }] }))} inset={false} client={fakeApi()} />)
     expect(within(row).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('true')
 
-    const session = { spec: 'run:run_2:finished', kind: 'run_finished' as const, repo: undefined, number: undefined, run_id: 'run_2', state: 'resolved' as const, resolved_at: ago(minute), next_check_at: undefined }
+    const session = { spec: 'run:run_2:finished', kind: 'run_finished' as const, repo: undefined, number: undefined, run_id: 'run_2', state: 'resolved' as const, resolved_at: ago(minute), created_at: ago(20 * minute), next_check_at: undefined }
     rerender(<WaitConditions run={toRecord(run({ wait_conditions: [
       wait({ ...session, id: 'wait_ended', outcome: 'abandoned', observed: { run_status: 'abandoned' }, summary: 'run run_2 ended abandoned' }),
       wait({ ...session, id: 'wait_closed', outcome: 'merged', observed: { run_status: 'merged' }, summary: 'run run_2 was closed as merged by "Bob"' }),
