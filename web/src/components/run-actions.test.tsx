@@ -130,6 +130,7 @@ test.each(['Kill session', 'Delete session'])('%s waits for explicit confirmatio
   expect(api.runKill).not.toHaveBeenCalled()
   expect(api.runDelete).not.toHaveBeenCalled()
   await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Cancel' })))
+  expect(dialog.getByRole('button', { name: 'Cancel' }).className).toContain('focus:outline-accent')
   fireEvent.click(dialog.getByRole('button', { name }))
   if (name === 'Kill session') {
     await waitFor(() => expect(api.runKill).toHaveBeenCalledWith(record.id))
