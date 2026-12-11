@@ -3451,8 +3451,9 @@ profile or the desktop app has separate storage, and the desktop app's
 storage starts empty each launch because its gateway's port changes. The
 Android app's gateway (Edge mode) keeps the draft in memory only, because
 another app could serve script from its fixed loopback port. Until the
-gateway's capabilities arrive, the form keeps the draft in memory and says
-it is waiting for the gateway. A read error is shown; the current form is kept in
+gateway's capabilities arrive, the form keeps the draft in memory; when the
+signed-in member is known before them, it also says it is waiting for the
+gateway. A read error is shown; the current form is kept in
 memory until the user starts a fresh draft. Clearing site data removes it. A
 successful launch clears the draft; a failed launch keeps it. Collapsing
 during launch keeps the pending request, so reopening does not launch twice.
