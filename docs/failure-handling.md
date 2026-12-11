@@ -3067,8 +3067,8 @@ disks:
 
 A kept sandbox that does not start leaves the session open and asleep, with
 **Wake failed** and `the session is open and its sandbox did not start; wake
-it to try again, or close it: <error>`. **Wake** tries again; **Close** ends
-the session again as it had ended and keeps the sandbox until its old
+it to try again, or close it: <error>`. **Wake** tries again; **Close
+session** ends the session again as it had ended and keeps the sandbox until its old
 deadline. A kept sandbox found removed is replaced by a new one. An Enhanced
 agent that fails to start once its sandbox runs shows its error in the Chat
 view instead, as after a server restart.
@@ -3128,8 +3128,8 @@ finished after 5 minutes fails.
 
 A start that fails removes what it built, never a checkout it reused. The
 session stays open with no sandbox and shows **Sandbox did not start** with
-the error and **Retry**, and **Close** when it had ended before this
-resume: Close ends it again as it had ended. Nothing else starts the
+the error and **Retry**, and **Close session** when it had ended before
+this resume: Close session ends it again as it had ended. Nothing else starts the
 sandbox again, neither mail nor typing; a message sent meanwhile waits for
 the next Resume or Retry. A kill, close or delete during the start stops it
 at its next step.

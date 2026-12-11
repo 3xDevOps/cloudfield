@@ -119,7 +119,8 @@ const stateNext: Partial<Record<PresentationState, string>> = {
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
-  if (run.sandbox?.state === 'starting') return { state: 'working', reason: run.sandbox.step || 'Starting sandbox', next: 'A message you send now is delivered once it is up.', cause: 'sandbox-start' }
+  // The first step, "Starting sandbox", only repeats the state's name.
+  if (run.sandbox?.state === 'starting') return { state: 'working', reason: run.sandbox.step && run.sandbox.step !== 'Starting sandbox' ? run.sandbox.step : 'Starting', next: 'A message you send now is delivered once it is up.', cause: 'sandbox-start' }
   if (run.sandbox?.state === 'none' && run.sandbox.error) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
@@ -248,8 +249,15 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
   return state === 'ended' && cause === 'wait-expired' ? 'Stale wait' : stateLabel[state]
 }
 
-/** A session header's state name: an Enhanced session's sandbox is fine when only the conversation is missing. */
-export function headerStateName(run: Pick<RunRecord, 'mode' | 'conversation_error'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
+/**
+ * A session header's state name: an open session with no sandbox says so, and an Enhanced session's sandbox is fine when
+ * only the conversation is missing.
+ */
+export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
+  if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
+    if (run.sandbox.error) return 'Sandbox did not start'
+    return run.sandbox.released_at ? `No sandbox since ${clockTime(run.sandbox.released_at)}` : 'No sandbox'
+  }
   return run.conversation_error && !agentNotRunning(run) && shown.state === 'disconnected' ? 'Conversation not restored' : stateName(shown)
 }
 

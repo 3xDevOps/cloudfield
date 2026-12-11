@@ -21,6 +21,8 @@ import { agentNotRunning, isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
+import { noSandboxHint } from '@/routes/run/composer-state'
+import { useResumeAction } from '@/routes/run/resume-action'
 import { sameIdentity, useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
@@ -54,7 +56,7 @@ function StartingLine({ run }: { run: RunRecord }) {
   )
 }
 
-/** Close on a session a resume reopened and whose sandbox did not start: the server ends it again as it had ended. */
+/** Close session on a session a resume reopened and whose sandbox did not start: the server ends it again as it had ended. */
 function CloseAsBefore({ run }: { run: RunRecord }) {
   const [busy, setBusy] = useState(false)
   const before = run.sandbox?.ended_before
@@ -73,12 +75,38 @@ function CloseAsBefore({ run }: { run: RunRecord }) {
   }
   return (
     <Button size="sm" variant="secondary" disabled={busy} hint={`Ends the session again as ${before}, as it was before it was resumed`} onClick={() => void close()}>
-      Close
+      Close session
     </Button>
   )
 }
 
-/** The real error of a sandbox start that failed or was refused, Retry, and Close when a resume reopened the session. */
+/** An open session with no sandbox where no message box is on screen: since when, and Resume, plain beside the header's. */
+function NoSandbox({ run }: { run: RunRecord }) {
+  const now = useClock()
+  const { action } = useResumeAction(run)
+  const [open, setOpen] = useState(false)
+  const aboutID = useId()
+  const released = run.sandbox?.released_at
+  return (
+    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <WorkGroup
+            summary={<>No sandbox{released && <> since <time dateTime={released}>{clockTime(released, now)}</time></>}</>}
+            expanded={open}
+            controls={aboutID}
+            wrap
+            onToggle={() => setOpen(!open)}
+          />
+        </div>
+        {action && <Button size="sm" variant="secondary" disabled={action.disabled} onClick={action.act}>{action.label}</Button>}
+      </div>
+      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint}</p>
+    </Callout>
+  )
+}
+
+/** The real error of a sandbox start that failed or was refused, Retry, and Close session when a resume reopened the session. */
 function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; failure: string; maySteer: boolean; opensUp: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -126,7 +154,7 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
       <p className="mt-1 text-muted">
         The session is open with no sandbox, so nothing runs in it, and a message sent now waits until one is up.
         {maySteer
-          ? ` Retry starts a new sandbox on the session's branch.${before ? ` Close ends the session again as ${before}, as it was before it was resumed.` : ''}`
+          ? ` Retry starts a new sandbox on the session's branch.${before ? ` Close session ends it again as ${before}, as it was before it was resumed.` : ''}`
           : ' A member who may steer the session can retry.'}
       </p>
     </CalloutRow>
@@ -137,9 +165,9 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
  * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
  * or one whose sandbox is starting or did not start; or an awake one whose agent did not restore its conversation, and the
  * two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or paused, and the ways to start its
- * agent again.
+ * agent again. `noComposer`: no message box is on screen, so a session with no sandbox gets its own row with Resume.
  */
-export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp?: boolean }) {
+export function SleepCallout({ run, opensUp = false, noComposer = false }: { run: RunRecord; opensUp?: boolean; noComposer?: boolean }) {
   const now = useClock()
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -155,8 +183,11 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
   // A closed session reopens through Resume, which the header and its composer offer.
   if (isTerminal(run.status)) return null
   if (run.sandbox?.state === 'starting') return <StartingLine run={run} />
-  // A session with no sandbox and no failed start has only the header's and the composer's Resume.
-  if (run.sandbox?.state === 'none') return run.sandbox.error ? <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} /> : null
+  if (run.sandbox?.state === 'none') {
+    if (run.sandbox.error) return <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} />
+    // Beside a message box the box offers Resume and says why.
+    return noComposer ? <NoSandbox run={run} /> : null
+  }
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error
   const wake = async () => {
@@ -199,7 +230,7 @@ export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp
         <p>{failure}</p>
         <p className="mt-1 text-muted">
           Asleep since {at}. {about}
-          {maySteer && run.sandbox?.ended_before && ` Close ends the session again as ${run.sandbox.ended_before}, as it was before it was resumed.`}
+          {maySteer && run.sandbox?.ended_before && ` Close session ends it again as ${run.sandbox.ended_before}, as it was before it was resumed.`}
         </p>
       </CalloutRow>
     )

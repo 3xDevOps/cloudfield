@@ -3,7 +3,7 @@
 // server's attention.list says, so the count clears when opening the
 // session makes the list read again. Then a real session that kept nothing
 // of its sandbox: Resume in the phone header, a failed start with Retry and
-// Close in reach, and Retry through the start's step to an answer.
+// Close session in reach, and Retry through the start's step to an answer.
 
 import { endedReason, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
@@ -44,7 +44,7 @@ test.describe('a session that kept no sandbox', () => {
     const failed = callout('Sandbox did not start')
     await expect(failed).toContainText('setup script exited 3', { timeout: 60_000 })
     await expect(failed.getByRole('button', { name: 'Retry', exact: true })).toBeInViewport()
-    await expect(failed.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
+    await expect(failed.getByRole('button', { name: 'Close session', exact: true })).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
     await page.screenshot({ path: testInfo.outputPath('sandbox-did-not-start-phone.png'), animations: 'disabled' })
 

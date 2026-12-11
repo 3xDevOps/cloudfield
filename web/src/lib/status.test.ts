@@ -185,6 +185,8 @@ describe('run presentation', () => {
     const starting = shown({ ...resumed, sandbox: { state: 'starting', step: 'Running setup' } })
     expect(stateLine(starting)).toBe('Starting · Running setup')
     expect(groupOf(starting)).toBe('working')
+    expect(stateLine(shown({ ...resumed, sandbox: { state: 'starting', step: 'Starting sandbox' } }))).toBe('Starting')
+    expect(stateLine(shown({ ...resumed, sandbox: { state: 'starting' } }))).toBe('Starting')
     const failed = shown({ ...resumed, sandbox: { state: 'none', error: 'setup script exited 1' } })
     expect(stateLine(failed)).toBe('Agent not running · Sandbox did not start: setup script exited 1')
     expect(failed.next).toBe('Resume the session to try again.')

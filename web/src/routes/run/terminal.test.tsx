@@ -1316,6 +1316,30 @@ describe('terminal view', () => {
     }
   })
 
+  it('offers Resume beside the terminal of an open session with no sandbox, and no control to take', () => {
+    const view = mount({}, { status: 'needs-attention', state: 'waiting', sandbox: { state: 'none' } })
+    const presence = within(screen.getByRole('group', { name: 'Session presence' }))
+    expect(presence.getByText('No sandbox')).toBeDefined()
+    expect(presence.queryByRole('button', { name: 'Take control' })).toBeNull()
+    expect(presence.queryByText(/controls/)).toBeNull()
+    const panel = within(screen.getByRole('tabpanel', { name: 'Terminal' }))
+    expect(panel.getByRole('button', { name: /^No sandbox/ })).toBeDefined()
+    expect(panel.getByRole('button', { name: 'Resume' })).toBeDefined()
+    view.unmount()
+  })
+
+  it('keeps a refused Resume of an ended session above its terminal until Dismiss', async () => {
+    vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: disk is 92% full'))
+    const view = mount({}, { status: 'merged', finished_at: '2026-08-14T10:09:00Z', sandbox: { state: 'none' } })
+    act(() => useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } }))
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-slot="pane-header"]')!).getByRole('button', { name: 'Resume' }))
+    const alert = await within(screen.getByRole('tabpanel', { name: 'Terminal' })).findByRole('alert')
+    expect(alert.textContent).toContain('Resume failed: disk is 92% full')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
+    expect(within(screen.getByRole('tabpanel', { name: 'Terminal' })).queryByRole('alert')).toBeNull()
+    view.unmount()
+  })
+
   it('waits out a missing session on a running run rather than failing it', () => {
     const view = mount()
     act(() => StubSocket.last().onopen?.())

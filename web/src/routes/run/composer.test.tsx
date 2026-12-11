@@ -76,13 +76,24 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
   it('offers Resume whether or not it kept its sandbox', async () => {
     mount({ ...kind, ...closed, reason: 'closed', container_retained_until: undefined })
     sandboxServer()
-    expect(screen.getByText('This session has finished. Resume it to continue the chat and files.').role).toBe('status')
+    expect(screen.getByText('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.').role).toBe('status')
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
 
     await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
     expect(api.runRelaunch).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toHaveProperty('disabled', false))
+  })
+
+  it('keeps a refused Resume above the box until Dismiss', async () => {
+    vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: disk is 92% full'))
+    mount({ ...kind, ...closed, reason: 'closed', container_retained_until: undefined })
+    sandboxServer()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Resume failed: disk is 92% full')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('reopens through run.relaunch on a server that keeps sandboxes to reopen', async () => {
@@ -140,6 +151,22 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     await waitFor(() => expect(sent()).toHaveBeenCalled())
     expect(api.runResume).toHaveBeenCalledWith('run_1')
     expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
+  })
+
+  it('says under the box that the session has no sandbox, and that typing builds one', () => {
+    open()
+    const hint = screen.getByText('The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.')
+    expect(hint.className).not.toContain('sr-only')
+  })
+
+  it('leaves Retry to the failed start above the box, whose Send stays disabled until it holds a message', () => {
+    mount({ ...released, sandbox: { state: 'none', error: 'setup script exited 3' } }, every, undefined, { post, errorFromComposer: false } as never)
+    act(() => useStore.getState().acpStream('run_1', 'live'))
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Send/ })).toHaveProperty('disabled', true)
+    expect(screen.getByText('Starts a new sandbox for the session, then sends. The agent gets the message once the sandbox is up.').className).toBe('sr-only')
+    fireEvent.change(box(), { target: { value: 'carry on' } })
+    expect(screen.getByRole('button', { name: 'Resume and send' }).className).toContain('bg-action')
   })
 
   it('keeps the draft and says why when the session does not resume', async () => {

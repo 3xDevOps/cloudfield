@@ -148,8 +148,10 @@ marked **(last known)** is stale. The connection word (**Connecting**,
 **Reconnecting**, **Offline**) shows while the attach is down. A finished session
 reads **Sandbox removed · read-only**, or **Sandbox stopped · read-only**
 when the sandbox is kept. An open session with no sandbox reads **No
-sandbox**, or **Sandbox starting** while one is built, in place of the
-connection word. Without permission to steer, the line under the
+sandbox**, or **Sandbox starting** while one is built, alone: no
+controller and no control button. Above the terminal, a session with no
+sandbox shows the row **No sandbox since <time>** with **Resume**, which
+starts a new one on its branch. Without permission to steer, the line under the
 toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset

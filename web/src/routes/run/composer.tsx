@@ -24,11 +24,11 @@ import { hasImages, useComposerImages } from '@/routes/run/composer-images'
 import { ContextWindow } from '@/routes/run/context-window'
 import { usePromptHistory } from '@/routes/run/composer-history'
 import { commandSuggestions, currentChoice, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
-import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, typingStartsHint, useComposerDraft, useDraftError, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
 import { useResumeAction } from '@/routes/run/resume-action'
 import type { RunRoom } from '@/routes/run/room'
-import { TypingIndicator, useTypingSignal, useWakeOnTyping } from '@/routes/run/typing'
+import { TypingIndicator, typingWakes, useTypingSignal, useWakeOnTyping } from '@/routes/run/typing'
 import { sessionColumn } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
 import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
@@ -63,10 +63,21 @@ function ComposerFrame({ docked, children }: { docked?: boolean; children: React
   )
 }
 
+/** The draft's refusal, kept until Dismiss or the next press. */
+export function DraftFailure({ runID, failure }: { runID: string; failure: string | undefined }) {
+  if (!failure) return null
+  return (
+    <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
+      <span className="min-w-0 flex-1 break-words">{failure}</span>
+      <Button size="sm" variant="ghost" onClick={() => saveComposerDraft(runID, { error: undefined })}>Dismiss</Button>
+    </div>
+  )
+}
+
 function Closed({ runID, reason, action, failure }: { runID: string; reason: string; action?: React.ReactNode; failure?: string }) {
   return (
     <>
-      {failure && <p role="alert" className="text-ui-sm text-state-failed">{failure}</p>}
+      <DraftFailure runID={runID} failure={failure} />
       <TypingIndicator runID={runID} />
       <div className="flex min-h-14 min-w-0 items-center gap-2 rounded-composer border border-seam bg-chrome py-2 pl-4 pr-2">
         <p role="status" className="min-w-0 flex-1 text-ui-sm text-muted">{reason}</p>
@@ -79,12 +90,14 @@ function Closed({ runID, reason, action, failure }: { runID: string; reason: str
 function ClosedRun({ run, reason, dock }: { run: RunRecord; reason: string; dock?: React.ReactNode }) {
   // The header's Resume is the filled one.
   const { action, dialog } = useResumeAction(run)
+  const error = useDraftError(run.id)
   return (
     <ComposerFrame>
       {dock}
       <Closed
         runID={run.id}
         reason={reason}
+        failure={error}
         action={action && <Button variant="secondary" disabled={action.disabled} onClick={action.act}><Play aria-hidden="true" />{action.label}</Button>}
       />
       {dialog}
@@ -326,10 +339,12 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   useEffect(() => onDropStatus?.({ ...drop, upload: images.upload }), [drop.blocked, drop.limit, images.upload, onDropStatus])
   const { uploading, uploadError } = images
   const control = useImplicitControl(run, agent)
+  const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
   const noSandbox = run.sandbox?.state === 'none'
-  const pill: Pill = noSandbox ? (body.trim() ? 'resume-send' : 'resume') : 'send'
+  const startFailed = noSandbox && Boolean(run.sandbox?.error)
+  const pill: Pill = noSandbox && body.trim() ? 'resume-send' : noSandbox && !startFailed ? 'resume' : 'send'
   const hint = noSandbox
-    ? pill === 'resume' ? noSandboxHint : pillHint['resume-send']
+    ? pill === 'resume' ? (typingWakes(run, paused) ? typingStartsHint : noSandboxHint) : pillHint['resume-send']
     : agentNotRunning(run)
       ? 'The agent is not running, so the message waits until it starts.'
       : !control.waits
@@ -406,7 +421,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
           </>
         )}
       />
-      <ComposerHint id={hintID} uploading={uploading} description={hint} />
+      <ComposerHint id={hintID} uploading={uploading} shown={noSandbox && !startFailed} description={hint} />
     </ComposerFrame>
   )
 }
@@ -466,6 +481,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   if (stream === 'live') lastLive.current = { canAct: control.canAct, waiting: backgroundWait(run, session) !== null }
   const shape = lastLive.current
   const noSandbox = run.sandbox?.state === 'none'
+  const startFailed = noSandbox && Boolean(run.sandbox?.error)
   const starting = session?.starting || run.sandbox?.state === 'starting'
   const gate = enhancedBlock({
     run,
@@ -487,7 +503,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   useEffect(() => onDropStatus?.({ ...drop, upload: images.upload }), [drop.blocked, drop.limit, images.upload, onDropStatus])
   const refusedImages = !supportsImages && hasImages(images.previews)
   const hasContent = Boolean(body.trim()) || images.previews.length > 0
-  const pill = moderated && !noSandbox ? 'send' : pillFor({ paused, noSandbox, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
+  const pill = moderated && !noSandbox ? 'send' : pillFor({ paused, noSandbox, startFailed, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
 
   const [dismissed, setDismissed] = useState(false)
   const trigger = focused && !dismissed ? triggerAt(body, caret) : null
@@ -613,7 +629,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
   const pillDisabled = busy || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (noSandbox ? (pill === 'resume' ? noSandboxHint : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
+  const hintText = connecting ?? (noSandbox ? (pill === 'resume' ? (!docked && typingWakes(run, paused) ? typingStartsHint : noSandboxHint) : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
@@ -625,12 +641,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           <Button size="sm" variant="ghost" onClick={images.clearError}>Dismiss</Button>
         </div>
       )}
-      {error && (
-        <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
-          <span className="min-w-0 flex-1 break-words">{error}</span>
-          <Button size="sm" variant="ghost" onClick={() => saveComposerDraft(run.id, { error: undefined })}>Dismiss</Button>
-        </div>
-      )}
+      <DraftFailure runID={run.id} failure={error} />
       <TypingIndicator runID={run.id} />
       <ComposerBox
         textarea={textarea}
@@ -716,7 +727,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           }
         }}
       />
-      <ComposerHint id={hintID} uploading={images.uploading} shown={Boolean(connecting) && hasContent} description={hintText} />
+      <ComposerHint id={hintID} uploading={images.uploading} shown={connecting ? hasContent : noSandbox && !startFailed && !docked} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>
   )

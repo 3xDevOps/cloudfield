@@ -41,6 +41,7 @@ import { PresenceControls, PresenceErrors, usePresenceSummary, useSharedPresence
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import type { RunPullRequest } from '@/routes/run/pull-request'
+import { useDraftTyped } from '@/routes/run/composer-state'
 import { requestCardID } from '@/routes/run/requests'
 import { useResumeAction } from '@/routes/run/resume-action'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
@@ -51,7 +52,7 @@ import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
-import type { RunRecord } from '@/store/runs'
+import { isTerminal, type RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
 import { agentState } from '@/store/subagents'
 import { stateContextOf } from '@/store/selectors'
@@ -132,11 +133,16 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
   }
 }
 
-/** The header's filled action, and Resume plain beside it when the session asks for another one, such as Review. */
+/**
+ * The header's filled action, and Resume plain beside it when the session asks for another one, such as Review, or while
+ * Chat's box holds a message, whose Resume and send is then the filled one.
+ */
 export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation): { primary: FrameAction | null; beside: FrameAction | null; dialog: React.ReactNode } {
   const needed = usePrimaryAction(run, shown, agent, nav)
   const resume = useResumeAction(run)
-  return { primary: needed ?? resume.action, beside: needed && resume.action, dialog: resume.dialog }
+  const typed = useDraftTyped(run.id) && !isTerminal(run.status) && shown.includes('session')
+  const plain = Boolean(needed) || typed
+  return { primary: needed ?? (plain ? null : resume.action), beside: plain ? resume.action : null, dialog: resume.dialog }
 }
 
 /** A phone's header line cuts what a wait last read short, so it gets a line of its own. */

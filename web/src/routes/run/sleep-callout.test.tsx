@@ -426,20 +426,21 @@ describe('the sandbox line of an open session with no sandbox', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
-  it('offers Close on a session a resume reopened, which ends it again as it had ended', async () => {
+  it('offers Close session on a session a resume reopened, which ends it again as it had ended', async () => {
     const closed = vi.spyOn(api, 'runClose').mockResolvedValue(run({ id: 'run_1', status: 'merged' }))
     render(<SleepCallout run={none({ sandbox: { state: 'none', error: failure, ended_before: 'merged' } })} />)
     fireEvent.click(screen.getByRole('button', { name: /^Sandbox did not start/ }))
-    expect(screen.getByText(/Close ends the session again as merged, as it was before it was resumed\./)).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByText(/Close session ends it again as merged, as it was before it was resumed\./)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Close session' }))
     await waitFor(() => expect(closed).toHaveBeenCalledWith('run_1', 'abandoned'))
     await waitFor(() => expect(useStore.getState().runs.run_1?.status).toBe('merged'))
   })
 
-  it('offers Close beside Wake on a kept sandbox a resume could not wake', () => {
+  it('offers Close session beside Wake on a kept sandbox a resume could not wake', () => {
     render(<SleepCallout run={record({ asleep_since: since, wake_error: 'scheduler: disk full', sandbox: { state: 'asleep', ended_before: 'completed' } })} />)
-    expect(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })).toBeDefined()
-    for (const name of ['Wake', 'Close']) expect(screen.getByRole('button', { name })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' }))
+    expect(screen.getByText(/Close session ends it again as completed, as it was before it was resumed\./)).toBeDefined()
+    for (const name of ['Wake', 'Close session']) expect(screen.getByRole('button', { name })).toBeDefined()
   })
 
   it('offers no button to a member who cannot steer, and says who can retry', () => {
@@ -448,7 +449,22 @@ describe('the sandbox line of an open session with no sandbox', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Sandbox did not start/ }))
     expect(screen.getByText(/A member who may steer the session can retry\./)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close session' })).toBeNull()
+  })
+
+  it('gives a session with no sandbox its own row with Resume where no message box is on screen', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    const gone = none({ mode: 'tui', acp: false, sandbox: { state: 'none', released_at: since } })
+    const beside = render(<SleepCallout run={gone} opensUp />)
+    expect(beside.container.textContent).toBe('')
+    beside.unmount()
+    render(<SleepCallout run={gone} noComposer />)
+    const row = screen.getByRole('button', { name: /^No sandbox since / })
+    expect(row.querySelector('time')!.getAttribute('datetime')).toBe(since)
+    fireEvent.click(row)
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toBe('The session has no sandbox. Resume starts a new one on its branch.')
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
   })
 
   it("leaves a Standard session's agent callout, whose New conversation needs a sandbox, to the header's Resume", () => {

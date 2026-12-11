@@ -341,7 +341,8 @@ export function runCommands(ctx: RunCommandContext): Command[] {
     // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
     const parent = held ? useStore.getState().runs[run.parent_run_id!] : undefined
     if (held && (!parent || isTerminal(parent.status))) {
-      if (parent && canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })) {
+      const withParent = parent && canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })
+      if (withParent) {
         list.push({
           id: 'resume-with-parent',
           label: 'Resume with its parent',
@@ -364,7 +365,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         failed: 'Resume',
         confirm: {
           title: 'Resume this subsession on its own?',
-          body: `${parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`} On its own this session reports to no parent from now on, and that cannot be undone.`,
+          body: `${parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`}${withParent ? ' Resume with its parent reopens the parent first, and this session reports to it as before.' : ''} Resume on its own cannot be undone: this session reports to no parent from then on.`,
           action: 'Resume on its own',
         },
         perform: (d) => d.api.runResume(id, { detach: true }),
@@ -1102,8 +1103,9 @@ async function settle(done: string, failed: string, runID: string, attempt: () =
 }
 
 /** Gateway verbs toast their past-tense name or the server's refusal verbatim; dialog openers report nothing. */
+/** `onFailed` shows a refusal in place of its toast; a predicted verb's failure still toasts, with its Retry. */
 export function useCommandRunner(
-  opts: { onDone?: () => void; onTemplates?: () => void } = {},
+  opts: { onDone?: () => void; onTemplates?: () => void; onFailed?: (text: string) => void } = {},
 ): (command: Command) => Promise<void> {
   const navigate = useStore((s) => s.navigate)
   const openDialog = useStore((s) => s.openPaletteDialog)
@@ -1113,7 +1115,7 @@ export function useCommandRunner(
   const recordPull = useStore((s) => s.recordPull)
   const removeRun = useStore((s) => s.removeRun)
   const setTheme = useStore((s) => s.setTheme)
-  const { onDone, onTemplates } = opts
+  const { onDone, onTemplates, onFailed } = opts
 
   return useCallback(
     async (command: Command) => {
@@ -1172,12 +1174,15 @@ export function useCommandRunner(
         const [text, options] = command.report?.(value) ?? [done]
         toast.success(text, options)
       } catch (err) {
-        toast.error(`${failed} failed: ${errorSentence(err)}`)
+        const text = `${failed} failed: ${errorSentence(err)}`
+        if (onFailed) onFailed(text)
+        else toast.error(text)
       }
     },
     [
       navigate,
       onDone,
+      onFailed,
       onTemplates,
       openCloseConfirmation,
       setCloseChecking,

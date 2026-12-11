@@ -1,9 +1,12 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { Tabs } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
+import { clockTime } from '@/lib/format'
 import { headerStateName } from '@/lib/status'
 import { HeaderNewConversation } from '@/routes/run/agent-callout'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { composerDraft, saveComposerDraft } from '@/routes/run/composer-state'
 import { StateLine, useHeaderActions, usePrimaryAction } from '@/routes/run/header'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { WorkflowChip } from '@/routes/run/workflow-panel'
@@ -107,6 +110,26 @@ describe('the header state of a session whose conversation the agent did not res
     expect(screen.getByRole('status').textContent).toBe('Agent not running')
     expect(document.querySelector('[data-slot="state-reason"]')!.textContent).not.toContain('Agent not running')
     expect(headerStateName(shell, { state: 'disconnected' })).toBe('Disconnected')
+  })
+})
+
+describe('the header state of an open session with no sandbox', () => {
+  const open = { id: 'run_1', status: 'needs-attention', state: 'waiting' } as const
+  const released = '2026-08-14T09:30:00Z'
+
+  it('says there is none, and since when', () => {
+    expect(headerStateName(runRecords(run({ ...open, sandbox: { state: 'none' } })).run_1!, { state: 'ended' })).toBe('No sandbox')
+    const gone = runRecords(run({ ...open, sandbox: { state: 'none', released_at: released } })).run_1!
+    render(<StateLine run={gone} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe(`No sandbox since ${clockTime(released)}`)
+    expect(headerStateName({ ...gone, status: 'merged' }, { state: 'merged' })).toBe('Merged')
+  })
+
+  it('names a failed start, followed by its error alone', () => {
+    const failed = runRecords(run({ ...open, sandbox: { state: 'none', error: 'setup script exited with code 1' } })).run_1!
+    render(<StateLine run={failed} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Sandbox did not start')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·setup script exited with code 1·Claude Code · Standard')
   })
 })
 
@@ -246,9 +269,11 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
 
   it('starts a new sandbox for an open session whose sandbox is gone, and offers nothing while one starts or to a member who cannot steer', async () => {
     const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
-    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'none', error: 'setup script exited with code 1' } })
+    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'none' } })
     const header = actions()
     expect(header.result.current.primary?.label).toBe('Resume')
+    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'none', error: 'setup script exited with code 1' } })
+    expect(header.result.current.primary?.label).toBe('Retry')
     act(() => header.result.current.primary!.act())
     await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
 
@@ -257,6 +282,40 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
     seed({ status: 'merged', state: 'finished', sandbox: { state: 'none' } })
     useStore.setState({ info: { ...serverInfo, member: { ...alice, id: 'mem_viewer', role: 'viewer' } } })
     expect(actions().result.current.primary).toBeNull()
+  })
+
+  it("goes plain while Chat's box holds a message, whose Resume and send is then the filled one", () => {
+    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'none' } })
+    act(() => saveComposerDraft('run_1', { body: 'carry on' }))
+    const header = actions()
+    expect(header.result.current.primary).toBeNull()
+    expect(header.result.current.beside?.label).toBe('Resume')
+    const elsewhere = renderHook(() => useHeaderActions(useStore((s) => s.runs.run_1)!, ['terminal'], agent, nav))
+    expect(elsewhere.result.current.primary?.label).toBe('Resume')
+    act(() => saveComposerDraft('run_1', { body: '' }))
+    expect(header.result.current.primary?.label).toBe('Resume')
+  })
+
+  it('keeps a refusal above the message box in place of a toast, until the next press', async () => {
+    const failed = vi.spyOn(toast, 'error')
+    const resume = vi.spyOn(api, 'runResume').mockRejectedValueOnce(new Error('run.resume: live session limit reached')).mockReturnValue(new Promise(() => {}))
+    seed({ status: 'merged', state: 'finished', sandbox: { state: 'none' } })
+    const header = actions()
+    act(() => header.result.current.primary!.act())
+    await waitFor(() => expect(composerDraft('run_1').error).toBe('Resume failed: live session limit reached'))
+    expect(failed).not.toHaveBeenCalled()
+    await waitFor(() => expect(header.result.current.primary?.disabled).toBe(false))
+    act(() => header.result.current.primary!.act())
+    expect(composerDraft('run_1').error).toBeUndefined()
+    expect(resume).toHaveBeenCalledTimes(2)
+  })
+
+  it('names a refused Retry after a failed start', async () => {
+    vi.spyOn(api, 'runResume').mockRejectedValue(new Error('live session limit reached'))
+    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'none', error: 'setup script exited with code 1' } })
+    const header = actions()
+    act(() => header.result.current.primary!.act())
+    await waitFor(() => expect(composerDraft('run_1').error).toBe('Retry failed: live session limit reached'))
   })
 
   it("lets Resume of a Standard session with no sandbox build one, in place of the agent's New conversation", () => {
@@ -275,7 +334,7 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
     render(<Header />)
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     let dialog = await screen.findByRole('alertdialog', { name: 'Resume this subsession?' })
-    expect(dialog.textContent).toContain('ship the release')
+    expect(within(dialog).getByText('Its parent session, ship the release, has ended. Resume with its parent reopens the parent first, and this session reports to it as before. Resume on its own cannot be undone: this session reports to no parent from then on.')).toBeDefined()
     expect(resume).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Resume with its parent' }))
     await waitFor(() => expect(resume.mock.calls).toEqual([['run_parent'], ['run_1']]))

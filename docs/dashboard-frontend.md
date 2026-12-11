@@ -4224,8 +4224,13 @@ The actions, in order:
    card in Details, and **Review** opens Changes for a finish. An ended
    session, and an open one with no sandbox, get **Resume**
    (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
-   **More**): the filled action when nothing else is, and a plain button
-   beside a filled **Review** or other action, on the phone header too. For a
+   **More**), **Retry** after a failed start: the filled action when nothing
+   else is, and a plain button beside a filled **Review** or other action,
+   or while Chat's message box holds text, whose **Resume and send** is then
+   the filled one, on the phone header too. Its refusal stays above the
+   message box, or above a Standard session's terminal, as `Resume failed:
+   <error>` (`Retry failed: ...`) with **Dismiss** until the next press;
+   **More** and the palette toast it. For a
    subsession whose parent has ended it opens **Resume this subsession?**
    with **Resume with its parent** and **Resume on its own**. On the Terminal view there is no terminal action in
    the header; the terminal's control button takes or requests control. Session rows and Details cards
@@ -5403,28 +5408,45 @@ A session's `sandbox` block (`run.get`, `run.list`, patched from
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 `sleep-callout.tsx` shows a start under way as one line with a spinner, the
 `step` and, after 10 seconds, the time since this page first saw the start,
-which a reload starts again; the session reads **Starting** with the step.
+which a reload starts again; the session reads **Starting** with the step,
+and alone at the first step, `Starting sandbox`.
 A start that failed is the row **Sandbox did not start** with the server's
 error and **Retry**, which calls `run.resume`, reads **Retrying… Starting a
 new sandbox.** until the session's next sandbox record arrives and shows a refusal as **Retry failed** above
-the start error; the session reads **Agent not running** with `Sandbox did
-not start: <error>`. **Close** joins it when `ended_before` is set, and the
+the start error; the session header reads **Sandbox did not start** with
+the error, and a board card or row **Agent not running** with `Sandbox did
+not start: <error>`. **Close session** joins it when `ended_before` is set, and the
 **Wake failed** row of a kept sandbox a resume could not start, and calls
 `run.close`, which ends the session again as it had ended. A viewer who may
 not steer sees the error and no buttons. An open session with no sandbox
-and no error shows no line. While there is no sandbox the Enhanced failure
+and no error reads **No sandbox since <time>** in the header, from
+`released_at`; above a Standard session's terminal, where no message box
+is, it is the row **No sandbox since <time>** with a plain **Resume**, and
+the terminal's toolbar names the sandbox alone, with no controller or
+**Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
 sandbox.
 
 The message box of an ended session reads "This session has finished.
-Resume it to continue the chat and files." with a plain **Resume**, the
-same action as the header's. On an open session with no sandbox the
+Resume starts a new sandbox on its branch; running processes and installed
+packages do not come back.", or, while it keeps its sandbox, "This session
+has finished. Resume reopens it in its kept sandbox.", with a plain
+**Resume**, the same action as the header's. A viewer who cannot resume
+reads why: "Only its owner or an admin can resume it." on a protected
+session, "You can view it but not resume it." without the right to steer,
+and "A Background session cannot resume; launch a new session on its
+branch." On an open session with no sandbox the
 placeholder reads `Your message waits until the sandbox is up` and the pill
 is **Resume and send** while the box holds text, which calls `run.resume`
 and then sends; a refused resume keeps the draft and shows the error above
-the box. With the box empty the pill is a plain **Resume** and the header's
-is the filled one. Typing in the box starts the sandbox through `run.wake`,
+the box. With the box empty the pill is a plain **Resume**, the header's
+is the filled one, and a line under the box reads "The session has no
+sandbox. Resume starts a new one on its branch.", or, where typing starts
+it, "The session has no sandbox. Start typing, or press Resume, to build a
+new one on its branch." After a failed start an empty box shows its
+disabled **Send** instead, and the row's and the header's **Retry** start
+one. Typing in the box starts the sandbox through `run.wake`,
 once each time the session lost it (`released_at`), except while the
 session is paused, after a start that failed or while one is under way.
 

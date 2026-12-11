@@ -1,8 +1,8 @@
 // A session the server ended, listed in Needs you until it is opened,
 // against a real server and gateway; e2e/ended-session.ts plants it. Then a
 // real session that kept nothing of its sandbox: Resume in the header
-// starts a new one, a failed start shows its error with Retry and Close, and
-// Close ends the session as it had ended.
+// starts a new one, a failed start shows its error with Retry and Close
+// session, and Close session ends the session as it had ended.
 
 import { expect, test } from './fixtures'
 import { endedReason, plantEnded } from './ended-session'
@@ -38,7 +38,7 @@ test.describe('a session that kept no sandbox', () => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   test.use({ colorScheme: 'dark', serverOptions: { args: noRetention } })
 
-  test('resumes from the header in a new sandbox with its steps, and Close after a failed start ends it as before', async ({ page, aether }, testInfo) => {
+  test('resumes from the header in a new sandbox with its steps, and Close session after a failed start ends it as before', async ({ page, aether }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const { member, workspace, home, read } = await closedSession(page, aether)
     const ended = await read()
@@ -55,7 +55,7 @@ test.describe('a session that kept no sandbox', () => {
     expect((await read()).status).toBe('needs-attention')
     await page.screenshot({ path: testInfo.outputPath('sandbox-did-not-start-desktop.png'), animations: 'disabled' })
 
-    await failed.getByRole('button', { name: 'Close', exact: true }).click()
+    await failed.getByRole('button', { name: 'Close session', exact: true }).click()
     await expect.poll(async () => {
       const closed = await read()
       return [closed.status, closed.finished_at]

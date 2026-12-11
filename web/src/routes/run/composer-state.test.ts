@@ -52,7 +52,7 @@ describe('composer drafts', () => {
 })
 
 describe('the composer pill', () => {
-  const base = { paused: false, noSandbox: false, turnRunning: false, backgroundWait: false, steering: true, queueHeld: false, empty: false }
+  const base = { paused: false, noSandbox: false, startFailed: false, turnRunning: false, backgroundWait: false, steering: true, queueHeld: false, empty: false }
   it.each([
     [{}, 'send'],
     [{ turnRunning: true }, 'steer'],
@@ -70,6 +70,8 @@ describe('the composer pill', () => {
     [{ noSandbox: true, paused: true }, 'resume-send'],
     [{ noSandbox: true, empty: true }, 'resume'],
     [{ noSandbox: true, turnRunning: true }, 'resume-send'],
+    [{ noSandbox: true, startFailed: true }, 'resume-send'],
+    [{ noSandbox: true, startFailed: true, empty: true }, 'send'],
   ] as const)('%j reads %s', (over, pill) => {
     expect(pillFor({ ...base, ...over })).toBe(pill)
   })
@@ -95,7 +97,7 @@ describe('the Enhanced composer gate', () => {
       expect(enhancedBlock({ ...open, run: parked, canResume: false })).toBeNull()
       expect(composerBlock({ ...parked, outcome_unseen: false }, true, false)).toBeNull()
       expect(composerBlock({ ...parked, status: 'abandoned', reason: 'retained container expired' }, true, true))
-        .toBe('This session has finished. Resume it to continue the chat and files.')
+        .toBe('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.')
     }
   })
 
@@ -126,5 +128,20 @@ describe('composerBlock for a finished run', () => {
     ['closed', 'This session has finished.'],
   ])('says why a released container is gone: %s', (reason, text) => {
     expect(composerBlock(finished(reason), true, false)).toBe(text)
+  })
+
+  it('says what Resume brings back, kept sandbox or new', () => {
+    const gone = 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
+    const kept = 'This session has finished. Resume reopens it in its kept sandbox.'
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'none' } })), true, true)).toBe(gone)
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'asleep' } })), true, true)).toBe(kept)
+    expect(composerBlock(finished('closed; retained container'), true, true)).toBe(kept)
+  })
+
+  it('says why a viewer cannot resume it', () => {
+    expect(composerBlock(toRecord(run({ status: 'merged', protected: true })), false, false)).toBe('This session has finished. Only its owner or an admin can resume it.')
+    expect(composerBlock(finished('closed'), false, false)).toBe('This session has finished. You can view it but not resume it.')
+    expect(composerBlock(toRecord(run({ status: 'completed', mode: 'headless' })), true, false))
+      .toBe('This session has finished. A Background session cannot resume; launch a new session on its branch.')
   })
 })

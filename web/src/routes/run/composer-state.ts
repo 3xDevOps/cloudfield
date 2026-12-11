@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isRetainedRun } from '@/lib/commands'
 import { plainReason } from '@/lib/reasons'
 import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
@@ -37,6 +38,15 @@ export function composerDraft(runID: string): ComposerDraft {
 
 export function useComposerDraft(runID: string): ComposerDraft {
   return useDrafts((drafts) => drafts[runID] ?? noDraft)
+}
+
+/** Whether the box holds text, for a view outside it that must not render on each keystroke. */
+export function useDraftTyped(runID: string): boolean {
+  return useDrafts((drafts) => Boolean(drafts[runID]?.body.trim()))
+}
+
+export function useDraftError(runID: string): string | undefined {
+  return useDrafts((drafts) => drafts[runID]?.error)
 }
 
 export function saveComposerDraft(runID: string, patch: Partial<ComposerDraft>): void {
@@ -90,17 +100,22 @@ useStore.subscribe((state, previous) => {
 
 export type Pill = 'send' | 'steer' | 'queue' | 'interrupt' | 'stop-waiting' | 'resume' | 'resume-send'
 
-/** `noSandbox`: an open session whose sandbox is gone, with no start under way. */
-export function pillFor({ paused, noSandbox, turnRunning, backgroundWait, steering, queueHeld, empty }: {
+/**
+ * `noSandbox`: an open session whose sandbox is gone, with no start under way. `startFailed`: its last start failed, and
+ * the row above the box offers Retry, so an empty box shows its disabled Send.
+ */
+export function pillFor({ paused, noSandbox, startFailed, turnRunning, backgroundWait, steering, queueHeld, empty }: {
   paused: boolean
   noSandbox: boolean
+  startFailed: boolean
   turnRunning: boolean
   backgroundWait: boolean
   steering: boolean
   queueHeld: boolean
   empty: boolean
 }): Pill {
-  if (noSandbox) return empty ? 'resume' : 'resume-send'
+  if (noSandbox && !empty) return 'resume-send'
+  if (noSandbox) return startFailed ? 'send' : 'resume'
   if (paused) return 'resume'
   if (!turnRunning) return backgroundWait && empty ? 'stop-waiting' : 'send'
   if (empty) return 'interrupt'
@@ -121,11 +136,21 @@ export const pillHint: Record<Pill, string> = {
 
 export const noSandboxHint = 'The session has no sandbox. Resume starts a new one on its branch.'
 
+export const typingStartsHint = 'The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.'
+
 const releasedReason = /^retained container (?:expired|unavailable|reclaimed for disk space)$/
 
 export function composerBlock(run: RunRecord, maySteer: boolean, canResume: boolean): string | null {
   if (isTerminal(run.status)) {
-    if (canResume) return 'This session has finished. Resume it to continue the chat and files.'
+    if (canResume) {
+      // A server without the sandbox block reopens only a session that kept its sandbox.
+      const gone = run.sandbox ? run.sandbox.state === 'none' : !isRetainedRun(run)
+      return gone
+        ? 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
+        : 'This session has finished. Resume reopens it in its kept sandbox.'
+    }
+    if (run.mode === 'headless') return 'This session has finished. A Background session cannot resume; launch a new session on its branch.'
+    if (!maySteer) return run.protected ? 'This session has finished. Only its owner or an admin can resume it.' : 'This session has finished. You can view it but not resume it.'
     return releasedReason.test(run.reason ?? '') ? `This session has finished. ${plainReason(run.reason!)}.` : 'This session has finished.'
   }
   if (run.status === 'queued' || run.status === 'provisioning') return 'The agent is still starting.'
