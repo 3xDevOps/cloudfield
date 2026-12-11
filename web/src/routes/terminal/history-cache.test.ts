@@ -533,4 +533,16 @@ describe('retained terminal history', () => {
     expect(await restored.readView()).toBeNull()
     expect(await restored.readRows(-1, 0)).toEqual([{ index: -1, line: archive(3).lines[2] }])
   })
+
+  it('keeps history in memory only on the Android app\'s gateway', async () => {
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put')
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['link.status'] } })
+    const cache = getHistoryCache(scope, archive(3))
+    await cache.loadOlder()
+    await cache.saveView(savedView(-1))
+    expect(cache.snapshot()).toMatchObject({ count: 3, error: null })
+    expect((await cache.readRows(-1, 0)).map(({ line }) => line.text)).toEqual(['recorded line 2'])
+    expect(put).not.toHaveBeenCalled()
+    useStore.setState({ capabilities: null })
+  })
 })

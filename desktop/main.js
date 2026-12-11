@@ -633,8 +633,8 @@ function main() {
     if (link) handleDeepLink(link)
     // Each launch's gateway gets a new port, so no later page can reach what
     // an earlier launch's page saved; the window opens only after this.
-    await session.defaultSession.clearStorageData({ storages: ['localstorage'] }).catch((err) => {
-      console.error('could not delete local storage left by earlier launches:', err)
+    await session.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb'] }).catch((err) => {
+      console.error('could not delete local storage and terminal history left by earlier launches:', err)
     })
     startSidecar()
   })

@@ -110,6 +110,13 @@ request ([What an edge stores](#what-an-edge-stores)).
   dashboard address see each other's saved state until the first live load
   replaces it; sign in with separate browser profiles. It is not sent
   anywhere. In a browser, *Clear site data* deletes it.
+- **Terminal history the dashboard loaded**, in IndexedDB under
+  `aether-terminal-history`: a session terminal's output and scroll position,
+  so a reopened terminal shows it at once. It is kept wherever the snapshot
+  above is. In Cloudfield Edge mode the dashboard writes none, and deletes any
+  as soon as it learns the gateway is that one. The desktop app deletes it at
+  each start, with its `localStorage`. In a browser, *Clear site data* deletes
+  it.
 
 In Tailscale mode the app stores no account, password, token, cookie or key:
 there is no dashboard sign-in, and the phone's Tailscale login identifies it

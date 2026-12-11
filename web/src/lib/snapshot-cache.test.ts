@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { clearSnapshot, paintSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
+import { describe, expect, it, vi } from 'vitest'
+import { allowSnapshot, clearSnapshot, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import type { GatewayCapabilities, ServerInfo } from '@/lib/types'
 import { createRootStore } from '@/store'
 import { alice, ownerCounts, run, runHistory, serverInfo } from '@/test/fixtures'
@@ -166,5 +166,28 @@ describe('snapshot cache', () => {
 
     expect(store.getState().hydrated).toBe(false)
     expect(window.localStorage.getItem(key)).toBeNull()
+  })
+
+  it('deletes terminal history on the Android app\'s gateway, and only there', () => {
+    const deleteDatabase = vi.fn()
+    vi.stubGlobal('indexedDB', { deleteDatabase })
+    const live = createRootStore()
+    live.getState().setInfo(serverInfo)
+    live.getState().setIdentityKey('o\u0000h\u0000m1')
+    live.getState().setHydrated(true)
+    saveSnapshot(live)
+    live.getState().setCapabilities(desktop)
+    saveSnapshot(live)
+    refuseSnapshot(live)
+    expect(deleteDatabase).not.toHaveBeenCalled()
+
+    live.getState().setCapabilities(android)
+    allowSnapshot(live)
+    saveSnapshot(live)
+    expect(deleteDatabase).toHaveBeenCalledTimes(1)
+    refuseSnapshot(live)
+    expect(deleteDatabase).toHaveBeenCalledTimes(2)
+    expect(deleteDatabase).toHaveBeenCalledWith('aether-terminal-history')
+    vi.unstubAllGlobals()
   })
 })
