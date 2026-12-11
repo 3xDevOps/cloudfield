@@ -1001,8 +1001,10 @@ early: this server runs at most 4 connector calls longer than 5s at once`.
 The other writes repeat safely without a key. Each `aether_session_lifecycle` action
 but `relaunch` sets a state, so a repeat changes nothing, and
 `aether_switch_session_mode` to the mode a session is already in reports that without
-switching; a repeated `relaunch` finds the session open and resumes it as
-`aether_resume_session` would. `aether_handoff_session` to
+switching; a repeated `relaunch` finds the session open and does what
+`aether_resume_session` does there: a new sandbox still starting is left to
+its build, and an awake session is refused with `session is not paused`,
+which changes nothing. `aether_handoff_session` to
 the session's owner reports that and writes nothing. `aether_pr_create` returns the
 session's open pull request instead of opening another, and `aether_pr_merge`
 reports a merged one as merged.

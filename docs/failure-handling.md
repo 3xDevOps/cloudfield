@@ -1922,7 +1922,7 @@ usage-limit reason with the logins it left spent:
 | `login share revoked: Ada turned use for shares off for login work; <why>` | The login's owner turned **Use for shares** off and the session could not move to another login or account. `<why>` is one of the `account share revoked:` endings in [security.md](security.md#account-sharing), such as `no other account can run claude`. Start a new session on a login you may use. |
 | `scheduler: the session has no live environment: the login this session is on is no longer shared with it, so the session stops` | Waking a sleeping session whose login its launcher or owner may no longer use fails with this, and the session moves off the login or stops as in the row above. |
 | `the session moved to Ada (work); the continuation prompt may not have been delivered` | The server restarted while a Background session's continuation prompt was being sent, and the session's log does not show it. Check what the session finished before you rely on it. |
-| `permission denied: login <id> of this account is not available to you: its owner turned it off for shares; resume the session on another login: Ada, Ada (work)` | Resuming a session on another member's login that is now off for shares, or automatic off (`its owner turned it automatic off, so only they start sessions on it`), or removed (`login <id> of this account was removed`). Name one of the listed logins: `cfd resume <session-id> --login work`, or `--account <member-id>` for a teammate's. With none to list the refusal ends `no other login is open to this session, so add one, or ask the login's owner to turn it on again`. |
+| `permission denied: login <id> of this account is not available to you: its owner turned it off for shares; resume the session on another login: <member-id>, <member-id>/<login-id> (work)` | Resuming a session on another member's login that is now off for shares, or automatic off (`its owner turned it automatic off, so only they start sessions on it`), or removed (`login <id> of this account was removed`). The list names a member's default login by the member id and an added login as `<member-id>/<login-id> (<name>)`. Name one of your own by its name or id: `cfd resume <session-id> --login work` or `--login default`. For a teammate's, pass `--account <member-id>`, which takes the first login in their order that you may use: only a login's owner names one. With none to list the refusal ends `no other login is open to this session, so add one, or ask the login's owner to turn it on again`. |
 
 The continuation prompt is sent at most once. An Enhanced session whose server
 restarted while sending it shows **The continuation prompt may not have been
@@ -3024,7 +3024,7 @@ one, because the kept one mounts the old login:
 `cfd resume <session-id> --login <name>`, or `--account <member-id>` for a
 teammate's shared account. When the login the session records can no
 longer be used, the refusal ends with the logins you may name in its place:
-`...; resume the session on another login: Ada, Ada (work)`.
+`...; resume the session on another login: <member-id>, <member-id>/<login-id> (work)`.
 
 A subsession whose parent has ended would be stopped again with it, so its
 resume is refused: `session <id> is a subsession of <parent>, which has

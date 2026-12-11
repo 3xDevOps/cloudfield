@@ -483,12 +483,16 @@ start no more until one closes. No
 role, launch option, preference or grant raises it for one member; a super
 admin's own sessions count too.
 
-At the limit, a launch, a resume of an ended session and the start of a
-sandbox for an open one are refused with `-32002`:
+At the limit, a launch and a resume of an ended session are refused with
+`-32002`:
 
 ```text
 Ada has 8 live sessions, the limit; close one or ask a super admin
 ```
+
+The start of a sandbox for an open session that has none is answered at
+once and then fails as a start, with that message as the session's sandbox
+error ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 
 A launch that asked to wait for room is refused all the same. A subsession
 waits instead, as it does for room
