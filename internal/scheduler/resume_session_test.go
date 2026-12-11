@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -749,4 +751,63 @@ func TestAResumeDuringTheCheckoutSweepKeepsItsCheckout(t *testing.T) {
 		t.Fatalf("resume after the sweep: %v", err)
 	}
 	waitAwake(t, e.sched, ended.ID)
+}
+
+func TestAKillAfterTheNewSandboxsAgentStartedKeepsItsWork(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	ctx := t.Context()
+	if err := e.git.RemoveRunCheckout(ctx, ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(e.git.checkoutPath(ended.ID), "work.txt")
+	killed := make(chan error, 1)
+	var committed atomic.Bool
+	e.git.commitHook = func(run domain.RunID, message string) {
+		if _, err := os.Stat(work); err == nil && run == ended.ID && strings.HasPrefix(message, "wip: ") {
+			committed.Store(true)
+		}
+	}
+	e.git.mu.Lock()
+	e.git.watchHook = func(domain.RunID) {
+		if err := os.WriteFile(work, []byte("the agent wrote this"), 0o600); err != nil {
+			t.Error(err)
+		}
+		go func() { killed <- e.sched.Kill(ctx, ended.ID, e.member.ID) }()
+		waitFor(t, "the kill to stop the build", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			entry := e.sched.runs[ended.ID]
+			return entry != nil && entry.ending > 0
+		})
+	}
+	e.git.mu.Unlock()
+	if _, err := e.sched.ResumeSession(ctx, ended.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-killed; err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	e.waitStoreStatus(t, ended.ID, domain.RunAbandoned)
+	if got, err := os.ReadFile(work); err != nil || string(got) != "the agent wrote this" {
+		t.Fatalf("what the agent wrote after the kill = %q, %v; want it kept", got, err)
+	}
+	if !committed.Load() {
+		t.Fatal("the kill made no wip commit of what the agent wrote")
+	}
+}
+
+// A sandbox that was made but did not start ran no agent: the checkout its
+// build made goes with it.
+func TestASandboxThatDidNotStartTakesTheCheckoutItsBuildMade(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	if err := e.git.RemoveRunCheckout(t.Context(), ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	failedStart(t, e, ended.ID)
+	waitFor(t, "the checkout the failed start made to go", func() bool {
+		_, err := os.Stat(e.git.checkoutPath(ended.ID))
+		return os.IsNotExist(err)
+	})
 }

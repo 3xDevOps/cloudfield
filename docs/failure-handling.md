@@ -3128,7 +3128,10 @@ finished after 5 minutes fails.
   prompt, with the line in front, and reads **Queued** with no **Take back**
   from then on, unless the agent does not start and it waits again.
 
-A start that fails removes what it built, never a checkout it reused. The
+A start that fails removes its container, and the checkouts it made unless
+the sandbox had started (its setup passed, so the agent may have written
+there) or the container is not confirmed removed; it never removes a
+checkout it reused. A kept checkout is reused by the next Resume. The
 session stays open with no sandbox and shows **Sandbox did not start** with
 the error and **Retry**, and **Close session** when it had ended before
 this resume: Close session ends it again as it had ended. Nothing else starts the
