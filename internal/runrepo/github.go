@@ -365,6 +365,7 @@ type PRMergeRequest struct {
 	// ExpectedBase is optional: the base branch the member reviewed, which a
 	// retarget changes without moving the head --match-head-commit checks.
 	ExpectedBase string `json:"expected_base,omitempty"`
+	RequireOpen  bool
 }
 
 // MergePR runs native `gh pr merge` and then reads the PR back from GitHub,
@@ -395,6 +396,10 @@ func (s *Service) MergePR(ctx context.Context, run Execution, req PRMergeRequest
 		if readErr != nil {
 			result.Output = FailureOutput(out, readErr)
 			return result, readErr
+		}
+		if req.RequireOpen && pr.State != "open" {
+			result.PullRequest = pr
+			return result, fmt.Errorf("runrepo: pull request #%s is already %s", number, pr.State)
 		}
 		if pr.Target.BaseBranch != req.ExpectedBase {
 			result.PullRequest = pr

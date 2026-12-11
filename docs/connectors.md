@@ -1041,6 +1041,13 @@ own count the failing and pending checks and the reviewers requesting changes,
 as lower bounds when GitHub's feedback was cut off, and give the merge state;
 `aether_pr_status` names them under `untrusted`. It merges with `squash` unless
 `method` says `merge` or `rebase`, and only into the base branch it saw.
+Set `close_session: true` when the user also asks to close the linked session.
+The merge tool uses GitHub's existing merge result and performs local close
+checks. A queued PR, or one that was already merged, leaves the session open
+with `session_closed: false`, and the reply says to close it with
+`aether_stop_session` and `outcome: "merged"` once it merges. If the merge succeeds
+but closing is refused, the tool returns `merged: true` and `close_error`.
+A successful close returns `session_closed: true`.
 `aether_pr_create` opens the pull request from the session's
 current branch and head into the target `run.pr.status` resolves, the
 workspace's base branch on its source repository as the dashboard proposes, and

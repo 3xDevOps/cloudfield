@@ -539,6 +539,9 @@ func (s *Server) runPRMerge(ctx context.Context, member domain.MemberID, raw jso
 	if (p.Repository == "") != (p.Number == 0) {
 		return nil, invalidParams("repository and number must be given together")
 	}
+	if p.CloseSession && p.ExpectedBase == "" {
+		return nil, invalidParams("close_session requires expected_base")
+	}
 	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
 	if err != nil {
 		return nil, rpcError(err)
@@ -554,9 +557,19 @@ func (s *Server) runPRMerge(ctx context.Context, member domain.MemberID, raw jso
 		}
 		p.Repository, p.Number = prs[0].Repository, prs[0].Number
 	}
-	merged, err := call.native.MergePR(ctx, call.execution, runrepo.PRMergeRequest{Repository: p.Repository, Number: p.Number, Method: p.Method, ExpectedHead: p.ExpectedHead, ExpectedLogin: p.ExpectedLogin, ExpectedBase: p.ExpectedBase})
+	merged, err := call.native.MergePR(ctx, call.execution, runrepo.PRMergeRequest{Repository: p.Repository, Number: p.Number, Method: p.Method, ExpectedHead: p.ExpectedHead, ExpectedLogin: p.ExpectedLogin, ExpectedBase: p.ExpectedBase, RequireOpen: p.CloseSession})
 	if merged.PullRequest != nil {
 		s.recordPR(ctx, call, merged.PullRequest, false)
 	}
-	return protocol.RunPRMergeResult{Repo: p.Repo, Identity: merged.Identity, AccountMemberID: string(call.account), PullRequest: publicPR(merged.PullRequest), Merged: merged.PullRequest != nil && merged.PullRequest.State == "merged", Output: runrepo.FailureOutput(merged.Output, err), Error: repoError(err)}, nil
+	result := protocol.RunPRMergeResult{Repo: p.Repo, Identity: merged.Identity, AccountMemberID: string(call.account), PullRequest: publicPR(merged.PullRequest), Merged: merged.PullRequest != nil && merged.PullRequest.State == "merged", Output: runrepo.FailureOutput(merged.Output, err), Error: repoError(err)}
+	if p.CloseSession && result.Merged {
+		if err != nil {
+			result.CloseError = "the merge command returned an error: " + repoError(err)
+		} else if closeErr := s.closeAfterPRMerge(ctx, member, call, result.PullRequest, p.ExpectedHead); closeErr != nil {
+			result.CloseError = closeErr.Error()
+		} else {
+			result.SessionClosed = true
+		}
+	}
+	return result, nil
 }

@@ -1042,6 +1042,13 @@ func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain
 	return s.closeByMember(ctx, run, humanClose(outcome, actor))
 }
 
+func (s *Scheduler) CloseMergedReview(ctx context.Context, run *domain.Run, actor domain.MemberID, clean func(context.Context, domain.RunID, string) (bool, error)) error {
+	spec := humanClose(domain.RunMerged, actor)
+	spec.mergedReview = run
+	spec.cleanCheckout = clean
+	return s.closeByMember(ctx, run.ID, spec)
+}
+
 // CloseRunAnyway is CloseRun for a person shown bootError, the session's
 // cleanup error naming a failed boot of its stopped VM to commit its work,
 // or a sleeping session's loadErr. While the session still holds that
@@ -1083,6 +1090,19 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 			return err
 		}
 	}
+	if expected := spec.mergedReview; expected != nil {
+		current, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			return err
+		}
+		if !current.Status.Live() || !current.AwaitsReview(false) || current.Review != expected.Review ||
+			current.NeedKey() != expected.NeedKey() || current.MemberID != expected.MemberID ||
+			current.Protected || current.AdoptionNeeded || current.LastCommit != expected.LastCommit ||
+			len(current.Extras) != 0 {
+			return ErrReviewNotReported
+		}
+		return nil
+	}
 	if !spec.reportedOnly {
 		return nil
 	}
@@ -1113,6 +1133,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	entry := s.runs[run]
 	s.mu.Unlock()
 	if entry == nil {
+		if spec.mergedReview != nil {
+			return ErrReviewNotReported
+		}
 		// The hold is let go before an owner adopted here is locked.
 		heldCtx, release, err := s.holdRun(ctx, run)
 		if err != nil {
@@ -1233,6 +1256,10 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 		status, workspace = fresh.Status, fresh.WorkspaceID
 	}
+	if spec.mergedReview != nil && (!live || !status.Live() || entry.retained || !entry.launchMode.Interactive() || entry.paused || entry.destroyPending || entry.finalizing) {
+		s.mu.Unlock()
+		return ErrReviewNotReported
+	}
 	if live && entry.closesOverBootError() && spec.acknowledged == entry.cleanupError {
 		s.mu.Unlock()
 		if err := s.giveUpCapture(ctx, entry); err != nil {
@@ -1330,6 +1357,20 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	return s.closeLiveLocked(ctx, entry, status, workspace, cid, mode, alreadyPaused, spec)
 }
 
+func (s *Scheduler) resumeAfterMergeCheck(ctx context.Context, entry *supervised, checkErr error) error {
+	s.mu.Lock()
+	paused := entry.paused
+	s.mu.Unlock()
+	if !paused {
+		return checkErr
+	}
+	if err := s.cfg.Runtime.Resume(context.WithoutCancel(ctx), entry.containerID); err != nil {
+		return errors.Join(checkErr, fmt.Errorf("scheduler: resume session after merge check: %w", err))
+	}
+	s.setPaused(entry, false)
+	return checkErr
+}
+
 // closeLiveLocked: a TUI pause failure takes the headless stop-and-destroy
 // path. The caller holds entry.lifecycleMu and passes the status, container
 // and pause state it read under s.mu.
@@ -1348,7 +1389,29 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 		if err := s.endAsleepVM(ctx, entry); err != nil {
 			return err
 		}
+		pausedForMerge := false
+		if spec.mergedReview != nil {
+			if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
+				return fmt.Errorf("scheduler: pause session for merge check: %w", err)
+			}
+			// Marked paused so the terminal stop below resumes the container
+			// first: a process in a frozen container cannot be signalled.
+			s.setPaused(entry, true)
+			pausedForMerge = true
+			clean, err := spec.cleanCheckout(ctx, run, spec.mergedReview.LastCommit)
+			if !clean || err != nil {
+				if err == nil {
+					err = fmt.Errorf("%w: checkout has changes or no longer matches the merged commit", ErrInvalidTransition)
+				}
+				return s.resumeAfterMergeCheck(ctx, entry, err)
+			}
+		}
 		if err := s.prepareDevelopmentClose(ctx, run); err != nil {
+			if pausedForMerge {
+				reopenCtx := context.WithoutCancel(ctx)
+				return errors.Join(s.resumeAfterMergeCheck(ctx, entry, err),
+					s.reopenDevelopment(reopenCtx, run), s.resumeDevelopmentBrowser(reopenCtx, run, cid))
+			}
 			return err
 		}
 		// Detach before committing so no PTY client can continue typing while
@@ -1359,7 +1422,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 		// running" through a sleep, which stops its driver too.
 		s.acp.ended(run)
 		s.cfg.PTY.StopSessionsWithPrefix(context.WithoutCancel(ctx), string(ptyhost.RunShellSession(run, "")))
-		paused := alreadyPaused
+		paused := alreadyPaused || pausedForMerge
 		if !paused {
 			if err := s.cfg.Runtime.Pause(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 				slog.Warn("scheduler: pause closed TUI run", "run", run, "error", err)
@@ -1373,12 +1436,17 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 					return errors.Join(err, s.restoreAfterCloseFailure(ctx, entry, alreadyPaused))
 				}
 			}
-			msg := "wip: "
-			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
-				msg = completedCommitPrefix
+			var identity string
+			if spec.mergedReview != nil {
+				identity = spec.mergedReview.LastCommit
+			} else {
+				msg := "wip: "
+				if outcome == domain.RunMerged || outcome == domain.RunCompleted {
+					msg = completedCommitPrefix
+				}
+				res := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
+				identity = finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			}
-			res := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
-			identity := finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			s.mu.Lock()
 			if s.runs[run] == entry {
 				entry.evidenceIdentity = identity

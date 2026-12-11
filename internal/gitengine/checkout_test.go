@@ -624,3 +624,40 @@ func TestPublishRefusesABranchTheWorkspaceCannotRead(t *testing.T) {
 		t.Fatal("the session branch names the new commit")
 	}
 }
+
+func TestCleanCheckoutAtRequiresTheSameCommitAndNoChanges(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	base := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	checkout, _, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-clean", base, "main", "a task", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool, commit string) {
+		t.Helper()
+		if clean, err := e.CleanCheckoutAt(ctx, "run-clean", commit); clean != want || err != nil {
+			t.Fatalf("CleanCheckoutAt(%q) = %v, %v; want %v", commit, clean, err, want)
+		}
+	}
+	check(true, base)
+	check(false, "")
+	path := filepath.Join(checkout, "untracked.txt")
+	if err := os.WriteFile(path, []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(false, base)
+	runCheckoutGit(t, checkout, "add", "untracked.txt")
+	check(false, base)
+	runCheckoutGit(t, checkout, "reset", "--hard", base)
+	check(true, base)
+	tracked := runCheckoutGit(t, checkout, "ls-files")
+	if err := os.WriteFile(filepath.Join(checkout, tracked), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(false, base)
+}

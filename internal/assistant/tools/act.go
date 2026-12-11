@@ -196,6 +196,9 @@ func (s *Server) summarizePRMerge(ctx context.Context, req protocol.Request, c *
 	}
 	c.Summary = fmt.Sprintf("Merge (%s) %s of session %s (%q)%s at %.7s into %s; %s", cmp.Or(p.Method, "default"), pr, p.RunID, runLabel(run), commaAfter(ownedBy(c)),
 		p.ExpectedHead, cmp.Or(truncate(p.ExpectedBase), "its base"), blockers)
+	if p.CloseSession {
+		c.Summary += "; close the session if the merge is confirmed and the close checks pass"
+	}
 	return nil
 }
 
