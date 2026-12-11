@@ -485,11 +485,14 @@ describe('saved launch draft', () => {
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('Alice private draft')
   })
 
-  it('keeps a draft in memory on the Android app\'s gateway and removes its browser copy', () => {
+  it.each([
+    ['the Android app\'s', androidCaps],
+    ['on a named port', { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }],
+  ])('keeps a draft in memory on a gateway %s and removes its browser copy', (_, caps) => {
     const saved = draft()
     const key = 'aether.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
-    useStore.getState().setCapabilities(androidCaps)
+    useStore.getState().setCapabilities(caps)
     useStore.getState().setIdentityKey('server/alice')
 
     expect(useStore.getState().launchDraft).toBeNull()
