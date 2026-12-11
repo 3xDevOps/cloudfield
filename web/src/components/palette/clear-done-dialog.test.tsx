@@ -216,13 +216,13 @@ describe('release confirmation dialog', () => {
       runs: { retained: toRecord(run({ id: 'retained', status: 'completed', container_retained_until: '2030-02-03T04:05:06Z' })) },
     })
     const view = render(<ReleaseFinishedDialog />)
-    expect(screen.getByText(/the sessions cannot be reopened/)).toBeDefined()
+    expect(screen.getByText(/the sessions cannot be reopened\. Checkouts, homes/)).toBeDefined()
     view.unmount()
     const { info } = useStore.getState()
     onTestFinished(() => { useStore.setState({ info }) })
     useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } })
     render(<ReleaseFinishedDialog />)
-    expect(screen.getByText(/Resume then starts a new sandbox/)).toBeDefined()
+    expect(screen.getByText(/Resume then starts a new sandbox on a session's branch\. Checkouts, homes/)).toBeDefined()
   })
 
   it('says so when no finished run keeps its container', () => {
