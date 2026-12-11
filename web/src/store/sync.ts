@@ -3,7 +3,7 @@ import { api, ApiError, type Api, type ApiErrorData } from '@/lib/api'
 import { edgeHost, errorSentence } from '@/lib/format'
 import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
-import { allowSnapshot, clearSnapshot, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
+import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import { redirectRoute } from '@/lib/url-state'
 import type {
   CoordMessageAckedPayload,
@@ -941,6 +941,7 @@ async function probeGateway(
   if (signal.aborted) return null
   // Classifying a hydration failure needs to know which gateway serves the page.
   store.getState().setCapabilities(capabilities)
+  if (keptInBrowser(store.getState()) === false) forgetTerminalHistory()
   try {
     if (!capabilities.local?.includes('link.status')) return null
     const status = await client.localLinkStatus()
