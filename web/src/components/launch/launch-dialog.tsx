@@ -3,7 +3,7 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } fr
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
-import { launchDraftLinkStatusPending, type LaunchDraft } from '@/components/launch/draft'
+import { launchDraftGatewayPending, type LaunchDraft } from '@/components/launch/draft'
 import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
 import { agentLabel } from '@/components/launch/modes'
@@ -70,7 +70,6 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [last] = useState(() => (window.matchMedia(mobileScreen).matches ? lastSession(useStore.getState()) : undefined))
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const workspaces = useStore((s) => s.workspaces)
-  const linkStatus = useStore((s) => s.linkStatus)
   const suggestedWorkspace = last?.workspace_id && workspaces[last.workspace_id] ? last.workspace_id : activeWorkspace
   const workspaceID = pickedWorkspace
     ? workspaces[pickedWorkspace] ? pickedWorkspace : activeWorkspace
@@ -289,7 +288,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, reopened, launchDraftError, linkStatus])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, reopened, launchDraftError])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -462,12 +461,12 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         <Callout
           tone="failed"
           role="alert"
-          title={launchDraftError === launchDraftLinkStatusPending ? 'Draft recovery is waiting for the local gateway.' : 'Your saved launch draft could not be read or saved.'}
-          actions={<Button type="button" size="sm" variant="secondary" onClick={clearLaunchDraftError}>{launchDraftError === launchDraftLinkStatusPending ? 'Continue in memory' : 'Start a new draft'}</Button>}
+          title={launchDraftError === launchDraftGatewayPending ? 'Draft recovery is waiting for the gateway.' : 'Your saved launch draft could not be read or saved.'}
+          actions={<Button type="button" size="sm" variant="secondary" onClick={clearLaunchDraftError}>{launchDraftError === launchDraftGatewayPending ? 'Continue in memory' : 'Start a new draft'}</Button>}
         >
           {launchDraftError}
-          {launchDraftError === launchDraftLinkStatusPending
-            ? ' The current form stays in memory until the link check finishes.'
+          {launchDraftError === launchDraftGatewayPending
+            ? ' A reload would lose this form until it answers.'
             : ' Start a new draft to replace the unreadable saved data.'}
         </Callout>
       )}

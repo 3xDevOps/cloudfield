@@ -1820,7 +1820,12 @@ Removal also repairs the selection and open route before any refresh awaits.
   hidden, `saveSnapshot` (`src/lib/snapshot-cache.ts`) writes the
   workspaces, sessions, members, server info and capabilities to
   `localStorage` (`aether.snapshot.v1:<origin>`; contents and deletion in
-  [privacy.md](privacy.md#what-the-app-stores-on-the-phone)). `connect`
+  [privacy.md](privacy.md#what-the-app-stores-on-the-phone)). It deletes
+  the entry instead while the capabilities are unknown or name the Android
+  app's gateway, which lists `link.status` without `link.repo`
+  (`androidGateway` in `src/lib/capability.ts`): another app could serve
+  script from that gateway's fixed loopback port. How the server is linked,
+  directly or through an edge, plays no part. `connect`
   calls `paintSnapshot` first, on a cold start only (a reconnect to another
   server never repaints the last one): it fills the store, sets `hydrated` and
   `staleSince` (the save time), and seeds `identityKey` so hydration treats a
@@ -1849,7 +1854,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   calls `refuseSnapshot`: it deletes the saved entry and blocks every save
   until a hydration succeeds. On a painted snapshot it also shows the
   connection error instead. A rejected link token does the same and shows
-  the expired-link page as before.
+  the expired-link page as before. Switching servers calls it before the
+  reload, whose `pagehide` save would otherwise leave this server's state
+  for the next one to paint under its error.
 - **Resuming from the pocket also reconnects without an event.**
   `connectEvents` runs a 5 s watchdog; a tick more than 15 s late while the
   tab is visible means the page was frozen, and it replaces the socket like
@@ -3443,9 +3450,14 @@ the same browser profile restores a collapsed draft and offers the closed
 ones. Tabs in that profile share the closed drafts: each change starts from
 the stored list, and a tab shows another tab's changes once it changes the
 list itself or reloads. Another device, browser
-profile or the desktop app has separate storage. Edge-linked gateways keep
-the draft in memory only because another app could serve script from the
-gateway's loopback port. A read error is shown; the current form is kept in
+profile or the desktop app has separate storage. The desktop app's gateway
+gets a new port each launch, so no page can read what an earlier launch
+saved, and the app deletes all `localStorage` when it starts. The
+Android app's gateway (Edge mode) keeps the draft in memory only, because
+another app could serve script from its fixed loopback port. Until the
+gateway's capabilities arrive, the form keeps the draft in memory; when the
+signed-in member is known before them, it also says it is waiting for the
+gateway. A read error is shown; the current form is kept in
 memory until the user starts a fresh draft. Clearing site data removes it. A
 successful launch clears the draft; a failed launch keeps it. Collapsing
 during launch keeps the pending request, so reopening does not launch twice.

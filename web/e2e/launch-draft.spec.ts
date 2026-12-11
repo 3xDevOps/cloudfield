@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures'
-import { keepSavedState, memberID, seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace } from './harness/setup'
 
 test('outside clicks discard blank drafts and preserve drafts with tasks', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -7,7 +7,6 @@ test('outside clicks discard blank drafts and preserve drafts with tasks', async
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   aether.installClaudeACPMock(await memberID(alice))
-  await keepSavedState(page)
 
   await page.goto(alice.url)
   const nav = page.getByRole('navigation', { name: 'Cloudfield' })
@@ -78,7 +77,6 @@ test('X keeps the form as a closed draft that New session offers to restore', as
   aether.installClaudeACPMock(await memberID(alice))
   const task = 'Add retry with backoff to the webhook sender and cover the timeout path with a test'
 
-  await keepSavedState(page)
   await page.goto(alice.url)
   const open = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' })
   const dialog = page.getByRole('dialog', { name: 'New session' })
@@ -89,9 +87,7 @@ test('X keeps the form as a closed draft that New session offers to restore', as
 
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toBeHidden()
-  const linkChecked = page.waitForResponse((response) => response.url().includes('link.status'))
   await page.reload()
-  await linkChecked
   await open.click()
   await expect(dialog.getByLabel('Task')).toHaveValue('')
   await expect(dialog.getByText(task)).toBeVisible()

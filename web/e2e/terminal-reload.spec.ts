@@ -4,13 +4,11 @@
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { keepSavedState, memberID, seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker daemon')
 
 test.use({ viewport: { width: 1600, height: 1000 }, hasTouch: false })
-
-test.beforeEach(({ page }) => keepSavedState(page))
 
 test('a reload keeps the session terminal under this tab and sends it one size', async ({ page, aether }) => {
   const alice = await aether.member('alice')

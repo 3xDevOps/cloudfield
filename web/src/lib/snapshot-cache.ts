@@ -1,3 +1,4 @@
+import { androidGateway, capability } from '@/lib/capability'
 import type { GatewayCapabilities, MemberList, Run, ServerInfo, Workspace } from '@/lib/types'
 import type { RootStore } from '@/store'
 import type { RunsLeft, SubsessionsLeft } from '@/store/runs'
@@ -25,8 +26,8 @@ function key(): string {
 
 const refused = new WeakSet<RootStore>()
 
-/** Access was refused: the saved entry goes, and nothing is saved again
- * until a live load succeeds. */
+/** Access was refused or the page is leaving for another server: the saved
+ * entry goes, and nothing is saved again until a live load succeeds. */
 export function refuseSnapshot(store: RootStore): void {
   refused.add(store)
   clearSnapshot()
@@ -51,9 +52,10 @@ export function saveSnapshot(store: RootStore): void {
   if (refused.has(store) || !s.info || !s.identityKey || !s.hydrated) return
   // A kill or close the server has not confirmed would read as done after a restart.
   if (Object.keys(s.deletingRuns).length > 0 || Object.values(s.runs).some((r) => r.stateChangedAtPredicted)) return
-  // The Edge gateway listens on a fixed loopback port that another app can
-  // squat and serve script that would read what is saved here.
-  if (s.linkStatus?.edge_url) {
+  // Nothing is saved until the gateway is known not to be the Android app's:
+  // that one listens on a fixed loopback port that another app can squat and
+  // serve script that would read what is saved here.
+  if (s.capabilities === null || androidGateway(capability(s.capabilities))) {
     clearSnapshot()
     return
   }
