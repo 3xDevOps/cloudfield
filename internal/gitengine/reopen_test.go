@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,6 +137,47 @@ func TestReopenBuildsOnTheBranchTipAndKeepsTheForkPoint(t *testing.T) {
 	}
 }
 
+// A server killed while it puts a reopened checkout on its branch leaves no
+// checkout at the checkout's path: the reopen after its restart makes a
+// whole one again instead of reusing what was half made.
+func TestAReopenCutShortByACrashIsMadeAgain(t *testing.T) {
+	s := newEndedSession(t, "run-crashed")
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	crashed := filepath.Join(dir, "checkouts")
+	// A copy of the checkouts as they are when the clone is put on its
+	// branch is what a server killed right then leaves.
+	script := "#!/bin/sh\n" +
+		"case \" $* \" in *\" checkout -B \"*) [ -e '" + crashed + "' ] || cp -a '" + s.e.cfg.CheckoutsDir + "' '" + crashed + "';; esac\n" +
+		"exec '" + gitBin + "' \"$@\"\n"
+	wrapper := filepath.Join(dir, "git")
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.e.cfg.GitPath = wrapper
+	s.reopen(t)
+	if _, err = os.Stat(crashed); err != nil {
+		t.Fatalf("the reopen never put a clone on its branch: %v", err)
+	}
+
+	restarted, err := newConfiguredEngine(Config{ReposDir: s.e.cfg.ReposDir, CheckoutsDir: crashed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if leftovers, _ := filepath.Glob(filepath.Join(crashed, "*"+reopenStaging)); len(leftovers) != 0 {
+		t.Errorf("the restart left the unfinished reopen %v", leftovers)
+	}
+	s.e = restarted
+	if got := s.reopen(t); got.How != ReopenAtTip {
+		t.Fatalf("reopen after the crash = %+v, want a new checkout at the tip", got)
+	}
+	s.checkedOut(t, s.commit)
+}
+
 func TestReopenOfAMovedBranchStartsAtItsNewTip(t *testing.T) {
 	s := newEndedSession(t, "run-moved")
 	pushed := commitOn(t, s.repo, s.commit, s.run.Branch, "pushed.txt")
@@ -206,7 +248,7 @@ func TestReopenTakesEveryRepositoryOrNone(t *testing.T) {
 	}
 	s.run.Extras[0].Branch = branch
 	got, err := s.e.ReopenRunCheckout(ctx, &s.run, nil, false)
-	if err != nil || len(got) != 2 || got[0].At != s.commit || got[1] != (ReopenedCheckout{Key: key, How: ReopenAtTip, At: s.fork}) {
+	if err != nil || len(got) != 2 || got[0].At != s.commit || got[1] != (ReopenedCheckout{Key: key, How: ReopenAtTip, Path: extra, At: s.fork}) {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want both repositories at their tips", got, err)
 	}
 	if head := runCheckoutGit(t, extra, "rev-parse", "--abbrev-ref", "HEAD"); head != branch {

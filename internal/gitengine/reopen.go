@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -31,14 +33,19 @@ const (
 	ReopenAtForkPoint ReopenHow = "fork_point"
 )
 
-// ReopenedCheckout is what ReopenRunCheckout did for the checkout of Key. At
-// is the commit a new checkout starts at, and Published the last commit
-// the session published, when its history records one.
+// ReopenedCheckout is what ReopenRunCheckout did for the checkout of Key at
+// Path. At is the commit a new checkout starts at, and Published the last
+// commit the session published, when its history records one.
 type ReopenedCheckout struct {
 	Key           domain.RunID
 	How           ReopenHow
+	Path          string
 	At, Published string
 }
+
+// reopenStaging is the suffix of the folder beside a checkout that a reopen
+// clones into, so the checkout's own path only ever holds a whole checkout.
+const reopenStaging = ".reopen"
 
 // Reopened is what ReopenRunCheckout did for each repository of a session,
 // its main repository first.
@@ -87,7 +94,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	if kept {
-		return ReopenedCheckout{Key: r.Key, How: ReopenReused}, nil
+		return ReopenedCheckout{Key: r.Key, How: ReopenReused, Path: checkout}, nil
 	}
 	if err = e.checkBranchName(ctx, r.Branch); err != nil {
 		return ReopenedCheckout{}, err
@@ -113,11 +120,22 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		if !isRunBranch(r.BaseBranch) {
 			meta.Cut = cmp.Or(readRefBestEffort(ctx, e, repo, "refs/heads/"+r.BaseBranch), r.BaseCommit)
 		}
-		if err = os.Mkdir(checkout, 0o700); err == nil || errors.Is(err, fs.ErrExist) {
-			err = e.writeRunMeta(r.Key, meta)
+		if err = e.writeRunMeta(r.Key, meta); err == nil {
+			if err = os.Mkdir(checkout, 0o700); errors.Is(err, fs.ErrExist) {
+				err = nil
+			}
 		}
-	} else if err = e.cloneCheckout(ctx, r.WorkspaceID, repo, checkout, copyObjects); err == nil {
-		err = e.checkOutAt(ctx, r.Key, checkout, at, origin, meta)
+	} else {
+		staging := checkout + reopenStaging
+		if err = e.cloneCheckout(ctx, r.WorkspaceID, repo, staging, copyObjects); err == nil {
+			err = e.checkOutAt(ctx, r.Key, staging, at, origin, meta)
+		}
+		if err == nil {
+			err = os.Rename(staging, checkout)
+		}
+		if err != nil {
+			_ = os.RemoveAll(staging)
+		}
 	}
 	if err != nil {
 		_ = os.RemoveAll(checkout)
@@ -126,7 +144,18 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		}
 		return ReopenedCheckout{}, fmt.Errorf("gitengine: reopen the checkout of session %s: %w", r.Key, err)
 	}
-	return ReopenedCheckout{Key: r.Key, How: how, At: at, Published: published}, nil
+	return ReopenedCheckout{Key: r.Key, How: how, Path: checkout, At: at, Published: published}, nil
+}
+
+// removeReopenStaging removes what a server stopped during a reopen left in
+// the folders it clones into. It runs at start, before any reopen.
+func (e *Engine) removeReopenStaging() {
+	staged, _ := filesIn(e.cfg.CheckoutsDir, func(name string) bool { return strings.HasSuffix(name, reopenStaging) })
+	for _, dir := range staged {
+		if err := os.RemoveAll(dir); err != nil {
+			slog.Warn("gitengine: cannot remove an unfinished reopen", "path", dir, "error", err)
+		}
+	}
 }
 
 // keptCheckout reports whether key's checkout is still there: its

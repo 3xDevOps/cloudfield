@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // buildTimeout bounds the build of a new sandbox for a session made before,
@@ -249,6 +250,8 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
 	case entry.startErr != "" && ctx.Value(unattendedWake{}) != nil:
 		refused = fmt.Errorf("the session's sandbox did not start, and Cloudfield does not start it on its own again; resume the session to try again: %s", entry.startErr)
+	case entry.startErr != "" && ctx.Value(resuming{}) == nil:
+		refused = fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, entry.startErr)
 	}
 	if refused != nil {
 		s.mu.Unlock()
@@ -393,6 +396,13 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return fmt.Errorf("record the checkout: %w", err)
 	}
+	// The checkout sweep forgets the path of a checkout it removed.
+	if run.Worktree == "" {
+		if err = s.cfg.Store.SetRunCheckout(ctx, run.ID, reopened[0].Path, run.Branch); err != nil {
+			return fmt.Errorf("record the checkout: %w", err)
+		}
+		run.Worktree = reopened[0].Path
+	}
 	runtime.Step(ctx, "checkout")
 	if err = context.Cause(ctx); err != nil {
 		return err
@@ -472,15 +482,18 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		return err
 	}
 	if err = s.cfg.Git.StartDiffWatch(ctx, run.WorkspaceID, run.ID); err != nil {
-		_ = driver.Stop(context.WithoutCancel(ctx), run.ID)
+		s.stopKeepingHeld(context.WithoutCancel(ctx), driver, run.ID)
 		return s.failContainer(ctx, entry, cid, "start diff watch", err)
 	}
 	s.mu.Lock()
 	if entry.killStandsLocked() || context.Cause(ctx) != nil {
 		s.mu.Unlock()
 		s.cfg.Git.StopDiffWatch(run.ID)
-		_ = driver.Stop(context.WithoutCancel(ctx), run.ID)
+		s.stopKeepingHeld(context.WithoutCancel(ctx), driver, run.ID)
 		return s.failContainer(ctx, entry, cid, "start the sandbox", cmp.Or(context.Cause(ctx), errKillRequested))
+	}
+	if entry.endedBefore != nil {
+		s.supersedeReport(ctx, run.ID)
 	}
 	entry.gone, entry.starting, entry.endedBefore = false, nil, nil
 	entry.quietFrom = time.Now().UTC()
@@ -501,6 +514,37 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	s.leaveIfRevoked(ctx, entry, run)
 	return nil
+}
+
+// stopKeepingHeld stops the agent of a build that does not finish without
+// letting go of the messages held for run's session, which Stop reports
+// unsent: the session stays open, and its next start delivers them, or its
+// end reports them.
+func (s *Scheduler) stopKeepingHeld(ctx context.Context, driver AgentDriver, run domain.RunID) {
+	s.parkedMu.Lock()
+	held := s.parked[run]
+	delete(s.parked, run)
+	s.parkedMu.Unlock()
+	_ = driver.Stop(ctx, run)
+	if held == nil {
+		return
+	}
+	s.parkedMu.Lock()
+	if later := s.parked[run]; later != nil {
+		held.prompts = append(held.prompts, later.prompts...)
+	}
+	s.parked[run] = held
+	s.parkedMu.Unlock()
+}
+
+// supersedeReport retires the final report of run's session once the start
+// of its new sandbox no longer fails, so its agent can report again.
+func (s *Scheduler) supersedeReport(ctx context.Context, run domain.RunID) {
+	if reports, ok := s.cfg.Store.(store.CoordTerminalReportStore); ok {
+		if err := reports.SupersedeCoordTerminalReport(ctx, run); err != nil {
+			slog.Warn("scheduler: supersede the resumed session's last report", "run", run, "error", err)
+		}
+	}
 }
 
 // startFailed leaves entry's session with no sandbox after a build that
@@ -553,6 +597,9 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 			if _, err := s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, boot, nil); err != nil {
 				slog.Warn("scheduler: recovery: record the message the agent started with", "run", r.ID, "message", boot, "error", err)
 			}
+		}
+		if sc.EndedBefore != nil {
+			s.supersedeReport(ctx, r.ID)
 		}
 		sc.Starting, sc.EndedBefore = nil, nil
 		if err := s.writeSidecar(*sc); err != nil {

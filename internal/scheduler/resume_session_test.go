@@ -326,6 +326,10 @@ func TestCloseAfterAFailedStartWritesBackTheEarlierStatus(t *testing.T) {
 	t.Parallel()
 	e, ended := endedWithNoSandbox(t)
 	ctx := t.Context()
+	report := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: ended.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "success-1"}
+	if err := e.db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatal(err)
+	}
 	failedStart(t, e, ended.ID)
 	if err := e.sched.CloseRun(ctx, ended.ID, e.member.ID, domain.RunAbandoned); err != nil {
 		t.Fatalf("CloseRun: %v", err)
@@ -339,6 +343,9 @@ func TestCloseAfterAFailedStartWritesBackTheEarlierStatus(t *testing.T) {
 	e.sched.mu.Unlock()
 	if _, statErr := os.Stat(e.sched.sidecarPath(ended.ID)); entry != nil || !os.IsNotExist(statErr) {
 		t.Fatalf("after the close: record %v, record file %v; want neither", entry, statErr)
+	}
+	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt != nil {
+		t.Fatalf("final report after the close = %+v, %v; want it still the session's", got, err)
 	}
 }
 
@@ -488,4 +495,124 @@ func TestOnlyAPersonsPauseOutlivesTheSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	persons("after the server paused it for disk", false)
+}
+
+// A close that keeps the sandbox frozen is no person's pause: a session
+// resumed in it after a restart is not left paused, so mail still wakes it.
+func TestAKeptFrozenSandboxResumedAfterARestartIsNotPaused(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "frozen kept sandbox")
+	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunMerged)
+	if sc, err := e.sched.readSidecar(run.ID); err != nil || !sc.Retained || !sc.Paused || sc.PersonPaused {
+		t.Fatalf("record after the close = %+v, %v; want the sandbox kept frozen", sc, err)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatalf("Close scheduler: %v", err)
+	}
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	t.Cleanup(func() { _ = s2.Close() })
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatalf("recoverRuns: %v", err)
+	}
+	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Relaunch: %v", err)
+	}
+	s2.mu.Lock()
+	persons := s2.runs[run.ID].personPaused
+	s2.mu.Unlock()
+	if sc, err := s2.readSidecar(run.ID); persons || err != nil || sc.PersonPaused {
+		t.Fatalf("after the resume: a person's pause %v, record %+v, %v; want none", persons, sc, err)
+	}
+}
+
+// A wake after a kept frozen sandbox did not start thaws that sandbox with
+// the agent it kept: starting the container again would run its first task
+// again. A wake whose reattach fails freezes it again, and one that works
+// leaves nothing of the end the resume reopened the session from.
+func TestAWakeAfterAFailedResumeThawsTheKeptSandbox(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.RunContainerTTL = time.Hour
+	})
+	ctx := t.Context()
+	run, container := e.launchFake(t, "thaw on wake")
+	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunMerged)
+	if err := e.sched.Close(); err != nil {
+		t.Fatalf("Close scheduler: %v", err)
+	}
+	rt := &resumeFailureRuntime{Runtime: e.rt, resumeErr: errors.New("runtime resume unavailable")}
+	s2 := e.newScheduler(t, rt, newFakePTY())
+	t.Cleanup(func() { _ = s2.Close() })
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatalf("recoverRuns: %v", err)
+	}
+	if _, err := s2.Relaunch(ctx, run.ID, e.member.ID); !errors.Is(err, rt.resumeErr) {
+		t.Fatalf("Relaunch error = %v, want the resume error", err)
+	}
+	container.mu.Lock()
+	kept := container.done
+	container.mu.Unlock()
+	process := func() (bool, string) {
+		container.mu.Lock()
+		defer container.mu.Unlock()
+		return container.done == kept, container.state
+	}
+	rt.resumeErr = nil
+
+	e.rt.mu.Lock()
+	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
+		return nil, errors.New("attach unavailable")
+	}
+	e.rt.mu.Unlock()
+	if err := s2.WakeRun(ctx, run.ID, e.member.ID); err == nil {
+		t.Fatal("a wake whose reattach fails succeeded")
+	}
+	if same, state := process(); !same || state != "paused" {
+		t.Fatalf("after a failed reattach: same process %v, state %q; want the kept process frozen again", same, state)
+	}
+
+	e.rt.mu.Lock()
+	e.rt.attachHook = nil
+	e.rt.mu.Unlock()
+	if err := s2.WakeRun(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("WakeRun: %v", err)
+	}
+	if same, state := process(); !same || state != "running" {
+		t.Fatalf("after the wake: same process %v, state %q; want the kept process thawed", same, state)
+	}
+	if sandbox := s2.Sandbox(run.ID); sandbox.State != protocol.SandboxAwake || sandbox.EndedBefore != "" {
+		t.Fatalf("sandbox after the wake = %+v; want it awake and no longer reopened from an end", sandbox)
+	}
+}
+
+// A session resumed in a new sandbox keeps its final report while that
+// sandbox does not start, and its agent may report again once a Retry
+// starts one.
+func TestTheFinalReportStandsUntilTheNewSandboxStarts(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	ctx := t.Context()
+	report := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: ended.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "success-1"}
+	if err := e.db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	failedStart(t, e, ended.ID)
+	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt != nil {
+		t.Fatalf("final report after the failed start = %+v, %v; want it still the session's", got, err)
+	}
+	if err := e.sched.Resume(ctx, ended.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, ended.ID)
+	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt == nil {
+		t.Fatalf("final report once the new sandbox started = %+v, %v; want it superseded", got, err)
+	}
 }

@@ -595,6 +595,7 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 	if c.exit != nil {
 		info.Exited, info.ExitCode = true, c.exit.Code
 	}
+	info.Paused = c.state == "paused"
 	c.mu.Unlock()
 	return info, nil
 }
@@ -975,7 +976,7 @@ func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, _ map[
 			return nil, err
 		}
 	}
-	did := gitengine.ReopenedCheckout{Key: run.ID, How: how, At: "tip-of-" + run.Branch}
+	did := gitengine.ReopenedCheckout{Key: run.ID, How: how, Path: g.checkoutPath(run.ID), At: "tip-of-" + run.Branch}
 	g.reopened = append(g.reopened, did)
 	return gitengine.Reopened{did}, nil
 }

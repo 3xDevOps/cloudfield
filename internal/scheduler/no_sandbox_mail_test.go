@@ -390,9 +390,8 @@ func TestAHeldMessageReachesTheEnhancedAgentOnceItsSandboxIsUp(t *testing.T) {
 	if _, settled := d.got("carry on"); settled {
 		t.Fatal("the message was settled while its session had no sandbox")
 	}
-	// As the sender's own call starts the build once the message is stored.
-	if err = e.sched.WakeRun(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("WakeRun: %v", err)
+	if err = e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
 	}
 	waitFor(t, "the held message settled", func() bool { _, settled := d.got("carry on"); return settled })
 	if sent, _ := d.got("carry on"); sent != nil {

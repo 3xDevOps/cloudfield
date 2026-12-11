@@ -1033,8 +1033,11 @@ func (d *Docker) Inspect(ctx context.Context, id ID) (ContainerInfo, error) {
 		ReadOnlyBinds: binds,
 		Fingerprint:   info.Container.Config.Labels[labelFingerprint],
 	}
-	if st := info.Container.State; st != nil && (st.Status == container.StateExited || st.Status == container.StateDead) {
-		out.Exited, out.ExitCode = true, st.ExitCode
+	if st := info.Container.State; st != nil {
+		out.Paused = st.Paused
+		if st.Status == container.StateExited || st.Status == container.StateDead {
+			out.Exited, out.ExitCode = true, st.ExitCode
+		}
 	}
 	return out, nil
 }

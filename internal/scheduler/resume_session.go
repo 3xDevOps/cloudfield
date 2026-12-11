@@ -343,6 +343,7 @@ func (s *Scheduler) resumeKept(ctx context.Context, old *domain.Run, entry *supe
 		entry.retained, entry.retainedUntil = false, nil
 		entry.destroyPending, entry.cleanupError = false, ""
 		entry.captureRetry, entry.captureWaived = cleanupRetry{}, false
+		entry.personPaused = false
 		if cause == nil {
 			entry.paused, entry.endedBefore = false, nil
 			entry.asleepSince, entry.wakeErr, entry.wakeErrSince, entry.loadErr = time.Time{}, nil, time.Time{}, ""
@@ -580,11 +581,6 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	s.archiveMu.Unlock()
 	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
 		slog.Warn("scheduler: end the resumed session's waits", "run", run, "error", err)
-	}
-	if reports, ok := s.cfg.Store.(store.CoordTerminalReportStore); ok {
-		if err = reports.SupersedeCoordTerminalReport(ctx, run); err != nil {
-			slog.Warn("scheduler: supersede the resumed session's last report", "run", run, "error", err)
-		}
 	}
 	if accountErr != nil {
 		s.sandboxGone(entry, nil)

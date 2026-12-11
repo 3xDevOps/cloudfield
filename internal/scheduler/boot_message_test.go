@@ -12,7 +12,8 @@ import (
 
 // A message that rode the command of a new sandbox's agent is recorded
 // delivered when the server restarts before the build settled it, so the
-// room, which sends again what a restart left queued, does not.
+// room, which sends again what a restart left queued, does not. The final
+// report of the session that build reopened no longer stands either.
 func TestTheBootMessageIsDeliveredOnceAcrossARestart(t *testing.T) {
 	t.Parallel()
 	e, ended := endedWithNoSandbox(t)
@@ -37,7 +38,12 @@ func TestTheBootMessageIsDeliveredOnceAcrossARestart(t *testing.T) {
 	if _, err := e.db.MarkRoomMessageAwaiting(ctx, m.ID, store.CauseSandbox); err != nil {
 		t.Fatal(err)
 	}
+	report := &store.CoordReport{WorkspaceID: ended.WorkspaceID, RunID: ended.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "success-1"}
+	if err := e.db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatal(err)
+	}
 	sc.Starting = &startIntent{Step: protocol.SandboxStepConversation, Agent: true, Boot: m.ID}
+	sc.EndedBefore = endedAs(ended)
 	if err := e.sched.writeSidecar(sc); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +54,9 @@ func TestTheBootMessageIsDeliveredOnceAcrossARestart(t *testing.T) {
 	}
 	if got, err := e.db.GetRoomMessage(ctx, m.ID); err != nil || got.State != store.RoomMessageSent || got.AgentDelivery != store.AgentDelivered {
 		t.Fatalf("after the restart the boot message is %+v, %v; want it sent and delivered", got, err)
+	}
+	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt == nil {
+		t.Fatalf("final report after the restart = %+v, %v; want it superseded", got, err)
 	}
 }
 

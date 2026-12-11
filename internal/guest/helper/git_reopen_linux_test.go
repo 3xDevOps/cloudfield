@@ -105,3 +105,32 @@ func TestAReopenedCheckoutBootsOnItsBranchTip(t *testing.T) {
 		t.Errorf("VMCheckout after the start = %+v, %v; want no head", id, err)
 	}
 }
+
+// A comparison from a snapshot an earlier VM of the session recorded still
+// answers on its next VM, whose own history starts empty: the server's
+// history holds that snapshot.
+func TestANewVMComparesFromASnapshotItsPredecessorRecorded(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.checkout, "before.txt"), []byte("before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := p.nextDiff(t, hasFile("before.txt")).Tree
+	// The next VM's data disk is new, and so is its history.
+	p.stop()
+	if err := os.RemoveAll(filepath.Join(p.guestDir, string(testRun)+".diffsnap")); err != nil {
+		t.Fatal(err)
+	}
+	p.serve(t, nil, []guest.CheckoutMount{{Key: string(testRun), Target: p.checkout}})
+	if err := os.WriteFile(filepath.Join(p.checkout, "after.txt"), []byte("after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.nextDiff(t, hasFile("after.txt"))
+	patch, err := p.host.RunPatch(ctx, testRun, gitengine.PatchRequest{From: before})
+	if err != nil || !strings.Contains(patch.Text, "after.txt") || strings.Contains(patch.Text, "before.txt") {
+		t.Fatalf("comparison from %s on the new VM = %+v, %v; want what changed since", before, patch, err)
+	}
+}
