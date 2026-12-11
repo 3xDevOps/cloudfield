@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -161,7 +162,9 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
 	s.parkedMu.Lock()
 	q := s.parked[run]
-	if q == nil || q.draining || len(q.prompts) == 0 {
+	// No command can carry a NUL byte: such a message waits for the agent's
+	// terminal, as one sent while it runs does.
+	if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
 		s.parkedMu.Unlock()
 		return "", "", func(bool) {}
 	}
