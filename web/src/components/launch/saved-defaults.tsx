@@ -51,7 +51,6 @@ export function SavedIssues({ issues, title }: { issues: LaunchDefaultIssue[]; t
 }
 
 /** Saves the account and fallback chosen here, which `choice` identifies; a launch never saves them on its own. */
-/** `saves` says what the button saves. */
 export function SaveAccountDefault({ choice, onSave, saves }: { choice: string; onSave: () => Promise<unknown>; saves: string }) {
   const [state, setState] = useState<{ busy: boolean; savedFor: string | null; error: string | null }>({ busy: false, savedFor: null, error: null })
   const save = () => {
