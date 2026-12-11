@@ -3846,9 +3846,11 @@ does not run its agent over ACP`. Every frame is JSON text.
    options, commands, the agent's `auth` status and `auth_methods`,
    `prompt_images`: whether the agent accepts ACP image content, and
    `steering`: whether `run.inject` with `steer: true` can join a running
-   turn, and `usage`: the agent's last reported context window use,
-   `{"used":53000,"size":200000}`, absent until it reports one). A refusal
-   carries `code` and `error` and closes 1008.
+   turn, `usage`: the agent's last reported context window use,
+   `{"used":53000,"size":200000}`, absent until it reports one, and
+   `plan`: the entries of the main agent's latest `plan` item since the
+   last `reset`, absent when there is none). A refusal carries `code` and
+   `error` and closes 1008.
 
    The replay is at most 200 items. When `after_seq` is 0, past the end of
    the log, or more than 200 items behind, the server sends the newest 200

@@ -451,6 +451,26 @@ func LastItem(log *Log, kind Kind) Item {
 	}
 }
 
+// lastPlan is the main agent's newest plan since the log's last reset, nil
+// when there is none or the log cannot be read.
+func lastPlan(log *Log) []PlanEntry {
+	for before := int64(math.MaxInt64); ; {
+		items, err := log.ReadBefore(before, 512)
+		if err != nil || len(items) == 0 {
+			return nil
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			switch it := items[i]; {
+			case it.Kind == KindReset:
+				return nil
+			case it.Kind == KindPlan && it.PlanParentID == "":
+				return it.Plan
+			}
+		}
+		before = items[0].Seq
+	}
+}
+
 // turnStop is the stop reason the prompt turn numbered turn ended with,
 // looked up after item since, ok false when the newest 2048 items of the log
 // hold no end of it there or the turn was the agent's own: the end of an

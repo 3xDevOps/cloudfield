@@ -405,7 +405,7 @@ export function activityLabel(item: SessionItem): string | undefined {
     case 'thought':
       return 'Thinking'
     case 'plan':
-      return 'Updated the plan'
+      return 'Updated the to-dos'
     default:
       return undefined
   }
