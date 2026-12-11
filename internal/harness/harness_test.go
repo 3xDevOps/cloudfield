@@ -639,6 +639,9 @@ func TestDefinitionProfileKeepsRegistryEnvironment(t *testing.T) {
 	if len(claude.EnvPassthrough) == 0 || len(claude.Env) == 0 {
 		t.Fatalf("claude declares no environment to carry: %+v", claude)
 	}
+	if claude.Env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] != "1" || claude.Env["CLAUDE_CODE_UPFRONT_TOOLS"] != "TaskCreate,TaskUpdate,TaskList,TaskGet" {
+		t.Fatalf("claude env %v does not turn on Claude Code's to-do tools and load them up front, so no session shows a plan", claude.Env)
+	}
 	override := Definition{
 		Name:         "claude",
 		TUIArgs:      []string{"claude-wrapper", TaskPlaceholder},
