@@ -371,6 +371,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if e.IsVMCheckout(run) {
 		return e.vmCommit(ctx, run, message, author, signingKey)
 	}
+	defer func() {
+		if markErr := e.recordDirCommit(run, err); markErr != nil {
+			err = errors.Join(err, markErr)
+		}
+	}()
 	// A checkout without its identity record still commits; everything it
 	// reaches then comes from the checkout.
 	var repo string

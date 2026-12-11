@@ -73,7 +73,8 @@ func (e *Engine) ForgetFinalTrees(run domain.RunID) error {
 
 func (e *Engine) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
 	// The session runs again, even when a watch below fails to start.
-	if err := errors.Join(e.ForgetFinalTrees(run), e.forgetReopen(run), e.eachExtra(run, false, e.forgetReopen)); err != nil {
+	if err := errors.Join(e.ForgetFinalTrees(run), e.forgetReopen(run), e.eachExtra(run, false, e.forgetReopen),
+		e.forgetKeptMarks(run), e.eachExtra(run, false, e.forgetKeptMarks)); err != nil {
 		return err
 	}
 	if err := e.startDiffWatch(ctx, workspace, run, false); err != nil {
@@ -190,7 +191,23 @@ func (e *Engine) PublishKeptBranch(ctx context.Context, run domain.RunID) error 
 }
 
 func (e *Engine) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {
-	return errors.Join(e.removeRunCheckout(ctx, run, true), e.eachExtra(run, true, func(key domain.RunID) error {
+	return e.removeCheckouts(ctx, run, true)
+}
+
+// DiscardRunCheckout removes the checkout of run and of each of its extra
+// repositories whatever they hold, and forgets why cleanup kept each.
+func (e *Engine) DiscardRunCheckout(ctx context.Context, run domain.RunID) error {
+	return e.removeCheckouts(ctx, run, false)
+}
+
+func (e *Engine) removeCheckouts(ctx context.Context, run domain.RunID, keep bool) error {
+	one := func(key domain.RunID) error {
+		if err := e.removeRunCheckout(ctx, key, keep); err != nil || keep {
+			return err
+		}
+		return e.forgetKeptMarks(key)
+	}
+	return errors.Join(one(run), e.eachExtra(run, true, func(key domain.RunID) error {
 		checkout, err := e.checkoutPath(key)
 		if err != nil {
 			return err
@@ -206,7 +223,7 @@ func (e *Engine) RemoveRunCheckout(ctx context.Context, run domain.RunID) error 
 				return nil
 			}
 		}
-		return e.removeRunCheckout(ctx, key, true)
+		return one(key)
 	}))
 }
 

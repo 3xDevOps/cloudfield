@@ -566,6 +566,27 @@ func (g *Git) Search(ctx context.Context, key, query string, regex, caseSensitiv
 	return out, reply.GetTruncated(), nil
 }
 
+// UncarriedWork is something a checkout holds that a commit of it cannot
+// carry: its Kind, its Name and the Commit it holds, if any. What a VM
+// sends is untrusted.
+type UncarriedWork struct{ Kind, Name, Commit string }
+
+// Uncarried lists what the checkout holds that a commit of it cannot carry.
+func (g *Git) Uncarried(ctx context.Context, key string) ([]UncarriedWork, error) {
+	reply, err := g.api.Uncarried(ctx, &guestpb.UncarriedRequest{Key: key})
+	if err != nil {
+		return nil, newerCallErr("uncarried", key, err, ErrGuestCheckOutdated)
+	}
+	out := make([]UncarriedWork, len(reply.GetWork()))
+	for i, w := range reply.GetWork() {
+		out[i] = UncarriedWork{Kind: truncate(w.GetKind()), Name: truncate(w.GetName()), Commit: truncate(w.GetCommit())}
+	}
+	return out, nil
+}
+
+// ErrGuestCheckOutdated reports a VM whose guest predates Uncarried.
+var ErrGuestCheckOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot look for work a commit cannot carry, such as a stash or another branch")
+
 // ErrGuestPathsOutdated reports a VM whose guest predates RenamePath and
 // RemovePath.
 var ErrGuestPathsOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot rename or delete files in the checkout. " +

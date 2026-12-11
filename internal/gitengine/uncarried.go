@@ -1,0 +1,475 @@
+package gitengine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// UncarriedWork is something a checkout holds that a commit of it cannot
+// carry.
+type UncarriedWork = guest.UncarriedWork
+
+const (
+	uncarriedStash         = "stash"
+	uncarriedBranch        = "branch"
+	uncarriedWorktree      = "worktree"
+	uncarriedDirtyWorktree = "dirty worktree"
+	uncarriedOperation     = "operation in progress"
+)
+
+const (
+	// maxUncarriedRefs bounds the entries under refs/heads one listing reads.
+	maxUncarriedRefs         = 1024
+	maxCheckoutStashLogBytes = 1 << 20
+	// maxUncarriedShown bounds what the reason to keep a checkout names.
+	maxUncarriedShown = 20
+)
+
+// uncarriedFile, in a session's store, holds what CheckUncarried last found
+// that a commit of the checkout cannot carry, or why it could not look:
+// cleanup keeps the checkout while it is there.
+const uncarriedFile = "uncarried"
+
+// checkoutOperations are the files git keeps in a git folder while a merge,
+// rebase, cherry-pick or revert is unfinished.
+var checkoutOperations = []struct{ file, name string }{
+	{"MERGE_HEAD", "a merge"},
+	{"rebase-merge", "a rebase"},
+	{"rebase-apply", "a rebase"},
+	{"CHERRY_PICK_HEAD", "a cherry-pick"},
+	{"REVERT_HEAD", "a revert"},
+	{"sequencer", "a cherry-pick or revert of several commits"},
+}
+
+// ListUncarried lists what key's checkout, a folder on this machine, holds
+// that a commit of it cannot carry and its HEAD does not reach: each stash,
+// each local branch other than HEAD's and each linked worktree at a commit
+// HEAD does not reach, each linked worktree inside the checkout whose files
+// differ from its HEAD, and each merge, rebase, cherry-pick or revert in
+// progress. Refs and records are read as inert data.
+func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]UncarriedWork, error) {
+	checkout, err := e.existingCheckoutPath(key)
+	if err != nil {
+		return nil, err
+	}
+	ref, head, err := e.checkoutHEADRef(checkout)
+	if err != nil {
+		return nil, err
+	}
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return nil, err
+	}
+	if err = e.untilChecked(ctx, key, func() error {
+		_, readerErr := e.scratchObjects(ctx, store, checkout, key)
+		return readerErr
+	}); err != nil {
+		return nil, err
+	}
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return nil, err
+	}
+	gitDir, err := e.openCheckoutGit(checkout)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gitDir.Close() }()
+	found, err := checkoutOperationsIn(gitDir, "", "")
+	if err != nil {
+		return nil, err
+	}
+	branches, err := checkoutBranches(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(branches)) {
+		if "refs/heads/"+name != ref {
+			found = append(found, UncarriedWork{Kind: uncarriedBranch, Name: name, Commit: branches[name]})
+		}
+	}
+	stashes, err := checkoutStashes(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	found = append(found, stashes...)
+	worktrees, err := e.linkedWorktrees(checkout)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range worktrees {
+		admin := "worktrees/" + w.name + "/"
+		if _, statErr := gitDir.Lstat(admin + "HEAD"); errors.Is(statErr, fs.ErrNotExist) {
+			continue
+		}
+		label := cmp.Or(w.dir, w.name)
+		wtHead := ""
+		if _, h, headErr := resolveHEAD(worktreeGitReader(gitDir, admin)); headErr == nil {
+			wtHead = h
+		}
+		found = append(found, UncarriedWork{Kind: uncarriedWorktree, Name: label, Commit: wtHead})
+		ops, opsErr := checkoutOperationsIn(gitDir, admin, label)
+		if opsErr != nil {
+			return nil, opsErr
+		}
+		found = append(found, ops...)
+		if w.dir == "" || wtHead == "" {
+			continue
+		}
+		dirty, dirtyErr := e.worktreeDirty(ctx, key, checkout, store, w.dir, wtHead)
+		if dirtyErr != nil {
+			return nil, fmt.Errorf("gitengine: read linked worktree %s of session %s: %w", w.dir, key, dirtyErr)
+		}
+		if dirty {
+			found = append(found, UncarriedWork{Kind: uncarriedDirtyWorktree, Name: label})
+		}
+	}
+	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
+		return w.Commit != "" && e.isAncestor(ctx, store, w.Commit, head)
+	}), nil
+}
+
+// worktreeGitReader reads the git folder of the linked worktree whose
+// record is at admin: its own HEAD, and the refs it shares with the
+// checkout.
+func worktreeGitReader(gitDir *os.Root, admin string) gitFileReader {
+	return func(name string, limit int64) ([]byte, error) {
+		if name == "HEAD" {
+			name = admin + name
+		}
+		return readGitFile(gitDir, name, limit)
+	}
+}
+
+// checkoutOperationsIn lists the operations in progress in the git folder
+// dir of gitDir, each named as being in where when that is set.
+func checkoutOperationsIn(gitDir *os.Root, dir, where string) ([]UncarriedWork, error) {
+	var found []UncarriedWork
+	for _, op := range checkoutOperations {
+		_, err := gitDir.Lstat(dir + op.file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("gitengine: inspect checkout %s: %w", dir+op.file, err)
+		}
+		name := op.name
+		if where != "" {
+			name += " in " + where
+		}
+		if !slices.ContainsFunc(found, func(w UncarriedWork) bool { return w.Name == name }) {
+			found = append(found, UncarriedWork{Kind: uncarriedOperation, Name: name})
+		}
+	}
+	return found, nil
+}
+
+// checkoutBranches reads the checkout's local branches and their commits,
+// a loose ref over a packed one, leaving out any whose value is not a
+// commit id.
+func checkoutBranches(gitDir *os.Root) (map[string]string, error) {
+	branches := map[string]string{}
+	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for line := range strings.SplitSeq(string(packed), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || !validObjectID(fields[0]) {
+			continue
+		}
+		if name, ok := strings.CutPrefix(fields[1], "refs/heads/"); ok {
+			branches[name] = fields[0]
+		}
+	}
+	heads, err := rootfs.OpenRoot(gitDir, "refs/heads")
+	if errors.Is(err, fs.ErrNotExist) {
+		return branches, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: open checkout refs/heads: %w", err)
+	}
+	defer func() { _ = heads.Close() }()
+	seen := 0
+	return branches, looseRefs(heads, "", &seen, branches)
+}
+
+// looseRefs adds the loose refs under dir, named from prefix, to refs. seen
+// counts the entries read, which maxUncarriedRefs bounds.
+func looseRefs(dir *os.Root, prefix string, seen *int, refs map[string]string) error {
+	list, err := dir.Open(".")
+	if err != nil {
+		return fmt.Errorf("gitengine: list checkout refs/heads/%s: %w", prefix, err)
+	}
+	entries, err := list.ReadDir(maxUncarriedRefs + 1)
+	_ = list.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("gitengine: list checkout refs/heads/%s: %w", prefix, err)
+	}
+	for _, entry := range entries {
+		*seen++
+		if *seen > maxUncarriedRefs {
+			return fmt.Errorf("gitengine: the checkout has more than %d entries under refs/heads", maxUncarriedRefs)
+		}
+		name := prefix + entry.Name()
+		switch {
+		case entry.IsDir():
+			sub, openErr := rootfs.OpenRoot(dir, entry.Name())
+			if openErr != nil {
+				return fmt.Errorf("gitengine: open checkout refs/heads/%s: %w", name, openErr)
+			}
+			err = looseRefs(sub, name+"/", seen, refs)
+			_ = sub.Close()
+			if err != nil {
+				return err
+			}
+		case entry.Type().IsRegular() && !strings.HasSuffix(name, ".lock"):
+			data, readErr := readGitFile(dir, entry.Name(), maxCheckoutRefBytes)
+			if readErr != nil {
+				return readErr
+			}
+			if id := strings.TrimSpace(string(data)); validObjectID(id) {
+				refs[name] = id
+			}
+		}
+	}
+	return nil
+}
+
+// checkoutStashes lists the checkout's stashes, newest first, from the
+// stash's reflog, or the stash ref alone when it has no reflog.
+func checkoutStashes(gitDir *os.Root) ([]UncarriedWork, error) {
+	log, err := readGitFile(gitDir, "logs/refs/stash", maxCheckoutStashLogBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		tip, refErr := resolveRefIn(gitDir, "refs/stash")
+		if errors.Is(refErr, fs.ErrNotExist) || refErr == nil && !validObjectID(tip) {
+			return nil, nil
+		}
+		if refErr != nil {
+			return nil, refErr
+		}
+		return []UncarriedWork{{Kind: uncarriedStash, Name: "stash@{0}", Commit: tip}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
+	var found []UncarriedWork
+	for i := len(lines) - 1; i >= 0; i-- {
+		if fields := strings.Fields(lines[i]); len(fields) > 1 && validObjectID(fields[1]) {
+			found = append(found, UncarriedWork{Kind: uncarriedStash, Name: fmt.Sprintf("stash@{%d}", len(found)), Commit: fields[1]})
+		}
+	}
+	return found, nil
+}
+
+// worktreeDirty reports whether the files of the linked worktree in dir,
+// inside checkout, differ from its HEAD head: whether git status, over an
+// index of head and with the checkout's ignore rules, lists anything.
+func (e *Engine) worktreeDirty(ctx context.Context, key domain.RunID, checkout, store, dir, head string) (bool, error) {
+	scratch, err := e.scratchBeside(key, "worktree")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
+		return false, err
+	}
+	if _, err = borrowObjects(scratch, filepath.Join(store, "objects"), key); err != nil {
+		return false, err
+	}
+	call, err := e.worktreeGit(ctx, checkout, scratch, filepath.Join(scratch, "index"), filepath.Join(scratch, "objects"))
+	if err != nil {
+		return false, err
+	}
+	// The checkout's hardened git, with the worktree, a folder of the
+	// checkout, as its work tree.
+	tree := []string{"--work-tree", filepath.Join(checkout, dir)}
+	for _, args := range [][]string{{"update-ref", "--no-deref", "HEAD", head}, {"read-tree", head}} {
+		if _, _, err = e.runGitWith(ctx, call, nil, 0, append(tree, args...)...); err != nil {
+			return false, err
+		}
+	}
+	out, _, err := e.runGitWith(ctx, call, nil, 256, append(tree, "status", "--porcelain", "--untracked-files=normal")...)
+	return out != "", err
+}
+
+// CheckUncarried records, in the store of run's checkout and of each of its
+// extra repositories, what the checkout holds that a commit of it cannot
+// carry and no branch or tag of the workspace holds, for RemoveRunCheckout
+// to keep the checkout; it clears the record of a checkout that holds
+// nothing more. A checkout in a VM is listed by its guest, so the VM must
+// run; one whose VM the runtime no longer has is left as it is. A check
+// that cannot run is recorded as the reason to keep the checkout and
+// returned: guest.ErrGuestCheckOutdated for a guest older than the check.
+func (e *Engine) CheckUncarried(ctx context.Context, run domain.RunID) error {
+	one := func(key domain.RunID) error {
+		found, checked, err := e.uncarried(ctx, key)
+		if !checked {
+			return err
+		}
+		return errors.Join(err, e.recordUncarried(key, found, err))
+	}
+	return errors.Join(one(run), e.eachExtra(run, false, one))
+}
+
+// uncarried is what key's checkout holds that a commit cannot carry and no
+// branch or tag of its workspace holds. checked is false for a checkout
+// cleanup removes whatever it holds, one that is gone, and one whose VM the
+// runtime no longer has, which keeps what an earlier check recorded.
+func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []UncarriedWork, checked bool, err error) {
+	meta, err := e.readRunMeta(key)
+	if errors.Is(err, ErrRunMetadataNotFound) || err == nil && meta.Spare {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if _, err = e.existingCheckoutPath(key); errors.Is(err, ErrCheckoutNotFound) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	if meta.VM {
+		var g *guest.Git
+		g, err = e.vmGit(ctx, key)
+		if errors.Is(err, guest.ErrVMNotRunning) && errors.Is(err, runtime.ErrNotFound) {
+			return nil, false, nil
+		}
+		if err == nil {
+			found, err = g.Uncarried(ctx, string(key))
+			err = vmErr(err)
+		}
+	} else {
+		found, err = e.ListUncarried(ctx, key)
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if errors.Is(err, ErrRepoNotFound) {
+		return found, true, nil
+	} else if err != nil {
+		return nil, true, err
+	}
+	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
+		if !validObjectID(w.Commit) {
+			return false
+		}
+		held, _ := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/")
+		return held != ""
+	}), true, nil
+}
+
+// recordUncarried writes found, and failure when the check failed, as the
+// reason to keep key's checkout, or forgets the reason when both are empty.
+func (e *Engine) recordUncarried(key domain.RunID, found []UncarriedWork, failure error) error {
+	var reasons []string
+	if failure != nil {
+		reasons = append(reasons, "the check for work a commit cannot carry did not run: "+failure.Error())
+	}
+	for i, w := range found {
+		if i == maxUncarriedShown {
+			reasons = append(reasons, fmt.Sprintf("and %d more", len(found)-i))
+			break
+		}
+		reasons = append(reasons, describeUncarried(w))
+	}
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(store, uncarriedFile)
+	if len(reasons) == 0 {
+		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: forget what session %s held: %w", key, err)
+		}
+		return nil
+	}
+	if err = os.MkdirAll(store, 0o700); err == nil {
+		err = os.WriteFile(path, []byte(strings.Join(reasons, "; ")), 0o600)
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: record what session %s holds that a commit cannot carry: %w", key, err)
+	}
+	return nil
+}
+
+// describeUncarried says what w is in words; its names, which the session
+// wrote, are quoted.
+func describeUncarried(w UncarriedWork) string {
+	held := ""
+	if validObjectID(w.Commit) {
+		held = " at " + w.Commit + ", which no branch or tag of the workspace holds"
+	}
+	switch w.Kind {
+	case uncarriedStash:
+		return fmt.Sprintf("a stash (%q)%s", w.Name, held)
+	case uncarriedBranch:
+		return fmt.Sprintf("local branch %q%s", w.Name, held)
+	case uncarriedWorktree:
+		if held == "" {
+			return fmt.Sprintf("linked worktree %q, whose HEAD cannot be read", w.Name)
+		}
+		return fmt.Sprintf("linked worktree %q%s", w.Name, held)
+	case uncarriedDirtyWorktree:
+		return fmt.Sprintf("linked worktree %q has uncommitted files", w.Name)
+	case uncarriedOperation:
+		return fmt.Sprintf("%q is in progress", w.Name)
+	}
+	return fmt.Sprintf("%q %q%s", w.Kind, w.Name, held)
+}
+
+// keptMarks is why run's checkout must stay whatever its branch holds: a
+// failed commit of its changes, or work a commit cannot carry.
+func (e *Engine) keptMarks(run domain.RunID) error {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	failed, err := os.ReadFile(filepath.Join(store, commitRefusedFile))
+	switch {
+	case err == nil && len(failed) == 0:
+		return errors.New("the server's commit of its changes was refused at the bound, so they are in its checkout alone")
+	case err == nil:
+		return fmt.Errorf("the server's commit of its changes failed, so they are in its checkout alone: %s", failed)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read the record of its failed commit: %w", err)
+	}
+	found, err := os.ReadFile(filepath.Join(store, uncarriedFile))
+	switch {
+	case err == nil:
+		return fmt.Errorf("it holds work a commit cannot carry: %s", found)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read the record of what it holds: %w", err)
+	}
+	return nil
+}
+
+// forgetKeptMarks forgets why run's checkout was kept, as the session runs
+// again or its checkout is discarded.
+func (e *Engine) forgetKeptMarks(run domain.RunID) error {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{commitRefusedFile, uncarriedFile} {
+		if err = os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: forget why session %s kept its checkout: %w", run, err)
+		}
+	}
+	return nil
+}

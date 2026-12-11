@@ -688,6 +688,8 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 // cleanup tries again later. Only a checkout with no identity record or no
 // workspace repository, whose HEAD no publish could ever carry, goes, and
 // so does a spare no session claimed, whose commits are its setup's alone.
+// It keeps a checkout whose last commit failed, or in which CheckUncarried
+// found work a commit cannot carry, whatever its branch holds.
 // A running VM is asked for its HEAD, which is published first. A stopped
 // VM's HEAD is the one its last publish staged, unless the VM reported, or
 // the server's commit installed, one that was never staged. A VM the
@@ -725,15 +727,12 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			}
 		}
 	}
+	if err == nil {
+		err = e.keptMarks(run)
+	}
 	if err == nil && meta.VM {
 		var reported string
 		store, head, reported, err = e.stagedHead(ctx, run, meta)
-		if failed, readErr := os.ReadFile(filepath.Join(store, vmCommitRefusedFile)); err == nil && readErr == nil {
-			err = errors.New("the server's commit of its VM's changes was refused at the bound, so they are on the VM's disk alone")
-			if len(failed) > 0 {
-				err = fmt.Errorf("the server's commit of its VM's changes failed, so they are on the VM's disk alone: %s", failed)
-			}
-		}
 		if err == nil && reported != "" && reported != head {
 			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
 		}

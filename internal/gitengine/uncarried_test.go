@@ -1,0 +1,213 @@
+package gitengine
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+)
+
+// endCheckout ends run as the end job does: the final commit, the publish
+// and the check for work a commit cannot carry, whose errors keep the
+// checkout through its records, then the removal, which it returns.
+func endCheckout(t *testing.T, e *Engine, ctx context.Context, run domain.RunID) error {
+	t.Helper()
+	_, _ = e.CommitAll(ctx, run, "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@example.com"}, nil)
+	_, _ = e.PublishRunBranch(context.WithoutCancel(ctx), run)
+	_ = e.CheckUncarried(context.WithoutCancel(ctx), run)
+	return e.RemoveRunCheckout(context.WithoutCancel(ctx), run)
+}
+
+func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
+	agent := strings.Fields(testAuthor)
+	write := func(t *testing.T, dir, name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		// work leaves the checkout as the session left it, and returns a
+		// context the final commit runs under.
+		work func(t *testing.T, checkout, repo string) context.Context
+		// kept is what the removal's error names, "" when the checkout goes.
+		kept string
+	}{
+		{
+			name: "clean and published",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				write(t, checkout, "work.txt", "work\n")
+				return t.Context()
+			},
+		},
+		{
+			name: "a leftover index lock",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				write(t, checkout, "work.txt", "work\n")
+				write(t, filepath.Join(checkout, ".git"), "index.lock", "")
+				return t.Context()
+			},
+			kept: "lock checkout index",
+		},
+		{
+			name: "a commit cut short",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				write(t, checkout, "work.txt", "work\n")
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx
+			},
+			kept: "the server's commit of its changes failed",
+		},
+		{
+			name: "an unpublished HEAD",
+			work: func(t *testing.T, checkout, repo string) context.Context {
+				runCheckoutGit(t, repo, "config", boundKey, "20000")
+				commitRandom(t, checkout, "big.bin", 100_000)
+				return t.Context()
+			},
+			kept: "whose commits are not published",
+		},
+		{
+			name: "a stash",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				write(t, checkout, "file.txt", "parked\n")
+				runCheckoutGit(t, checkout, append(agent, "stash", "-q")...)
+				return t.Context()
+			},
+			kept: `a stash ("stash@{0}")`,
+		},
+		{
+			name: "another local branch",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				branch := runCheckoutGit(t, checkout, "rev-parse", "--abbrev-ref", "HEAD")
+				runCheckoutGit(t, checkout, "checkout", "-q", "-b", "side")
+				commitRandom(t, checkout, "side.bin", 100)
+				runCheckoutGit(t, checkout, "checkout", "-q", branch)
+				return t.Context()
+			},
+			kept: `local branch "side"`,
+		},
+		{
+			name: "a linked worktree",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				runCheckoutGit(t, checkout, "worktree", "add", "-q", "--detach", "wt")
+				write(t, filepath.Join(checkout, "wt"), "draft.txt", "not committed\n")
+				return t.Context()
+			},
+			kept: `linked worktree "wt" has uncommitted files`,
+		},
+		{
+			name: "a rebase in progress",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				branch := runCheckoutGit(t, checkout, "rev-parse", "--abbrev-ref", "HEAD")
+				runCheckoutGit(t, checkout, "checkout", "-q", "-b", "upstream")
+				write(t, checkout, "file.txt", "theirs\n")
+				runCheckoutGit(t, checkout, append(agent, "commit", "-q", "-am", "theirs")...)
+				runCheckoutGit(t, checkout, "checkout", "-q", branch)
+				write(t, checkout, "file.txt", "ours\n")
+				runCheckoutGit(t, checkout, append(agent, "commit", "-q", "-am", "ours")...)
+				cmd := exec.Command("git", append(agent, "rebase", "upstream")...)
+				cmd.Dir = checkout
+				cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+				if out, err := cmd.CombinedOutput(); err == nil {
+					t.Fatalf("the rebase did not stop at its conflict:\n%s", out)
+				}
+				return t.Context()
+			},
+			kept: `"a rebase" is in progress`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, repo := boundEngine(t)
+			checkout, branch, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := tc.work(t, checkout, repo)
+			err = endCheckout(t, e, ctx, "run1")
+			_, statErr := os.Stat(checkout)
+			if tc.kept == "" {
+				if err != nil || !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("removal = %v with the checkout's stat %v; want it gone", err, statErr)
+				}
+				if msg := runCheckoutGit(t, repo, "log", "-1", "--format=%s", branch); msg != "wip: a task" {
+					t.Fatalf("%s ends at %q, want the final commit", branch, msg)
+				}
+				return
+			}
+			if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), tc.kept) || statErr != nil {
+				t.Fatalf("removal = %v with the checkout's stat %v; want it kept, naming %q", err, statErr, tc.kept)
+			}
+			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept {
+				t.Fatalf("kept checkouts = %+v, want run1's", f)
+			}
+			if err = e.DiscardRunCheckout(t.Context(), "run1"); err != nil {
+				t.Fatal(err)
+			}
+			if _, statErr = os.Stat(checkout); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("the discarded checkout is still there: %v", statErr)
+			}
+		})
+	}
+}
+
+// A session that runs again starts with no reason to keep its checkout: the
+// next end looks again.
+func TestADiffWatchForgetsWhyTheCheckoutWasKept(t *testing.T) {
+	e, _, _ := boundEngine(t)
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "checkout", "-q", "-b", "side")
+	commitRandom(t, checkout, "side.bin", 100)
+	runCheckoutGit(t, checkout, "checkout", "-q", "-")
+	if err = e.CheckUncarried(t.Context(), "run1"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(store, uncarriedFile)); err != nil {
+		t.Fatalf("no record of the side branch: %v", err)
+	}
+	if err = e.StartDiffWatch(t.Context(), "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	e.StopDiffWatch("run1")
+	if _, err = os.Stat(filepath.Join(store, uncarriedFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the record outlived the session's start: %v", err)
+	}
+}
+
+// A guest older than the check keeps the checkout, says why, and tells the
+// caller so it can boot the VM on the current guest.
+func TestAGuestTooOldForTheCheckKeepsTheCheckout(t *testing.T) {
+	r := newBaseReceiveServing(t, func(checkout string) guestpb.GitServer { return packingGuest{checkout: checkout} })
+	if err := r.e.writeRunMeta(baseRun, r.meta); err != nil {
+		t.Fatal(err)
+	}
+	checkout, err := r.e.checkoutPath(baseRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(checkout, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.e.CheckUncarried(t.Context(), baseRun); !errors.Is(err, guest.ErrGuestCheckOutdated) {
+		t.Fatalf("check through a guest without the call = %v, want %v", err, guest.ErrGuestCheckOutdated)
+	}
+	if kept := r.e.keptMarks(baseRun); kept == nil || !strings.Contains(kept.Error(), guest.ErrGuestCheckOutdated.Error()) {
+		t.Fatalf("the reason to keep the checkout = %v, want the guest's age", kept)
+	}
+}

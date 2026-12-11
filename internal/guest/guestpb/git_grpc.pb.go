@@ -42,6 +42,7 @@ const (
 	Git_Find_FullMethodName       = "/aether.guest.v1.Git/Find"
 	Git_Search_FullMethodName     = "/aether.guest.v1.Git/Search"
 	Git_Sync_FullMethodName       = "/aether.guest.v1.Git/Sync"
+	Git_Uncarried_FullMethodName  = "/aether.guest.v1.Git/Uncarried"
 )
 
 // GitClient is the client API for Git service.
@@ -112,6 +113,11 @@ type GitClient interface {
 	// Sync serves a live overlay's endpoint at the checkout; the first chunk
 	// names the checkout and every chunk carries the overlay's stream.
 	Sync(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SyncChunk, SyncChunk], error)
+	// Uncarried lists what the checkout holds that a commit of it cannot
+	// carry: a stash, a local branch or a linked worktree at a commit its HEAD
+	// does not hold, a linked worktree with uncommitted files, and a merge,
+	// rebase, cherry-pick or revert in progress.
+	Uncarried(ctx context.Context, in *UncarriedRequest, opts ...grpc.CallOption) (*UncarriedReply, error)
 }
 
 type gitClient struct {
@@ -345,6 +351,16 @@ func (c *gitClient) Sync(ctx context.Context, opts ...grpc.CallOption) (grpc.Bid
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_SyncClient = grpc.BidiStreamingClient[SyncChunk, SyncChunk]
 
+func (c *gitClient) Uncarried(ctx context.Context, in *UncarriedRequest, opts ...grpc.CallOption) (*UncarriedReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UncarriedReply)
+	err := c.cc.Invoke(ctx, Git_Uncarried_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GitServer is the server API for Git service.
 // All implementations must embed UnimplementedGitServer
 // for forward compatibility.
@@ -413,6 +429,11 @@ type GitServer interface {
 	// Sync serves a live overlay's endpoint at the checkout; the first chunk
 	// names the checkout and every chunk carries the overlay's stream.
 	Sync(grpc.BidiStreamingServer[SyncChunk, SyncChunk]) error
+	// Uncarried lists what the checkout holds that a commit of it cannot
+	// carry: a stash, a local branch or a linked worktree at a commit its HEAD
+	// does not hold, a linked worktree with uncommitted files, and a merge,
+	// rebase, cherry-pick or revert in progress.
+	Uncarried(context.Context, *UncarriedRequest) (*UncarriedReply, error)
 	mustEmbedUnimplementedGitServer()
 }
 
@@ -479,6 +500,9 @@ func (UnimplementedGitServer) Search(context.Context, *SearchRequest) (*SearchRe
 }
 func (UnimplementedGitServer) Sync(grpc.BidiStreamingServer[SyncChunk, SyncChunk]) error {
 	return status.Error(codes.Unimplemented, "method Sync not implemented")
+}
+func (UnimplementedGitServer) Uncarried(context.Context, *UncarriedRequest) (*UncarriedReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Uncarried not implemented")
 }
 func (UnimplementedGitServer) mustEmbedUnimplementedGitServer() {}
 func (UnimplementedGitServer) testEmbeddedByValue()             {}
@@ -774,6 +798,24 @@ func _Git_Sync_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_SyncServer = grpc.BidiStreamingServer[SyncChunk, SyncChunk]
 
+func _Git_Uncarried_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UncarriedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Uncarried(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Uncarried_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Uncarried(ctx, req.(*UncarriedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Git_ServiceDesc is the grpc.ServiceDesc for Git service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -828,6 +870,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Search",
 			Handler:    _Git_Search_Handler,
+		},
+		{
+			MethodName: "Uncarried",
+			Handler:    _Git_Uncarried_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

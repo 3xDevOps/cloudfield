@@ -671,6 +671,21 @@ func (s *gitService) Head(ctx context.Context, req *guestpb.HeadRequest) (*guest
 	return &guestpb.HeadReply{Commit: head}, nil
 }
 
+func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedRequest) (*guestpb.UncarriedReply, error) {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return nil, err
+	}
+	found, err := s.engine.ListUncarried(ctx, domain.RunID(req.GetKey()))
+	if err != nil {
+		return nil, gitStatus(err)
+	}
+	reply := &guestpb.UncarriedReply{}
+	for _, w := range found {
+		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})
+	}
+	return reply, nil
+}
+
 // gitStatus keeps the reason of an engine error the server has a name for.
 func gitStatus(err error) error {
 	if reason := gitengine.GitReason(err); reason != "" {

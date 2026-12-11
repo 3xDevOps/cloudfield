@@ -807,8 +807,9 @@ func TestARetriedCommitThatPublishesAnExtraNotesItOnce(t *testing.T) {
 	}
 }
 
-// A failed final commit whose checkout checkout cleanup removed is no
-// longer tried: the row goes with a note that says so.
+// A failed final commit whose checkout is gone is no longer tried: the row
+// goes with a note that says so. Checkout cleanup keeps one after a failed
+// commit, so the test removes the folder.
 func TestAFailedFinalCommitOfAGoneCheckoutIsDropped(t *testing.T) {
 	t.Parallel()
 	e, seed := realGitEnv(t)
@@ -828,7 +829,7 @@ func TestAFailedFinalCommitOfAGoneCheckoutIsDropped(t *testing.T) {
 	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishCommitFailed {
 		t.Fatalf("rows %+v, want the failed commit", rows)
 	}
-	if err = e.sched.cfg.Git.RemoveRunCheckout(t.Context(), run.ID); err != nil {
+	if err = os.RemoveAll(run.Worktree); err != nil {
 		t.Fatal(err)
 	}
 	sub := e.subscribe(t)
