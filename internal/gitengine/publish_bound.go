@@ -293,7 +293,7 @@ func (e *Engine) PublishRefusalNote(r domain.PublishRefusal) string {
 		return fmt.Sprintf("Cloudfield could not publish commit %s to branch %s:\n%s\nThe commit stays with the session's checkout; the server publishes it again within the hour, or when it next starts.",
 			r.Head, r.Branch, r.Failure)
 	case domain.PublishCheckoutKept:
-		return fmt.Sprintf("Cloudfield keeps this session's checkout of branch %s and tries again later:\n%s", r.Branch, r.Failure)
+		return fmt.Sprintf("Cloudfield keeps this session's checkout of branch %s:\n%s\nIt checks again within the hour. Resume starts a new sandbox with the checkout, and Discard deletes it.", r.Branch, r.Failure)
 	}
 	size, setting := fmt.Sprintf("%s (%d bytes)", readableSize(r.Size), r.Size), fmt.Sprintf("to at least %d bytes", r.Size)
 	if !r.Whole {
