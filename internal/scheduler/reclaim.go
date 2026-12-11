@@ -189,7 +189,7 @@ func (s *Scheduler) reclaimClosed(ctx context.Context, because string, level *di
 			continue
 		}
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote,
-			"Removed this closed session's container early because "+because+"; the session can no longer be reopened, and its branch and history are kept")
+			"Removed this closed session's container early because "+because+"; Resume starts a new sandbox, and its branch and history are kept")
 		if recovered("closed session container") {
 			return true
 		}
