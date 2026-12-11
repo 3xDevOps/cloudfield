@@ -873,36 +873,52 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 					continue
 				}
 			}
-
-			// Lifecycle ownership is held before this durable re-read. The
-			// row listed above may have been reopened or otherwise changed
-			// while the sweep was enumerating it.
-			fresh, err := s.cfg.Store.GetRun(ctx, r.ID)
-			if err != nil {
+			done := func() {
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
+					return
 				}
+				s.mu.Lock()
+				delete(s.sweeping, r.ID)
+				s.mu.Unlock()
+			}
+			if lifecycle == nil {
+				s.mu.Lock()
+				if s.runs[r.ID] != nil {
+					s.mu.Unlock()
+					continue
+				}
+				if s.sweeping == nil {
+					s.sweeping = make(map[domain.RunID]bool)
+				}
+				s.sweeping[r.ID] = true
+				s.mu.Unlock()
+			}
+
+			// Lifecycle ownership or the sweeping mark is held before this
+			// durable re-read. The row listed above may have been reopened
+			// or otherwise changed while the sweep was enumerating it.
+			fresh, err := s.cfg.Store.GetRun(ctx, r.ID)
+			if err != nil {
+				done()
 				slog.Warn("scheduler: checkout gc: reread run", "run", r.ID, "error", err)
 				continue
 			}
 			if !fresh.Status.Terminal() || fresh.Worktree == "" ||
 				fresh.Worktree != r.Worktree || fresh.FinishedAt == nil ||
 				fresh.FinishedAt.After(cutoff) {
-				if lifecycle != nil {
-					lifecycle.lifecycleMu.Unlock()
-				}
+				done()
 				continue
 			}
 			if lifecycle == nil && s.RetainsContainer(ctx, r.ID) {
+				done()
 				continue
 			}
 			// A run another path holds, as a capture boot does, waits for
 			// the next sweep.
 			held, release, ok := s.tryHoldRun(ctx, r.ID)
 			if !ok {
-				if lifecycle != nil {
-					lifecycle.lifecycleMu.Unlock()
-				}
+				done()
 				continue
 			}
 
@@ -930,9 +946,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			}
 			if keepErr != nil {
 				release()
-				if lifecycle != nil {
-					lifecycle.lifecycleMu.Unlock()
-				}
+				done()
 				s.cleanupFailed(ctx, fresh, gitengine.KeptCheckout(keepErr))
 				continue
 			}
@@ -963,9 +977,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			}
 			if gcErr := s.captureBeforeCleanupEvidence(held, r.ID, identity, cleanup); gcErr != nil {
 				release()
-				if lifecycle != nil {
-					lifecycle.lifecycleMu.Unlock()
-				}
+				done()
 				s.cleanupFailed(ctx, fresh, gcErr)
 				continue
 			}
@@ -982,17 +994,13 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			}
 			if clearErr != nil {
 				release()
-				if lifecycle != nil {
-					lifecycle.lifecycleMu.Unlock()
-				}
+				done()
 				slog.Warn("scheduler: checkout gc: clear worktree", "run", r.ID, "error", clearErr)
 				continue
 			}
 			s.removeSidecar(r.ID)
 			release()
-			if lifecycle != nil {
-				lifecycle.lifecycleMu.Unlock()
-			}
+			done()
 		}
 	}
 }

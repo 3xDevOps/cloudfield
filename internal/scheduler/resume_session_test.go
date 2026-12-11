@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -706,4 +707,46 @@ func TestTheFinalReportStandsUntilTheNewSandboxStarts(t *testing.T) {
 	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt == nil {
 		t.Fatalf("final report once the new sandbox started = %+v, %v; want it superseded", got, err)
 	}
+}
+
+// resumeDuringCleanup runs resume when the sweep has read the session and
+// is about to remove its checkout.
+type resumeDuringCleanup struct {
+	*schedulerEvidenceCapture
+	resume func()
+}
+
+func (c resumeDuringCleanup) CaptureBeforeCleanup(ctx context.Context, req evidence.Request, cleanup func(context.Context) error) (protocol.EvidencePacket, error) {
+	c.resume()
+	return c.schedulerEvidenceCapture.CaptureBeforeCleanup(ctx, req, cleanup)
+}
+
+func TestAResumeDuringTheCheckoutSweepKeepsItsCheckout(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	ctx := t.Context()
+	old := time.Now().UTC().Add(-2 * e.sched.cfg.CheckoutTTL)
+	ended.FinishedAt = &old
+	if err := e.db.UpdateRun(ctx, ended); err != nil {
+		t.Fatal(err)
+	}
+	var resumeErr error
+	e.sched.UseEvidence(resumeDuringCleanup{newSchedulerEvidenceCapture(e.ws.ID), func() {
+		_, resumeErr = e.sched.ResumeSession(ctx, ended.ID, e.member.ID, ResumeOptions{})
+	}})
+	e.sched.sweepCheckouts(ctx, time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	if resumeErr == nil {
+		waitAwake(t, e.sched, ended.ID)
+		if _, err := os.Stat(ended.Worktree); err != nil {
+			t.Fatalf("checkout of the resumed session after the sweep: %v; want it kept", err)
+		}
+		return
+	}
+	if !errors.Is(resumeErr, ErrInvalidTransition) {
+		t.Fatalf("resume during the sweep = %v, want a refusal to try again", resumeErr)
+	}
+	if _, err := e.sched.ResumeSession(ctx, ended.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("resume after the sweep: %v", err)
+	}
+	waitAwake(t, e.sched, ended.ID)
 }

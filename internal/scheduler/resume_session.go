@@ -538,6 +538,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if s.runs[run] != nil || s.pending[run] != nil {
 		return refuse(fmt.Errorf("%w: session %s is still ending; try again", ErrInvalidTransition, run))
 	}
+	if s.sweeping[run] {
+		return refuse(fmt.Errorf("%w: session %s's checkout is being removed; try again", ErrInvalidTransition, run))
+	}
 	latest, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return refuse(err)
