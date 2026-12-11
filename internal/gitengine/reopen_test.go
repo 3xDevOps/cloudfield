@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,24 +141,14 @@ func TestReopenBuildsOnTheBranchTipAndKeepsTheForkPoint(t *testing.T) {
 // whole one again instead of reusing what was half made.
 func TestAReopenCutShortByACrashIsMadeAgain(t *testing.T) {
 	s := newEndedSession(t, "run-crashed")
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	crashed := filepath.Join(dir, "checkouts")
 	// A copy of the checkouts as they are when the clone is put on its
 	// branch is what a server killed right then leaves.
-	script := "#!/bin/sh\n" +
-		"case \" $* \" in *\" checkout -B \"*) [ -e '" + crashed + "' ] || cp -a '" + s.e.cfg.CheckoutsDir + "' '" + crashed + "';; esac\n" +
-		"exec '" + gitBin + "' \"$@\"\n"
-	wrapper := filepath.Join(dir, "git")
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	s.e.cfg.GitPath = wrapper
+	useGitWrapper(t, s.e, filepath.Join(dir, "git"),
+		"case \" $* \" in *\" checkout -B \"*) [ -e '"+crashed+"' ] || ( PATH=/usr/bin:/bin; cp -a '"+s.e.cfg.CheckoutsDir+"' '"+crashed+"' );; esac")
 	s.reopen(t)
-	if _, err = os.Stat(crashed); err != nil {
+	if _, err := os.Stat(crashed); err != nil {
 		t.Fatalf("the reopen never put a clone on its branch: %v", err)
 	}
 
