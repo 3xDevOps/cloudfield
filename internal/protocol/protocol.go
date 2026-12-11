@@ -141,6 +141,11 @@ const (
 	// (Kill-gated, like run.close; no connector, assistant or agent may
 	// call it).
 	MethodRunRepublish = "run.republish"
+	// MethodRunDiscard deletes the checkouts the server keeps for a session
+	// with no sandbox, and the unpublished work only they hold; params are
+	// RunIDParams. It is refused while a sandbox exists, starts or ends
+	// (Kill-gated, like run.republish).
+	MethodRunDiscard = "run.discard"
 	// MethodRunSeen records that the caller opened a run: it clears
 	// finish_unopened, and outcome_unseen too when the caller owns the run.
 	MethodRunSeen = "run.seen"
