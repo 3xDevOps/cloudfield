@@ -418,9 +418,8 @@ func (e *Engine) RemoveWorkspaceRepo(ctx context.Context, ws domain.WorkspaceID)
 // marker (owned.go), or one named refs/heads/aether/run-* or
 // refs/heads/cloudfield/run-*, as every branch made before markers is.
 // Deletions are refused wholesale by receive.denyDeletes (transport.go).
-// Update hooks only
-// fire under receive-pack, so PublishRunBranch's direct ref update in the bare
-// repo rewrites run branches unimpeded.
+// Update hooks only fire under receive-pack, so PublishRunBranch's direct
+// ref update in the bare repo rewrites run branches unimpeded.
 const updateHook = `#!/bin/sh
 # Installed by Cloudfield; do not edit - rewritten when the workspace is touched.
 refname="$1" oldrev="$2" newrev="$3"

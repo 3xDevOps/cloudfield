@@ -670,9 +670,9 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 	if _, err := e.git(ctx, repo, "rev-list", "--quiet", "--objects", head, "--not", "--all"); err != nil {
 		return "", fmt.Errorf("gitengine: publish session branch %s: the repository lacks objects of %s: %w", run, head, err)
 	}
-	// The marker is written again with each publish, so a branch that
-	// lost it, as to a crash inside the transaction that made it, is
-	// protected again from its next publish.
+	// The marker is written again with each publish that moves the
+	// branch, so a branch that lost it, as to a crash inside the
+	// transaction that made it, is protected again from then on.
 	lines := []string{"update " + ref + " " + head + " " + cmp.Or(before, zeroObjectID)}
 	if isBranchRef(ref) {
 		lines = append(lines, "update "+ownedRef(ref)+" "+head)
