@@ -11,13 +11,14 @@ import (
 
 const gitTimeout = 2 * time.Minute
 
-// runBranchRefspecs mirror the server-owned run branches, under either
-// session-branch prefix, into the remote-tracking namespace. Forced (+)
-// because these refs are the server's to move; and remote-tracking refs
-// only - the local working tree and local branches are never touched.
+// runBranchRefspecs mirror the session branches, every name under
+// cloudfield/ and the older aether/run-*, into the remote-tracking
+// namespace. Forced (+) because these refs are the server's to move; and
+// remote-tracking refs only - the local working tree and local branches
+// are never touched.
 func runBranchRefspecs(remote string) []string {
 	var specs []string
-	for _, prefix := range []string{"aether/run-", "cloudfield/run-"} {
+	for _, prefix := range []string{"aether/run-", "cloudfield/"} {
 		specs = append(specs, "+refs/heads/"+prefix+"*:refs/remotes/"+remote+"/"+prefix+"*")
 	}
 	return specs
@@ -44,10 +45,13 @@ func (d *Daemon) git(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// fetchRuns fetches every aether/run-* and cloudfield/run-* branch from the
-// server remote into refs/remotes/<remote>/ under the same name.
+// fetchRuns fetches every session branch from the server remote into
+// refs/remotes/<remote>/ under the same name. --prune drops the
+// remote-tracking ref of a branch the server no longer has, such as the
+// name a branch had before it was renamed, which would otherwise block a
+// later branch named under it.
 func (d *Daemon) fetchRuns(ctx context.Context) error {
-	args := append([]string{"fetch", "--quiet", "--no-tags", d.cfg.Remote}, runBranchRefspecs(d.cfg.Remote)...)
+	args := append([]string{"fetch", "--quiet", "--no-tags", "--prune", d.cfg.Remote}, runBranchRefspecs(d.cfg.Remote)...)
 	_, err := d.git(ctx, args...)
 	return err
 }

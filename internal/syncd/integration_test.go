@@ -116,6 +116,36 @@ func TestIntegrationFetchRunsIsRefsOnly(t *testing.T) {
 	}
 }
 
+// A branch an agent named while no daemon ran syncs at the first fetch,
+// and the name it had before a rename leaves no remote-tracking ref that
+// keeps a branch named under it from syncing.
+func TestIntegrationFetchRunsFetchesNamedBranches(t *testing.T) {
+	bare, local := newRepoPair(t)
+	sha := serverCommit(t, bare, "cloudfield/fix-login", "agent.txt")
+	d, err := New(Config{Server: "unused:1", RepoPath: local})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.fetchRuns(context.Background()); err != nil {
+		t.Fatalf("fetchRuns: %v", err)
+	}
+	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/cloudfield/fix-login"); got != sha {
+		t.Errorf("named branch's remote-tracking ref = %s, want %s", got, sha)
+	}
+	if out := gitc(t, local, "branch", "--list", "cloudfield/*"); out != "" {
+		t.Errorf("fetch created local branches:\n%s", out)
+	}
+
+	gitc(t, bare, "update-ref", "-d", "refs/heads/cloudfield/fix-login")
+	gitc(t, bare, "update-ref", "refs/heads/cloudfield/fix-login/redirect", sha)
+	if err = d.fetchRuns(context.Background()); err != nil {
+		t.Fatalf("fetchRuns after the rename: %v", err)
+	}
+	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/cloudfield/fix-login/redirect"); got != sha {
+		t.Errorf("renamed branch's remote-tracking ref = %s, want %s", got, sha)
+	}
+}
+
 func TestIntegrationPushBase(t *testing.T) {
 	bare, local := newRepoPair(t)
 	d, err := New(Config{Server: "unused:1", RepoPath: local})

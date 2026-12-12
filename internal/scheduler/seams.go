@@ -72,6 +72,9 @@ type GitEngine interface {
 	// name with the session's id when it is taken, and has inCheckout
 	// rename it in the session's checkout (gitengine.Engine.RenameRunBranch).
 	RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, inCheckout func(old, renamed string) error) (branch string, err error)
+	// RunBranch is session run's branch in the repository, after ending a
+	// rename a server stopped in (gitengine.Engine.RunBranch).
+	RunBranch(ctx context.Context, run domain.RunID) (string, error)
 	// ReleaseSpareBranch deletes what spare session run holds in the
 	// repository of ws, the branch of a claim that did not finish included.
 	ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) error

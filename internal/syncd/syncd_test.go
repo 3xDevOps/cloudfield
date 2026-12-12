@@ -77,7 +77,7 @@ func TestNextAttempt(t *testing.T) {
 
 func TestWantsFetch(t *testing.T) {
 	ev := func(typ, payload string) protocol.Event {
-		return protocol.Event{Type: typ, Payload: json.RawMessage(payload)}
+		return protocol.Event{WorkspaceID: "ws1", Type: typ, Payload: json.RawMessage(payload)}
 	}
 	cases := []struct {
 		name      string
@@ -86,8 +86,10 @@ func TestWantsFetch(t *testing.T) {
 		want      bool
 	}{
 		{"git.branch, any workspace", ev("git.branch", `{"workspace_id":"ws1","branch":"aether/run-r1","commit":"abc"}`), "", true},
-		{"git.branch, matching workspace", ev("git.branch", `{"workspace_id":"ws1","branch":"aether/run-r1","commit":"abc"}`), "ws1", true},
+		{"git.branch, matching workspace", ev("git.branch", `{"workspace_id":"ws1","branch":"cloudfield/fix-login","commit":"abc"}`), "ws1", true},
 		{"git.branch, other workspace", ev("git.branch", `{"workspace_id":"ws2","branch":"aether/run-r1","commit":"abc"}`), "ws1", false},
+		{"git.branch.renamed, matching workspace", ev("git.branch.renamed", `{"from":"cloudfield/fix-the-bug","to":"cloudfield/fix-login"}`), "ws1", true},
+		{"git.branch.renamed, other workspace", ev("git.branch.renamed", `{"from":"cloudfield/a","to":"cloudfield/b"}`), "ws2", false},
 		{"run.status ignored", ev("run.status", `{"to":"running"}`), "", false},
 		{"run.diff ignored", ev("run.diff", `{"files":[]}`), "ws1", false},
 		{"bad payload ignored when filtering", ev("git.branch", `notjson`), "ws1", false},
@@ -208,8 +210,8 @@ func TestSessionCatchupThenEventDrivenFetch(t *testing.T) {
 	if req.Replay || req.AfterSeq != 0 {
 		t.Errorf("first subscribe = %+v, want no replay from zero cursor", req)
 	}
-	if len(req.Types) != 1 || req.Types[0] != "git.branch" {
-		t.Errorf("subscribe types = %v, want [git.branch]", req.Types)
+	if len(req.Types) != 2 || req.Types[0] != "git.branch" || req.Types[1] != "git.branch.renamed" {
+		t.Errorf("subscribe types = %v, want [git.branch git.branch.renamed]", req.Types)
 	}
 	srv.send(t, protocol.SubscribeResponse{OK: true})
 
@@ -341,7 +343,7 @@ func TestRunBranchRefspecs(t *testing.T) {
 	got := runBranchRefspecs("aether")
 	want := []string{
 		"+refs/heads/aether/run-*:refs/remotes/aether/aether/run-*",
-		"+refs/heads/cloudfield/run-*:refs/remotes/aether/cloudfield/run-*",
+		"+refs/heads/cloudfield/*:refs/remotes/aether/cloudfield/*",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("refspecs = %q, want %q", got, want)
