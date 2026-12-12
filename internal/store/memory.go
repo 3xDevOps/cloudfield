@@ -439,6 +439,14 @@ type MemoryQuery struct {
 	Replaced   bool
 	Pinned     bool
 	Limit      int
+	Page       *MemoryPage
+}
+
+// MemoryPage is an exclusive boundary, not a lookup: deleting a note
+// between pages does not lose the rest of the list.
+type MemoryPage struct {
+	Created int64
+	ID      string
 }
 
 // SearchMemory ranks matches by bm25 decayed by age: a 30-day-old note
@@ -473,6 +481,14 @@ func (d *DB) SearchMemory(ctx context.Context, q MemoryQuery) ([]*Memory, error)
 		where += " AND " + memoryReached
 		args = append(args, reach...)
 	}
+	order := "m.created_at DESC, m.rowid DESC"
+	if q.Page != nil {
+		order = "m.created_at DESC, m.id DESC"
+		if q.Page.ID != "" {
+			where += " AND (m.created_at, m.id) < (?, ?)"
+			args = append(args, q.Page.Created, q.Page.ID)
+		}
+	}
 	var match []string
 	if q.File != "" {
 		match = append(match, "files : "+ftsPhrase(q.File))
@@ -485,7 +501,7 @@ func (d *DB) SearchMemory(ctx context.Context, q MemoryQuery) ([]*Memory, error)
 		match = append(match, "("+strings.Join(words, " OR ")+")")
 	}
 	query := `SELECT ` + memoryCols + ` FROM memory m` + memoryJoins + ` WHERE ` + where +
-		` ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
+		` ORDER BY ` + order + ` LIMIT ?`
 	if len(match) > 0 {
 		query = `SELECT ` + memoryCols + ` FROM memory_fts JOIN memory m ON m.rowid = memory_fts.rowid` + memoryJoins +
 			` WHERE memory_fts MATCH ? AND ` + where +

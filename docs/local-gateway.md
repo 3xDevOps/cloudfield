@@ -1876,6 +1876,18 @@ empty fields omitted.
 | `memory.unpin` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem,"warnings":["..."]}`; `warnings`, omitted when empty, names what failed after the change was stored |
 | `memory.rm` | `{"workspace_id":"...","id":"note-..."}` or `{"workspace_id":"...","run_id":"run-..."}` | `{"ids":["note-..."],"warnings":["..."]}`, the notes deleted, sorted; `warnings`, omitted when empty, names what failed after they were deleted |
 
+For chronological pages, send `memory.search` with `"cursor":""` and no
+`words` or `file`. Pass each `next_cursor` back as `cursor` with the same
+filters until it is `""`. Each call checks access again and reads notes
+older than the last one on the previous page, breaking ties by ID. It does
+not hold a snapshot across requests. Without `cursor`, or on an older server,
+`next_cursor` is absent.
+
+The member's `memory.brief` also returns `context` with `pins` (each
+`id`, `scope` and `title`) and `recent` (session lines without the bullet).
+Only lines that fit in `text` appear. Empty arrays are omitted. Older servers
+return `text` alone.
+
 A refusal for the role, a secret or a brief tag is `-32001`; a pin past
 its budget and pinning or replacing a replaced note are `-32003`; a bad
 kind, source, scope, size or limit is `-32602`; an unknown note is `-32000`. The exact

@@ -5,6 +5,7 @@ import { alice, bob, memoryItem, run, serverInfo, workspace } from '@/test/fixtu
 
 export function seedMemory(member = alice) {
   useStore.setState({
+    route: { name: 'memory', params: { tab: 'list' } },
     workspaces: { [workspace.id]: workspace },
     activeWorkspace: workspace.id,
     members: { [alice.id]: alice, [bob.id]: bob },

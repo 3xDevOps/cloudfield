@@ -135,6 +135,7 @@ export function NoteDialog({
   const request = useRef(0)
   const self = useSelf(workspaceID)
   const mergedInto = useStore((s) => s.mergedInto)
+  const reach = useStore((s) => s.reachChanges)
 
   const read = useCallback(async () => {
     const at = ++request.current
@@ -151,7 +152,7 @@ export function NoteDialog({
 
   useEffect(() => {
     void read()
-  }, [read])
+  }, [read, reach])
 
   useEffect(() => () => {
     request.current++
