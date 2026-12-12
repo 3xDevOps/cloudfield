@@ -218,6 +218,8 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 			}
 		}
 	}
+	// Mail left to a reader stays owed: the reader may leave without it.
+	reading := false
 	err = admit(ctx, run, func() error {
 		// An agent waiting in aether-internal inbox takes the mail from that
 		// call; the admission lock orders this against the wait's start.
@@ -225,7 +227,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		admission.Lock()
 		defer admission.Unlock()
 		s.mu.Lock()
-		reading := s.inboxConsumers[run] > 0
+		reading = s.inboxConsumers[run] > 0
 		s.mu.Unlock()
 		var prompt strings.Builder
 		if len(ids) > 0 && !reading {
@@ -270,7 +272,9 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if _, refused := s.enhancedRefusals[run]; err != nil && !refused {
 		s.enhancedRefusals[run] = wakeRefusal{opens: opens}
 	}
-	s.markWokenLocked(run, ids)
+	if !reading {
+		s.markWokenLocked(run, ids)
+	}
 	if overlapSent {
 		s.enhancedOverlaps[run] = overlap
 	}
