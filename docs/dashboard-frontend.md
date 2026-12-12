@@ -8705,13 +8705,16 @@ returns from setup or registration.
 
 While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
-and **Set up** where available. If the gateway offers neither `agent.install`
-nor a terminal socket, the page shows `cloudfield agent add <name>`
-with the local CLI name from `useCommandName` instead.
-After the first install, **Installed** lists agents across all workspaces.
-**More agents** previews the remaining names beside
-a `CountBadge` and expands to show their setup actions. **All agents**
-returns focus to the agent's action, opening **More agents** if needed.
+and **Set up** where available. After the first install, **Installed**
+lists agents across all workspaces. **More agents** previews the remaining
+names beside a `CountBadge` and expands to show their setup actions.
+If the gateway offers neither `agent.install` nor a terminal socket, both
+catalogs show a command to run on your computer for each uninstalled
+shipped agent, such as `cloudfield agent add codex`. The command uses
+`useCommandName` and the exact `agent.name`. Custom agents get no command.
+
+**All agents** returns focus to the agent's action, opening **More agents**
+if needed.
 After installation, **Done** waits for the refreshed list before focusing
 the installed agent's action.
 

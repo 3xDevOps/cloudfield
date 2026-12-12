@@ -97,17 +97,26 @@ describe('agents page', () => {
     expect(within(more[0]).queryByRole('combobox')).toBeNull()
   })
 
-  it('gives the local install command before the first install on a list-only gateway', async () => {
+  it.each(['Agents', 'More agents'])('gives exact shipped install commands in %s on a list-only gateway', async (list) => {
     useStore.setState({
       capabilities: { gateway: 'remote', methods: ['agent.list'], ws: [] },
       update: updateStatus({ update_command: 'cfd update' }),
     })
-    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ installed: false })])
+    vi.mocked(api.agentList).mockResolvedValue([
+      ...(list === 'More agents' ? [agentInfo({ name: 'pi' })] : []),
+      agentInfo({ name: 'codex', display_name: 'Codex', installed: false }),
+      agentInfo({ name: 'claude', display_name: 'Claude Code', installed: false }),
+      agentInfo({ name: 'mycli', source: 'member', installed: false }),
+    ])
     mount()
-    await screen.findByRole('heading', { name: /Available agents/ })
+    if (list === 'More agents') fireEvent.click(await screen.findByRole('button', { name: 'More agents (3)' }))
+    const rows = within(await screen.findByRole('list', { name: list })).getAllByRole('listitem')
+    expect(within(rows[0]).getByText('cfd agent add codex')).toBeDefined()
+    expect(within(rows[1]).getByText('cfd agent add claude')).toBeDefined()
+    expect(within(rows[2]).queryByText(/agent add/)).toBeNull()
+    expect(screen.queryByText(/agent add (pi|<name>)/)).toBeNull()
+    expect(screen.getByText(/CLI on your computer/)).toBeDefined()
     expect(screen.queryByRole('button', { name: /Set up/ })).toBeNull()
-    expect(screen.getByText('cfd agent add <name>')).toBeDefined()
-    expect(screen.queryByText('Install a coding CLI once for all workspaces.')).toBeNull()
   })
 
   it('keeps setup visible before the first install and returns focus inside More agents', async () => {
@@ -116,6 +125,7 @@ describe('agents page', () => {
     const view = mount()
     expect((await screen.findByRole('button', { name: 'Set up Codex' })).className).toContain('bg-action')
     expect(screen.queryByRole('button', { name: /More agents/ })).toBeNull()
+    expect(screen.queryByText(/agent add/)).toBeNull()
     view.unmount()
 
     vi.mocked(api.agentList).mockResolvedValue([agentInfo(), codex])

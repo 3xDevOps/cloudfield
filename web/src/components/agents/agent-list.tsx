@@ -31,6 +31,7 @@ export function AgentList({
   label: listLabel = 'Agents',
   onSetUp,
   canInstall = true,
+  installCli,
   onRun,
   onRemove,
   onSignIn,
@@ -44,6 +45,7 @@ export function AgentList({
   label?: string
   onSetUp?: (agent: AgentInfo) => void
   canInstall?: boolean
+  installCli?: string
   onRun?: (agent: AgentInfo) => void
   onRemove?: (agent: AgentInfo) => void
   /** Signs the agent's default login in, where it has a login command. */
@@ -68,6 +70,7 @@ export function AgentList({
         const name = label(agent)
         const installed = agent.installed === true
         const catalog = settings && !installed
+        const showCommand = catalog && installCli && agent.source === 'shipped'
         const shown = logins?.(agent)
         // Another login that is found can run the agent while the default one cannot.
         const usable = ready(agent) || (installed && addedLoginFound(shown))
@@ -96,6 +99,9 @@ export function AgentList({
                 {!settings && <span aria-hidden>·</span>}
                 {(!settings || !installed) && (
                   <span aria-label={enhancedSupported(agent) ? 'Supports Standard and Enhanced' : 'Supports Standard only'}>{supportWords(agent)}</span>
+                )}
+                {showCommand && (
+                  <code className="mt-1 min-w-0 basis-full font-code wrap-anywhere text-text select-all">{installCli} agent add {agent.name}</code>
                 )}
               </span>
               {!settings && problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
@@ -127,7 +133,7 @@ export function AgentList({
                   {removable && <MenuItem onSelect={() => onRemove(agent)}>Remove…</MenuItem>}
                 </MenuContent>
               </Menu>
-            ) : settings && <span aria-hidden className="size-7 shrink-0 coarse:size-11" />}
+            ) : settings && !showCommand && <span aria-hidden className="size-7 shrink-0 coarse:size-11" />}
             {settings && installed && (
               <>
                 <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 @md:pl-10 @3xl/list:basis-1/2 @3xl/list:pl-3 [&>button]:min-h-7 coarse:[&>button]:min-h-11">

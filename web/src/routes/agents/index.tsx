@@ -63,7 +63,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
 }
 
 function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
-  const cli = useCommandName()
+  const installHint = actions.installCli && 'This gateway cannot install agents. Use the CLI on your computer.'
   const installed = agents.filter((agent) => agent.installed === true)
   const more = agents.filter((agent) => agent.installed !== true)
   return (
@@ -74,9 +74,7 @@ function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
           <CountBadge>{installed.length || more.length}</CountBadge>
         </SectionLabel>
         <span className="text-ui-sm text-muted">
-          {installed.length ? 'Available in all workspaces'
-            : actions.canInstall ? 'Install a coding CLI once for all workspaces.'
-              : <>This gateway cannot install agents. Run <code className="font-code">{cli} agent add &lt;name&gt;</code> in your terminal.</>}
+          {installed.length ? 'Available in all workspaces' : installHint || 'Install a coding CLI once for all workspaces.'}
         </span>
       </div>
       <AgentList agents={installed.length ? installed : more} {...actions} />
@@ -87,7 +85,12 @@ function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
             <CountBadge>{more.length}</CountBadge>
             <span className="min-w-0 flex-1 truncate text-ui-sm text-muted group-data-[state=open]:hidden">{more.map(label).join(', ')}</span>
           </CollapsibleTrigger>
-          <CollapsibleContent><div className="pt-2"><AgentList agents={more} {...actions} label="More agents" /></div></CollapsibleContent>
+          <CollapsibleContent>
+            <div className="pt-2">
+              {installHint && <p className="mb-2 text-ui-sm text-muted">{installHint}</p>}
+              <AgentList agents={more} {...actions} label="More agents" />
+            </div>
+          </CollapsibleContent>
         </Collapsible>
       )}
     </section>
@@ -162,6 +165,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const canSignIn = useCanSignIn()
   const canAddLogin = canSignIn && loginsServer && logins.logins !== null
   const addedRefusedID = useId()
+  const cli = useCommandName()
   const canInstall = caps.hasMethod('agent.install') || canSignIn
   const installed = agents?.filter((agent) => agent.installed === true)
   const needsLogin = installed?.find((agent) => agent.login_command && agent.login_found === false)
@@ -261,6 +265,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                 <AgentRows
                   agents={agents}
                   canInstall={canInstall}
+                  installCli={canInstall ? undefined : cli}
                   onSetUp={(agent) => setScreen(agent.name)}
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
