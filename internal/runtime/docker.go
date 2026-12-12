@@ -567,13 +567,14 @@ func (d *Docker) Start(ctx context.Context, id ID) error {
 		}
 		return fmt.Errorf("runtime: start container: %w", err)
 	}
-	if err = d.checkSubpathMounts(ctx, id, info.Container.HostConfig.Mounts); err != nil {
+	labels := info.Container.Config.Labels
+	namedCodex := labels[labelCodexLogin] != "" || labels[labelCodexSignIn] != ""
+	if err = d.checkSubpathMounts(ctx, id, info.Container.HostConfig.Mounts, namedCodex); err != nil {
 		if !wasRunning {
 			_, _ = d.cli.ContainerKill(context.WithoutCancel(ctx), string(id), client.ContainerKillOptions{Signal: "KILL"})
 		}
 		return err
 	}
-	labels := info.Container.Config.Labels
 	sentinel := labels[labelSetupSentinel]
 	if sentinel == "" {
 		return nil

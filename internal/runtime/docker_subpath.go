@@ -20,7 +20,7 @@ import (
 // A mount the engine or container runtime leaves out, or that was detached,
 // shows the container whatever the parent mount holds there instead: for a
 // shared account's login, the launcher's own.
-func (d *Docker) checkSubpathMounts(ctx context.Context, id ID, mounts []mount.Mount) error {
+func (d *Docker) checkSubpathMounts(ctx context.Context, id ID, mounts []mount.Mount, namedCodex bool) error {
 	for _, m := range mounts {
 		if m.Type != mount.TypeVolume || m.VolumeOptions == nil || m.VolumeOptions.Subpath == "" || m.VolumeOptions.DriverConfig == nil {
 			continue
@@ -36,25 +36,28 @@ func (d *Docker) checkSubpathMounts(ctx context.Context, id ID, mounts []mount.M
 		}
 		lines := strings.Split(strings.TrimSpace(output), "\n")
 		fields := strings.Fields(lines[0])
-		if code == 1 {
-			return fmt.Errorf("runtime: cannot inspect the mount at %s with ls (exit 1)", m.Target)
-		}
-		if code != 0 {
-			return fmt.Errorf("runtime: check the mount at %s: exit %d", m.Target, code)
-		}
-		if cut || len(lines) != 2 || len(fields) == 0 {
-			return fmt.Errorf("runtime: invalid mount check output at %s", m.Target)
-		}
-		got, err := strconv.ParseUint(fields[0], 10, 64)
-		if err != nil {
-			return fmt.Errorf("runtime: invalid mount inode at %s", m.Target)
+		if namedCodex {
+			if code == 1 {
+				return fmt.Errorf("runtime: cannot inspect the mount at %s with ls (exit 1)", m.Target)
+			}
+			if code != 0 {
+				return fmt.Errorf("runtime: check the mount at %s: exit %d", m.Target, code)
+			}
+			if cut || len(lines) != 2 || len(fields) == 0 {
+				return fmt.Errorf("runtime: invalid mount check output at %s", m.Target)
+			}
+			if _, err = strconv.ParseUint(fields[0], 10, 64); err != nil {
+				return fmt.Errorf("runtime: invalid mount inode at %s", m.Target)
+			}
+		} else if code != 0 || len(lines) != 2 || len(fields) == 0 {
+			return fmt.Errorf("runtime: check the mount at %s: exit %d: %s", m.Target, code, strings.TrimSpace(output))
 		}
 		if lines[1] != "mounted" {
 			return fmt.Errorf("runtime: %s is not a mount point in the container; %s", m.Target, d.mountListed(ctx, id, m.Target))
 		}
-		if got != want {
-			return fmt.Errorf("runtime: %s in the container is inode %d, not %s in %s (inode %d); %s",
-				m.Target, got, sub, base, want, d.mountListed(ctx, id, m.Target))
+		if fields[0] != strconv.FormatUint(want, 10) {
+			return fmt.Errorf("runtime: %s in the container is inode %s, not %s in %s (inode %d); %s",
+				m.Target, fields[0], sub, base, want, d.mountListed(ctx, id, m.Target))
 		}
 	}
 	return nil
@@ -125,7 +128,7 @@ func (d *Docker) checkCodexHome(ctx context.Context, id ID, base, target string,
 		if m.Target != target || m.Type != mount.TypeVolume || m.ReadOnly || m.VolumeOptions == nil || m.VolumeOptions.Subpath != ".codex" || m.VolumeOptions.DriverConfig == nil || m.VolumeOptions.DriverConfig.Options["device"] != base {
 			continue
 		}
-		if err := d.checkSubpathMounts(ctx, id, []mount.Mount{m}); err != nil {
+		if err := d.checkSubpathMounts(ctx, id, []mount.Mount{m}, true); err != nil {
 			return err
 		}
 		return probeCodexHome(filepath.Join(base, ".codex"), target, func(argv []string) error {

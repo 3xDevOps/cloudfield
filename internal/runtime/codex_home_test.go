@@ -132,6 +132,9 @@ func codexTestDocker(t *testing.T, base string, kind MountKind, fault string) (*
 			switch req.Cmd[2] {
 			case mountCheckScript:
 				output = fmt.Sprintf("%d %s\nmounted\n", ino, target)
+				if fault == "no ls" {
+					code, output = 1, "ls unavailable"
+				}
 				if fault == "bad inode" {
 					output = "private-test-output\nmounted\n"
 				}
@@ -252,7 +255,12 @@ func TestNamedCodexProbeErrors(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(base, ".codex"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	ordinary, _ := codexTestDocker(t, base, "", "no ls")
+	if err := ordinary.Start(t.Context(), "test"); err == nil || !strings.Contains(err.Error(), "exit 1: ls unavailable") {
+		t.Error("ordinary mount lost its diagnostic")
+	}
 	for _, tc := range []struct{ fault, want string }{
+		{"no ls", "cannot inspect the mount"},
 		{"missing lock", "probe lock"},
 		{"output", "exit 11"},
 		{"unexpected", "exited 2"},

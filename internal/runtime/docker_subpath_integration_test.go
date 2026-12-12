@@ -491,7 +491,7 @@ func TestDockerSubpathLoginSurvivesOnlyPinnedRefreshes(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := loginTarget + " is not a mount point in the container; Docker lists the mount"
-			if err := d.checkSubpathMounts(t.Context(), shared, info.Container.HostConfig.Mounts); err == nil || !strings.Contains(err.Error(), want) {
+			if err := d.checkSubpathMounts(t.Context(), shared, info.Container.HostConfig.Mounts, false); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("check after the login was detached = %v, want an error containing %q", err, want)
 			}
 		})
