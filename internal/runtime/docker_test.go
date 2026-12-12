@@ -256,7 +256,7 @@ func TestNamedCodexGate(t *testing.T) {
 	spec := validSpec()
 	spec.Mounts = []Mount{{HostPath: "/login", Subpath: ".codex", ContainerPath: "/root/.codex"}}
 	cfg, _ := d.containerConfig(spec, "")
-	if cfg.Labels[labelCodexLogin] != "" || !slices.Equal(cfg.Entrypoint, gateEntrypoint(cfg.Labels[labelSetupSentinel])) {
+	if cfg.Labels[labelCodexLogin] != "" || cfg.Labels[labelCodexSignIn] != "" || !slices.Equal(cfg.Entrypoint, gateEntrypoint(cfg.Labels[labelSetupSentinel])) {
 		t.Error("a shared wrapper mount triggered the named Codex gate")
 	}
 	spec.Mounts[0].Kind = MountCodexLogin
@@ -270,6 +270,21 @@ func TestNamedCodexGate(t *testing.T) {
 	cfg, _ = d.containerConfig(spec, "")
 	if cfg.Labels[labelCodexLogin] != "/login" || !slices.Equal(cfg.Entrypoint, gateEntrypoint("/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel]))) {
 		t.Error("missing named Codex gate")
+	}
+	spec.Mounts[0].Kind = MountCodexSignIn
+	cfg, _ = d.containerConfig(spec, "")
+	if cfg.Labels[labelCodexSignIn] != "/login" || cfg.Labels[labelCodexLogin] != "" || !slices.Equal(cfg.Entrypoint, gateEntrypoint("/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel]))) {
+		t.Error("missing sign-in gate")
+	}
+	spec.Mounts[0].ReadOnly = true
+	if spec.Validate() == nil {
+		t.Fatal("read-only sign-in mount accepted")
+	}
+	spec.Mounts[0].ReadOnly = false
+	spec.Mounts = append(spec.Mounts, spec.Mounts[0])
+	spec.Mounts[1].Kind = MountCodexLogin
+	if spec.Validate() == nil {
+		t.Fatal("ambiguous named home accepted")
 	}
 }
 
