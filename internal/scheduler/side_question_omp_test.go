@@ -3,6 +3,7 @@ package scheduler
 import (
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +32,12 @@ func TestOMPSideQuestionBesideAWorkingAgent(t *testing.T) {
 	_, conversation, turn, working := e.sched.AgentTurn(run.ID)
 	if !working {
 		t.Fatal("the main turn did not start")
+	}
+	log := e.sched.acp.session(run.ID).Log()
+	for range 300 {
+		if err := log.Append(&acphost.Item{Kind: acphost.KindThought, Message: &acphost.Message{Text: "thinking"}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	const question = "What is left? @notes\n/another command"
 	history := []SideExchange{{Question: "Which file?", Response: "main.go"}}
@@ -68,9 +75,20 @@ func TestOMPSideInputKeepsOnlyRecentMainChat(t *testing.T) {
 		{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "build it"}},
 		{Kind: acphost.KindThought, Message: &acphost.Message{Text: "thinking"}},
 		{Kind: acphost.KindMessage, Message: &acphost.Message{ParentID: "subagent", Text: "not the main agent"}},
-		{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "assistant", Text: "testing"}},
+		{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "assistant", MessageID: "a", Text: "test"}},
+		{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "assistant", MessageID: "a", Text: "ing"}},
 	}
-	data, err := ompSideInput(items, "Done?", []SideExchange{{"old", strings.Repeat("x", 64<<10)}, {"Which?", "A"}})
+	log, err := acphost.OpenLog(filepath.Join(t.TempDir(), "chat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	for i := range items {
+		if err := log.Append(&items[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := ompSideInput(t.Context(), log, "Done?", []SideExchange{{"old", strings.Repeat("x", 64<<10)}, {"Which?", "A"}})
 	if want := `{"conversation":[{"role":"user","text":"build it"},{"role":"assistant","text":"testing"}],"history":[{"question":"Which?","response":"A"}],"question":"Done?"}`; err != nil || string(data) != want {
 		t.Fatalf("prompt = %.400s, %v; want %s", data, err, want)
 	}

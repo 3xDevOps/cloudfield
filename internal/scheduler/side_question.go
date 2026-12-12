@@ -88,7 +88,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, questi
 			model = cmp.Or(session.Model(), model)
 			effort = cmp.Or(session.Effort(), effort)
 		}
-		prompt, err = s.ompSidePrompt(id, question, history)
+		prompt, err = s.ompSidePrompt(ctx, id, question, history)
 		if err != nil {
 			return "", err
 		}

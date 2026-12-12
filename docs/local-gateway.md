@@ -1573,9 +1573,9 @@ it answers. A sleeping session wakes for it.
   the adapter's copy when `claude` is missing or older. It runs no hook and
   starts no MCP server.
 - oh-my-pi: the `btw` command of `omp --mode=rpc --no-session --no-tools`
-  gets up to 32 KiB of main Chat text from the newest 256 session items since
-  the last reset or switch from Standard and up to 32 KiB of recent complete side
-  exchanges. It does not open the main session for writing.
+  gets up to 32 KiB of text from the newest 256 main Chat messages since the
+  last reset or switch from Standard, plus up to 32 KiB of recent complete
+  side exchanges. It does not open the main session for writing.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is
