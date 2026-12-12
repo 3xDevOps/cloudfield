@@ -450,39 +450,39 @@ func (e *Engine) nestedWork(ctx context.Context, key domain.RunID, checkout stri
 	if *left--; *left < 0 {
 		return nil, fmt.Errorf("gitengine: the checkout holds more than the %d nested repositories the check reads", maxNestedRepos)
 	}
-	fail := func(err error) ([]UncarriedWork, error) {
-		return nil, fmt.Errorf("gitengine: nested repository %q: %w", dir, err)
+	fail := func(err error) error {
+		return fmt.Errorf("gitengine: nested repository %q: %w", dir, err)
 	}
 	if gitDir == "" {
-		return fail(errors.New("its git folder is a link or lies outside the checkout"))
+		return nil, fail(errors.New("its git folder is a link or lies outside the checkout"))
 	}
 	common, _ := tree.commonDir(gitDir)
 	gitRoot, err := rootfs.OpenRoot(tree.root, gitDir)
 	if err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	defer func() { _ = gitRoot.Close() }()
 	commonRoot, err := rootfs.OpenRoot(tree.root, common)
 	if err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	defer func() { _ = commonRoot.Close() }()
 	if _, err = commonRoot.Lstat("worktrees"); err == nil {
-		return fail(errors.New("it has linked worktrees, which the check does not read"))
+		return nil, fail(errors.New("it has linked worktrees, which the check does not read"))
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fail(err)
+		return nil, fail(err)
 	}
 	head := tree.nestedHead(gitDir)
 	if head == "" {
-		return fail(errors.New("its HEAD cannot be read"))
+		return nil, fail(errors.New("its HEAD cannot be read"))
 	}
 	remotes, err := checkoutRefs(commonRoot, "refs/remotes")
 	if err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	branches, err := checkoutRefs(commonRoot, "refs/heads")
 	if err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	tips := slices.Collect(maps.Values(remotes))
 	held := func(id string) bool { return id == recorded || slices.Contains(tips, id) }
@@ -492,17 +492,17 @@ func (e *Engine) nestedWork(ctx context.Context, key domain.RunID, checkout stri
 	}
 	ops, err := checkoutOperationsIn(gitRoot, "", "")
 	if err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	stashes, err := checkoutStashes(commonRoot)
 	if err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	changed := len(ops) > 0 || len(stashes) > 0
 	var gitlinks []indexGitlink
 	if !changed {
 		if changed, gitlinks, err = e.nestedChanges(ctx, key, checkout, tree, dir, gitRoot, common, head); err != nil {
-			return fail(err)
+			return nil, fail(err)
 		}
 	}
 	if changed {
