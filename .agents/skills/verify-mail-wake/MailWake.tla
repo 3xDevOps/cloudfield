@@ -2,11 +2,11 @@
 (* The wake the server owes one session for its unread mail, while the
    session stays wakeable (Scheduler.Wakeable): an idle Enhanced session,
    or a Standard Codex session attached to its app-server. Each action
-   names the code it stands for in internal/coord/mailbox.go and
-   internal/coord/acp_wake.go. *)
+   names the code it stands for in internal/coord/mailbox.go,
+   internal/coord/acp_wake.go and internal/store/coord.go. *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Msgs,    \* messages other sessions send the run
+CONSTANTS N,       \* messages other sessions send the run, numbered in send order
           Calls,   \* inbox --wait calls the run's agent makes, one at a time
           Sweeps,  \* wakeEnhanced calls not started by new mail: sweepEnhancedWakes, WakeIdle
           MarkWhileInboxReads
@@ -15,53 +15,66 @@ CONSTANTS Msgs,    \* messages other sessions send the run
             \* FALSE is no code: the shape a fix of the known break would
             \* have to match (SKILL.md, "The known break").
 
+Msgs == 1..N
+
 VARIABLES
   unsent,     \* messages not yet appended
   unread,     \* appended, unacknowledged: what ListUnackedRunMessageIDs lists
   announced,  \* appended messages whose wakeInbox ran
   handed,     \* messages the agent was given: in a wake prompt or an inbox result
   woken,      \* s.enhancedWoken[run]
+  batch,      \* the outstanding batch: unread messages stamped with a delivery_token
+  tokenHeld,  \* the agent holds that batch's ack token from a call that returned it
   consumers,  \* s.inboxConsumers[run]
+  cpc,        \* where the agent's Service.Inbox call is
+  pending,    \* the messages its latest DeliverRunMessages returned
+  calls,      \* inbox calls left
   spawned,    \* wake goroutines wakeEnhancedLocked started that have not run
   sweeps,     \* sweep or WakeIdle calls of wakeEnhanced left
-  cpc,        \* where the agent's Service.Inbox call is
-  calls,      \* inbox calls left
   wpc,        \* where the wakeEnhanced holding enhancedWakeLock is
   ids,        \* the unread IDs it listed
   reading     \* what its admission callback read of s.inboxConsumers[run] > 0
 
-mailVars  == <<unsent, unread, announced, handed, woken>>
-inboxVars == <<consumers, cpc, calls>>
+mailVars  == <<unsent, unread, announced, handed, woken, batch, tokenHeld>>
+inboxVars == <<consumers, cpc, pending, calls>>
 wakeVars  == <<spawned, sweeps, wpc, ids, reading>>
 vars == <<mailVars, inboxVars, wakeVars>>
 
 Init ==
   /\ unsent = Msgs /\ unread = {} /\ announced = {} /\ handed = {} /\ woken = {}
-  /\ consumers = 0 /\ cpc = "none" /\ calls = Calls
+  /\ batch = {} /\ tokenHeld = FALSE
+  /\ consumers = 0 /\ cpc = "none" /\ pending = {} /\ calls = Calls
   /\ spawned = 0 /\ sweeps = Sweeps /\ wpc = "idle" /\ ids = {} /\ reading = FALSE
 
 \* wakeEnhanced holds inboxAdmissionLock from the start of its admission
 \* callback to the end of its prompt.
 admissionHeld == wpc = "prompt"
 
+\* The oldest messages of S, at least one: batchFit cuts a batch at
+\* store.RunMessageBatchBytes, so any non-empty prefix can be the batch.
+Prefixes(S) == { {x \in S : x <= y} : y \in S }
+
+Min(S) == CHOOSE x \in S : \A y \in S : x <= y
+
 ---------------------------------------------------------------------------
 (* The sender: Service.sendMessage. *)
 
-\* appendRunMessage: one store transaction.
-SendAppend(m) ==
-  /\ m \in unsent
-  /\ unsent' = unsent \ {m}
-  /\ unread' = unread \cup {m}
-  /\ UNCHANGED <<announced, handed, woken, inboxVars, wakeVars>>
+\* appendRunMessage: one store transaction. Messages are numbered in the
+\* order they are stored, which is the batch order (created_at, rowid).
+SendAppend ==
+  /\ unsent # {}
+  /\ unsent' = unsent \ {Min(unsent)}
+  /\ unread' = unread \cup {Min(unsent)}
+  /\ UNCHANGED <<announced, handed, woken, batch, tokenHeld, inboxVars, wakeVars>>
 
 \* wakeInbox under s.mu: offerWakeLocked -> wakeEnhancedLocked starts a
 \* wake goroutine unless an inbox call is consuming. The waiter channel it
 \* closes only ends a sleep that InboxWaitEnds can end anyway.
 SendWakeInbox(m) ==
-  /\ m \in unread \ announced
+  /\ m \in (Msgs \ unsent) \ announced
   /\ announced' = announced \cup {m}
   /\ spawned' = IF consumers > 0 THEN spawned ELSE spawned + 1
-  /\ UNCHANGED <<unsent, unread, handed, woken, inboxVars, sweeps, wpc, ids, reading>>
+  /\ UNCHANGED <<unsent, unread, handed, woken, batch, tokenHeld, inboxVars, sweeps, wpc, ids, reading>>
 
 ---------------------------------------------------------------------------
 (* The agent's inbox --wait: Service.Inbox with WaitSeconds > 0. *)
@@ -71,40 +84,73 @@ InboxRegister ==
   /\ cpc = "none" /\ calls > 0 /\ ~admissionHeld
   /\ consumers' = consumers + 1
   /\ cpc' = "read1"
-  /\ UNCHANGED <<mailVars, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, pending, calls, wakeVars>>
 
-\* DeliverRunMessages: one store call. A non-empty batch is returned.
-Deliver(next) ==
-  /\ handed' = handed \cup unread
-  /\ cpc' = IF unread # {} THEN "release" ELSE next
-  /\ UNCHANGED <<unsent, unread, announced, woken, consumers, calls, wakeVars>>
+\* DeliverRunMessages: one store transaction, after the batch acknowledged
+\* (unread0, batch0). An outstanding batch is returned again, alone;
+\* otherwise the oldest unread messages that fit are stamped as the batch.
+\* A non-empty result ends the call's reads.
+Deliver(unread0, batch0, next) ==
+  \/ /\ batch0 # {}
+     /\ batch' = batch0 /\ pending' = batch0 /\ cpc' = "returning"
+  \/ /\ batch0 = {} /\ unread0 = {}
+     /\ batch' = {} /\ pending' = {} /\ cpc' = next
+  \/ /\ batch0 = {} /\ unread0 # {}
+     /\ \E b \in Prefixes(unread0) : batch' = b /\ pending' = b
+     /\ cpc' = "returning"
 
-InboxFirstRead  == cpc = "read1" /\ Deliver("read2")
-InboxSecondRead == cpc = "read2" /\ Deliver("sleep")
+\* The first read passes the ack token the agent was given, or none
+\* (ackBatch acknowledges the batch that token stamped).
+InboxFirstRead ==
+  /\ cpc = "read1"
+  /\ \/ /\ tokenHeld
+        /\ unread' = unread \ batch /\ tokenHeld' = FALSE
+        /\ Deliver(unread \ batch, {}, "read2")
+     \/ /\ unread' = unread /\ tokenHeld' = tokenHeld
+        /\ Deliver(unread, batch, "read2")
+  /\ UNCHANGED <<unsent, announced, handed, woken, consumers, calls, wakeVars>>
+
+InboxSecondRead ==
+  /\ cpc = "read2"
+  /\ Deliver(unread, batch, "sleep")
+  /\ UNCHANGED <<unsent, unread, announced, handed, woken, tokenHeld, consumers, calls, wakeVars>>
 
 \* The select ends on the waiter channel or the timer.
 InboxWaitEnds ==
   /\ cpc = "sleep" /\ cpc' = "read3"
-  /\ UNCHANGED <<mailVars, consumers, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, consumers, pending, calls, wakeVars>>
 
 \* The select ends on ctx.Done: the caller went away; no last read.
 InboxCancelled ==
-  /\ cpc = "sleep" /\ cpc' = "release"
-  /\ UNCHANGED <<mailVars, consumers, calls, wakeVars>>
+  /\ cpc = "sleep" /\ cpc' = "returning"
+  /\ UNCHANGED <<mailVars, consumers, pending, calls, wakeVars>>
 
 \* The read after the wait returns what it finds, empty or not.
 InboxLastRead ==
   /\ cpc = "read3"
-  /\ handed' = handed \cup unread
-  /\ cpc' = "release"
-  /\ UNCHANGED <<unsent, unread, announced, woken, consumers, calls, wakeVars>>
+  /\ Deliver(unread, batch, "returning")
+  /\ UNCHANGED <<unsent, unread, announced, handed, woken, tokenHeld, consumers, calls, wakeVars>>
 
-\* The deferred releaseWaiter: under s.mu only.
+\* After its last read Inbox looks up report bodies (GetCoordReport) and
+\* counts the rest (CountUndeliveredRunMessages). It returns its result, or
+\* an error and no messages when either fails or ctx is done.
+InboxReturns ==
+  /\ cpc = "returning" /\ cpc' = "released-ok"
+  /\ UNCHANGED <<mailVars, consumers, pending, calls, wakeVars>>
+
+InboxFails ==
+  /\ cpc = "returning" /\ cpc' = "released-error"
+  /\ UNCHANGED <<mailVars, consumers, pending, calls, wakeVars>>
+
+\* The deferred releaseWaiter (under s.mu only), then the result reaches
+\* the agent: on success the batch and its ack token.
 InboxRelease ==
-  /\ cpc = "release"
+  /\ cpc \in {"released-ok", "released-error"}
   /\ consumers' = consumers - 1
-  /\ cpc' = "none" /\ calls' = calls - 1
-  /\ UNCHANGED <<mailVars, wakeVars>>
+  /\ handed' = IF cpc = "released-ok" THEN handed \cup pending ELSE handed
+  /\ tokenHeld' = IF cpc = "released-ok" /\ pending # {} THEN TRUE ELSE tokenHeld
+  /\ cpc' = "none" /\ pending' = {} /\ calls' = calls - 1
+  /\ UNCHANGED <<unsent, unread, announced, woken, batch, wakeVars>>
 
 ---------------------------------------------------------------------------
 (* Service.wakeEnhanced with typed false, under enhancedWakeLock. *)
@@ -130,7 +176,7 @@ WakeUnwoken ==
   /\ wpc = "unwoken"
   /\ woken' = woken \cap ids
   /\ wpc' = IF ids \ woken # {} THEN "admit" ELSE "idle"
-  /\ UNCHANGED <<unsent, unread, announced, handed, inboxVars, spawned, sweeps, ids, reading>>
+  /\ UNCHANGED <<unsent, unread, announced, handed, batch, tokenHeld, inboxVars, spawned, sweeps, ids, reading>>
 
 \* WakeAdmission refuses: return without marking.
 WakeRefused ==
@@ -153,7 +199,7 @@ WakePrompt ==
   /\ wpc = "prompt"
   /\ handed' = IF reading THEN handed ELSE handed \cup ids
   /\ wpc' = IF reading /\ ~MarkWhileInboxReads THEN "idle" ELSE "mark"
-  /\ UNCHANGED <<unsent, unread, announced, woken, inboxVars, spawned, sweeps, ids, reading>>
+  /\ UNCHANGED <<unsent, unread, announced, woken, batch, tokenHeld, inboxVars, spawned, sweeps, ids, reading>>
 
 \* Waker.Wake fails another way: return without marking.
 WakePromptFails ==
@@ -166,19 +212,19 @@ WakeMark ==
   /\ wpc = "mark"
   /\ woken' = woken \cup ids
   /\ wpc' = "idle"
-  /\ UNCHANGED <<unsent, unread, announced, handed, inboxVars, spawned, sweeps, ids, reading>>
+  /\ UNCHANGED <<unsent, unread, announced, handed, batch, tokenHeld, inboxVars, spawned, sweeps, ids, reading>>
 
 \* Nothing left to happen in the bounds.
 Done ==
-  /\ unsent = {} /\ announced = unread
+  /\ unsent = {} /\ announced = Msgs
   /\ wpc = "idle" /\ spawned = 0 /\ sweeps = 0
   /\ cpc = "none" /\ calls = 0
   /\ UNCHANGED vars
 
 Next ==
-  \/ \E m \in Msgs : SendAppend(m) \/ SendWakeInbox(m)
+  \/ SendAppend \/ \E m \in Msgs : SendWakeInbox(m)
   \/ InboxRegister \/ InboxFirstRead \/ InboxSecondRead \/ InboxWaitEnds
-  \/ InboxCancelled \/ InboxLastRead \/ InboxRelease
+  \/ InboxCancelled \/ InboxLastRead \/ InboxReturns \/ InboxFails \/ InboxRelease
   \/ WakeStartSpawned \/ WakeStartSweep \/ WakeList \/ WakeUnwoken
   \/ WakeRefused \/ WakeAdmitted \/ WakePrompt \/ WakePromptFails \/ WakeMark
   \/ Done

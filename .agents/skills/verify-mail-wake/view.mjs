@@ -6,7 +6,9 @@ const inbox = {
   read2: "Inbox call registered",
   sleep: "Inbox call waiting",
   read3: "Inbox call reading after its wait",
-  release: "Inbox call returning",
+  returning: "Inbox call returning",
+  "released-ok": "Inbox call returning",
+  "released-error": "Inbox call returning",
 };
 
 const wake = {
@@ -36,6 +38,8 @@ const steps = {
   InboxWaitEnds: "the wait ends on mail or its timer",
   InboxCancelled: "the inbox caller goes away",
   InboxLastRead: "the inbox call reads its mail",
+  InboxReturns: "the inbox call finishes its result",
+  InboxFails: "the inbox call fails after its read",
   InboxRelease: "the inbox call returns",
   WakeStartSpawned: "a wake starts",
   WakeStartSweep: "a sweep or turn end starts a wake",
@@ -48,7 +52,22 @@ const steps = {
   Done: null,
 };
 
-export const step = (action, from) => {
-  if (action !== "WakePrompt") return steps[action];
-  return from.reading ? "the wake sees the inbox call and writes no prompt" : "the wake writes its prompt";
+const count = (n) => (n === 1 ? "1 message" : `${n} messages`);
+
+const reads = new Set(["InboxFirstRead", "InboxSecondRead", "InboxLastRead"]);
+
+export const step = (action, from, to) => {
+  if (reads.has(action)) {
+    const acked = from.tokenHeld && !to.tokenHeld ? "acknowledges the last batch and " : "";
+    const left = to.unread.length - to.pending.length;
+    return `the inbox call ${acked}reads ${count(to.pending.length)}` + (left > 0 && to.pending.length > 0 ? `, leaving ${count(left)} unread` : "");
+  }
+  if (action === "InboxRelease") {
+    return from.cpc === "released-ok" ? `the inbox call returns ${count(from.pending.length)}` : "the inbox call returns an error and no messages";
+  }
+  if (action === "WakeList") return `the wake lists ${count(to.ids.length)} unread`;
+  if (action === "WakePrompt") {
+    return from.reading ? "the wake sees the inbox call and writes no prompt" : "the wake writes its prompt";
+  }
+  return steps[action];
 };
