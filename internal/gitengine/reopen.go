@@ -143,7 +143,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 	if err != nil {
 		_ = os.RemoveAll(checkout)
 		if how != ReopenAtTip {
-			_, _ = e.git(context.WithoutCancel(ctx), repo, "update-ref", "-d", "refs/heads/"+r.Branch, at)
+			_ = e.updateRefs(context.WithoutCancel(ctx), repo, "", deleteRefLines("refs/heads/"+r.Branch, at)...)
 		}
 		return ReopenedCheckout{}, fmt.Errorf("gitengine: reopen the checkout of session %s: %w", r.Key, err)
 	}
@@ -278,7 +278,7 @@ func (e *Engine) DropReopenedCheckout(ctx context.Context, reopened Reopened) er
 		}
 		repo, err := e.existingRepoPath(meta.Workspace)
 		if err == nil && readRefBestEffort(ctx, e, repo, "refs/heads/"+meta.Branch) == c.At {
-			_, err = e.git(ctx, repo, "update-ref", "-d", "refs/heads/"+meta.Branch, c.At)
+			err = e.updateRefs(ctx, repo, "", deleteRefLines("refs/heads/"+meta.Branch, c.At)...)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("gitengine: delete branch %s of session %s made again at %s: %w", meta.Branch, c.Key, c.At, err))
