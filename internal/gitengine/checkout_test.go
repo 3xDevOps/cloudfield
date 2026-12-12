@@ -425,7 +425,7 @@ func TestNewSessionBranchesStartWithCloudfield(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if want := "cloudfield/run-fix-the-bug-7k2m9q4xbd"; branch != want {
+	if want := "cloudfield/fix-the-bug"; branch != want {
 		t.Errorf("branch = %q, want %q", branch, want)
 	}
 	if got := runCheckoutGit(t, checkout, "symbolic-ref", "--short", "HEAD"); got != branch {
@@ -450,7 +450,7 @@ func TestWorkspaceWithACloudfieldBranchKeepsTheAetherPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if want := "aether/run-fix-the-bug-7k2m9q4xbd"; branch != want {
+	if want := "aether/run-fix-the-bug"; branch != want {
 		t.Errorf("branch = %q, want %q", branch, want)
 	}
 	if _, err := e.WorkspaceBranchCommit(ctx, "forked", branch); err != nil {

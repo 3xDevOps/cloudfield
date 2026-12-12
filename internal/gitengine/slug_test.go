@@ -1,6 +1,9 @@
 package gitengine
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSlugify(t *testing.T) {
 	cases := []struct{ task, want string }{
@@ -13,36 +16,36 @@ func TestSlugify(t *testing.T) {
 		{"---", ""},
 		{"a", "a"},
 		{"UPPER123lower", "upper123lower"},
-		{"refactor the entire authentication subsystem", "refactor-the-entire-authenticati"},
-		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbb", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		{"refactor the entire authentication subsystem", "refactor-the-entire-authentication-subsy"},
+		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbb", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 	}
 	for _, c := range cases {
-		if got := slugify(c.task); got != c.want {
-			t.Errorf("slugify(%q) = %q, want %q", c.task, got, c.want)
+		if got := Slugify(c.task); got != c.want {
+			t.Errorf("Slugify(%q) = %q, want %q", c.task, got, c.want)
 		}
-		if len(slugify(c.task)) > maxSlugLen {
-			t.Errorf("slugify(%q) exceeds %d chars", c.task, maxSlugLen)
+		if len(Slugify(c.task)) > maxSlugLen {
+			t.Errorf("Slugify(%q) exceeds %d chars", c.task, maxSlugLen)
 		}
 	}
 }
 
 // The branch name is what a member reads in `git branch` and types into
-// `git diff`, so the task leads and the ID's random part trails.
-func TestRunBranchLeadsWithTheTask(t *testing.T) {
+// `git diff`, so the task leads and the session id comes only after it.
+func TestBranchNamesLeadWithTheTask(t *testing.T) {
 	const run = "run-7k2m9q4xbd"
-	got := runBranch(runBranchPrefix, "fix the bug", shortID(run))
-	if want := "cloudfield/run-fix-the-bug-7k2m9q4xbd"; got != want {
-		t.Errorf("runBranch = %q, want %q", got, want)
-	}
-	if len(got) > 40 {
-		t.Errorf("runBranch = %q, %d chars: too long to read or retype", got, len(got))
+	got := branchNames(SessionBranchPrefix, "fix the bug", run)
+	want := []string{"cloudfield/fix-the-bug", "cloudfield/fix-the-bug-7k2m9q4xbd", "cloudfield/fix-the-bug-run-7k2m9q4xbd"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("branchNames = %q, want %q", got, want)
 	}
 }
 
-func TestRunBranchWithoutAUsableTask(t *testing.T) {
+func TestBranchNamesWithoutAUsableTask(t *testing.T) {
 	const run = "run-7k2m9q4xbd"
-	if got := runBranch(runBranchPrefix, "!!!", shortID(run)); got != "cloudfield/run-7k2m9q4xbd" {
-		t.Errorf("runBranch with empty slug = %q", got)
+	got := branchNames(SessionBranchPrefix, "!!!", run)
+	want := []string{"cloudfield/7k2m9q4xbd", "cloudfield/run-7k2m9q4xbd"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("branchNames with empty slug = %q, want %q", got, want)
 	}
 }
 

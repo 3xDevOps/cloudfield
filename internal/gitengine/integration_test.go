@@ -269,7 +269,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if branch != "cloudfield/run-fix-the-auth-bug-run1" {
+	if branch != "cloudfield/fix-the-auth-bug" {
 		t.Errorf("branch = %q", branch)
 	}
 	if want := filepath.Join(e.cfg.CheckoutsDir, "run1"); checkout != want {
@@ -366,11 +366,15 @@ func TestRunBranchFallsBackToTheFullIDOnCollision(t *testing.T) {
 
 	const first = "01m0h6tym4y65102a721nq0jf3"
 	const colliding = "01m0aaaaaaaaaaaaaaaaanq0jf3" // same last six characters
+	// The task's own name goes to an earlier session, so both take id forms.
+	if _, _, err := e.CreateRunCheckout(ctx, "ws1", "run-earlier", "main", "Fix the Auth bug!", ""); err != nil {
+		t.Fatalf("earlier session: %v", err)
+	}
 	_, firstBranch, err := e.CreateRunCheckout(ctx, "ws1", first, "main", "Fix the Auth bug!", "")
 	if err != nil {
 		t.Fatalf("first session: %v", err)
 	}
-	if firstBranch != "cloudfield/run-fix-the-auth-bug-nq0jf3" {
+	if firstBranch != "cloudfield/fix-the-auth-bug-nq0jf3" {
 		t.Fatalf("first branch = %q, want the short-id form", firstBranch)
 	}
 
@@ -378,7 +382,7 @@ func TestRunBranchFallsBackToTheFullIDOnCollision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("colliding run: %v", err)
 	}
-	if want := "cloudfield/run-fix-the-auth-bug-" + colliding; branch != want {
+	if want := "cloudfield/fix-the-auth-bug-" + colliding; branch != want {
 		t.Errorf("colliding branch = %q, want %q", branch, want)
 	}
 
@@ -397,7 +401,7 @@ func TestRunBranchFallsBackToTheFullIDOnCollision(t *testing.T) {
 }
 
 // A launch that fails after the branch name is reserved must give the name
-// back, or the next run of that task is pushed onto the full-ID form for
+// back, or the next run of that task is pushed onto an id form for
 // good.
 func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 	e := newTestEngine(t, nil)
@@ -406,7 +410,7 @@ func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 	ctx := t.Context()
 
 	const run = "01m0h6tym4y65102a721nq0jf3"
-	const short = "cloudfield/run-fix-the-auth-bug-nq0jf3"
+	const short = "cloudfield/fix-the-auth-bug"
 
 	// Fail the run-meta write, which happens after the branch is reserved.
 	// The sidecar lives at <CheckoutsDir>/<run>.json, so a directory

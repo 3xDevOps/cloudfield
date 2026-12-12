@@ -291,6 +291,19 @@ func (r *Run) NeedKey() string {
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
 }
 
+// BranchSource is who named a session's branch. Until one did, the name
+// is provisional and the session's agent may rename it.
+type BranchSource string
+
+const (
+	BranchByAgent BranchSource = "agent"
+	// BranchFallback is the server's name: the one it gave at the end of
+	// the first turn, or the one the branch had when something outside the
+	// server took it, such as a member's pull or a push, or when its
+	// session ended.
+	BranchFallback BranchSource = "fallback"
+)
+
 // LaunchMode is how the agent process is hosted inside a run.
 type LaunchMode string
 
@@ -972,9 +985,9 @@ type Run struct {
 	Activity RunActivity
 	// StatusSeq increases on every change of status, reason or activity.
 	StatusSeq int64
-	// Branch is cloudfield/run-<slug>-<id>, or aether/run-<slug>-<id> for
-	// sessions created before the rename and in a workspace with a branch
-	// named cloudfield.
+	// Branch is the session's branch in its workspace's repository: a name
+	// under cloudfield/, or aether/run-<slug>-<id> for sessions created
+	// before the rename and in a workspace with a branch named cloudfield.
 	Branch string
 	// LastCommit is the most recently published commit on the run branch.
 	LastCommit   string

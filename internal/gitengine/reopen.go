@@ -117,7 +117,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		// The disk is cut over the base branch's prepared disk, which the
 		// server keeps, unless the base is another session's branch.
 		meta.VM, meta.Origin, meta.RecordsWatch, meta.Head, meta.Cut = true, origin, true, at, r.BaseCommit
-		if !isRunBranch(r.BaseBranch) {
+		if !e.isSessionBranch(ctx, repo, r.BaseBranch) {
 			meta.Cut = cmp.Or(readRefBestEffort(ctx, e, repo, "refs/heads/"+r.BaseBranch), r.BaseCommit)
 		}
 		if err = e.writeRunMeta(r.Key, meta); err == nil {
