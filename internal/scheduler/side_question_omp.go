@@ -29,18 +29,24 @@ type sideMessage struct {
 // session task, messages delivered to the agent and its published summary.
 func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question string, history []SideExchange) ([]byte, error) {
 	if run.Mode == domain.LaunchTUI {
-		chat := []sideMessage{{"task", truncateRunes(run.Task, briefTextMax)}}
+		since, _ := s.standardSideConversation(run.ID, run.HarnessSessionID)
+		var chat []sideMessage
+		if since.IsZero() {
+			chat = append(chat, sideMessage{"task", truncateRunes(run.Task, briefTextMax)})
+		}
 		messages, _, err := s.peopleWrote(ctx, run)
 		if err != nil {
 			return nil, fmt.Errorf("read sent messages: %w", err)
 		}
 		for _, m := range messages {
-			chat = append(chat, sideMessage{"user", truncateRunes(m.Body, briefTextMax)})
+			if !m.CreatedAt.Before(since) {
+				chat = append(chat, sideMessage{"user", truncateRunes(m.Body, briefTextMax)})
+			}
 		}
 		report, err := s.cfg.Store.LatestReportOfAnyOutcome(ctx, run.ID)
-		if err == nil {
+		if err == nil && !report.CreatedAt.Before(since) {
 			chat = append(chat, sideMessage{"latest report", truncateRunes(report.Summary, briefTextMax)})
-		} else if !errors.Is(err, store.ErrNotFound) {
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("read the last report: %w", err)
 		}
 		return encodeSidePrompt(chat, question, history)

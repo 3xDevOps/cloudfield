@@ -1062,6 +1062,8 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID,
 
 func (*fakeRuns) WakeRefusal(string, domain.LaunchMode) error { return nil }
 
+func (*fakeRuns) AgentOverridden(string) bool { return false }
+
 func (*fakeRuns) AgentSwitchable(context.Context, domain.MemberID, domain.MemberID, string) (bool, error) {
 	return false, nil
 }

@@ -336,6 +336,31 @@ func (e *ControlHeldError) Error() string {
 	return "session control is held by " + string(e.Holder)
 }
 
+// A fresh start leaves the previous ID available for Resume. Side questions
+// must not use it, or context from before the start, even across a restart.
+// Immutable once published; an agent that never reports still has a cutoff.
+type standardSideBoundary struct {
+	Since    time.Time `json:"since"`
+	Previous string    `json:"previous,omitempty"`
+}
+
+// standardSideConversation returns the earliest context to include and
+// whether the caller's row names the current Standard conversation. Check
+// the live ID too: a report updates it before the row is written.
+func (s *Scheduler) standardSideConversation(run domain.RunID, session string) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.launchMode != domain.LaunchTUI {
+		return time.Time{}, false
+	}
+	current := session != "" && session == entry.agentSessionID
+	if b := entry.sideBoundary; b != nil {
+		return b.Since, current && session != b.Previous
+	}
+	return time.Time{}, current
+}
+
 // startAgent starts entry's Standard agent in place of the login shell its
 // terminal runs: on the conversation the session records, or, anew, on a
 // new one, which the record follows once that agent reports its own. It is
@@ -395,6 +420,20 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		}
 		return profile.ResumeCommand(session, "", model, effort)
 	})
+	var prior *standardSideBoundary
+	if err == nil && anew {
+		// Fence the old ID before the supervisor can start the agent. Its
+		// first report can arrive during swapChild, as can a server restart.
+		s.mu.Lock()
+		prior = entry.sideBoundary
+		next := entry.sidecar()
+		next.SideBoundary = &standardSideBoundary{Since: time.Now().UTC(), Previous: cmp.Or(entry.agentSessionID, session)}
+		if err = s.writeSidecar(next); err == nil {
+			entry.sideBoundary = next.SideBoundary
+		}
+		s.mu.Unlock()
+	}
+	startingFresh := err == nil && anew
 	if err == nil {
 		// A caller that leaves once the supervisor has its signal must
 		// not leave the record saying the shell still runs. The swap and
@@ -414,13 +453,23 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	}
 	s.finishStandard(ctx, entry, open, err)
 	if err != nil {
-		if _, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {
+		// A lost swap acknowledgement can leave the new agent running.
+		// Only undo the boundary when we know the shell is still there.
+		if runs, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {
 			slog.Warn("scheduler: read the terminal after the agent failed to start", "run", entry.runID, "error", syncErr)
+		} else if !runs && startingFresh {
+			if werr := s.acp.persist(entry, func() { entry.sideBoundary = prior }); werr != nil {
+				slog.Warn("scheduler: restore the previous conversation boundary", "run", entry.runID, "error", werr)
+			}
 		}
 		return err
 	}
 	s.mu.Lock()
 	entry.reporter, entry.idleWake = reporter, idleWake
+	if b := entry.sideBoundary; !anew && b != nil && b.Previous == session {
+		// Resume explicitly reopened the retained conversation.
+		entry.sideBoundary = &standardSideBoundary{Since: b.Since}
+	}
 	// The started agent's wake is first tried now.
 	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
 	appServer := entry.appServer

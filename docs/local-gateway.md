@@ -1565,7 +1565,8 @@ that was deleted answers without its text and attachments.
 Neither the question nor the answer enters the agent's conversation. The
 server includes earlier answers about that conversation from the newest 20
 answered questions. For a native answer a sleeping session wakes, and a
-second CLI runs in its sandbox with the session's model and effort.
+second CLI runs in its sandbox. Standard uses the launch model and effort
+or the CLI defaults, not changes made later inside the terminal.
 
 - Claude Code: `claude-agent-acp --cli -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`
   uses the [Enhanced CLI selection](harnesses.md#enhanced-adapters), including
@@ -1575,8 +1576,8 @@ second CLI runs in its sandbox with the session's model and effort.
 - oh-my-pi and pi run in RPC mode without tools or session persistence.
 - For other built-in agents the caller must explicitly set `use_assistant:
   true` with the asker's consent on this question and have **Launch** as well
-  as **Steer**. A separate tool-free CLI in the asker's running Claude Code
-  Assistant answers, using that Assistant's model and sign-in. Neither the
+  as **Steer**. A separate tool-free CLI in a clean Assistant sandbox answers
+  with the asker's Claude Code sign-in. Neither the
   session's account nor the Assistant's existing conversation is used.
 
 Except for native Claude Code, the question includes recent text: in Enhanced,

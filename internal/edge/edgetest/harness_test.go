@@ -820,6 +820,8 @@ func (noRuns) SpareAhead(domain.MemberID, domain.WorkspaceID)    {}
 // agent.list asks about agents no run here uses.
 func (noRuns) WakeRefusal(string, domain.LaunchMode) error { return nil }
 
+func (noRuns) AgentOverridden(string) bool { return false }
+
 func (noRuns) AgentSwitchable(context.Context, domain.MemberID, domain.MemberID, string) (bool, error) {
 	return false, nil
 }

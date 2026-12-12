@@ -10,7 +10,7 @@ import { saveComposerDraft, sentDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { applyEvent } from '@/store/sync'
 import { ScriptedSession, state } from '@/test/acp-stream'
-import { agentInfo, alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
+import { agentInfo, alice, assistantOn, bob, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -85,8 +85,8 @@ function showSession(record: Run) {
 }
 
 /** Opens run_1's Chat with its agent stream live and holding control; `null` is a session with no agent running, as one asleep. */
-function open(over: Partial<SessionState> | null = {}) {
-  showSession(run({ mode: 'acp', acp: true }))
+function open(over: Partial<SessionState> | null = {}, harness = 'claude') {
+  showSession(run({ mode: 'acp', acp: true, harness }))
   const socket = StubSocket.opened.filter((s) => s.url.includes('/ws/acp/run_1')).at(-1)!
   new ScriptedSession(socket).open({ has_control: true, control_generation: 4, state: over ? state(over) : undefined })
 }
@@ -188,7 +188,8 @@ describe('/btw in Standard', () => {
     expect(field.getAttribute('placeholder')).toContain('/btw')
     await userEvent.type(field, '/btw Why is the build red?')
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDefined()
-    expect(screen.getByText(/Asks a side question/)).toBeDefined()
+    expect(screen.getByText(/Asks a side question using the launch model and effort or CLI defaults\. Later model switches in the terminal don’t apply/)).toBeDefined()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
     const aside = await panel()
     expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String))
@@ -259,7 +260,104 @@ describe('/btw in Standard', () => {
 
 describe('explicit Assistant side questions', () => {
   beforeEach(() => {
-    useStore.setState({ agentList: { identity: null, agents: [agentInfo({ assistant_side_questions: true })] } })
+    useStore.setState({ assistantStatus: assistantOn, agentList: { identity: null, agents: [agentInfo({ assistant_side_questions: true })] } })
+  })
+
+  const off = { ...assistantOn, use_assistant: false }
+  const privateDraft = '/btw Private question'
+  function expectHeld(field: HTMLElement) {
+    expect(field).toHaveProperty('value', privateDraft)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Ask' })).toHaveProperty('disabled', true)
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    expect(api.runInject).not.toHaveBeenCalled()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(api.runWake).not.toHaveBeenCalled()
+    expect(api.runResume).not.toHaveBeenCalled()
+  }
+
+  for (const [mode, harness] of [['tui', 'antigravity'], ['acp', 'codex']] as const) {
+    const entry = agentInfo({ name: harness, assistant_side_questions: true })
+    function start() {
+      if (mode === 'acp') {
+        open({ commands: [{ name: 'btw', description: 'Agent command' }] }, harness)
+        return box()
+      }
+      showSession(run({ harness, mode, controller_member_id: bob.id }))
+      return screen.findByRole('textbox', { name: 'Message the agent' })
+    }
+
+    it(`holds ${mode} questions until the catalogue arrives, then requires a fresh press and review`, async () => {
+      const catalogue = Promise.withResolvers<typeof entry[]>()
+      vi.mocked(api.agentList).mockReturnValueOnce(catalogue.promise)
+      useStore.setState({ hydrated: true, agentList: null })
+      const field = await start()
+      await userEvent.type(field, `${privateDraft}{Enter}`)
+      expectHeld(field)
+      await act(async () => catalogue.resolve([entry]))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
+      expect(await screen.findByRole('alertdialog')).toBeDefined()
+      expect(api.runSideAsk).not.toHaveBeenCalled()
+      expect(api.runRoomPost).not.toHaveBeenCalled()
+      expect(api.runInject).not.toHaveBeenCalled()
+    })
+
+    it(`keeps ${mode} questions private when the catalogue fails`, async () => {
+      vi.mocked(api.agentList).mockRejectedValueOnce(new Error('Catalogue unavailable'))
+      useStore.setState({ hydrated: true, agentList: null })
+      const field = await start()
+      await userEvent.type(field, `${privateDraft}{Enter}`)
+      expectHeld(field)
+    })
+
+    it(`keeps ${mode} history readable but offers no Assistant when opted out`, async () => {
+      useStore.setState({ assistantStatus: off, agentList: { identity: null, agents: [entry] } })
+      vi.mocked(api.runSideList).mockResolvedValue([question()])
+      const field = await start()
+      expect(field.getAttribute('placeholder')).not.toContain('/btw')
+      await userEvent.type(field, '/')
+      expect(screen.queryByRole('option', { name: /btw/ })).toBeNull()
+      await userEvent.keyboard(`${privateDraft.slice(1)}{Enter}{Control>}{Shift>}{Enter}{/Shift}{/Control}`)
+      expectHeld(field)
+      await userEvent.click(screen.getByRole('button', { name: 'Side questions' }))
+      const aside = await panel()
+      expect(await within(aside).findByText('Why is the build red?')).toBeDefined()
+      expect(aside.textContent).not.toContain('Assistant')
+    })
+  }
+
+  it('drops approval when the member opts out and does not restore it on re-enable', async () => {
+    open()
+    const field = await box()
+    await userEvent.type(field, `${privateDraft}{Enter}`)
+    const approve = await screen.findByRole('button', { name: 'Ask my Assistant' })
+    act(() => useStore.getState().setAssistantStatus(off))
+    fireEvent.click(approve)
+    expectHeld(field)
+    act(() => useStore.getState().setAssistantStatus(assistantOn))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(field).toHaveProperty('value', privateDraft)
+  })
+
+  it('does not deliver a replacement question when control arrives after the catalogue', async () => {
+    useStore.setState({ agentList: null })
+    showSession(run({ mode: 'acp', acp: true, controller_member_id: '' }))
+    const socket = StubSocket.opened.filter((s) => s.url.includes('/ws/acp/run_1')).at(-1)!
+    const session = new ScriptedSession(socket).open({ has_control: false })
+    const field = await box()
+    await userEvent.type(field, 'ordinary message{Enter}')
+    const request = socket.frames().at(-1) as { request_id: number }
+    expect(request).toMatchObject({ type: 'control', write: true })
+    act(() => {
+      useStore.getState().setAgentList(null, [agentInfo({ assistant_side_questions: true })])
+      saveComposerDraft('run_1', { body: privateDraft })
+    })
+    await act(async () => { session.send({ type: 'control', request_id: request.request_id, ok: true, has_control: true, control_generation: 5 }) })
+    expect(field).toHaveProperty('value', privateDraft)
+    expect(api.runInject).not.toHaveBeenCalled()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('requires a separate decision for every Standard question and leaves the draft on Cancel', async () => {
@@ -353,10 +451,10 @@ describe('explicit Assistant side questions', () => {
     expect(api.runSideAsk).not.toHaveBeenCalled()
   })
 
-  it('keeps native requests native when both capabilities are present', async () => {
-    useStore.setState({ agentList: { identity: null, agents: [agentInfo({ side_questions: true, assistant_side_questions: true })] } })
+  it.each([assistantOn, off])('keeps native requests native with use_assistant=$use_assistant', async (assistantStatus) => {
+    useStore.setState({ assistantStatus, agentList: { identity: null, agents: [agentInfo({ name: 'pi', side_questions: true, assistant_side_questions: true })] } })
     vi.mocked(api.runSideAsk).mockResolvedValue(question())
-    open()
+    open({}, 'pi')
     await userEvent.type(await box(), '/btw Why is the build red?{Enter}')
     await panel()
     expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String))

@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func (f *fakeRuns) AskSideQuestion(ctx context.Context, run domain.RunID, req scheduler.SideQuestionRequest) (string, error) {
@@ -164,6 +165,37 @@ func TestSideQuestionFailsWithTheRealErrorOneAtATime(t *testing.T) {
 	if len(list) != 1 || list[0].State != "failed" || !strings.Contains(list[0].Error, "Unsupported control request subtype") || list[0].Answer != "" {
 		t.Fatalf("list = %+v", list)
 	}
+}
+
+func TestSideQuestionsRespectOverridesAndAssistantOff(t *testing.T) {
+	t.Parallel()
+	e, run := newSideQuestionEnv(t, "codex", domain.LaunchACP)
+	e.runs.overridden = map[string]bool{"codex": true, "pi": true}
+	list, err := e.srv.ListAgents(t.Context(), e.member.ID, e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range list {
+		if e.runs.overridden[agent.Name] && (agent.SideQuestions || agent.StandardSideQuestions || agent.AssistantSideQuestions) {
+			t.Fatalf("offered side questions on an override: %s", agent.Name)
+		}
+	}
+	p := protocol.RunSideAskParams{RunID: string(run.ID), Question: "Status?", IdempotencyKey: "ask", UseAssistant: true}
+	refused := func() {
+		t.Helper()
+		if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunSideAsk, p); perr == nil || perr.Code != protocol.CodeInvalidState {
+			t.Fatalf("side question error = %v", perr)
+		}
+		if len(sideSettled(t, e, run.ID)) != 0 {
+			t.Fatal("stored a question despite an override or disabled Assistant")
+		}
+	}
+	refused()
+	e.runs.overridden = nil
+	if err = e.store.PutAssistantSettings(t.Context(), e.member.ID, store.AssistantSettings{Off: true}); err != nil {
+		t.Fatal(err)
+	}
+	refused()
 }
 
 type sideAssistant struct {

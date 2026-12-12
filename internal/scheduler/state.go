@@ -547,7 +547,8 @@ type sidecar struct {
 	// copy from reading a cost the row does not know as zero. AgentExec is
 	// the managed exec of a driver that hosts the agent outside the primary
 	// PTY, which every reattach stops before starting a fresh one.
-	AgentSessionID string `json:"agent_session_id,omitempty"`
+	AgentSessionID string                `json:"agent_session_id,omitempty"`
+	SideBoundary   *standardSideBoundary `json:"standard_side_boundary,omitempty"`
 	// ConversationError is why the conversation AgentSessionID names is
 	// not open: an Enhanced agent did not restore it, or a Standard
 	// session's terminal runs a shell. None is open until a person opens
@@ -689,6 +690,7 @@ func (e *supervised) sidecar() sidecar {
 		CoordDir:            e.coordDir,
 		GitAuthorEmail:      e.gitAuthorEmail,
 		AgentSessionID:      e.agentSessionID,
+		SideBoundary:        e.sideBoundary,
 		ConversationError:   e.conversationErr,
 		Resumable:           e.resumable,
 		ConversationChosen:  e.conversationChosen,

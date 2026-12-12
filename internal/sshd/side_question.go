@@ -62,7 +62,7 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 		return nil, rpcError(err)
 	}
 	profile, shipped := harness.Lookup(run.Harness)
-	if run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI || !shipped || run.Harness == "custom" {
+	if run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI || !shipped || run.Harness == "custom" || s.cfg.Runs.AgentOverridden(run.Harness) {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: cmp.Or(profile.Label(), run.Harness) + " cannot answer side questions"}
 	}
 	if p.UseAssistant != (len(profile.SideQuestionArgs) == 0) {
@@ -71,6 +71,13 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	if p.UseAssistant {
 		if perr = s.requireIn(ctx, member, permissions.Launch, "", protocol.MethodRunSideAsk); perr != nil {
 			return nil, perr
+		}
+		settings, settingsErr := s.cfg.Store.AssistantSettings(ctx, member)
+		if settingsErr != nil {
+			return nil, rpcError(settingsErr)
+		}
+		if settings.Off {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "side questions are turned off for this account"}
 		}
 	}
 	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Conversation: run.HarnessSessionID, Question: p.Question, IdempotencyKey: p.IdempotencyKey}
@@ -115,7 +122,7 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 					AnswerSideQuestion(context.Context, domain.MemberID, []byte) (string, error)
 				})
 				if !ok {
-					return "", errors.New("The Assistant is unavailable on this server.")
+					return "", errors.New("the Assistant is unavailable on this server")
 				}
 				return svc.AnswerSideQuestion(ctx, q.AskerMemberID, prompt)
 			}

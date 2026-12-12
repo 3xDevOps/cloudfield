@@ -123,6 +123,7 @@ export async function launchSideSession(
   }
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace_id = workspaces[0].id
+  if (harness === 'codex' || harness === 'antigravity') await alice.api.rpc('assistant.settings', { use_assistant: true })
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id, harness, mode, task: 'demo' })
   const params = { run_id: run.id }
   return {

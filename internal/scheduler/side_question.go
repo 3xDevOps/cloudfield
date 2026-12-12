@@ -48,6 +48,13 @@ type SideQuestionRequest struct {
 	Assistant                       func(context.Context, []byte) (string, error)
 }
 
+// AgentOverridden distinguishes a server-defined command from the built-in
+// agent whose name it replaces. Its capabilities do not transfer.
+func (s *Scheduler) AgentOverridden(name string) bool {
+	_, ok := s.harnesses[name]
+	return ok
+}
+
 // AskSideQuestion never sends a prompt to the agent's ongoing turn.
 func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req SideQuestionRequest) (string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, sideQuestionTimeout, fmt.Errorf("no answer within %s", sideQuestionTimeout))
@@ -58,6 +65,18 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 	}
 	if run.Mode != req.Mode || run.Harness != req.Harness || run.HarnessSessionID != req.Conversation {
 		return "", errors.New("the agent's conversation changed before the side question could be asked")
+	}
+	if s.AgentOverridden(run.Harness) {
+		return "", errors.New("side questions are not available for a server-defined agent")
+	}
+	if run.Mode == domain.LaunchTUI {
+		_, current := s.standardSideConversation(id, run.HarnessSessionID)
+		if !current {
+			if run.Harness == "claude" {
+				return "", errors.New("the agent has not reported its new conversation yet")
+			}
+			req.History = nil
+		}
 	}
 	if req.Assistant != nil {
 		prompt, promptErr := s.sidePrompt(ctx, run, req.Question, req.History)
@@ -117,6 +136,13 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 	return s.readSideAnswer(ctx, exec, profile.Name, prompt, req.Question, req.History)
 }
 
+// PrepareAssistantSideQuestion uses the same clean home and verified
+// sign-in as a new Assistant turn. The service serializes access to it.
+func (s *Scheduler) PrepareAssistantSideQuestion(ctx context.Context, member domain.MemberID) (runtime.ExecIdentity, error) {
+	cid, err := s.freshAssistantContainer(ctx, member, "claude", func() {}, "")
+	return runtime.ExecIdentity{ContainerID: cid}, err
+}
+
 // AnswerAssistantSideQuestion runs a fresh tool-free CLI in the asker's
 // Assistant sandbox, not the workspace. Neither the Assistant conversation
 // nor its tool connection is supplied to the CLI.
@@ -132,8 +158,12 @@ func (s *Scheduler) AnswerAssistantSideQuestion(ctx context.Context, identity ru
 	if model != "" && model != "default" {
 		argv = append(argv, "--model", model)
 	}
+	launch, err := s.AssistantAdapter("claude")
+	if err != nil {
+		return "", err
+	}
 	exec, err := managed.StartExecPipe(ctx, identity.ContainerID, runtime.ExecSpec{
-		Argv: argv, WorkingDir: AssistantCwd, CreationKey: "side-" + rand.Text(),
+		Argv: argv, Env: launch.Env, WorkingDir: AssistantCwd, CreationKey: "side-" + rand.Text(),
 	})
 	if err != nil {
 		return "", fmt.Errorf("start Assistant side question: %w", err)

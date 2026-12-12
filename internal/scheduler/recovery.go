@@ -1740,6 +1740,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		coordDir:           sc.CoordDir,
 		gitAuthorEmail:     sc.GitAuthorEmail,
 		agentSessionID:     sc.AgentSessionID,
+		sideBoundary:       sc.SideBoundary,
 		conversationErr:    sc.ConversationError,
 		resumable:          sc.Resumable,
 		conversationChosen: sc.ConversationChosen,

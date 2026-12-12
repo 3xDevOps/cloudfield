@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useAssistantAvailable } from '@/components/assistant/button'
 import { MessagesSquare, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -35,9 +36,12 @@ export function sideQuestionOf(body: string): string | null {
 
 export function useSideQuestionMode(mode: string | undefined) {
   const entry = useRunAgent()?.agentEntry
-  if (!entry || (mode !== 'tui' && mode !== 'acp')) return
+  const available = useAssistantAvailable()
+  // Only a known unsupported agent can receive /btw as ordinary text.
+  if (!entry || (mode !== 'tui' && mode !== 'acp')) return 'unknown'
   if (mode === 'tui' ? entry.standard_side_questions : entry.side_questions) return 'native'
-  if (entry.source === 'shipped' && entry.assistant_side_questions) return 'assistant'
+  if (entry.source === 'shipped' && entry.assistant_side_questions) return available ? 'assistant' : 'history'
+  return 'unsupported'
 }
 
 export function assistantQuestionContext(standard: boolean) {
@@ -50,7 +54,8 @@ export function assistantQuestionContext(standard: boolean) {
  */
 export function useSideQuestionsPanel(run: RunRecord, controls: boolean, agentID: string | undefined, closeAgent: () => void) {
   const runID = run.id
-  const supported = useSideQuestionMode(run.mode) !== undefined
+  const mode = useSideQuestionMode(run.mode)
+  const supported = mode !== 'unknown' && mode !== 'unsupported'
   const unseen = useStore((s) => s.sideQuestionsUnseen[runID] === true)
   const open = useStore((s) => s.sideQuestionsPanel?.runID === runID) && controls && supported
   useEffect(() => {
@@ -111,7 +116,8 @@ function Entry({ question, enters }: { question: SideQuestion; enters: boolean }
 function SideQuestionList({ runID }: { runID: string }) {
   const mode = useStore((s) => s.runs[runID]?.mode)
   const standard = mode === 'tui'
-  const assistant = useSideQuestionMode(mode) === 'assistant'
+  const sideMode = useSideQuestionMode(mode)
+  const assistant = sideMode === 'assistant'
   const harness = useRunAgent()?.agentEntry?.name
   const context = assistant ? `With your approval, your Claude Code Assistant receives your question, ${assistantQuestionContext(standard)} and earlier side questions and answers. No tools or terminal captures.`
     : !standard ? 'Answers use the conversation so far, without tools.'
@@ -166,11 +172,13 @@ function SideQuestionList({ runID }: { runID: string }) {
           </ol>
         ) : read && (
           <EmptyState icon={<MessagesSquare />} title="No side questions yet">
-            Type <code className="font-code">/btw</code> and a question in the composer. The agent keeps working, and the question stays out of its conversation.
+            {sideMode === 'history' ? 'Questions and answers shared with this session appear here.' : (
+              <>Type <code className="font-code">/btw</code> and a question in the composer. The agent keeps working, and the question stays out of its conversation.</>
+            )}
           </EmptyState>
         )}
       </div>
-      {(assistant || standard || questions.length > 0) && <p className="shrink-0 border-t border-seam px-3 py-2 text-ui-xs text-muted">{context}</p>}
+      {sideMode !== 'history' && (assistant || standard || questions.length > 0) && <p className="shrink-0 border-t border-seam px-3 py-2 text-ui-xs text-muted">{context}</p>}
       <p role="status" className="sr-only">{said}</p>
     </>
   )

@@ -13,6 +13,7 @@ for (const [harness, mode] of [['claude', 'acp'], ['omp', 'acp'], ['pi', 'acp'],
     await page.goto(session.url)
     const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
     await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
+    if (mode === 'tui') await page.getByRole('tab', { name: 'Chat', exact: true }).tap()
     await page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' }).fill('/btw what is left?')
     await page.getByRole('button', { name: 'Ask', exact: true }).tap()
 
@@ -40,6 +41,7 @@ for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as cons
     await page.goto(session.url)
     const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
     await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
+    if (mode === 'tui') await page.getByRole('tab', { name: 'Chat', exact: true }).tap()
     const box = page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' })
     const ask = page.getByRole('button', { name: 'Ask', exact: true })
     const consent = page.getByRole('alertdialog', { name: 'Ask your Claude Code Assistant?' })
@@ -57,7 +59,7 @@ for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as cons
     const item = sheet.getByRole('listitem')
     await expect(item).toContainText('private phone question')
     await expect(item).toContainText('Not answered', { timeout: 30_000 })
-    const setup = /Open the Assistant, sign in to Claude Code|Settings → Assistant → Use the Assistant/
+    const setup = /open the Assistant and start a conversation with Claude Code|Settings → Assistant → Use the Assistant/
     await expect(item).toContainText(setup)
     expect(await session.questions()).toMatchObject([
       { question: 'private phone question', state: 'failed', error: expect.stringMatching(setup) },

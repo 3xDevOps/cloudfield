@@ -75,9 +75,13 @@ func (e *switchEnv) agentExits(t *testing.T, run domain.RunID, code string) {
 		t.Fatal(err)
 	}
 	why := "the agent exited with code " + code
-	// The one agent these tests launch that has no resume command.
-	if r, err := e.db.GetRun(t.Context(), run); err == nil && r.Harness == "gemini" {
-		why += "; Cloudfield has no resume command for gemini"
+	if r, err := e.db.GetRun(t.Context(), run); err == nil {
+		switch {
+		case r.HarnessSessionID == "":
+			why += "; no conversation was recorded"
+		case r.Harness == "gemini":
+			why += "; Cloudfield has no resume command for gemini"
+		}
 	}
 	e.waitNotRunning(t, e.sched, run, why)
 }
@@ -567,6 +571,65 @@ func TestStartANewConversationInATerminalKeepsTheRecordUntilTheAgentReports(t *t
 	}
 	if note := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload).Message; note != "the agent's conversation is now sess-2; the earlier one was sess-1" {
 		t.Fatalf("the timeline says %q of the record's change", note)
+	}
+}
+
+func TestStandardSideConversationRejectsRetainedIDAcrossRestart(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	run := e.launchTerminal(t, "claude", true)
+	e.agentExits(t, run, "0")
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	since, current := e.sched.standardSideConversation(run, "sess-1")
+	if current || since.IsZero() {
+		t.Fatalf("fresh start: cutoff %v, retained ID current %v", since, current)
+	}
+	s := e.restart(t, func(s *Scheduler) { s.UseCoordination(e.coord, e.bin) })
+	if got, ok := s.standardSideConversation(run, "sess-1"); ok || !got.Equal(since) {
+		t.Fatalf("after recovery: cutoff %v, retained ID current %v", got, ok)
+	}
+	if err := s.ReportAgentState(t.Context(), run, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.standardSideConversation(run, "sess-2"); !ok || !got.Equal(since) {
+		t.Fatalf("after report: cutoff %v, replacement ID current %v", got, ok)
+	}
+	if _, ok := s.standardSideConversation(run, "sess-1"); ok {
+		t.Fatal("a caller with the stale row could resume the previous conversation")
+	}
+}
+
+func TestStandardSideConversationWithoutID(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launchTerminal(t, "opencode", false)
+	for range 2 {
+		e.agentExits(t, run, "0")
+		before := time.Now()
+		if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if since, ok := e.sched.standardSideConversation(run, ""); ok || since.Before(before) || since.After(time.Now()) {
+			t.Fatalf("fresh start without ID: cutoff %v, current %v", since, ok)
+		}
+	}
+}
+
+func TestFailedFreshStartKeepsStandardSideConversation(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launchTerminal(t, "omp", true)
+	e.agentExits(t, run, "0")
+	e.sup.mu.Lock()
+	e.sup.exitStatus = "1"
+	e.sup.mu.Unlock()
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err == nil {
+		t.Fatal("expected the replacement to exit at startup")
+	}
+	if since, ok := e.sched.standardSideConversation(run, "sess-1"); !ok || !since.IsZero() {
+		t.Fatalf("failed start changed the conversation: cutoff %v, current %v", since, ok)
 	}
 }
 

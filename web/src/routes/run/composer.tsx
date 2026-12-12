@@ -33,6 +33,7 @@ import type { RunRoom } from '@/routes/run/room'
 import { TypingIndicator, typingWakes, useTypingSignal, useWakeOnTyping } from '@/routes/run/typing'
 import { sessionColumn } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
+import { assistantSwitchOn } from '@/store/assistant'
 import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
@@ -120,7 +121,7 @@ const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp; variant: 'pr
   ask: { label: 'Ask', Icon: MessagesSquare, variant: 'primary' },
 }
 
-function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, images, footer }: {
+function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, images, footer }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
   autoFocus?: boolean
   collapsed?: boolean
@@ -138,6 +139,7 @@ function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret,
   combobox?: { expanded: boolean; controls: string; active?: string }
   onPaste?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void
   readOnly?: boolean
+  askDisabled?: boolean
   images?: React.ReactNode
   footer: React.ReactNode
 }) {
@@ -243,7 +245,7 @@ function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret,
       {collapsed ? (
         <>
           {more > 0 && <span className="shrink-0 px-1 text-ui-sm text-muted">+{more} {more === 1 ? 'line' : 'lines'}</span>}
-          <Button variant="ghost" size="icon-sm" label="Send" disabled={!value.trim() || readOnly} onClick={onSend}>
+          <Button variant="ghost" size="icon-sm" label="Send" disabled={!value.trim() || readOnly || askDisabled} onClick={onSend}>
             <ArrowUp />
           </Button>
         </>
@@ -258,7 +260,7 @@ function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret,
 function ComposerHint({ id, uploading, shown, description }: { id: string; uploading: boolean; shown?: boolean; description: string }) {
   return uploading
     ? <p id={id} role="status" className="line-clamp-2 px-4 text-ui-sm text-muted">Uploading…</p>
-    : <p id={id} className={shown ? 'line-clamp-2 px-4 text-ui-sm text-muted' : 'sr-only'}>{description}</p>
+    : <p id={id} className={shown ? 'px-4 text-ui-sm text-muted' : 'sr-only'}>{description}</p>
 }
 
 function SendActions({ pill, plain, label, hint, description, disabled, onClick, onCancel, dictation }: {
@@ -347,16 +349,26 @@ function typingSideQuestion(body: string) {
 function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   const mode = useSideQuestionMode(run.mode)
   const assistant = mode === 'assistant'
-  const side = mode ? sideQuestionOf(draft.body) : null
+  const reserved = mode !== 'unsupported'
+  const sideQuestions = assistant || mode === 'native'
+  const side = reserved ? sideQuestionOf(draft.body) : null
+  const askDisabled = side !== null && !sideQuestions
+  // Control and resume can finish after both the draft and the catalogue have changed.
+  const currentMode = useRef(mode)
+  useLayoutEffect(() => { currentMode.current = mode }, [mode])
+  const holdSideQuestion = () => {
+    const body = composerDraft(run.id).body
+    return sideQuestionOf(body) !== null && (body !== draft.body || currentMode.current !== 'unsupported')
+  }
   const [review, setReview] = useState<{ body: string; harness: string; mode: string }>()
   const reviewing = review && assistant && review.body === draft.body && review.harness === run.harness && review.mode === run.mode && !draft.images.length
   useEffect(() => {
     if (review && !reviewing) setReview(undefined)
   }, [review, reviewing])
-  const ready = useStore((s) => reviewing && s.assistantStatus?.use_assistant !== false && s.assistantStatus?.agents.some((agent) => agent.name === 'claude' && agent.ready))
+  const ready = useStore((s) => reviewing && s.assistantStatus?.agents.some((agent) => agent.name === 'claude' && agent.ready))
   const ask = () => {
     const latest = composerDraft(run.id)
-    if (!mode || side === null || latest.body !== draft.body || latest.busy || latest.uploading || review) return
+    if (!sideQuestions || side === null || latest.body !== draft.body || latest.busy || latest.uploading || review) return
     if (!side) {
       saveComposerDraft(run.id, { body: '', error: undefined })
       useStore.getState().openSideQuestions(run.id)
@@ -383,6 +395,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
       onClose={() => setReview(undefined)}
       onConfirm={async () => {
         const latest = composerDraft(run.id)
+        if (currentMode.current !== 'assistant' || !assistantSwitchOn(useStore.getState())) throw new Error('Side questions are unavailable right now.')
         if (latest.body !== draft.body || latest.images.length || latest.busy || latest.uploading) {
           throw new Error('The draft changed. Review it before asking again.')
         }
@@ -393,8 +406,12 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
       {!ready && <p className="text-ui-sm text-muted">To set up, turn on the Assistant and sign in to Claude Code in Settings &gt; Assistant.</p>}
     </Confirm>
   ) : null
-  const hint = side === '' ? 'Opens Side questions without asking a question.' : assistant ? 'Review what to share with your Claude Code Assistant before asking.' : pillHint.ask
-  return { sideQuestions: Boolean(mode), side, ask, confirmation, hint, assistant }
+  const hint = askDisabled ? 'Side questions are unavailable right now. Your draft won’t be sent to the agent.'
+    : side === '' ? 'Opens Side questions without asking a question.'
+    : assistant ? 'Review what to share with your Claude Code Assistant before asking.'
+    : run.mode === 'tui' ? 'Asks a side question using the launch model and effort or CLI defaults. Later model switches in the terminal don’t apply.'
+    : pillHint.ask
+  return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, assistant }
 }
 
 function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
@@ -412,7 +429,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const wakeOnTyping = useWakeOnTyping(run, maySteer)
   const block = composerBlock(run, maySteer, maySteer && canResumeEnded(run, cap))
-  const { sideQuestions, side, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
+  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
   const images = useComposerImages(run.id, !block && side === null && cap.hasMethod('terminal.file'))
   const attachOff = busy || side !== null || !cap.hasMethod('terminal.file')
   const drop = dropRoom(images, Boolean(block) || attachOff)
@@ -441,11 +458,10 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
     }
     if (!body.trim() || busy || !images.isReady()) return
     const post = async () => {
-      if (noSandbox && !(await resume())) return
+      if (noSandbox && (holdSideQuestion() || !(await resume()))) return
+      if (holdSideQuestion()) return
       const latest = composerDraft(run.id)
       const text = latest.body.trim()
-      // Control can arrive after the member has replaced the draft with a side question.
-      if (sideQuestions && sideQuestionOf(text) !== null) return
       const attachments = images.getPaths()
       if (!text || latest.busy || !images.isReady()) return
       const idempotency = draftSendKey(latest, text, attachments)
@@ -480,7 +496,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         readOnly={Boolean(draft.busy)}
         onChange={(next) => {
           saveComposerDraft(run.id, { body: next })
-          if (!sideQuestions || !typingSideQuestion(next)) wakeOnTyping(next)
+          if (!reserved || !typingSideQuestion(next)) wakeOnTyping(next)
         }}
         onFocusChange={onFocusChange}
         onSend={send}
@@ -502,7 +518,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
               label={late ? stillWaiting : busy ? (pill === 'resume' ? 'Resuming…' : 'Sending…') : pillLook[pill].label}
               hint={coarse ? undefined : shortcutLabel('composer-send')}
               description={hint}
-              disabled={busy || (pill !== 'resume' && (!body.trim() || !images.ready || dictating))}
+              disabled={busy || askDisabled || (pill !== 'resume' && (!body.trim() || !images.ready || dictating))}
               onClick={pill === 'resume' ? () => void resume() : send}
               onCancel={late ? () => saveComposerDraft(run.id, { busy: undefined }) : undefined}
               dictation={<DictationButton textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} />}
@@ -586,7 +602,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const blocked = Boolean(gate || connecting)
   // Only a live agent has reported its prompt types; the server refuses the rest.
   const supportsImages = !state || state.prompt_images === true || starting
-  const { sideQuestions, side, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
+  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
   const images = useComposerImages(run.id, !blocked && side === null && cap.hasMethod('terminal.file'))
   const attachOff = busy || blocked || side !== null || !cap.hasMethod('terminal.file')
   const drop = dropRoom(images, attachOff)
@@ -599,7 +615,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const trigger = focused && !dismissed ? triggerAt(body, caret) : null
   const files = useFileSuggestions(run.workspace_id, run.id, trigger?.kind === '@' ? trigger.query : null)
   const btw = assistant ? { ...btwCommand, description: 'Ask your Claude Code Assistant after review' } : btwCommand
-  const commands = sideQuestions ? [btw, ...(state?.commands ?? []).filter((command) => command.name !== btw.name)] : state?.commands ?? []
+  const agentCommands = state?.commands ?? []
+  const commands = !reserved ? agentCommands : [
+    ...(sideQuestions ? [btw] : []),
+    ...agentCommands.filter((command) => command.name !== btw.name),
+  ]
   const suggestions: Suggestion[] = trigger?.kind === '/' ? commandSuggestions(commands, trigger.query) : trigger?.kind === '@' ? files : []
   const current = Math.min(active, Math.max(0, suggestions.length - 1))
   const recall = usePromptHistory(run.id, body, (next) => {
@@ -636,9 +656,9 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   }
 
   const deliver = async (steer: boolean) => {
+    if (holdSideQuestion()) return
     const latest = composerDraft(run.id)
     const text = latest.body.trim()
-    if (sideQuestions && sideQuestionOf(text) !== null) return
     const attachments = images.getPaths()
     const lease = sessionLease(useStore, run.id)
     if ((!text && !attachments.length) || latest.busy || !images.isReady() || (!lease && !moderated)) return
@@ -677,9 +697,10 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     const lease = sessionLease(useStore, run.id)
     switch (chosen) {
       case 'resume':
-        void draftAttempt(run.id, () => api.runResume(run.id))
+        if (!holdSideQuestion()) void draftAttempt(run.id, () => api.runResume(run.id))
         return
       case 'resume-send':
+        if (holdSideQuestion()) return
         void draftAttempt(run.id, () => api.runResume(run.id)).then(async (resumed) => {
           if (resumed) await deliver(false)
         })
@@ -722,7 +743,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   }
 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
-  const pillDisabled = busy || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
+  const pillDisabled = busy || askDisabled || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
   const hintText = connecting ?? (pill === 'ask' ? askHint : noSandbox ? (pill === 'resume' ? (!docked && typingWakes(run, paused) ? typingStartsHint : noSandboxHint) : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
@@ -742,6 +763,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
         textarea={textarea}
         autoFocus={autoFocus}
         collapsed={collapsed}
+        askDisabled={askDisabled}
         value={body}
         readOnly={busy}
         onPaste={images.onPaste}
@@ -782,7 +804,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
         )}
         onChange={(value, at) => {
           setBody(value)
-          if (!sideQuestions || !typingSideQuestion(value)) wakeOnTyping(value)
+          if (!reserved || !typingSideQuestion(value)) wakeOnTyping(value)
           setCaret(at)
           setActive(0)
           setDismissed(false)
@@ -822,7 +844,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           }
         }}
       />
-      <ComposerHint id={hintID} uploading={images.uploading} shown={connecting ? hasContent : noSandbox && !startFailed && !docked} description={hintText} />
+      <ComposerHint id={hintID} uploading={images.uploading} shown={connecting ? hasContent : askDisabled || (noSandbox && !startFailed && !docked)} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>
   )

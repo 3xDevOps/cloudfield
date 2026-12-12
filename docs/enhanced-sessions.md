@@ -547,6 +547,8 @@ still being answered." Side questions are not counted in the session's
 
 Use the dashboard composer in Standard or Enhanced sessions with any
 built-in agent. Typing in the terminal itself still goes to the CLI.
+Standard sessions use the agent's launch model or CLI default for native
+answers. Changing models inside the terminal does not update that choice.
 
 - Claude Code answers from its saved conversation. Enhanced sessions can
   use the adapter's copy even when there is no standalone `claude` on `PATH`.

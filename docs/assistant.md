@@ -170,9 +170,9 @@ again starts nothing until your next message.
 ## Side questions
 
 For a session whose agent cannot answer [side questions](enhanced-sessions.md#side-questions),
-**Ask my Assistant** uses your running Claude Code Assistant. Each question
-needs your approval. A separate tool-free CLI uses your Assistant's model
-and sign-in. It does not use or change the Assistant conversation, switch
+**Ask my Assistant** uses your Claude Code Assistant. Each question needs
+your approval. A separate tool-free CLI runs in a clean sandbox with your
+verified sign-in. It does not use or change the Assistant conversation, switch
 agents or turn the Assistant on. The session's viewers can read the question
 and answer.
 
