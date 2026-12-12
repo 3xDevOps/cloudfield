@@ -899,6 +899,13 @@ func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return sch
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
+func (f *fakeRuns) FinalizeBranch(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "finalize-branch:"+string(run))
+	return nil
+}
+
 func (f *fakeRuns) HomeLockHolders(_ context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error) {
 	f.mu.Lock()
 	f.homeLockAsks = append(f.homeLockAsks, string(member)+":"+filepath.Base(target.Name()))

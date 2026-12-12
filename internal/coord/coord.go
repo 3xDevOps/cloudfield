@@ -191,6 +191,9 @@ type Config struct {
 	// Outcomes is where an ordinary run's published coord.report lands: the
 	// scheduler. Nil leaves the run's status to its process and hooks.
 	Outcomes OutcomeSink
+	// Branches names a session's own branch (the scheduler); nil leaves
+	// run.branch.name unavailable.
+	Branches BranchNamer
 	// Until keeps the conditions a waiting report registers with until.
 	// Nil refuses until.
 	Until UntilRegistry

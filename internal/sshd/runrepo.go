@@ -290,6 +290,12 @@ func (s *Server) runGitPush(ctx context.Context, member domain.MemberID, raw jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	// The pushed branch keeps the name it is pushed under, as a pull's does.
+	if call.repoOwner() == "" {
+		if err = s.cfg.Runs.FinalizeBranch(ctx, call.run.ID); err != nil {
+			return nil, rpcError(err)
+		}
+	}
 	push, err := call.native.Push(ctx, call.execution, runrepo.PushRequest{Expected: p.Expected, Target: runrepo.PushTarget(p.Target)})
 	return protocol.RunGitPushResult{Repo: p.Repo, Pushed: push.Pushed, Head: push.Head, Target: protocol.RunGitPushTarget(push.Target), Output: runrepo.FailureOutput(push.Output, err), Error: repoError(err), Actual: repoActual(err)}, nil
 }

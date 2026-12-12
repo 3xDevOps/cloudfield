@@ -59,6 +59,7 @@ func init() {
 			Waits:        d.Runs,
 			Held:         d.Runs,
 			Outcomes:     d.Runs,
+			Branches:     d.Runs,
 			Sudo:         d.Runs,
 			Development:  d.Runs,
 			ContextPacks: d.Runs,

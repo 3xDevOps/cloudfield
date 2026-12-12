@@ -38,6 +38,11 @@ func ParseIssueURL(raw string) (identifier, canonical string, err error) {
 	return identifier, "https://linear.app/" + parts[0] + "/issue/" + identifier, nil
 }
 
+// RemoveLinks returns text without its Linear links.
+func RemoveLinks(text string) string {
+	return candidatePattern.ReplaceAllString(text, " ")
+}
+
 // FindIssueURL returns the canonical URL of the first Linear issue link in
 // text, or "" when there is none.
 func FindIssueURL(text string) string {

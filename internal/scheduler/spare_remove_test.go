@@ -127,7 +127,7 @@ func TestAClaimThatStopsAfterItsBranchWasMadeRemovesTheSpare(t *testing.T) {
 	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("the spare's sandbox: %v, want it gone", err)
 	}
-	if renames := slices.DeleteFunc(rt.execRuns(), func(c fakeExecCall) bool { return c.argv[0] != "git" }); len(renames) != 0 {
+	if renames := slices.DeleteFunc(rt.execRuns(), func(c fakeExecCall) bool { return len(c.argv) < 2 || c.argv[0] != "git" || c.argv[1] != "branch" }); len(renames) != 0 {
 		t.Fatalf("the VM's checkout was renamed by %+v before the row was claimed", renames)
 	}
 }

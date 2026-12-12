@@ -217,6 +217,9 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 		if !current {
 			return
 		}
+		// Its only turn ended: the branch takes its name while the
+		// checkout is there to rename.
+		d.s.nameBranchAtTurnEnd(entry)
 		if live {
 			if err := d.stopAdapterLocked(context.Background(), entry.runID); err != nil {
 				slog.Warn("scheduler: stop the background run's ACP server", "run", entry.runID, "error", err)
