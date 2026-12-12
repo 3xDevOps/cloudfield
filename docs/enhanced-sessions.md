@@ -356,10 +356,11 @@ What follows from an agent whose process started before the launch:
 - A spare has no branch in the workspace's repository, so no `git fetch`
   and no `cfd sync` sees one. Until the claim the server keeps its
   checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
-  fetch. The claim creates `cloudfield/run-<task>-<id>` there, the name
-  every session branch has. The checkout's local branch is
-  `cloudfield/run-<id>` until the claim renames it, before the agent opens
-  its conversation.
+  fetch. The claim creates `cloudfield/<task>` there, the name every
+  session branch starts with, which the agent may then
+  [rename](coordination.md#name-the-session-branch). The checkout's local
+  branch is `cloudfield/<short id>` until the claim renames it, before the
+  agent opens its conversation.
 - The server makes a spare only while 1 GiB is available for it above its
   other memory reserves
   ([install.md](install.md#server-prerequisites)). On the production host

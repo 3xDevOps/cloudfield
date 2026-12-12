@@ -1732,11 +1732,13 @@ Removal also repairs the selection and open route before any refresh awaits.
 - **Server-gateway reconnects also refresh the snapshot** when replay is
   possible: Tailscale may identify the new connection as a different member.
   Only a local gateway's fixed identity can reuse replay without that refresh.
-- **Branch and pull request hints are counters.** `git.branch` and
+- **Branch and pull request hints are counters.** `git.branch`, `git.branch.renamed` and
   `run.pr` bump a per-session `gitSeq` and `prSeq`
   (`src/store/workflow-signals.ts`). A view that shows that state keys its
   `run.git.log`, `run.pr.feedback` or `run.get` re-read when the counter changes (a
   store subscription on `gitSeq[runID]`) instead of polling.
+  `git.branch.renamed` first re-reads the session's record, which every view
+  takes the branch's name from.
 - **A failed hydration retries** on the same backoff, and the affected panes
   say the server is unreachable rather than animating skeletons forever. That
   generic copy never overwrites a more precise error already recorded.
