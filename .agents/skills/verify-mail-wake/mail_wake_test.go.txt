@@ -1,0 +1,153 @@
+package coord
+
+// Copied into internal/coord of a throwaway worktree by the verify-mail-wake
+// skill; never added to the product tree.
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// pausingMail holds Inbox once between its last DeliverRunMessages and its
+// deferred releaseWaiter: CountUndeliveredRunMessages runs in that window.
+type pausingMail struct {
+	*store.DB
+	run    domain.RunID
+	paused chan struct{}
+	resume chan struct{}
+	once   sync.Once
+}
+
+func (m *pausingMail) CountUndeliveredRunMessages(ctx context.Context, to domain.RunID) (int, error) {
+	if to != m.run {
+		return m.DB.CountUndeliveredRunMessages(ctx, to)
+	}
+	m.once.Do(func() {
+		m.paused <- struct{}{}
+		<-m.resume
+	})
+	return m.DB.CountUndeliveredRunMessages(ctx, to)
+}
+
+// WokenMailWasHanded, the known break: mail stored after an inbox --wait
+// call's last read and before it returns must still wake the session.
+func TestVerifyMailWakeMailArrivingAsAnInboxWaitEndsIsWoken(t *testing.T) {
+	waker := newFakeWaker()
+	mail := &pausingMail{paused: make(chan struct{}, 1), resume: make(chan struct{})}
+	h := newHarness(t, 2, func(c *Config) {
+		mail.DB = c.Mail.(*store.DB)
+		c.Mail = mail
+		c.Waker = waker
+		c.WakeAdmission = allowHookWake
+		c.WakeSweep = 50 * time.Millisecond
+	})
+	a, b := h.run(0), h.run(1)
+	mail.run = b
+	h.peers.pair(a, b, "shared.go")
+	if _, err := h.svc.Provision(t.Context(), b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	waker.endTurn(b)
+	taken := make(chan int, 1)
+	go func() {
+		got, _ := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{WaitSeconds: 1})
+		taken <- len(got.Messages)
+	}()
+	<-mail.paused
+	if _, err := h.svc.Send(t.Context(), a, sendParams(b, "arrives as the wait ends")); err != nil {
+		t.Fatal(err)
+	}
+	// Sweeps run while the inbox call still counts as a consumer.
+	time.Sleep(300 * time.Millisecond)
+	h.svc.mu.Lock()
+	marked := len(h.svc.enhancedWoken[b])
+	h.svc.mu.Unlock()
+	t.Logf("while the inbox call holds its waiter: %d message(s) marked woken, %d prompts", marked, waker.count())
+	close(mail.resume)
+	if n := <-taken; n != 0 {
+		t.Fatalf("the inbox wait took %d messages, want 0", n)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for waker.count() == 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if waker.count() == 0 {
+		t.Fatal("the message stays unread and no wake was sent for it")
+	}
+}
+
+// The control: the same message sent once the inbox call has returned.
+func TestVerifyMailWakeMailAfterAnInboxWaitIsWoken(t *testing.T) {
+	waker := newFakeWaker()
+	h := newHarness(t, 2, func(c *Config) {
+		c.Waker = waker
+		c.WakeAdmission = allowHookWake
+		c.WakeSweep = 50 * time.Millisecond
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	if _, err := h.svc.Provision(t.Context(), b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	waker.endTurn(b)
+	if got, _ := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{WaitSeconds: 1}); len(got.Messages) != 0 {
+		t.Fatalf("the inbox wait took %d messages, want 0", len(got.Messages))
+	}
+	if _, err := h.svc.Send(t.Context(), a, sendParams(b, "arrives after the wait")); err != nil {
+		t.Fatal(err)
+	}
+	waker.next(t)
+}
+
+// holdingWaker blocks in Wake until released, as a slow prompt write.
+type holdingWaker struct {
+	*fakeWaker
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w *holdingWaker) Wake(ctx context.Context, run domain.RunID, prompt string) error {
+	w.entered <- struct{}{}
+	<-w.release
+	return w.fakeWaker.Wake(ctx, run, prompt)
+}
+
+// PromptNeverRacesInboxWait: an inbox --wait call that starts while a wake
+// writes its prompt waits until the prompt is written.
+func TestVerifyMailWakeInboxCallWaitsForAPromptBeingWritten(t *testing.T) {
+	waker := &holdingWaker{fakeWaker: newFakeWaker(), entered: make(chan struct{}, 1), release: make(chan struct{})}
+	h := newHarness(t, 2, func(c *Config) {
+		c.Waker = waker
+		c.WakeAdmission = allowHookWake
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	waker.endTurn(b)
+	if _, err := h.svc.Send(t.Context(), a, sendParams(b, "first")); err != nil {
+		t.Fatal(err)
+	}
+	<-waker.entered
+	taken := make(chan int, 1)
+	go func() {
+		got, _ := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{WaitSeconds: 1})
+		taken <- len(got.Messages)
+	}()
+	select {
+	case n := <-taken:
+		close(waker.release)
+		t.Fatalf("an inbox call took %d message(s) while the wake prompt for them was being written", n)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(waker.release)
+	if n := <-taken; n != 1 {
+		t.Fatalf("the inbox call after the prompt took %d messages, want 1", n)
+	}
+}
