@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"flag"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -321,6 +322,47 @@ func TestTheRetentionKeysStartWithANote(t *testing.T) {
 	for _, key := range []string{"checkout-ttl", "run-container-ttl"} {
 		if want := `note: "` + key + `" is no longer an option and is ignored`; !strings.Contains(out.String(), want) {
 			t.Errorf("config show printed:\n%s\nwant %q", out.String(), want)
+		}
+	}
+}
+
+// A unit whose command line still passes the two retention options starts
+// this server too: each form is ignored with the config file's notice, and
+// the flags around it apply.
+func TestTheRetentionFlagsStartWithANote(t *testing.T) {
+	var logged bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := os.WriteFile(path, []byte("checkout-ttl = 72h\nmin-free-disk = 9090\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--checkout-ttl", "72h", "--addr", ":2300", "--run-container-ttl", "-1s", "--tailnet-sign-in=false"},
+		{"--checkout-ttl=72h", "--run-container-ttl=-1s", "--addr=:2300", "--tailnet-sign-in=false"},
+	} {
+		logged.Reset()
+		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+		o := serveFlags(fs)
+		serversetup.IgnoreRetired(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatalf("serve %q: %v", args, err)
+		}
+		if _, _, err := applyConfigFile(fs, path, false); err != nil {
+			t.Fatalf("serve %q refused the config: %v", args, err)
+		}
+		if *o.addr != ":2300" || *o.tailnetSignIn || *o.minFreeDisk != 9090 || fs.NArg() != 0 {
+			t.Errorf("serve %q: addr %q, tailnet-sign-in %v, min-free-disk %d, arguments left %q; want the other flags and the config applied",
+				args, *o.addr, *o.tailnetSignIn, *o.minFreeDisk, fs.Args())
+		}
+		for _, want := range []string{
+			`msg="serve: option no longer exists and is ignored" option=checkout-ttl`,
+			`msg="serve: option no longer exists and is ignored" option=run-container-ttl`,
+			`msg="config: option no longer exists and is ignored" option=checkout-ttl file=` + path,
+		} {
+			if !strings.Contains(logged.String(), want) {
+				t.Errorf("serve %q logged:\n%s\nwant %q", args, logged.String(), want)
+			}
 		}
 	}
 }

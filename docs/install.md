@@ -1947,13 +1947,13 @@ its work, and is kept otherwise
   checkout.
 - **Idle sessions.** A session closed after 7 days without activity loses
   its sandbox, and so its ignored files, at that close, not 30 days later.
-- **Retired options.** `checkout-ttl` and `run-container-ttl` are gone. A
-  config file that sets one still starts the server, which logs `config:
-  option no longer exists and is ignored`, but a systemd unit whose
-  `ExecStart` passes one as a flag does not start: `flag provided but not
-  defined: -run-container-ttl`. Edit the unit with `sudo systemctl edit
-  --full cloudfield-server`, then `sudo systemctl restart
-  cloudfield-server`.
+- **Retired options.** `checkout-ttl` and `run-container-ttl` are gone.
+  The server ignores either one, in the config file or as a flag on its
+  command line, such as the unit's `ExecStart`, starts normally and logs
+  `config: option no longer exists and is ignored` for the file or `serve:
+  option no longer exists and is ignored` for the flag. Remove it at your
+  convenience: `sudo cloudfield-server config edit` for the file, `sudo
+  systemctl edit --full cloudfield-server` for the unit.
 - **No way back.** An older release does not open the migrated database
   (`--allow-downgrade` never crosses a schema), and a sandbox this release
   removed is gone.

@@ -459,6 +459,7 @@ func serve(args []string) error {
 	configPath := fs.String("config", serversetup.ConfigFile(),
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
+	serversetup.IgnoreRetired(fs)
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n", fs.Name())
 		fs.PrintDefaults()
