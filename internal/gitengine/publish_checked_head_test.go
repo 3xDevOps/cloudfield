@@ -230,7 +230,8 @@ func TestARefusedMoveTellsTheSessionOnceWithACommandThatWorks(t *testing.T) {
 	}
 	seedBareMain(t, e, "ws1")
 	ctx := t.Context()
-	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "told", "")
+	base := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	checkout, branch, err := e.CreateNamedRunCheckoutAt(ctx, "ws1", "run1", base, "main", "Team/O'Brien", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +249,7 @@ func TestARefusedMoveTellsTheSessionOnceWithACommandThatWorks(t *testing.T) {
 			t.Fatalf("PublishRunBranch = %v, want it refused", err)
 		}
 	}
-	command := "sudo git -C " + shellquote.Quote(repo) + " update-ref " + ref + " " + head + " " + moved
+	command := "sudo git -C " + shellquote.Quote(repo) + " update-ref " + shellquote.Quote(ref) + " " + head + " " + moved
 	want := "Cloudfield did not publish branch " + branch + ": it is at " + moved + ", which this session did not publish, and the session's HEAD " + head +
 		" does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; the commits at " + moved + " that " + head +
 		" lacks then leave the branch, and stay in its reflog. If git reports a missing object, the session's next publish copies the commits again:\n" + command

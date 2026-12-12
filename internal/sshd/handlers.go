@@ -490,7 +490,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		Limits:     limits,
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: policy,
 		Admitted: unlockAuthorization, Created: created, Queue: queue,
-		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL,
+		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch,
 	}
 	if attempt != nil {
 		in := attempt.intent

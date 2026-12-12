@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -80,6 +81,22 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		run.RequestedAccountMemberID = opts.RequestedAccount
 	}
 	return run, nil
+}
+
+// launchBranch checks the branch name opts gives run's launch, before
+// anything of the session exists, and returns opts with the name as run's
+// repository takes it. A blank name lets the server name the branch.
+func (s *Scheduler) launchBranch(ctx context.Context, run *domain.Run, opts domain.LaunchOptions) (domain.LaunchOptions, error) {
+	if strings.TrimSpace(opts.Branch) == "" {
+		opts.Branch = ""
+		return opts, nil
+	}
+	branch, err := s.cfg.Git.CheckLaunchBranch(ctx, run.WorkspaceID, run.BaseBranch, opts.Branch)
+	if err != nil {
+		return opts, branchNameError(err)
+	}
+	opts.Branch, run.BranchSource = branch, domain.BranchLaunch
+	return opts, nil
 }
 
 // captureBase captures workspace's base as a launch records it; cached is

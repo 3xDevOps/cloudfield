@@ -28,7 +28,7 @@ func TestCreateCheckoutsCopiesObjectsByTier(t *testing.T) {
 		git := newFakeGit(t.TempDir())
 		s := &Scheduler{cfg: Config{Git: git}}
 		run := &domain.Run{ID: "run-tier", Permission: tc.permission, Spare: tc.spare}
-		_, _, err := s.createCheckouts(t.Context(), run, &domain.Workspace{ID: "ws"})
+		_, _, err := s.createCheckouts(t.Context(), run, &domain.Workspace{ID: "ws"}, "")
 		serverUnprivileged = saved
 		if err != nil {
 			t.Fatalf("%s spare %v unprivileged %v: %v", tc.permission, tc.spare, tc.unprivileged, err)

@@ -690,6 +690,14 @@ type RunLaunchParams struct {
 	// https://linear.app/<workspace>/issue/<TEAM>-<number>[/<slug>]. Empty
 	// takes the first such link in Task.
 	LinearIssueURL string `json:"linear_issue_url,omitempty"`
+	// Branch is the name of the session's branch, used exactly as given
+	// after trimming the space around it, and final: the agent cannot
+	// rename it. The launch is refused with -32602 when the name is not a
+	// valid branch name, is longer than 200 bytes, starts with refs/ or
+	// HEAD/, is main, master, HEAD, the base or the mirrored base, is or
+	// nests with aether-prepared, or is taken by or nests with an existing
+	// branch. Empty or blank lets the server name it.
+	Branch string `json:"branch,omitempty"`
 }
 
 // RunLaunchResult is a RunResult; Replayed is true when IdempotencyKey

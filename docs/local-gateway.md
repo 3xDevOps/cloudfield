@@ -880,6 +880,18 @@ Session snapshots carry `linear_issue` (`ENG-123`) and `linear_issue_url`
 has no link. The link is fixed at launch. A subsession gets the first Linear
 issue link in its own task, else its parent's link.
 
+`run.launch` takes an optional `branch`, the name of the session's branch in
+its workspace's repository. The server trims the space around it and uses it
+as given, case included, with no prefix or session id added; an extra
+repository's branch keeps its automatic name. The name is final: the agent
+cannot rename it and the end of the first turn does not. A name that is not
+a branch name to `git check-ref-format`, starts with `-` or `refs/`, is longer
+than 200 bytes, is `main`, `master`, `HEAD`, the base branch or the mirrored
+base, or that an existing branch holds or nests with (`x` beside `x/y`) is
+`-32602`, such as
+`invalid branch name "fix/login": a branch of that name already exists`, and
+the launch starts nothing. Empty or blank lets the server name the branch.
+
 Session snapshots, including mutation results, also expose
 `container_retained_until` (RFC 3339), `cleanup_pending`, and `cleanup_error`
 when applicable. These describe the retained runtime, not the lifetime of

@@ -38,3 +38,17 @@ func (g lazyGit) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	}
 	return g.Engine.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, task, origin, copyObjects)
 }
+
+func (g lazyGit) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (string, string, error) {
+	if _, err := g.InitWorkspaceRepo(ctx, ws); err != nil {
+		return "", "", err
+	}
+	return g.Engine.CreateNamedRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, branch, origin, copyObjects)
+}
+
+func (g lazyGit) CheckLaunchBranch(ctx context.Context, ws domain.WorkspaceID, baseBranch, name string) (string, error) {
+	if _, err := g.InitWorkspaceRepo(ctx, ws); err != nil {
+		return "", err
+	}
+	return g.Engine.CheckLaunchBranch(ctx, ws, baseBranch, name)
+}

@@ -99,7 +99,7 @@ func TestNamingASpareMarksItsBranch(t *testing.T) {
 	if _, _, err := e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", "", false); err != nil {
 		t.Fatal(err)
 	}
-	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug")
+	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -153,10 +154,15 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	made := run.Branch
 	// A git stopped between its ref writes would leave both the branch and
 	// the spare's hidden ref, so a launch that is cancelled does not stop it.
-	if run.Branch, err = s.cfg.Git.NameRunBranch(context.WithoutCancel(ctx), run.ID, run.Task); err != nil {
+	if run.Branch, err = s.cfg.Git.NameRunBranch(context.WithoutCancel(ctx), run.ID, run.Task, opts.Branch); err != nil {
 		miss("name its branch: " + err.Error())
+		// A cold launch could not take the name either.
+		if errors.Is(err, gitengine.ErrBranchName) {
+			return nil, branchNameError(err)
+		}
 		return nil, nil
 	}
+	run.BranchSource = launch.BranchSource
 	if err = s.cfg.Store.ClaimSpareRun(ctx, run); err != nil {
 		miss("claim its session: " + err.Error())
 		// The limit refuses a cold launch too: the launch ends here, and

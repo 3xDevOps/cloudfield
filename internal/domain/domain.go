@@ -302,6 +302,9 @@ const (
 	// server took it, such as a member's pull or a push, or when its
 	// session ended.
 	BranchFallback BranchSource = "fallback"
+	// BranchLaunch is the name a person gave at launch, final from the
+	// start.
+	BranchLaunch BranchSource = "launch"
 )
 
 // LaunchMode is how the agent process is hosted inside a run.
@@ -432,6 +435,9 @@ type LaunchOptions struct {
 	Queue bool
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
+	// Branch is the name a person gave the session's branch; empty lets
+	// the server name it.
+	Branch string
 	// Scheduled marks a launch a template's schedule fired, which says
 	// nothing of the member being at work.
 	Scheduled bool
@@ -989,8 +995,11 @@ type Run struct {
 	StatusSeq int64
 	// Branch is the session's branch in its workspace's repository: a name
 	// under cloudfield/, or aether/run-<slug>-<id> for sessions created
-	// before the rename and in a workspace with a branch named cloudfield.
+	// before the rename and in a workspace with a branch named cloudfield,
+	// or the name a person gave at launch.
 	Branch string
+	// BranchSource is who named Branch.
+	BranchSource BranchSource
 	// LastCommit is the most recently published commit on the run branch.
 	LastCommit   string
 	LastCommitAt time.Time

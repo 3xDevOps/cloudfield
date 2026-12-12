@@ -3143,7 +3143,8 @@ and the command is disabled until it ends. It is hidden in the Android app,
 whose WebView has no download handler. Pull branch fetches the session branch into the linked
 repository; unless you are already on that branch, its toast offers **Switch
 to it** (`pull.switch`, which refuses a dirty checkout with git's own
-reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open Home**, **Open
+reason) and **Copy command** (`git switch <branch>`, the branch shell-quoted
+when it holds characters a shell treats specially). Board verbs (`boardCommands`): **Open Home**, **Open
 all workspaces**, **Connect ChatGPT or Claude** (these three in the Navigate
 group), **Ask Cloudfield** (opens the assistant; offered when the server
 serves `assistant.status` and the member's **Use the Assistant** switch is on), **New session…**, **Launch from a template…**,
@@ -6610,8 +6611,8 @@ both what it renders and the overlap set the conflict chips read.
   persisted view preference on the UI slice (`diffWrap`), which the Files diff
   pane and the Publish dialog's diffs read too.
 - **Review locally is a dialog.** **More → Review locally…** shows the two
-  copyable `git` commands that read the session branch in the linked repository
-  and the output of the last pull (`review-commands.tsx`). It is gated on the
+  copyable `git` commands that read the session branch in the linked repository,
+  with the branch shell-quoted when it needs it, and the output of the last pull (`review-commands.tsx`). It is gated on the
   `pull` local verb: a gateway without it - a phone on the server's
   dashboard - has no repository for those commands to run in.
 - **Publish is two steps.** **Publish…** appears with `run.git.status` once

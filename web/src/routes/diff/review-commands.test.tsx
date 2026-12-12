@@ -62,6 +62,26 @@ test('after a pull the review commands name the remote the branch landed under',
   expect(screen.getByText(`git diff abcdef12...cloudfield/${active.branch}`)).toBeTruthy()
 })
 
+test.each([
+  ["Team/O'Brien", `'aether/Team/O'\\''Brien'`, `'abcdef12...aether/Team/O'\\''Brien'`],
+  ['a;b$(c)', `'aether/a;b$(c)'`, `'abcdef12...aether/a;b$(c)'`],
+])('the review commands quote the branch name %j as one word', (branch, log, diff) => {
+  const record = seed()
+  useStore.setState({ runs: { [active.id]: { ...record, branch } } })
+  renderCommands({ ...record, branch })
+  expect(screen.getByText(`git log --oneline ${log}`)).toBeTruthy()
+  expect(screen.getByText(`git diff ${diff}`)).toBeTruthy()
+})
+
+test('after a pull the review commands quote the branch name under its remote', () => {
+  const record = seed()
+  const branch = 'a;b$(c)'
+  useStore.setState({ pulls: { [active.id]: { branch, ref: `refs/remotes/cloudfield/${branch}`, output: '', current: false, dirty: false } } })
+  renderCommands({ ...record, branch })
+  expect(screen.getByText(`git log --oneline 'cloudfield/a;b$(c)'`)).toBeTruthy()
+  expect(screen.getByText(`git diff 'abcdef12...cloudfield/a;b$(c)'`)).toBeTruthy()
+})
+
 test('copy writes the command to the clipboard when the API exists', async () => {
   const writeText = vi.fn(async () => {})
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

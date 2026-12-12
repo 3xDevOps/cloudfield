@@ -871,6 +871,8 @@ type fakeGit struct {
 	renamed func()
 	// vm makes every checkout a session VM's.
 	vm bool
+	// launchBranchErr fails CheckLaunchBranch.
+	launchBranchErr error
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -902,6 +904,23 @@ func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.Workspace
 	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
 }
 
+func (g *fakeGit) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (string, string, error) {
+	checkout, _, err := g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
+	if err != nil {
+		return "", "", err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.branches[run] = branch
+	return checkout, branch, nil
+}
+
+func (g *fakeGit) CheckLaunchBranch(_ context.Context, _ domain.WorkspaceID, _, name string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return strings.TrimSpace(name), g.launchBranchErr
+}
+
 func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
 	g.mu.Lock()
 	hook := g.releaseHook
@@ -930,14 +949,17 @@ func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, b
 	return nil, nil
 }
 
-func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {
+func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task, named string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.nameErr != nil {
 		return "", g.nameErr
 	}
 	branch := "aether/run-" + string(run)
-	if task != "" {
+	switch {
+	case named != "":
+		branch = named
+	case task != "":
 		branch = "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run)
 	}
 	g.branches[run] = branch
