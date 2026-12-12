@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { StubSocket } from '@/test/stub-socket'
 import { SignInDialog } from '@/components/agents/sign-in-dialog'
 import { ApiError, type Api } from '@/lib/api'
 import type { AgentInfo } from '@/lib/types'
@@ -387,4 +388,168 @@ it('does not confirm a saved key when the fresh list reports a ChatGPT login', a
   fireEvent.click(save())
   expect((await screen.findByRole('alert')).textContent).toMatch(/could not confirm/i)
   expect(screen.queryByText('API key saved')).toBeNull()
+})
+
+describe('named Codex sign-in', () => {
+  const info = { ...serverInfo, features: ['codex-logins'] }
+  const work = { id: 'lgn-work', name: 'work', kind: 'api_key', per_use: true, automatic: false, shared: false, position: 1 } as const
+  function named(replace = false, over: Partial<Api> = {}) {
+    useStore.setState({ info })
+    const client = fakeApi({
+      agentList: vi.fn(async () => [codex]),
+      serverInfo: vi.fn(async () => info),
+      agentLoginState: vi.fn(async () => ({ agent: 'codex', logins: [work] })),
+      ...over,
+    })
+    openSignIn(replace ? { agent: 'codex', mode: 'again', login: work.id, name: work.name } : { agent: 'codex', mode: 'add' })
+    render(<SignInDialog client={client} />)
+    return client
+  }
+
+  it('requires a name instead of offering to change the default', async () => {
+    named()
+    await act(async () => {})
+    expect(!!screen.queryByLabelText('Name')).toBe(true)
+    expect(document.body.textContent).not.toContain('becomes your default')
+  })
+
+  async function chooseName() {
+    const field = await screen.findByLabelText('Name')
+    const next = screen.getByRole('button', { name: 'Continue' })
+    for (const name of ['work', 'default', 'lgn-test']) {
+      fireEvent.change(field, { target: { value: name } })
+      expect(next).toHaveProperty('disabled', true)
+    }
+    fireEvent.change(field, { target: { value: 'project' } })
+    fireEvent.click(next)
+  }
+
+  it.each([false, true])('binds a private key to its target and the original local link (replace %s)', async (replace) => {
+    localPage()
+    const calls: unknown[] = []
+    const client = named(replace, {
+      localLinkStatus: vi.fn(async () => link),
+      codexNamedKey: async (_, target, binding) => {
+        calls.push([target, binding])
+        return replace ? work : { ...work, id: 'lgn-project', name: 'project' }
+      },
+    })
+    if (!replace) {
+      await chooseName()
+      await selectKey()
+    } else {
+      await screen.findByRole('checkbox', { name: 'Replace work' })
+      expect(screen.queryByRole('radio')).toBeNull()
+    }
+    const input = fillKey()
+    expect(input.type).toBe('password')
+    if (replace) {
+      expect(save()).toHaveProperty('disabled', true)
+      fireEvent.click(screen.getByRole('checkbox'))
+    }
+    fireEvent.click(save())
+    expect(input.value.length).toBe(0)
+    await screen.findByRole('button', { name: 'Done' })
+    expect(calls).toEqual([[replace ? { login_id: work.id } : { name: 'project' }, link.link_key]])
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+    expect(client.agentLoginCheck).not.toHaveBeenCalled()
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+    expect(screen.queryByRole('switch')).toBeNull()
+  })
+
+  it.each(['feature', 'member', 'link', 'stale', 'reconnect', 'removed', 'method', 'closed'])('blocks a pending key replacement after a change to %s', async (change) => {
+    localPage()
+    const check = Promise.withResolvers<Awaited<ReturnType<Api['agentLoginState']>>>()
+    let sent = false
+    const client = named(true, {
+      localLinkStatus: vi.fn(async () => link),
+      codexNamedKey: async () => { sent = true; return work },
+    })
+    fireEvent.click(await screen.findByRole('checkbox'))
+    vi.mocked(client.agentLoginState).mockReturnValueOnce(check.promise)
+    const input = fillKey()
+    fireEvent.click(save())
+    expect(input.value.length).toBe(0)
+    if (change === 'link') vi.mocked(client.localLinkStatus).mockResolvedValue({ ...link, link_key: 'link-b' })
+    if (change === 'member') vi.mocked(client.serverInfo).mockResolvedValue({ ...info, member: bob })
+    if (change === 'feature') vi.mocked(client.serverInfo).mockResolvedValue(serverInfo)
+    if (change === 'closed') act(closeSignIn)
+    if (change === 'reconnect') act(() => useStore.getState().reconnect())
+    if (change === 'stale') act(() => {
+      useStore.setState({ staleSince: Date.now() })
+      useStore.setState({ staleSince: null })
+    })
+    await act(async () => check.resolve({
+      agent: 'codex', logins: change === 'removed' ? [] : change === 'method' ? [{ ...work, kind: 'subscription' }] : [work],
+    }))
+    expect(sent).toBe(false)
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+    if (change !== 'closed') expect(!!screen.queryByRole('alert')).toBe(true)
+  })
+
+  it('shows recovery for a busy login without displaying an echoed key', async () => {
+    const value = crypto.randomUUID()
+    named(true, { codexNamedKey: async (input) => {
+      throw new ApiError(409, `Codex login is in use by a session or retained sandbox. ${input}`, -32003)
+    } })
+    fireEvent.click(await screen.findByRole('checkbox'))
+    const input = screen.getByLabelText('OpenAI API key', { selector: 'input' }) as HTMLInputElement
+    fireEvent.change(input, { target: { value } })
+    fireEvent.click(save())
+    await act(async () => {})
+    expect(document.body.textContent?.includes(value)).toBe(false)
+    expect(JSON.stringify(useSignInDialog.getState()).includes(value)).toBe(false)
+    expect(screen.queryByRole('alert')?.textContent?.includes('free their sandboxes')).toBe(true)
+  })
+
+  it.each([false, true])('starts a private ChatGPT device sign-in and cancels its reservation (replace %s)', async (replace) => {
+    StubSocket.install()
+    const client = named(replace, {
+      agentLoginState: vi.fn(async () => ({ agent: 'codex', logins: [{ ...work, kind: 'subscription' as const }] })),
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-device' })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+      agentLoginCancel: vi.fn(async () => ({})),
+    })
+    if (replace) {
+      const confirm = await screen.findByRole('checkbox', { name: 'Replace work' })
+      expect(screen.queryByRole('radio')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Start device sign-in' })).toHaveProperty('disabled', true)
+      fireEvent.click(confirm)
+    } else await chooseName()
+    fireEvent.click(screen.getByRole('button', { name: 'Start device sign-in' }))
+    await waitFor(() => expect(client.agentLoginSocket).toHaveBeenCalledWith('lgn-device'))
+    expect(client.agentLoginAdd).toHaveBeenCalledExactlyOnceWith('codex', replace ? '' : 'project', replace ? { replace: work.id } : {})
+    expect(client.agentLoginResult).toHaveBeenCalledWith('codex', 'lgn-device', expect.any(AbortSignal))
+    expect(screen.queryByText('Paste code')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel sign-in' }))
+    await waitFor(() => expect(client.agentLoginCancel).toHaveBeenCalledWith('codex', 'lgn-device'))
+  })
+
+  it('reattaches the listed device sign-in by ID without starting another one', async () => {
+    StubSocket.install()
+    const sign_in = { login_id: 'lgn-device', name: 'project', ends_at: new Date(Date.now() + 60_000).toISOString() }
+    const client = named(false, {
+      agentLoginState: vi.fn(async () => ({ agent: 'codex', logins: [work], sign_in })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Return to the sign-in' }))
+    await waitFor(() => expect(client.agentLoginSocket).toHaveBeenCalledWith('lgn-device'))
+    expect(client.agentLoginAdd).not.toHaveBeenCalled()
+  })
+
+  it('returns from Agents to the device reservation and confirms the original login ID', async () => {
+    StubSocket.install()
+    const chat = { ...work, kind: 'subscription' as const, per_use: false }
+    const sign_in = { login_id: 'lgn-device', name: chat.name, replaces: chat.id, ends_at: new Date(Date.now() + 60_000).toISOString() }
+    const result = Promise.withResolvers<typeof chat>()
+    const client = named(false, {
+      agentLoginState: vi.fn(async () => ({ agent: 'codex', logins: [chat], sign_in })),
+      agentLoginResult: vi.fn(() => result.promise),
+    })
+    act(() => openSignIn({ agent: 'codex', mode: 'add', login: sign_in.login_id, name: chat.name, replaces: chat.id }))
+    await waitFor(() => expect(client.agentLoginSocket).toHaveBeenCalledWith(sign_in.login_id))
+    await act(async () => result.resolve(chat))
+    expect(await screen.findByText('Signed in again')).toBeDefined()
+    expect(client.agentLoginAdd).not.toHaveBeenCalled()
+  })
 })

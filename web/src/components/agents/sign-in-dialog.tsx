@@ -1,19 +1,16 @@
-import { type ReactNode, useEffect, useId, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
+import { NamedCodexSignIn } from './named-codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
-import { ConsoleDetail, LeaveNote, LoginFacts, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
-import { SignInTerminal } from '@/components/assistant/sign-in'
+import { AddedTerminal, ConsoleDetail, LoginFacts, LoginName, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useSignInResult } from '@/components/agents/sign-in-parts'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Code } from '@/components/ui/code'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { ServerText } from '@/components/ui/server-text'
-import { Label } from '@/components/ui/label'
 import { StepIndicator } from '@/components/ui/step-indicator'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { loginNameProblem, maxLoginNameLength } from '@/lib/login-name'
+import { loginNameProblem } from '@/lib/login-name'
 import { cn } from '@/lib/utils'
 import type { Member } from '@/lib/types'
 import { useAgentList } from '@/routes/agents/use-agents'
@@ -70,7 +67,6 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
 }) {
   const [name, setName] = useState('')
   const [share, setShare] = useState<boolean | null>(null)
-  const field = useId()
   const problem = loginNameProblem(name, taken)
   const shared = choice ? share ?? shareNew : true
   return (
@@ -79,21 +75,7 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
       if (ready && name && !problem) onStart(name, choice ? shared : undefined, kind)
     }}>
       <StepBody>
-      <div className="flex flex-col gap-1">
-        <Label htmlFor={field}>Name</Label>
-        <Input
-          id={field}
-          value={name}
-          autoFocus
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={problem ? true : undefined}
-          aria-describedby={`${field}-rule`}
-          className="aria-[invalid=true]:focus-visible:outline-state-failed"
-          onChange={(event) => setName(event.target.value)}
-        />
-        <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <Code>-</Code>, starting with a letter or digit</>}</p>
-      </div>
+      <LoginName name={name} problem={problem} onChange={setName} />
       {offersConsole && <SignInKindChoice value={kind} onChange={onKind} use="add" disabled={busy} />}
       <SwitchRow
         label="Use for shares"
@@ -148,7 +130,6 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const perUseUnshared = usePerUseUnsharedServer()
   const running = phase.step === 'sign-in' ? phase : null
   const name = running?.name || listed?.name || ''
-  const { busy: cancelling, error: cancelError, cancel } = useCancelSignIn(client, loginAgent, closeSignIn)
   // While the intro offers a running sign-in, its end on another device drops the offer.
   const offered = phase.step === 'name' ? signIn?.login_id : undefined
   // Start again after a sign-in ended waits for a list read after the end, so it never acts on a list from before it.
@@ -250,27 +231,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           {command && <DialogDescription>Runs <span className="font-code">{command}</span> in a sandbox of its own.</DialogDescription>}
         </DialogHeader>
         <StepIndicator steps={steps} current={offset} />
-        <SignInTerminal
-          key={running.id}
-          agent={{ name: loginAgent, display_name: 'Claude Code' }}
-          socket={() => client.agentLoginSocket(running.id)}
-          reattaches
-          paste
-          grow
-          onAttached={() => void reload()}
-          className="max-md:flex-1"
-          terminalClassName="max-md:min-h-64 max-md:flex-1"
-          footer={(_, finishing) => (
-            <div className="flex flex-col gap-2">
-              {cancelError && <Callout tone="failed" role="alert" title="Not cancelled"><span className="font-code"><ServerText text={cancelError} /></span></Callout>}
-              {!finishing && <LeaveNote endsAt={listed?.ends_at} />}
-              <div className={dialogFooterClass}>
-                <Button variant="secondary" disabled={cancelling || finishing} onClick={() => cancel(running.id)}>{cancelling ? 'Cancelling…' : 'Cancel sign-in'}</Button>
-                <Button variant="secondary" onClick={closeSignIn}>Close</Button>
-              </div>
-            </div>
-          )}
-        />
+        <AddedTerminal client={client} agent={loginAgent} id={running.id} endsAt={listed?.ends_at} onAttached={() => void reload()} onClose={closeSignIn} />
       </>
     )
   }
@@ -414,8 +375,9 @@ export function SignInDialog({ client = api }: { client?: Api }) {
   const added = target.agent === loginAgent && (target.mode === 'add' || (target.mode === 'again' && !!target.login && target.login !== 'default'))
   return (
     <SignInSheet codex={target.agent === 'codex'} onClose={closeSignIn}>
-      {added
-        ? <AddedSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
+      {target.agent === 'codex' && (target.mode === 'add' || target.login !== undefined)
+        ? <NamedCodexSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
+        : added ? <AddedSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
         : <DefaultSignIn key={`${identity}:${target.agent}`} target={target} client={client} />}
     </SignInSheet>
   )

@@ -336,9 +336,9 @@ agent in from your Environment terminal. Agent names: `claude`, `codex`, `openco
 
 ## Sign in from the dashboard
 
-The dashboard signs an agent in without a terminal of your own. It needs a
-gateway that serves the terminal socket, as `cloudfield gui` does; where it does
-not, the buttons below are absent and the CLI is the way. Every entry opens one
+The dashboard signs an agent in without a terminal of your own. Interactive
+sign-in needs a gateway that serves the terminal socket, as `cloudfield gui`
+does. Saving a Codex API key needs no terminal. Each entry opens one
 sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
 **Done**:
 
@@ -352,11 +352,11 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   without a problem and the server offers Console sign-in. You can
   [switch the default login's account](#switch-the-default-logins-account)
   using either sign-in method.
-- **Agents**, **Add login**: adds a Claude Code login beside the default one
-  ([Several logins](#several-logins)). **Sign in again** on an added login's
-  row signs that login in again.
-- The launch dialog's **Login** field, **Add a login…**: adds a login and picks
-  it for the session. A refusal naming a signed-out added login has **Sign in
+- On **Agents**, choose **Add named login** beside [Codex](#named-codex-logins)
+  or [Claude Code](#several-logins) to keep another login alongside the
+  default. Select the login count to manage those logins.
+- In the launch dialog for Claude Code, **Add a login…** under **Login**
+  adds a login and picks it for the session. A refusal naming a signed-out added login has **Sign in
   to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
 - The signed-out band, which reports the default login's problems only: **Sign
   in again**.
@@ -371,11 +371,11 @@ anything runs, except when it signs an added login of known kind in again,
 which runs that kind ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
 
 For Codex, choose ChatGPT device sign-in or an OpenAI API key when the
-server offers it. Saving a key uses no terminal tab. The dialog changes
-your default Codex login across workspaces. To keep more than one account,
-[add a named login from the CLI](#named-codex-logins). Saving a key over
-an existing login needs confirmation. A later account share can give
-teammates access to the key ([Codex](harnesses.md#codex)).
+server offers it. **Sign in** and **Switch account** change your default
+Codex login across workspaces. Saving a key over an existing login needs
+confirmation. A later account share can give teammates access to the
+default key ([Codex](harnesses.md#codex)). [Named Codex logins](#named-codex-logins)
+stay private.
 
 For terminal sign-ins, the dialog opens a terminal and types the agent's own
 sign-in command, such as `claude auth login`. For a sign-in link on a
@@ -384,12 +384,10 @@ opens it and **Copy link** copies it, so you can sign in on another device;
 for any other agent, use the terminal. **Paste code** is only for Claude Code:
 enter the code the page gives you and choose **Send**. Codex with ChatGPT shows a device
 code in the terminal, which you enter on the website. The default login runs its
-command in a new tab of your Environment terminal; an added login runs the
-chosen `claude auth login` command in a sandbox of its own (a container, or a
-VM on a server that runs sessions as VMs), as the CLI does
-([Add a login](#add-a-login)). **Cancel sign-in** stops it. **Close** leaves it
+command in a new tab of your Environment terminal. A named login runs
+the sign-in command in its own sandbox, as the CLI does. **Cancel sign-in** stops it. **Close** leaves it
 running. For an added login, **Agents** then shows **Return to the sign-in**,
-from this or any other device, and choosing **Add login** again while it runs
+from this or any other device, and choosing **Add named login** again while it runs
 offers the same button. A default login's sign-in keeps running in the
 Environment terminal tab the dialog names, and opening **Sign in** again starts
 a new one. **Done** shows the login Cloudfield found.
@@ -526,8 +524,28 @@ account (API usage billing) instead`.
 
 ## Named Codex logins
 
-Use `--as` to keep another ChatGPT account or API key alongside your
-default. Choose a different name for each login.
+A collaborator or admin can add private logins for the shipped Codex agent
+on a server with the `codex-logins` feature. On **Agents**, choose
+**Add named login** beside Codex. Give it a unique
+name and choose **Continue**. For **ChatGPT device code**, choose **Start
+device sign-in** and enter the code on the sign-in page. **Close** leaves
+it running. On **Agents**, choose **Return to the sign-in** to reconnect
+or **Cancel sign-in** to stop it. For **OpenAI API key**, use the masked
+field over HTTPS or localhost and choose **Save API key**.
+
+Select the private login count beside Codex to see each method and the
+remaining ChatGPT usage. **Sign in again** uses the same ChatGPT account.
+**Replace API key** changes the saved key. Confirm either replacement or
+**Remove** on the login you chose.
+
+In **New session**, choose your own account and Codex, then choose the
+name under **Login**. On a phone, **Login** is above **More options**.
+Standard, Enhanced and Background can use a named login even when the
+default is signed out. If the login disappears, pick another or explicitly
+choose **Default**. After changing agents or accounts, restore your choice
+or choose **Clear Codex login** to continue without it.
+
+From your computer, use `--as` to add the login and `--login` to select it.
 
 ```sh
 cloudfield agent login codex --as work
@@ -580,7 +598,7 @@ A **login** is one sign-in of an agent. Your **default login** is the one in
 your home, which **Agents** > **Sign in** or `cloudfield agent login claude`
 signs in. Claude Code can also keep **added logins**, stored on the server
 outside your home, so that a session can start or continue on another of your
-subscriptions when one runs out. Add one with **Agents** > **Add login** or from
+subscriptions when one runs out. Add one with **Agents** > **Add named login** or from
 the CLI:
 
 ```sh
@@ -607,7 +625,7 @@ also needs Claude Code installed in your environment, or the CLI stops with
 claude first`, and a server that advertises the `logins` feature; against an
 older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
-server update`, which a super admin runs. In the dashboard, **Add login** is
+server update`, which a super admin runs. In the dashboard, **Add named login** is
 disabled with the server's reason when the server refuses added logins, and a
 member whose role may not launch sessions sees the server's refusal under
 **Sign-in not started** when they choose **Start sign-in**.
@@ -729,7 +747,7 @@ A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
 returns as the login's `problem`. **Sign in again**, on the login's row on the
 **Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
-dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add login**
+dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add named login**
 without the **Name** step: it says which kind the login signs in with, as
 this login does, and that the other kind needs a new login, and for an
 Anthropic Console login what an API key leads to (nothing is replaced); then

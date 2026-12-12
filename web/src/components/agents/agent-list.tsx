@@ -67,7 +67,7 @@ export function AgentList({
   below?: (agent: AgentInfo) => ReactNode
   /** The agent's logins, where it keeps added ones. */
   logins?: (agent: AgentInfo) => AgentLogin[] | undefined
-  addedRefused?: string | null
+  addedRefused?: (agent: AgentInfo) => string | null | undefined
   returnFocusTo?: string
   primary?: string
 }) {
@@ -85,7 +85,7 @@ export function AgentList({
         const glyph = agent.glyph ?? agent.name
         const installed = agent.installed === true
         const shown = logins?.(agent)
-        const available = usable(agent, shown, addedRefused)
+        const available = usable(agent, shown, addedRefused?.(agent))
         const runnable = available && onRun
         const removable = onRemove && (agent.source === 'member' || installed)
         const setup = canInstall || (installed && agent.source === 'shipped') ? onSetUp : undefined

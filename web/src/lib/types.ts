@@ -647,18 +647,18 @@ export interface AccountAccess {
   shared_with: Member[]
 }
 
-/** One of the member's own logins of an agent, from agent.login.list. Only Claude Code has added logins. */
+/** One of the member's own logins of an agent, from agent.login.list. */
 export interface AgentLogin {
   /** `default`, the login in the member's home, or an added login's `lgn-…` id. */
   id: string
   name: string
-  /** `api_key` is the default login's only; absent when no login is found. */
+  /** Absent when no login is found. */
   kind?: 'subscription' | 'console' | 'api_key'
   plan?: string
   email?: string
   organization_id?: string
   organization_name?: string
-  /** Billed per use: a Console login, or a default login kept as an API key. */
+  /** Billed per use: a Console login, or an API key. */
   per_use?: boolean
   automatic: boolean
   /** Whether the owner's account shares reach this login. */

@@ -1,6 +1,10 @@
 import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, LoginPerUseBadge } from '@/components/agents/agent-logins'
+import { SignInTerminal } from '@/components/assistant/sign-in'
+import { Code } from '@/components/ui/code'
+import { Input } from '@/components/ui/input'
+import { maxLoginNameLength } from '@/lib/login-name'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Label } from '@/components/ui/label'
@@ -260,5 +264,60 @@ export function SignInChoices<T extends string>({ options, value, onChange, disa
       </RadioGroupPrimitive.Root>
       {children}
     </div>
+  )
+}
+
+export function LoginName({ name, problem, onChange }: { name: string; problem: string | null; onChange: (name: string) => void }) {
+  const field = useId()
+  return (
+    <div className="flex flex-col gap-1">
+      <Label htmlFor={field}>Name</Label>
+      <Input
+        id={field}
+        value={name}
+        autoFocus
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={problem ? true : undefined}
+        aria-describedby={`${field}-rule`}
+        className="aria-[invalid=true]:focus-visible:outline-state-failed"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <Code>-</Code>, starting with a letter or digit</>}</p>
+    </div>
+  )
+}
+
+export function AddedTerminal({ client, agent, id, endsAt, onAttached, onClose }: {
+  client: Api
+  agent: string
+  id: string
+  endsAt?: string
+  onAttached: () => void
+  onClose: () => void
+}) {
+  const { busy: cancelling, error: cancelError, cancel } = useCancelSignIn(client, agent, onClose)
+  return (
+    <SignInTerminal
+      key={id}
+      agent={{ name: agent, display_name: agent === 'codex' ? 'Codex' : 'Claude Code' }}
+      socket={() => client.agentLoginSocket(id)}
+      reattaches
+      paste={agent === 'claude'}
+      grow
+      onAttached={onAttached}
+      className="max-md:flex-1"
+      terminalClassName="max-md:min-h-64 max-md:flex-1"
+      footer={(_, finishing) => (
+        <div className="flex flex-col gap-2">
+          {cancelError && <Callout tone="failed" role="alert" title="Not cancelled"><span className="font-code"><ServerText text={cancelError} /></span></Callout>}
+          {!finishing && <LeaveNote endsAt={endsAt} />}
+          <div className={dialogFooterClass}>
+            <Button variant="secondary" disabled={cancelling || finishing} onClick={() => cancel(id)}>{cancelling ? 'Cancelling…' : 'Cancel sign-in'}</Button>
+            <Button variant="secondary" onClick={onClose}>Close</Button>
+          </div>
+        </div>
+      )}
+    />
   )
 }

@@ -25,6 +25,7 @@ export interface LaunchDraft {
   linear?: LinearLink
   /** The login picked for the launch, with its name to show while the list is read; absent for Automatic. */
   login?: { id: string; name: string }
+  codexLogin?: { id: string; name: string; owner: string; kind: 'api_key' | 'subscription' }
   /** The question from Needs you a successful launch settles; absent for none. */
   followUp?: LaunchFollowUp
   /** The form was brought back: restored, read after a reload or collapsed with a task. Its Cancel reads Delete draft. */
@@ -72,6 +73,8 @@ function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
     !(draft.branch === undefined || typeof draft.branch === 'string') ||
     !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
     !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||
+    !(draft.codexLogin === undefined || (typeof draft.codexLogin?.id === 'string' && typeof draft.codexLogin.name === 'string' &&
+      typeof draft.codexLogin.owner === 'string' && ['api_key', 'subscription'].includes(draft.codexLogin.kind))) ||
     !(draft.followUp === undefined || (typeof draft.followUp?.question === 'string' && typeof draft.followUp.workspace === 'string')) ||
     !['tui', 'acp', 'headless'].includes(draft.mode) || !draft.limits ||
     !['cpus', 'memory', 'pids'].every((key) => typeof draft.limits[key as keyof LimitsDraft] === 'string'))

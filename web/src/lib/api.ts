@@ -1156,7 +1156,7 @@ export const api = {
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
    */
   agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
-    call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
+    call<{ login_id: string }>('agent.login.add', { agent, ...(name && { name }), ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
   /** Ends the sign-in and waits until what it made is removed. */
@@ -1165,6 +1165,16 @@ export const api = {
   agentLoginCheck: (agent: string) => call<unknown>('agent.login.check', { agent }),
   agentLoginApiKey: (apiKey: string, replace: boolean, gatewayLink?: string) =>
     call<unknown>('agent.login.api_key', { agent: 'codex', api_key: apiKey, gateway_link: gatewayLink, ...(replace ? { replace: true } : {}) }),
+  codexNamedKey: (apiKey: string, target: { name: string } | { login_id: string }, gatewayLink?: string) => {
+    const adding = 'name' in target
+    if (adding ? !target.name || target.name === 'default' : !target.login_id?.startsWith('lgn-')) {
+      throw new Error('Choose a named Codex login.')
+    }
+    return call<AgentLogin>('agent.login.api_key', {
+      agent: 'codex', api_key: apiKey, gateway_link: gatewayLink,
+      ...(adding ? { name: target.name } : { login_id: target.login_id, replace: true }),
+    })
+  },
   agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
   agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
   /** Names every login once, `default` included, first to last. */
