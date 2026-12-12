@@ -330,7 +330,13 @@ export interface WaitCondition {
 }
 
 /** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
-export interface AutoAllow {
+export type AutoAllow = {
+  from: 'member'
+  source: 'default'
+  set_by?: string
+  set_at?: string
+  client?: string
+} | {
   from: AutoAllowFrom
   set_by: string
   set_at: string

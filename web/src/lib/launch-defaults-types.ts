@@ -19,7 +19,7 @@ export interface LaunchDefaultIssue {
   reason: string
 }
 
-/** The member's own Always allow setting: `allow` answers every session they launch; `sessions` counts their running Enhanced sessions it covers. */
+/** The member's permission setting. An implicit allow has no `set_at`. */
 export interface PermissionPrompts {
   state: 'ask' | 'allow'
   set_at?: string

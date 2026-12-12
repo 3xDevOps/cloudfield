@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { headerStateName, runLabel, toneOf } from '@/lib/status'
 import { historyDepth, redirectRoute, sessionEntry } from '@/lib/url-state'
 import { modeLabel } from '@/routes/run/agent-name'
+import { autoAllowLabel } from '@/routes/run/auto-allow'
 import { useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import type { RunNavigation } from '@/routes/run/header'
@@ -102,7 +103,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             <StatusDot tone={toneOf(shown)} pulse={shown.state === 'working'} />
             <span className={keyboard ? 'whitespace-nowrap max-[399px]:sr-only' : 'min-w-0 truncate'}>
               <span role="status">{state}</span>
-              {!keyboard && <span>{autoAllow && run.auto_allow && ' · Always allow on'} · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
+              {!keyboard && <span>{autoAllow && run.auto_allow && ` · ${autoAllowLabel(run.auto_allow)}`} · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
             </span>
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>
