@@ -25,9 +25,10 @@ func vouchedAt(dev *domain.Device) string {
 	return dev.SignedInAt.UTC().Format(time.RFC3339)
 }
 
-// checkLease refuses the device id on a direct or tailnet connection once
-// its lease ran out, read again after the client proved it holds the key.
-func (s *Server) checkLease(ctx context.Context, cm ssh.ConnMetadata, id domain.DeviceID) error {
+// checkDirectDevice refuses the device id on a direct or tailnet
+// connection once it is revoked or its lease ran out, read again after
+// the client proved it holds the key.
+func (s *Server) checkDirectDevice(ctx context.Context, cm ssh.ConnMetadata, id domain.DeviceID) error {
 	ids, err := s.identityStore()
 	if err != nil {
 		return err
@@ -35,6 +36,9 @@ func (s *Server) checkLease(ctx context.Context, cm ssh.ConnMetadata, id domain.
 	dev, err := ids.GetDevice(ctx, id)
 	if err != nil {
 		return fmt.Errorf("sshd: device %s: %w", id, err)
+	}
+	if err := deviceRefusal(dev); err != nil {
+		return err
 	}
 	if leaseRunOut(dev) {
 		return s.leaseRefusal(cm, dev)
