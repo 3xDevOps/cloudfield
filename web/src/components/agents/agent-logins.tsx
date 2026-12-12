@@ -445,9 +445,12 @@ export function useLoginEdits(logins: AgentLogin[] | null, onChanged: () => Prom
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ headingRef, readError, addLogin, logins, usage, edits, firstAutomatic, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ headingRef, readError, back, launch, mode, addLogin, logins, usage, edits, firstAutomatic, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
   headingRef?: Ref<HTMLHeadingElement>
   readError?: ReactNode
+  back?: ReactNode
+  launch?: ReactNode
+  mode?: ReactNode
   addLogin?: ReactNode
   logins: AgentLogin[]
   usage: Record<string, Usage>
@@ -482,9 +485,16 @@ export function LoginList({ headingRef, readError, addLogin, logins, usage, edit
     <section aria-label="Claude Code logins" className="@container flex min-w-0 flex-col wrap-anywhere [&_:is(button,a,input)]:scroll-mt-36 @min-[900px]/agents:[&_:is(button,a,input)]:scroll-mt-24">
       <div className="sticky top-0 z-10 border-b border-seam bg-chrome py-2 @min-[900px]/agents:py-4.5">
         <div className="flex items-center gap-1.5 @min-[900px]/agents:gap-3">
+          {back && <div className="flex shrink-0 @min-[900px]/agents:order-last">{back}</div>}
           <h2 ref={headingRef} tabIndex={-1} className={cn(focusRing, 'min-w-0 flex-1 text-title text-text')}>Claude Code logins</h2>
-          {addLogin}
+          {back && launch && <div className="flex shrink-0 @min-[900px]/agents:hidden">{launch}</div>}
         </div>
+        {back && (mode || addLogin) && (
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 *:min-h-11 @min-[900px]/agents:hidden">
+            {mode}
+            {addLogin}
+          </div>
+        )}
       </div>
       <div className="mt-3.5 mb-1.5 flex flex-col gap-1.5 text-ui-sm leading-[1.5] text-muted @min-[900px]/agents:mt-3">
         <p>
