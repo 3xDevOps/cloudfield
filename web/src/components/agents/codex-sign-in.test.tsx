@@ -410,7 +410,13 @@ describe('named Codex sign-in', () => {
     named()
     await act(async () => {})
     expect(!!screen.queryByLabelText('Name')).toBe(true)
+    const purpose = screen.getByText(/Only you can choose it in New session/)
+    expect(purpose.compareDocumentPosition(screen.getByLabelText('Name')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Add a private Codex login' })).toBeDefined()
     expect(document.body.textContent).not.toContain('becomes your default')
+    await chooseName()
+    expect(screen.getByRole('dialog', { name: 'Sign in to private login “project”' })).toBeDefined()
+    expect(screen.getAllByText(/device code login/i)).toHaveLength(1)
   })
 
   async function chooseName() {

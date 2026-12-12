@@ -3795,10 +3795,11 @@ owner's when the caller has none.
 
 **Login for Codex.** With `codex-logins` in `server.info`, the shipped
 agent and the caller's own account, `codex-login-picker.tsx` offers
-**Default** and the caller's [private logins](agents.md#named-codex-logins)
-when any exist. On phones the field sits above **More options**. Default
-keeps the normal fallback controls and sends no `login`. A private choice
-hides fallback, shows the billing method and reads ChatGPT usage by ID.
+**Default login** and the caller's [private logins](agents.md#named-codex-logins)
+when any exist. On phones the field sits above **More options**. A fresh
+form starts on **Default login**, keeps the normal fallback controls and
+sends no `login`. A private choice hides fallback, shows **Private login**
+and the billing method below the field, and reads ChatGPT usage by ID.
 Standard, Enhanced and Background send the ID as `run.launch` `login`
 with `no_fallback: true` and no fallback list.
 
@@ -3811,7 +3812,7 @@ and member again on submit.
 A missing or changed login, a failed read, `problem`, `added_refused` or
 Isolated permission blocks the choice. Switching agents or accounts leaves
 Launch disabled until the selection matches again or the caller chooses
-**Clear Codex login**.
+**Clear private Codex login**.
 
 **Login** (`login-picker.tsx`) is a select under Account for Claude Code on
 the caller's own account, where `server.info` lists the `logins` feature,
@@ -9024,9 +9025,11 @@ signed in offers its terminal login method, typed as the ACP server command
 
 **Private Codex logins.** On servers advertising `codex-logins`, members
 with launch permission can read their own shipped Codex logins through
-`agent.login.list`. **Add named login** offers the methods the gateway and
-server support. The private login count opens **Codex logins** in the same
-panel as Claude Code's list. Each ChatGPT meter uses `account.usage` with
+`agent.login.list`. The Codex row groups **Default login** with **Switch
+account** and the private count with **Add private login**. The count opens
+**Private Codex logins** in the same panel as Claude Code's list. **Remove**
+sits beside each login name. On phones **New session** opens the launch
+dialog where the caller chooses a login. Each ChatGPT meter uses `account.usage` with
 `login` set to that ID. API keys show per-use billing without a meter.
 There are no order, sharing or automatic switches. `added_refused`
 disables adding and replacing and shows the server's reason. **Remove**
@@ -9161,7 +9164,7 @@ two methods before anything runs. Cloudfield keeps one default Codex
 login across workspaces. When the server reports `saved_login_kind`,
 the Agents row and replacement prompt show **API key** or **ChatGPT
 sign-in**. Confirm **Replace my existing Codex login**
-to overwrite it, even if the old login has expired. **Add named login**
+to overwrite it, even if the old login has expired. **Add private login**
 keeps the default intact.
 
 - **ChatGPT device code** uses the ChatGPT plan. **Start device sign-in**
@@ -9211,9 +9214,11 @@ Where a gateway cannot start the selected method, run
 that supports key sign-in, use `cloudfield agent login codex --with-api-key`,
 adding `--replace` to replace an existing login.
 
-**Named Codex sign-in.** `named-codex-sign-in.tsx` checks the name before
-offering device sign-in or a key. Replacement requires confirmation and
-keeps the method. ChatGPT sends `agent.login.add` with `name` to add or
+**Private Codex sign-in.** **Add a private Codex login** explains who can
+choose the login before asking for a name. `named-codex-sign-in.tsx`
+checks the name before offering device sign-in or a key. Replacement
+requires confirmation and keeps the method.
+ChatGPT sends `agent.login.add` with `name` to add or
 `replace` set to the existing ID, omitting `shared` and `console`. The
 returned `login_id` opens the dedicated terminal and identifies the
 `agent.login.result` and `agent.login.cancel` calls. A listed `sign_in`

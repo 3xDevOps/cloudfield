@@ -37,7 +37,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
     : binding.changed ? 'The connection or account changed. Reload Cloudfield to check this login or clear it.'
     : binding.waiting ? 'Waiting for the live Cloudfield connection to check this login.'
     : incompatible ? 'A private Codex login requires the same server, your account and the shipped Codex agent. Restore that selection or clear the login.'
-      : permission === 'isolated' ? 'Named Codex logins require Default or Root permission. Change Permission or choose the default login.'
+      : permission === 'isolated' ? 'Private Codex logins require Default or Root permission. Change Permission or choose the default login.'
         : read?.addedRefused || selected?.problem || (read?.logins && !selected ? `Login ${pick.name} was removed or changed. Pick another login.` : undefined)
   const blocked = !!pick && (!binding.bound || !!reason || !selected)
   const metered = !blocked && caps.hasMethod('account.usage') && selected?.kind === 'subscription' ? selected : undefined
@@ -68,7 +68,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
       {incompatible || !read?.logins ? (
         <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="text-ui font-medium">Login {pick && !incompatible && pick.name}</span>
-          {pick && <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={clear}>Clear Codex login</Button>}
+          {pick && <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={clear}>Clear private Codex login</Button>}
         </div>
       ) : (
         <>
@@ -82,9 +82,9 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
           }}>
             <SelectTrigger id="launch-codex-login" className="w-full min-w-0"><SelectValue placeholder="Pick a login" /></SelectTrigger>
             <SelectContent className="max-w-(--radix-select-trigger-width)">
-              <SelectItem value="default">Default</SelectItem>
+              <SelectItem value="default">Default login</SelectItem>
               {named.map((item) => (
-                <SelectItem key={item.id} value={item.id} description={codexMethod(item)}
+                <SelectItem key={item.id} value={item.id} description={`Private · ${codexMethod(item)}`}
                   disabled={!!read.addedRefused || !['api_key', 'subscription'].includes(item.kind ?? '')}>{item.name}</SelectItem>
               ))}
             </SelectContent>
@@ -99,7 +99,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
         <p role="alert" className="text-ui-sm wrap-anywhere text-state-failed">{reason || read?.addedRefused}</p>
       ) : pick && !read ? <p role="status">Reading your Codex logins…</p> : selected && (
         <>
-          <p className="text-ui-sm text-muted">{codexMethod(selected)}. {selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
+          <p className="text-ui-sm text-muted">Private login · {codexMethod(selected)}. {selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
           {row && (row.error || row.provider?.error) && <p className="text-ui-sm wrap-anywhere text-muted">{windows.length ? 'Last read, not current' : 'Usage unavailable'}: {row.error || row.provider?.error}</p>}
           {windows.length > 0 && <RemainingMeters label={`Login ${selected.name}`} windows={windows} now={Date.now()} compact />}
         </>

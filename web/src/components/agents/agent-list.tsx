@@ -59,7 +59,7 @@ export function AgentList({
   /** Signs the agent's default login in, where it has a login command. */
   onSignIn?: (agent: AgentInfo) => void
   /** The Agents page groups installed agents and puts their settings after the main action. */
-  settings?: (agent: AgentInfo, runnable: boolean) => ReactNode
+  settings?: (agent: AgentInfo, runnable: boolean, recovery: ReactNode) => ReactNode
   mode?: (agent: AgentInfo) => ReactNode
   summary?: (agent: AgentInfo) => ReactNode
   selected?: string
@@ -206,10 +206,9 @@ export function AgentList({
                 </div>
               )}
               <div className="col-span-full contents min-w-0 flex-wrap items-center gap-x-4 gap-y-1 empty:hidden @min-[27rem]/list:mt-0.5 @min-[27rem]/list:flex @min-[27rem]/list:pl-14">
-                {recover && (
+                {settings(agent, !!runnable, recover && (
                   <Button variant="secondary" className="h-11 coarse:min-h-11 @min-[27rem]/list:h-8.5" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
-                )}
-                {settings(agent, !!runnable)}
+                ))}
               </div>
             </div>
             <div className="col-span-full flex min-w-0 flex-col gap-2 empty:hidden @min-[27rem]/list:pl-14">

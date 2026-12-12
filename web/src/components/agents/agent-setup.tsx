@@ -64,7 +64,7 @@ function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; c
       <p className="text-ui-sm text-muted">
         Use your ChatGPT plan or pay separately for API usage.
         {agent.login_found && ' Signing in replaces your default Codex login.'}
-        {agent.login_found && (!device || !key) && (named ? ' To keep both accounts, choose Add named login on Agents.' : ' To keep both accounts, use a separate home or Cloudfield installation.')}
+        {agent.login_found && (!device || !key) && (named ? ' To keep both accounts, choose Add private login on Agents.' : ' To keep both accounts, use a separate home or Cloudfield installation.')}
       </p>
       <div className="flex flex-wrap gap-2 empty:hidden">
         {device && <Button variant="secondary" onClick={() => setMethod('device')}><MonitorSmartphone />ChatGPT device code</Button>}

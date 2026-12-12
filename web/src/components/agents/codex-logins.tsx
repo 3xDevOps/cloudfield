@@ -39,23 +39,11 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
           const error = row?.error || row?.provider?.error
           return (
             <li key={login.id} aria-label={`Login ${login.name}`} className="flex min-w-0 flex-col gap-2 py-3 wrap-anywhere">
-              <div className="flex flex-wrap items-center gap-x-2">
-                <span className="text-(length:--title-size) font-semibold text-text">{login.name}</span>
-                <span className="text-ui-sm text-muted">{codexMethod(login)}</span>
-              </div>
-              {login.problem && <span className="font-code text-ui-sm text-state-needs-you">{login.problem}</span>}
-              {limit && <span className="text-ui-sm text-state-needs-you">{limit}</span>}
-              {error && <span className="text-ui-sm text-muted">{windows.length ? 'Last read, not current' : 'Usage not read'}: <span className="font-code">{error}</span></span>}
-              {windows.length > 0 && <RemainingMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
-              <div className="flex flex-wrap items-center justify-between gap-x-2">
-                {canReplace && (
-                  <Button variant="link" className="min-h-11 @min-[900px]/agents:pointer-fine:min-h-8.5"
-                    disabled={!!refusedBy} aria-describedby={refusedBy}
-                    aria-label={key ? `Replace API key for ${login.name}` : `Sign in again to ${login.name}`}
-                    onClick={() => openSignIn({ agent: 'codex', mode: 'again', login: login.id, name: login.name })}>
-                    <LogIn />{key ? 'Replace API key' : 'Sign in again'}
-                  </Button>
-                )}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 @min-[900px]/agents:pointer-fine:min-h-8.5">
+                  <span className="text-(length:--title-size) font-semibold text-text">{login.name}</span>
+                  <span className="text-ui-sm text-muted">{codexMethod(login)}</span>
+                </div>
                 {caps.hasMethod('agent.login.remove') && (
                   <Button variant="ghost" size="icon" className="size-11 @min-[900px]/agents:pointer-fine:size-8.5" label={`Remove ${login.name}`}
                     onClick={(event) => { handOverFocus(event.currentTarget); setRemoving(login) }}>
@@ -63,6 +51,18 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
                   </Button>
                 )}
               </div>
+              {login.problem && <span className="font-code text-ui-sm text-state-needs-you">{login.problem}</span>}
+              {limit && <span className="text-ui-sm text-state-needs-you">{limit}</span>}
+              {error && <span className="text-ui-sm text-muted">{windows.length ? 'Last read, not current' : 'Usage not read'}: <span className="font-code">{error}</span></span>}
+              {windows.length > 0 && <RemainingMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
+              {canReplace && (
+                <Button variant="link" className="min-h-11 self-start @min-[900px]/agents:pointer-fine:min-h-8.5"
+                  disabled={!!refusedBy} aria-describedby={refusedBy}
+                  aria-label={key ? `Replace API key for ${login.name}` : `Sign in again to ${login.name}`}
+                  onClick={() => openSignIn({ agent: 'codex', mode: 'again', login: login.id, name: login.name })}>
+                  <LogIn />{key ? 'Replace API key' : 'Sign in again'}
+                </Button>
+              )}
             </li>
           )
         })}

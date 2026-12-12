@@ -134,12 +134,17 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
             </p>}
           </>
         )}
-        {!key && (
+        {!key && (named ? (
+          <>
+            <p className="text-ui-sm text-text">Enable device code login in ChatGPT’s security settings or your ChatGPT workspace’s permissions.</p>
+            {here && <p className="text-ui-sm text-muted">Cloudfield runs <Code>{agent.login_command}</Code> in a private sandbox. Open the printed URL and enter the code.</p>}
+          </>
+        ) : (
           <p className="text-ui-sm text-muted">
-            {here && <>Runs <Code>{agent.login_command ?? loginFor(agent)?.command}</Code> in {named ? 'its own sandbox' : 'a new Environment terminal tab'}. </>}
+            {here && <>Runs <Code>{agent.login_command ?? loginFor(agent)?.command}</Code> in a new Environment terminal tab. </>}
             {loginFor(agent)?.hint}
           </p>
-        )}
+        ))}
         {!supported ? (
           <Callout tone="needs-you">
             <p className="flex items-start gap-2"><TriangleAlert className="size-4 shrink-0" />This server does not offer API key sign-in. Choose ChatGPT device code or ask an admin to update Cloudfield.</p>
@@ -156,7 +161,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
               ) : (
                 <>
                   This replaces your default Codex login{kind && <> ({kind})</>} across workspaces.{' '}
-                  {supportsNamed ? 'To keep both, choose Add named login on Agents.' : 'To keep both, use a separate home or Cloudfield installation.'}
+                  {supportsNamed ? 'To keep both, choose Add private login on Agents.' : 'To keep both, use a separate home or Cloudfield installation.'}
                 </>
               )}
             </p>

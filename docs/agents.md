@@ -352,9 +352,9 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   without a problem and the server offers Console sign-in. You can
   [switch the default login's account](#switch-the-default-logins-account)
   using either sign-in method.
-- On **Agents**, choose **Add named login** beside [Codex](#named-codex-logins)
-  or [Claude Code](#several-logins) to keep another login alongside the
-  default. Select the login count to manage those logins.
+- On **Agents**, choose **Add private login** beside [Codex](#named-codex-logins)
+  or **Add named login** beside [Claude Code](#several-logins) to keep another
+  login alongside the default. Select the login count to manage those logins.
 - In the launch dialog for Claude Code, **Add a login…** under **Login**
   adds a login and picks it for the session. A refusal naming a signed-out added login has **Sign in
   to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
@@ -387,10 +387,10 @@ code in the terminal, which you enter on the website. The default login runs its
 command in a new tab of your Environment terminal. A named login runs
 the sign-in command in its own sandbox, as the CLI does. **Cancel sign-in** stops it. **Close** leaves it
 running. For an added login, **Agents** then shows **Return to the sign-in**,
-from this or any other device, and choosing **Add named login** again while it runs
-offers the same button. A default login's sign-in keeps running in the
-Environment terminal tab the dialog names, and opening **Sign in** again starts
-a new one. **Done** shows the login Cloudfield found.
+from this or any other device. Opening **Add private login** for Codex or
+**Add named login** for Claude Code while it runs offers the same button.
+A default login's sign-in keeps running in the Environment terminal tab the
+dialog names. Opening **Sign in** again starts a new one. **Done** shows the login Cloudfield found.
 
 The CLI does the same:
 
@@ -526,24 +526,28 @@ account (API usage billing) instead`.
 
 A collaborator or admin can add private logins for the shipped Codex agent
 on a server with the `codex-logins` feature. On **Agents**, choose
-**Add named login** beside Codex. Give it a unique
-name and choose **Continue**. For **ChatGPT device code**, choose **Start
-device sign-in** and enter the code on the sign-in page. **Close** leaves
+**Add private login** beside Codex. Give it a unique name and choose
+**Continue**. For **ChatGPT device code**, enable device code login in
+ChatGPT’s security settings or your workspace’s permissions. Choose
+**Start device sign-in** and enter the code on the sign-in page. **Close** leaves
 it running. On **Agents**, choose **Return to the sign-in** to reconnect
 or **Cancel sign-in** to stop it. For **OpenAI API key**, use the masked
 field over HTTPS or localhost and choose **Save API key**.
 
-Select the private login count beside Codex to see each method and the
-remaining ChatGPT usage. **Sign in again** uses the same ChatGPT account.
+Select the count next to **Add private login** to open **Private Codex
+logins**. Each row shows its method and any remaining ChatGPT usage.
+**Sign in again** uses the same ChatGPT account.
 **Replace API key** changes the saved key. Confirm either replacement or
 **Remove** on the login you chose.
 
 In **New session**, choose your own account and Codex, then choose the
-name under **Login**. On a phone, **Login** is above **More options**.
-Standard, Enhanced and Background can use a named login even when the
+name under **Login**. New sessions start with **Default login** unless
+you choose a private login. On a phone, **New session** in **Private Codex
+logins** opens the launch dialog. **Login** is above **More options**.
+Standard, Enhanced and Background can use a private login even when the
 default is signed out. If the login disappears, pick another or explicitly
-choose **Default**. After changing agents or accounts, restore your choice
-or choose **Clear Codex login** to continue without it.
+choose **Default login**. After changing agents or accounts, restore your choice
+or choose **Clear private Codex login** to continue without it.
 
 From your computer, use `--as` to add the login and `--login` to select it.
 

@@ -104,7 +104,8 @@ export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; ta
 
   const again = replace || !!device?.replaces
   const steps = again ? ['Sign in', 'Done'] : ['Name', 'Sign in', 'Done']
-  const title = again ? `Sign in to ${device?.name ?? target.name} again` : chosen || device ? `Sign in to ${device?.name ?? chosen}` : 'Add a Codex login'
+  const title = again ? `Sign in to private login “${device?.name ?? target.name}” again`
+    : chosen || device ? `Sign in to private login “${device?.name ?? chosen}”` : 'Add a private Codex login'
   const header = <DialogHeader><DialogTitle className="wrap-anywhere">{title}</DialogTitle></DialogHeader>
   const unavailable = !enabled || changed ? serverChanged
     : failure || (!running && error) || (!device && addedRefused)
@@ -153,8 +154,8 @@ export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; ta
       ) : (
         <form className="flex min-h-0 flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (name && !problem) setChosen(name) }}>
           <StepBody>
+            <p className="text-ui-sm text-text">Keep a ChatGPT login or API key alongside your default. Only you can choose it in New session.</p>
             <LoginName name={name} problem={problem} onChange={setName} />
-            <p className="text-ui-sm text-muted">Keep a private ChatGPT login or API key alongside your default. Only you can choose it.</p>
           </StepBody>
           <div className={dialogFooterClass}>
             <Button type="button" variant="secondary" onClick={closeSignIn}>Cancel</Button>
