@@ -852,14 +852,15 @@ func TestRecoveredSharedRunWithoutSidecarHoldsTheOwnersLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if err = e.sched.CloseRun(ctx, closed.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
 	unstarted, err := e.launch(t, "claude")
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
 	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// An end the server stopped in: the row is written, the sandbox is not removed.
+	if _, err = e.db.UpdateRunStatus(ctx, closed.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = e.db.UpdateRunStatus(ctx, unstarted.ID, domain.RunProvisioning, "", "", nil, nil); err != nil {
@@ -911,6 +912,7 @@ func TestRecoveredSharedRunWithoutSidecarHoldsTheOwnersLogin(t *testing.T) {
 
 	s2.sweepRetained(ctx)
 	waitFor(t, "recovered owners released", func() bool {
+		s2.drainOne(ctx)
 		s2.mu.Lock()
 		defer s2.mu.Unlock()
 		return s2.runs[closed.ID] == nil && s2.runs[unstarted.ID] == nil

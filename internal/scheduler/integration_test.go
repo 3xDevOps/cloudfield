@@ -86,6 +86,9 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatalf("run after the agent's exit = %s %q, conversation error %q; want it open with its agent not running",
 			active.Status, active.Reason, e.sched.Sleep(run.ID).ConversationError)
 	}
+	if _, err := os.Stat(filepath.Join(run.Worktree, "done.txt")); err != nil {
+		t.Fatalf("agent-written file missing from checkout: %v", err)
+	}
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
@@ -100,10 +103,6 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatalf("pty output = %q", out)
 	}
 
-	if _, err := os.Stat(filepath.Join(run.Worktree, "done.txt")); err != nil {
-		t.Fatalf("agent-written file missing from checkout: %v", err)
-	}
-
 	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: integration smoke" {
 		t.Fatalf("commits = %v", got)
 	}
@@ -114,6 +113,10 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		_, err := os.Stat(e.sched.sidecarPath(run.ID))
 		return os.IsNotExist(err)
 	})
+	// The work is on the published branch, so the end removes the checkout.
+	if _, err := os.Stat(run.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("checkout after the end: %v, want it removed", err)
+	}
 }
 
 // Real bind mounts, native shell environment and credential survival exercise
