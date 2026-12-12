@@ -2885,8 +2885,9 @@ finished session is ended from its own page. It sits directly above the Chat
 composer, under the Asleep and files-changed rows, and at the foot of every
 other session view. A live session shows it only once its agent has reported
 success; an ended session shows its strip to a member who may archive it.
-While an open session is ending it steps aside: the header and the sandbox
-line show the end. It has three forms.
+While a session is ending it steps aside, and the header and the sandbox
+line show the end; an ended session whose end waits (`endWaits`) keeps its
+strip, since Resume takes over that end. It has three forms.
 
 *Awaiting review* (a live session in `state` `finished`, whatever its `review`,
 or a `completed` one whose `review` is `ready` or `later`). The box reads
