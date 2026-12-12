@@ -289,7 +289,7 @@ func (d *appServerDriver) serve(entry *supervised, r *appServerRun) {
 
 func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Client, runtime.ManagedExec, error) {
 	d.s.mu.Lock()
-	cid, paused, session := entry.containerID, entry.paused, entry.agentSessionID
+	cid, paused, session, account, home := entry.containerID, entry.paused, entry.agentSessionID, entry.account, entry.home
 	d.s.mu.Unlock()
 	if paused {
 		return nil, nil, errAppServerPaused
@@ -300,6 +300,15 @@ func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Cl
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), appServerConnectTimeout)
 	defer cancel()
+	if account.Login.Added() {
+		run, err := d.s.cfg.Store.GetRun(ctx, entry.runID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err = d.s.checkMountedCodex(ctx, run, cid, home); err != nil {
+			return nil, nil, err
+		}
+	}
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
 		Argv: codexapp.BridgeCommand(d.s.containerServer(ctx, cid)), WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
 	})
