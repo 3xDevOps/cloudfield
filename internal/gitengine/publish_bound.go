@@ -675,7 +675,11 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 	// does, is protected again from then on.
 	lines := []string{"update " + ref + " " + head + " " + cmp.Or(before, zeroObjectID)}
 	if isBranchRef(ref) {
-		lines = append(lines, "update "+ownedRef(ref)+" "+head)
+		marker, err := e.markerObject(ctx, repo)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, "update "+ownedRef(ref)+" "+marker)
 	}
 	casErr := e.updateRefs(ctx, repo, "cloudfield: publish session "+string(run), lines...)
 	if casErr == nil {

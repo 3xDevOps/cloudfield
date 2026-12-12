@@ -244,7 +244,11 @@ func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task strin
 		if err = e.writeRunMeta(run, meta); err != nil {
 			return "", err
 		}
-		if err = e.updateRefs(ctx, repo, "", append(createRefLines("refs/heads/"+name, tip), deleteRefLines(hidden, tip)...)...); err != nil {
+		marker, markerErr := e.markerObject(ctx, repo)
+		if markerErr != nil {
+			return "", markerErr
+		}
+		if err = e.updateRefs(ctx, repo, "", append(createRefLines("refs/heads/"+name, tip, marker), deleteRefLines(hidden, tip)...)...); err != nil {
 			if taken, existsErr = e.branchExists(ctx, repo, name); existsErr == nil && taken {
 				continue
 			}

@@ -307,8 +307,11 @@ func (e *Engine) runPrefix(ctx context.Context, repo string) (string, error) {
 // reporting false when the branch already exists. The create is
 // create-only: git rejects it rather than moving an existing ref.
 func (e *Engine) claimBranch(ctx context.Context, repo, branch, base string) (bool, error) {
-	err := e.updateRefs(ctx, repo, "", createRefLines("refs/heads/"+branch, base)...)
-	if err == nil {
+	marker, err := e.markerObject(ctx, repo)
+	if err != nil {
+		return false, err
+	}
+	if err = e.updateRefs(ctx, repo, "", createRefLines("refs/heads/"+branch, base, marker)...); err == nil {
 		return true, nil
 	}
 	exists, existsErr := e.branchExists(ctx, repo, branch)

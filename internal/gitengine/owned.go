@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 )
@@ -21,13 +22,20 @@ func isBranchRef(ref string) bool {
 	return strings.HasPrefix(ref, "refs/heads/")
 }
 
+// markerObject returns the object a marker names, the empty tree, writing
+// it to repo: a marker pins no commit, so it changes nothing a prune, a
+// --contains or a size check of repo sees.
+func (e *Engine) markerObject(ctx context.Context, repo string) (string, error) {
+	return e.git(ctx, repo, "hash-object", "-t", "tree", "-w", os.DevNull)
+}
+
 // createRefLines create ref at commit, failing when it exists, and mark it
-// owned when it is a branch. A marker left by an earlier branch of the
-// name is overwritten.
-func createRefLines(ref, commit string) []string {
+// owned with marker when it is a branch. A marker left by an earlier
+// branch of the name is overwritten.
+func createRefLines(ref, commit, marker string) []string {
 	lines := []string{"create " + ref + " " + commit}
 	if isBranchRef(ref) {
-		lines = append(lines, "update "+ownedRef(ref)+" "+commit)
+		lines = append(lines, "update "+ownedRef(ref)+" "+marker)
 	}
 	return lines
 }
