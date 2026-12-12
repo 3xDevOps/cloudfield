@@ -252,14 +252,19 @@ func (s *Scheduler) checkoutGit(ctx context.Context, cid runtime.ID, args ...str
 
 // fallbackBranchName is the name the server gives r's branch when its
 // agent gave none: the key of r's Linear issue and the slug of its title,
-// or that slug alone, or "" when r has no title to slug.
+// or of its task without its links when it has no title, or the key alone,
+// or the title's slug alone, or "" when r has neither an issue nor a title
+// to slug.
 func fallbackBranchName(r *domain.Run) string {
 	slug := gitengine.Slugify(r.Title)
+	if key, _, err := linear.ParseIssueURL(r.LinearIssueURL); r.LinearIssueURL != "" && err == nil {
+		if slug == "" {
+			slug = gitengine.Slugify(linear.RemoveLinks(r.Task))
+		}
+		slug = strings.Trim(strings.ToLower(key)+"-"+slug, "-")
+	}
 	if slug == "" {
 		return ""
-	}
-	if key, _, err := linear.ParseIssueURL(r.LinearIssueURL); r.LinearIssueURL != "" && err == nil {
-		slug = strings.ToLower(key) + "-" + slug
 	}
 	if len(slug) > gitengine.MaxBranchNameLen {
 		slug = strings.TrimRight(slug[:gitengine.MaxBranchNameLen], "-")

@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -200,6 +201,25 @@ func TestFirstTurnEndNamesTheBranchAfterTheTitle(t *testing.T) {
 	}
 	_, err := e.sched.NameBranch(ctx, run.ID, "too-late", domain.BranchByAgent)
 	refusedName(t, err, "end of the first turn")
+}
+
+// A session with a Linear issue and no title gets the key and its task
+// without the issue's link.
+func TestFirstTurnEndWithoutATitleNamesTheBranchAfterTheIssue(t *testing.T) {
+	t.Parallel()
+	e, _ := namingEnv(t)
+	for task, want := range map[string]string{
+		"Tidy the landing page https://linear.app/acme/issue/ENG-12/tidy-it": "cloudfield/eng-12-tidy-the-landing-page",
+		"https://linear.app/acme/issue/ENG-13":                               "cloudfield/eng-13",
+	} {
+		run := e.launchNamed(t, task, domain.LaunchOptions{LinearIssueURL: linear.FindIssueURL(task)})
+		if row := e.endTurn(t, run.ID); row.Branch != want {
+			t.Fatalf("branch of %q after the first turn = %q, want %q", task, row.Branch, want)
+		}
+		if head := runGit(t, run.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); head != want {
+			t.Fatalf("checkout of %q on %q, want %q", task, head, want)
+		}
+	}
 }
 
 // A branch something outside the server holds by its name keeps it: one
