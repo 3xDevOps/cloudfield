@@ -745,8 +745,8 @@ drops it and runs the agent as root. Session snapshots carry `permission`, and
 
 Auto-allow makes the server answer an Enhanced session's unambiguous ACP tool
 request with `allow_once` without a person. `server.info` lists
-`permission-prompt-defaults` for new sessions that default to native bypass
-and, on the launcher's own account, ACP auto-allow. Older sessions retain
+`permission-prompt-defaults` for new Enhanced sessions that default to
+automatic tool approvals on the launcher's own account. Older sessions retain
 their recorded behavior. A client checks the feature before relying on the
 new launch default. `auto-allow` remains the feature for the set and answer
 calls below; a server without it drops `always` and asks, and refuses a
@@ -758,7 +758,7 @@ calls below; a server without it drops `always` and asks, and refuses a
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
 | `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. An unset member gets `allow` without `set_at`. Older servers deleted the row on Ask. After upgrade, those members get the new default until they choose Ask again. The server now stores Ask. The change affects future ACP cards of running sessions, not their native flags. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
-| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask removes the agent's native bypass where possible. Omitted, a new session uses the launcher's setting |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask leaves eligible ACP tool requests for a person; native launch settings are unchanged. Omitted, a new session uses the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
   permission request to use a tool. With a sudo request, a question, a link
@@ -785,9 +785,10 @@ calls below; a server without it drops `always` and asks, and refuses a
 - `"state":"on"` and `always` need a running Enhanced session (`-32002`
   otherwise). A launch accepts `permission_prompts` in every mode. A live
   `run.auto_allow.set` changes only future ACP cards, not native flags or
-  requests already waiting. Standard leaves prompts in the terminal.
+  requests already waiting. Standard has no Cloudfield tool approval layer.
   Background over ACP uses a unique `allow_once` or refuses by default.
-  With `ask` those requests wait for a person. Headless commands may refuse.
+  With `ask` eligible requests wait in **Needs you** for a person. Non-ACP
+  Background has no Cloudfield tool approval layer.
 - A session's own tools cannot reach any of these methods, and `child.start`
   refuses `permission_prompts`. A subsession inherits the parent's choice
   at launch
@@ -840,9 +841,9 @@ session's own `off` keeps this one asking. `auto_allow_lost_by` is the
 member whose choice ended because they may no longer steer the session,
 while that `off` is the session's own. Only turning the session on removes
 it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
-`prompt_policy` records the launch-time setting for the agent, independent of
-live changes. A session from before the upgrade omits it. When the agent
-refuses its bypass mode or switches away from it, the implicit default
+`prompt_policy` records the launch-time Cloudfield answer choice, independent
+of live changes and native launch settings. A session from before the upgrade
+omits it. When the agent refuses its bypass mode or switches away from it, the implicit default
 stops and `auto_allow` is absent until that mode returns or someone explicitly
 turns Always allow on. An active implicit own-account default appears as `auto_allow.from: "member"` with
 `source: "default"`. A shared-account session does not get that implicit ACP

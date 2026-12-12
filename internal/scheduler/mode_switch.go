@@ -75,7 +75,7 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	if err != nil {
 		return err
 	}
-	profile, argvs, err := s.profileForPrompts(ctx, r.MemberID, r.AccountMember(), r.Harness, r.PromptPolicy)
+	profile, argvs, err := s.launchProfile(ctx, r.MemberID, r.AccountMember(), r.Harness)
 	if err != nil {
 		return err
 	}

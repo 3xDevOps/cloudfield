@@ -32,7 +32,7 @@ function MemberAlwaysNote({ ownChoice }: { ownChoice: boolean }) {
   return (
     <p className="text-ui-xs text-muted">
       {memberAlwaysNote(sessions, ownChoice)}
-      {defaults && ' New sessions also bypass agent prompts where possible in every mode, including on shared accounts.'}
+      {defaults && ' Built-in agents keep their permission bypass either way.'}
     </p>
   )
 }

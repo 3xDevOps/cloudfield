@@ -238,27 +238,6 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	}
 }
 
-func TestSessionLaunchPermissionPromptsNeedsLaunchFlagSupport(t *testing.T) {
-	info := &fakeReply{result: protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}}}
-	launch := &fakeReply{result: protocol.RunLaunchResult{Run: protocol.Run{ID: "r1", Status: "queued"}}}
-	fakeLinkedServer(t, map[string]*fakeReply{
-		protocol.MethodServerInfo:    info,
-		protocol.MethodWorkspaceList: {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws1"}}}},
-		protocol.MethodRunLaunch:     launch,
-	})
-	args := []string{"task", "--agent", "claude", "--mode", "standard", "--permission-prompts", "ask"}
-	if err := runRun(args); err == nil || !strings.Contains(err.Error(), "launch flags") || launch.params() != nil {
-		t.Fatalf("ask on an auto-allow-only server = %v, sent %s", err, launch.params())
-	}
-
-	info.answer(protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults}})
-	_, err := captureStdout(t, func() error { return runRun(args) })
-	var sent protocol.RunLaunchParams
-	if err != nil || json.Unmarshal(launch.params(), &sent) != nil || sent.Mode != string(domain.LaunchTUI) || sent.PermissionPrompts != protocol.PermissionPromptsAsk {
-		t.Fatalf("standard launch with ask = %v, sent %s", err, launch.params())
-	}
-}
-
 // session set --permission-prompts sends the choice the session has now as
 // the one it replaces, and prints what the server then reports.
 func TestSessionSetPermissionPrompts(t *testing.T) {

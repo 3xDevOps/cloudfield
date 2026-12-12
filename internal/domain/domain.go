@@ -960,7 +960,7 @@ type Run struct {
 	ModelError   string
 	Effort       string
 	Permission   Permission
-	// PromptPolicy freezes the agent's native permission prompts at launch.
+	// PromptPolicy records the launch choice for Cloudfield's ACP tool approvals.
 	// Empty keeps the behavior of older sessions and custom agents.
 	PromptPolicy PermissionPrompts
 	// ACP is true when the server drives the agent over the Agent Client

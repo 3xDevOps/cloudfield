@@ -135,6 +135,7 @@ describe('saved launch defaults settings', () => {
     await userEvent.click(toggle)
     expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    expect(screen.getByText(/Off.*keep their permission bypass.*wait for you/)).toBeDefined()
   })
 
   it('shows no Always allow setting on a server without auto-allow', async () => {

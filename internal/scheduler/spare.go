@@ -442,11 +442,7 @@ func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.Workspace
 		return ""
 	}
 	// What cannot be read here fails the launch.
-	prompts, err := s.launchPrompts(ctx, member, harness, opts)
-	if err != nil {
-		return ""
-	}
-	_, profile, acp, err := s.sessionCommand(ctx, workspace, member, account, harness, mode, prompts, false, task, opts.Model, opts.Effort)
+	_, profile, acp, err := s.command(ctx, workspace, member, account, harness, mode, false, task, opts.Model, opts.Effort)
 	if err != nil {
 		return ""
 	}
@@ -458,7 +454,7 @@ func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.Workspace
 	if err != nil {
 		return ""
 	}
-	run, err := s.launchRun(ctx, workspace, member, account, task, harness, mode, prompts, acp, perUse, nil, opts)
+	run, err := s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, nil, opts)
 	if err != nil {
 		return ""
 	}
@@ -828,7 +824,7 @@ func (s *Scheduler) specDigest(ctx context.Context, run *domain.Run, actor *doma
 	if err != nil {
 		return "", fmt.Errorf("scheduler: digest the session's sandbox: %w", err)
 	}
-	_, argv, err := s.profileForPrompts(ctx, run.MemberID, run.AccountMember(), run.Harness, run.PromptPolicy)
+	_, argv, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
 	if err != nil {
 		return "", err
 	}

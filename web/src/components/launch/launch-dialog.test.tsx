@@ -1189,6 +1189,7 @@ describe('new run', () => {
     ['Background', 'headless', 'Always allow', 'allow'],
     ['Background', 'headless', 'Ask me', 'ask'],
     ['Enhanced', 'acp', 'Always allow', 'allow'],
+    ['Enhanced', 'acp', 'Ask me', 'ask'],
   ])('sends explicit permission prompts in %s mode', async (name, mode, label, state) => {
     enablePromptDefaults()
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
@@ -1197,6 +1198,8 @@ describe('new run', () => {
     await userEvent.click(modeSegment(name))
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     await userEvent.click(group.getByRole('radio', { name: label }))
+    if (state === 'ask') expect(screen.getByText(/keeps its permission bypass, even with Ask me/)).toBeDefined()
+    if (mode === 'tui') expect(screen.getByText(/only applies if you switch to Enhanced/)).toBeDefined()
     if (mode === 'headless' && state === 'ask') expect(screen.getByText(/wait in Needs you/)).toBeDefined()
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ mode, permission_prompts: state, client: 'dashboard' })))
@@ -1219,7 +1222,7 @@ describe('new run', () => {
     enablePromptDefaults()
     vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
     await open()
-    expect(screen.getByText(/may bypass permission prompts/)).toBeDefined()
+    expect(screen.getByText(/will use your setting for tool requests/)).toBeDefined()
     await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ permission_prompts: 'ask', client: 'dashboard' })))

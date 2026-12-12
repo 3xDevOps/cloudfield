@@ -15,7 +15,7 @@ const (
 const FeatureAutoAllow = "auto-allow"
 
 // FeaturePermissionPromptDefaults marks a server that applies permission_prompts
-// to agent launch flags in every mode and defaults to allow on one's own account.
+// to ACP tool requests and defaults to allow on one's own account.
 const FeaturePermissionPromptDefaults = "permission-prompt-defaults"
 
 const (

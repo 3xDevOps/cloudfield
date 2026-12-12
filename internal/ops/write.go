@@ -48,7 +48,7 @@ type connectorLaunchInput struct {
 	Model           string `json:"model,omitempty"`
 	Children        string `json:"children,omitempty" jsonschema:"may the agent start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
-	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask restores tool prompts where supported. allow skips them. Omit for user setting."`
+	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
 	SavedDefaults   string `json:"saved_defaults,omitempty" jsonschema:"ignore sends only the given fields"`
 	LinearIssueURL  string `json:"linear_issue_url,omitempty" jsonschema:"https://linear.app/<workspace>/issue/<TEAM>-<number>; default the first such link in task"`
 	accountChoice
@@ -320,13 +320,13 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
 // account, fallback policy, extra repositories, child-run setting,
-// permission tier, native prompt policy and Linear issue. An omitted mode or
+// permission tier, launch prompt policy and Linear issue. An omitted mode or
 // model matches any; an omitted account is self, the member's own.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
-	native := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
-	// Neither a live answer setting nor a matching task tells us which
-	// native flags a previous session started with.
+	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
+	// A session's current setting cannot tell us whether it started
+	// with the same explicit override.
 	if in.Prompts != "" {
 		return protocol.Run{}, false, nil
 	}
@@ -373,7 +373,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			(!choices || !r.ACP || r.Mode == string(domain.LaunchHeadless) || domain.RunStatus(r.Status).Live()) {
 			// Even with saved_defaults ignored, the server applies the
 			// member's prompt policy. Read it only for a possible match.
-			if native && prompts == "" {
+			if defaultsSupported && prompts == "" {
 				var defaults protocol.LaunchDefaultsResult
 				if err := read(ctx, protocol.MethodLaunchDefaultsGet, nil, &defaults); err != nil {
 					return protocol.Run{}, false, fmt.Errorf("check prompt policy for a recent launch: %w", err)
@@ -383,7 +383,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 					return protocol.Run{}, false, nil
 				}
 			}
-			if native && (r.PromptPolicy == protocol.PermissionPromptsAsk) != (prompts == protocol.PermissionPromptsAsk) {
+			if defaultsSupported && (r.PromptPolicy == protocol.PermissionPromptsAsk) != (prompts == protocol.PermissionPromptsAsk) {
 				continue
 			}
 			return r, true, nil
@@ -418,8 +418,8 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	if err != nil {
 		return "", nil, err
 	}
-	if in.Prompts != "" && !slices.Contains(info.Features, protocol.FeaturePermissionPromptDefaults) {
-		return "", nil, invalid("permission_prompts: server %s cannot apply this choice to the agent's launch flags. Ask its administrator to update it", info.ServerVersion)
+	if in.Prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
+		return "", nil, invalid("permission_prompts: server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
 	}
 	l := links(info.DashboardURL)
 	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model,

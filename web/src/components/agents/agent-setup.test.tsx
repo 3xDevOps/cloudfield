@@ -86,17 +86,22 @@ describe('the Standard and Enhanced comparison', () => {
     expect(lines.textContent).not.toContain('adapter')
   })
 
-  it.each([
-    ['claude', 'Ask me at launch'],
-    ['codex', 'Ask me at launch'],
-    ['omp', 'sets --approval-mode always-ask'],
-    ['pi', 'Pi has no built-in permission prompts.'],
-    ['opencode', 'Workspace rules still apply.'],
-    ['copilot', 'omits --allow-all'],
-    ['gemini', 'Ask me at launch'],
-    ['cursor', 'omits --force'],
-  ])('says how %s handles permissions in Enhanced', (name, note) => {
+  it('distinguishes Cloudfield answers from the agent’s own bypass', () => {
     useStore.setState({ info: { ...serverInfo, features: ['permission-prompt-defaults'] } })
+    render(<ModeComparison agent={codex} value="acp" onChange={vi.fn()} />)
+    expect(screen.getByRole('radio', { name: 'Enhanced' }).textContent).toContain('The agent keeps its permission bypass. Ask me only affects tool requests sent to Cloudfield.')
+  })
+
+  it.each([
+    ['claude', 'Runs with full permissions by default, like Standard; switch its mode in the session to be asked.'],
+    ['codex', 'Runs with full permissions by default, like Standard; switch its mode in the session to be asked.'],
+    ['omp', 'Runs with full permissions; its ACP mode has no asking option.'],
+    ['pi', 'pi never asks for permission.'],
+    ['opencode', "Runs with full permissions through its config; a workspace's own permission rules still apply."],
+    ['copilot', 'Runs with full permissions through --allow-all, which a session cannot take back.'],
+    ['gemini', 'Runs with full permissions by default, like Standard; switch its mode in the session to be asked.'],
+    ['cursor', "Runs with full permissions through --force, unless your Cursor team's auto-run controls forbid it; switch to plan or ask in the session for read-only."],
+  ])('says how %s handles permissions in Enhanced', (name, note) => {
     render(<ModeComparison agent={{ ...codex, name }} value="acp" onChange={vi.fn()} />)
     expect(screen.getByRole('radio', { name: 'Enhanced' }).textContent).toContain(note)
   })

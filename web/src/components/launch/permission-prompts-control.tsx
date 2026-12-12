@@ -16,19 +16,17 @@ function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: St
     ? 'Custom agents keep their own launch commands.'
     : agent.name === 'pi'
       ? 'Pi has no built-in permission prompts.'
-      : choice === 'ask'
-        ? 'Cloudfield removes the permission bypass where possible. The agent decides when to ask.'
-        : 'Cloudfield starts the agent with its permission bypass, even on shared accounts.'
+      : 'The agent keeps its permission bypass, even with Ask me.'
   if (mode === 'headless') {
-    const acp = choice === 'ask' ? 'Adapter requests wait in Needs you.' : 'Adapters allow eligible requests once.'
-    return `${native} ${acp} Headless commands may refuse actions that need input.`
+    const acp = choice === 'ask' ? 'Adapter requests wait in Needs you.' : 'Cloudfield allows eligible adapter requests once each.'
+    return `${native} ${acp} This choice has no effect without an adapter.`
   }
-  if (mode !== 'acp') return native
-  if (choice === 'ask') return `${native} Cloudfield leaves tool requests for you.`
+  if (mode !== 'acp') return `${native} This choice only applies if you switch to Enhanced.`
+  if (choice === 'ask') return `${native} Tool requests sent to Cloudfield wait for your answer.`
   if (!choice && agent?.source !== 'shipped') return `${native} Choose Always allow to let Cloudfield answer eligible tool requests.`
   const scope = choice === 'allow'
-    ? 'Cloudfield also chooses Allow once for eligible tool requests on any account, including shared accounts.'
-    : 'Cloudfield also chooses Allow once for eligible tool requests on your account. Shared accounts, including fallbacks, still ask.'
+    ? 'Cloudfield chooses Allow once for eligible tool requests on any account, including shared accounts.'
+    : 'Cloudfield chooses Allow once for eligible tool requests on your account. Shared accounts, including fallbacks, still ask.'
   return `${native} ${scope} ${stillAsked}`
 }
 
@@ -45,7 +43,7 @@ export function PermissionPromptsControl({ value, setting, mode, agent, defaults
   const memberChoice = implicitAllow(setting, defaults) ? undefined : setting?.state
   const selected = value ?? memberChoice ?? null
   const detail = !setting && !value
-    ? 'The server will use your setting, which may bypass permission prompts.'
+    ? 'The server will use your setting for tool requests sent to Cloudfield.'
     : defaults ? promptDetail(agent, mode, selected) : selected === 'allow' && stillAsked
   return (
     <div className="flex flex-col gap-1">

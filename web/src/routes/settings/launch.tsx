@@ -56,12 +56,13 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
       labelFor="settings-always-allow"
       help={defaults ? (
         <>
-          {on
-            ? `${status}. Built-in agents skip prompts where possible at launch, even on shared accounts. `
-            : 'Off. New sessions start without the permission bypass where possible. '}
+          {on ? status : 'Off'}. Built-in agents keep their permission bypass either way.{' '}
           {implicit
-            ? 'Cloudfield also allows eligible Enhanced tool requests from built-in agents on your account. Shared accounts, including fallbacks, still ask. '
-            : `${on ? 'Cloudfield allows' : 'Turning it on allows'} eligible Enhanced tool requests, including on shared accounts. `}
+            ? 'Cloudfield allows eligible Enhanced tool requests on your account. Shared accounts, including fallbacks, still ask. '
+            : on
+              ? 'Cloudfield allows eligible Enhanced tool requests on all accounts. '
+              : 'Tool requests sent to Cloudfield wait for you. '}
+          {on && 'Background adapters allow eligible requests once on any account. '}
           {on && !implicit ? `This covers ${sessions}. ` : `Allowing in all sessions would cover ${sessions}. `}
           In running sessions, changes affect only future Enhanced requests. {stillAsked}
         </>

@@ -17,8 +17,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// Native flags are fixed before the agent starts. Later changes to Always
-// allow govern the requests the running agent sends to Cloudfield.
+// launchPrompts snapshots the policy for ACP tool requests. Enhanced
+// sessions also consult the current Always allow choice on each request.
 func (s *Scheduler) launchPrompts(ctx context.Context, member domain.MemberID, agent string, opts domain.LaunchOptions) (domain.PermissionPrompts, error) {
 	choice := opts.PermissionPrompts
 	if opts.PromptParent != "" {

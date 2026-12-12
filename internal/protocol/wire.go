@@ -649,11 +649,10 @@ type RunLaunchParams struct {
 	Effort string `json:"effort,omitempty"`
 	// Permission is "root", "default" or "isolated"; empty is "default".
 	Permission string `json:"permission,omitempty"`
-	// PermissionPrompts is "ask" or "allow" for the agent's launch flags
-	// and Enhanced tool requests. Empty follows the caller's setting or
-	// the account default. Client is ClientDashboard from a
-	// dashboard and empty otherwise; the server records the kind of client
-	// with the choice.
+	// PermissionPrompts is "ask" or "allow" for ACP tool requests.
+	// Empty follows the caller's setting or the account default.
+	// Client is ClientDashboard from a dashboard and empty otherwise.
+	// The server records the kind of client with the choice.
 	PermissionPrompts string `json:"permission_prompts,omitempty"`
 	Client            string `json:"client,omitempty"`
 	// Empty means the caller's own account.

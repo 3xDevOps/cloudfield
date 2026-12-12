@@ -28,7 +28,7 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if err != nil {
 		return nil, fmt.Errorf("load session: %w", err)
 	}
-	profile, argv, err := d.s.profileForPrompts(ctx, run.MemberID, run.AccountMember(), run.Harness, run.PromptPolicy)
+	profile, argv, err := d.s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
 	if err != nil {
 		return nil, err
 	}
