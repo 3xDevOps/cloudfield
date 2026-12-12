@@ -880,15 +880,14 @@ installed on the launch's account, and Standard otherwise.
   ([Background sessions](enhanced-sessions.md#background-sessions)). Claude Code keeps
   `claude -p`.
 
-New sessions in every mode start with the agent's native permission bypass
-where it has one. In Enhanced mode, Cloudfield also answers eligible ACP tool
+New sessions in every mode use the agent's native permission bypass where
+available. Ask and Always allow keep the same native flags, environment and
+adapter modes. In Enhanced mode, Cloudfield also answers eligible ACP tool
 requests with `allow_once` by default on your own account
-([Always allow](enhanced-sessions.md#always-allow)). Existing sessions keep
-their recorded behavior. Choose **Ask me** at launch, or pass
-`--permission-prompts ask`, to remove the native bypass where the agent allows
-it and leave Enhanced requests for a person. This cannot add a tool gate to pi
-or override an agent's own policy. The container remains the boundary
-([security.md](security.md)). Default Standard and Background launches use:
+([Always allow](enhanced-sessions.md#always-allow)). Choose **Ask me** at
+launch, or pass `--permission-prompts ask`, to leave those requests for a
+person. The container remains the boundary ([security.md](security.md)).
+Standard and Background launches use:
 
 | `--agent` | Standard | Background |
 | --- | --- | --- |
@@ -913,47 +912,16 @@ value of that variable is merged over it key by key, so a workspace that sets
 `--permission-prompts ask|allow` applies at launch in Standard, Enhanced and
 Background modes. In a running Enhanced session, `cfd session set
 <session-id> --permission-prompts ask|allow|follow` changes how Cloudfield
-answers future ACP cards; it cannot change the agent's launch flags or answer
-a request already waiting. Standard asks stay in the agent's terminal.
-In Background, ACP requests wait in **Needs you** with **Ask me**. A
-headless agent can refuse a request it cannot handle unattended. Cloudfield
-keeps custom commands verbatim. Overrides of shipped names can inherit
-the shipped environment and ACP mode.
-
-| Agent | Native changes with `--permission-prompts ask` |
-| --- | --- |
-| Claude Code | `--permission-mode default`, ACP mode `default` |
-| Codex | `--sandbox workspace-write` and, in Standard, `--ask-for-approval on-request`. ACP mode `workspace-write`. A resumed app-server thread keeps its permissions |
-| pi | No native tool prompt setting |
-| oh-my-pi | `--approval-mode always-ask` |
-| OpenCode | `{"permission":"ask"}` with the same workspace precedence |
-| Copilot | Omit `--allow-all` and the `COPILOT_ALLOW_ALL` grant |
-| Gemini | `--approval-mode=default`, ACP mode `default` |
-| Cursor | Omit `--force`, keep workspace trust |
-| Antigravity | Omit `--dangerously-skip-permissions` |
+answers future ACP requests; it cannot change native launch settings or answer
+a request already waiting. Ask leaves eligible requests in **Needs you** for
+Enhanced and ACP Background sessions. Standard and non-ACP Background have no
+Cloudfield tool approval layer, so Ask cannot make their agents prompt.
+Cloudfield keeps custom commands verbatim. Overrides of shipped names can
+inherit the shipped environment and ACP mode.
 
 The task is optional in Standard and Enhanced mode. Launch without one and you
 land in the agent's terminal with an empty prompt, or an Enhanced session waits for
 your first message. Background mode requires a task.
-
-### What Ask me does in Background
-
-With **Ask me**, a Background session using ACP waits in **Needs you** for
-tool approvals. A headless command has no Cloudfield approval card for its
-tools. Its own policies still apply. Refusing one action need not fail the
-whole task.
-
-| Headless command | When an action needs approval |
-| --- | --- |
-| [`claude -p`](https://code.claude.com/docs/en/headless) | Claude Code can deny a tool call that needs an answer. |
-| [`codex exec`](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/exec/src/lib.rs#L643-L648) | Codex defaults to never requesting approvals. A command that needs permissions beyond `workspace-write` can fail. |
-| [`omp -p`](https://github.com/can1357/oh-my-pi/blob/v19.5.1/packages/coding-agent/src/tools/approval.ts#L1104-L1125) | oh-my-pi denies the call without an interactive UI or an approval handler. |
-| [`opencode run`](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/cli/src/run/noninteractive.ts#L97-L111) | OpenCode rejects an outstanding permission request. |
-| [`copilot --prompt`](https://docs.github.com/en/copilot/concepts/prompting-and-context/programmatic-tool-calling) | Copilot refuses a program it has no approval to run. |
-| [`gemini --prompt`](https://geminicli.com/docs/reference/policy-engine/#decisions) | Gemini treats an ask rule as a denial. |
-| `agent -p` (Cursor 2026.12.10-bbb5732) | Cursor can reject requests such as a web fetch. Omitting `--force` does not make the session read-only. |
-| [`agy --print`](https://antigravity.google/docs/cli/headless/#permissions-in-headless-mode) | Antigravity denies the action, reports it on stderr and can still exit successfully. |
-| [`pi -p`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/security.md) | Pi has no built-in tool approval prompt. Extensions decide their own behavior. |
 
 ### Agents in session VMs
 

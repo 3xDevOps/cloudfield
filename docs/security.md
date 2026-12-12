@@ -509,8 +509,9 @@ is the agent's: read it before you allow it.
 [Always allow](enhanced-sessions.md#always-allow) answers eligible ACP tool
 requests in a new Enhanced session on your own account by default. A session
 on an account shared with you needs an explicit session, parent or member
-choice. **Ask me** at launch removes native bypass where possible and leaves
-ACP requests for a person. Existing sessions keep their recorded behavior.
+choice. **Ask me** leaves eligible ACP tool requests for a person without
+changing the agent's native bypass. Existing sessions keep their recorded
+behavior.
 Custom command definitions receive no implicit Enhanced answer. A tool
 request can come from an agent following instructions in a file or message.
 With Always allow, Cloudfield can approve that request even when an agent’s
@@ -532,8 +533,8 @@ still applies. Use **Ask me** when you need to review such requests.
   default as much as an explicit choice: only while the member whose choice
   decides may still steer that session and nobody else holds its control.
   Cloudfield uses only an unambiguous `allow_once` for a known ACP tool kind;
-  sudo, plans, questions and uncertain requests still need a person or can
-  be refused by a headless agent. A deciding choice whose
+  sudo, plans, questions and uncertain requests still need a person. A
+  deciding choice whose
   member loses that right ends for good; giving it back restores nothing
   ([When the chooser can no longer steer](enhanced-sessions.md#when-the-chooser-can-no-longer-steer)).
 - **The record.** Each automatic answer is a timeline note; no note, no

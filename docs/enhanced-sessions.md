@@ -26,9 +26,9 @@ first to install and sign in to an agent. Other terms are in the
 
 Like Standard, a new Enhanced session starts with the agent's native bypass
 where available. On your own account, Cloudfield also answers eligible ACP
-tool requests by default. **Ask me** at launch removes the native bypass
-where possible and leaves ACP requests for you. An agent's policy and safety
-checks can still ask.
+tool requests by default. **Ask me** leaves those requests for you without
+changing the agent's native bypass. An agent's policy and safety checks can
+still ask.
 
 `claude`, `codex` and `pi` need their adapter installed: `cfd agent add
 <name> --enhanced` installs the agent and its adapter
@@ -687,7 +687,7 @@ requests already waiting alone.
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
 | **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
-| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask removes native bypass where possible. In Enhanced mode, it also controls future ACP tool answers for the session and its subsessions. Untouched, the session follows your setting; an explicit pick is its own choice |
+| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
 reject once option, each with an id no other option has, is answered on the
@@ -714,9 +714,11 @@ It never answers:
   Always allow is not the assistant's
   [Auto-approval](assistant.md#auto-approval).
 
-A Standard session asks in its own terminal, where Cloudfield cannot answer.
-[Background](#background-sessions) can ask through ACP. A headless command
-can refuse a request that needs input. `cfd session set <session-id> --permission-prompts ask|allow|follow`
+Any prompts a Standard agent raises appear in its terminal, where Cloudfield
+cannot answer. [Background](#background-sessions) can ask through ACP;
+non-ACP Background has no Cloudfield tool approval layer. Ask cannot make
+either mode raise native prompts. A Standard launch's choice carries into
+Enhanced if you switch modes. `cfd session set <session-id> --permission-prompts ask|allow|follow`
 changes future ACP answers in a running Enhanced session only, not its native
 launch flags.
 
@@ -1290,10 +1292,9 @@ eligible ACP tool request a single `allow_once` on both your own and shared
 accounts. It refuses other permission requests and never chooses a persistent
 allow option. With **Ask me**, ACP tool requests wait in **Needs you**.
 Answer once there or with `cfd answer <session-id> <request-id> <option-id>`.
-Background cannot turn on Always allow from an answer. A
-[headless CLI](harnesses.md#what-ask-me-does-in-background) can refuse
-a request it cannot handle without input. Questions and link requests keep
-their own controls.
+Background cannot turn on Always allow from an answer. A non-ACP Background
+session has no Cloudfield tool approval layer, so Ask changes nothing there.
+Questions and link requests keep their own controls.
 
 When the turn ends, the session finishes like any Background session: commit, publish and
 `completed` or `failed`, with the reason `agent exited; results committed` or
