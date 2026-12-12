@@ -557,7 +557,9 @@ can change who pays for future requests. To delete the login and its
 Codex files, run `cloudfield agent logins remove work --agent codex`.
 This does not revoke access at OpenAI. Replacement and removal are
 refused while a session, a queued subsession or a kept sandbox uses the
-login.
+login. To find active session IDs, run `cloudfield agent logins codex --json`
+and check `sessions` for that login. Ended sessions with kept sandboxes
+do not appear in that list.
 
 ## Several logins
 
@@ -980,7 +982,7 @@ usable again at 2026-11-27T18:00:00Z`
 | A workspace or server variable that signs Claude Code in, such as `ANTHROPIC_API_KEY` | `scheduler: a sign-in outside the login pays here: a workspace or server variable signs the agent in, so login lgn-… would not pay; launch on the default login` | Claude Code would pay with the variable. A launch that names no login stays on the default login. |
 | `apiKeyHelper`, or a variable that signs Claude Code in under `env`, in `~/.claude/settings.json` | The first row's refusal, with `apiKeyHelper in ~/.claude/settings.json signs the agent in`, or `ANTHROPIC_API_KEY under env in ~/.claude/settings.json signs the agent in`, in place of `a workspace or server variable signs the agent in` | Claude Code prefers those settings to a login file. |
 | A `~/.claude/settings.json` the server cannot read: not a regular file, another hard link, not JSON, or over 1 MiB | The first row's refusal, with `~/.claude/settings.json may sign the agent in and cannot be read: <error>` in place of `a workspace or server variable signs the agent in` | It may hold either of the above. Fix the file the error names, or launch on the default login. |
-| An agent definition (`--agent-definitions`) that gives `claude` its own executable | `added logins require Claude Code or the shipped Codex agent on Docker with writable directory mounts and shared locks. Otherwise use the default login: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
+| An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: added logins require Claude Code or the shipped Codex agent on Docker with writable directory mounts and shared locks. Otherwise use the default login: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
 | An [Isolated](security.md#permission-tiers) session on an added Console login | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
 
 Anthropic's pages show how to stay [signed in to several accounts, each in
