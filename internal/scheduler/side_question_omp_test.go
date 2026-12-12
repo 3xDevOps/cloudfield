@@ -35,7 +35,7 @@ func TestOMPSideQuestionBesideAWorkingAgent(t *testing.T) {
 	}
 	log := e.sched.acp.session(run.ID).Log()
 	for range 300 {
-		if err := log.Append(&acphost.Item{Kind: acphost.KindThought, Message: &acphost.Message{Text: "thinking"}}); err != nil {
+		if err = log.Append(&acphost.Item{Kind: acphost.KindThought, Message: &acphost.Message{Text: "thinking"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -84,7 +84,7 @@ func TestOMPSideInputKeepsOnlyRecentMainChat(t *testing.T) {
 	}
 	defer func() { _ = log.Close() }()
 	for i := range items {
-		if err := log.Append(&items[i]); err != nil {
+		if err = log.Append(&items[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
