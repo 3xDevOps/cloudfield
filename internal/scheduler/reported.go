@@ -80,7 +80,9 @@ type closeSpec struct {
 	reportedOnly bool
 	// allowed, when set, is asked under the same locks, and its error
 	// refuses the close.
-	allowed func() error
+	allowed       func() error
+	mergedReview  *domain.Run
+	cleanCheckout func(context.Context, domain.RunID, string) (bool, error)
 	// note is written on the timeline of a live session this close ends
 	// with its work committed and its sandbox kept, and of no other.
 	note string
