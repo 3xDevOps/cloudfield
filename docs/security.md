@@ -787,6 +787,12 @@ home's login, which it already held: Cloudfield then still shows the
 session on the added login, and the session reaches no other member's
 login.
 
+Only the member in person can call `agent.login.api_key` to save a
+[Codex API key](harnesses.md#codex) in their own account. The server passes
+the key to Codex over a pipe, discards command output and checks the saved
+key before publishing the login. It refuses while that account is shared.
+Sharing it later can expose the key to teammates.
+
 Only the member signs a login in, or imports one from a sign-ins file
 they made (`cfd import --logins`,
 [privacy.md](privacy.md#import-sign-ins)), which only ever adds a login, off

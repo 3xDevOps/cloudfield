@@ -1346,6 +1346,9 @@ type AgentInfo struct {
 	// ConsoleLoginCommand signs in with an Anthropic Console account instead
 	// of a subscription; empty when the agent offers no such choice.
 	ConsoleLoginCommand string `json:"console_login_command,omitempty"`
+	APIKeyLogin         bool   `json:"api_key_login,omitempty"`
+	// SavedLoginKind describes the caller's saved Codex login in person.
+	SavedLoginKind string `json:"saved_login_kind,omitempty"`
 	// Why a launch on a shared account would be refused; at most one is set,
 	// and none for the caller's own account.
 	LoginMissing   bool   `json:"login_missing,omitempty"`

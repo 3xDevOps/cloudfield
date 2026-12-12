@@ -1759,6 +1759,9 @@ export interface AgentInfo {
   enhanced_install_script?: string
   /** The vendor's sign-in command for the default login; absent for a member's own agent. */
   login_command?: string
+  /** The caller can save an API key as the shipped Codex default login. */
+  api_key_login?: boolean
+  saved_login_kind?: 'API key' | 'ChatGPT sign-in'
   /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
   console_login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */

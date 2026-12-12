@@ -160,6 +160,14 @@ export function NothingAdded({ text, onAgain, onClose, below }: { text: string; 
   )
 }
 
+export function LoginAlternative({ text }: { text: string }) {
+  return (
+    <p className="text-ui-sm break-words text-muted">
+      <span className="font-medium text-text">Environment alternative</span> · {text} Set the variable on the server or as a workspace secret. Anyone who can start or message a session there can read the secret.
+    </p>
+  )
+}
+
 /** Which account a Claude Code sign-in signs in to. */
 export type SignInKind = 'subscription' | 'console'
 
@@ -199,19 +207,35 @@ export function ConsoleDetail({ id, use }: { id: string; use: ConsoleUse }) {
 export function SignInKindChoice({ value, onChange, use, disabled = false }: { value: SignInKind | null; onChange: (kind: SignInKind) => void; use: ConsoleUse; disabled?: boolean }) {
   const id = useId()
   return (
+    <SignInChoices options={signInKinds} value={value} onChange={onChange} disabled={disabled} describedBy={value === 'console' ? id : undefined}>
+      {value === 'console' && <ConsoleDetail id={id} use={use} />}
+    </SignInChoices>
+  )
+}
+
+export function SignInChoices<T extends string>({ options, value, onChange, disabled, describedBy, children }: {
+  options: readonly { value: T; label: string; description: string }[]
+  value: T | null
+  onChange: (kind: T) => void
+  disabled?: boolean
+  describedBy?: string
+  children?: ReactNode
+}) {
+  const id = useId()
+  return (
     <div className="flex flex-col gap-1">
       <Label asChild>
         <p id={`${id}-label`}>Sign in with</p>
       </Label>
       <RadioGroupPrimitive.Root
         aria-labelledby={`${id}-label`}
-        aria-describedby={value === 'console' ? `${id}-detail` : undefined}
+        aria-describedby={describedBy}
         value={value ?? ''}
-        onValueChange={(next) => onChange(next as SignInKind)}
+        onValueChange={(next) => onChange(next as T)}
         disabled={disabled}
         className="grid gap-2 sm:grid-cols-2"
       >
-        {signInKinds.map((kind) => (
+        {options.map((kind) => (
           <RadioGroupPrimitive.Item
             key={kind.value}
             value={kind.value}
@@ -234,7 +258,7 @@ export function SignInKindChoice({ value, onChange, use, disabled = false }: { v
           </RadioGroupPrimitive.Item>
         ))}
       </RadioGroupPrimitive.Root>
-      {value === 'console' && <ConsoleDetail id={`${id}-detail`} use={use} />}
+      {children}
     </div>
   )
 }

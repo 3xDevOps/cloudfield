@@ -168,22 +168,28 @@ sign it in from the dashboard, the main way: **Agents**, then **Sign in** on the
 agent's row ([Sign in from the dashboard](#sign-in-from-the-dashboard)). The CLI
 does the same:
 
-- Codex: `cloudfield agent login codex` prints a URL and a code. **Human:** open it
-  and enter the code.
+- For Codex with ChatGPT, `cloudfield agent login codex` prints a URL and
+  a code. **Human:** open it and enter the code. For API billing instead,
+  **Human:** run `cloudfield agent login codex --with-api-key` in your own
+  terminal. Enter the key at the hidden prompt. Never give it to an agent.
+  [Codex sign-in](harnesses.md#codex) covers replacement and account sharing.
 - Claude Code and the others need typed input. **Human:** run
   `cloudfield agent login <name>` in their own terminal. For Claude Code this
   runs `claude auth login`, a Claude subscription sign-in;
   `cloudfield agent login claude --console` runs `claude auth login --console`,
   an Anthropic Console sign-in billed per API use
   ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
-- With an API key instead, **Human:** run
+- For a key scoped to a workspace, **Human:** run
   `cloudfield workspace env set --secret ANTHROPIC_API_KEY` for Claude Code, which
   reads the key with input hidden. Other agents' keys are in
   [harnesses.md](harnesses.md#use-an-api-key).
 
 Check with `cloudfield agent list --json` (`login_found`) and
-`cloudfield account usage`, which asks the vendor whether the login works. Both
-look only for a login in your home. A key set with
+`cloudfield account usage`, which checks subscription usage. A saved Codex
+API key reports `unsupported` there. Only a successful request using the
+saved key verifies it. In Background `codex exec`, `CODEX_API_KEY` overrides
+the saved login and pays for the request.
+Both commands look only for a login in your home. A key set with
 `cloudfield workspace env set --secret` writes none, so `login_found` stays
 false, `account usage` reports the agent unauthenticated, and `cloudfield status`
 keeps naming `cloudfield agent login`; go on to step 6. A Claude Code sign-in
@@ -355,12 +361,18 @@ For Claude Code, the dialog first asks which account to sign in to, before
 anything runs, except when it signs an added login of known kind in again,
 which runs that kind ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
 
-The sign-in step shows the agent's terminal: the dialog types the agent's own
-sign-in command, such as `claude auth login`, into it. For a sign-in link on a
+For Codex, choose ChatGPT device sign-in or an OpenAI API key when the
+server offers it. Saving a key uses no terminal tab. Cloudfield currently
+keeps one default Codex login per member across workspaces. Saving a key over
+an existing login needs confirmation. A later account share can give
+teammates access to the key ([Codex](harnesses.md#codex)).
+
+For terminal sign-ins, the dialog opens a terminal and types the agent's own
+sign-in command, such as `claude auth login`. For a sign-in link on a
 vendor's own sign-in host (Claude Code's and Codex's), **Open sign-in page**
 opens it and **Copy link** copies it, so you can sign in on another device;
 for any other agent, use the terminal. **Paste code** is only for Claude Code:
-enter the code the page gives you and choose **Send**. Codex shows a device
+enter the code the page gives you and choose **Send**. Codex with ChatGPT shows a device
 code in the terminal, which you enter on the website. The default login runs its
 command in a new tab of your Environment terminal; an added login runs the
 chosen `claude auth login` command in a sandbox of its own (a container, or a
@@ -381,7 +393,7 @@ cloudfield agent login claude --as work    # add a login named work
 cloudfield agent login claude --attach lgn-…
 ```
 
-When you sign the default login in from a terminal, the CLI opens a new tab
+For a terminal sign-in on the default login, the CLI opens a new tab
 of your Environment terminal, named `login-<agent>-<six letters or digits>`,
 types `exec env <login command>` into it, so the tab closes when the sign-in
 ends, Ctrl-C included, and attaches your terminal until then. It never types into a tab already open, such as `main`, where an editor
@@ -395,7 +407,18 @@ the sign-in runs in a terminal tab of its own, never in one already open. Close 
 
 ### Switch the default login's account
 
-**Switch account** opens the sign-in dialog on your signed-in default login,
+For Codex, `cloudfield agent list` shows **API key** or **ChatGPT sign-in**
+when Cloudfield recognizes your saved login. Completing device sign-in
+replaces the current default login.
+The CLI checks for sessions using a healthy login first on a server offering
+API key sign-in. To replace it with a key, run
+`cloudfield agent login codex --with-api-key --replace`. The server checks
+again before saving, including when the existing login is signed out.
+End Codex sessions using your login or your home first, even when another
+account pays. Free any sandboxes those sessions keep.
+`--as` and `--attach` apply only to Claude Code.
+
+For Claude Code, **Switch account** opens the sign-in dialog on your signed-in default login,
 with **Sign in with** as above, so you can move it to another account or from
 a Claude subscription to an Anthropic Console account. The CLI is
 `cloudfield agent login claude`, with `--console` for the Console.

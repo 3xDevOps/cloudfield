@@ -356,6 +356,14 @@ func backendWithLostFirstResponse(t *testing.T) (Backend, *atomic.Int32, *atomic
 	return b, &calls, &connections
 }
 
+func TestCodexKeyIsNeverReplayed(t *testing.T) {
+	b, calls, _ := backendWithLostFirstResponse(t)
+	params := json.RawMessage(`{"agent":"codex","api_key":"made-up","gateway_link":` + strconv.Quote(linkKey(b.(*sshBackend).cfg)) + `}`)
+	if _, perr := b.Call(t.Context(), protocol.MethodAgentLoginAPIKey, params); perr == nil || calls.Load() != 1 {
+		t.Fatal("a lost reply must not replay a login")
+	}
+}
+
 // A sign-ins dialog bound to one link sends nothing once a relink in a
 // terminal points the gateway at another server; bound to the new link, or
 // without a passphrase, the call goes out.
@@ -378,6 +386,8 @@ func TestSignInsCallRefusedAfterARelink(t *testing.T) {
 		params string
 		code   int
 	}{
+		{"Codex key bound to the old link", protocol.MethodAgentLoginAPIKey, `{"agent":"codex","api_key":"made-up","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"Codex key without a binding", protocol.MethodAgentLoginAPIKey, `{"agent":"codex","api_key":"made-up"}`, protocol.CodeInvalidParams},
 		{"import bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","plan":"p","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
 		{"import preview bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","dry_run":true,"gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
 		{"seal bound to the old link", protocol.MethodMemberSignInsExport, `{"passphrase":"made-up","inventory":"i","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},

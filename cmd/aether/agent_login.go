@@ -26,12 +26,21 @@ const loginExitMark = "cloudfield-login-exit"
 var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|aether-login-exit) ([0-9]+)$`)
 
 func agentLogin(args []string) error {
-	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>"
+	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login <name> --attach <login-id>"
 	fs := newFlagSet("agent login")
+	apiKey := fs.Bool("with-api-key", false, "save an OpenAI API key for API billing. Enter it at the hidden prompt or pipe it on stdin, never as an argument. "+codexExecBilling)
+	replace := fs.Bool("replace", false, "allow --with-api-key to replace your default Codex login across all workspaces")
 	console := fs.Bool("console", false, "sign in with an Anthropic Console account (API usage billing) instead of a Claude subscription (Claude Code only)")
 	as := fs.String("as", "", "add another login of the agent under this name instead of signing in its default login (Claude Code only; cloudfield agent logins lists them)")
 	attach := fs.String("attach", "", "return to the sign-in of a login --as started and did not finish, by the login id it printed")
 	name, err := parseLeadingArg(fs, args)
+	for _, arg := range args {
+		// flag errors echo the value of a malformed boolean flag.
+		flagName := strings.TrimLeft(arg, "-")
+		if strings.HasPrefix(flagName, "with-api-key=") || err != nil && flagName == "with-api-key" {
+			return errors.New(named("--with-api-key reads only from stdin. Never put a key on the command line.\n" + usage))
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, named(usage))
 	}
@@ -42,6 +51,14 @@ func agentLogin(args []string) error {
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	adding, attaching := given["as"], given["attach"]
 	switch {
+	case given["replace"] && !*apiKey:
+		return errors.New("--replace requires --with-api-key")
+	case *apiKey && (name != "codex" || adding || attaching || given["console"]):
+		return errors.New(named("--with-api-key is only for your default Codex login. Run cloudfield agent login codex --with-api-key"))
+	case *apiKey:
+		return withControl(func(c *protocol.Client) error {
+			return loginCodexKey(c, os.Stdin, os.Stdout, *replace)
+		})
 	case adding && attaching:
 		return errors.New("--as starts a sign-in and --attach returns to one; give one of them")
 	case adding && *as == "":
@@ -82,6 +99,12 @@ func agentLogin(args []string) error {
 	case *console && agent.ConsoleLoginCommand == "":
 		return fmt.Errorf("--console: the server lists no Anthropic Console sign-in for %s (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update", agent.Name)
 	}
+	if agent.Name == "codex" && agent.LoginFound != nil && *agent.LoginFound {
+		fmt.Fprintln(os.Stderr, "Completing device sign-in replaces your saved Codex login across all workspaces.")
+	}
+	if hint := loginHint(agent); hint != "" && agent.Name != "claude" && (term.IsTerminal(int(os.Stdin.Fd())) || agent.LoginKind == "device") {
+		fmt.Fprintln(os.Stderr, hint)
+	}
 	command := loginCommand(agent, *console)
 	flags := ""
 	if *console {
@@ -105,7 +128,7 @@ func agentLogin(args []string) error {
 	if agent.LoginKind != "device" {
 		return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n"+
 			"  cloudfield agent login %s%s\n"+
-			"An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key", agent.Name, command, agent.Name, flags)
+			"%s", agent.Name, command, agent.Name, flags, loginHint(agent))
 	}
 	return deviceLogin(os.Stdout, agent)
 }
@@ -221,13 +244,14 @@ func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, boo
 	return lookupAgent(c, name)
 }
 
-// checkDefaultSignIn stops a sign-in of Claude Code's signed-in default
+// checkDefaultSignIn stops a sign-in of a signed-in default
 // login, with the server's words, while sessions use it. A login that is
 // signed out or missing is not checked, so a session waiting for its
 // sign-in does not hold it up; a server without agent.login.check checks
 // nothing.
 func checkDefaultSignIn(c *protocol.Client, agent protocol.AgentInfo) error {
-	if agent.Name != addedLoginsAgent || agent.LoginFound == nil || !*agent.LoginFound || agent.LoginProblem != "" {
+	supported := agent.Name == addedLoginsAgent || agent.Name == "codex" && agent.APIKeyLogin
+	if !supported || agent.LoginFound == nil || !*agent.LoginFound || agent.LoginProblem != "" {
 		return nil
 	}
 	err := c.Call(protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: agent.Name}, nil)

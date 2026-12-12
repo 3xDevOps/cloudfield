@@ -661,6 +661,11 @@ func (s *Scheduler) loginMounts(ctx context.Context, launcher, account domain.Me
 	if profile.LoginBroker && s.ompFront != nil {
 		return nil, nil
 	}
+	// A sandbox claimed after a save's final in-use check must wait for
+	// publication before preparing the mount over the launcher's file.
+	if profile.Name == "codex" {
+		defer s.LockLogins(launcher)()
+	}
 	logins, err := s.accountLogins(ctx, account, profile)
 	if err != nil || len(logins) == 0 {
 		return nil, err

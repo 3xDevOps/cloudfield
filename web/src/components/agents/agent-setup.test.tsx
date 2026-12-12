@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { ModeComparison } from '@/components/agents/mode-comparison'
-import type { Api } from '@/lib/api'
+import { ApiError, type Api } from '@/lib/api'
 import type { AgentInfo, GatewayCapabilities } from '@/lib/types'
 import { useStore } from '@/store'
-import { agentInfo, fakeApi } from '@/test/fixtures'
+import { agentInfo, fakeApi, serverInfo } from '@/test/fixtures'
+import { StubSocket } from '@/test/stub-socket'
 
 const { terminalDock } = vi.hoisted(() => ({ terminalDock: vi.fn(() => null) }))
 vi.mock('@/routes/environment/terminal-dock', () => ({ TerminalDock: terminalDock }))
@@ -123,6 +124,7 @@ describe('agent setup', () => {
 
   it('starts on Enhanced for an agent that prefers it before its adapter is installed', () => {
     setUp({ ...codex, installed: false, enhanced_installed: false, default_mode: 'tui', enhanced_default: true })
+    expect(useStore.getState().headerPrimaries).toBe(1)
     expect(screen.getByRole('radio', { name: 'Enhanced' }).getAttribute('aria-checked')).toBe('true')
   })
 
@@ -206,6 +208,76 @@ describe('agent setup', () => {
     expect(screen.getByRole('button', { name: 'Check again' })).toBeDefined()
   })
 
+  it('shows both Codex methods before starting any terminal and gates CLI key fallback on the server', () => {
+    useStore.setState({ capabilities: { ...caps, methods: ['agent.install', 'agent.list'] } })
+    setUp({ ...codex, api_key_login: true, login_found: true })
+    expect(screen.getByText('cloudfield agent login codex --with-api-key --replace')).toBeDefined()
+    expect(screen.getByText('cloudfield agent login codex')).toBeDefined()
+    expect(terminalDock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    new ApiError(400, 'agent.login.check: agent must be claude: only Claude Code keeps added logins', -32602),
+    new ApiError(404, 'agent.login.check: method not found', -32601),
+  ])('requires a server update when setup cannot check an existing Codex login (%s)', async (refusal) => {
+    useStore.setState({ capabilities: { ...caps, ws: ['terminal'] }, info: serverInfo })
+    const installed = { ...codex, login_found: true, login_command: 'codex login --device-auth' }
+    const client = fakeApi({
+      agentList: vi.fn(async () => [installed]),
+      agentLoginCheck: vi.fn(async () => { throw refusal }),
+    })
+    setUp(installed, client)
+    fireEvent.click(screen.getByRole('button', { name: 'ChatGPT device code' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const warning = await dialog.findByRole('alert')
+    expect(client.agentLoginCheck).toHaveBeenCalledExactlyOnceWith('codex')
+    expect(warning.textContent).toMatch(/update the Cloudfield server.*replacing your Codex login/i)
+    expect(dialog.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(dialog.queryByRole('button', { name: 'Start device sign-in' })).toBeNull()
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+  })
+
+  it('starts first-time device sign-in on an old server and suggests updating for keys', async () => {
+    StubSocket.install()
+    useStore.setState({ capabilities: { ...caps, ws: ['terminal'] }, info: serverInfo })
+    const installed = { ...codex, login_found: false, login_command: 'codex login --device-auth' }
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]) })
+    setUp(installed, client)
+    expect(screen.getByText(/For OpenAI API key sign-in/)).toBeDefined()
+    expect(document.body.textContent).not.toContain('--with-api-key')
+    expect(terminalDock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'ChatGPT device code' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Start device sign-in' }))
+    await waitFor(() => expect(StubSocket.opened).toHaveLength(1))
+    expect(client.agentLoginCheck).not.toHaveBeenCalled()
+  })
+
+  it('offers Claude subscription, Console and the separate workspace key', () => {
+    setUp({ ...claude, installed: true, login_command: 'claude auth login', console_login_command: 'claude auth login --console' })
+    expect(screen.getByRole('radio', { name: 'Claude subscription' })).toBeDefined()
+    fireEvent.click(screen.getByRole('radio', { name: 'Anthropic Console' }))
+    expect(screen.getByText(/cloudfield terminal/).textContent).toContain('claude auth login --console')
+    expect(screen.getByText(/ANTHROPIC_API_KEY/).textContent).toContain('workspace secret')
+  })
+
+  it.each([
+    ['pi', '/login', 'OPENAI_API_KEY'],
+    ['omp', '/login', 'ANTHROPIC_API_KEY'],
+    ['opencode', 'opencode auth login', 'OPENAI_API_KEY'],
+    ['copilot', 'Copilot Requests', 'COPILOT_GITHUB_TOKEN'],
+    ['cursor', 'agent login', 'CURSOR_API_KEY'],
+    ['gemini', 'Code Assist Standard or Enterprise', 'paid Gemini key'],
+    ['antigravity', 'Google OAuth', '"modelProvider":"gemini"'],
+  ])('names the native route and environment alternative for %s', (name, native, alternative) => {
+    setUp(agentInfo({ name }))
+    const step = screen.getByRole('region', { name: 'Install and log in' })
+    expect(step.textContent).toContain(native)
+    expect(step.textContent).toContain(alternative)
+    expect(step.textContent).toContain('workspace secret')
+    expect(step.querySelector('input[type=password]')).toBeNull()
+  })
+
   it('names the login command for the agent once it is installed', () => {
     setUp({ ...claude, installed: true })
     expect(screen.getByText(/Start Claude Code, then type \/login/)).toBeDefined()
@@ -232,10 +304,11 @@ describe('agent setup', () => {
 
 
 describe('copying setup commands', () => {
+  const opencode = agentInfo({ name: 'opencode', display_name: 'OpenCode' })
   afterEach(() => vi.unstubAllGlobals())
 
   it.each([
-    ['login', codex, 'Copy login command', 'codex login --device-auth', ['*']],
+    ['login', opencode, 'Copy login command', 'opencode auth login', ['*']],
     ['install', { ...codex, installed: false, enhanced_installed: false }, 'Copy install command', codex.install_script!, []],
   ] as const)('copies the exact %s command without submitting terminal input', async (_kind, agent, label, command, methods) => {
     const writeText = vi.fn().mockResolvedValue(undefined)
@@ -257,10 +330,10 @@ describe('copying setup commands', () => {
   it('selects the displayed login command when clipboard access fails', async () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard denied')) } })
     useStore.setState({ capabilities: { ...caps, ws: ['terminal'] } })
-    setUp(codex)
+    setUp(opencode)
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy login command' }))
 
-    await waitFor(() => expect(window.getSelection()?.toString()).toBe('codex login --device-auth'))
+    await waitFor(() => expect(window.getSelection()?.toString()).toBe('opencode auth login'))
   })
 })

@@ -105,6 +105,16 @@ describe('agents page', () => {
     expect(screen.queryByRole('button', { name: 'More agents (0)' })).toBeNull()
   })
 
+  it('keeps CLI login choices reachable when the gateway can only list agents', async () => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['agent.list'], ws: [] } })
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ name: 'codex', display_name: 'Codex', login_found: false, api_key_login: true })])
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in Codex' }))
+    expect(screen.getByText('cloudfield agent login codex')).toBeDefined()
+    expect(screen.getByText('cloudfield agent login codex --with-api-key')).toBeDefined()
+    expect(document.querySelector('input[type=password]')).toBeNull()
+  })
+
   it('explains Standard and Enhanced in a dialog', async () => {
     mount()
     await flush()
@@ -445,6 +455,20 @@ describe('Claude Code logins', () => {
     mount()
     await flush()
     expect(within(claudeRow()).queryByRole('button', { name: 'Switch the account of Claude Code' })).toBeNull()
+  })
+
+  it('offers a Codex switch even when Claude shows its list of logins', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([
+      agentInfo({ display_name: 'Claude Code', login_found: true }),
+      agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, api_key_login: true, saved_login_kind: 'API key', login_command: 'codex login --device-auth' }),
+    ])
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+    mount()
+    await flush()
+    expect(screen.getByRole('listitem', { name: 'Login work' })).toBeDefined()
+    expect(screen.getByText('Installed · Login found · API key')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Switch the account of Codex' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again', switching: true })
   })
 
   it('offers Sign in again, not Run, when the default and every added login are signed out', async () => {

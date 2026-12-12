@@ -581,9 +581,15 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 	if err != nil {
 		return nil, err
 	}
+	// Publishing a Codex login by rename also affects the home where a
+	// session mounts another account's login, even after a handoff.
+	usesLogin := func(r *domain.Run) bool {
+		return r.Harness == agent && !r.Spare && (r.Account() == account ||
+			agent == "codex" && domain.AccountOf(r.HomeMember()) == account)
+	}
 	inUse := make(map[domain.RunID]domain.MemberID)
 	for _, r := range runs {
-		if r.Account() == account && r.Harness == agent && !r.Spare && r.SandboxReleasedAt == nil {
+		if usesLogin(r) && r.SandboxReleasedAt == nil {
 			inUse[r.ID] = r.MemberID
 		}
 	}
@@ -616,7 +622,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 			// Not named: it may be a teammate's session.
 			return nil, fmt.Errorf("a kept session container's session could not be read, so it may still mount this login: %w", getErr)
 		}
-		if r.Account() == account && r.Harness == agent && !r.Spare {
+		if usesLogin(r) {
 			inUse[id] = r.MemberID
 		}
 	}

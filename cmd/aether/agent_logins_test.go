@@ -333,7 +333,7 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 			t.Errorf("agentLogin(%q) = %v; want it parsed and on its way to the server", args, err)
 		}
 	}
-	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>")) {
+	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login <name> --attach <login-id>")) {
 		t.Errorf("agentLogin without an agent = %v; want the usage", err)
 	}
 }
@@ -775,7 +775,7 @@ func TestPrintedSignInCommandsQuoteTheirValues(t *testing.T) {
 func TestAgentLoginRefusesADashBeforeConnecting(t *testing.T) {
 	unlinked(t)
 	for _, args := range [][]string{{"claude", "--"}, {"-"}, {"--", "claude"}} {
-		if err := agentLogin(args); err == nil || err.Error() != named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>") {
+		if err := agentLogin(args); err == nil || err.Error() != named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login <name> --attach <login-id>") {
 			t.Errorf("agentLogin(%q) = %v; want the usage, as before --as", args, err)
 		}
 	}
@@ -1066,9 +1066,9 @@ func TestAttachLineNamesTheRunningSignInsCommand(t *testing.T) {
 }
 
 func TestLoginsHelpEndsWithTheGuide(t *testing.T) {
-	for _, path := range []string{"agent login", "agent logins"} {
+	for path, guide := range map[string]string{"agent login": "sign-in-from-the-dashboard", "agent logins": "several-logins"} {
 		out, err := captureStdout(t, func() error { return dispatch(append(strings.Fields(path), "--help")) })
-		if err != nil || !strings.HasSuffix(out, "\nGuide: docs/agents.md#several-logins\n") {
+		if err != nil || !strings.HasSuffix(out, "\nGuide: docs/agents.md#"+guide+"\n") {
 			t.Errorf("cloudfield %s --help = %q, %v; want it to end with the guide", path, out, err)
 		}
 	}

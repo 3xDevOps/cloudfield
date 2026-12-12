@@ -991,6 +991,9 @@ lists exactly what is shared.
 > your home to.
 
 - Sharing is one-way. Admins get no implicit access to anyone's account.
+- Sharing after saving a [Codex API key](harnesses.md#codex) can let the
+  recipient read it and bill requests to it. Cloudfield refuses to save
+  a new Codex API key while the account is shared.
 - Revoking blocks new launches and moves the recipient's running sessions on the
   account to another account they may use, as [usage fallback](#usage-fallback)
   picks one. A session that cannot move fails with `account share revoked:
@@ -1111,7 +1114,8 @@ not run on reads **Skipped:** and the reason. Your own account with no login
 file for the agent reads **No saved login**: a launch may still fall back to
 it, last, and the agent asks you to sign in, but a running session moves
 there only if an API key (`ANTHROPIC_API_KEY`, or `CODEX_API_KEY` in
-Background) signs the agent in. A Claude Code sign-in through the Anthropic
+Background) qualifies it. The installed Codex adapter may still need a
+[saved login](harnesses.md#codex). A Claude Code sign-in through the Anthropic
 Console is a login on your own account, so a session can fall back to it, and
 the API then bills that session. From the CLI:
 
@@ -1140,7 +1144,7 @@ that spent it. The account that ran out is not read again: the agent's report
 counts as exhausted. The move picks an account with usage left as a launch
 does; when none has, it tries one whose usage cannot be read, in the same
 order, since the session would stop anyway. Your own account qualifies there only
-with a login, or an API key the agent signs in with in that mode:
+with a login or an API key Cloudfield counts for that mode:
 `ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex session
 ([per-agent setup](harnesses.md#per-agent-setup)). An account the session already used is
 never tried again: your own, or a shared one whose login the server confirmed

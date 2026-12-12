@@ -8831,21 +8831,83 @@ files look fine. Each opens the sign-in dialog on that login. Below
 1024px the switches sit under the facts and above the usage bars, and the
 share line and the Automatic line each sit under the switch they explain.
 
-**Sign-in dialog.** `SignInDialog` (`components/agents/sign-in-dialog.tsx`), mounted once by
-`AppShell`, is the one place a sign-in runs. A surface opens it with
+**Sign-in dialog.** `AppShell` mounts `SignInDialog`
+(`components/agents/sign-in-dialog.tsx`). A surface opens it with
 `openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
 signs a default login in, `add` adds a Claude Code login (with `login`, it
 returns to that running sign-in), `again` signs a login in again (with
 `login`, an added one; `switching` from **Switch account**); `onAdded` hears of the login an `add` added, which
 the launch dialog picks. The store holds only that, never anything typed, and
-is not persisted. Surfaces open it only where the gateway serves the terminal
-socket (`useCanSignIn`). It is a portal over the page, so the signed-out
-band coming or going above the page never resizes its terminal. Below 768px the dialog is a full-height sheet whose
-actions stay at its bottom, above the keyboard, while the step's body
-scrolls; wider, it is 576px, and 768px on the Sign in step. A
+is not persisted. Terminal sign-in needs the gateway's terminal socket
+(`useCanSignIn`). An uninstalled agent offers **Open Agents** for setup.
+The dialog is a portal over the page, so the signed-out
+band coming or going above the page never resizes its terminal. Below
+768px the actions stay above the keyboard while the body scrolls.
+Codex uses a bottom sheet sized to its contents. Its terminal and other
+agents use the full height. On wider screens the dialog is up to 576px
+wide, or 768px for Codex and any terminal step. A
 `StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
 `add`, Sign in and Done otherwise, each step checked once done; a sign-in
 that added nothing crosses out the last step and names it "Not added".
+
+**Codex.** **Sign in**, **Sign in again** and **Switch account** offer
+two methods before anything runs. Cloudfield keeps one default Codex
+login across workspaces. When the server reports `saved_login_kind`,
+the Agents row and replacement prompt show **API key** or **ChatGPT
+sign-in**. Confirm **Replace my existing Codex login**
+to overwrite it, even if the old login has expired. To keep both, use a
+separate home or Cloudfield installation.
+
+- **ChatGPT device code** uses the ChatGPT plan. **Start device sign-in**
+  runs `codex login --device-auth` in a new Environment terminal tab.
+  Enable device codes in ChatGPT security settings or workspace permissions.
+  After an account switch the old login may still be present. The dialog
+  reports **Account change unconfirmed** because `agent.list` cannot
+  identify the account.
+- **OpenAI API key** bills API usage separately. **Save API key** sends
+  `agent.login.api_key` for the caller's default Codex login with
+  `replace: true` only after confirmation. The server passes the key on
+  private standard input and checks that Codex saved it. OpenAI checks it
+  on use. Anyone with access to that home can read the key. Active shares
+  or sessions using the login can block the save. The saved login works in
+  Standard, Enhanced and Background. In Background sessions running
+  `codex exec`, `CODEX_API_KEY` overrides the saved login. An adapter may
+  ignore that variable. Verify the saved key with a request that uses it.
+
+Only shipped Codex with `api_key_login` in `agent.list` offers key entry
+and **Switch account** beside **Run**. The dialog reads `agent.list`
+on open and again on **Start device sign-in** or **Save API key**.
+A healthy existing login requires `agent.login.check` each time.
+If the server lacks that check or accepts only Claude Code, ask an admin
+to update the Cloudfield server before replacing a Codex login.
+First-time device sign-in still works. Signed-out recovery skips the
+session check so a waiting session can resume. The server checks key saves.
+If the login files are in use, end those sessions and free any sandboxes
+they kept. Include sessions using your home on another account.
+
+If the login or sign-in options change before submission, the dialog
+stops and explains why. Review the options, enter the key again if
+needed and confirm any replacement.
+
+The masked field requires a secure context and a gateway that serves
+`agent.login.api_key`. **Save API key** stays disabled until the field has
+a value and any replacement is confirmed. For `cloudfield gui` the dialog
+matches the displayed member and link against `server.info` and
+`link.status` before entry and submission. It sends the opening
+`link_key` as `gateway_link`. If the dialog cannot match the server and
+account to the opening details, reload Cloudfield and check both before
+signing in. Submission, changing methods and closing clear the field.
+Key errors use fixed messages.
+
+Where a gateway cannot start the selected method, run
+`cloudfield agent login codex` on your computer for ChatGPT. On a server
+that supports key sign-in, use `cloudfield agent login codex --with-api-key`,
+adding `--replace` to replace an existing login.
+
+**Other shipped agents.** The default sign-in step and setup show the
+agent's native sign-in and its named environment alternative from
+[Per-agent setup](harnesses.md#per-agent-setup). Anyone who can start or
+message a session in a workspace can read its workspace secrets.
 
 When `agent.list` gives the agent a `console_login_command` (Claude Code on a
 current server), every path but one asks **Sign in with** before anything
@@ -8992,15 +9054,15 @@ title "Added logins cannot run on this server", the reason verbatim and
 **Sign in** stays. **Start again** of a **Sign in again** shows only while
 that read still lists the login.
 
-A default login signs in as `cfd agent login` does: the agent's
+For a default login through the terminal, the agent's
 `login_command`, or `console_login_command` when "Anthropic Console" is
 chosen, runs in a fresh Environment terminal tab
 (`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
 after the agent exits reaches a shell. The description above names the
-command. Opened with `switching`, it first calls `agent.login.check`:
+command before start. For Claude Code, opening with `switching` first calls `agent.login.check`:
 "Checking the sessions on your default login…", then the refusal verbatim
-with **Retry** and **Cancel**, or the choice; method not found (an older
-server) passes. **Start sign-in** checks again, showing a refusal the same
+with **Retry** and **Cancel**, or the choice. Only Claude Code accepts
+method not found from an older server. **Start sign-in** checks again, showing a refusal the same
 way, and types the command only once the check passes; **Start again**
 checks again too. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
 only. **Cancel sign-in** is enabled once the terminal attached, as the
@@ -9079,8 +9141,19 @@ else `default_mode`.
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
 is chosen and shows the answer: the log tail in an **Install output**
 disclosure, open when `error` is set, and **Install failed** with the error.
-Once the agent is installed it mounts an Environment dock. The login or
-install command appears above the dock. Use **Copy login command** or
+While **Install** or **Done** is filled, the phone’s **New** tab stays plain.
+Once Codex is installed, **Codex sign-in** replaces the step heading.
+**ChatGPT device code** and **OpenAI API key**
+open the same sign-in sheet with the chosen method selected. Setup mounts
+the sheet locally so it also works in onboarding without `AppShell`.
+Closing it refreshes **Check**. A gateway without a terminal can still
+serve the key method. Even a gateway that only lists agents offers setup
+for installed shipped agents so the CLI instructions stay reachable.
+
+For other agents setup mounts an Environment dock. Claude Code offers
+**Claude subscription** or **Anthropic Console** when both commands are
+available. The login or install command appears above the dock.
+Use **Copy login command** or
 **Copy install command**, paste at a shell prompt, review the command, then
 press Enter. Resize the dock by dragging its visible top grip or using the expand/shrink button;
 both stop at the space available to the dock. A gateway without a terminal

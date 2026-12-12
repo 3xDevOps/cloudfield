@@ -83,6 +83,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodHostWorkspaceSet: true,
 	protocol.MethodHostMemberSet:    true,
 
+	protocol.MethodAgentLoginAPIKey: true,
 	protocol.MethodAgentLoginRename: true,
 	protocol.MethodAgentLoginRemove: true,
 
@@ -166,7 +167,9 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		LoginID     string `json:"login_id"`
 		QuestionID  string `json:"question_id"`
 	}
-	_ = json.Unmarshal(params, &ids)
+	if method != protocol.MethodAgentLoginAPIKey {
+		_ = json.Unmarshal(params, &ids)
+	}
 	type made struct {
 		ID          string `json:"id"`
 		WorkspaceID string `json:"workspace_id"`
