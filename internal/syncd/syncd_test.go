@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -336,17 +335,6 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop on cancel")
-	}
-}
-
-func TestRunBranchRefspecs(t *testing.T) {
-	got := runBranchRefspecs("aether")
-	want := []string{
-		"+refs/heads/aether/run-*:refs/remotes/aether/aether/run-*",
-		"+refs/heads/cloudfield/*:refs/remotes/aether/cloudfield/*",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("refspecs = %q, want %q", got, want)
 	}
 }
 
