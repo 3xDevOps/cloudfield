@@ -554,17 +554,24 @@ func listLogins(c *protocol.Client, agent string) ([]protocol.AgentLogin, error)
 	return list.Logins, nil
 }
 
+func listLoginsCommand(agent string) string {
+	if agent == "codex" {
+		return named("cloudfield agent logins codex")
+	}
+	return named("cloudfield agent logins")
+}
+
 // loginID resolves one of the caller's logins, named by its id or its name,
 // to its id. An id wins: a name taken before ids were reserved may look
 // like another login's id, and the id is how either is still reached.
-func loginID(logins []protocol.AgentLogin, name string) (string, error) {
+func loginID(logins []protocol.AgentLogin, agent, name string) (string, error) {
 	if i := slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.ID == name }); i >= 0 {
 		return logins[i].ID, nil
 	}
 	if i := slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.Name == name }); i >= 0 {
 		return logins[i].ID, nil
 	}
-	return "", fmt.Errorf(named("you have no login named %q; cloudfield agent logins lists yours"), name)
+	return "", fmt.Errorf("you have no login named %q; %s lists yours", name, listLoginsCommand(agent))
 }
 
 var loginIDForm = regexp.MustCompile(`^` + loginIDText.String() + `$`)
@@ -582,8 +589,11 @@ func launchLogin(c *protocol.Client, me, agent, account, value string) (string, 
 	if err != nil {
 		return "", err
 	}
-	id, err := loginID(logins, value)
+	id, err := loginID(logins, agent, value)
 	if err != nil {
+		if agent == "codex" {
+			return "", err
+		}
 		return "", fmt.Errorf("--login: %w", err)
 	}
 	if agent == "codex" && !domain.LoginID(id).Added() {
@@ -662,7 +672,7 @@ func renameLogin(args []string) error {
 		return errors.New(named("usage: cloudfield agent logins rename <login> <new-name>"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, args[0])
+		id, err := loginID(logins, addedLoginsAgent, args[0])
 		if err != nil {
 			return err
 		}
@@ -703,7 +713,7 @@ func removeLoginOf(c *protocol.Client, logins []protocol.AgentLogin, agent, name
 	if agent == "codex" {
 		provider = "OpenAI"
 	}
-	id, err := loginID(logins, name)
+	id, err := loginID(logins, agent, name)
 	if err != nil {
 		return err
 	}
@@ -729,7 +739,7 @@ func orderLogins(args []string) error {
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
 		ids := make([]string, len(args))
 		for i, name := range args {
-			id, err := loginID(logins, name)
+			id, err := loginID(logins, addedLoginsAgent, name)
 			if err != nil {
 				return err
 			}
@@ -752,7 +762,7 @@ func automaticLogin(args []string) error {
 		return errors.New(named("usage: cloudfield agent logins auto <login> on|off"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, args[0])
+		id, err := loginID(logins, addedLoginsAgent, args[0])
 		if err != nil {
 			return err
 		}
@@ -774,7 +784,7 @@ func shareLogin(args []string) error {
 		return errors.New(named("usage: cloudfield agent logins share <login> on|off"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, args[0])
+		id, err := loginID(logins, addedLoginsAgent, args[0])
 		if err != nil {
 			return err
 		}

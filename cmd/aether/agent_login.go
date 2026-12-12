@@ -120,6 +120,13 @@ func agentLogin(args []string) error {
 	}
 	if adding || attaching {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			if agent.Name == "codex" {
+				retry := signInCommand("cloudfield", agent.Name, "--as", *as) + flags
+				if attaching {
+					retry = attachCommand("cloudfield", agent.Name, *attach)
+				}
+				return fmt.Errorf("to see the Codex device code, run this command in a terminal\n  %s", retry)
+			}
 			if attaching {
 				return fmt.Errorf("the sign-in of login %s needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", *attach, attachCommand("cloudfield", agent.Name, *attach))
 			}

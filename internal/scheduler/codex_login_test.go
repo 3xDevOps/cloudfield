@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -34,6 +35,25 @@ func (e *codexLoginExec) Attachment() runtime.Attachment { return e }
 func (e *codexLoginExec) Stdin() io.WriteCloser          { return e.in }
 
 func (r *codexLoginRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	if len(spec.Env) == 0 {
+		c, err := r.get(id)
+		if err != nil {
+			return nil, err
+		}
+		var helper bool
+		for _, m := range c.spec.Mounts {
+			switch m.ContainerPath {
+			case coordtransport.CLIPath:
+				data, err := os.ReadFile(m.HostPath)
+				helper = m.ReadOnly && err == nil && string(data) == "fake devexec helper"
+			case coordtransport.MountDir, coordtransport.CloudfieldMountDir, coordtransport.AssistantMountDir:
+				return nil, errors.New("sign-in received a coordination socket")
+			}
+		}
+		if !helper {
+			return nil, errors.New("missing read-only devexec helper")
+		}
+	}
 	command, err := r.githubOAuthTestRuntime.StartExecPipe(ctx, id, spec)
 	if err != nil {
 		return nil, err

@@ -253,6 +253,12 @@ func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) 
 	defer s.mu.Unlock()
 	for _, other := range s.loginSignIns {
 		if other.member == member && !other.ended {
+			if other.apiKey {
+				return "", fmt.Errorf("%w: a Codex API key sign-in is in progress. Wait for it to finish, then check cloudfield agent logins codex", store.ErrConflict)
+			}
+			if sign.apiKey || other.agent != sign.agent {
+				return "", fmt.Errorf("%w: finish the pending sign-in with cloudfield agent login %s --attach %s", store.ErrConflict, other.agent, other.id)
+			}
 			return "", fmt.Errorf("%w: the sign-in of login %q (%s) is still running; finish it first", store.ErrConflict, other.name, other.id)
 		}
 	}
@@ -397,6 +403,23 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	}
 	if err = s.signInGoes(ctx, sign); err != nil {
 		return nil, err
+	}
+	if sign.apiKey {
+		// Docker's managed stdin pipe runs through the CLI. A sign-in
+		// needs the binary alone and has no coordination socket.
+		c := s.coordinationSeam()
+		if c == nil {
+			return nil, errors.New("the server cannot stage the Codex API key sign-in helper")
+		}
+		_, bin, err := c.stage()
+		if err != nil {
+			return nil, fmt.Errorf("stage the Codex API key sign-in helper: %w", err)
+		}
+		mounts := cliMounts(bin)
+		if err := checkCoordinationMounts(mounts); err != nil {
+			return nil, err
+		}
+		plan.Mounts = append(plan.Mounts, mounts...)
 	}
 	cid, err := s.createContainer(ctx, runtime.Spec{
 		Name:             "login-" + string(sign.id),
@@ -611,7 +634,11 @@ func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberI
 		return err
 	}
 	if !ending {
-		if err := s.cancelLoginSignIn(ctx, sign, errors.New("the sign-in was cancelled; nothing was added")); err != nil {
+		reason := errors.New("the sign-in was cancelled; nothing was added")
+		if sign.agent == "codex" && !sign.apiKey {
+			reason = fmt.Errorf("Codex device sign-in was cancelled. Retry with %s", sign.codexDeviceCommand())
+		}
+		if err := s.cancelLoginSignIn(ctx, sign, reason); err != nil {
 			return fmt.Errorf("scheduler: cancel the sign-in of login %s: %w", id, err)
 		}
 	}

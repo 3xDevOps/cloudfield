@@ -171,8 +171,8 @@ func TestNamedCodexStandard(t *testing.T) {
 		if run.AccountLogin != login.ID || !run.Fallback.Disabled || hostPathAt(t, c.spec, ".codex") != filepath.Join(dir, ".codex") {
 			t.Fatal("wrong launch identity")
 		}
-		if _, err = e.sched.BeginLoginReplace(ctx, e.member.ID, "codex", login.ID, false, nil); err == nil {
-			t.Fatal("busy replacement")
+		if _, err = e.sched.BeginLoginReplace(ctx, e.member.ID, "codex", login.ID, false, nil); err == nil || !strings.Contains(err.Error(), "cloudfield agent logins codex") {
+			t.Fatalf("busy replacement: %v", err)
 		}
 		if _, err = launch(login.ID); err == nil || !strings.Contains(err.Error(), "refresh") {
 			t.Fatalf("concurrent redemption admitted or wrong error: %v", err)
@@ -313,6 +313,29 @@ func TestNamedCodexAdapters(t *testing.T) {
 	}
 }
 
+func TestNamedCodexInterruptedDevice(t *testing.T) {
+	e, _, _ := newCodexEnv(t, namedTestConfig(t))
+	namedReady(t, e)
+	ctx := t.Context()
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.SignInCodexKey(ctx, e.member.ID, "another", "", rand.Text()); err == nil || !strings.Contains(err.Error(), "cloudfield agent login codex --attach "+string(id)) {
+		t.Fatalf("device sign-in busy: %v", err)
+	}
+	if err := e.sched.CancelLoginSignIn(ctx, e.member.ID, "codex", id); err != nil {
+		t.Fatal(err)
+	}
+	const retry = "cloudfield agent login codex --as work"
+	if _, err := e.sched.LoginSignInResult(ctx, e.member.ID, "codex", id); err == nil || !strings.Contains(err.Error(), "cancelled") || !strings.HasSuffix(err.Error(), retry) {
+		t.Fatalf("cancelled device sign-in: %v", err)
+	}
+	if _, err := namedDevice(t, e, "work", "", ""); err == nil || !strings.Contains(err.Error(), "auth.json") || !strings.HasSuffix(err.Error(), retry) {
+		t.Fatalf("missing device sign-in file: %v", err)
+	}
+}
+
 func TestNamedCodexRefreshAndReplace(t *testing.T) {
 	e, _, _ := newCodexEnv(t, namedTestConfig(t))
 	namedReady(t, e)
@@ -360,8 +383,8 @@ func TestNamedCodexRefreshAndReplace(t *testing.T) {
 	if _, err = namedDevice(t, e, "", fakeCodexAuth(t, "other"), login.ID); err == nil {
 		t.Fatal("different account accepted")
 	}
-	if _, err = namedDevice(t, e, "", "", login.ID); err == nil {
-		t.Fatal("interrupted sign in accepted")
+	if _, err = namedDevice(t, e, "", "", login.ID); err == nil || !strings.Contains(err.Error(), "cloudfield agent login codex --as work --replace") {
+		t.Fatalf("interrupted replacement: %v", err)
 	}
 	if stored, err := e.cfg.Logins.List(e.member.ID); err != nil || len(stored) != 1 || stored[0].ID != login.ID {
 		t.Fatal("interrupted sign-in left a directory")
@@ -382,9 +405,22 @@ func TestNamedCodexKey(t *testing.T) {
 		rt.githubOAuthTestRuntime = &githubOAuthTestRuntime{fakeRuntime: c.Runtime.(*fakeRuntime), started: make(chan *githubOAuthTestExec, 3)}
 		c.Runtime = rt
 		setup(c)
+		c.ServerBinary = fakeServerBinary(t, "fake devexec helper")
 	})
 	namedReady(t, e)
 	ctx := t.Context()
+	if _, err := e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text()); err == nil || !strings.Contains(err.Error(), "sign-in helper") {
+		t.Fatalf("missing helper: %v", err)
+	}
+	e.sched.UseCoordination(nil, t.TempDir(), false)
+	pending := &loginSignIn{member: e.member.ID, agent: "codex", name: "another", apiKey: true}
+	if _, err := e.sched.beginLoginSignIn(pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, false, nil); err == nil || !strings.Contains(err.Error(), "cloudfield agent logins codex") || strings.Contains(err.Error(), "--attach") {
+		t.Fatalf("key sign-in busy: %v", err)
+	}
+	e.sched.endLoginSignIn(pending, domain.AgentLogin{}, context.Canceled)
 	login, err := e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text())
 	if err != nil || login.Shared || login.Automatic || !login.ID.Added() {
 		t.Fatalf("private key login: %v", err)

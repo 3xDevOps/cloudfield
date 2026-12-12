@@ -75,29 +75,29 @@ func TestDescribeLoginNamesWhatTheSignInRecorded(t *testing.T) {
 
 func TestLoginIDResolvesTheCallersOwnLogin(t *testing.T) {
 	logins := []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-test1", Name: "work"}}
-	if id, err := loginID(logins, "work"); err != nil || id != "lgn-test1" {
+	if id, err := loginID(logins, "claude", "work"); err != nil || id != "lgn-test1" {
 		t.Fatalf("loginID(work) = %q, %v", id, err)
 	}
-	if id, err := loginID(logins, "default"); err != nil || id != "default" {
+	if id, err := loginID(logins, "claude", "default"); err != nil || id != "default" {
 		t.Fatalf("loginID(default) = %q, %v", id, err)
 	}
-	if id, err := loginID(logins, "lgn-test1"); err != nil || id != "lgn-test1" {
+	if id, err := loginID(logins, "claude", "lgn-test1"); err != nil || id != "lgn-test1" {
 		t.Fatalf("loginID(an id) = %q, %v; want the id", id, err)
 	}
-	if _, err := loginID(logins, "personal"); err == nil || err.Error() != named(`you have no login named "personal"; cloudfield agent logins lists yours`) {
+	if _, err := loginID(logins, "claude", "personal"); err == nil || err.Error() != named(`you have no login named "personal"; cloudfield agent logins lists yours`) {
 		t.Fatalf("loginID(personal) = %v; want the names it takes", err)
 	}
 
 	// Each login's name is the other's id: each is still reached by its id.
 	crossed := []protocol.AgentLogin{{ID: "lgn-test2", Name: "lgn-test1"}, {ID: "default", Name: "default"}, {ID: "lgn-test1", Name: "lgn-test2"}}
 	for value, want := range map[string]string{"lgn-test1": "lgn-test1", "lgn-test2": "lgn-test2", "default": "default"} {
-		if id, err := loginID(crossed, value); err != nil || id != want {
+		if id, err := loginID(crossed, "claude", value); err != nil || id != want {
 			t.Errorf("loginID(%s) = %q, %v; want %s", value, id, err, want)
 		}
 	}
 	renamed := []protocol.AgentLogin{{ID: "lgn-test2", Name: "lgn-test1"}, {ID: "default", Name: "default"}, {ID: "lgn-test1", Name: "work"}}
 	for value, want := range map[string]string{"work": "lgn-test1", "lgn-test1": "lgn-test1", "lgn-test2": "lgn-test2", "default": "default"} {
-		if id, err := loginID(renamed, value); err != nil || id != want {
+		if id, err := loginID(renamed, "claude", value); err != nil || id != want {
 			t.Errorf("loginID(%s) = %q, %v; want %s", value, id, err, want)
 		}
 	}
@@ -699,6 +699,7 @@ func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 		want string
 	}{
 		{[]string{"a task", "--agent", "claude", "--login="}, named("--login needs a name: cloudfield agent logins lists yours")},
+		{[]string{"a task", "--agent", "codex", "--login="}, named("--login needs a name: cloudfield agent logins codex lists yours")},
 		{[]string{"a task", "--agent", "claude", "--login", ""}, named("--login needs a name: cloudfield agent logins lists yours")},
 		{[]string{"--template", "nightly", "--login="}, named("--login needs a name: cloudfield agent logins lists yours")},
 		{[]string{"a task", "--agent", "claude", "--permission-prompts="}, "--permission-prompts must be ask or allow"},
@@ -749,6 +750,25 @@ func TestLaunchLoginSendsAnIDAsGiven(t *testing.T) {
 	}
 	if _, err := launchLogin(list, "m-ada", "claude", "", "nope"); err == nil || err.Error() != named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`) {
 		t.Errorf("launchLogin(nope) = %v", err)
+	}
+}
+
+func TestNamedCodexLoginGuidance(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	want := named("cloudfield agent logins codex")
+	help, err := captureStdout(t, func() error { return dispatch([]string{"session", "--help"}) })
+	if err != nil || !strings.Contains(help, want) || !strings.Contains(help, "Codex uses your default") {
+		t.Errorf("session --help must describe explicit Codex selection: %v", err)
+	}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodServerInfo:     {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureLogins, protocol.FeatureCodexLogins}}},
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "codex"}},
+	})
+	if _, err := launchLogin(c, "m-ada", "codex", "", "missing"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("missing login: %v", err)
+	}
+	if err := removeLoginOf(c, nil, "codex", "missing", true, nil, nil); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("missing login on remove: %v", err)
 	}
 }
 
@@ -981,7 +1001,7 @@ func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 		t.Errorf("--console with --attach = %v; want it refused", err)
 	}
 	fakeLinkedServer(t, map[string]*fakeReply{
-		protocol.MethodServerInfo: {result: protocol.ServerInfoResult{ServerVersion: "v0.10.0", Features: []string{protocol.FeatureLogins}}},
+		protocol.MethodServerInfo: {result: protocol.ServerInfoResult{ServerVersion: "v0.10.0", Features: []string{protocol.FeatureLogins, protocol.FeatureCodexLogins}}},
 		protocol.MethodAgentList: {result: protocol.AgentListResult{Agents: []protocol.AgentInfo{
 			{Name: "claude", LoginCommand: "claude auth login", ConsoleLoginCommand: "claude auth login --console", LoginKind: "interactive", Installed: true},
 			{Name: "codex", LoginCommand: "codex login --device-auth", LoginKind: "device", Installed: true},
@@ -998,6 +1018,9 @@ func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 		{[]string{"claude", "--console"}, "claude signs in with claude auth login --console, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --console\n"},
 		{[]string{"claude", "--as", "work", "--console"}, "claude signs in with claude auth login --console, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --as work --console"},
 		{[]string{"claude", "--attach", "lgn-x"}, "the sign-in of login lgn-x needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --attach lgn-x"},
+		{[]string{"codex", "--as", "work"}, "to see the Codex device code, run this command in a terminal\n  cloudfield agent login codex --as work"},
+		{[]string{"codex", "--as", "work", "--replace"}, "to see the Codex device code, run this command in a terminal\n  cloudfield agent login codex --as work --replace"},
+		{[]string{"codex", "--attach", "lgn-x"}, "to see the Codex device code, run this command in a terminal\n  cloudfield agent login codex --attach lgn-x"},
 		{[]string{"codex", "--console"}, "--console: the server lists no Anthropic Console sign-in for codex (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update"},
 	} {
 		if err := agentLogin(tc.args); err == nil || !strings.HasPrefix(err.Error(), tc.want) {

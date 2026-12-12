@@ -45,7 +45,7 @@ func (s *Scheduler) codexReplaceReady(ctx context.Context, member domain.MemberI
 		return err
 	}
 	if len(used) != 0 {
-		return fmt.Errorf("%w: Codex login %s is in use by a session or retained sandbox", store.ErrConflict, id)
+		return fmt.Errorf("%w: Codex login %s is in use by a session or retained sandbox. End those sessions and free their sandboxes before replacing it. To list active session IDs, run cloudfield agent logins codex --json", store.ErrConflict, id)
 	}
 	return nil
 }
@@ -88,10 +88,20 @@ func (s *Scheduler) SignInCodexKey(ctx context.Context, member domain.MemberID, 
 	return login, err
 }
 
+func (sign *loginSignIn) codexDeviceCommand() string {
+	command := "cloudfield agent login codex --as " + sign.name
+	if sign.replaces.Added() {
+		command += " --replace"
+	}
+	return command
+}
+
 func (s *Scheduler) settleCodex(ctx context.Context, sign *loginSignIn, identity memberhome.LoginIdentity) (domain.AgentLogin, error) {
 	kind := memberhome.LoginSubscription
 	if sign.apiKey {
 		kind = memberhome.LoginAPIKey
+	} else if identity.Kind == "" {
+		return domain.AgentLogin{}, fmt.Errorf("Codex device sign-in ended without saving a login in auth.json. Retry with %s", sign.codexDeviceCommand())
 	}
 	if identity.Kind != kind {
 		return domain.AgentLogin{}, errors.New("Codex did not save the requested login in auth.json")
