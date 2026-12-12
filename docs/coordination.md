@@ -1257,8 +1257,9 @@ A recorded pull request counts in
 
 ### Name the session branch
 
-A session's branch starts as `cloudfield/<task>`, named after its task. After
-reading its first prompt, the agent names it:
+A session's branch starts as `<prefix><task>`, named after its task under
+the workspace's branch prefix, `cloudfield/` by default. After reading its
+first prompt, the agent names it:
 
 ```sh
 cloudfield-internal branch fix-login-redirect
@@ -1309,6 +1310,22 @@ A mode-switched session keeps a final name; a non-final one becomes final
 at the next turn end the server observes, and a mode switch is no turn end.
 Commits and publication to the workspace's repository do not make a name
 final. Sessions from before agents named their branches keep their names.
+
+A workspace admin sets the prefix in the workspace settings dialog
+(**Session branch prefix**) or with:
+
+```sh
+cfd workspace settings --branch-prefix team/
+cfd workspace settings --branch-prefix ""   # no prefix: fix-login-redirect
+```
+
+A prefix is 1 to 32 bytes, ends in `/` or `-`, does not start with `-` or
+`refs/`, and git accepts branch names under it; empty means no prefix. The
+server refuses any other value, and a prefix a branch of the repository is in
+the way of (`team` for `team/`), with `-32602` and the reason. A new prefix applies to names
+made after the change; a session that already has a name keeps it. A name
+typed at launch takes no prefix. When a branch pushed after the change gets in
+the prefix's way, new names start with `aether/run-` instead.
 
 Custom or argv-overridden agents still receive the staged CLI and run socket
 but no guessed vendor startup flags. In taskless mode their authors must invoke

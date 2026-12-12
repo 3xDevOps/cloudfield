@@ -1051,11 +1051,12 @@ export const api = {
     call<unknown>('workspace.owner.set', { workspace_id: workspaceID, member_id: memberID }),
   workspaceDelete: (workspaceID: string) =>
     call<{ ok: true }>('workspace.delete', { workspace_id: workspaceID }),
-  workspaceSettings: (params: { workspace_id: string; steer_others?: string; questions?: boolean }) =>
+  workspaceSettings: (params: { workspace_id: string; steer_others?: string; questions?: boolean; branch_prefix?: string }) =>
     call<{ workspace: Workspace }>('workspace.settings', {
       workspace_id: params.workspace_id,
       ...(params.steer_others === undefined ? {} : { steer_others: params.steer_others }),
       ...(params.questions === undefined ? {} : { questions: params.questions }),
+      ...(params.branch_prefix === undefined ? {} : { branch_prefix: params.branch_prefix }),
     }).then((r) => r.workspace),
   workspaceEnvironment: (workspaceID: string) =>
     call<WorkspaceEnvironment>('workspace.environment.get', { workspace_id: workspaceID }),

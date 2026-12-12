@@ -390,8 +390,9 @@ client keeps one linked clone per workspace: linking another clone of it
 replaces the first, and `cfd status` lists them.
 
 Session branches belong to the server and cannot be force-pushed or deleted:
-`cloudfield/<name>` for new sessions, whose agent
-[names the branch](coordination.md#name-the-session-branch); the exact name a
+`<prefix><name>` for new sessions, under the workspace's
+[branch prefix](coordination.md#name-the-session-branch), `cloudfield/` by
+default, whose agent names the branch; the exact name a
 person gave at launch;
 `cloudfield/run-*` for sessions from before that; and `aether/run-*` for
 sessions created before the rename and in a workspace whose repository has a
@@ -412,6 +413,7 @@ exist, in the server's repository or in the publish destination.
 | Publish destination (**Publish changes to**) | The `origin` of the first clone linked | The git URL each session checkout gets as `origin`, where session branches are pushed for review |
 | Source mirror | Off (local-only) | Follows an upstream repository read-only |
 | Message-others policy | `everyone` | Whether collaborators can message and stop each other's sessions |
+| Session branch prefix | `cloudfield/` | Starts the branch names of new sessions. Set with `--branch-prefix` ([rules](coordination.md#name-the-session-branch)) |
 
 A session can also check out other workspaces beside its own; see [Working across
 repos](quickstart.md#working-across-repos). The launcher must reach every one of them.

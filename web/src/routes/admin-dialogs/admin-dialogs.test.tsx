@@ -135,6 +135,55 @@ describe('workspace settings questions switch', () => {
   })
 })
 
+describe('workspace settings branch prefix', () => {
+  const withPrefix = { ...workspace, branch_prefix: 'cloudfield/' }
+
+  function open(client = fakeApi(), record: typeof workspace = withPrefix) {
+    useStore.setState({ workspaces: { [record.id]: record }, activeWorkspace: record.id })
+    render(<WorkspaceSettingsDialog workspaceID={record.id} client={client} onClose={() => {}} />)
+    return screen.findByRole('dialog').then(within)
+  }
+
+  it('shows the prefix, an example name and what it does', async () => {
+    const dialog = await open()
+    const field = dialog.getByLabelText('Session branch prefix') as HTMLInputElement
+    expect(field.value).toBe('cloudfield/')
+    expect(dialog.getByText('cloudfield/fix-login-redirect')).toBeDefined()
+    fireEvent.change(field, { target: { value: 'team/' } })
+    expect(dialog.getByText('team/fix-login-redirect')).toBeDefined()
+    expect(
+      dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-help' && el.textContent === 'Starts the branch names Cloudfield gives new sessions. It ends in / or -; empty means no prefix. Sessions already named keep their names.'),
+    ).toBeDefined()
+  })
+
+  it.each(['team/', ''])('sends branch_prefix %j alone', async (value) => {
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => ({ ...withPrefix, branch_prefix: value })) })
+    const dialog = await open(client)
+    fireEvent.change(dialog.getByLabelText('Session branch prefix'), { target: { value } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(useStore.getState().workspaces[workspace.id].branch_prefix).toBe(value))
+    expect(client.workspaceSettings).toHaveBeenCalledWith({ workspace_id: workspace.id, branch_prefix: value })
+  })
+
+  it('shows the server refusal and stays open', async () => {
+    const refusal = 'invalid session branch prefix "team": it must end in / or -'
+    const onClose = vi.fn()
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
+    useStore.setState({ workspaces: { [withPrefix.id]: withPrefix }, activeWorkspace: withPrefix.id })
+    render(<WorkspaceSettingsDialog workspaceID={withPrefix.id} client={client} onClose={onClose} />)
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Session branch prefix'), { target: { value: 'team' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect((await dialog.findByRole('alert')).textContent).toBe(refusal)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('has no field when the server sends no prefix', async () => {
+    const dialog = await open(fakeApi(), workspace)
+    expect(dialog.queryByLabelText('Session branch prefix')).toBeNull()
+  })
+})
+
 describe('budget dialog', () => {
   it('sets a cap on the workspace', async () => {
     const client = fakeApi({

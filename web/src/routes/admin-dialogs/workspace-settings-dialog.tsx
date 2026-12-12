@@ -49,8 +49,9 @@ export function WorkspaceSettingsDialog({
   const upsertWorkspace = useStore((s) => s.upsertWorkspace)
   const [steerOthers, setSteerOthers] = useState(workspace?.steer_others ?? '')
   const [questions, setQuestions] = useState(workspace?.questions)
+  const [branchPrefix, setBranchPrefix] = useState(workspace?.branch_prefix)
   // Compared against what the dialog opened with, so a save never re-sends a field another dashboard changed meanwhile.
-  const [opened] = useState({ steerOthers, questions })
+  const [opened] = useState({ steerOthers, questions, branchPrefix })
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
@@ -83,6 +84,7 @@ export function WorkspaceSettingsDialog({
       const settings = {
         ...(steerOthers !== opened.steerOthers && { steer_others: steerOthers }),
         ...(questions !== opened.questions && { questions }),
+        ...(branchPrefix !== opened.branchPrefix && { branch_prefix: branchPrefix }),
       }
       if (Object.keys(settings).length > 0) upsertWorkspace(await client.workspaceSettings({ workspace_id: workspaceID, ...settings }))
       onClose()
@@ -119,6 +121,28 @@ export function WorkspaceSettingsDialog({
               New sessions fork from this branch.
             </p>
           </div>
+          {branchPrefix !== undefined && (
+            <div className="min-w-0 space-y-1 text-ui">
+              <Label htmlFor="workspace-branch-prefix">Session branch prefix</Label>
+              <Input
+                id="workspace-branch-prefix"
+                className="font-code"
+                value={branchPrefix}
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-describedby="workspace-branch-prefix-example workspace-branch-prefix-help"
+                onChange={(event) => setBranchPrefix(event.target.value)}
+              />
+              <p id="workspace-branch-prefix-example" className="break-all text-ui-sm text-muted">
+                New branches are named like <code className="font-code text-text">{branchPrefix}fix-login-redirect</code>.
+              </p>
+              <p id="workspace-branch-prefix-help" className="text-ui-sm text-muted">
+                Starts the branch names Cloudfield gives new sessions. It ends in <code className="font-code">/</code> or <code className="font-code">-</code>; empty means no prefix. Sessions already named keep their names.
+              </p>
+            </div>
+          )}
           <div className="min-w-0 space-y-1 text-ui">
             <Label htmlFor="workspace-steer">Who may message others&apos; runs</Label>
             <Select

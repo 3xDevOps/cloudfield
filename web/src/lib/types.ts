@@ -559,6 +559,8 @@ export interface Workspace {
   role?: Member['role']
   /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
   questions?: boolean
+  /** The start of new sessions' branch names, '' for none; absent from a server without the setting. */
+  branch_prefix?: string
   /** The knowledge switch (docs/knowledge.md); sent only when on. */
   knowledge?: boolean
 }

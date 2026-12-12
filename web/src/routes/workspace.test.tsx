@@ -51,6 +51,28 @@ describe('repository page', () => {
     expect(environment.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
+  it('shows the session branch prefix, with Change… for an admin only', () => {
+    seed({ workspaces: { [workspace.id]: { ...workspace, branch_prefix: 'team/' } } })
+    const { unmount } = render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
+    let section = within(screen.getByRole('region', { name: 'Session branch prefix' }))
+    expect(section.getByText('team/')).toBeDefined()
+    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === "New sessions' branches are named team/<name>. Sessions already named keep their names.")).toBeDefined()
+    expect(section.getByRole('button', { name: 'Change…' })).toBeDefined()
+    unmount()
+
+    seed({ workspaces: { [workspace.id]: { ...workspace, branch_prefix: '' } }, info: { ...serverInfo, member: bob } })
+    const second = render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
+    section = within(screen.getByRole('region', { name: 'Session branch prefix' }))
+    expect(section.getByText('No prefix')).toBeDefined()
+    expect(section.getByText(/named at the top level\./)).toBeDefined()
+    expect(section.queryByRole('button', { name: 'Change…' })).toBeNull()
+    second.unmount()
+
+    seed()
+    render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
+    expect(screen.queryByRole('region', { name: 'Session branch prefix' })).toBeNull()
+  })
+
   it('lets an admin edit the environment, and scrolls to it when opened for it', async () => {
     seed()
     const scrolled = vi.mocked(Element.prototype.scrollIntoView)
