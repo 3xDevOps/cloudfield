@@ -113,15 +113,22 @@ func (s *Server) checkHostTailnet(ctx context.Context, cm ssh.ConnMetadata) erro
 	return hostRefusal(fmt.Errorf("sshd: host connection from untagged tailnet node %s", id.NodeID), BannerHostUntagged)
 }
 
-// verifiedKey runs once the client signed with key: it admits a host and
+// verifiedKey runs once the client signed with key: it admits a host,
 // spends a join's code, which therefore only the holder of the key can use
-// up.
+// up, and holds an edge device to its lease, which therefore only the
+// holder of the key learns about.
 func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.Permissions, _ string) (*ssh.Permissions, error) {
 	if perms == nil {
 		return perms, nil
 	}
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
+	if id := perms.Extensions[deviceIDExtension]; id != "" {
+		if err := s.checkLease(ctx, cm, domain.DeviceID(id)); err != nil {
+			return nil, err
+		}
+		return perms, nil
+	}
 	if id := perms.Extensions[hostIDExtension]; id != "" {
 		if err := s.admitHost(ctx, cm, domain.HostID(id)); err != nil {
 			return nil, err

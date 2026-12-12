@@ -220,7 +220,9 @@ so take access away on the server, which checks it on every connection:
   longer joins, and its link stops working.
 - Signing out at the edge (`cfd logout`, or the edge's Devices page) closes
   the device's relayed connections. Its key still reaches the server's direct
-  address until it is revoked there.
+  and tailnet addresses until its lease runs out, 24 hours after its last
+  connection through the edge ([edge.md](edge.md#device-lease)), or until it
+  is revoked on the server.
 
 `cfd member remove` fails with `in use` while sessions or schedules still belong
 to the member. Delete those first. It is also refused while the member owns

@@ -1465,8 +1465,9 @@ the server decides who is a member.
   deleted at the edge) until that account joins by a link. Linking an account
   to an existing member always needs the link.
 - A device key the server registered also works on the direct SSH port,
-  without the edge, until the device is revoked on the server. Signing out at
-  the edge does not stop that.
+  without the edge, for 24 hours after its last connection through the edge
+  ([edge.md](edge.md#device-lease)), or until the device is revoked on the
+  server. Signing out at the edge stops that within those 24 hours.
 - To take access away, use what the server checks for itself on every
   connection ([edge.md](edge.md#revoking-access)): remove the member
   (`cfd member remove <id>`), unlink the GitHub account (`cfd member unlink
