@@ -60,7 +60,7 @@ func runRun(args []string) error {
 	mode := fs.String("mode", "", launchModeHelp+" (default: "+defaultModeHelp+")")
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
-	prompts := fs.String("permission-prompts", "", "ask or allow in any mode. Ask restores agent prompts where possible. Allow skips them and approves eligible Enhanced tool requests once each. Cloudfield still asks about sudo, plans and questions. By default agents skip prompts on all accounts and Cloudfield approves tools only on your own account (Settings > Launch)")
+	prompts := fs.String("permission-prompts", "", "ask or allow in any mode. Ask restores agent prompts where possible. Allow skips them and approves eligible Enhanced tool requests once each. By default, agents skip prompts on all accounts and Cloudfield also approves eligible Enhanced tool requests only on your own account (Settings > Launch). Background over ACP approves eligible tool requests once each, even on shared accounts, unless you choose Ask. These approvals exclude sudo, plans and questions.")
 	permission := fs.String("permission", "", "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	account := fs.String("account", "", "member ID whose shared agent account to use")

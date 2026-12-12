@@ -20,7 +20,7 @@ func init() {
 	register(command{
 		name:  "answer",
 		short: "answer a session's question or permission request (cloudfield sessions <session-id> lists them)",
-		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>] [--always]\n" +
+		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>] [--always]  (--always requires a running Enhanced session)\n" +
 			"cloudfield answer <session-id> <question-id> <answer|->",
 		example: "cloudfield answer run-d6ay38tj8j req-7 allow-1\n" +
 			"cloudfield answer run-d6ay38tj8j q-1 \"use the staging database\"",
@@ -28,7 +28,7 @@ func init() {
 	})
 }
 
-const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>'] [--always]\n" +
+const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>'] [--always]  (--always requires a running Enhanced session)\n" +
 	"   or: cloudfield answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)"
 
 func runAnswer(args []string) error {
@@ -37,7 +37,7 @@ func runAnswer(args []string) error {
 	}
 	fs := newFlagSet("answer")
 	values := fs.String("values", "", "form values for an agent's question that has a form, as a JSON object")
-	always := fs.Bool("always", false, "with a permission request's allow once option: also make Cloudfield answer every later permission request of this session and its subsessions, until cloudfield session set <session-id> --permission-prompts ask")
+	always := fs.Bool("always", false, "with allow once in a running Enhanced session, also approve later eligible tool requests in this session and its subsessions until cloudfield session set <session-id> --permission-prompts ask")
 	if err := fs.Parse(args[3:]); err != nil {
 		return err
 	}
@@ -85,6 +85,23 @@ func answerOptions(it protocol.AttentionItem) []protocol.AttentionOption {
 	return once
 }
 
+func runningEnhanced(r protocol.Run) bool {
+	return r.ACP && r.Mode == string(domain.LaunchACP) && domain.RunStatus(r.Status).Live()
+}
+
+func uniqueAllow(options []protocol.AttentionOption, id string) bool {
+	if strings.TrimSpace(id) == "" {
+		return false
+	}
+	n := 0
+	for _, option := range options {
+		if option.Kind == "allow_once" || option.ID == id {
+			n++
+		}
+	}
+	return n == 1
+}
+
 // needLines is the CLI's form of the MCP connector's answer_with for it,
 // an item of r. A request's time is printed only when r has
 // needs_you_since: a server that sends none gives a request the session's
@@ -130,7 +147,7 @@ func needLines(it protocol.AttentionItem, r protocol.Run) []string {
 				}
 				add(named("cloudfield answer %s %s %s    # %s"), run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
 				// Only a server with Always allow says what kind of tool a request is for.
-				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && domain.AutoAllowToolKind(it.Request.ToolKind) {
+				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && runningEnhanced(r) && domain.AutoAllowToolKind(it.Request.ToolKind) && uniqueAllow(it.Request.Options, o.ID) {
 					// Line breaks and control characters print as spaces above.
 					if printable(text) != text {
 						add("the request has line breaks or control characters shown here as spaces; read it in the Cloudfield dashboard before allowing with --always")
@@ -369,8 +386,14 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			if err = needAutoAllow(c, "--always"); err != nil {
 				return err
 			}
+			if !runningEnhanced(r) {
+				return fmt.Errorf("--always requires a running Enhanced session. Omit --always to answer %s once", id)
+			}
 			if !domain.AutoAllowToolKind(it.Request.ToolKind) {
 				return fmt.Errorf("--always goes with a request to use a tool; %s is not one Cloudfield answers for you, such as a plan or other change of mode, which is asked every time", id)
+			}
+			if !uniqueAllow(it.Request.Options, picked.ID) {
+				return fmt.Errorf("--always requires a single allow once option with a unique, nonblank id")
 			}
 			params.Always = protocol.AlwaysSession
 		}

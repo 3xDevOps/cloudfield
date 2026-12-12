@@ -614,8 +614,8 @@ refuses `bypassPermissions` when its settings or managed policy set
 - A subagent's request is the session's request, answered the same way.
 - From the CLI, `cfd sessions <session-id>` lists pending requests and `cfd
   answer <session-id> <request-id> <option-id>` answers one: allow once or reject once,
-  never the agent's own always. `--always` with the allow once option also
-  turns on [Always allow](#always-allow), whose choice `cfd sessions
+  never the agent's own always. In a running Enhanced session, `--always`
+  with a single unambiguous allow once option turns on [Always allow](#always-allow), whose choice `cfd sessions
   <session-id>` shows under `permission prompts`.
 - Answering needs permission to steer the session, and nobody else holding its
   control. The first answer wins. Cancelling the turn answers every pending
@@ -1286,11 +1286,14 @@ six without the server, use the agent's headless command line. Claude Code keeps
 
 The Chat view of such a session has no composer ("Background sessions take no
 input."). The task is the only prompt. By default, Cloudfield gives an
-eligible ACP tool request a single `allow_once` and refuses other permission
-requests. It never chooses a persistent allow option. With **Ask me**, ACP
-tool requests wait in **Needs you**. A [headless CLI](harnesses.md#what-ask-me-does-in-background)
-can refuse a request it cannot handle without input. Questions and link requests keep their own
-controls.
+eligible ACP tool request a single `allow_once` on both your own and shared
+accounts. It refuses other permission requests and never chooses a persistent
+allow option. With **Ask me**, ACP tool requests wait in **Needs you**.
+Answer once there or with `cfd answer <session-id> <request-id> <option-id>`.
+Background cannot turn on Always allow from an answer. A
+[headless CLI](harnesses.md#what-ask-me-does-in-background) can refuse
+a request it cannot handle without input. Questions and link requests keep
+their own controls.
 
 When the turn ends, the session finishes like any Background session: commit, publish and
 `completed` or `failed`, with the reason `agent exited; results committed` or
