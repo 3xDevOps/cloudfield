@@ -955,7 +955,11 @@ func (s *Server) Run(ctx context.Context) error {
 	// Before the services, the scheduler, SSH and the dashboard start,
 	// which clone and write the repositories.
 	s.git.CompactWorkspaceRepos(ctx, ids)
-	s.git.SettleRenames(ctx)
+	// Before the scheduler reads them, sessions' branches follow a rename
+	// a stopped server moved the repository's branch for.
+	if _, err := s.db.SetRunBranches(ctx, s.git.SettleRenames(ctx)); err != nil {
+		return errors.Join(fmt.Errorf("server: record settled session branches: %w", err), s.Close())
+	}
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}
