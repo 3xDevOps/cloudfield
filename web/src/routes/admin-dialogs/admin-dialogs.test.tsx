@@ -189,6 +189,20 @@ describe('workspace settings branch prefix', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('clears a prefix refusal once the field is edited', async () => {
+    const refusal = 'workspace.settings: invalid session branch prefix "team": it must end in / or -'
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
+    const dialog = await open(client)
+    const field = dialog.getByLabelText('Session branch prefix')
+    fireEvent.change(field, { target: { value: 'team' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await dialog.findByRole('alert')
+    fireEvent.change(field, { target: { value: 'team/' } })
+    expect(dialog.queryByRole('alert')).toBeNull()
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    expect(field.getAttribute('aria-describedby')).not.toContain('workspace-branch-prefix-error')
+  })
+
   it('keeps an error about another setting at the bottom', async () => {
     const refusal = 'workspace.settings: permission denied'
     const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })

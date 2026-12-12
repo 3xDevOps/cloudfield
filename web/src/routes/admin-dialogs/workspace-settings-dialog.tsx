@@ -144,7 +144,10 @@ export function WorkspaceSettingsDialog({
                 spellCheck={false}
                 aria-invalid={prefixError ? true : undefined}
                 aria-describedby={`${prefixError ? 'workspace-branch-prefix-error ' : ''}workspace-branch-prefix-example workspace-branch-prefix-help`}
-                onChange={(event) => setBranchPrefix(event.target.value)}
+                onChange={(event) => {
+                  setBranchPrefix(event.target.value)
+                  if (prefixError) setError(null)
+                }}
               />
               {prefixError && <p id="workspace-branch-prefix-error" role="alert" className="text-ui-sm text-state-failed">{prefixError}</p>}
               <p id="workspace-branch-prefix-example" className="text-ui-sm text-muted">
