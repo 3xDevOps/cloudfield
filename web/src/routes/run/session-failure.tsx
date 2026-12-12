@@ -16,9 +16,12 @@ import { AskAssistantButton } from '@/components/assistant/ask'
 import { CloseWarnings, useCloseCheck, warningScroll } from '@/components/close-warnings'
 import { Button } from '@/components/ui/button'
 import { CalloutRow } from '@/components/ui/callout'
+import { Code } from '@/components/ui/code'
 import { api, ApiError } from '@/lib/api'
 import { closeWarned } from '@/lib/close-check'
 import { errorSentence } from '@/lib/format'
+import { loginNameProblem } from '@/lib/login-name'
+import { runLoginName } from '@/lib/run-account'
 import { focusRingShown } from '@/lib/utils'
 import type { AuthMethod, SessionItem } from '@/lib/session-types'
 import { noSandbox } from '@/routes/run/agent-callout'
@@ -59,7 +62,7 @@ function sessionFailure(session: AcpSession | undefined): SessionFailure | null 
   return null
 }
 
-function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: boolean; nav: RunNavigation }) {
+function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; switchable: boolean; nav: RunNavigation; codexLogin?: string }) {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   // A switch needs a conversation the agent reported, which one that never started has not.
@@ -73,23 +76,23 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
         nav.go('terminal')
         return
       }
-      // The run's owner keeps the account they chose, its fallback and its
-      // child-run setting; a teammate's launch runs on their own, as any
-      // launch of theirs does. The run does not say whether its login was
-      // named or chosen, so the replacement names none.
+      const task = run.task_bytes === undefined ? run.task : (await api.runGet(run.id)).task
       const own = run.member_id === useStore.getState().info?.member.id
+      if (codexLogin && !own) return
       const account = run.requested_account_member_id ?? run.account_member_id
       const extras = run.repos?.filter((repo) => !repo.primary).map((repo) => repo.workspace_id) ?? []
       const fallback = run.no_fallback ? { no_fallback: true } : run.fallback_account_member_ids?.length ? { fallback_account_member_ids: run.fallback_account_member_ids } : {}
       const next = await api.runLaunch({
         workspace_id: run.workspace_id,
-        task: run.task_bytes === undefined ? run.task : (await api.runGet(run.id)).task,
+        task,
         harness: run.harness,
         mode: 'tui',
         ...(run.model ? { model: run.model } : {}),
         ...(run.effort ? { effort: run.effort } : {}),
-        ...(own && account && account !== run.member_id ? { account_member_id: account } : {}),
-        ...(own ? fallback : {}),
+        ...(codexLogin ? { login: codexLogin, no_fallback: true } : own ? {
+          ...(account && account !== run.member_id ? { account_member_id: account } : {}),
+          ...fallback,
+        } : {}),
         ...(own && run.children ? { children: run.children } : {}),
         ...(extras.length ? { extra_workspace_ids: extras } : {}),
       })
@@ -122,6 +125,7 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
             <AlertDialogTitle>Start a Standard session instead?</AlertDialogTitle>
             <AlertDialogDescription>
               Cloudfield cannot move this conversation to Standard. It starts a new Standard session with the same task and closes this one without merging. The conversation so far stays in this session’s history.
+              {codexLogin && <> The new session uses only your private Codex login <Code className="wrap-anywhere">{runLoginName(run)}</Code>. If the launch is refused, this session stays open.</>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {check ? <CloseWarnings check={check} run={run} onLeave={() => setConfirm(false)} className={warningScroll} /> : <p className="text-ui-sm text-muted">Checking what closing affects…</p>}
@@ -181,14 +185,17 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   nav: RunNavigation
 }) {
   const [retrying, setRetrying] = useState(false)
-  const own = useStore((s) => (run.account_member_id || run.member_id) === s.info?.member.id)
+  const viewer = useStore((s) => s.info?.member.id)
+  const own = (run.account_member_id || run.member_id) === viewer
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
   const canSignIn = useCanSignIn()
   // The added login the session runs on; the default login otherwise.
   const added = run.account_login && run.account_login !== 'default' ? run.account_login : undefined
   const addedName = added && (run.account_login_name || added)
+  const codexLogin = run.harness === 'codex' ? added : undefined
+  const codexOwner = own && run.member_id === viewer
   const failure = sessionFailure(session)
-  const addedRefused = useAddedRefused(run.harness, failure?.kind === 'auth' && !isTerminal(run.status) && own && !!added && canSignIn)
+  const addedRefused = useAddedRefused(run.harness, failure?.kind === 'auth' && !isTerminal(run.status) && own && !!added && !codexLogin && canSignIn)
   const signIn = own && canSignIn && !(added && addedRefused)
   // agent.list diagnoses only the default login.
   const signedOut = own && !added && agent?.login_problem ? agent : undefined
@@ -214,6 +221,38 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     </Button>
   )
   if (failure.kind === 'auth') {
+    if (codexLogin) {
+      const name = run.account_login_name
+      const valid = name && !loginNameProblem(name, [])
+      const detail = failure.detail || session?.state?.auth?.authStatus?.label
+      return (
+        <CalloutRow
+          key={codexLogin}
+          tone="needs-you"
+          title={valid ? `Codex sign-in failed for ${name}` : 'Private Codex sign-in failed'}
+          inline={detail}
+          defaultOpen
+          actions={null}
+        >
+          {codexOwner ? (
+            <ol className="list-decimal pl-4">
+              {!valid && <li>On your computer, run <Code className="select-all">cloudfield agent logins codex --json</Code> to find this session’s login name and sign-in method.</li>}
+              <li>End all sessions using this login and free their sandboxes.</li>
+              <li>
+                {valid ? (
+                  <>
+                    On your computer, run <Code className="wrap-anywhere select-all">cloudfield agent login codex --as {name}{run.account_login_per_use && ' --with-api-key'} --replace</Code>.
+                    {run.account_login_per_use ? ' Enter the key at the hidden prompt.' : ' Use the device code with the same ChatGPT account.'}
+                  </>
+                ) : <>Repeat the original sign-in command with <Code>--replace</Code>, keeping the same name and method.</>}
+              </li>
+              <li>Start a new session{valid ? <> with <Code>--login {name}</Code></> : ' on that login'}.</li>
+            </ol>
+          ) : <p>Ask the owner of this private Codex login to sign in again and start a new session.</p>}
+          {detail && <pre className="mt-1 max-h-40 overflow-y-auto font-code text-ui-sm break-words whitespace-pre-wrap text-muted">{detail}</pre>}
+        </CalloutRow>
+      )
+    }
     // Signing in restarts no agent that failed to start.
     const { stopped } = failure
     const retryLabel = conversationWaits ? 'Retry' : 'Retry Enhanced'
@@ -270,7 +309,9 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       actions={
         <>
           {retryButton()}
-          <OpenInStandard run={run} switchable={switchable} nav={nav} />
+          {codexLogin && !codexOwner
+            ? <span>Only the owner of this private Codex login can open it in Standard.</span>
+            : <OpenInStandard run={run} switchable={switchable} nav={nav} codexLogin={codexLogin} />}
           <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}>Fix this</AskAssistantButton>
         </>
       }

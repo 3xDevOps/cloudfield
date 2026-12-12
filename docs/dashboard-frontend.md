@@ -5362,7 +5362,20 @@ The header's **Answer** focuses the docked card on every screen. While Session s
 you** shows one link, "1 request, shown below the timeline", that closes a
 Details sheet and focuses the card; on other views it lists the cards. `routes/run/session-failure.tsx` shows an adapter failure with
 **Retry Enhanced** and **Open in Standard**, which starts a new Standard
-session when the switch is refused with `session_not_reported`, and a sign-in failure with the
+session when the switch is refused with `session_not_reported`. For a
+[named Codex login](agents.md#named-codex-logins), only the owner sees
+**Open in Standard**. The confirmation names the private login. The new
+session requests its ID with `no_fallback`. A refusal leaves this session open.
+On a sign-in failure the steps open with the full error. The owner ends
+the sessions using that login, frees their sandboxes, then runs
+`cloudfield agent login codex --as work --replace` on their computer
+for a ChatGPT login named `work`, or
+`cloudfield agent login codex --as work --with-api-key --replace` for
+a key. They start a new session with `--login work`. If the name is
+missing or invalid, the steps point to `cloudfield agent logins codex --json`.
+Other viewers are directed to the owner.
+
+For other logins a sign-in failure shows the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
 since signing in does not start it. Each is one row above the message box
 (`CalloutRow` in `components/ui/callout.tsx`): the title, the start of the
@@ -5373,12 +5386,12 @@ failure's row quotes the error's first line that starts with an error name
 (`Error:`, `TypeError:`) when it has one. A sign-in failure's row quotes the
 first it has of: the error, a login problem that blocks launches, the
 `added_refused` reason, the auth status. The row's arrow opens the steps, the auth methods and the
-whole error. **Open in Standard** that starts a replacement keeps,
-when the viewer owns the run, its account, fallback and subsession setting,
-naming no login: a run does not say whether its login was named at launch or
-chosen by the server, so the replacement is chosen as a launch that names
-none. Another viewer's replacement launches as any launch of theirs does, on
-their own account and settings. On a run on the viewer's own account it adds **Sign in
+whole error. Except for named Codex logins, **Open in Standard** names no
+login on a replacement. Cloudfield cannot tell whether the owner or the server
+chose a Claude Code login. The owner keeps the session's account, fallback
+and subsession setting. Another viewer launches on their own account and
+settings. For default and added Claude Code logins and other agents' default
+logins on the viewer's own account the row adds **Sign in
 again** as its primary action (the terminal buttons turn secondary), where the
 gateway serves the terminal socket, which opens the
 sign-in dialog in place on the run's login (`account_login`: an added one,
