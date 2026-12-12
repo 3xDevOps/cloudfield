@@ -611,6 +611,19 @@ func TestARenamedSessionEndsAndResumesOnItsNewName(t *testing.T) {
 	}
 }
 
+// A resumed session whose new sandbox did not start has no checkout; a
+// member's pull of its branch still goes ahead.
+func TestAPullOfAResumeThatDidNotStartGoesAhead(t *testing.T) {
+	t.Parallel()
+	e, _ := namingEnv(t)
+	run := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
+	closeEnded(t, e, run)
+	failedStart(t, e, run.ID)
+	if err := e.sched.FinalizeBranch(t.Context(), run.ID); err != nil {
+		t.Fatalf("FinalizeBranch of a resumed session with no sandbox: %v", err)
+	}
+}
+
 func waitForEvent(t *testing.T, sub events.Subscription, match func(events.Event) bool) {
 	t.Helper()
 	timeout := time.After(10 * time.Second)

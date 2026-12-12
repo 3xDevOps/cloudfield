@@ -236,6 +236,11 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 // The caller holds entry.branchMu.
 func (s *Scheduler) settleBranch(ctx context.Context, entry *supervised, row *domain.Run) error {
 	branch, err := s.cfg.Git.RunBranch(ctx, row.ID)
+	// A resumed session whose sandbox did not start has no checkout and no
+	// identity: no rename to settle.
+	if errors.Is(err, gitengine.ErrRunMetadataNotFound) {
+		return nil
+	}
 	if err != nil || branch == row.Branch {
 		return err
 	}
