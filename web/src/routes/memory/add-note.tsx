@@ -1,6 +1,5 @@
-import { type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -15,17 +14,6 @@ import { playEntrance } from '@/lib/motion'
 import type { MemoryAddParams, MemoryAddResult, MemoryItem } from '@/lib/types'
 import { kindLabel, writableKinds } from '@/routes/memory/model'
 import { useSelf } from '@/store/hooks'
-
-export function AddNoteButton({ onOpen, ref }: { onOpen: () => void; ref: Ref<HTMLButtonElement> }) {
-  return (
-    <div className="shrink-0 border-t border-seam px-1.5 py-1.5">
-      <Button ref={ref} variant="ghost" className="h-8 w-full justify-start gap-3 px-2.5 font-normal coarse:h-11" onClick={onOpen}>
-        <Plus aria-hidden />
-        Add note
-      </Button>
-    </div>
-  )
-}
 
 /**
  * `memory.add` as a member, or with `replaces` the note that supersedes it.
@@ -116,7 +104,7 @@ export function Composer({
     <section
       ref={box}
       aria-label={replaces ? `Replace ${replaces.id}` : 'Add a note'}
-      className="flex min-h-0 shrink flex-col gap-2.5 overflow-y-auto overscroll-contain border-t border-seam px-4 pt-3 pb-3"
+      className="flex min-h-0 shrink flex-col gap-2.5 overflow-y-auto overscroll-contain border-b border-seam bg-chrome px-4 py-3"
       onKeyDown={(e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
@@ -129,8 +117,12 @@ export function Composer({
         onCancel()
       }}
     >
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="text-title">{replaces ? 'Replace note' : 'New note'}</h2>
+        <span className="text-ui-sm text-muted">Everyone in this workspace can read this note.</span>
+      </div>
       {replaces && (
-        <p className="min-w-0 truncate text-ui-sm text-muted">
+        <p className="min-w-0 break-words text-ui-sm text-muted">
           Replacing “{replaces.title}”. The old note stays in history as Superseded.
         </p>
       )}

@@ -27,7 +27,7 @@ export function PinBadge({ item }: { item: MemoryItem }) {
   return (
     <Badge tone="review">
       <Pin aria-hidden />
-      {item.scope === 'member' ? `Pinned for ${who}` : `Pinned by ${who}`}
+      <span className="truncate">{item.scope === 'member' ? `Pinned for ${who}` : `Pinned by ${who}`}</span>
     </Badge>
   )
 }
@@ -71,7 +71,7 @@ function Provenance({ item, agents, onOpen }: { item: MemoryItem; agents: Record
     rows.push(['Superseded by', <Button key="by" variant="link" className="text-ui-sm" onClick={() => onOpen(item.superseded_by!)}>{item.superseded_by}</Button>])
   }
   return (
-    <dl aria-label="Provenance" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm [&_dt]:text-muted">
+    <dl aria-label="Provenance" className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 border-t border-seam pt-3 text-ui-sm [&_dt]:text-muted">
       {rows.map(([term, value]) => (
         <div key={term} className="contents">
           <dt>{term}</dt>
@@ -177,6 +177,7 @@ export function NoteDialog({
   }
 
   const item = load.kind === 'ready' ? load.result.item : undefined
+  const body = item && item.body.startsWith(`${item.title}\n`) ? item.body.slice(item.title.length + 1) : item?.body
   // The server orders the chain by replacement; this note follows the last note it replaced.
   const others = load.kind === 'ready' ? load.result.chain ?? [] : []
   const at = others.reduce((last, note, i) => (note.superseded_by === item?.id ? i + 1 : last), 0)
@@ -199,7 +200,7 @@ export function NoteDialog({
                 {superseded(item) && <Badge tone="closed">Superseded</Badge>}
               </div>
             )}
-            <p className="text-ui break-words whitespace-pre-wrap">{item.body}</p>
+            {item.body !== item.title && <p className="text-prose break-words whitespace-pre-wrap">{body}</p>}
             <Provenance item={item} agents={agents} onOpen={onOpen} />
             {chain.length > 1 && <Chain notes={chain} current={item.id} onOpen={onOpen} />}
           </div>

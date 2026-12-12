@@ -7898,25 +7898,26 @@ back live, dropping answers to an older request.
 
 The header holds **Workspace** (shown with more than one, opening on
 `activeWorkspace` or the first; notes belong to one workspace, so there is no
-"all") and **Brief**, which shows the brief's size against the 3072-byte cap
-and opens it at the top of the page: the bytes `memory.brief` returns for the
-viewing member, in a code block. On a phone both sit in a row at the top of
-the panel instead, which wraps. Below sits one bounded panel, at most 768px
-wide and as tall as the page, bordered from 640px and full-bleed on a phone.
-Top to bottom:
+"all"), **Private preferences** (opens Settings → Memory where available)
+and **Brief**. The brief opens above the notes and shows exactly what
+`memory.brief` returns for the viewing member. Its size against the 3072-byte
+cap appears on the button, or inside the preview on narrow screens. On a
+phone the controls wrap above the notes. The panel is at most 896px wide,
+bordered from 640px and full-bleed below that.
+
+**Search notes** and **Add note** sit above the filters. Search sends the
+words to `memory.search` 250 ms after typing stops. Switching filters keeps
+the words. Escape in the field or **Clear search** clears just the words.
+When nothing matches, **Reset filters** clears both and focuses search.
 
 - **Show**, a radio group of pills: **All**, **Pinned**, **Agent notes**,
   **Outcomes**, **Answers** and **Superseded**, which `memory.search` applies
   as `pinned: true`, `source: agent`, `kind: outcome`, `source: answer` and
   `replaced: true`, so a match older than the newest 100 notes is still
   listed. Arrows move the choice; Home and End pick the first and last. Each
-  pill counts from the unfiltered pair of reads, and only while the count is
-  exact: "100+" when a read stopped at 100, no count for Agent notes,
-  Outcomes and Answers once the newest read stopped, and none for Superseded.
-  **Search notes** swaps the pills for a search field whose placeholder names
-  the filter; its words go to `memory.search` 250 ms after typing stops, with
-  the filter kept. Escape or **Close search** clears them and brings the
-  pills back.
+  pill counts from the unfiltered pair of reads when there is no search:
+  "100+" when a read stopped at 100, no count for Agent notes, Outcomes and
+  Answers once the newest read stopped, and none for Superseded.
 - **Notes.** Two reads with the same words and filter: the 100 newest pinned
   notes or best pinned matches (`pinned: true`), and the 100 newest notes or
   best matches, which **Pinned** skips. **Superseded** makes only the second
@@ -7924,19 +7925,20 @@ Top to bottom:
   pinned first, each group in the server's order, so a pin older than the
   newest 100 still leads; **Pinned** and **Newest** (**Best matches** while
   searching) head the groups when both have notes. A row is the title, at
-  most two lines, and one line of kind, source (Agent note, Member note, Run
-  report), the author with the agent's display name, the pull
+  most two lines, a one-line preview when the body continues after the
+  title line, then kind, source (Agent note, Member note, Session report,
+  Answer), the author with the agent's display name, the pull
   request or else the session as a link (not on a phone, where the detail lists
   them), the age, the pin badge ("Pinned by
   Dana", or "Pinned for you" or "Pinned for Dana" on a pin for one member's
-  briefs) and **Superseded**; cited files are in the detail. Under a mouse,
-  hover or focus shows **Pin for every new session** or **Pin for your new sessions**
-  (no `scope`, so the note keeps its own, as `cfd memory pin`), **Unpin**,
-  **Replace** and **Remove**; a replaced note offers only **Remove**. On a
-  touch screen a tap opens the detail instead. A pin or unpin glides the row
-  into its group. While a new search or filter is read, the previous list
-  stays on screen, dimmed.
-- **Add note**, which opens the composer in place: the text (first line is the
+  briefs) and **Superseded**; cited files are in the detail. Members who
+  can change the note see **Pin for every new session** or **Pin for your
+  new sessions** (no `scope`, as with `cfd memory pin`), or **Unpin**, on
+  the row. **Replace** and **Remove** are beside it on desktop and in the
+  detail on touch screens. A replaced note offers only **Remove**. A pin or
+  unpin glides the row into its group. While a new search or filter loads,
+  the previous list stays dimmed. New results start at the top.
+- **Add note** replaces the search and filters with the composer: the text (first line is the
   title), **Kind** as pills (decision, convention, gotcha or preference),
   **Files** (cited repository paths, one per line, sent as `files` trimmed
   and without blank lines), **Only me** (`scope: member`) and **Pin**.
