@@ -41,7 +41,7 @@ func TestOMPSideQuestionBesideAWorkingAgent(t *testing.T) {
 	}
 	const question = "What is left? @notes\n/another command"
 	history := []SideExchange{{Question: "Which file?", Response: "main.go"}}
-	answer, err := e.sched.AskSideQuestion(t.Context(), run.ID, question, history)
+	answer, err := e.sched.AskSideQuestion(t.Context(), run.ID, SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: conversation, Question: question, History: history})
 	if err != nil || answer != "Side answer: "+question {
 		t.Fatalf("side answer = %q, %v", answer, err)
 	}
@@ -88,7 +88,7 @@ func TestOMPSideInputKeepsOnlyRecentMainChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, err := ompSideInput(t.Context(), log, "Done?", []SideExchange{{"old", strings.Repeat("x", 64<<10)}, {"Which?", "A"}})
+	data, err := chatSideInput(t.Context(), log, "Done?", []SideExchange{{Question: "old", Response: strings.Repeat("x", 64<<10)}, {Question: "Which?", Response: "A"}})
 	if want := `{"conversation":[{"role":"user","text":"build it"},{"role":"assistant","text":"testing"}],"history":[{"question":"Which?","response":"A"}],"question":"Done?"}`; err != nil || string(data) != want {
 		t.Fatalf("prompt = %.400s, %v; want %s", data, err, want)
 	}

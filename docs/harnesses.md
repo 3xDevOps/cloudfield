@@ -39,7 +39,7 @@ What each agent can do:
 | `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | Enhanced |
 | `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | Enhanced |
 | `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | no | Enhanced |
-| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | no | Standard |
+| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | Standard |
 
 - **Standard status** is what a Standard session reports of its turns
   ([Status reporting](#status-reporting)). With none, a session that goes quiet for
@@ -70,9 +70,11 @@ What each agent can do:
   Sessions of the other agents
   stay awake. In a VM, every agent's sessions sleep
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)).
-- **Side questions**: `/btw <question>` in an Enhanced session asks the
-  agent about its conversation while it works, without adding to it
-  ([Side questions](local-gateway.md#side-questions)).
+- **Side questions**: `yes` means the session's own agent can answer. In a
+  Standard or Enhanced session with any other built-in agent, `/btw <question>`
+  in the dashboard asks you before sending the question and session context
+  to your own Claude Code Assistant instead
+  ([Side questions](enhanced-sessions.md#side-questions)).
 - **Set up suggests** is the mode **Set up** picks first. The dashboard then
   remembers your choice per agent
   ([Choose Enhanced](enhanced-sessions.md#choose-enhanced)), and `cfd session`

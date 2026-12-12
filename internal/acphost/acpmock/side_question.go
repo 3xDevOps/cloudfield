@@ -16,6 +16,23 @@ const SideQuestionFail = "fail"
 // that ends meanwhile cancels it.
 const sideQuestionThinks = 20 * time.Millisecond
 
+// ServePiSideQuestion plays one pi RPC prompt through agent_settled.
+func ServePiSideQuestion(in io.Reader, out io.Writer) {
+	var req struct{ Type, ID, Message string }
+	var prompt struct{ Question string }
+	if json.NewDecoder(in).Decode(&req) != nil || req.Type != "prompt" || json.Unmarshal([]byte(req.Message), &prompt) != nil {
+		return
+	}
+	enc := json.NewEncoder(out)
+	_ = enc.Encode(map[string]any{"id": req.ID, "type": "response", "command": "prompt", "success": true, "data": map[string]string{"disposition": "started"}})
+	answer := map[string]any{"role": "assistant", "stopReason": "stop", "content": []map[string]string{{"type": "text", "text": "Side answer: " + prompt.Question}}}
+	if prompt.Question == SideQuestionFail {
+		answer["stopReason"] = "error"
+	}
+	_ = enc.Encode(map[string]any{"type": "message_end", "message": answer})
+	_ = enc.Encode(map[string]any{"type": "agent_settled", "aborted": false})
+}
+
 // ServeOMPSideQuestion plays the btw command of omp --mode=rpc.
 func ServeOMPSideQuestion(in io.Reader, out io.Writer) {
 	var req struct{ Type, ID, Question string }

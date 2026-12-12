@@ -1561,21 +1561,30 @@ that was deleted answers without its text and attachments.
 
 #### Side questions
 
-`run.side.ask` asks an Enhanced Claude Code or oh-my-pi session a side
-question while the agent works. Neither the question nor the answer enters
-its conversation. The server starts a second CLI in the session's sandbox
-with its model and effort, sends the question and, of the newest 20 answered
-side questions, those about the same conversation, and stops the CLI after
-it answers. A sleeping session wakes for it.
+`run.side.ask` asks a side question about a Standard or Enhanced session.
+Neither the question nor the answer enters the agent's conversation. The
+server includes earlier answers about that conversation from the newest 20
+answered questions. For a native answer a sleeping session wakes, and a
+second CLI runs in its sandbox. Standard uses the launch model and effort
+or the CLI defaults, not changes made later inside the terminal.
 
 - Claude Code: `claude-agent-acp --cli -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`
   uses the [Enhanced CLI selection](harnesses.md#enhanced-adapters), including
   the adapter's copy when `claude` is missing or older. It runs no hook and
   starts no MCP server.
-- oh-my-pi: the `btw` command of `omp --mode=rpc --no-session --no-tools`
-  gets up to 32 KiB of text from the newest 256 main Chat messages since the
-  last reset or switch from Standard, plus up to 32 KiB of recent complete
-  side exchanges. It does not open the main session for writing.
+  A Standard Claude Code session uses `claude` directly.
+- oh-my-pi and pi run in RPC mode without tools or session persistence.
+- For other built-in agents the caller must explicitly set `use_assistant:
+  true` with the asker's consent on this question and have **Launch** as well
+  as **Steer**. A separate tool-free CLI in a clean Assistant sandbox answers
+  with the asker's Claude Code sign-in. Neither the
+  session's account nor the Assistant's existing conversation is used.
+
+Except for native Claude Code, the question includes recent text: in Enhanced,
+up to 32 KiB from the newest 256 main Chat messages since the last reset or
+switch from Standard; in Standard, the task, up to ten recent sent messages
+and the latest report, each cut to 2,000 characters. It also includes up to
+32 KiB of recent complete side exchanges. It never includes terminal output.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is
@@ -1593,12 +1602,12 @@ the server does not read the second CLI's usage.
 
 A session answers one side question at a time: another while one is
 pending answers `-32003` `A side question is still being answered.` A
-session that is not Enhanced, or whose agent has no side questions, answers
-`-32002`; a server whose `--agent-definitions` replace `claude` or `omp` stores the
-question and fails it instead. Repeating the call with the same `idempotency_key` returns the
-stored question and asks nothing. An agent's `agent.list` entry carries
-`side_questions: true` when the agent can answer them; an older server never
-sends it. A connector is refused both methods
+session without a supported agent, or a request that selects the wrong
+answering agent, gets `-32002`. Repeating the same `idempotency_key` returns
+the stored question and asks nothing. `agent.list` carries `side_questions`
+for native Enhanced answers, `standard_side_questions` for native Standard
+answers and `assistant_side_questions` for answers requiring consent. A
+connector is refused both methods
 (`-32001`), and the gateway does not replay `run.side.ask`.
 
 ### Methods for an external assistant

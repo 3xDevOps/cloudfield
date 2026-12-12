@@ -5166,7 +5166,7 @@ agent's mode picker, one picker for its model and effort that reads
 `Fable 5.2 / High`, the context meter, and the send pill
 at the end, with the dictation mic (see [Dictation](#dictation)) just left of
 it. The Standard composer's row has attach, **Insert a template**, the mic and
-Send. The pill is a
+Send (or **Ask** for a side question). The pill is a
 round arrow while it reads **Send**, a round stop square for **Interrupt**
 and **Stop waiting**, and widens to its word otherwise. Hints
 and the 45-second delivery notice sit under the box. A footer too narrow for
@@ -7426,11 +7426,13 @@ reduced motion requested, neither animates.
 
 `routes/run/side-questions.tsx` draws
 [side questions](enhanced-sessions.md#side-questions); `store/side-questions.ts`
-holds them. They show in an Enhanced session (`mode: 'acp'`) whose agent's
-`agent.list` entry has `side_questions`, read from the session's `agentEntry`
-as `switchable` is, so they hold while the session sleeps, starts or has no
-live agent: the composer's `/` menu then leads with the dashboard's own `/btw`,
-dropping an agent command of that name, and the header gains the **Side
+holds them. The session's `agentEntry` gives the capability even while it
+sleeps: `side_questions` in Enhanced, `standard_side_questions` in Standard,
+or `assistant_side_questions` for a built-in agent that needs the asker's
+Claude Code Assistant. In that case **Ask** opens a confirmation for this
+question only. The request carries `use_assistant: true` only after **Ask my
+Assistant**. Both composers recognize `/btw`; the Enhanced `/` menu lists it
+first, dropping an agent command of that name. The header gains the **Side
 questions** toggle.
 
 A draft that is `/btw` or starts with `/btw ` never reaches the agent. `Enter`,

@@ -545,15 +545,26 @@ question at a time; another asked meanwhile is refused with "A side question is
 still being answered." Side questions are not counted in the session's
 [Insights](insights.md#cost) cost.
 
-`/btw` is offered in an Enhanced session whose agent's entry in the agent
-catalogue (`agent.list`) has `side_questions`, also while the session sleeps or
-starts. Claude Code and oh-my-pi answer them. Claude Code reads its saved
-conversation through the Enhanced adapter, even when there is no standalone
-`claude` on `PATH`. oh-my-pi answers from recent Chat text and earlier side
-answers, not tool output or attachments. It needs oh-my-pi 19.2.0 or newer
-so that `--no-tools` also keeps MCP servers from starting. To update it,
-run `omp update` in your environment. Both agents run a second CLI in the
-session's sandbox.
+Use the dashboard composer in Standard or Enhanced sessions with any
+built-in agent. Typing in the terminal itself still goes to the CLI.
+Standard sessions use the agent's launch model or CLI default for native
+answers. Changing models inside the terminal does not update that choice.
+
+- Claude Code answers from its saved conversation. Enhanced sessions can
+  use the adapter's copy even when there is no standalone `claude` on `PATH`.
+- oh-my-pi (19.2.0 or newer) and pi (1.1.0 or newer) answer in a separate
+  process with tools disabled. Older versions cannot make the same guarantees.
+- With Antigravity, Codex, Copilot, Cursor, Gemini and OpenCode, review what
+  will be shared and choose **Ask my Assistant** each time. This uses your
+  own [Claude Code Assistant](assistant.md#first-use) and its sign-in, not
+  the session's account. Start it with Claude Code first. Cancel keeps the
+  draft and sends nothing. The answer is visible to everyone who can view
+  the session, not just the person whose Assistant answered.
+
+Except for Claude Code's own saved conversation, the context is recent Chat
+text in Enhanced, or the task, recent sent messages and latest report in
+Standard, plus earlier side questions and answers. No raw terminal contents,
+attachments, thoughts or tool output are sent.
 
 ## Permissions and input
 

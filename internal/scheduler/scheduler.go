@@ -651,6 +651,7 @@ type supervised struct {
 	// own commits apart from Aether's even after a handoff or identity edit.
 	gitAuthorEmail string
 	agentSessionID string
+	sideBoundary   *standardSideBoundary
 	// replacedSession is the id a Standard agent's report replaced in
 	// agentSessionID, until recordAgentSession writes it to the timeline.
 	replacedSession string
