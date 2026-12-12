@@ -490,14 +490,32 @@ describe('Claude Code logins', () => {
     expect(within(screen.getByRole('listitem', { name: `Login ${expected}` })).getByText('Tried first')).toBeDefined()
   })
 
-  it('does not count a refused added login as ready when the default is missing', async () => {
-    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ login_found: false, login_command: 'fixture' })])
+  it('offers sign-in instead of Run on both surfaces when only a refused added login exists', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'fixture' })])
     vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed([{ ...two[0]!, kind: undefined }, two[1]!]), added_refused: 'unsupported' })
     mount()
     await flush()
     expect(screen.queryByText('1 ready to run')).toBeNull()
     expect(within(claudeRow()).queryByText('Ready')).toBeNull()
     expect(claudeRow().textContent).not.toContain('Tries work first')
+    expect(screen.getByRole('heading', { name: '1 needs sign-in' })).toBeDefined()
+    expect(within(claudeRow()).queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
+    expect(within(claudeRow()).getByRole('button', { name: 'Sign in to Claude Code' })).toBeDefined()
+    manageLogins()
+    const detail = within(screen.getByRole('region', { name: 'Claude Code logins' }))
+    expect(detail.queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
+    expect(detail.getByRole('button', { name: 'Sign in to default' })).toHaveProperty('disabled', false)
+  })
+
+  it('keeps Run on both surfaces when added logins are refused but the default works', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', login_found: true })])
+    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed(two), added_refused: 'unsupported' })
+    mount()
+    await flush()
+    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
+    manageLogins()
+    const detail = within(screen.getByRole('region', { name: 'Claude Code logins' }))
+    expect(detail.getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
   })
 
   it('shares current usage between the list and detail and returns to the selected agent', async () => {

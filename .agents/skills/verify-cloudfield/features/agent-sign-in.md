@@ -52,6 +52,8 @@ Steps, in this order:
 
 ## Gotchas
 
+- The stand-in normally allows added logins. For a dashboard-only check, intercept `agent.login.list` with a nonempty `added_refused`, a default with no sign-in and a signed-in added login. Return `login_found: false` for Claude Code in `agent.list`. Check **Sign in to Claude Code** on the row and **Sign in to default** under **Manage logins**. Neither view should offer **Run** for Claude Code. A working default still permits **Run**. Record this as simulated server data.
+
 - `cli` runs `cloudfield agent` only for `login` and `logins`, and only with `--pty` or `--send` is it on a terminal (through `script`); `--send` types once, at the first output ending in `> `.
 - The stand-in proves what the server and the dashboard do with the files, not Claude Code. It cannot show how a real `claude auth login` behaves: whether it exits on Ctrl-C (the default login's **Cancel sign-in** sends Ctrl-C to the tab), whether it echoes the pasted code, or which exit codes it returns when nothing is saved. It writes no real Console account record, so what Claude Code records for a real Console account is not shown. No real sign-in, browser or Anthropic account is involved, and session VMs are not exercised: the instance's sessions run in containers.
 - The stand-in writes its files in place because a login's files are bind-mounted into the sign-in container; a rename over them fails.

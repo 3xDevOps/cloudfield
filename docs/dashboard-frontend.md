@@ -8773,7 +8773,9 @@ ready or **Log in** for setup. With a terminal socket and `login_command`,
 When an added login makes **Run** available, **Sign in again** appears
 beside it only with sign-in support and an explicit `login_problem` on
 the default login. If the default login is simply missing, **Sign in**
-is on its row in the login list when sign-in is available.
+is on its row in the login list when sign-in is available. When the server
+refuses added logins, only the default login can make **Run** available
+on the agent row or in the login panel.
 The first setup action is primary before any install.
 Missing logins get equally prominent **Sign in** actions. A running sign-in takes precedence over both.
 

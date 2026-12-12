@@ -186,7 +186,8 @@ function AgentsPage({ client }: { client: Api }) {
   const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
   const codexLimit = codexProvider?.status === 'ok' && currentWindows(codexProvider, now).find((window) => window.used_percent >= 95)
   const automaticOff = loginList && !loginList.some((login) => login.automatic)
-  const needsSignIn = (agent: AgentInfo) => !usable(agent, agent === claude && !logins.addedRefused ? logins.logins : null)
+  const agentLogins = (agent: AgentInfo) => agent === claude ? logins.logins ?? undefined : undefined
+  const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), logins.addedRefused)
   const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && codexLimit)
     || (agent === claude && (limits.length || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
   const need = issues.every(needsSignIn) ? 'sign-in' : 'attention'
@@ -287,7 +288,7 @@ function AgentsPage({ client }: { client: Api }) {
         <ArrowLeft className="@min-[900px]/agents:hidden" /><X className="hidden @min-[900px]/agents:block" />
       </Button>}
       mode={<DefaultMode agent={detail} />}
-      launch={caps.hasMethod('run.launch') && usable(detail, loginList) && (
+      launch={caps.hasMethod('run.launch') && !needsSignIn(detail) && (
         <Button variant="ghost" className={cn('h-11 min-w-21 font-semibold', agentAction)} aria-label={`Run ${label(detail)}`} onClick={() => run(detail)}><Play />Run</Button>
       )}
       logins={loginList}
@@ -432,7 +433,8 @@ function AgentsPage({ client }: { client: Api }) {
                     )
                   }}
                   primary={primary}
-                  logins={(agent) => (agent.name === loginAgent ? logins.logins ?? undefined : undefined)}
+                  logins={agentLogins}
+                  addedRefused={logins.addedRefused}
                   below={(agent) => agent.name === loginAgent && !detail && notices}
                   returnFocusTo={returnFocusTo}
                 />

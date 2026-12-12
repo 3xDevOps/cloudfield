@@ -12,8 +12,10 @@ import { cn } from '@/lib/utils'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
 /** An added login can run the agent while its default login cannot. */
-export function usable(agent: AgentInfo, logins?: AgentLogin[] | null): boolean {
-  return ready(agent) || (agent.installed === true && !!logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem))
+export function usable(agent: AgentInfo, logins?: AgentLogin[] | null, addedRefused?: string | null): boolean {
+  if (ready(agent)) return true
+  if (!agent.installed || addedRefused) return false
+  return !!logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem)
 }
 
 function facts(agent: AgentInfo): string {
@@ -43,6 +45,7 @@ export function AgentList({
   warning,
   below,
   logins,
+  addedRefused,
   returnFocusTo,
   primary,
 }: {
@@ -64,6 +67,7 @@ export function AgentList({
   below?: (agent: AgentInfo) => ReactNode
   /** The agent's logins, where it keeps added ones. */
   logins?: (agent: AgentInfo) => AgentLogin[] | undefined
+  addedRefused?: string | null
   returnFocusTo?: string
   primary?: string
 }) {
@@ -81,7 +85,7 @@ export function AgentList({
         const glyph = agent.glyph ?? agent.name
         const installed = agent.installed === true
         const shown = logins?.(agent)
-        const available = usable(agent, shown)
+        const available = usable(agent, shown, addedRefused)
         const runnable = available && onRun
         const removable = onRemove && (agent.source === 'member' || installed)
         const setup = canInstall || (installed && agent.source === 'shipped') ? onSetUp : undefined
