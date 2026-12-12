@@ -381,3 +381,34 @@ func TestARunOutIsPassedOverForItsAgentOnly(t *testing.T) {
 		t.Fatalf("after a removal claude's console login measured %v; want the run-out forgotten", got)
 	}
 }
+
+func TestNamedCodexResume(t *testing.T) {
+	w := newLoginWorld(t)
+	ctx := t.Context()
+	member := w.ids["Ada"]
+	login, err := w.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, ID: "lgn-work000000", Agent: "codex", Name: "work", CreatedAt: time.Now()}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{MemberID: member, AccountMemberID: member, HomeMemberID: member, AccountLogin: login.ID, Harness: "codex"}
+	workspaces := []domain.WorkspaceID{w.ws}
+	chosen := run.Account()
+	if got, err := ResolveRunResume(ctx, w.db, member, run, workspaces, nil); err != nil || got != chosen {
+		t.Fatal("did not retain named login")
+	}
+	if _, err := ResolveRunResume(ctx, w.db, w.ids["Lena"], run, workspaces, nil); err == nil {
+		t.Fatal("shared account reached a named login")
+	}
+	def := domain.AccountOf(member)
+	for _, target := range []domain.Account{chosen, def} {
+		if _, err := ResolveRunResume(ctx, w.db, member, run, workspaces, &target); err == nil {
+			t.Fatal("reselected on resume")
+		}
+	}
+	if err = w.db.DeleteAgentLogin(ctx, member, "codex", login.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveRunResume(ctx, w.db, member, run, workspaces, nil); err == nil {
+		t.Fatal("missing login fell back")
+	}
+}

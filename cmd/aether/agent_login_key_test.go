@@ -17,7 +17,9 @@ func TestCodexKeyCLI(t *testing.T) {
 	check := &fakeReply{result: struct{}{}}
 	list := &fakeReply{}
 	subs := fakeLinkedServer(t, map[string]*fakeReply{
-		protocol.MethodAgentList: list, protocol.MethodAgentLoginAPIKey: save, protocol.MethodAgentLoginCheck: check,
+		protocol.MethodServerInfo:     {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureLogins, protocol.FeatureCodexLogins}}},
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "codex", Logins: []protocol.AgentLogin{{ID: "lgn-work", Name: "work"}}}},
+		protocol.MethodAgentList:      list, protocol.MethodAgentLoginAPIKey: save, protocol.MethodAgentLoginCheck: check,
 	})
 	old := os.Stdin
 	defer func() { os.Stdin = old }()
@@ -35,7 +37,7 @@ func TestCodexKeyCLI(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"codex", "--with-api-key=" + key}, {"codex", "--with-api-key", key}, {"codex", "--with-api-key", "--" + key},
-		{"codex", "--replace"}, {"claude", "--with-api-key"}, {"codex", "--with-api-key", "--as", "work"}, {"codex", "--with-api-key", "--console"},
+		{"codex", "--replace"}, {"claude", "--with-api-key"}, {"codex", "--with-api-key", "--as", "default"}, {"codex", "--with-api-key", "--console"},
 	} {
 		if err := agentLogin(args); err == nil || strings.Contains(err.Error(), key) {
 			t.Fatal("invalid flags accepted or input echoed")
@@ -67,6 +69,17 @@ func TestCodexKeyCLI(t *testing.T) {
 	if json.Unmarshal(save.params(), &p) != nil || p.APIKey != key || p.Agent != "codex" || !p.Replace || check.params() == nil {
 		t.Fatal("wrong key request")
 	}
+	for _, replace := range []bool{false, true} {
+		args := []string{"codex", "--as", "work", "--with-api-key"}
+		if replace {
+			args = append(args, "--replace")
+		}
+		out, err = login(key, args...)
+		p = protocol.AgentLoginAPIKeyParams{}
+		if err != nil || strings.Contains(out, key) || json.Unmarshal(save.params(), &p) != nil || p.APIKey != key || p.Replace != replace || replace && (p.LoginID != "lgn-work" || p.Name != "") || !replace && (p.Name != "work" || p.LoginID != "") {
+			t.Fatal("wrong named key request or leaked input")
+		}
+	}
 	if slices.Contains(subs(), protocol.SubsystemTerminal) {
 		t.Fatal("key sign-in opened a terminal")
 	}
@@ -95,5 +108,21 @@ func TestCodexKeyBillingHelp(t *testing.T) {
 	hint := loginHint(protocol.AgentInfo{Name: "codex", APIKeyLogin: true})
 	if !strings.Contains(hint, "CODEX_API_KEY overrides") {
 		t.Error("Codex login hint omits the billing override")
+	}
+}
+
+func TestNamedCodexOldServer(t *testing.T) {
+	save, add := &fakeReply{}, &fakeReply{}
+	subs := fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodServerInfo:       {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureLogins}}},
+		protocol.MethodAgentLoginAPIKey: save, protocol.MethodAgentLoginAdd: add,
+	})
+	for _, args := range [][]string{{"codex", "--as", "work"}, {"codex", "--as", "work", "--with-api-key", "--replace"}, {"codex", "--attach", "lgn-signin0000"}} {
+		if err := agentLogin(args); err == nil || !strings.Contains(err.Error(), protocol.FeatureCodexLogins) {
+			t.Fatalf("old server: %v", err)
+		}
+	}
+	if save.params() != nil || add.params() != nil || slices.Contains(subs(), protocol.SubsystemTerminal) {
+		t.Fatal("attempted sign-in on old server")
 	}
 }

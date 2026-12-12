@@ -379,7 +379,7 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		return fmt.Errorf("%w: %w: %s; start a new conversation instead", ErrInvalidTransition, errNoReturn, why)
 	}
 	s.mu.Lock()
-	cid := entry.containerID
+	cid, home := entry.containerID, entry.home
 	s.mu.Unlock()
 	job, err := s.terminalJob(ctx, cid)
 	switch {
@@ -387,6 +387,9 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		return err
 	case job != "":
 		return fmt.Errorf("%w: %s runs in the agent's terminal, and starting the agent would end it; quit it there first", ErrInvalidTransition, job)
+	}
+	if err = s.checkMountedCodex(ctx, run, cid, home); err != nil {
+		return err
 	}
 	sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid, session: session}
 	open, nonce, reporter, idleWake, err := sw.writeTerminal(ctx, func(model, effort string) []string {

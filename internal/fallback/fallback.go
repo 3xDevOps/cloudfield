@@ -461,7 +461,7 @@ func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, r
 // login alone. added reports whether member keeps an added login.
 func accountLogins(ctx context.Context, st store.Store, launcher, member domain.MemberID, harness string) (logins []domain.Account, added bool, err error) {
 	rows, err := st.ListAgentLogins(ctx, member, harness)
-	if err != nil || len(rows) == 0 {
+	if err != nil || len(rows) == 0 || harness == "codex" {
 		return []domain.Account{domain.AccountOf(member)}, false, err
 	}
 	var out []domain.Account
@@ -653,6 +653,12 @@ var (
 // the member whose home it mounts, as the build checks. A refusal of the
 // recorded login lists the logins a resume may name in its place.
 func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID, chosen *domain.Account) (domain.Account, error) {
+	if run.Harness == "codex" && (run.AccountLogin.Added() || chosen != nil && chosen.Login.Added()) {
+		if chosen != nil {
+			return run.Account(), fmt.Errorf("%w: select a named Codex login only on a new session", permissions.ErrDenied)
+		}
+		return run.Account(), resumeLoginUse(ctx, st, actor, run, run.Account(), workspaces)
+	}
 	if chosen != nil {
 		return *chosen, resumeLoginUse(ctx, st, actor, run, *chosen, workspaces)
 	}
@@ -679,6 +685,9 @@ func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID
 			logins = []domain.AgentLogin{{ID: domain.DefaultLogin}}
 		}
 		for _, login := range logins {
+			if run.Harness == "codex" && login.ID.Added() {
+				continue
+			}
 			account := domain.AccountOf(member)
 			name := account.String()
 			if login.ID.Added() {

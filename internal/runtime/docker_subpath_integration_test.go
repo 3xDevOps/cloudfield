@@ -764,3 +764,59 @@ func TestDockerSubpathVolumeOutlivesItsContainer(t *testing.T) {
 	}
 	wantHostTree(t, h.owner, map[string]string{loginRel: "owner-login"})
 }
+
+func TestNamedCodexDockerHomes(t *testing.T) {
+	d := newSubpathDocker(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	if _, err := d.cli.ImageInspect(ctx, testImage); err != nil {
+		t.Fatalf("need local image %s: %v", testImage, err)
+	}
+	h := newSubpathHomes(t)
+	const target = "/root/.codex"
+	const marker = ".codex/selected"
+	writeTree(t, h.launcher, map[string]string{marker: "default"})
+	for _, base := range []string{h.owner, h.victim} {
+		subpathVolume(t, d, base)
+		writeTree(t, base, map[string]string{marker: filepath.Base(base)})
+	}
+	launch := func(base string) ID {
+		spec := subpathSpec("codex", h.home(), Mount{HostPath: base, Subpath: ".codex", ContainerPath: target})
+		spec.Env = map[string]string{"HOME": "/root", "CODEX_HOME": target}
+		id := createContainer(t, d, spec)
+		if err := d.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.CheckCodexHome(ctx, id, base, target); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b, again := launch(h.owner), launch(h.victim), launch(h.owner)
+	if err := d.CheckCodexHome(ctx, a, h.victim, target); err == nil {
+		t.Fatal("wrong mount accepted")
+	}
+	mustSh(t, d, a, `cd "$CODEX_HOME" && echo -n replaced > new && mv -f new selected`)
+	wantContent(t, d, again, target+"/selected", "replaced")
+	wantContent(t, d, b, target+"/selected", filepath.Base(h.victim))
+	if readHost(t, filepath.Join(h.launcher, marker)) != "default" {
+		t.Fatal("default changed")
+	}
+	lock, err := os.Create(filepath.Join(h.owner, ".codex", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []ID{a, again} {
+		if code, _ := sh(t, d, id, `exec 9< "$CODEX_HOME/lock"; flock -n 9`); code != 1 {
+			t.Fatalf("shared flock conflict exit %d", code)
+		}
+	}
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	mustSh(t, d, again, `exec 9< "$CODEX_HOME/lock"; flock -n 9`)
+}

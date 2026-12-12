@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -20,7 +21,7 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 	}
 	p, perr := decodeLaunchParams[protocol.AgentLoginAPIKeyParams](raw)
 	if perr != nil || p.Agent != "codex" {
-		return nil, invalidParams("agent.login.api_key requires agent codex and api_key for your own default login")
+		return nil, invalidParams("agent.login.api_key requires agent codex and api_key for your own login")
 	}
 	if err := protocol.ValidateCodexAPIKey(p.APIKey); err != nil {
 		return nil, invalidParams(err.Error())
@@ -28,10 +29,31 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 	if s.cfg.Homes == nil || s.cfg.LoginSignIns == nil || !s.cfg.LoginSignIns.SupportsCodexAPIKey() {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server does not support API key sign-in for the shipped Codex agent"}
 	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, invalidParams("invalid key request")
+	}
+	for field := range fields {
+		if strings.EqualFold(field, "name") && p.Name == "" || strings.EqualFold(field, "login_id") && p.LoginID == "" {
+			return nil, invalidParams("a named Codex login needs a non-empty name or login_id")
+		}
+	}
+	named := p.Name != "" || p.LoginID != ""
+	if named {
+		if p.Replace != (p.LoginID != "") || (p.Name != "") == p.Replace || p.LoginID == string(domain.DefaultLogin) {
+			return nil, invalidParams("use name to add a login or login_id with replace to replace it")
+		}
+		if !p.Replace && domain.ValidateLoginName(p.Name) != nil {
+			return nil, invalidParams("invalid Codex login name")
+		}
+		if s.cfg.Logins == nil {
+			return nil, errNoAddedLogins
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	s.authorizationMu.Lock()
-	perr = s.checkCodexKey(ctx, member)
+	perr = s.checkCodexKey(ctx, member, named)
 	s.authorizationMu.Unlock()
 	if perr != nil {
 		return nil, perr
@@ -43,6 +65,23 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 	}
 	if !installed {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "install Codex first with cloudfield agent add codex"}
+	}
+	if named {
+		if p.Replace {
+			rows, perr := s.agentLoginCaller(ctx, member, p.Agent)
+			if perr != nil {
+				return nil, perr
+			}
+			if _, perr = addedLogin(rows, p.LoginID); perr != nil {
+				return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "no such named Codex login"}
+			}
+		}
+		login, err := s.cfg.LoginSignIns.SignInCodexKey(ctx, member, p.Name, domain.LoginID(p.LoginID), p.APIKey)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		noteChange(ctx)
+		return s.agentLoginWire(login), nil
 	}
 	previous, err := s.cfg.Homes.ReadExistingCredential(member, signinfile.CodexFile, signInFileLimit)
 	if err != nil {
@@ -60,7 +99,7 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	defer s.cfg.LoginSignIns.LockLogins(member)()
-	if perr := s.checkCodexKey(ctx, member); perr != nil {
+	if perr := s.checkCodexKey(ctx, member, named); perr != nil {
 		return nil, perr
 	}
 	if err := s.cfg.Homes.SaveCodexLogin(member, previous, data); err != nil {
@@ -73,12 +112,15 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 	return struct{}{}, nil
 }
 
-func (s *Server) checkCodexKey(ctx context.Context, member domain.MemberID) *protocol.Error {
+func (s *Server) checkCodexKey(ctx context.Context, member domain.MemberID, named bool) *protocol.Error {
 	if err := s.checkMember(ctx, member); err != nil {
 		return rpcError(err)
 	}
 	if perr := s.mayLaunch(ctx, member, protocol.MethodAgentLoginAPIKey); perr != nil {
 		return perr
+	}
+	if named {
+		return nil
 	}
 	grantees, err := s.cfg.Store.ListAccountGrantees(ctx, member)
 	if err != nil {

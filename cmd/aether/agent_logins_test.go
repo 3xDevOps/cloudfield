@@ -122,8 +122,8 @@ func TestAgentLoginRefusesAnEmptyAs(t *testing.T) {
 
 func TestAgentLoginRefusesAddedLoginsOfAnotherAgentBeforeConnecting(t *testing.T) {
 	unlinked(t)
-	for _, args := range [][]string{{"codex", "--as", "work"}, {"codex", "--attach", "lgn-test1"}} {
-		if err := agentLogin(args); err == nil || err.Error() != named("only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login") {
+	for _, args := range [][]string{{"pi", "--as", "work"}, {"pi", "--attach", "lgn-test1"}} {
+		if err := agentLogin(args); err == nil || err.Error() != named("only Claude Code and Codex keep added logins, so pi has none; cloudfield agent login pi signs in its one login") {
 			t.Errorf("agentLogin(%q) = %v; want the refusal before any connection", args, err)
 		}
 	}
@@ -333,7 +333,7 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 			t.Errorf("agentLogin(%q) = %v; want it parsed and on its way to the server", args, err)
 		}
 	}
-	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login <name> --attach <login-id>")) {
+	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login codex --as <login> [--with-api-key] [--replace]\n       cloudfield agent login <name> --attach <login-id>")) {
 		t.Errorf("agentLogin without an agent = %v; want the usage", err)
 	}
 }
@@ -763,8 +763,8 @@ func TestPrintedSignInCommandsQuoteTheirValues(t *testing.T) {
 	for args, want := range map[string]string{
 		"two words|--as=":            named("--as needs a name: cloudfield agent login 'two words' --as <name>"),
 		"two words|--attach=":        named("--attach needs the login id cloudfield agent login 'two words' --as printed"),
-		"two words|--as=work":        named("only Claude Code keeps added logins, so two words has none; cloudfield agent login 'two words' signs in its one login"),
-		"claude;true|--attach=lgn-x": named("only Claude Code keeps added logins, so claude;true has none; cloudfield agent login 'claude;true' signs in its one login"),
+		"two words|--as=work":        named("only Claude Code and Codex keep added logins, so two words has none; cloudfield agent login 'two words' signs in its one login"),
+		"claude;true|--attach=lgn-x": named("only Claude Code and Codex keep added logins, so claude;true has none; cloudfield agent login 'claude;true' signs in its one login"),
 	} {
 		if err := agentLogin(strings.Split(args, "|")); err == nil || err.Error() != want {
 			t.Errorf("agentLogin(%q) = %v; want %q", args, err, want)
@@ -775,7 +775,7 @@ func TestPrintedSignInCommandsQuoteTheirValues(t *testing.T) {
 func TestAgentLoginRefusesADashBeforeConnecting(t *testing.T) {
 	unlinked(t)
 	for _, args := range [][]string{{"claude", "--"}, {"-"}, {"--", "claude"}} {
-		if err := agentLogin(args); err == nil || err.Error() != named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login <name> --attach <login-id>") {
+		if err := agentLogin(args); err == nil || err.Error() != named("usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login codex --as <login> [--with-api-key] [--replace]\n       cloudfield agent login <name> --attach <login-id>") {
 			t.Errorf("agentLogin(%q) = %v; want the usage, as before --as", args, err)
 		}
 	}
@@ -920,7 +920,7 @@ func TestRemoveLoginAsksBeforeRemoving(t *testing.T) {
 		remove := &fakeReply{}
 		c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginRemove: remove})
 		var out bytes.Buffer
-		err := removeLoginOf(c, logins, "work", tc.yes, strings.NewReader(tc.answer), &out)
+		err := removeLoginOf(c, logins, "claude", "work", tc.yes, strings.NewReader(tc.answer), &out)
 		if (err == nil) != (tc.err == "") || (err != nil && err.Error() != tc.err) {
 			t.Errorf("answer %q, --yes %v: err = %v, want %q", tc.answer, tc.yes, err, tc.err)
 		}
@@ -950,13 +950,13 @@ func TestRemoveLoginWithoutATerminalNeedsYes(t *testing.T) {
 // A lone --yes names no login, and the default login is the server's to
 // refuse: neither is asked about.
 func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
-	if err := removeLogin([]string{"--yes"}); err == nil || err.Error() != named("usage: cloudfield agent logins remove <login> [--yes]") {
+	if err := removeLogin([]string{"--yes"}); err == nil || err.Error() != named("usage: cloudfield agent logins remove <login> [--agent codex] [--yes]") {
 		t.Fatalf("removeLogin --yes = %v; want the usage", err)
 	}
 	remove := &fakeReply{}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginRemove: remove})
 	var out bytes.Buffer
-	if err := removeLoginOf(c, []protocol.AgentLogin{{ID: "default", Name: "default"}}, "default", false, strings.NewReader(""), &out); err != nil {
+	if err := removeLoginOf(c, []protocol.AgentLogin{{ID: "default", Name: "default"}}, "claude", "default", false, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "[y/N]") || remove.params() == nil {

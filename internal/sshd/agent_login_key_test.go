@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -15,11 +16,27 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+type namedKeySeam struct {
+	codexKeySeam
+	calls int
+}
+
+func (s *namedKeySeam) SignInCodexKey(_ context.Context, member domain.MemberID, name string, replace domain.LoginID, key string) (domain.AgentLogin, error) {
+	s.calls++
+	if key != "invented" || (name != "work" || replace != "") && (replace != "lgn-work000000" || name != "") {
+		return domain.AgentLogin{}, errors.New("wrong named login")
+	}
+	return domain.AgentLogin{MemberID: member, Agent: "codex", Name: "work", ID: "lgn-work000000"}, nil
+}
+
 type codexKeySeam struct {
 	fakeLoginSignIns
 	stage func()
 }
 
+func (*fakeLoginSignIns) SignInCodexKey(context.Context, domain.MemberID, string, domain.LoginID, string) (domain.AgentLogin, error) {
+	panic("unexpected named key login")
+}
 func (*fakeLoginSignIns) SupportsCodexAPIKey() bool { return false }
 func (*codexKeySeam) SupportsCodexAPIKey() bool     { return true }
 func (f *codexKeySeam) StageCodexAPIKey(_ context.Context, _ domain.MemberID, key string) ([]byte, error) {
@@ -79,6 +96,74 @@ func TestCodexKeyInPersonOnly(t *testing.T) {
 				t.Fatalf("wrong api_key_login on %s", a.Name)
 			}
 		}
+	}
+}
+
+func TestNamedCodexKeyWire(t *testing.T) {
+	e := newLoginEnv(t)
+	member := e.member.ID
+	home, err := e.srv.cfg.Homes.Path(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, home, ".local/bin/codex", "fixture")
+	if err = os.Chmod(filepath.Join(home, ".local/bin/codex"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	seam := &namedKeySeam{}
+	e.srv.cfg.LoginSignIns = seam
+	local := e.srv.Local(member)
+	ctx := t.Context()
+	for _, extra := range []string{`"name":null`, `"name":""`, `"login_id":"","replace":true`, `"login_id":"default","replace":true`, `"name":"work","replace":true`, `"login_id":"missing","replace":true`, `"login_id":"lgn-work000000","replace":true,"name":"work"`} {
+		raw := json.RawMessage(`{"agent":"codex","api_key":"invented",` + extra + `}`)
+		if _, perr := local.Call(ctx, protocol.MethodAgentLoginAPIKey, raw); perr == nil || strings.Contains(perr.Message, "invented") {
+			t.Fatal("unsafe key request")
+		}
+	}
+	if seam.calls != 0 {
+		t.Fatal("invalid target reached sign-in")
+	}
+	const id = "lgn-work000000"
+	dir, err := e.logins.Add(member, "codex", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, dir, ".codex/auth.json", `{"OPENAI_API_KEY":"invented"}`)
+	identity, err := e.logins.Inspect(member, "codex", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.logins.Settle(member, "codex", id, identity); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []protocol.AgentLoginAPIKeyParams{{Agent: "codex", Name: "work", APIKey: "invented"}, {Agent: "codex", LoginID: id, Replace: true, APIKey: "invented"}} {
+		if p.Replace {
+			if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "codex", ID: id, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, _ := json.Marshal(p)
+		// The strict decoder used before named logins must refuse either shape.
+		type priorRequest struct {
+			Agent       string `json:"agent"`
+			APIKey      string `json:"api_key"`
+			Replace     bool   `json:"replace"`
+			GatewayLink string `json:"gateway_link"`
+		}
+		if _, perr := decodeLaunchParams[priorRequest](raw); perr == nil {
+			t.Fatal("old server would save the default")
+		}
+		out, perr := local.Call(ctx, protocol.MethodAgentLoginAPIKey, raw)
+		var result protocol.AgentLogin
+		if perr != nil || json.Unmarshal(out, &result) != nil || result.ID != id || !result.PerUse || strings.Contains(string(out), "invented") {
+			t.Fatal("incorrect key result")
+		}
+	}
+	if seam.calls != 2 {
+		t.Fatal("wrong key sign-in count")
+	}
+	if got, err := e.srv.cfg.Homes.ReadExistingCredential(member, signinfile.CodexFile, signInFileLimit); err != nil || len(got) != 0 {
+		t.Fatal("default was written")
 	}
 }
 

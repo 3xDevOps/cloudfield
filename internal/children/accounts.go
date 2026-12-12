@@ -57,6 +57,9 @@ func (s *Service) choices(ctx context.Context, p *policy) ([]protocol.ChildChoic
 		}
 		for i, c := range list {
 			switch {
+			case c.Harness == "codex" && p.parent.Harness == "codex" && p.parent.AccountLogin.Added() && account != p.owner:
+				list[i].Status, list[i].Detail = choiceOff, "a Codex subsession must keep its parent's named login"
+				continue
 			case c.Status == choiceNotInstalled:
 				continue
 			case p.settings.Off.Covers(c.Harness, account):
@@ -245,6 +248,11 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	account := p.owner
 	var login domain.LoginID
 	switch {
+	case req.Harness == "codex" && p.parent.Harness == "codex" && p.parent.AccountLogin.Added():
+		if req.AccountMemberID != "" && req.AccountMemberID != string(p.owner) || p.parent.AccountMember() != p.owner {
+			return launchSpec{}, denied("a Codex subsession must keep its parent's named login")
+		}
+		login = p.parent.AccountLogin
 	case req.AccountMemberID != "":
 		account = domain.MemberID(req.AccountMemberID)
 	case req.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner:
@@ -275,6 +283,9 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 		return launchSpec{}, denied("%s", c.Detail)
 	}
 	spec := launchSpec{harness: req.Harness, account: account, login: login, mode: mode, model: req.Model, fallback: p.parent.Fallback}
+	if spec.harness == "codex" && spec.login.Added() {
+		spec.fallback = domain.AccountFallback{Disabled: true}
+	}
 	defaultMode, err := s.cfg.Runs.DefaultMode(ctx, p.owner, spec.account, spec.harness)
 	if err != nil {
 		return launchSpec{}, invalid("agent %q: %s; %s subsession options lists the agents", req.Harness, err.Error(), s.cfg.Runs.RunCLI(ctx, p.parent.ID))
@@ -289,7 +300,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	}
 	// Where the account's owner keeps logins, the default login's files
 	// decide nothing: a subsession is refused only when no login serves it.
-	if keeps {
+	if keeps || req.Harness == "codex" && login.Added() {
 		if _, err := s.cfg.Runs.ChildLogin(ctx, p.parent.WorkspaceID, p.owner, account, login, req.Harness, spec.mode, p.parent.Permission); err != nil {
 			return launchSpec{}, denied("%s", err.Error())
 		}

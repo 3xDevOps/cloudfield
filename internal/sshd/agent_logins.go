@@ -38,6 +38,7 @@ func init() {
 // own; the scheduler implements it beside RunController.
 type LoginSignIns interface {
 	SupportsCodexAPIKey() bool
+	SignInCodexKey(ctx context.Context, member domain.MemberID, name string, replace domain.LoginID, key string) (domain.AgentLogin, error)
 	StageCodexAPIKey(ctx context.Context, member domain.MemberID, key string) ([]byte, error)
 	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error)
 	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error)
@@ -84,8 +85,11 @@ func (s *Server) loginSignIns() (LoginSignIns, *protocol.Error) {
 // agentLoginCaller checks the caller and the agent, and returns the
 // caller's logins of it.
 func (s *Server) agentLoginCaller(ctx context.Context, member domain.MemberID, agent string) ([]domain.AgentLogin, *protocol.Error) {
-	if agent != "claude" {
-		return nil, invalidParams("agent must be claude: only Claude Code keeps added logins")
+	if agent != "claude" && agent != "codex" {
+		return nil, invalidParams("agent must be claude or codex")
+	}
+	if agent == "codex" && !signInsInPerson(ctx) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "only the owner can manage named Codex logins"}
 	}
 	if err := s.checkMember(ctx, member); err != nil {
 		return nil, rpcError(err)
@@ -132,7 +136,7 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	out.ShareNew = shareNew
+	out.ShareNew = p.Agent != "codex" && shareNew
 	if s.cfg.LoginSignIns != nil {
 		out.AddedRefused = s.cfg.LoginSignIns.AddedLoginsRefusal(ctx, member, p.Agent)
 	}
@@ -191,7 +195,7 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr := signInInPerson(ctx, protocol.MethodAgentLoginAdd); perr != nil {
 		return nil, perr
 	}
-	p, perr := decodeParams[protocol.AgentLoginAddParams](raw)
+	p, perr := decodeLaunchParams[protocol.AgentLoginAddParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
@@ -205,6 +209,9 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	}
 	if perr = s.mayLaunch(ctx, member, protocol.MethodAgentLoginAdd); perr != nil {
 		return nil, perr
+	}
+	if p.Agent == "codex" && (p.Console || p.Shared != nil || p.Replace != "" && p.Name != "") {
+		return nil, invalidParams("a private Codex login takes name or replace, without shared or console")
 	}
 	var replaced domain.AgentLogin
 	switch {
@@ -233,6 +240,8 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	var err error
 	if replaced.ID != "" {
 		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, p.Console, audit(MethodAgentLoginReplaced))
+	} else if p.Agent == "codex" {
+		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, false, false, audit(MethodAgentLoginAdded))
 	} else {
 		var shared bool
 		if p.Shared != nil {
@@ -398,7 +407,7 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 	if perr != nil {
 		return nil, perr
 	}
-	if s.cfg.Logins == nil {
+	if s.cfg.Logins == nil || p.Agent == "codex" && s.cfg.LoginSignIns == nil {
 		return nil, errNoAddedLogins
 	}
 	s.authorizationMu.Lock()
@@ -454,6 +463,9 @@ func (s *Server) agentLoginOrder(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
+	if p.Agent == "codex" {
+		return nil, invalidParams("named Codex logins are private and explicit only")
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr
@@ -485,6 +497,9 @@ func (s *Server) agentLoginAutomatic(ctx context.Context, member domain.MemberID
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
+	if p.Agent == "codex" {
+		return nil, invalidParams("named Codex logins are private and explicit only")
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr
@@ -523,13 +538,22 @@ func (s *Server) launchLogin(ctx context.Context, workspace domain.WorkspaceID, 
 		if domain.LoginID(named) == domain.DefaultLogin {
 			return "", nil
 		}
+		if harness == "codex" {
+			signIns, perr := s.loginSignIns()
+			if perr != nil {
+				return "", perr
+			}
+			if refusal := signIns.AddedLoginsRefusal(ctx, member, harness); refusal != "" {
+				return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal}
+			}
+		}
 		login, perr := addedLogin(logins, named)
 		if perr != nil {
 			return "", perr
 		}
 		return login.ID, nil
 	}
-	if len(logins) == 0 {
+	if harness == "codex" || len(logins) == 0 {
 		return "", nil
 	}
 	login, err := s.cfg.Runs.StartLogin(ctx, workspace, member, account, harness, mode, permission)
@@ -608,6 +632,9 @@ func (s *Server) agentLoginShare(ctx context.Context, member domain.MemberID, ra
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
+	if p.Agent == "codex" {
+		return nil, invalidParams("named Codex logins are private and explicit only")
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr

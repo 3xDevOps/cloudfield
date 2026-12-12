@@ -13,8 +13,12 @@ import (
 
 const codexExecBilling = "In Background codex exec, CODEX_API_KEY overrides the saved login."
 
-func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool) error {
-	agent, found, err := lookupAgent(c, "codex")
+func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool, name string) error {
+	added := ""
+	if name != "" {
+		added = "--as"
+	}
+	agent, found, err := loginAgent(c, "codex", added)
 	if err != nil {
 		return err
 	}
@@ -24,15 +28,29 @@ func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool)
 	if !agent.Installed {
 		return errors.New(named("install Codex first with cloudfield agent add codex"))
 	}
-	if agent.LoginFound != nil && *agent.LoginFound && !replace {
-		return errors.New(named("a Codex login is already saved. Saving an API key replaces it across all workspaces. To continue, run cloudfield agent login codex --with-api-key --replace"))
+	params := protocol.AgentLoginAPIKeyParams{Agent: "codex", Name: name, Replace: replace}
+	if name != "" && replace {
+		id, err := launchLogin(c, "", "codex", "", name)
+		if err != nil {
+			return err
+		}
+		params.Name, params.LoginID = "", id
 	}
-	if err = checkDefaultSignIn(c, agent); err != nil {
-		return err
+	if name == "" {
+		if agent.LoginFound != nil && *agent.LoginFound && !replace {
+			return errors.New(named("a Codex login is already saved. Saving an API key replaces it across all workspaces. To continue, run cloudfield agent login codex --with-api-key --replace"))
+		}
+		if err = checkDefaultSignIn(c, agent); err != nil {
+			return err
+		}
 	}
 	var raw []byte
 	if fd := int(in.Fd()); term.IsTerminal(fd) {
-		fmt.Fprintln(os.Stderr, "API usage is billed separately. Sharing your account later can expose this key to teammates.", codexExecBilling)
+		if name != "" {
+			fmt.Fprintln(os.Stderr, "This named Codex login is billed per use.")
+		} else {
+			fmt.Fprintln(os.Stderr, "API usage is billed separately. Sharing your account later can expose this key to teammates.", codexExecBilling)
+		}
 		if _, err = fmt.Fprint(os.Stderr, "OpenAI API key (input hidden) > "); err != nil {
 			return err
 		}
@@ -49,11 +67,15 @@ func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool)
 	if err = protocol.ValidateCodexAPIKey(key); err != nil {
 		return err
 	}
-	p := protocol.AgentLoginAPIKeyParams{Agent: "codex", APIKey: key, Replace: replace}
-	if err = c.Call(protocol.MethodAgentLoginAPIKey, p, nil); err != nil {
+	params.APIKey = key
+	if err = c.Call(protocol.MethodAgentLoginAPIKey, params, nil); err != nil {
 		if strings.Contains(err.Error(), key) {
 			return errors.New("the server failed to save the Codex API key")
 		}
+		return err
+	}
+	if name != "" {
+		_, err = fmt.Fprintf(out, named("Saved Codex API key for %s. Access is unverified. Start a session with cloudfield session --agent codex --login %s\n"), name, name)
 		return err
 	}
 	_, err = fmt.Fprintln(out, "Codex API key saved. OpenAI has not verified it. Only a successful request using the saved key confirms access.", codexExecBilling)

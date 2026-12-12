@@ -1,0 +1,219 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+type codexHomeRuntime interface {
+	subpathAPIChecker
+	CheckCodexHome(context.Context, runtime.ID, string, string) error
+}
+
+func (s *Scheduler) codexLoginRuntime(ctx context.Context) error {
+	rt, ok := s.cfg.Runtime.(codexHomeRuntime)
+	_, custom := s.harnesses["codex"]
+	if !ok || custom || s.sessionVMs() || s.cfg.Homes == nil || s.cfg.Logins == nil {
+		return ErrNoAddedLogins
+	}
+	return rt.CheckSubpathAPI(ctx)
+}
+
+func (s *Scheduler) codexReplaceReady(ctx context.Context, member domain.MemberID, id domain.LoginID, kind string) error {
+	identity, err := s.cfg.Logins.Identity(member, "codex", id)
+	if err != nil {
+		return err
+	}
+	if identity.Kind != kind {
+		return fmt.Errorf("%w: replace a named Codex login with the same sign-in method", store.ErrConflict)
+	}
+	account := domain.Account{Member: member, Login: id}
+	if _, err := s.cfg.Logins.CodexConfig(account); err != nil {
+		return err
+	}
+	used, err := s.LoginInUse(ctx, account, "codex")
+	if err != nil {
+		return err
+	}
+	if len(used) != 0 {
+		return fmt.Errorf("%w: Codex login %s is in use by a session or retained sandbox", store.ErrConflict, id)
+	}
+	return nil
+}
+
+func (s *Scheduler) SignInCodexKey(ctx context.Context, member domain.MemberID, name string, replace domain.LoginID, key string) (domain.AgentLogin, error) {
+	if err := s.refuseAddedLogins(ctx, member, "codex"); err != nil {
+		return domain.AgentLogin{}, err
+	}
+	if replace.Added() {
+		if err := s.codexReplaceReady(ctx, member, replace, memberhome.LoginAPIKey); err != nil {
+			return domain.AgentLogin{}, err
+		}
+	} else if err := domain.ValidateLoginName(name); err != nil {
+		return domain.AgentLogin{}, err
+	}
+	sign := &loginSignIn{member: member, agent: "codex", name: name, replaces: replace, apiKey: true}
+	id, err := s.beginLoginSignIn(sign)
+	if err != nil {
+		return domain.AgentLogin{}, err
+	}
+	_, err = s.startSignInContainer(ctx, sign, 0, 0, key)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	err = errors.Join(err, s.cleanUpSignIn(cleanup, sign))
+	if err == nil {
+		err = s.signInGoes(ctx, sign)
+	}
+	if err == nil {
+		var data []byte
+		data, err = s.cfg.Logins.ReadCredential(member, "codex", id, 128<<10)
+		if err == nil {
+			err = verifyCodexKey(data, key)
+		}
+	}
+	var login domain.AgentLogin
+	if err == nil {
+		login, err = s.settleLoginSignIn(ctx, sign)
+	}
+	s.endLoginSignIn(sign, login, err)
+	return login, err
+}
+
+func (s *Scheduler) settleCodex(ctx context.Context, sign *loginSignIn, identity memberhome.LoginIdentity) (domain.AgentLogin, error) {
+	kind := memberhome.LoginSubscription
+	if sign.apiKey {
+		kind = memberhome.LoginAPIKey
+	}
+	if identity.Kind != kind {
+		return domain.AgentLogin{}, errors.New("Codex did not save the requested login in auth.json")
+	}
+	defer s.LockLogins(sign.member)()
+	if _, err := s.cfg.Logins.CodexConfig(domain.Account{Member: sign.member, Login: sign.id}); err != nil {
+		return domain.AgentLogin{}, err
+	}
+	if sign.replaces.Added() {
+		rows, err := s.cfg.Store.ListAgentLogins(ctx, sign.member, "codex")
+		if err != nil {
+			return domain.AgentLogin{}, err
+		}
+		login, recorded, err := s.replaceable(sign, identity, rows)
+		if err != nil {
+			return domain.AgentLogin{}, err
+		}
+		if !sign.apiKey && recorded != identity {
+			return domain.AgentLogin{}, errors.New("this is a different ChatGPT account, add it under another name")
+		}
+		if err = s.codexReplaceReady(ctx, sign.member, login.ID, kind); err != nil {
+			return domain.AgentLogin{}, err
+		}
+		if err = s.RemoveLoginVolume(ctx, sign.member, "codex", login.ID); err != nil {
+			return domain.AgentLogin{}, err
+		}
+		if err = s.cfg.Logins.ReplaceCodex(sign.member, sign.id, login.ID, identity); err != nil {
+			return domain.AgentLogin{}, err
+		}
+		return login, nil
+	}
+	if err := s.cfg.Logins.Settle(sign.member, "codex", sign.id, identity); err != nil {
+		return domain.AgentLogin{}, err
+	}
+	return s.cfg.Store.AddAgentLogin(ctx, domain.AgentLogin{MemberID: sign.member, Agent: "codex", ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC()}, "")
+}
+
+func codexConflict(env map[string]string) string {
+	for _, key := range []string{"CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_SQLITE_HOME", "CODEX_AUTH_JSON", "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_LOGIN_BASE_URL"} {
+		if env[key] != "" {
+			return key + " conflicts with the named Codex login"
+		}
+	}
+	return ""
+}
+
+func (s *Scheduler) checkCodexPlan(run *domain.Run, env map[string]string, purpose EnvironmentPurpose) error {
+	if conflict := codexConflict(env); conflict != "" {
+		return EnvironmentPays(run.AccountLogin, conflict)
+	}
+	if _, err := s.cfg.Logins.CodexConfig(run.Account()); err != nil {
+		return err
+	}
+	if purpose == EnvironmentPurposeLogin {
+		return nil
+	}
+	problem, err := AddedLoginProblem(s.cfg.Logins, run.Account(), "codex")
+	if err != nil {
+		return err
+	}
+	if problem != "" {
+		return fmt.Errorf("%w: %s", ErrSignedOut, problem)
+	}
+	return nil
+}
+
+func (s *Scheduler) checkCodexSelection(ctx context.Context, member domain.MemberID, account domain.Account, workspace domain.WorkspaceID, permission domain.Permission, except domain.RunID) error {
+	if err := s.checkCodexSource(ctx, member, account, workspace, permission); err != nil {
+		return err
+	}
+	return s.codexAvailable(ctx, account, except)
+}
+
+func (s *Scheduler) checkCodexSource(ctx context.Context, member domain.MemberID, account domain.Account, workspace domain.WorkspaceID, permission domain.Permission) error {
+	if member != account.Member || permission != "" && permission != domain.PermissionDefault && permission != domain.PermissionRoot {
+		return errors.New("a named Codex login requires its owner's Default or Root session")
+	}
+	if err := s.checkAddedLogin(ctx, member, account, "codex", false); err != nil {
+		return err
+	}
+	profile, _ := harness.Lookup("codex")
+	env, err := s.workspaceVariables(ctx, workspace, profile)
+	if err != nil {
+		return err
+	}
+	if conflict := codexConflict(env); conflict != "" {
+		return EnvironmentPays(account.Login, conflict)
+	}
+	_, err = s.cfg.Logins.CodexConfig(account)
+	return err
+}
+
+// Codex locks the commit of refreshed tokens, not their redemption.
+func (s *Scheduler) codexAvailable(ctx context.Context, account domain.Account, except domain.RunID) error {
+	identity, err := s.cfg.Logins.Identity(account.Member, "codex", account.Login)
+	if err != nil || identity.PerUse() {
+		return err
+	}
+	used, err := s.LoginInUse(ctx, account, "codex")
+	if err != nil {
+		return err
+	}
+	delete(used, except)
+	if len(used) > 0 {
+		return fmt.Errorf("%w: named ChatGPT login %s is in use, simultaneous sessions could refresh it twice. End the session and free its sandbox, or start a new session on another login", store.ErrConflict, account.Login)
+	}
+	return nil
+}
+
+func (s *Scheduler) checkMountedCodex(ctx context.Context, run *domain.Run, cid runtime.ID, home string) error {
+	if run.Harness != "codex" || !run.AccountLogin.Added() {
+		return nil
+	}
+	if run.MemberID != run.HomeMember() || home == "" {
+		return errors.New("a named Codex login requires its owner's home")
+	}
+	if err := s.checkCodexSource(ctx, run.MemberID, run.Account(), run.WorkspaceID, run.Permission); err != nil {
+		return err
+	}
+	dir, err := s.cfg.Logins.Path(run.AccountMember(), "codex", run.AccountLogin)
+	if err != nil {
+		return err
+	}
+	return s.cfg.Runtime.(codexHomeRuntime).CheckCodexHome(ctx, cid, dir, path.Join(home, memberhome.CodexHome))
+}

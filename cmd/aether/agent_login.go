@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"golang.org/x/term"
@@ -26,12 +27,12 @@ const loginExitMark = "cloudfield-login-exit"
 var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|aether-login-exit) ([0-9]+)$`)
 
 func agentLogin(args []string) error {
-	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login <name> --attach <login-id>"
+	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login codex --as <login> [--with-api-key] [--replace]\n       cloudfield agent login <name> --attach <login-id>"
 	fs := newFlagSet("agent login")
 	apiKey := fs.Bool("with-api-key", false, "save an OpenAI API key for API billing. Enter it at the hidden prompt or pipe it on stdin, never as an argument. "+codexExecBilling)
-	replace := fs.Bool("replace", false, "allow --with-api-key to replace your default Codex login across all workspaces")
+	replace := fs.Bool("replace", false, "replace the named Codex login, or the default with --with-api-key")
 	console := fs.Bool("console", false, "sign in with an Anthropic Console account (API usage billing) instead of a Claude subscription (Claude Code only)")
-	as := fs.String("as", "", "add another login of the agent under this name instead of signing in its default login (Claude Code only; cloudfield agent logins lists them)")
+	as := fs.String("as", "", "add another login of the agent under this name instead of signing in its default login (Claude Code or Codex; cloudfield agent logins <agent> lists them)")
 	attach := fs.String("attach", "", "return to the sign-in of a login --as started and did not finish, by the login id it printed")
 	name, err := parseLeadingArg(fs, args)
 	for _, arg := range args {
@@ -51,13 +52,17 @@ func agentLogin(args []string) error {
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	adding, attaching := given["as"], given["attach"]
 	switch {
-	case given["replace"] && !*apiKey:
+	case adding && name == "codex" && domain.ValidateLoginName(*as) != nil:
+		return domain.ValidateLoginName(*as)
+	case name == "codex" && adding && given["console"]:
+		return errors.New("--console is for Claude Code only")
+	case given["replace"] && !*apiKey && !(adding && name == "codex"):
 		return errors.New("--replace requires --with-api-key")
-	case *apiKey && (name != "codex" || adding || attaching || given["console"]):
-		return errors.New(named("--with-api-key is only for your default Codex login. Run cloudfield agent login codex --with-api-key"))
+	case *apiKey && (name != "codex" || attaching || given["console"]):
+		return errors.New(named("--with-api-key needs Codex without --console or --attach. Run cloudfield agent login codex --with-api-key"))
 	case *apiKey:
 		return withControl(func(c *protocol.Client) error {
-			return loginCodexKey(c, os.Stdin, os.Stdout, *replace)
+			return loginCodexKey(c, os.Stdin, os.Stdout, *replace, *as)
 		})
 	case adding && attaching:
 		return errors.New("--as starts a sign-in and --attach returns to one; give one of them")
@@ -67,8 +72,8 @@ func agentLogin(args []string) error {
 		return errors.New("--attach needs the login id " + cli.SelfCommand() + " agent login " + shellquote.Quote(name) + " --as printed")
 	case attaching && *console:
 		return errors.New("--attach returns to a sign-in that already runs the command it started with; leave out --console")
-	case (adding || attaching) && name != addedLoginsAgent:
-		return fmt.Errorf(named("only Claude Code keeps added logins, so %s has none; cloudfield agent login %s signs in its one login"), name, shellquote.Quote(name))
+	case (adding || attaching) && name != addedLoginsAgent && name != "codex":
+		return fmt.Errorf(named("only Claude Code and Codex keep added logins, so %s has none; cloudfield agent login %s signs in its one login"), name, shellquote.Quote(name))
 	}
 	added := ""
 	switch {
@@ -99,14 +104,17 @@ func agentLogin(args []string) error {
 	case *console && agent.ConsoleLoginCommand == "":
 		return fmt.Errorf("--console: the server lists no Anthropic Console sign-in for %s (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update", agent.Name)
 	}
-	if agent.Name == "codex" && agent.LoginFound != nil && *agent.LoginFound {
+	if added == "" && agent.Name == "codex" && agent.LoginFound != nil && *agent.LoginFound {
 		fmt.Fprintln(os.Stderr, "Completing device sign-in replaces your saved Codex login across all workspaces.")
 	}
-	if hint := loginHint(agent); hint != "" && agent.Name != "claude" && (term.IsTerminal(int(os.Stdin.Fd())) || agent.LoginKind == "device") {
+	if hint := loginHint(agent); hint != "" && added == "" && agent.Name != "claude" && (term.IsTerminal(int(os.Stdin.Fd())) || agent.LoginKind == "device") {
 		fmt.Fprintln(os.Stderr, hint)
 	}
 	command := loginCommand(agent, *console)
 	flags := ""
+	if *replace {
+		flags = " --replace"
+	}
 	if *console {
 		flags = " --console"
 	}
@@ -119,6 +127,9 @@ func agentLogin(args []string) error {
 		}
 		if attaching {
 			return attachLogin(os.Stdout, agent, *attach)
+		}
+		if name == "codex" {
+			return addLogin(os.Stdout, agent, *as, false, *replace)
 		}
 		return signInOnTerminal(os.Stdout, agent, *as, *console)
 	}
@@ -150,7 +161,7 @@ func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, consol
 		return err
 	}
 	if as != "" {
-		return addLogin(out, agent, as, console)
+		return addLogin(out, agent, as, console, false)
 	}
 	again := cli.SelfCommand() + " agent login " + shellquote.Quote(agent.Name)
 	if console {
@@ -227,6 +238,11 @@ func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, boo
 		var info protocol.ServerInfoResult
 		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
 			return protocol.AgentInfo{}, false, err
+		}
+		if name == "codex" {
+			if err := requireCodexLogins(info); err != nil {
+				return protocol.AgentInfo{}, false, err
+			}
 		}
 		if err := requireLogins(info, added); err != nil {
 			return protocol.AgentInfo{}, false, err

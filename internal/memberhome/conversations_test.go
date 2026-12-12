@@ -194,3 +194,55 @@ func TestRemoveConversationRemovesOnlyItsFiles(t *testing.T) {
 		t.Errorf("removing from a member with no home: %v", err)
 	}
 }
+
+func TestNamedCodexConversationAndSetup(t *testing.T) {
+	logins := newTestLogins(t)
+	a := domain.Account{Member: "member", Login: "lgn-a"}
+	const id = "00000000-0000-0000-0000-000000000001"
+	const rollout = ".codex/sessions/2026/12/10/rollout-2026-12-10T10-00-00-" + id + ".jsonl"
+	dir, err := logins.Add(a.Member, "codex", a.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := logins.Add(a.Member, "codex", "lgn-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFiles(t, dir, map[string]string{rollout: "a", codexCredentialPath: `{"OPENAI_API_KEY":"invented"}`})
+	writeHomeFiles(t, other, map[string]string{rollout: "b"})
+	identity, err := logins.Inspect(a.Member, "codex", a.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = logins.Settle(a.Member, "codex", a.Login, identity); err != nil {
+		t.Fatal(err)
+	}
+	if err = CheckCodexSetup(dir); err != nil {
+		t.Fatal(err)
+	}
+	profile, _ := harness.Lookup("codex")
+	if err = logins.RemoveConversation(a, profile, id, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, rollout)); !os.IsNotExist(err) {
+		t.Fatal("selected history remained")
+	}
+	wantHomeFile(t, other, rollout, "b")
+	writeHomeFiles(t, dir, map[string]string{".codex/config.toml": "cli_auth_credentials_store = 'keyring'"})
+	if CheckCodexSetup(dir) == nil {
+		t.Fatal("changed credential store")
+	}
+	writeHomeFiles(t, dir, map[string]string{".codex/config.toml": "cli_auth_credentials_store = 'file'", codexCredentialPath: `{"OPENAI_API_KEY":"changed"}`})
+	if CheckCodexSetup(dir) == nil {
+		t.Fatal("changed key")
+	}
+	if err = os.Remove(filepath.Join(dir, codexCredentialPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("../identity.json", filepath.Join(dir, codexCredentialPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = logins.ReadCredential(a.Member, "codex", a.Login, 4096); err == nil {
+		t.Fatal("read a linked login")
+	}
+}

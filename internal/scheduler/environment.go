@@ -130,6 +130,19 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			return nil, fmt.Errorf("scheduler: saved environment image %q is missing from the runtime; run cloudfield env reset to return to the standard image", image)
 		}
 	}
+	if run != nil && run.AccountLogin.Added() && (run.Harness == "codex" || profile.Name == "codex") {
+		if run.Harness != "codex" || profile.Name != "codex" || run.MemberID != member.ID || run.AccountMemberID != member.ID || run.Permission != "" && run.Permission != domain.PermissionRoot && run.Permission != domain.PermissionDefault {
+			return nil, errors.New("a named Codex login requires its owner's Default or Root session")
+		}
+		if err := s.codexLoginRuntime(ctx); err != nil {
+			return nil, err
+		}
+		if purpose != EnvironmentPurposeLogin {
+			if err := s.codexAvailable(ctx, run.Account(), run.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var imageNotice string
 	if member.Image != "" {
 		saved, notice, err := s.sessionImage(ctx, member)

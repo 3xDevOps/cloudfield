@@ -54,6 +54,9 @@ func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) erro
 	}
 	method := protocol.MethodRunResume
 	ended := domain.RunStatus(before.Status).Terminal()
+	if before.Harness == "codex" && (domain.LoginID(p.Login).Added() || domain.LoginID(before.AccountLogin).Added() && (p.AccountMemberID != "" || p.Login != "")) {
+		return fmt.Errorf("select a named Codex login only on a new session")
+	}
 	chosen := p.AccountMemberID != "" || p.Login != "" || p.Detach
 	if ended || chosen {
 		var info protocol.ServerInfoResult

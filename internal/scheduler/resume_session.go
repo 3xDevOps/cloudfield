@@ -55,6 +55,9 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if old, err = s.cfg.Store.GetRun(ctx, run); err != nil {
 		return nil, err
 	}
+	if old.Harness == "codex" && opts.Account != nil && (old.AccountLogin.Added() || opts.Account.Login.Added()) {
+		return nil, errors.New("select a named Codex login only on a new session")
+	}
 	if !old.Status.Terminal() {
 		s.mu.Lock()
 		entry := s.runs[run]
@@ -70,6 +73,11 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			}
 		}
 		return s.freshen(ctx, old), nil
+	}
+	if old.Harness == "codex" && old.AccountLogin.Added() {
+		if err = s.checkCodexSelection(ctx, old.MemberID, old.Account(), old.WorkspaceID, old.Permission, old.ID); err != nil {
+			return nil, err
+		}
 	}
 	if !old.Mode.Interactive() {
 		return nil, fmt.Errorf("%w: a background session ends with its task and takes no further turn; launch a new session on its branch", ErrInvalidTransition)
@@ -463,6 +471,9 @@ func (s *Scheduler) resumeKept(ctx context.Context, old *domain.Run, entry *supe
 		s.mu.Lock()
 		entry.paused = false
 		s.mu.Unlock()
+	}
+	if err = s.checkMountedCodex(ctx, open, cid, entry.home); err != nil {
+		return failed(err)
 	}
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
 	if err != nil {

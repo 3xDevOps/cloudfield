@@ -2114,3 +2114,37 @@ func TestFetchingAnEndedSubsessionWithUnpublishedCommitsFails(t *testing.T) {
 		t.Fatalf("fetch of an ended subsession with refused commits = %v, want the refusal", err)
 	}
 }
+
+func TestNamedCodexChild(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	const id = "lgn-work000000"
+	if _, err := h.db.AddAgentLogin(h.ctx, domain.AgentLogin{MemberID: h.ada.ID, Agent: "codex", ID: id, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	parent := &domain.Run{WorkspaceID: h.ws.ID, MemberID: h.ada.ID, AccountMemberID: h.ada.ID, AccountLogin: id, Task: "parent", Harness: "codex", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := h.db.CreateRun(h.ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.perUse = true
+	h.agents.missing[h.ada.ID] = true
+	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.bob.ID): 1, domain.AccountOf(h.ada.ID): 10}
+	req := protocol.ChildStartParams{Harness: "codex", Task: "child", AccountMemberID: string(h.bob.ID)}
+	if _, err := h.start(parent.ID, req); code(err) != protocol.CodeDenied {
+		t.Fatal("child switched account")
+	}
+	req.AccountMemberID = string(h.ada.ID)
+	h.runs.childRefusal = errors.New("refresh in progress")
+	if _, err := h.start(parent.ID, req); code(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "refresh") {
+		t.Fatal("child not refused before dispatch")
+	}
+	h.runs.childRefusal = nil
+	h.mustStart(parent.ID, req)
+	h.settle()
+	if len(h.runs.launched) != 1 || h.runs.accounts[0] != h.ada.ID || h.runs.launched[0].AccountLogin != id || !h.runs.launched[0].Fallback.Disabled {
+		t.Fatal("lost inherited login")
+	}
+}

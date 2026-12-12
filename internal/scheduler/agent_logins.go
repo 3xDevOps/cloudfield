@@ -34,7 +34,7 @@ const (
 
 // ErrNoAddedLogins refuses an added login on a server or for an agent that
 // keeps none.
-var ErrNoAddedLogins = errors.New("only Claude Code keeps added logins")
+var ErrNoAddedLogins = errors.New("added logins require Claude Code or the shipped Codex agent on Docker with writable directory mounts and shared locks. Otherwise use the default login")
 
 // ErrNoConsoleSignIn refuses a Console sign-in of an agent whose profile has
 // no ConsoleLoginCommand.
@@ -58,6 +58,7 @@ type loginSignIn struct {
 	replaces domain.LoginID
 	// console: it runs the profile's ConsoleLoginCommand.
 	console bool
+	apiKey  bool
 	// started: its terminal opened; created: this attempt made the login's
 	// directory, which only it may remove; cancelled: why it was ended from
 	// outside, so it must not provision further nor add a login.
@@ -83,8 +84,16 @@ func loginSignInCreationKey(id domain.LoginID) string { return "login-signin-" +
 // addedLoginProfile is the profile member's sessions on account run agent
 // with, when it can carry an added login.
 func (s *Scheduler) addedLoginProfile(ctx context.Context, member, account domain.MemberID, agent string) (harness.Profile, error) {
-	if s.cfg.Logins == nil || agent != "claude" {
+	if s.cfg.Logins == nil || agent != "claude" && agent != "codex" {
 		return harness.Profile{}, ErrNoAddedLogins
+	}
+	if agent == "codex" {
+		if member != account {
+			return harness.Profile{}, errors.New("only the owner can use a named Codex login")
+		}
+		if err := s.codexLoginRuntime(ctx); err != nil {
+			return harness.Profile{}, err
+		}
 	}
 	profile, _, err := s.launchProfile(ctx, member, account, agent)
 	if err != nil {
@@ -97,6 +106,9 @@ func (s *Scheduler) addedLoginProfile(ctx context.Context, member, account domai
 // agent definition that names its own executable has no account
 // configuration to copy and no sign-in command.
 func carriesAddedLogin(profile harness.Profile) error {
+	if profile.Name == "codex" && profile.LoginCommand != "" {
+		return nil
+	}
 	if profile.AccountConfig == nil || profile.LoginCommand == "" {
 		return fmt.Errorf("%w: this server runs %s from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins", ErrNoAddedLogins, profile.Name)
 	}
@@ -157,6 +169,9 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
+	if agent == "codex" && (shared || console) {
+		return "", errors.New("named Codex logins are private and do not support Console")
+	}
 	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
 		return "", err
 	}
@@ -192,6 +207,11 @@ func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberI
 	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == replaces && l.ID.Added() })
 	if i < 0 {
 		return "", fmt.Errorf("%w: you have no login %q", store.ErrNotFound, replaces)
+	}
+	if agent == "codex" {
+		if err = s.codexReplaceReady(ctx, member, replaces, memberhome.LoginSubscription); err != nil {
+			return "", err
+		}
 	}
 	if console, err = s.replaceConsole(member, agent, logins[i], console); err != nil {
 		return "", err
@@ -240,6 +260,11 @@ func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) 
 		s.loginSignIns = make(map[domain.LoginID]*loginSignIn)
 	}
 	s.loginSignIns[id] = sign
+	if sign.apiKey {
+		sign.started = true
+		sign.holder = &terminalSupervision{member: member}
+		return id, nil
+	}
 	sign.timer = time.AfterFunc(loginSignInOpenWithin, func() {
 		s.mu.Lock()
 		unopened := !sign.started
@@ -274,6 +299,8 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	sign, err := s.signInOf(member, id)
 	switch {
 	case err != nil:
+	case sign.apiKey:
+		err = errors.New("an API key sign-in has no terminal")
 	case sign.ended:
 		err = fmt.Errorf("%w: the sign-in of login %s has ended; add the login again", store.ErrConflict, id)
 	case sign.started && slices.Contains(s.cfg.PTY.ActiveSessions(string(key)), key):
@@ -291,7 +318,7 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	sign.endsAt = time.Now().Add(loginSignInProvision + loginSignInTimeout)
 	sign.holder = &terminalSupervision{member: member}
 	s.mu.Unlock()
-	att, err := s.startSignInContainer(ctx, sign, cols, rows)
+	att, err := s.startSignInContainer(ctx, sign, cols, rows, "")
 	if err == nil {
 		ending := &endingAttachment{Attachment: att, end: func() { go s.finishLoginSignIn(sign) }}
 		if err = s.cfg.PTY.StartSession(ctx, key, ending); err != nil {
@@ -314,8 +341,11 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	return key, nil
 }
 
-func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn, cols, rows uint) (runtime.Attachment, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loginSignInProvision)
+func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn, cols, rows uint, key string) (runtime.Attachment, error) {
+	if !sign.apiKey {
+		ctx = context.WithoutCancel(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, loginSignInProvision)
 	defer cancel()
 	profile, err := s.addedLoginProfile(ctx, sign.member, sign.member, sign.agent)
 	if err != nil {
@@ -389,6 +419,17 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	}
 	if err = s.signInGoes(ctx, sign); err != nil {
 		return nil, err
+	}
+	if sign.apiKey {
+		managed, ok := s.cfg.Runtime.(runtime.ManagedExecRuntime)
+		if !ok {
+			return nil, ErrNoAddedLogins
+		}
+		command, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{Argv: []string{"codex", "login", "--with-api-key"}, WorkingDir: plan.Home, CreationKey: "key-" + string(sign.id)})
+		if err != nil {
+			return nil, errors.New("could not start codex login --with-api-key")
+		}
+		return nil, runCodexLogin(ctx, command, key)
 	}
 	return s.cfg.Runtime.ExecTTY(ctx, cid, argv, plan.Home, cols, rows)
 }
@@ -602,7 +643,7 @@ func (s *Scheduler) RunningLoginSignIn(member domain.MemberID, agent string) *pr
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, sign := range s.loginSignIns {
-		if sign.member == member && sign.agent == agent && !sign.ended {
+		if sign.member == member && sign.agent == agent && !sign.ended && !sign.apiKey {
 			return &protocol.AgentLoginSignIn{LoginID: string(sign.id), Name: sign.name, Replaces: string(sign.replaces), Console: sign.console, EndsAt: sign.endsAt}
 		}
 	}
@@ -616,6 +657,9 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	identity, err := s.cfg.Logins.Inspect(sign.member, sign.agent, sign.id)
 	if err != nil {
 		return domain.AgentLogin{}, err
+	}
+	if sign.agent == "codex" {
+		return s.settleCodex(ctx, sign, identity)
 	}
 	switch identity.Kind {
 	case "":

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"sort"
 	"strings"
@@ -146,8 +147,7 @@ func (s *Service) Read(ctx context.Context, account domain.MemberID, refresh boo
 	return s.read(ctx, domain.AccountOf(account), refresh)
 }
 
-// ReadLogin is Read for any of a member's logins of Claude Code. An added
-// login has no Codex row of its own.
+// ReadLogin reads a member's own login, keyed by its unique ID.
 func (s *Service) ReadLogin(ctx context.Context, account domain.Account, refresh bool) ([]Provider, error) {
 	if account.Login.Added() && (s == nil || s.logins == nil) {
 		return nil, errors.New("quota: added logins are not configured")
@@ -275,8 +275,21 @@ func (s *Service) readCredentials(ctx context.Context, account domain.Account) (
 // directory. A keyless Console login is billed by the API and has no usage
 // windows.
 func (s *Service) loginCredentials(account domain.Account) credentials {
-	codex := credential{status: "unsupported", err: "added logins are Claude Code's only", fingerprint: fingerprint("codex-added-login")}
 	identity, err := s.logins.Identity(account.Member, "claude", account.Login)
+	recorded, codexErr := s.logins.Identity(account.Member, "codex", account.Login)
+	if !errors.Is(codexErr, fs.ErrNotExist) {
+		unavailable := credential{status: "unavailable", err: "cannot verify login identity", fingerprint: fingerprint("unknown-login")}
+		if codexErr != nil || !errors.Is(err, fs.ErrNotExist) {
+			return credentials{claude: unavailable, codex: unavailable}
+		}
+		data, readErr := s.logins.ReadCredential(account.Member, "codex", account.Login, maxCredentialBytes)
+		other := credential{status: "unsupported", err: "this is a Codex login", fingerprint: fingerprint("claude-other-login")}
+		if got, parseErr := memberhome.CodexIdentity(data); readErr != nil || parseErr != nil || got != recorded {
+			return credentials{claude: other, codex: unavailable}
+		}
+		return credentials{claude: other, codex: parseCodexCredential(data, nil, s.now())}
+	}
+	codex := credential{status: "unsupported", err: "this is a Claude Code login", fingerprint: fingerprint("codex-added-login")}
 	if err != nil {
 		return credentials{claude: credential{status: "unavailable", err: "credential file unavailable", fingerprint: fingerprint("claude-read-error")}, codex: codex}
 	}

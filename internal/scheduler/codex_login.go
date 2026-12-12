@@ -51,14 +51,21 @@ func (s *Scheduler) StageCodexAPIKey(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return nil, err
 	}
+	if err = verifyCodexKey(data, key); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func verifyCodexKey(data []byte, key string) error {
 	mode, err := signinfile.CodexMode(data)
 	var fields map[string]json.RawMessage
 	var saved string
 	if err != nil || mode != signinfile.CodexAPIKey || json.Unmarshal(data, &fields) != nil ||
 		json.Unmarshal(fields["OPENAI_API_KEY"], &saved) != nil || saved != key {
-		return nil, errors.New("codex login --with-api-key exited 0 without saving the supplied key in auth.json")
+		return errors.New("codex login --with-api-key exited 0 without saving the supplied key in auth.json")
 	}
-	return data, nil
+	return nil
 }
 
 func runCodexLogin(ctx context.Context, command runtime.ManagedExec, key string) error {

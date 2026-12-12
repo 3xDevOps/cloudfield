@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -45,7 +46,22 @@ func (r *codexLoginRuntime) StartExecPipe(ctx context.Context, id runtime.ID, sp
 		r.input <- string(b)
 		_, _ = e.stdoutWriter.Write(b)
 		_, _ = e.stderrWriter.Write(b)
-		if r.saved != "" {
+		if len(spec.Env) == 0 {
+			c, err := r.get(id)
+			if err != nil {
+				e.finish(1)
+				return
+			}
+			for _, m := range c.spec.Mounts {
+				if m.Subpath == ".codex" && m.ContainerPath == c.spec.Env["CODEX_HOME"] {
+					data, _ := json.Marshal(map[string]string{"OPENAI_API_KEY": string(b)})
+					if os.WriteFile(filepath.Join(m.HostPath, m.Subpath, "auth.json"), data, 0600) != nil {
+						e.finish(1)
+						return
+					}
+				}
+			}
+		} else if r.saved != "" {
 			dir := filepath.Base(strings.TrimPrefix(spec.Env[0], "CODEX_HOME="))
 			if _, err := os.Stat(filepath.Join(r.home, dir, "config.toml")); err != nil {
 				e.finish(1)

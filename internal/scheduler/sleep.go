@@ -589,6 +589,9 @@ func (s *Scheduler) checkWakeLogin(ctx context.Context, entry *supervised) error
 	if err != nil {
 		return err
 	}
+	if run.Harness == "codex" && run.AccountLogin.Added() {
+		return s.checkCodexSelection(ctx, run.MemberID, run.Account(), run.WorkspaceID, run.Permission, run.ID)
+	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, run.AccountMember(), run.Harness)
 	if err != nil || len(logins) == 0 {
 		return err

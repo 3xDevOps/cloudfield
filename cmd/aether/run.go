@@ -176,6 +176,15 @@ func runRun(args []string) error {
 		params := launchParams(wsID, task, *agent, *mode, *model, *effort, *account, *cachedBase)
 		params.FallbackAccountMemberIDs, params.NoFallback = fallbacks, *noFallback
 		if *login != "" {
+			if *agent == "codex" && *login != "default" {
+				if err := requireCodexLogins(info); err != nil {
+					return err
+				}
+				if *account != "" && *account != info.Member.ID || len(fallbacks) > 0 || *permission == "isolated" {
+					return errors.New("a named Codex login requires your own account, Default or Root permission and no fallback")
+				}
+				params.NoFallback = true
+			}
 			id, err := launchLogin(c, info.Member.ID, *agent, *account, *login)
 			if err != nil {
 				return err
