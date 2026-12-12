@@ -250,6 +250,24 @@ func (e *Engine) settleRename(ctx context.Context, run domain.RunID, meta runMet
 	return meta, e.writeRunMeta(run, meta)
 }
 
+// RunBranch returns the branch of session run as its identity records it,
+// first ending a rename a server stopped in.
+func (e *Engine) RunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return "", err
+	}
+	if meta.Rename == "" {
+		return meta.Branch, nil
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
+		return "", err
+	}
+	meta, err = e.settleRename(ctx, run, meta, repo)
+	return meta.Branch, err
+}
+
 // SettleRenames ends every rename a stopped server left, before anything
 // can launch a session or push a branch: a later launch or push could
 // take the old name back, and the session would then hold another's
