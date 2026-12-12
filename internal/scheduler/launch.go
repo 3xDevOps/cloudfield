@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -383,6 +384,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return claimed, claimErr
 		}
 	}
+	// A launch refused for room waits, so its name is checked first; the
+	// base it is checked against is known once the launch is admitted.
+	if run == nil && strings.TrimSpace(opts.Branch) != "" {
+		if _, err = s.cfg.Git.CheckLaunchBranch(ctx, workspace, "", opts.Branch); err != nil {
+			return nil, branchNameError(err)
+		}
+	}
 	if opts.Queue {
 		ahead, countErr := s.cfg.Store.OpenLaunchIntents(ctx)
 		if countErr != nil {
@@ -505,6 +513,9 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	run.Status = domain.RunProvisioning
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
 		s.failProvisioning(run, actor.ID, err)
+		if errors.Is(err, gitengine.ErrBranchName) {
+			return branchNameError(err)
+		}
 		reason := publicRunStatusReason("provisioning: " + err.Error())
 		var setup *runtime.SetupError
 		if errors.As(err, &setup) {
@@ -526,6 +537,9 @@ func (e *SetupFailure) Error() string { return fmt.Sprintf("session %s failed: %
 
 func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, named string) error {
 	checkout, branch, err := s.createCheckouts(ctx, run, ws, named)
+	if errors.Is(err, gitengine.ErrBranchName) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("create checkout: %w", err)
 	}

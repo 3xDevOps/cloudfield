@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -141,6 +142,52 @@ func TestALaunchNameIsThePrimaryRepositorysBranch(t *testing.T) {
 	}
 	if run.Branch != "Wire/API" || len(run.Extras) != 1 || !strings.HasPrefix(run.Extras[0].Branch, gitengine.SessionBranchPrefix+"wire-the-api-") {
 		t.Fatalf("branch %q, extras %+v; want Wire/API and an automatic extra", run.Branch, run.Extras)
+	}
+}
+
+// A launch that asks to wait behind others is refused for its name
+// instead of waiting.
+func TestALaunchNameIsCheckedBeforeTheLaunchWaits(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.waitingIntent(t)
+	e.git.mu.Lock()
+	e.git.launchBranchErr = fmt.Errorf("%w %q: it is a protected branch name", gitengine.ErrBranchName, "main")
+	e.git.mu.Unlock()
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "asks to wait", "fake", domain.LaunchTUI,
+		domain.LaunchOptions{Queue: true, Branch: "main"})
+	refusedLaunch(t, err, "it is a protected branch name")
+}
+
+// takenAfterCheck is a GitEngine whose check finds every name free, as
+// it does when another ref takes the name after the check.
+type takenAfterCheck struct{ GitEngine }
+
+func (takenAfterCheck) CheckLaunchBranch(_ context.Context, _ domain.WorkspaceID, _, name string) (string, error) {
+	return strings.TrimSpace(name), nil
+}
+
+// A name taken between the launch's check and its reservation refuses the
+// launch with the reason, and leaves no branch or marker in an extra
+// repository.
+func TestALaunchWhoseNameIsTakenAfterTheCheckIsRefused(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t, func(cfg *Config) { cfg.Git = takenAfterCheck{cfg.Git} })
+	bare := seed(e.ws.ID)
+	api := &domain.Workspace{Name: "my api", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), api); err != nil {
+		t.Fatal(err)
+	}
+	apiBare := seed(api.ID)
+	runGit(t, bare, "update-ref", "refs/heads/Taken", "refs/heads/main")
+	refs := func() string {
+		return runGit(t, apiBare, "for-each-ref", "--format=%(refname) %(objectname)")
+	}
+	before := refs()
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "wire the api", "fake", domain.LaunchTUI,
+		domain.LaunchOptions{ExtraWorkspaces: []domain.WorkspaceID{api.ID}, Branch: "Taken"})
+	refusedLaunch(t, err, `"Taken": a branch of that name already exists`)
+	if got := refs(); got != before {
+		t.Fatalf("refs of the extra repository after the refused launch:\n%s\nwant:\n%s", got, before)
 	}
 }
 

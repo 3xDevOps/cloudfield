@@ -43,6 +43,12 @@ func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch st
 	switch {
 	case branch == "main" || branch == "master" || branch == "HEAD":
 		return "it is a protected branch name"
+	case strings.HasPrefix(branch, "HEAD/"):
+		return "it starts with HEAD/, which nests with origin/HEAD in every clone of the repository"
+	case branch == PreparedBranch:
+		return "it is the branch a session VM's checkout is prepared on"
+	case strings.HasPrefix(branch, PreparedBranch+"/"):
+		return "it starts with " + PreparedBranch + "/, which nests with the branch a session VM's checkout is prepared on"
 	case baseBranch != "" && branch == baseBranch:
 		return "it is the session's base branch"
 	}

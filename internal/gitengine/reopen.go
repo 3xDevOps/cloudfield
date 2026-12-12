@@ -254,7 +254,8 @@ func (e *Engine) reopenBranch(ctx context.Context, repo string, r domain.RunRepo
 	return "", "", fmt.Errorf("gitengine: branch %s of session %s came and went while it was made again", r.Branch, r.Key)
 }
 
-// DropReopenedCheckout removes what ReopenRunCheckout made, for a start
+// DropReopenedCheckout removes what ReopenRunCheckout, or a launch's
+// checkouts given as ReopenRecreated at their base, made, for a start
 // that failed before its session's agent ran there: each checkout it made
 // new, with its disk and identity, and each branch it made again while
 // that is still where it was made. A checkout it reused stays as it is.
