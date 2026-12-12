@@ -97,18 +97,25 @@ if ! printf '%s\n' "$version" | awk -F '[/.]' '/^omp\/[0-9]+\.[0-9]+\.[0-9]+$/ {
 fi
 exec omp "$@"`
 
-// SideQuestionCommand starts the CLI that answers side questions about session.
-func (p Profile) SideQuestionCommand(session, model, effort string) []string {
-	if len(p.SideQuestionArgs) == 0 || session == "" {
+// SideQuestionCommand starts a second CLI. Only Claude Code needs a saved
+// conversation. Standard sessions may have no Enhanced adapter installed.
+func (p Profile) SideQuestionCommand(session, model, effort string, enhanced bool) []string {
+	if len(p.SideQuestionArgs) == 0 {
+		return nil
+	}
+	if p.Name != "claude" {
+		return append(slices.Clone(p.SideQuestionArgs), p.LaunchArgs(model, effort)...)
+	}
+	if session == "" {
 		return nil
 	}
 	args := append(expand(p.SideQuestionArgs, SessionPlaceholder, session), p.LaunchArgs(model, effort)...)
-	if p.ACPInstall != nil {
-		// A separate exec does not inherit the adapter's CLI selection. Ask
-		// inside the running sandbox, where the installation may have changed.
-		return p.ACPCommand(args, p.TUIArgs[0], "")
+	if !enhanced {
+		return args
 	}
-	return args
+	// The side exec does not inherit the Enhanced adapter's CLI selection.
+	adapter := append([]string{claudeACP.Binary, "--cli"}, args[1:]...)
+	return p.ACPCommand(adapter, args[0], "")
 }
 
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI

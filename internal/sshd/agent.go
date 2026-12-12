@@ -192,17 +192,19 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 // definition runs only on their own account, so it has no install command.
 func (s *Server) describeAgent(member, account domain.MemberID, profile harness.Profile, source, executable string) (protocol.AgentInfo, error) {
 	info := protocol.AgentInfo{
-		Name:            profile.Name,
-		DisplayName:     profile.Label(),
-		Glyph:           profile.Name,
-		Executable:      executable,
-		Source:          source,
-		Enhanced:        string(profile.EnhancedSupport()),
-		Switchable:      profile.Capabilities.ModeSwitch,
-		SideQuestions:   len(profile.SideQuestionArgs) > 0,
-		DefaultMode:     string(domain.LaunchTUI),
-		EnhancedDefault: profile.Capabilities.EnhancedDefault,
-		EffortLevels:    profile.EffortLevels,
+		Name:                   profile.Name,
+		DisplayName:            profile.Label(),
+		Glyph:                  profile.Name,
+		Executable:             executable,
+		Source:                 source,
+		Enhanced:               string(profile.EnhancedSupport()),
+		Switchable:             profile.Capabilities.ModeSwitch,
+		SideQuestions:          len(profile.SideQuestionArgs) > 0,
+		StandardSideQuestions:  len(profile.SideQuestionArgs) > 0,
+		AssistantSideQuestions: source == "shipped" && len(profile.SideQuestionArgs) == 0,
+		DefaultMode:            string(domain.LaunchTUI),
+		EnhancedDefault:        profile.Capabilities.EnhancedDefault,
+		EffortLevels:           profile.EffortLevels,
 	}
 	if err := s.cfg.Runs.WakeRefusal(profile.Name, domain.LaunchTUI); err != nil {
 		info.WakeStandardRefusal = err.Error()

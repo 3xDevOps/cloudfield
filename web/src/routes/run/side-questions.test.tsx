@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeInvalidState } from '@/lib/api'
 import type { SessionState } from '@/lib/session-types'
-import type { SideQuestion } from '@/lib/types'
+import type { Run, SideQuestion } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
+import { saveComposerDraft, sentDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { applyEvent } from '@/store/sync'
 import { ScriptedSession, state } from '@/test/acp-stream'
@@ -57,10 +58,14 @@ beforeEach(() => {
   vi.mocked(api.runSideList).mockReset().mockResolvedValue([])
   vi.mocked(api.runSideAsk).mockReset()
   vi.mocked(api.runInject).mockClear()
+  vi.mocked(api.runRoomPost).mockClear()
+  vi.mocked(api.runWake).mockClear()
+  vi.mocked(api.runResume).mockClear()
 })
 
 afterEach(async () => {
   cleanup()
+  saveComposerDraft('run_1', { ...sentDraft, error: undefined })
   await Promise.resolve()
   useStore.setState(useStore.getInitialState(), true)
   vi.restoreAllMocks()
@@ -71,13 +76,17 @@ function question(over: Partial<SideQuestion> = {}): SideQuestion {
   return { id: 'sq_1', run_id: 'run_1', asker_member_id: alice.id, question: 'Why is the build red?', state: 'pending', created_at: '2026-12-11T10:00:00Z', ...over }
 }
 
-/** Opens run_1's Chat with its agent stream live and holding control; `null` is a session with no agent running, as one asleep. */
-function open(over: Partial<SessionState> | null = {}) {
+function showSession(record: Run) {
   const View = lookupRoute('run')!
-  useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+  useStore.getState().upsertRun(record)
   const params = { runId: 'run_1', view: 'session' }
   useStore.setState({ route: { name: 'run', params } })
   render(<View params={params} />)
+}
+
+/** Opens run_1's Chat with its agent stream live and holding control; `null` is a session with no agent running, as one asleep. */
+function open(over: Partial<SessionState> | null = {}) {
+  showSession(run({ mode: 'acp', acp: true }))
   const socket = StubSocket.opened.filter((s) => s.url.includes('/ws/acp/run_1')).at(-1)!
   new ScriptedSession(socket).open({ has_control: true, control_generation: 4, state: over ? state(over) : undefined })
 }
@@ -163,6 +172,195 @@ describe('/btw in the composer', () => {
     expect(await panel()).toBeDefined()
     expect(api.runSideAsk).not.toHaveBeenCalled()
     expect(field).toHaveProperty('value', '')
+  })
+})
+
+describe('/btw in Standard', () => {
+  function standard(harness = 'claude', over: Partial<Run> = {}) {
+    useStore.setState({ agentList: { identity: null, agents: [agentInfo({ name: harness, standard_side_questions: true })] } })
+    showSession(run({ harness, mode: 'tui', acp: false, ...over }))
+    return screen.getByRole('textbox', { name: 'Message the agent' })
+  }
+
+  it('offers /btw and asks without moderation while another member controls the terminal', async () => {
+    vi.mocked(api.runSideAsk).mockResolvedValue(question())
+    const field = standard('claude', { controller_member_id: bob.id })
+    expect(field.getAttribute('placeholder')).toContain('/btw')
+    await userEvent.type(field, '/btw Why is the build red?')
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeDefined()
+    expect(screen.getByText(/Asks a side question/)).toBeDefined()
+    await userEvent.keyboard('{Enter}')
+    const aside = await panel()
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String))
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    expect(api.runInject).not.toHaveBeenCalled()
+    expect(within(aside).getByText('Why is the build red?')).toBeDefined()
+    expect(within(aside).getByText(/Claude’s saved conversation/)).toBeDefined()
+    expect(field).toHaveProperty('value', '')
+    expect(screen.getByRole('button', { name: 'Side questions' }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it.each(['pi', 'omp'])('explains the limited context for %s on a bare /btw', async (harness) => {
+    const field = standard(harness)
+    await userEvent.type(field, '/btw')
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    const aside = await panel()
+    expect(within(aside).getByText(/only the session task, recent sent user messages and the latest report, without tools or raw terminal contents/)).toBeDefined()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    expect(field).toHaveProperty('value', '')
+  })
+
+  it('keeps the draft and retry key on refusal without starting a sandbox', async () => {
+    const refusal = 'run.side.ask: The session has no sandbox.'
+    vi.mocked(api.runSideAsk).mockRejectedValueOnce(new Error(refusal)).mockResolvedValueOnce(question())
+    const field = standard('claude', { sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } })
+    await userEvent.type(field, '/btw Why is the build red?{Enter}')
+    // Standard keeps a separate copy of the draft error on the Terminal tab.
+    for (const alert of await screen.findAllByRole('alert')) expect(alert.textContent).toContain(refusal)
+    expect(field).toHaveProperty('value', '/btw Why is the build red?')
+    expect(screen.queryByRole('complementary', { name: 'Side questions' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await panel()
+    expect(vi.mocked(api.runSideAsk).mock.calls[1]).toEqual(vi.mocked(api.runSideAsk).mock.calls[0])
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    expect(api.runResume).not.toHaveBeenCalled()
+    expect(api.runWake).not.toHaveBeenCalled()
+  })
+
+  it('refuses attached files instead of sending the question or dropping the attachment', async () => {
+    const field = standard()
+    await userEvent.upload(screen.getByLabelText('Choose files to attach'), new File(['notes'], 'notes.txt', { type: 'text/plain' }))
+    await userEvent.type(field, '/btw Read this?{Enter}')
+    for (const alert of await screen.findAllByRole('alert')) expect(alert.textContent).toContain('A side question takes no attached files.')
+    expect(field).toHaveProperty('value', '/btw Read this?')
+    expect(screen.getByText('notes.txt')).toBeDefined()
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+  })
+
+  it('leaves /btw as ordinary text for an Enhanced-only catalogue entry', async () => {
+    showSession(run({ mode: 'tui', acp: false, controller_member_id: bob.id }))
+    const field = screen.getByRole('textbox', { name: 'Message the agent' })
+    expect(field.getAttribute('placeholder')).not.toContain('/btw')
+    expect(screen.queryByRole('button', { name: 'Side questions' })).toBeNull()
+    await userEvent.type(field, '/btw hello{Enter}')
+    expect(api.runRoomPost).toHaveBeenCalledWith(expect.objectContaining({ kind: 'steer_request', body: '/btw hello' }))
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+  })
+
+  it('sends a near match normally even where /btw is supported', async () => {
+    const field = standard('pi', { controller_member_id: bob.id })
+    await userEvent.type(field, '/btwice  and /btw here{Enter}')
+    expect(api.runRoomPost).toHaveBeenCalledWith(expect.objectContaining({ kind: 'steer_request', body: '/btwice  and /btw here' }))
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+  })
+})
+
+describe('explicit Assistant side questions', () => {
+  beforeEach(() => {
+    useStore.setState({ agentList: { identity: null, agents: [agentInfo({ assistant_side_questions: true })] } })
+  })
+
+  it('requires a separate decision for every Standard question and leaves the draft on Cancel', async () => {
+    vi.mocked(api.runSideAsk).mockResolvedValue(question())
+    showSession(run({ mode: 'tui', acp: false }))
+    const field = screen.getByRole('textbox', { name: 'Message the agent' })
+    await userEvent.type(field, '/btw Why is the build red?{Enter}')
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).toContain('the session task, recent sent user messages and the latest report')
+    expect(dialog.textContent).toContain('earlier side questions and answers')
+    expect(dialog.textContent).toContain('No terminal captures')
+    expect(dialog.textContent).toContain('your own Claude Code sign-in')
+    expect(dialog.textContent).toContain('Everyone with access to this session')
+    expect(dialog.textContent).toContain('Settings > Assistant')
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await userEvent.keyboard('{Enter}')
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(field).toHaveProperty('value', '/btw Why is the build red?')
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask my Assistant' }))
+    await panel()
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String), true)
+    expect(field).toHaveProperty('value', '')
+    await userEvent.type(field, '/btw And the tests?{Enter}')
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('And the tests?')
+    expect(api.runSideAsk).toHaveBeenCalledTimes(1)
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+  })
+
+  it('holds the draft and blocks repeated approval until the Assistant request settles', async () => {
+    const pending = Promise.withResolvers<SideQuestion>()
+    vi.mocked(api.runSideAsk).mockReturnValueOnce(pending.promise)
+    showSession(run())
+    const field = screen.getByRole('textbox', { name: 'Message the agent' })
+    await userEvent.type(field, '/btw Why is the build red?{Enter}')
+    const dialog = await screen.findByRole('alertdialog')
+    const approve = within(dialog).getByRole('button', { name: 'Ask my Assistant' })
+    await userEvent.click(approve)
+    expect(approve).toHaveProperty('disabled', true)
+    expect(field).toHaveProperty('readOnly', true)
+    fireEvent.click(approve)
+    expect(api.runSideAsk).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve(question()))
+    await panel()
+    expect(field).toHaveProperty('value', '')
+    expect(field).toHaveProperty('readOnly', false)
+  })
+
+  it('reviews Enhanced Chat sharing even on queue keys and invalidates a replaced draft', async () => {
+    open({ turn_in_flight: true })
+    const field = await box()
+    await userEvent.type(field, '/btw What changed?')
+    await userEvent.keyboard('{Control>}{Shift>}{Enter}{/Shift}{/Control}')
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).toContain('recent Chat messages')
+    const approve = within(dialog).getByRole('button', { name: 'Ask my Assistant' })
+    act(() => saveComposerDraft('run_1', { body: '/btw Replacement' }))
+    fireEvent.click(approve)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(api.runInject).not.toHaveBeenCalled()
+    expect(field).toHaveProperty('value', '/btw Replacement')
+  })
+
+  it('offers /btw in Enhanced and requires an explicit retry after refusal', async () => {
+    vi.mocked(api.runSideAsk).mockRejectedValueOnce(new Error('Sign in to Claude Code first.')).mockResolvedValueOnce(question())
+    open()
+    const field = await box()
+    await userEvent.type(field, '/')
+    await userEvent.click(screen.getByRole('option', { name: /btw/ }))
+    await userEvent.type(field, 'Why is the build red?{Enter}')
+    const dialog = await screen.findByRole('alertdialog')
+    const approve = within(dialog).getByRole('button', { name: 'Ask my Assistant' })
+    await userEvent.click(approve)
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('Sign in to Claude Code first.')
+    expect(field).toHaveProperty('value', '/btw Why is the build red?')
+    expect(api.runSideAsk).toHaveBeenCalledTimes(1)
+    await userEvent.click(approve)
+    await panel()
+    expect(vi.mocked(api.runSideAsk).mock.calls[1]).toEqual(vi.mocked(api.runSideAsk).mock.calls[0])
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String), true)
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
+  it('opens the list without consent or a request for bare /btw', async () => {
+    showSession(run())
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message the agent' }), '/btw{Enter}')
+    expect((await panel()).textContent).toContain('With your approval')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+  })
+
+  it('keeps native requests native when both capabilities are present', async () => {
+    useStore.setState({ agentList: { identity: null, agents: [agentInfo({ side_questions: true, assistant_side_questions: true })] } })
+    vi.mocked(api.runSideAsk).mockResolvedValue(question())
+    open()
+    await userEvent.type(await box(), '/btw Why is the build red?{Enter}')
+    await panel()
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })
 

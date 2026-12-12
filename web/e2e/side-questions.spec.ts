@@ -1,34 +1,23 @@
-// /btw in an Enhanced session against a real server: the question goes
-// to a second CLI. The panel opens with its answer while the agent's turn keeps
-// running, and the panel keeps past questions across a reload.
+// /btw against a real server, including the Assistant setup failure on a fresh server.
 
 import { unlinkSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from './fixtures'
+import { expect, launchSideSession, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-for (const harness of ['claude', 'omp']) {
+for (const harness of ['claude', 'omp', 'pi'] as const) {
   test(`/btw answers in ${harness} while the turn runs and keeps past questions`, async ({ page, aether }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const alice = await aether.member('alice')
-    const repo = await aether.seedRepo('project')
-    await seedWorkspace(alice, aether.server, repo)
-    const id = await memberID(alice)
-    if (harness === 'omp') aether.installOMPACPMock(id)
-    else aether.installClaudeACPMock(id)
-    const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-    const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness, mode: 'acp', task: 'demo' })
-
-    await page.goto(`${alice.url}&run=${run.id}`)
+    const session = await launchSideSession(aether, harness, 'acp')
+    await page.goto(session.url)
     const log = page.getByRole('log', { name: 'Chat' })
     const box = page.getByRole('combobox', { name: 'Message the agent' })
     // Wait for a stored conversation before asking about it.
     await expect(log.getByText(/^Finished/).first()).toBeVisible({ timeout: 60_000 })
     // Enhanced Claude can keep working with just the adapter's bundled CLI.
-    if (harness === 'claude') unlinkSync(path.join(aether.server.memberHome(id), '.local', 'bin', 'claude'))
+    if (harness === 'claude') unlinkSync(path.join(session.home, '.local', 'bin', 'claude'))
 
     await box.fill('wait')
     await box.press('Enter')
@@ -51,7 +40,9 @@ for (const harness of ['claude', 'omp']) {
 
     await box.fill('/btw fail')
     await box.press('Enter')
-    await expect(questions.nth(1)).toContainText("the agent's CLI could not answer: acpmock: the side question failed as asked", { timeout: 30_000 })
+    const failure = harness === 'pi' ? 'pi did not complete the side question' : "the agent's CLI could not answer: acpmock: the side question failed as asked"
+    await expect(questions.nth(1)).toContainText(failure, { timeout: 30_000 })
+    expect(await session.chat()).not.toContain('what is left?')
     await expect(interrupt).toBeVisible()
 
     const toggle = page.getByRole('button', { name: 'Side questions', exact: true })
@@ -63,12 +54,74 @@ for (const harness of ['claude', 'omp']) {
       await toggle.click()
       await expect(questions).toHaveCount(2)
       await expect(questions.first()).toContainText('Side answer: what is left?')
-      await expect(questions.last()).toContainText('acpmock: the side question failed as asked')
+      await expect(questions.last()).toContainText(failure)
     }
     await pastQuestions()
 
     await page.reload()
     await expect(panel).toBeHidden()
     await pastQuestions()
+  })
+}
+
+test('Standard OMP answers /btw from the dashboard without sending it to the terminal', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const session = await launchSideSession(aether, 'omp', 'tui')
+  await page.goto(session.url)
+  const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+  await expect(terminal).toContainText('Ready', { timeout: 60_000 })
+  const box = page.getByRole('textbox', { name: 'Message the agent' })
+  await box.fill('/btw what is left?')
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible()
+  await box.press('Enter')
+  const panel = page.getByRole('complementary', { name: 'Side questions' })
+  await expect(panel.getByRole('listitem')).toContainText('Side answer: what is left?', { timeout: 30_000 })
+  await expect(box).toHaveValue('')
+  await expect(terminal).not.toContainText('what is left?')
+  expect(await session.chat()).not.toContain('what is left?')
+})
+
+for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as const) {
+  test(`${harness} /btw requires consent for each question and keeps Assistant failures separate`, async ({ page, aether }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const session = await launchSideSession(aether, harness, mode)
+    await page.goto(session.url)
+    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+    await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
+    const box = page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' })
+    const consent = page.getByRole('alertdialog', { name: 'Ask your Claude Code Assistant?' })
+    const cancel = consent.getByRole('button', { name: 'Cancel' })
+    await box.fill('/btw first private question')
+    await box.press('Enter')
+    await expect(consent).toContainText('first private question')
+    await expect(consent).toContainText('your own Claude Code sign-in')
+    await expect(consent).toContainText('No terminal captures')
+    await cancel.click()
+    await expect(box).toHaveValue('/btw first private question')
+    expect(await session.questions()).toEqual([])
+
+    await box.fill('/btw second private question')
+    await box.press('Enter')
+    await expect(consent).toContainText('second private question')
+    expect(await session.questions()).toEqual([])
+    await consent.getByRole('button', { name: 'Ask my Assistant' }).click()
+    const panel = page.getByRole('complementary', { name: 'Side questions' })
+    const item = panel.getByRole('listitem')
+    await expect(item).toContainText('second private question')
+    await expect(item).toContainText('Not answered', { timeout: 30_000 })
+    const setup = /Open the Assistant, sign in to Claude Code|Settings → Assistant → Use the Assistant/
+    await expect(item).toContainText(setup)
+    await expect(box).toHaveValue('')
+    await panel.getByRole('button', { name: 'Close side questions' }).click()
+
+    // Approval was for one question, not the session.
+    await box.fill('/btw third private question')
+    await box.press('Enter')
+    await cancel.click()
+    expect(await session.questions()).toMatchObject([
+      { question: 'second private question', state: 'failed', error: expect.stringMatching(setup) },
+    ])
+    await expect(chat).not.toContainText('private question')
+    expect(await session.chat()).not.toContain('private question')
   })
 }

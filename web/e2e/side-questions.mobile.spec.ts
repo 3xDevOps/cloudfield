@@ -1,26 +1,19 @@
 // /btw on a phone: Ask opens the Side questions bottom sheet with the answer,
 // and More opens it again with the question kept.
 
+import { launchSideSession } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { memberID, seedWorkspace } from './harness/setup'
 import { expect, test } from './mobile'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-for (const harness of ['claude', 'omp']) {
-  test(`/btw opens the ${harness} side answer in the bottom sheet, and More opens it again`, async ({ page, aether }) => {
-    const alice = await aether.member('alice')
-    const repo = await aether.seedRepo('project')
-    await seedWorkspace(alice, aether.server, repo)
-    const id = await memberID(alice)
-    if (harness === 'omp') aether.installOMPACPMock(id)
-    else aether.installClaudeACPMock(id)
-    const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-    const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness, mode: 'acp', task: 'demo' })
-
-    await page.goto(`${alice.url}&run=${run.id}`)
-    await expect(page.getByRole('log', { name: 'Chat' }).getByText(/^Finished/).first()).toBeVisible({ timeout: 60_000 })
-    await page.getByRole('combobox', { name: 'Message the agent' }).fill('/btw what is left?')
+for (const [harness, mode] of [['claude', 'acp'], ['omp', 'acp'], ['pi', 'acp'], ['omp', 'tui']] as const) {
+  test(`/btw opens the ${harness} ${mode} side answer in the bottom sheet, and More opens it again`, async ({ page, aether }) => {
+    const session = await launchSideSession(aether, harness, mode)
+    await page.goto(session.url)
+    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+    await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
+    await page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' }).fill('/btw what is left?')
     await page.getByRole('button', { name: 'Ask', exact: true }).tap()
 
     const sheet = page.getByRole('dialog', { name: 'Side questions' })
@@ -32,9 +25,46 @@ for (const harness of ['claude', 'omp']) {
     }).toEqual({ x: 0, width: viewport.width, bottom: viewport.height })
     await sheet.getByRole('button', { name: 'Close side questions' }).tap()
     await expect(sheet).toBeHidden()
+    await expect(chat).not.toContainText('what is left?')
+    expect(await session.chat()).not.toContain('what is left?')
 
     await page.getByRole('button', { name: 'More', exact: true }).tap()
     await page.getByRole('menuitem', { name: 'Side questions' }).tap()
     await expect(sheet.getByRole('listitem')).toContainText('Side answer: what is left?')
+  })
+}
+
+for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as const) {
+  test(`phone ${harness} /btw waits for consent and shows the stored Assistant setup failure`, async ({ page, aether }) => {
+    const session = await launchSideSession(aether, harness, mode)
+    await page.goto(session.url)
+    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+    await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
+    const box = page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' })
+    const ask = page.getByRole('button', { name: 'Ask', exact: true })
+    const consent = page.getByRole('alertdialog', { name: 'Ask your Claude Code Assistant?' })
+    await box.fill('/btw private phone question')
+    await ask.tap()
+    await expect(consent).toContainText('private phone question')
+    await expect(consent).toContainText('your own Claude Code sign-in')
+    await consent.getByRole('button', { name: 'Cancel' }).tap()
+    await expect(box).toHaveValue('/btw private phone question')
+    expect(await session.questions()).toEqual([])
+
+    await ask.tap()
+    await consent.getByRole('button', { name: 'Ask my Assistant' }).tap()
+    const sheet = page.getByRole('dialog', { name: 'Side questions' })
+    const item = sheet.getByRole('listitem')
+    await expect(item).toContainText('private phone question')
+    await expect(item).toContainText('Not answered', { timeout: 30_000 })
+    const setup = /Open the Assistant, sign in to Claude Code|Settings → Assistant → Use the Assistant/
+    await expect(item).toContainText(setup)
+    expect(await session.questions()).toMatchObject([
+      { question: 'private phone question', state: 'failed', error: expect.stringMatching(setup) },
+    ])
+    await sheet.getByRole('button', { name: 'Close side questions' }).tap()
+    await expect(box).toHaveValue('')
+    await expect(chat).not.toContainText('private phone question')
+    expect(await session.chat()).not.toContain('private phone question')
   })
 }

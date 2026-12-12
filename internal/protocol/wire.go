@@ -1304,10 +1304,12 @@ type AgentInfo struct {
 	Source    string `json:"source"`
 	Installed bool   `json:"installed"`
 	// Enhanced is "native", "adapter" or "none".
-	Enhanced          string `json:"enhanced"`
-	EnhancedInstalled bool   `json:"enhanced_installed"`
-	Switchable        bool   `json:"switchable"`
-	SideQuestions     bool   `json:"side_questions,omitempty"`
+	Enhanced               string `json:"enhanced"`
+	EnhancedInstalled      bool   `json:"enhanced_installed"`
+	Switchable             bool   `json:"switchable"`
+	SideQuestions          bool   `json:"side_questions,omitempty"`
+	StandardSideQuestions  bool   `json:"standard_side_questions,omitempty"`
+	AssistantSideQuestions bool   `json:"assistant_side_questions,omitempty"`
 	// Executable is the command the agent runs, which a member's agent may
 	// name differently from the agent.
 	Executable string `json:"executable"`

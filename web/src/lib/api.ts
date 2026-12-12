@@ -776,8 +776,8 @@ export const api = {
       ...opts?.lease,
     }),
   /** Answers at once with the question pending; a `run.side_question` event says when the answer lands. */
-  runSideAsk: (runID: string, question: string, idempotencyKey: string) =>
-    call<{ side_question: SideQuestion }>('run.side.ask', { run_id: runID, question, idempotency_key: idempotencyKey }).then((r) => r.side_question),
+  runSideAsk: (runID: string, question: string, idempotencyKey: string, useAssistant = false) =>
+    call<{ side_question: SideQuestion }>('run.side.ask', { run_id: runID, question, idempotency_key: idempotencyKey, use_assistant: useAssistant || undefined }).then((r) => r.side_question),
   /** The session's newest 100 side questions, oldest first. */
   runSideList: (runID: string) =>
     call<{ side_questions: SideQuestion[] }>('run.side.list', { run_id: runID }).then((r) => r.side_questions),

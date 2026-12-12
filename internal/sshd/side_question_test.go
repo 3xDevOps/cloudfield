@@ -16,14 +16,17 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
-func (f *fakeRuns) AskSideQuestion(_ context.Context, run domain.RunID, question string, history []scheduler.SideExchange) (string, error) {
-	if err := f.record(fmt.Sprintf("side:%s:%s", run, question)); err != nil {
+func (f *fakeRuns) AskSideQuestion(ctx context.Context, run domain.RunID, req scheduler.SideQuestionRequest) (string, error) {
+	if err := f.record(fmt.Sprintf("side:%s:%s", run, req.Question)); err != nil {
 		return "", err
 	}
 	f.mu.Lock()
 	answer := f.sideAnswer
 	f.mu.Unlock()
-	return answer(question, history)
+	if req.Assistant != nil {
+		return req.Assistant(ctx, []byte(req.Question))
+	}
+	return answer(req.Question, req.History)
 }
 
 func newSideQuestionEnv(t *testing.T, agent string, mode domain.LaunchMode) (*testEnv, *domain.Run) {
@@ -163,6 +166,56 @@ func TestSideQuestionFailsWithTheRealErrorOneAtATime(t *testing.T) {
 	}
 }
 
+type sideAssistant struct {
+	AssistantService
+	asked chan domain.MemberID
+}
+
+func (a sideAssistant) AnswerSideQuestion(_ context.Context, member domain.MemberID, _ []byte) (string, error) {
+	a.asked <- member
+	return "The build is running.", nil
+}
+
+func TestAssistantSideQuestionRequiresConsentFromTheAsker(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"antigravity", "codex", "copilot", "cursor", "gemini", "opencode"} {
+		t.Run(agent, func(t *testing.T) {
+			mode := domain.LaunchACP
+			if agent == "antigravity" {
+				mode = domain.LaunchTUI
+			}
+			e, run := newSideQuestionEnv(t, agent, mode)
+			_, asker := addMember(t, e, "Sam", domain.RoleAdmin, false)
+			_, viewer := addMember(t, e, "Vic", domain.RoleViewer, false)
+			a := sideAssistant{asked: make(chan domain.MemberID, 3)}
+			e.srv.cfg.Services.Assistant = a
+			p := protocol.RunSideAskParams{RunID: string(run.ID), Question: "What is happening?", IdempotencyKey: "key"}
+			ask := func(member domain.MemberID) *protocol.Error {
+				_, perr := callJSON(t, e, member, protocol.MethodRunSideAsk, p)
+				return perr
+			}
+			if perr := ask(asker.ID); perr == nil || perr.Code != protocol.CodeInvalidState {
+				t.Fatalf("without consent: %v", perr)
+			}
+			p.UseAssistant = true
+			if perr := ask(viewer.ID); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Fatalf("viewer: %v", perr)
+			}
+			if len(sideSettled(t, e, run.ID)) != 0 {
+				t.Fatal("a refused request was stored")
+			}
+			for range 2 {
+				if perr := ask(asker.ID); perr != nil {
+					t.Fatal(perr)
+				}
+			}
+			if list := sideSettled(t, e, run.ID); len(list) != 1 || list[0].Answer != "The build is running." || len(a.asked) != 1 || <-a.asked != asker.ID {
+				t.Fatalf("want one answer on the asker's account, got %+v", list)
+			}
+		})
+	}
+}
+
 // Asking needs Steer and listing View; a question the session cannot answer
 // is refused before it is stored.
 func TestSideQuestionRefusals(t *testing.T) {
@@ -193,8 +246,8 @@ func TestSideQuestionRefusals(t *testing.T) {
 		mode  domain.LaunchMode
 		want  string
 	}{
-		{"codex", domain.LaunchACP, "Codex cannot answer side questions"},
-		{"claude", domain.LaunchTUI, "side questions need an Enhanced session"},
+		{"codex", domain.LaunchACP, "The side question needs a different answering agent. Reload the session and try again."},
+		{"claude", domain.LaunchHeadless, "Claude Code cannot answer side questions"},
 	} {
 		other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: c.agent, Mode: c.mode, Status: domain.RunRunning}
 		if err := e.store.CreateRun(t.Context(), other); err != nil {

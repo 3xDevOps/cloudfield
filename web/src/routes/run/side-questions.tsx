@@ -33,9 +33,15 @@ export function sideQuestionOf(body: string): string | null {
   return match ? (match[1] ?? '').trim() : null
 }
 
-export function useSideQuestionsSupported(run: RunRecord): boolean {
+export function useSideQuestionMode(mode: string | undefined) {
   const entry = useRunAgent()?.agentEntry
-  return run.mode === 'acp' && entry?.side_questions === true
+  if (!entry || (mode !== 'tui' && mode !== 'acp')) return
+  if (mode === 'tui' ? entry.standard_side_questions : entry.side_questions) return 'native'
+  if (entry.source === 'shipped' && entry.assistant_side_questions) return 'assistant'
+}
+
+export function assistantQuestionContext(standard: boolean) {
+  return standard ? 'the session task, recent sent user messages and the latest report' : 'recent Chat messages'
 }
 
 /**
@@ -44,9 +50,9 @@ export function useSideQuestionsSupported(run: RunRecord): boolean {
  */
 export function useSideQuestionsPanel(run: RunRecord, controls: boolean, agentID: string | undefined, closeAgent: () => void) {
   const runID = run.id
-  const supported = useSideQuestionsSupported(run)
+  const supported = useSideQuestionMode(run.mode) !== undefined
   const unseen = useStore((s) => s.sideQuestionsUnseen[runID] === true)
-  const open = useStore((s) => s.sideQuestionsPanel?.runID === runID) && controls
+  const open = useStore((s) => s.sideQuestionsPanel?.runID === runID) && controls && supported
   useEffect(() => {
     if (open && agentID) closeAgent()
   }, [open])
@@ -103,6 +109,14 @@ function Entry({ question, enters }: { question: SideQuestion; enters: boolean }
 }
 
 function SideQuestionList({ runID }: { runID: string }) {
+  const mode = useStore((s) => s.runs[runID]?.mode)
+  const standard = mode === 'tui'
+  const assistant = useSideQuestionMode(mode) === 'assistant'
+  const harness = useRunAgent()?.agentEntry?.name
+  const context = assistant ? `With your approval, your Claude Code Assistant receives your question, ${assistantQuestionContext(standard)} and earlier side questions and answers. No tools or terminal captures.`
+    : !standard ? 'Answers use the conversation so far, without tools.'
+    : harness === 'claude' ? 'Answers use Claude’s saved conversation, without tools or raw terminal contents.'
+    : 'Answers use only the session task, recent sent user messages and the latest report, without tools or raw terminal contents.'
   const questions = useStore((s) => s.sideQuestions[runID] ?? none)
   const events = useStore((s) => s.sideQuestionEvents[runID] ?? 0)
   const [failure, setFailure] = useState<string>()
@@ -156,7 +170,7 @@ function SideQuestionList({ runID }: { runID: string }) {
           </EmptyState>
         )}
       </div>
-      {questions.length > 0 && <p className="shrink-0 border-t border-seam px-3 py-2 text-ui-xs text-muted">Answers use the conversation so far, without tools.</p>}
+      {(assistant || standard || questions.length > 0) && <p className="shrink-0 border-t border-seam px-3 py-2 text-ui-xs text-muted">{context}</p>}
       <p role="status" className="sr-only">{said}</p>
     </>
   )

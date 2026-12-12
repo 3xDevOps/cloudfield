@@ -13,6 +13,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,23 @@ func main() {
 	name := "claude"
 	switch filepath.Base(os.Args[0]) {
 	case "claude":
+		if slices.Contains(os.Args, "--input-format") {
+			acpmock.ServeSideQuestions(os.Stdin, os.Stdout)
+		}
+		return
+	case "pi-acp", "codex-acp":
+		// Play the default adapter fixture under the shipped name.
+	case "pi":
+		if slices.Contains(os.Args, "--version") {
+			fmt.Println("1.10.0")
+		} else if slices.Contains(os.Args, "rpc") {
+			acpmock.ServePiSideQuestion(os.Stdin, os.Stdout)
+		}
+		return
+	case "agy":
+		if !slices.Contains(os.Args, "--version") {
+			terminal()
+		}
 		return
 	case "claude-agent-acp":
 		if slices.Contains(os.Args, "--cli") {
@@ -45,6 +63,9 @@ func main() {
 			return
 		}
 		if !slices.Contains(os.Args, "acp") {
+			if slices.Contains(os.Args, "--auto-approve") {
+				terminal()
+			}
 			return
 		}
 	default:
@@ -72,4 +93,9 @@ func main() {
 		}
 	}
 	acpmock.New(fix).Serve(os.Stdin, os.Stdout)
+}
+
+func terminal() {
+	fmt.Println("Ready")
+	_, _ = io.Copy(io.Discard, os.Stdin)
 }
