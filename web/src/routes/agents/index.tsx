@@ -9,6 +9,7 @@ import { RemainingMeters } from '@/components/agents/remaining-meters'
 import { savedCodexKind } from '@/components/agents/codex-login'
 import { useClock } from '@/lib/clock'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
+import { agentLabels } from './labels'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
@@ -241,7 +242,7 @@ function AgentsPage({ client }: { client: Api }) {
       aria-describedby={logins.addedRefused ? addedRefusedID : undefined}
       onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}
     >
-      <Plus />Add login
+      <Plus />{agentLabels.addLogin}
     </Button>
   )
 
@@ -302,6 +303,7 @@ function AgentsPage({ client }: { client: Api }) {
         {agent === codex && (
           <div className="flex flex-col gap-0.5 empty:hidden">
             {kind && <span className="text-ui font-medium">Default login · {kind}</span>}
+            {canSignIn && agent.login_command && <span className="text-ui-sm text-muted">{agentLabels.codexLogin}</span>}
           </div>
         )}
         {showUsage && <RemainingMeters label={label(agent)} windows={windows} now={now} />}

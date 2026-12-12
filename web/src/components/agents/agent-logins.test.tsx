@@ -21,6 +21,11 @@ function LoginsWithUsage(props: Omit<ComponentProps<typeof LoginList>, 'usage' |
   return <LoginList {...props} usage={usage} edits={edits} firstAutomatic={props.firstAutomatic ?? firstAutomaticLogin(props.logins)?.id} />
 }
 
+async function choose(user: ReturnType<typeof userEvent.setup>, name: string, action: 'Rename' | 'Remove') {
+  await user.click(screen.getByRole('button', { name: `More for ${name}` }))
+  await user.click(screen.getByRole('menuitem', { name: `${action} ${name}` }))
+}
+
 function show(over: Parameters<typeof fakeApi>[0] = {}, sharedWith: Member[] | null = [bob]) {
   const client = fakeApi(over)
   const onChanged = vi.fn(async () => true)
@@ -59,13 +64,11 @@ describe('login list', () => {
     expect(client.accountUsage).toHaveBeenCalledWith({})
     expect(client.accountUsage).toHaveBeenCalledWith({ login: 'lgn-work0000001' })
 
-    expect(within(row('default')).queryByRole('button', { name: 'Rename default' })).toBeNull()
-    expect(within(row('default')).queryByRole('button', { name: 'Remove default' })).toBeNull()
+    expect(within(row('default')).queryByRole('button', { name: 'More for default' })).toBeNull()
     expect(row('default').textContent).toContain('Your default login, kept in your home. It cannot be renamed or removed.')
-    expect(within(row('work')).getByRole('button', { name: 'Rename work' })).toBeDefined()
+    expect(within(row('work')).getByRole('button', { name: 'More for work' })).toBeDefined()
     expect(within(row('default')).getByRole('button', { name: 'Move default up' })).toHaveProperty('disabled', true)
-    expect(within(row('default')).getByRole('button', { name: 'Move default up' }).className).not.toContain('shadow-button')
-    expect(within(row('default')).getByRole('button', { name: 'Move default down' }).className).toContain('shadow-button')
+    expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', false)
     expect(within(row('console')).getByRole('button', { name: 'Move console down' })).toHaveProperty('disabled', true)
     expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage.')
     expect(within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('link', { name: 'How logins work' }).getAttribute('href')).toBe('https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins')
@@ -100,8 +103,9 @@ describe('login list', () => {
     expect(client.agentLoginAutomatic).toHaveBeenCalledWith('claude', 'lgn-console0001', true)
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
 
-    await user.click(screen.getByRole('button', { name: 'Rename work' }))
+    await choose(user, 'work', 'Rename')
     const field = screen.getByRole('textbox', { name: 'New name for work' })
+    expect(document.activeElement).toBe(field)
     await user.clear(field)
     await user.type(field, 'office')
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -115,13 +119,15 @@ describe('login list', () => {
       agentLoginRename: vi.fn(async () => { throw new Error('you already have a login named "console"') }),
       agentLoginOrder: vi.fn(async () => { throw new Error('login_ids must name each of your logins once, default included') }),
     })
-    await user.click(screen.getByRole('button', { name: 'Rename work' }))
+    await choose(user, 'work', 'Rename')
     const field = screen.getByRole('textbox', { name: 'New name for work' })
+    expect(document.activeElement).toBe(field)
     await user.clear(field)
     await user.type(field, 'console')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect((await screen.findByRole('alert')).textContent).toBe('you already have a login named "console"')
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More for work' }))
 
     await user.click(within(row('work')).getByRole('button', { name: 'Move work up' }))
     expect((await screen.findByRole('alert')).textContent).toBe('login_ids must name each of your logins once, default included')
@@ -273,10 +279,15 @@ describe('login list', () => {
   it('returns focus to the right login after cancelling removal', async () => {
     const user = userEvent.setup()
     show()
-    const remove = screen.getByRole('button', { name: 'Remove work' })
-    await user.click(remove)
-    await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(document.activeElement).toBe(remove))
+    const more = screen.getByRole('button', { name: 'More for work' })
+    more.focus()
+    await user.keyboard('{Enter}')
+    await user.keyboard('{End}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Remove work' })))
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' })))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(more))
   })
 
   it('confirms a removal, says Anthropic keeps the sign-in, and shows a refusal verbatim with ways to act on it', async () => {
@@ -287,7 +298,7 @@ describe('login list', () => {
     useStore.setState({ navigate })
     onTestFinished(() => { useStore.setState({ navigate: original }) })
     const { client, onChanged } = show({ agentLoginRemove: vi.fn(async () => { throw new Error(refusal) }) })
-    await user.click(screen.getByRole('button', { name: 'Remove work' }))
+    await choose(user, 'work', 'Remove')
     const dialog = screen.getByRole('alertdialog', { name: 'Remove the login “work”?' })
     expect(dialog.textContent).toContain('Signed in as alice@work.example.test · Example Co.')
     expect(dialog.textContent).toContain('It does not sign the login out at Anthropic')
@@ -302,7 +313,7 @@ describe('login list', () => {
     expect(navigate).toHaveBeenCalledWith('run', { runId: 'run-7kq2m9x4ab' })
     expect(screen.queryByRole('alertdialog')).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'Remove work' }))
+    await choose(user, 'work', 'Remove')
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
     await user.click(await screen.findByRole('button', { name: 'Revoke a share on Members' }))
     expect(navigate).toHaveBeenLastCalledWith('members')
@@ -348,7 +359,7 @@ describe('login list', () => {
       agentLoginRename: vi.fn(async () => { throw new Error('you already have a login named "console"') }),
       agentLoginShare: vi.fn(async () => { throw new Error('agent.login.share: server did not answer agent.login.share within 1m0s') }),
     })
-    await user.click(screen.getByRole('button', { name: 'Rename work' }))
+    await choose(user, 'work', 'Rename')
     await user.clear(screen.getByRole('textbox', { name: 'New name for work' }))
     await user.type(screen.getByRole('textbox', { name: 'New name for work' }), 'console')
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -378,7 +389,7 @@ describe('login list', () => {
     expect(screen.getByRole('switch', { name: 'Automatic, work' }).getAttribute('aria-disabled')).toBe(null)
     expect(screen.getByRole('switch', { name: 'Use for shares, default' }).getAttribute('aria-disabled')).toBe(null)
     expect(within(row('work')).getByRole('button', { name: 'Move work up' })).toHaveProperty('disabled', false)
-    expect(within(row('console')).getByRole('button', { name: 'Remove console' })).toHaveProperty('disabled', false)
+    expect(within(row('console')).getByRole('button', { name: 'More for console' })).toHaveProperty('disabled', false)
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
     expect(within(row('work')).getByRole('status').textContent).toBe(stillWaiting)
     await act(async () => answer())
@@ -390,7 +401,7 @@ describe('login list', () => {
     expect(within(row('console')).getByRole('status').textContent).toBe('Moving…')
     expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', true)
     expect(screen.getByRole('switch', { name: 'Automatic, default' }).getAttribute('aria-disabled')).toBe(null)
-    expect(within(row('work')).getByRole('button', { name: 'Rename work' })).toHaveProperty('disabled', false)
+    expect(within(row('work')).getByRole('button', { name: 'More for work' })).toHaveProperty('disabled', false)
   })
 })
 
@@ -460,7 +471,7 @@ describe('login list reads', () => {
     const named = { ...logins[1]!, name: 'run-abcdefghij' }
     const client = fakeApi({ agentLoginRemove: vi.fn(async () => { throw new Error('login "run-abcdefghij" is in use by your sessions run-7kq2m9x4ab, run-8kq2m9x4ab (end them)') }) })
     render(<LoginsWithUsage logins={[logins[0]!, named]} sharedWith={[]} client={client} onChanged={async () => true} />)
-    await user.click(screen.getByRole('button', { name: 'Remove run-abcdefghij' }))
+    await choose(user, 'run-abcdefghij', 'Remove')
     const dialog = screen.getByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
     expect(await within(dialog).findByRole('button', { name: 'Open run-7kq2m9x4ab' })).toBeDefined()
