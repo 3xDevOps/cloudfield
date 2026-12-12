@@ -74,7 +74,7 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				commitRandom(t, checkout, "big.bin", 100_000)
 				return t.Context()
 			},
-			kept: "whose commits are not published",
+			kept: "which holds work its branch lacks",
 		},
 		{
 			name: "a stash",

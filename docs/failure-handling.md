@@ -2760,8 +2760,8 @@ operation on the session's history only until its own deadline, then fails
 with `wait for the history of session <run-id>: context deadline exceeded`.
 Before it moves the history, the removal checks that the session's commits
 are published, which brings the checkout reader up to date too; an error
-there fails it with `gitengine: keep the checkout of session <run-id>, whose
-commits are not published:` and the error, in the scheduler line above,
+there fails it with `gitengine: keep the checkout of session <run-id>, which
+holds work its branch lacks:` and the error, in the scheduler line above,
 with no history line. When the error is `Permission denied` for an object
 under `checkouts/<run-id>/.git/objects/` or
 `checkouts/<run-id>.diffsnap/objects/`, make that file readable to the

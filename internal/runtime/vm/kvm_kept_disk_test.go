@@ -39,7 +39,7 @@ func (h *checkoutHost) finish(t *testing.T, key string) {
 // assertDiskKept fails unless removal kept the checkout disk on the host.
 func (h *checkoutHost) assertDiskKept(t *testing.T, key string, err error) {
 	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), "whose commits are not published") {
+	if err == nil || !strings.Contains(err.Error(), "which holds work its branch lacks") {
 		t.Fatalf("RemoveRunCheckout = %v, want the disk kept", err)
 	}
 	disk := filepath.Join(filepath.Dir(h.repos), "checkouts", key, "disk.qcow2")

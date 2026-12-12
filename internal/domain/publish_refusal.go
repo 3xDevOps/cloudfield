@@ -20,8 +20,8 @@ const (
 	// PublishFailed: the publish of Head, the commit the session's final
 	// commit made, failed with Error.
 	PublishFailed PublishOutcome = "publish-failed"
-	// PublishCheckoutKept: the server keeps the session's checkout, as its
-	// commits are not published, for the reason in Error.
+	// PublishCheckoutKept: the server keeps the session's checkout, as it
+	// holds work its branch lacks, for the reason in Error.
 	PublishCheckoutKept PublishOutcome = "checkout-kept"
 )
 

@@ -784,8 +784,8 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 }
 
 // ErrCheckoutKept is the error of a checkout removal that keeps the
-// checkout because its commits are not published.
-var ErrCheckoutKept = errors.New("whose commits are not published")
+// checkout because it holds work its branch lacks.
+var ErrCheckoutKept = errors.New("which holds work its branch lacks")
 
 type checkoutKept struct{ error }
 
