@@ -115,6 +115,7 @@ func runRun(args []string) error {
 	if task == "" && fs.NArg() == 1 {
 		task = fs.Arg(0)
 	}
+	*branch = strings.TrimSpace(*branch)
 	if *template != "" {
 		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" || *branch != "" {
 			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, --branch, and --idempotency-key")

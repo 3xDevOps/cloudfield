@@ -142,10 +142,13 @@ type Run struct {
 	// live or ended, on run.get and run.list.
 	WaitConditions []WaitCondition `json:"wait_conditions,omitempty"`
 	Branch         string          `json:"branch"`
-	LastCommit     string          `json:"last_commit,omitempty"`
-	LastCommitAt   *string         `json:"last_commit_at,omitempty"`
-	Protected      bool            `json:"protected,omitempty"`
-	ArchivedAt     *string         `json:"archived_at,omitempty"`
+	// BranchSource is who named Branch: agent, fallback, or launch for a
+	// person at launch; empty while the name is provisional.
+	BranchSource string  `json:"branch_source,omitempty"`
+	LastCommit   string  `json:"last_commit,omitempty"`
+	LastCommitAt *string `json:"last_commit_at,omitempty"`
+	Protected    bool    `json:"protected,omitempty"`
+	ArchivedAt   *string `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
 	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
@@ -371,6 +374,7 @@ func RunFromDomain(r *domain.Run) Run {
 		StatusSeq:           r.StatusSeq,
 		PendingInputs:       []domain.RunInputRequest{},
 		Branch:              r.Branch,
+		BranchSource:        string(r.BranchSource),
 		LastCommit:          r.LastCommit,
 		LastCommitAt:        rfc3339ValuePtr(r.LastCommitAt),
 		Protected:           r.Protected,

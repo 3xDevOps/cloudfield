@@ -321,9 +321,10 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
 // account, fallback policy, extra repositories, child-run setting,
-// permission tier, launch prompt policy, Linear issue and a given branch.
-// An omitted mode or model matches any; an omitted account is self, the
-// member's own.
+// permission tier, launch prompt policy and Linear issue. A given branch
+// matches only a session given the same name at launch; an omitted one only
+// a session whose name was not given at launch. An omitted mode or model
+// matches any; an omitted account is self, the member's own.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
 	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
@@ -365,7 +366,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) &&
 			cmp.Or(in.AccountMemberID, self) == cmp.Or(r.RequestedAccountMemberID, r.AccountMemberID) &&
 			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
-			(in.Branch == "" || strings.TrimSpace(in.Branch) == r.Branch) &&
+			(r.BranchSource == string(domain.BranchLaunch)) == (in.Branch != "") && (in.Branch == "" || in.Branch == r.Branch) &&
 			cmp.Or(in.Permission, string(domain.PermissionDefault)) == cmp.Or(r.Permission, string(domain.PermissionDefault)) &&
 			sameRepos(in.ExtraWorkspaceIDs, extras) && !domain.RunStatus(r.Status).Final() && recent(r.CreatedAt, now) &&
 			// A subsession follows the session above it, which a launch from here never does.
@@ -396,6 +397,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 }
 
 func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, any, error) {
+	in.Branch = strings.TrimSpace(in.Branch)
 	switch {
 	case in.Template != "":
 		return launchTemplate(ctx, c, in)

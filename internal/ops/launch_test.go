@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -282,19 +283,43 @@ func TestLaunchBranch(t *testing.T) {
 		t.Fatalf("an assistant launch with a branch = %q", text)
 	}
 	run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", args)
-	if sent := f.acted().params; !strings.Contains(sent, `"branch":" fix/Login "`) {
+	if sent := f.acted().params; !strings.Contains(sent, `"branch":"fix/Login"`) {
 		t.Fatalf("connector run.launch params = %s", sent)
 	}
-	recentRun := testRun
-	recentRun.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	recentRun.Branch = "fix/Login"
-	for branch, duplicate := range map[string]bool{" fix/Login ": true, "fix/login": false, "": true} {
+	f = newFake(t)
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: testRun})
+	run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude", "branch": "   ", "idempotency_key": "k2"})
+	if sent := f.acted().params; strings.Contains(sent, `"branch"`) {
+		t.Fatalf("connector run.launch params for a blank branch = %s", sent)
+	}
+}
+
+// A keyless launch that names a branch repeats only a recent session given
+// that name at launch; one that names none, or only space, repeats only a
+// session whose name was not given at launch.
+func TestLaunchBranchDuplicate(t *testing.T) {
+	launchNamed := string(domain.BranchLaunch)
+	for _, tc := range []struct {
+		branch, source, given string
+		duplicate             bool
+	}{
+		{"fix/Login", launchNamed, " fix/Login ", true},
+		{"fix/Login", launchNamed, "fix/login", false},
+		{"fix/Login", launchNamed, "", false},
+		{"cloudfield/fix-login", "", "", true},
+		{"cloudfield/fix-login", "", "   ", true},
+		{"cloudfield/fix-login", "", "cloudfield/fix-login", false},
+		{"cloudfield/fix-login", string(domain.BranchByAgent), "cloudfield/fix-login", false},
+	} {
+		recentRun := testRun
+		recentRun.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+		recentRun.Branch, recentRun.BranchSource = tc.branch, tc.source
 		f := newFake(t)
 		f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{recentRun}})
 		f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: testRun})
-		_, out := run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": recentRun.Task, "harness": "claude", "branch": branch})
-		if dup := out["duplicate"] == true; dup != duplicate {
-			t.Errorf("keyless launch with branch %q: duplicate %v, want %v", branch, out["duplicate"], duplicate)
+		_, out := run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": recentRun.Task, "harness": "claude", "branch": tc.given})
+		if dup := out["duplicate"] == true; dup != tc.duplicate {
+			t.Errorf("keyless launch with branch %q after source %q named %q: duplicate %v, want %v", tc.given, tc.source, tc.branch, out["duplicate"], tc.duplicate)
 		}
 	}
 }

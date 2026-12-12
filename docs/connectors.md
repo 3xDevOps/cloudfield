@@ -672,8 +672,9 @@ key after the wait is over returns what became of it and launches nothing:
 its session, whatever that session's state by then, or how it ended. A key
 whose launch ended without a session (`cancelled`, `expired` or `refused`)
 is refused with how it ended and never launches again. A template launch does not wait: it is refused as before. Without a key, a session launch with
-the same workspace, agent, task, mode, model, account, fallback policy and
-extra repositories within 60 seconds returns your earlier session, unless it
+the same workspace, agent, task, mode, model, account, fallback policy,
+extra repositories and `branch` (both without one, or blank) within 60
+seconds returns your earlier session, unless it
 failed, was interrupted or was abandoned, instead
 of starting another, except an Enhanced session that is not running yet on
 a server with Always allow, whose record does not yet show the choice it

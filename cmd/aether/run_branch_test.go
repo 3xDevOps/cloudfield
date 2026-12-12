@@ -26,6 +26,12 @@ func TestSessionBranchIsSentAndItsRefusalShown(t *testing.T) {
 	if err := json.Unmarshal(launch.params(), &sent); err != nil || sent.Branch != "main" {
 		t.Fatalf("run.launch params = %s, want branch main", launch.params())
 	}
+	if err := runRun([]string{"fix it", "--agent", "claude", "--branch", "   "}); err == nil {
+		t.Fatal("cloudfield session --branch '   ' returned no error from the failing launch")
+	}
+	if sent := string(launch.params()); strings.Contains(sent, `"branch"`) {
+		t.Fatalf("run.launch params for a blank --branch = %s, want no branch", sent)
+	}
 	if retry := launchCommand(protocol.RunLaunchParams{Harness: "claude", WorkspaceID: "ws-1", Task: "t", Branch: "fix/Login page"}, false); !strings.Contains(retry, " --branch 'fix/Login page' ") {
 		t.Fatalf("retry command = %s, want the branch quoted", retry)
 	}
