@@ -24,9 +24,10 @@ func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.Mem
 
 // StopForParent stops a child run on its parent's say-so. The child ends
 // completed with a reason naming the parent, not as an abandoned failure.
-// The stop may wait for the child's other operations or its git work, so
-// attached is asked before the child's final commit and again just before
-// the child is stopped, and its error refuses the stop.
+// attached is asked before the child's end is recorded, and again under
+// the lifecycle lock of a child still starting or finishing; its error
+// refuses the stop. Once recorded, the end goes on whatever its caller
+// does.
 func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
 	return s.kill(ctx, run, "", parent, attached)
 }
