@@ -308,14 +308,17 @@ func (s *Server) defaultLoginInUse(ctx context.Context, member domain.MemberID, 
 		return rpcError(err)
 	}
 	if len(inUse) > 0 {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("your default login is in use by %s, and signing it in again rewrites the files they sign in with; sign it in again once no session uses it", inUseBy(member, inUse))}
+		if agent == "codex" {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: "your Codex login path is in use by " + inUseBy(member, inUse, agent) + ". This includes sessions using your home on another account."}
+		}
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("your default login is in use by %s, and signing it in again rewrites the files they sign in with; sign it in again once no session uses it", inUseBy(member, inUse, agent))}
 	}
 	return nil
 }
 
 // inUseBy names the sessions on one of member's logins as member may see
 // them: their own by id, a teammate's only counted.
-func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID) string {
+func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID, agent string) string {
 	var own []string
 	teammates := 0
 	for id, owner := range inUse {
@@ -330,7 +333,9 @@ func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID) str
 	if len(own) > 0 {
 		parts = append(parts, "your sessions "+strings.Join(own, ", ")+" (end them, or free the sandbox of one that has ended)")
 	}
-	if teammates > 0 {
+	if teammates > 0 && agent == "codex" {
+		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions (ask their owners to end them and free any kept sandboxes)", teammates))
+	} else if teammates > 0 {
 		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)", teammates))
 	}
 	return strings.Join(parts, " and ")
@@ -415,7 +420,7 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 			return nil, rpcError(err)
 		}
 		if len(inUse) > 0 {
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("login %q is in use by %s", login.Name, inUseBy(member, inUse))}
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("login %q is in use by %s", login.Name, inUseBy(member, inUse, p.Agent))}
 		}
 	}
 	// The directory goes first, wherever a merge left it, so a removal that

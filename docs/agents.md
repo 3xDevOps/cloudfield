@@ -410,6 +410,8 @@ The CLI checks for sessions using a healthy login first on a server offering
 API key sign-in. To replace it with a key, run
 `cloudfield agent login codex --with-api-key --replace`. The server checks
 again before saving, including when the existing login is signed out.
+End Codex sessions using your login or your home first, even when another
+account pays. Free any sandboxes those sessions keep.
 `--as` and `--attach` apply only to Claude Code.
 
 For Claude Code, **Switch account** opens the sign-in dialog on your signed-in default login,

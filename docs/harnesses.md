@@ -525,7 +525,9 @@ key. Only a successful request proves that OpenAI accepts it.
 Both save the default login in `~/.codex/auth.json` for Standard, Enhanced
 and Background sessions across workspaces. Completing device sign-in replaces
 the current login. To replace a saved login with a key, add `--replace`.
-End Codex sessions using it and free any sandboxes they keep first.
+Before saving a key, end Codex sessions using your login or your home
+and free any sandboxes they keep. This includes sessions you launched on
+a teammate's account, even for your first save.
 
 Cloudfield refuses to save an API key while your account is shared.
 `cfd account list` shows who has access. Sharing later can let teammates

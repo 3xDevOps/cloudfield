@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -141,5 +143,69 @@ func TestCodexKeyStartErrorIsPrivate(t *testing.T) {
 	_, err := e.sched.StageCodexAPIKey(t.Context(), e.member.ID, "fabricated-input")
 	if err == nil || strings.Contains(err.Error(), "fabricated") {
 		t.Fatal("command error leaked")
+	}
+}
+
+func TestCodexLoginInUseByMountedHome(t *testing.T) {
+	e := newShareEnv(t, nil)
+	ctx := t.Context()
+	startScheduler(t, e.sched)
+	<-e.sched.RecoveryReady()
+	e.sched.cleanupTerminalSidecars(ctx)
+	run := &domain.Run{
+		WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.owner.ID,
+		Harness: "codex", Task: "fixture", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+	}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.TransferRun(ctx, run.ID, e.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(phase string, want bool) {
+		t.Helper()
+		for _, member := range []domain.MemberID{e.member.ID, e.owner.ID} {
+			using, err := e.sched.LoginInUse(ctx, domain.AccountOf(member), "codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (using[run.ID] == e.owner.ID) != want {
+				t.Errorf("%s: wrong login use for mounted home=%t", phase, member == e.member.ID)
+			}
+		}
+	}
+	check("active", true)
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID] = &supervised{runID: run.ID, containerID: "kept", done: make(chan struct{})}
+	e.sched.mu.Unlock()
+	check("kept", true)
+	e.sched.mu.Lock()
+	delete(e.sched.runs, run.ID)
+	e.sched.mu.Unlock()
+	check("released", false)
+}
+
+func TestCodexMountWaitsForHomeLoginPublication(t *testing.T) {
+	e := newShareEnv(t, nil)
+	profile, _ := harness.Lookup("codex")
+	writeHomeFile(t, e.ownerHome, ".codex/auth.json", `{"auth_mode":"chatgpt"}`)
+	unlock := e.sched.LockLogins(e.member.ID)
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.sched.loginMounts(t.Context(), e.member.ID, e.owner.ID, profile, "/root")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("prepared a mount during login publication: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

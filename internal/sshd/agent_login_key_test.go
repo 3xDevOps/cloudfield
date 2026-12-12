@@ -120,6 +120,13 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 		t.Fatal("unread kept session should stop sign-in")
 	}
 	seam.inUseErr = nil
+	writeFixture(t, home, signinfile.CodexFile, "")
+	seam.stage = func() { seam.inUse = map[domain.RunID]domain.MemberID{"run-borrowing": member} }
+	call("your Codex login path is in use by your sessions run-borrowing")
+	checkFile("")
+	seam.stage = func() { t.Fatal("staged while the mount was in use") }
+	call("run-borrowing")
+	seam.inUse = nil
 	seam.stage = func() {}
 	call("")
 	const saved = `{"OPENAI_API_KEY":"fabricated-input"}`
@@ -131,7 +138,7 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 	seam.stage = func() { seam.inUse = map[domain.RunID]domain.MemberID{"run-teammate": other.ID} }
 	call("in use")
 	checkFile(saved)
-	if _, perr := e.call(t, member, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "codex"}); perr == nil || perr.Code != protocol.CodeConflict || strings.Contains(perr.Message, "run-teammate") || seam.agents[len(seam.agents)-1] != "codex" {
+	if _, perr := e.call(t, member, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "codex"}); perr == nil || perr.Code != protocol.CodeConflict || strings.Contains(perr.Message, "run-teammate") || strings.Contains(perr.Message, "account revoke") || seam.agents[len(seam.agents)-1] != "codex" {
 		t.Fatal("check must protect Codex without naming a teammate's session")
 	}
 	seam.inUse = nil
