@@ -152,7 +152,7 @@ describe('workspace settings branch prefix', () => {
     fireEvent.change(field, { target: { value: 'team/' } })
     expect(dialog.getByText('team/fix-login-redirect')).toBeDefined()
     expect(
-      dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-help' && el.textContent === "Put in front of each new session's branch name. Must end in / or -. Leave empty for no prefix. Sessions that already have a branch keep it."),
+      dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-help' && el.textContent === "Put in front of each new session's branch name. Must end in / or -. Leave empty for no prefix. Applies to names made after you save."),
     ).toBeDefined()
     fireEvent.change(field, { target: { value: 'team' } })
     expect(dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-example' && el.textContent === 'Add / or - at the end, for example team/.')).toBeDefined()

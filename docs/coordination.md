@@ -1322,9 +1322,11 @@ cfd workspace settings --branch-prefix ""   # no prefix: fix-login-redirect
 A prefix is 1 to 32 bytes, ends in `/` or `-`, does not start with `-` or
 `refs/`, and git accepts branch names under it; empty means no prefix. The
 server refuses any other value, and a prefix a branch of the repository is in
-the way of (`team` for `team/`), with `-32602` and the reason. A new prefix applies to names
-made after the change; a session that already has a name keeps it. A name
-typed at launch takes no prefix. When a branch pushed after the change gets in
+the way of (`team` for `team/`), with `-32602` and the reason. A new prefix
+applies to names made after the change. A final name keeps its prefix; a
+session whose name is not final yet takes the prefix in force when it is
+named, by its agent or at the end of its first turn. A name typed at launch
+takes no prefix. When a branch pushed after the change gets in
 the prefix's way, new names start with `aether/run-` instead.
 
 Custom or argv-overridden agents still receive the staged CLI and run socket

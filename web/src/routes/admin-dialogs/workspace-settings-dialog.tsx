@@ -156,7 +156,7 @@ export function WorkspaceSettingsDialog({
                   : <>Add <code className="font-code">/</code> or <code className="font-code">-</code> at the end, for example <code className="font-code">team/</code>.</>}
               </p>
               <p id="workspace-branch-prefix-help" className="text-ui-sm text-muted">
-                Put in front of each new session&apos;s branch name. Must end in <code className="font-code">/</code> or <code className="font-code">-</code>. Leave empty for no prefix. Sessions that already have a branch keep it.
+                Put in front of each new session&apos;s branch name. Must end in <code className="font-code">/</code> or <code className="font-code">-</code>. Leave empty for no prefix. Applies to names made after you save.
               </p>
             </div>
           )}
