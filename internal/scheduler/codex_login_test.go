@@ -71,6 +71,8 @@ func TestCodexKeyVendorPipe(t *testing.T) {
 		{"saved", saved, 0, ""},
 		{"wrong", `{"OPENAI_API_KEY":"different"}`, 0, "without saving"},
 		{"mode", `{"auth_mode":"chatgpt","OPENAI_API_KEY":"fabricated-input"}`, 0, "without saving"},
+		{"non-string mode", `{"auth_mode":true,"OPENAI_API_KEY":"fabricated-input"}`, 0, "without saving"},
+		{"non-string key", `{"auth_mode":"apikey","OPENAI_API_KEY":true}`, 0, "without saving"},
 		{"other provider", `{"bedrock_api_key":{},"OPENAI_API_KEY":"fabricated-input"}`, 0, "without saving"},
 		{"missing", "", 0, "without saving"},
 		{"exit", saved, 9, "exited 9"},
@@ -121,7 +123,7 @@ func TestCodexKeyVendorPipe(t *testing.T) {
 			if old, err := os.ReadFile(filepath.Join(rt.home, ".codex/auth.json")); err != nil || string(old) != "old" {
 				t.Fatal("staging changed existing login")
 			}
-			if dirs, _ := filepath.Glob(filepath.Join(rt.home, ".cloudfield-codex-*")); len(dirs) != 0 {
+			if _, statErr := os.Stat(filepath.Join(rt.home, filepath.Base(exec.spec.Env[0]))); !os.IsNotExist(statErr) {
 				t.Fatal("login staging left behind")
 			}
 			e.sched.harnesses["codex"] = HarnessSpec{Executable: "other"}
