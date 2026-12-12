@@ -14,10 +14,12 @@ For the next test, a loopback-only fake Responses endpoint checked the first req
 
 | Cloudfield path | Home A | Home B | B plus CODEX_API_KEY |
 | --- | --- | --- | --- |
-| Standard (TUI) | A | B | B |
-| App-server directly | A | B | B |
+| Standalone TUI | A | B | B |
+| Standard (app-server) | A | B | B |
 | Enhanced and Background with codex-acp | A | B | B |
 | Background with codex exec | A | B | environment |
+
+Cloudfield starts app-server and attaches a remote terminal at [internal/scheduler/launch.go:775-776](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/launch.go#L775-L776) and [internal/codexapp/launch.go:96-117](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/codexapp/launch.go#L96-L117). The tests exercised the server and terminal separately. Set the home before starting the server. Changing the attaching terminal alone misses the process that signs requests.
 
 The [TUI](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/tui/src/lib.rs#L690-L704) and [app-server](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/app-server/src/lib.rs#L596-L606) disable this override. [Exec](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/exec/src/lib.rs#L873-L884) enables it. [The adapter](https://github.com/agentclientprotocol/codex-acp/blob/v2.13.0/src/index.ts#L45-L71) forwards the environment to app-server. [Explicit adapter authentication](https://github.com/agentclientprotocol/codex-acp/blob/v2.13.0/src/CodexAcpServer.ts#L1225-L1242) is separate. Cloudfield may choose ACP for Background at [internal/scheduler/launch.go:1024-1029](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/launch.go#L1024-L1029) even though [internal/scheduler/agent_login.go:165-174](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/agent_login.go#L165-L174) and [internal/scheduler/agent_login.go:206-208](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/agent_login.go#L206-L208) count the variable for Background generally. Check the actual backend and reject a conflicting payer before starting a named run.
 
@@ -31,6 +33,12 @@ The [TUI](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/tui/src/li
 6. **Dashboard.** [web/src/components/agents/agent-logins.tsx:29-30](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/web/src/components/agents/agent-logins.tsx#L29-L30) fixes the provider to Claude. [web/src/routes/agents/index.tsx:117-120](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/web/src/routes/agents/index.tsx#L117-L120), [web/src/components/launch/launch-dialog.tsx:182](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/web/src/components/launch/launch-dialog.tsx#L182) and [web/src/components/launch/quick-launch.ts:54-55](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/web/src/components/launch/quick-launch.ts#L54-L55) depend on it. Offer Add login beside the default, show billing and usage by login, then offer the same choice in launch and quick launch.
 
 **Why a copy per session fails.** Codex [locks auth.lock under the selected home](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/login/src/auth/storage.rs#L181-L212), [replaces auth.json by rename](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/login/src/auth/storage.rs#L274-L294) and [checks the previous tokens before saving](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/login/src/auth/manager.rs#L1799-L1824). Independent copies have separate locks and can each try to redeem the old refresh token. [Reuse can fail](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/login/src/auth/manager.rs#L1902-L1912). The file lock protects commits. It cannot serialize network requests. Test simultaneous refresh against a fake issuer and reject unsafe concurrency where needed.
+
+## What needs a separate check
+
+- **Resume and deletion.** Route the server-side config read at [internal/scheduler/coauthors.go:120-134](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/coauthors.go#L120-L134) and conversation cleanup at [internal/scheduler/steer.go:556-572](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/steer.go#L556-L572) by login ID. Keep history available for retained sessions. The VM state mount at [internal/scheduler/vm_sessions.go:149-181](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/vm_sessions.go#L149-L181) can conflict with the rule against nesting under a subpath mount at [internal/runtime/mounts.go:177-185](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/runtime/mounts.go#L177-L185). Test the actual layout before enabling it.
+- **Models.** [internal/scheduler/agent_models.go:80-111](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/internal/scheduler/agent_models.go#L80-L111) caches by account member and agent. A model list from the default cannot verify access on another login.
+- **Access.** Only the owner would select the login. Existing [workspace controls](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/docs/security.md#L575-L584) still govern who can steer the session. [Sessions sharing a home](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/docs/security.md#L828-L836) remain a common trust boundary. Separate directories prevent accidental replacement. They do not isolate a person from code already trusted with their home.
 
 ## Proposed cut
 
