@@ -63,6 +63,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   const { read, stillHere, changed, invalidate, link, local } = useCodexLogin(client, isCodex)
   const [current, setCurrent] = useState<AgentInfo>()
   const [method, setMethod] = useState(setup)
+  const [optionsChanged, setOptionsChanged] = useState(false)
   const agent = isCodex ? current : agents?.find((item) => item.name === target.agent)
   const loginInfo = agent && loginFor(agent)
   const codex = agent?.source === 'shipped' && agent.name === 'codex'
@@ -124,7 +125,9 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         }
         setCurrent(fresh)
         setCheck(null)
-        if (displayed && sameCodexLogin(displayed, fresh)) onPass?.()
+        const needsReview = !!displayed && !sameCodexLogin(displayed, fresh)
+        setOptionsChanged(needsReview)
+        if (displayed && !needsReview) onPass?.()
         return
       }
       await client.agentLoginCheck(target.agent)
@@ -329,7 +332,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
       <>
         {header}
         <StepIndicator steps={steps} current={0} />
-        <CodexSignIn agent={agent} missingLink={local && !link} initial={method} onClose={onClose} onStart={(key) => {
+        <CodexSignIn agent={agent} missingLink={local && !link} initial={method} optionsChanged={optionsChanged} onClose={onClose} onStart={(key) => {
           setMethod(key ? 'key' : 'device')
           void runCheck(() => {
             if (!key) {

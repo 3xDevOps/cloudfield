@@ -30,17 +30,17 @@ export function keyLoginFailure(err: unknown): string {
     }
     if (err.code === -32003) {
       if (err.message.includes('your account is shared')) return 'Cloudfield cannot save the key while your account is shared.'
-      if (err.message.includes('your default login is in use')) return loginInUse
-      return 'The Codex login may have changed. Check the current login before replacing it.'
+      return loginInUse(err) ?? 'The Codex login may have changed. Check the current login before replacing it.'
     }
   }
   return 'Check your connection and Codex installation before trying again.'
 }
 
-export function CodexSignIn({ agent, missingLink, initial = 'device', onStart, onClose }: {
+export function CodexSignIn({ agent, missingLink, initial = 'device', optionsChanged, onStart, onClose }: {
   agent: AgentInfo
   missingLink: boolean
   initial?: CodexMethod
+  optionsChanged: boolean
   onStart: (key?: string) => void
   onClose: () => void
 }) {
@@ -83,6 +83,12 @@ export function CodexSignIn({ agent, missingLink, initial = 'device', onStart, o
       onStart(value)
     }}>
       <StepBody>
+        {optionsChanged && method === initial && (
+          <Callout tone="needs-you" role="alert">
+            Your login or sign-in options changed. {key ? 'No key was sent.' : 'Device sign-in did not start.'}{' '}
+            {key && here ? 'Review the options and enter your key again.' : 'Review the options before continuing.'}
+          </Callout>
+        )}
         <SignInChoices options={choices} value={method} onChange={(next) => {
           setMethod(next)
           setHasValue(false)

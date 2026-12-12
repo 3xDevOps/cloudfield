@@ -8874,17 +8874,23 @@ on open and again on **Start device sign-in** or **Save API key**.
 A healthy existing login requires `agent.login.check` each time.
 If the server lacks that check or accepts only Claude Code, ask an admin
 to update the Cloudfield server before replacing a Codex login.
-First-time device sign-in still works.
-A changed login requires a fresh choice. Signed-out recovery skips the
+First-time device sign-in still works. Signed-out recovery skips the
 session check so a waiting session can resume. The server checks key saves.
+If the login files are in use, end those sessions and free any sandboxes
+they kept. Include sessions using your home on another account.
+
+If the login or sign-in options change before submission, the dialog
+stops and explains why. Review the options, enter the key again if
+needed and confirm any replacement.
 
 The masked field requires a secure context and a gateway that serves
 `agent.login.api_key`. **Save API key** stays disabled until the field has
 a value and any replacement is confirmed. For `cloudfield gui` the dialog
 matches the displayed member and link against `server.info` and
 `link.status` before entry and submission. It sends the opening
-`link_key` as `gateway_link`. A changed server requires a reload and a
-new sign-in. Submission, changing methods and closing clear the field.
+`link_key` as `gateway_link`. If the dialog cannot match the server and
+account to the opening details, reload Cloudfield and check both before
+signing in. Submission, changing methods and closing clear the field.
 Key errors use fixed messages.
 
 Where a gateway cannot start the selected method, run

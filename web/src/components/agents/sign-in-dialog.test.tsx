@@ -552,7 +552,10 @@ describe('sign-in dialog: default login', () => {
     await screen.findByRole('button', { name: 'Start device sign-in' })
     vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
     await start()
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Replace my existing Codex login' }))
+    const warning = (await screen.findByRole('alert')).textContent
+    expect(warning).toMatch(/login or sign-in options changed.*device sign-in did not start.*review/i)
+    expect(warning).not.toMatch(/key/i)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Replace my existing Codex login' }))
     expect(tabSockets()).toHaveLength(1)
     await start()
     await waitFor(() => expect(tabSockets()).toHaveLength(2))

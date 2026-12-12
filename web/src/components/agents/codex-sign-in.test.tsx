@@ -104,6 +104,23 @@ it('checks a switch twice, requires confirmation and never shows an echoed error
   expect(client.terminalSocket).not.toHaveBeenCalled()
 })
 
+it.each([
+  'your Codex login path is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended). This includes sessions using your home on another account.',
+  'your default login is in use by your sessions run-test000001',
+])('explains a busy Codex login at Save without repeating the response (%#)', async (reason) => {
+  const { client } = show(codex, false, {
+    agentLoginApiKey: vi.fn(async () => { throw new ApiError(409, `agent.login.api_key: ${reason}`, -32003) }),
+  })
+  await selectKey()
+  fillKey()
+  fireEvent.click(save())
+  const warning = (await screen.findByRole('alert')).textContent
+  expect(warning).toMatch(/end.*sessions.*free.*sandboxes/i)
+  expect(warning).toMatch(/your home.*another account/i)
+  expect(document.body.textContent).not.toContain('run-test000001')
+  expect(client.agentLoginApiKey).toHaveBeenCalledOnce()
+})
+
 it('does not submit a pending switch after closing during the second check', async () => {
   const check = Promise.withResolvers<unknown>()
   const { client } = show({ ...codex, login_found: true }, true, {
@@ -173,11 +190,35 @@ function localPage() {
   })
 }
 
+it('offers Retry without upgrade advice when link.status keeps failing without an opening link', async () => {
+  useStore.setState({ capabilities: { ...caps, gateway: 'local' }, linkStatus: null })
+  const { client } = show(codex, false, {
+    localLinkStatus: vi.fn(async () => { throw new Error('private status detail') }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  await screen.findByRole('button', { name: 'Retry' })
+  expect(client.localLinkStatus).toHaveBeenCalledTimes(2)
+  expect(document.body.textContent).not.toMatch(/update|upgrade|no link_key|private status detail/i)
+  expect(document.querySelector('input[type=password]')).toBeNull()
+  expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+})
+
+it('requires reload without claiming a change when only the new link.status succeeds', async () => {
+  useStore.setState({ capabilities: { ...caps, gateway: 'local' }, linkStatus: null })
+  const { client } = show(codex, false, { localLinkStatus: vi.fn(async () => link) })
+  const warning = (await screen.findByRole('alert')).textContent
+  expect(warning).toMatch(/confirm the same server and account.*reload/i)
+  expect(warning).not.toMatch(/changed|update|upgrade/i)
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  expect(document.querySelector('input[type=password]')).toBeNull()
+  expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+})
+
 it('requires the displayed server and a fresh choice after a local relink', async () => {
   localPage()
   const next = { ...link, link_key: 'link-b' }
   const { client } = show(codex, false, { localLinkStatus: vi.fn(async () => next) })
-  expect((await screen.findByRole('alert')).textContent).toMatch(/server changed.*reload/i)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
   expect(document.querySelector('input[type=password]')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save API key' })).toBeNull()
   act(() => useStore.setState({ linkStatus: next, identityKey: 'member-b', info: { ...serverInfo, member: bob } }))
@@ -210,7 +251,7 @@ it.each([true, false])('rejects a pending switch when the link alone changes (re
   await act(async () => check.resolve({}))
   expect(client.agentLoginApiKey).not.toHaveBeenCalled()
   expect(document.querySelector('input[type=password]')).toBeNull()
-  expect((await screen.findByRole('alert')).textContent).toMatch(/server changed/i)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
 })
 
 it('shows only a fixed changed-server warning if the gateway refuses the submitted link', async () => {
@@ -222,7 +263,7 @@ it('shows only a fixed changed-server warning if the gateway refuses the submitt
   await selectKey()
   fillKey()
   fireEvent.click(save())
-  expect((await screen.findByRole('alert')).textContent).toMatch(/server changed.*reload/i)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
   expect(document.body.textContent).not.toContain('fabrica')
   expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
   expect(client.agentLoginApiKey).toHaveBeenCalledTimes(1)
@@ -241,11 +282,19 @@ it('discards a key and asks again if a login appears before Save', async () => {
   const field = fillKey()
   vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
   fireEvent.click(save())
-  await screen.findByRole('checkbox')
+  const confirm = await screen.findByRole('checkbox')
+  expect(screen.getByRole('alert').textContent).toMatch(/login or sign-in options changed.*no key was sent.*review.*enter your key again/i)
   expect(save()).toHaveProperty('disabled', true)
   expect(field.value).toBe('')
   expect(client.agentLoginApiKey).not.toHaveBeenCalled()
   expect(client.agentLoginCheck).toHaveBeenCalledOnce()
+  fireEvent.click(confirm)
+  expect(save()).toHaveProperty('disabled', true)
+  fillKey()
+  fireEvent.click(save())
+  await screen.findByText('API key saved')
+  expect(client.agentLoginApiKey).toHaveBeenCalledExactlyOnceWith('fabricated', true, undefined)
+  expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
 })
 
 it('requires the current member to match even if a reconnect already updated link.status', async () => {
@@ -254,7 +303,7 @@ it('requires the current member to match even if a reconnect already updated lin
     localLinkStatus: vi.fn(async () => link),
     serverInfo: vi.fn(async () => ({ ...serverInfo, member: bob })),
   })
-  expect((await screen.findByRole('alert')).textContent).toMatch(/server changed/i)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
   expect(client.agentLoginApiKey).not.toHaveBeenCalled()
 })
 
@@ -313,7 +362,7 @@ it('checks the current link after the switch check even without a store update',
     return {}
   })
   fireEvent.click(save())
-  expect((await screen.findByRole('alert')).textContent).toMatch(/server changed/i)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
   expect(client.agentLoginApiKey).not.toHaveBeenCalled()
 })
 
@@ -323,7 +372,7 @@ it('checks the member again on Save even without a local gateway', async () => {
   fillKey()
   vi.mocked(client.serverInfo).mockResolvedValue({ ...serverInfo, member: bob })
   fireEvent.click(save())
-  expect((await screen.findByRole('alert')).textContent).toMatch(/server changed/i)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
   expect(client.agentLoginApiKey).not.toHaveBeenCalled()
 })
 

@@ -3,7 +3,7 @@ import { type Api, ApiError, codeMethodNotFound } from '@/lib/api'
 import type { AgentInfo } from '@/lib/types'
 import { type RootState, useStore } from '@/store'
 
-export const serverChanged = 'The server changed. Reload Cloudfield and check the server and account before signing in.'
+export const serverChanged = 'Cloudfield could not confirm the same server and account. Reload Cloudfield and check both before signing in.'
 
 export function savedCodexKind(agent: AgentInfo) {
   if (agent.source !== 'shipped' || agent.name !== 'codex' || !agent.login_found) return
@@ -11,7 +11,12 @@ export function savedCodexKind(agent: AgentInfo) {
   if (kind === 'API key' || kind === 'ChatGPT sign-in') return kind
 }
 
-export const loginInUse = 'Sessions are using your default Codex login. Try again once they release it.'
+export function loginInUse(error: unknown) {
+  if (error instanceof ApiError && error.code === -32003 &&
+    (error.message.includes('your Codex login path is in use') || error.message.includes('your default login is in use'))) {
+    return 'End sessions using your Codex login files and free any sandboxes they kept. Include sessions using your home on another account.'
+  }
+}
 
 export const codexCheckUnsupported = 'Ask an admin to update the Cloudfield server before replacing your Codex login. This version cannot check which sessions use it.'
 
@@ -20,10 +25,7 @@ export function codexCheckFailure(error: unknown) {
     (error.code === -32602 && error.message.includes('agent must be claude')) ||
     (error.code === codeMethodNotFound && error.message.includes('agent.login.check'))
   )) return codexCheckUnsupported
-  if (error instanceof ApiError && error.code === -32003 && error.message.includes('your default login is in use')) {
-    return loginInUse
-  }
-  return 'Could not check the current Codex login. Check your connection and retry.'
+  return loginInUse(error) ?? 'Could not check the current Codex login. Check your connection and retry.'
 }
 
 export function sameCodexLogin(a: AgentInfo, b: AgentInfo) {

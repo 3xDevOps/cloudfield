@@ -135,11 +135,11 @@ describe('the agent the step set up', () => {
     fireEvent.click(screen.getByRole('button', { name: 'OpenAI API key' }))
     await waitFor(() => expect(client.localLinkStatus).toHaveBeenCalled())
     expect(document.querySelector('input[type=password]')).toBeNull()
-    expect((await screen.findByRole('alert')).textContent).toMatch(/server changed.*reload/i)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
     expect(client.agentLoginApiKey).not.toHaveBeenCalled()
     vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
     fireEvent.click(screen.getByText('Close', { selector: 'button' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/server changed.*reload/i)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/confirm the same server and account.*reload/i)
     expect(screen.queryByText('Login found')).toBeNull()
   })
 
@@ -149,7 +149,7 @@ describe('the agent the step set up', () => {
     const client = fakeApi({
       agentList: vi.fn(async () => [codex]),
       localLinkStatus: vi.fn(async () => link),
-      agentLoginCheck: vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new ApiError(409, 'your default login is in use', -32003)),
+      agentLoginCheck: vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new ApiError(409, 'agent.login.check: your Codex login path is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended). This includes sessions using your home on another account.', -32003)),
     })
     renderStep(client)
     fireEvent.click(await screen.findByRole('button', { name: 'Log in Codex' }))
@@ -166,7 +166,10 @@ describe('the agent the step set up', () => {
     expect(start).toHaveProperty('disabled', true)
     fireEvent.click(dialog.getByRole('checkbox', { name: 'Replace my existing Codex login' }))
     fireEvent.click(start)
-    expect((await dialog.findByRole('alert')).textContent).toMatch(/sessions are using|in use/i)
+    const warning = (await dialog.findByRole('alert')).textContent
+    expect(warning).toMatch(/end.*sessions.*free.*sandboxes/i)
+    expect(warning).toMatch(/your home.*another account/i)
+    expect(warning).not.toContain('run-test000001')
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
     expect(StubSocket.opened).toHaveLength(1)
   })
