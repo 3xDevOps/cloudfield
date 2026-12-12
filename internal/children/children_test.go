@@ -2115,6 +2115,36 @@ func TestFetchingAnEndedSubsessionWithUnpublishedCommitsFails(t *testing.T) {
 	}
 }
 
+func TestNamedCodexChildNeedsAnInheritedLogin(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.agents.missing[h.ada.ID] = true
+	if _, err := h.db.AddAgentLogin(h.ctx, domain.AgentLogin{MemberID: h.ada.ID, Agent: "codex", ID: "lgn-work000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	parent := &domain.Run{WorkspaceID: h.ws.ID, MemberID: h.ada.ID, AccountMemberID: h.ada.ID, Task: "parent", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := h.db.CreateRun(h.ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(protocol.ChildOptionsParams{})
+	out, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildOptions, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	for _, c := range out.(protocol.ChildOptionsResult).Choices {
+		if c.Harness == "codex" {
+			status = c.Status
+		}
+	}
+	if status != choiceNotSignedIn {
+		t.Errorf("unsigned default listed as %q", status)
+	}
+	if _, startErr := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "child"}); code(startErr) != protocol.CodeDenied {
+		t.Errorf("unsigned default started: %v", startErr)
+	}
+}
+
 func TestNamedCodexChild(t *testing.T) {
 	h := newHarness(t)
 	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})

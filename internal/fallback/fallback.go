@@ -409,12 +409,12 @@ type candidate struct {
 // launcher who added none is ranked with the teammates as before logins
 // existed.
 func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback) ([]candidate, error) {
-	own, err := st.ListAgentLogins(ctx, launcher, harness)
+	_, ownAdded, err := accountLogins(ctx, st, launcher, launcher, harness)
 	if err != nil {
 		return nil, err
 	}
 	var out []candidate
-	involved := hasAddedLogin(own)
+	involved := ownAdded
 	add := func(member domain.MemberID, group int) (bool, error) {
 		logins, added, listErr := accountLogins(ctx, st, launcher, member, harness)
 		for _, l := range logins {
@@ -438,7 +438,7 @@ func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, r
 			members = append(members, owner.ID)
 		}
 	}
-	ownGroup := requested.Member != launcher && hasAddedLogin(own) && slices.Contains(members, launcher)
+	ownGroup := requested.Member != launcher && ownAdded && slices.Contains(members, launcher)
 	if ownGroup {
 		if _, err := add(launcher, launcherOwn); err != nil {
 			return nil, err
@@ -458,10 +458,13 @@ func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, r
 // accountLogins is member's logins of harness that may serve launcher
 // without being named: in their owner's order, automatic, and on for shares
 // unless launcher owns them. A member who added none has their default
-// login alone. added reports whether member keeps an added login.
+// login alone. added reports whether added logins participate in selection.
 func accountLogins(ctx context.Context, st store.Store, launcher, member domain.MemberID, harness string) (logins []domain.Account, added bool, err error) {
+	if harness == "codex" {
+		return []domain.Account{domain.AccountOf(member)}, false, nil
+	}
 	rows, err := st.ListAgentLogins(ctx, member, harness)
-	if err != nil || len(rows) == 0 || harness == "codex" {
+	if err != nil || len(rows) == 0 {
 		return []domain.Account{domain.AccountOf(member)}, false, err
 	}
 	var out []domain.Account

@@ -649,7 +649,11 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
 	}
 	f := s.usageFallbackSeam()
-	logins, listErr := s.cfg.Store.ListAgentLogins(ctx, from.Member, run.Harness)
+	var logins []domain.AgentLogin
+	var listErr error
+	if run.Harness != "codex" {
+		logins, listErr = s.cfg.Store.ListAgentLogins(ctx, from.Member, run.Harness)
+	}
 	if m.actor == "" && !m.revoked && len(logins) > 0 && f != nil && f.Usage != nil {
 		s.noteRunOut(ctx, f, run, from)
 	}

@@ -382,6 +382,56 @@ func TestARunOutIsPassedOverForItsAgentOnly(t *testing.T) {
 	}
 }
 
+type defaultCodexUsage map[domain.MemberID]float64
+
+func (u defaultCodexUsage) Read(_ context.Context, member domain.MemberID, _ bool) ([]quota.Provider, error) {
+	used, ok := u[member]
+	if !ok {
+		return []quota.Provider{{Provider: "codex", Status: "unsupported"}}, nil
+	}
+	reset := time.Now().Add(time.Hour)
+	return []quota.Provider{{Provider: "codex", Status: "ok", Windows: []quota.Window{{ID: "primary", UsedPercent: used, ResetsAt: &reset}}}}, nil
+}
+
+func TestNamedCodexLeavesDefaultFallbackUnchanged(t *testing.T) {
+	w := newLoginWorld(t)
+	ctx := t.Context()
+	self, shared, spare := w.ids["Lena"], w.ids["Ada"], w.ids["Bo"]
+	from := domain.AccountOf(shared)
+	for _, added := range []bool{false, true} {
+		if added {
+			if _, err := w.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: self, ID: "lgn-work000000", Agent: "codex", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tc := range []struct {
+			order []domain.MemberID
+			want  domain.MemberID
+		}{
+			{[]domain.MemberID{spare, self}, spare},
+			{nil, spare},
+			{[]domain.MemberID{self}, shared},
+		} {
+			usage := defaultCodexUsage{shared: 100, spare: 10, self: 80}
+			if tc.want == shared {
+				delete(usage, self)
+			}
+			policy := domain.AccountFallback{Order: tc.order}
+			measured, err := Measure(ctx, w.db, usage, self, from, "codex", policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, excluded := Select(ctx, w.db, measured, self, from, "codex", []domain.WorkspaceID{w.ws}, policy, nil)
+			if got != domain.AccountOf(tc.want) || excluded != nil {
+				t.Errorf("added=%v order=%v chose %s, %v, want %s", added, tc.order, w.name(got), excluded, w.name(domain.AccountOf(tc.want)))
+			}
+			if _, ok := measured[domain.AccountOf(self)]; ok && tc.want == shared {
+				t.Errorf("added=%v: included unreadable default as an alternate", added)
+			}
+		}
+	}
+}
+
 func TestNamedCodexResume(t *testing.T) {
 	w := newLoginWorld(t)
 	ctx := t.Context()

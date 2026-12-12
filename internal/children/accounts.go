@@ -66,7 +66,11 @@ func (s *Service) choices(ctx context.Context, p *policy) ([]protocol.ChildChoic
 				list[i].Status, list[i].Detail = choiceOff, offDetail(p.settings.Off, c.Harness, account, c.AccountName)
 				continue
 			}
-			keeps, err := s.keepsLogins(ctx, account, c.Harness)
+			var inherited domain.LoginID
+			if account == p.parent.AccountMember() && c.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner {
+				inherited = cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
+			}
+			keeps, err := s.keepsLogins(ctx, account, c.Harness, inherited)
 			if err != nil {
 				return nil, err
 			}
@@ -76,10 +80,6 @@ func (s *Service) choices(ctx context.Context, p *policy) ([]protocol.ChildChoic
 			// judges it: by the login it starts from, which signs in, and the
 			// login a spent one gives way to.
 			if keeps {
-				var inherited domain.LoginID
-				if account == p.parent.AccountMember() && c.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner {
-					inherited = cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
-				}
 				login, loginErr := s.cfg.Runs.ChildLogin(ctx, p.parent.WorkspaceID, p.owner, account, inherited, c.Harness, p.parent.Mode, p.parent.Permission)
 				if loginErr != nil {
 					list[i].Status, list[i].Detail = choiceNotSignedIn, loginErr.Error()
@@ -181,8 +181,11 @@ func (s *Service) usedPercent(ctx context.Context, owner domain.MemberID, login 
 	return used, ok
 }
 
-// keepsLogins reports whether account's owner keeps login rows of harness.
-func (s *Service) keepsLogins(ctx context.Context, account domain.MemberID, harness string) (bool, error) {
+// A private Codex login can only serve a child that inherits it.
+func (s *Service) keepsLogins(ctx context.Context, account domain.MemberID, harness string, inherited domain.LoginID) (bool, error) {
+	if harness == "codex" {
+		return inherited.Added(), nil
+	}
 	rows, err := s.cfg.Store.ListAgentLogins(ctx, account, harness)
 	return len(rows) > 0, err
 }
@@ -272,7 +275,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	if err != nil {
 		return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
 	}
-	keeps, err := s.keepsLogins(ctx, account, req.Harness)
+	keeps, err := s.keepsLogins(ctx, account, req.Harness, login)
 	if err != nil {
 		return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
 	}
@@ -300,7 +303,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	}
 	// Where the account's owner keeps logins, the default login's files
 	// decide nothing: a subsession is refused only when no login serves it.
-	if keeps || req.Harness == "codex" && login.Added() {
+	if keeps {
 		if _, err := s.cfg.Runs.ChildLogin(ctx, p.parent.WorkspaceID, p.owner, account, login, req.Harness, spec.mode, p.parent.Permission); err != nil {
 			return launchSpec{}, denied("%s", err.Error())
 		}
