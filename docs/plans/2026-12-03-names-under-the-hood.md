@@ -129,8 +129,25 @@ alone, so that every installer leaves all names on one version over the old
 and the swapped layout, with a test per installer for both, and it must be
 in a verified nightly before anything swaps; then CLI-2, which adds the
 name check that proves `cloudfield` once it is the real file. The swap
-itself stays behind a switch that is off by default, and waits for a second
-trial with the real swapper on Linux, macOS and Windows.
+itself stays behind a switch that is off by default. The switch cannot be
+released until:
+
+- (a) #2319, the installer's handling of half-swapped layouts, has merged
+  and is in a verified nightly;
+- (b) CLI-2 carries the name check, with a test where another program's
+  `cfd` is first on `PATH`;
+- (c) a second trial has run the real swapper on Linux, macOS and Windows,
+  and its results have been accepted.
+
+The second trial's list: the client's own updater and the macOS
+administrator path still leave four half-swapped cases split (two regular
+files with different releases, two regular files with the same release,
+hard links to one file, and `cloudfield` linked to an older copy), and a
+failed rename onto `cloudfield` can leave the names split.
+
+On Windows the swap creates no `cloudfield.exe`: `scripts/install.ps1`
+writes `cloudfield.cmd` and `cfd.cmd` shims, and
+`internal/selfupdate/links.go` does the same, both running `aether.exe`.
 
 The counts below do not change: CLI-2 and CLI-3 stay in the first build and
 wait.
