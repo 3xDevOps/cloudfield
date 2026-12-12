@@ -79,8 +79,8 @@ export function kindWords(login: AgentLogin): string {
   return 'No login found'
 }
 
-export function firstAutomaticLogin(logins: AgentLogin[], defaultProblem?: string) {
-  return logins.find((login) => login.automatic && login.kind && !(login.id === 'default' ? defaultProblem : login.problem))
+export function firstAutomaticLogin(logins: AgentLogin[], defaultBlocked?: boolean, addedRefused?: string | null) {
+  return logins.find((login) => login.automatic && login.kind && !(login.id === 'default' ? defaultBlocked : addedRefused || login.problem))
 }
 
 export function names(members: Member[]): string {
@@ -432,8 +432,20 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   )
 }
 
+// An order can commit even when its refresh fails. Closing the panel must not unlock a stale order.
+export function useLoginEdits(logins: AgentLogin[] | null, onChanged: () => Promise<boolean>) {
+  const controls = useLoginControls(onChanged)
+  const [unread, setUnread] = useState(false)
+  const [shown, setShown] = useState(logins)
+  if (shown !== logins) {
+    setShown(logins)
+    setUnread(false)
+  }
+  return { ...controls, unread, setUnread }
+}
+
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ headingRef, readError, back, launch, mode, addLogin, logins, usage, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ headingRef, readError, back, launch, mode, addLogin, logins, usage, edits, firstAutomatic, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
   headingRef?: Ref<HTMLHeadingElement>
   readError?: ReactNode
   back?: ReactNode
@@ -442,6 +454,8 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   addLogin?: ReactNode
   logins: AgentLogin[]
   usage: Record<string, Usage>
+  edits: ReturnType<typeof useLoginEdits>
+  firstAutomatic?: string
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
   /** Whom the account is shared with; null until `account.list` answers. */
@@ -457,22 +471,14 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
 }) {
   const cli = useCommandName()
   useClock()
-  const { pending, error, act } = useLoginControls(onChanged)
+  const { pending, error, act, unread, setUnread } = edits
   const [renaming, setRenaming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<AgentLogin | null>(null)
-  // The read after an order call failed, so the order shown may not be the server's until another list lands.
-  const [unread, setUnread] = useState(false)
-  const [shown, setShown] = useState(logins)
-  if (shown !== logins) {
-    setShown(logins)
-    setUnread(false)
-  }
   const move = (index: number, by: number) => {
     const ids = logins.map((login) => login.id)
     ;[ids[index], ids[index + by]] = [ids[index + by], ids[index]]
     act('order', logins[index]!.id, client.agentLoginOrder(loginAgent, ids), () => onChanged().then((landed) => setUnread(!landed)))
   }
-  const firstAutomatic = firstAutomaticLogin(logins, defaultProblem)?.id
   // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
   return (

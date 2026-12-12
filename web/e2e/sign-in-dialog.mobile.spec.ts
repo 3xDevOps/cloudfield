@@ -115,7 +115,7 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   const done = (await dialog.getByRole('button', { name: 'Done' }).boundingBox())!
   expect(done.y + done.height).toBeGreaterThan(viewport.height - 100)
   await dialog.getByRole('button', { name: 'Done' }).tap()
-  await claudeRow(page).getByRole('button', { name: 'Manage logins' }).tap()
+  await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).tap()
   await expect(page.getByRole('heading', { name: 'Claude Code logins' })).toBeInViewport()
   const logins = page.getByRole('region', { name: 'Claude Code logins' })
   await expect(logins.getByRole('listitem', { name: 'Login phone' }).getByRole('switch', { name: 'Automatic' })).toBeVisible()

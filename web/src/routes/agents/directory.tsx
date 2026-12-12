@@ -30,8 +30,8 @@ export function Directory({ agents, headline, attention, detail, settingsPanel, 
   )
   return (
     <div className={cn('mx-auto min-h-full w-full max-w-3xl', split && 'max-w-7xl @min-[900px]/agents:grid',
-      detail ? '@min-[900px]/agents:grid-cols-2' : '@min-[900px]/agents:grid-cols-[minmax(0,1fr)_minmax(21rem,42.5%)]')}>
-      <div className={cn('min-w-0 pb-6', detail && 'hidden @min-[900px]/agents:block')}>
+      detail ? '@min-[900px]/agents:h-full @min-[900px]/agents:grid-cols-2' : '@min-[900px]/agents:grid-cols-[minmax(0,1fr)_minmax(21rem,42.5%)]')}>
+      <div className={cn('min-w-0 pb-6', detail && 'hidden @min-[900px]/agents:block @min-[900px]/agents:overflow-y-auto')}>
         {first && catalog}
         <div className={cn('px-5 sm:px-8', detail && 'sm:px-6')}>
           {!first && (
@@ -57,7 +57,7 @@ export function Directory({ agents, headline, attention, detail, settingsPanel, 
           {settingsPanel}
         </div>
       </div>
-      {detail ? <div className="min-w-0 bg-chrome px-5 pb-6 sm:px-6">{detail}</div> : !first && catalog}
+      {detail ? <div className="min-w-0 bg-chrome px-5 pb-6 sm:px-6 @min-[900px]/agents:overflow-y-auto">{detail}</div> : !first && catalog}
     </div>
   )
 }

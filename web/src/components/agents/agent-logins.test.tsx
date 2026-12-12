@@ -1,7 +1,7 @@
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps } from 'react'
-import { LoginList, useAgentLogins } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import type { Api } from '@/lib/api'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { useStore } from '@/store'
@@ -15,9 +15,10 @@ const logins: AgentLogin[] = [
   { id: 'lgn-console0001', name: 'console', kind: 'console', email: 'alice@example.test', organization_name: 'Alice API', per_use: true, automatic: false, shared: true, position: 2 },
 ]
 
-function LoginsWithUsage(props: Omit<ComponentProps<typeof LoginList>, 'usage' | 'client'> & { client: Api }) {
+function LoginsWithUsage(props: Omit<ComponentProps<typeof LoginList>, 'usage' | 'client' | 'edits'> & { client: Api }) {
   const usage = useLoginUsage(props.client, props.logins)
-  return <LoginList {...props} usage={usage} />
+  const edits = useLoginEdits(props.logins, props.onChanged)
+  return <LoginList {...props} usage={usage} edits={edits} firstAutomatic={props.firstAutomatic ?? firstAutomaticLogin(props.logins)?.id} />
 }
 
 async function choose(user: ReturnType<typeof userEvent.setup>, name: string, action: 'Rename' | 'Remove') {
@@ -81,7 +82,7 @@ describe('login list', () => {
 
   it('marks the first automatic login that can sign in and preserves each refusal', () => {
     const list = [logins[0]!, { ...logins[1]!, problem: 'Claude OAuth access token is expired' }, { ...logins[2]!, automatic: true }]
-    render(<LoginList logins={list} defaultProblem="Signed out" usage={{}} sharedWith={[]} client={fakeApi()} onChanged={async () => true} />)
+    render(<LoginsWithUsage logins={list} defaultProblem="Signed out" firstAutomatic={firstAutomaticLogin(list, true)?.id} sharedWith={[]} client={fakeApi()} onChanged={async () => true} />)
     expect(row('default').textContent).toContain('Signed out')
     expect(row('work').textContent).toContain('Claude OAuth access token is expired')
     expect(row('console').contains(screen.getByText('Tried first'))).toBe(true)

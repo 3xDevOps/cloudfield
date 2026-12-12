@@ -34,7 +34,7 @@ test('adds a subscription login and shows what was added with its switches live'
   await expect(share).not.toBeChecked()
   await dialog.getByRole('button', { name: 'Done' }).click()
   await expect(dialog).toBeHidden()
-  await claudeRow(page).getByRole('button', { name: 'Manage logins' }).click()
+  await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   await expect(page.getByRole('heading', { name: 'Claude Code logins' })).toBeFocused()
   const row = page.getByRole('listitem', { name: 'Login team-max' })
   await expect(row).toContainText('ada@example.com · Test Org')
@@ -190,7 +190,7 @@ test('Sign in again of a signed-out added login keeps it in place', async ({ pag
   const before = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')!
   await signOut(aether, alice, before.id)
   await page.reload()
-  await claudeRow(page).getByRole('button', { name: 'Manage logins' }).click()
+  await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   const row = page.getByRole('listitem', { name: 'Login work' })
   await row.getByRole('button', { name: 'Sign in again to work' }).click()
   const dialog = signInDialog(page)
@@ -212,7 +212,7 @@ test("Sign in again to another account shows the server's refusal and leaves the
   const before = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')!
   await signOut(aether, alice, before.id)
   await page.reload()
-  await claudeRow(page).getByRole('button', { name: 'Manage logins' }).click()
+  await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   await page.getByRole('listitem', { name: 'Login work' }).getByRole('button', { name: 'Sign in again to work' }).click()
   const dialog = signInDialog(page)
   await dialog.getByRole('button', { name: 'Start sign-in' }).click()

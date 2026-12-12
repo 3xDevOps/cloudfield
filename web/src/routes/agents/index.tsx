@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { firstAutomaticLogin, LoginList, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
@@ -87,7 +87,12 @@ function AgentsSkeleton() {
   )
 }
 
-function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
+function AgentsRoute(props: RouteProps & { client?: Api }) {
+  const identity = useStore((s) => s.identityKey)
+  return <AgentsPage key={identity} client={props.client ?? api} />
+}
+
+function AgentsPage({ client }: { client: Api }) {
   const caps = useCapability()
   const { agents, error, reload } = useAgentList(client, true)
   useLaunchDefaultsRead(client)
@@ -97,6 +102,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const [removing, setRemoving] = useState<AgentInfo | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const [editing, setEditing] = useState(false)
+  const scroll = useRef<HTMLDivElement>(null)
   const manage = useRef<HTMLButtonElement>(null)
   const loginsHeading = useRef<HTMLHeadingElement>(null)
   const claude = agents?.find((agent) => agent.name === loginAgent && agent.installed === true)
@@ -166,13 +172,15 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const detail = editing && !screen && loginList && claude
   const inspecting = !!detail
   const wasInspecting = useRef(false)
-  const now = useClock()
+  const edits = useLoginEdits(logins.logins, logins.reload)
+  useClock()
+  const now = Date.now()
   const codex = installed?.find((agent) => agent.name === 'codex' && agent.source === 'shipped')
   const readUsage = caps.hasMethod('account.usage') && !dialogOpen && (!claude || !loginsServer || !!logins.logins || !!logins.error)
   const readDefault = (claude?.source === 'shipped' && claude.login_found && !claude.login_problem)
     || (codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key')
   const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault)
-  const first = loginList && firstAutomaticLogin(loginList, claude?.login_problem)
+  const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
   const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && limitWords(usage.default?.provider, now)
   const limits = loginList ? loginList.flatMap((login) => {
     const limit = limitWords(usage[login.id]?.provider, now)
@@ -181,7 +189,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
   const codexLimit = codexProvider?.status === 'ok' && currentWindows(codexProvider, now).find((window) => window.used_percent >= 95)
   const automaticOff = loginList && !loginList.some((login) => login.automatic)
-  const needsSignIn = (agent: AgentInfo) => !usable(agent, agent === claude ? logins.logins : null)
+  const needsSignIn = (agent: AgentInfo) => !usable(agent, agent === claude && !logins.addedRefused ? logins.logins : null)
   const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && codexLimit)
     || (agent === claude && (limits.length || logins.error || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
   const need = issues.every(needsSignIn) ? 'sign-in' : 'attention'
@@ -190,8 +198,8 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
     : !caps.hasMethod('run.launch') ? 'Installed' : `${installed?.length} ready to run`
   useEffect(() => {
     if (inspecting) {
-      loginsHeading.current?.focus()
-      loginsHeading.current?.scrollIntoView({ block: 'start' })
+      if (scroll.current) scroll.current.scrollTop = 0
+      loginsHeading.current?.focus({ preventScroll: true })
     } else if (wasInspecting.current) {
       setEditing(false)
       if (!screen) {
@@ -267,7 +275,8 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   )
   const inspector = detail && loginList && (
     <LoginList
-      key={identity}
+      edits={edits}
+      firstAutomatic={first ? first.id : undefined}
       headingRef={loginsHeading}
       usage={usage}
       back={<Button size="icon" label="All agents" variant="ghost" className="-ml-2.5 size-11 coarse:min-h-11 coarse:min-w-11 @min-[900px]/agents:ml-0 @min-[900px]/agents:size-8.5"
@@ -300,6 +309,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const summary = (agent: AgentInfo) => {
     if (agent !== claude && agent !== codex) return null
     const kind = savedCodexKind(agent)
+    const count = loginList && (loginList.length === 1 ? '1 login' : `${loginList.length} logins`)
     const provider = agent === codex ? codexProvider : usage[first ? first.id : 'default']?.provider
     const windows = currentWindows(provider, now).filter((window) => agent === codex || window.id === 'five_hour' || window.id === 'seven_day')
     const showUsage = provider?.status === 'ok' && windows.length > 0 && kind !== 'API key'
@@ -310,12 +320,12 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-ui-sm @min-[27rem]/list:text-ui">
             {automaticOff && <span className="text-state-needs-you">Automatic off</span>}
             {first && <span className="wrap-anywhere"><span className="text-muted">Automatic · </span>Tries {first.name} first</span>}
-            <Button ref={manage} variant="link" aria-label="Manage logins" aria-expanded={!!detail} className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
+            <Button ref={manage} variant="link" aria-label={`Manage logins, ${count}`} className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
               onClick={() => {
                 if (detail) loginsHeading.current?.focus()
                 else setEditing(true)
               }}>
-              {loginList.length === 1 ? '1 login' : `${loginList.length} logins`}<ChevronRight />
+              {count}<ChevronRight />
             </Button>
           </div>
         )}
@@ -356,8 +366,8 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
               )}
             </>}
       />
-      <div className="@container/agents min-h-0 flex-1 overflow-y-auto">
-        <PageBody width="lg" className={cn('gap-6', !screen && agents?.length && 'min-h-full max-w-none p-0 sm:px-0 [&>div]:grow')}>
+      <div ref={scroll} className="@container/agents min-h-0 flex-1 overflow-y-auto">
+        <PageBody width="lg" className={cn('gap-6', !screen && agents?.length && 'min-h-full max-w-none p-0 sm:px-0 [&>div]:grow', inspecting && '@min-[900px]/agents:h-full')}>
           {screen === githubScreen ? (
             <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={close} />
           ) : screen === addScreen ? (
@@ -383,13 +393,14 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                   {caps.hasMethod('agent.register') && 'Use Add agent… to register a custom CLI.'}
                 </EmptyState>
               )}
-              {!agents?.length && !loading && settingsPanel}
+              {(agents?.length === 0 || (!agents && error)) && settingsPanel}
               {agents && agents.length > 0 && (
                 <Directory
                   attention={!!signIn || !!issues.length}
                   headline={headline}
                   settingsPanel={settingsPanel}
                   summary={summary}
+                  addedRefused={!!logins.addedRefused}
                   selected={detail ? loginAgent : undefined}
                   detail={inspector}
                   mode={(agent) => <DefaultMode agent={agent} />}

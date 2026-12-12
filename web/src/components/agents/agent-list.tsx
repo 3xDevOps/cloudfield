@@ -38,6 +38,7 @@ export function AgentList({
   mode,
   summary,
   selected,
+  addedRefused,
   below,
   logins,
   returnFocusTo,
@@ -57,6 +58,7 @@ export function AgentList({
   mode?: (agent: AgentInfo) => ReactNode
   summary?: (agent: AgentInfo) => ReactNode
   selected?: string
+  addedRefused?: boolean
   below?: (agent: AgentInfo) => ReactNode
   /** The agent's logins, where it keeps added ones. */
   logins?: (agent: AgentInfo) => AgentLogin[] | undefined
@@ -159,11 +161,11 @@ export function AgentList({
             </li>
           )
         }
-        const needsLogin = !available || !!problem
+        const needsLogin = !available || !!problem || !!(shown && addedRefused && !ready(agent))
         const StateIcon = needsLogin ? CircleAlert : CircleCheck
         const status = problem
           ? shown && shown.length > 1 ? `default login ${signedOutState(agent).toLowerCase()}` : signedOutState(agent)
-          : !available ? 'No login found' : agent.login_found === undefined ? 'Installed' : 'Ready'
+          : needsLogin ? 'No login found' : agent.login_found === undefined ? 'Installed' : 'Ready'
         return (
           <li key={agent.name} className={cn(
             'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t border-seam py-3.5 @max-[19rem]/list:grid-cols-1',

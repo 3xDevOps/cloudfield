@@ -9115,8 +9115,8 @@ device, says "Login <name> is no longer in your logins." with **Close**.
 
 When `agent.login.list` carries `added_refused`, the server starts no
 added login of this agent (on a server whose `--agent-definitions` entry
-gives `claude` its own executable, for one): **Add login** and each added login's **Sign in again** show
-disabled, and one line under **Add login**, "Added logins cannot run on
+gives `claude` its own executable, for one): **Add named login** and each added login's **Sign in again** show
+disabled, and one line under **Add named login**, "Added logins cannot run on
 this server:" and the reason verbatim, describes them all
 (`aria-describedby`). The dialog opened in add or again mode shows the
 title "Added logins cannot run on this server", the reason verbatim and
