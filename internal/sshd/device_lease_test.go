@@ -2,6 +2,8 @@ package sshd
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,7 @@ func expireLease(t *testing.T, e *testEnv, signer ssh.Signer) *domain.Device {
 func TestDeviceLeaseRefusesDirectUntilTheEdgeVouches(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
 	laptop := newSigner(t)
 	_ = e.mustDialEdge(t, octo, laptop, "laptop").Close()
@@ -62,6 +65,66 @@ func TestDeviceLeaseRefusesDirectUntilTheEdgeVouches(t *testing.T) {
 		t.Fatalf("direct dial after a connection through the edge: %v", err)
 	}
 	serverInfoMember(t, controlClientOn(t, direct))
+}
+
+// On a server with no edge the lease refusal names no link, which could
+// not renew it, but what still reaches the server.
+func TestDeviceLeaseRefusalWithoutAnEdge(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	_ = e.mustDialEdge(t, octo, laptop, "laptop").Close()
+	dev := expireLease(t, e, laptop)
+
+	var banner strings.Builder
+	if _, err := e.dialWith(laptop, &banner); err == nil {
+		t.Fatal("direct dial with a device whose lease ran out succeeded")
+	}
+	refused, ok := edgeproto.ParseRefusedBanner(banner.String())
+	want := `this server has no edge, so nothing can renew the lease of device "laptop", which the edge last vouched for at ` +
+		dev.SignedInAt.Format(time.RFC3339) + ", and the server refuses it on direct and tailnet connections; a member with a tailnet login " +
+		"still signs in by it, and the server's admin can turn the edge back on with: sudo cloudfield-server config set edge-url <url> && " +
+		"sudo systemctl restart aether-server (after edge leave, also claim the server again with: sudo cloudfield-server edge claim-code --admin <member id>)"
+	if !ok || refused.Kind != edgeproto.RefusedDeviceLease || refused.Error() != want {
+		t.Fatalf("direct refusal = %+v from banner %q, want %s: %s", refused, banner.String(), edgeproto.RefusedDeviceLease, want)
+	}
+}
+
+var errNoPrivateKey = errors.New("no private key")
+
+// publicKeyOnly offers a device's public key without being able to sign.
+type publicKeyOnly struct{ ssh.Signer }
+
+func (publicKeyOnly) Sign(io.Reader, []byte) (*ssh.Signature, error) { return nil, errNoPrivateKey }
+
+// A client with only a device's public key cannot tell from the server's
+// answer whether the device's lease ran out, nor when the edge last
+// vouched for it: before the signature the server answers the key the same
+// either way.
+func TestDeviceLeaseHiddenBeforeTheSignature(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	_ = e.mustDialEdge(t, octo, laptop, "laptop").Close()
+	query := func() string {
+		t.Helper()
+		var banner strings.Builder
+		if _, err := e.dialWith(publicKeyOnly{laptop}, &banner); !errors.Is(err, errNoPrivateKey) {
+			t.Fatalf("dial with only the public key = %v (banner %q), want the server to accept the key and the client to fail signing", err, banner.String())
+		}
+		return banner.String()
+	}
+	within := query()
+	dev := expireLease(t, e, laptop)
+	expired := query()
+	if expired != within {
+		t.Fatalf("banner past the lease = %q, want the one within it: %q", expired, within)
+	}
+	if strings.Contains(expired, string(edgeproto.RefusedDeviceLease)) || strings.Contains(expired, dev.SignedInAt.Format(time.RFC3339)) {
+		t.Fatalf("banner before the signature tells about the lease: %q", expired)
+	}
 }
 
 // An open direct connection closes once its device's lease runs out; a

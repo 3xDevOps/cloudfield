@@ -683,6 +683,20 @@ func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[st
 // takes up to 10 seconds to apply a leave.
 const leaveWait = 15 * time.Second
 
+// edgeOffWarning says, before the edge at edgeURL goes, what ends without
+// it and how to come back; claim adds the claim a server that left the
+// edge needs.
+func edgeOffWarning(w io.Writer, edgeURL, configPath string, claim bool) {
+	cmd := sudoPrefix() + selfupdate.ServerCommand()
+	_, _ = fmt.Fprintf(w, "without an edge nothing vouches for this server's devices, so their direct and tailnet access ends within 24 hours "+
+		"of each one's last connection through the edge; tailnet logins and the server's console keep working\n"+
+		"to come back, run:\n  %s config set%s edge-url %s\n  %s%s\n",
+		cmd, configFlag(configPath), shellquote.Quote(edgeURL), sudoPrefix(), serversetup.RestartCommand())
+	if claim {
+		_, _ = fmt.Fprintf(w, "  %s edge claim-code%s --admin <member id>\n", cmd, configFlag(configPath))
+	}
+}
+
 // edgeLeave tells the edge at edgeURL that this server leaves and waits
 // up to wait for its answer.
 func edgeLeave(w io.Writer, dataDir, edgeURL, configPath string, wait time.Duration) error {
@@ -694,6 +708,7 @@ func edgeLeave(w io.Writer, dataDir, edgeURL, configPath string, wait time.Durat
 	if err != nil {
 		return err
 	}
+	edgeOffWarning(w, edgeURL, configPath, true)
 	answer, err := agent.Leave(context.Background(), wait)
 	switch {
 	case errors.Is(err, edgeagent.ErrLeaveUnsigned):
@@ -705,7 +720,7 @@ func edgeLeave(w io.Writer, dataDir, edgeURL, configPath string, wait time.Durat
 	if err != nil {
 		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  %s config set%s edge-url \"\"", err, selfupdate.ServerCommand(), configFlag(configPath))
 	}
-	_, _ = fmt.Fprintf(w, "left %s; devices keep direct and tailnet access for 24 hours after their last connection through an edge\n", edgeURL)
+	_, _ = fmt.Fprintf(w, "left %s\n", edgeURL)
 	switch answer {
 	case edgeagent.LeaveUnanswered:
 		_, _ = fmt.Fprintf(w, "the edge did not answer within %s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n", wait)

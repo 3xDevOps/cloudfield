@@ -317,10 +317,10 @@ func deviceRefusal(dev *domain.Device) error {
 }
 
 // directDevice admits an edge device key on a direct or tailnet
-// connection while the edge has vouched for it within deviceLease, so a
-// link with both an address and an edge reaches the server either way.
-// It only reads: it also runs for unsigned probes.
-func (s *Server) directDevice(ctx context.Context, cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, bool, error) {
+// connection, so a link with both an address and an edge reaches the
+// server either way; verifiedKey then holds it to its lease. It only
+// reads: it also runs for unsigned probes.
+func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Permissions, bool, error) {
 	ids, ok := s.cfg.Store.(store.IdentityStore)
 	if !ok || key.Type() != ssh.KeyAlgoED25519 {
 		return nil, false, nil
@@ -334,9 +334,6 @@ func (s *Server) directDevice(ctx context.Context, cm ssh.ConnMetadata, key ssh.
 	}
 	if err := deviceRefusal(dev); err != nil {
 		return nil, true, err
-	}
-	if leaseRunOut(dev) {
-		return nil, true, s.leaseRefusal(cm, dev)
 	}
 	return devicePermissions(dev.Member, dev), true, nil
 }

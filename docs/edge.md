@@ -66,6 +66,21 @@ sudo cfd-server config set edge-url ""     # off: nobody new joins; tailnet logi
 sudo systemctl restart cloudfield-server      # apply the change
 ```
 
+Before it empties a set `edge-url`, `config set` prints what ends and how to
+come back:
+
+```
+without an edge nothing vouches for this server's devices, so their direct and tailnet access ends within 24 hours of each one's last connection through the edge; tailnet logins and the server's console keep working
+to come back, run:
+  sudo cfd-server config set edge-url https://edge.cloudfield.ai
+  sudo systemctl restart cloudfield-server
+```
+
+`edge leave` prints the same before it asks the edge, with a third line,
+`sudo cfd-server edge claim-code --admin <member id>`, because leaving
+forgets the server's owner. Both add `--config <file>` when you named a
+config file other than the default.
+
 Where `cfd-server` is not found, type `cloudfield-server`, the same command
 ([Old names](install.md#old-names)). The server honours `HTTPS_PROXY` from
 `/etc/aether/aether-server.env`.
@@ -428,9 +443,8 @@ the leave waits also closes with 1000 (`edge is shutting down`) and may keep
 the server; the edge's Servers page shows whether it is still listed. The edge
 had already removed the server when it closes
 with status 1008 and `server is no longer enrolled at this edge`. In both cases
-`edge leave` forgets the owner, empties `edge-url` and prints `left <url>;
-devices keep direct and tailnet access for 24 hours after their last
-connection through an edge` ([Device lease](#device-lease)), followed in the
+`edge leave` forgets the owner, empties `edge-url` and prints `left <url>`
+after its warning ([Turning it on](#turning-it-on)), followed in the
 second by `the edge no longer lists this server`. Any other close kept the server: `edge leave`
 prints the edge's reason followed by `edge-url is unchanged`, and changes
 neither `edge-url` nor the owner. An edge that does not answer within 15
@@ -839,6 +853,15 @@ from the upgrade. Past the lease the direct path refuses the device:
 
 ```
 the edge has not vouched for device "laptop" in the last 24 hours (last at 2026-12-10T09:00:00Z), so this server admits it only through the edge until it connects through the edge again; to do that now, run: cloudfield link <server id>
+```
+
+The server checks the lease only after the client proves it holds the device
+key, so a client offering only the public key learns nothing about it. A
+server with no edge (`edge-url` empty when it started) refuses the device
+the same way, with this text:
+
+```
+this server has no edge, so nothing can renew the lease of device "laptop", which the edge last vouched for at 2026-12-10T09:00:00Z, and the server refuses it on direct and tailnet connections; a member with a tailnet login still signs in by it, and the server's admin can turn the edge back on with: sudo cloudfield-server config set edge-url <url> && sudo systemctl restart cloudfield-server (after edge leave, also claim the server again with: sudo cloudfield-server edge claim-code --admin <member id>)
 ```
 
 A link with `--addr` and an edge shows that refusal on stderr, after

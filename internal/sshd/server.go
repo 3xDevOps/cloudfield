@@ -380,7 +380,7 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 	if err := s.refuseHostKey(ctx, string(ssh.MarshalAuthorizedKey(key))); err != nil {
 		return nil, err
 	}
-	if perms, ok, err := s.directDevice(ctx, cm, key); err != nil || ok {
+	if perms, ok, err := s.directDevice(ctx, key); err != nil || ok {
 		return perms, err
 	}
 	return nil, signInRefusal(cm)

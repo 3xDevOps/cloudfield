@@ -183,8 +183,9 @@ GitHub. The server and the client both dial out to it, so neither needs an
 open port or a tailnet. The project runs one at
 `https://edge.cloudfield.ai`. `cfd-server setup` and `cfd-server install`
 turn it on; `sudo cfd-server config set edge-url ""` turns it off, and then
-nobody new can join, and only tailnet logins and devices that signed in
-before reach the server, at its address. You can also [run your
+nobody new can join, and only tailnet logins and, for 24 hours after their
+last connection through the edge, devices that signed in before reach the
+server, at its address ([edge.md](edge.md#device-lease)). You can also [run your
 own](edge.md#running-your-own-edge).
 
 ```sh

@@ -70,8 +70,13 @@ func leavingEdge(answer *websocket.CloseError) http.HandlerFunc {
 // edge's reason alone and keeps edge-url too. A leave the edge applies
 // prints left, one it had already applied says the edge no longer lists
 // the server, and one it does not answer within the wait does as before
-// and says so.
+// and says so. Each first says, before asking the edge, what ends without
+// it and how to come back.
 func TestEdgeLeaveAnswers(t *testing.T) {
+	warning := "without an edge nothing vouches for this server's devices, so their direct and tailnet access ends within 24 hours " +
+		"of each one's last connection through the edge; tailnet logins and the server's console keep working\n" +
+		"to come back, run:\n  cloudfield-server config set --config '<conf>' edge-url <url>\n  systemctl restart aether-server\n" +
+		"  cloudfield-server edge claim-code --config '<conf>' --admin <member id>\n"
 	refused := &websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "leave refused: DSA host key signs no control messages (sign_frames)"}
 	applied := &websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: "server is no longer enrolled at this edge"}
 	unlisted := &websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "server is no longer enrolled at this edge"}
@@ -101,9 +106,9 @@ func TestEdgeLeaveAnswers(t *testing.T) {
 		{"other refusal", false, other, false, []string{
 			"the edge kept this server: the edge closed the control connection (status 1008): frame 0: bad signature\nedge-url is unchanged\n" + unset,
 		}, "Servers page"},
-		{"applied", false, applied, true, []string{"left <url>; devices keep direct and tailnet access for 24 hours after their last connection through an edge\n"}, "did not answer"},
-		{"already removed", false, unlisted, true, []string{"left <url>; devices keep direct and tailnet access for 24 hours after their last connection through an edge\nthe edge no longer lists this server\n"}, "did not answer"},
-		{"no answer", false, nil, true, []string{"left <url>; devices keep direct and tailnet access for 24 hours after their last connection through an edge\n" +
+		{"applied", false, applied, true, []string{"left <url>\n"}, "did not answer"},
+		{"already removed", false, unlisted, true, []string{"left <url>\nthe edge no longer lists this server\n"}, "did not answer"},
+		{"no answer", false, nil, true, []string{"left <url>\n" +
 			"the edge did not answer within 200ms, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n"}, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -132,6 +137,9 @@ func TestEdgeLeaveAnswers(t *testing.T) {
 			}
 			t.Logf("edge leave printed:\n%s", got)
 			r := strings.NewReplacer("<id>", id, "<url>", edge.URL, "<conf>", path)
+			if !strings.HasPrefix(got, r.Replace(warning)) {
+				t.Errorf("edge leave does not start with %q:\n%s", r.Replace(warning), got)
+			}
 			for _, want := range row.want {
 				if !strings.Contains(got, r.Replace(want)) {
 					t.Errorf("edge leave lacks %q:\n%s", r.Replace(want), got)
