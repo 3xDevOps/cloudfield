@@ -175,19 +175,29 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
 		return "", err
 	}
-	if err := domain.ValidateLoginName(name); err != nil {
+	if err := s.checkNewLoginName(ctx, member, agent, name); err != nil {
 		return "", err
+	}
+	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, shared: shared, console: console, added: added})
+}
+
+func (s *Scheduler) checkNewLoginName(ctx context.Context, member domain.MemberID, agent, name string) error {
+	if err := domain.ValidateLoginName(name); err != nil {
+		return err
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
 	if err != nil {
-		return "", err
+		return err
 	}
 	for _, l := range logins {
 		if l.Name == name {
-			return "", fmt.Errorf("%w: you already have a login named %q", store.ErrConflict, name)
+			if agent == "codex" {
+				return codexLoginNameTaken(name)
+			}
+			return fmt.Errorf("%w: you already have a login named %q", store.ErrConflict, name)
 		}
 	}
-	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, shared: shared, console: console, added: added})
+	return nil
 }
 
 // BeginLoginReplace reserves a sign-in that signs member's added login

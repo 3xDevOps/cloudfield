@@ -235,36 +235,44 @@ func subscriptionNote(out io.Writer, agent protocol.AgentInfo, console bool) err
 	return err
 }
 
-// loginAgent looks up the agent to sign in. The sign-in of an added login,
+func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, bool, error) {
+	if _, err := signInLogins(c, name, added); err != nil {
+		return protocol.AgentInfo{}, false, err
+	}
+	return lookupAgent(c, name)
+}
+
+// signInLogins lists existing logins for --as. An added login,
 // asked for by the flag added, needs a server that keeps added logins: an
 // older one ignores the login in the terminal request and opens the
 // member's own terminal, where a code typed would sign in the default
 // login. --as stops on the server's reason no added login can run there.
-func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, bool, error) {
+func signInLogins(c *protocol.Client, name, added string) ([]protocol.AgentLogin, error) {
 	if added != "" {
 		var info protocol.ServerInfoResult
 		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
-			return protocol.AgentInfo{}, false, err
+			return nil, err
 		}
 		if name == "codex" {
 			if err := requireCodexLogins(info); err != nil {
-				return protocol.AgentInfo{}, false, err
+				return nil, err
 			}
 		}
 		if err := requireLogins(info, added); err != nil {
-			return protocol.AgentInfo{}, false, err
+			return nil, err
 		}
 	}
 	if added == "--as" {
 		var list protocol.AgentLoginListResult
 		if err := c.Call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: name}, &list); err != nil {
-			return protocol.AgentInfo{}, false, err
+			return nil, err
 		}
 		if list.AddedRefused != "" {
-			return protocol.AgentInfo{}, false, errors.New(list.AddedRefused)
+			return nil, errors.New(list.AddedRefused)
 		}
+		return list.Logins, nil
 	}
-	return lookupAgent(c, name)
+	return nil, nil
 }
 
 // checkDefaultSignIn stops a sign-in of a signed-in default

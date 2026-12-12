@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -18,7 +19,14 @@ func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool,
 	if name != "" {
 		added = "--as"
 	}
-	agent, found, err := loginAgent(c, "codex", added)
+	logins, err := signInLogins(c, "codex", added)
+	if err != nil {
+		return err
+	}
+	if name != "" && !replace && slices.ContainsFunc(logins, func(l protocol.AgentLogin) bool { return l.Name == name }) {
+		return fmt.Errorf("you already have a Codex login named %q. Choose another name or use --replace with the same sign-in method", name)
+	}
+	agent, found, err := lookupAgent(c, "codex")
 	if err != nil {
 		return err
 	}

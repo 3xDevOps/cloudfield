@@ -58,7 +58,7 @@ func (s *Scheduler) SignInCodexKey(ctx context.Context, member domain.MemberID, 
 		if err := s.codexReplaceReady(ctx, member, replace, memberhome.LoginAPIKey); err != nil {
 			return domain.AgentLogin{}, err
 		}
-	} else if err := domain.ValidateLoginName(name); err != nil {
+	} else if err := s.checkNewLoginName(ctx, member, "codex", name); err != nil {
 		return domain.AgentLogin{}, err
 	}
 	sign := &loginSignIn{member: member, agent: "codex", name: name, replaces: replace, apiKey: true}
@@ -136,7 +136,15 @@ func (s *Scheduler) settleCodex(ctx context.Context, sign *loginSignIn, identity
 	if err := s.cfg.Logins.Settle(sign.member, "codex", sign.id, identity); err != nil {
 		return domain.AgentLogin{}, err
 	}
-	return s.cfg.Store.AddAgentLogin(ctx, domain.AgentLogin{MemberID: sign.member, Agent: "codex", ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC()}, "")
+	login, err := s.cfg.Store.AddAgentLogin(ctx, domain.AgentLogin{MemberID: sign.member, Agent: "codex", ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC()}, "")
+	if errors.Is(err, store.ErrConflict) {
+		return domain.AgentLogin{}, codexLoginNameTaken(sign.name)
+	}
+	return login, err
+}
+
+func codexLoginNameTaken(name string) error {
+	return fmt.Errorf("%w: you already have a Codex login named %q. Choose another name or use --replace with the same sign-in method", store.ErrConflict, name)
 }
 
 func codexConflict(env map[string]string) string {

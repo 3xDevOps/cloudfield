@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -70,18 +71,57 @@ func TestCodexKeyCLI(t *testing.T) {
 		t.Fatal("wrong key request")
 	}
 	for _, replace := range []bool{false, true} {
-		args := []string{"codex", "--as", "work", "--with-api-key"}
+		args := []string{"codex", "--as", "personal", "--with-api-key"}
 		if replace {
-			args = append(args, "--replace")
+			args = []string{"codex", "--as", "work", "--with-api-key", "--replace"}
 		}
 		out, err = login(key, args...)
 		p = protocol.AgentLoginAPIKeyParams{}
-		if err != nil || strings.Contains(out, key) || json.Unmarshal(save.params(), &p) != nil || p.APIKey != key || p.Replace != replace || replace && (p.LoginID != "lgn-work" || p.Name != "") || !replace && (p.Name != "work" || p.LoginID != "") {
+		if err != nil || strings.Contains(out, key) || json.Unmarshal(save.params(), &p) != nil || p.APIKey != key || p.Replace != replace || replace && (p.LoginID != "lgn-work" || p.Name != "") || !replace && (p.Name != "personal" || p.LoginID != "") {
 			t.Fatal("wrong named key request or leaked input")
 		}
 	}
 	if slices.Contains(subs(), protocol.SubsystemTerminal) {
 		t.Fatal("key sign-in opened a terminal")
+	}
+}
+
+func TestCodexKeyCLIChecksNameBeforeInput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		list *fakeReply
+		want string
+	}{
+		{"taken", &fakeReply{result: protocol.AgentLoginListResult{Agent: "codex", Logins: []protocol.AgentLogin{{Name: "work", ID: "lgn-work"}}}}, "another name"},
+		{"lookup failed", &fakeReply{err: &protocol.Error{Code: protocol.CodeUnavailable, Message: "lookup failed"}}, "lookup failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			save := &fakeReply{result: struct{}{}}
+			c := fakeControlMethods(t, map[string]*fakeReply{
+				protocol.MethodServerInfo:     {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureLogins, protocol.FeatureCodexLogins}}},
+				protocol.MethodAgentList:      {result: protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "codex", Source: "shipped", Installed: true, APIKeyLogin: true}}}},
+				protocol.MethodAgentLoginList: tc.list, protocol.MethodAgentLoginAPIKey: save,
+			})
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close() }()
+			const input = "fabricated-stdin"
+			if _, err = w.WriteString(input); err != nil {
+				t.Fatal(err)
+			}
+			if err = w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			err = loginCodexKey(c, r, io.Discard, false, "work")
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), input) || tc.name == "taken" && (!strings.Contains(err.Error(), "work") || !strings.Contains(err.Error(), "--replace")) {
+				t.Error("wrong refusal before key input")
+			}
+			if rest, readErr := io.ReadAll(r); readErr != nil || string(rest) != input || save.params() != nil {
+				t.Error("read or submitted a key without an available name")
+			}
+		})
 	}
 }
 

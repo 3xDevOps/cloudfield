@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type namedTestRuntime struct {
@@ -426,7 +427,8 @@ func TestNamedCodexRefreshAndReplace(t *testing.T) {
 	}
 }
 
-func TestNamedCodexKey(t *testing.T) {
+func newNamedKeyEnv(t *testing.T) (*testEnv, *codexLoginRuntime) {
+	t.Helper()
 	rt := &codexLoginRuntime{input: make(chan string, 3)}
 	setup := namedTestConfig(t)
 	e := newTestEnv(t, func(c *Config) {
@@ -436,6 +438,29 @@ func TestNamedCodexKey(t *testing.T) {
 		c.ServerBinary = fakeServerBinary(t, "fake devexec helper")
 	})
 	namedReady(t, e)
+	return e, rt
+}
+
+func TestNamedCodexKeyNameTakenDuringSignIn(t *testing.T) {
+	e, rt := newNamedKeyEnv(t)
+	e.sched.UseCoordination(nil, t.TempDir(), false)
+	ctx := t.Context()
+	rt.createHook = func() {
+		if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "codex", Name: "work", ID: "lgn-work000000", CreatedAt: time.Now()}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text())
+	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "another name") || strings.Contains(err.Error(), "constraint") {
+		t.Fatal("late collision did not return a safe conflict")
+	}
+	if dirs, listErr := e.cfg.Logins.List(e.member.ID); listErr != nil || len(dirs) != 0 {
+		t.Fatal("late collision left staged files")
+	}
+}
+
+func TestNamedCodexKey(t *testing.T) {
+	e, rt := newNamedKeyEnv(t)
 	ctx := t.Context()
 	if _, err := e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text()); err == nil || !strings.Contains(err.Error(), "sign-in helper") {
 		t.Fatalf("missing helper: %v", err)
@@ -452,6 +477,16 @@ func TestNamedCodexKey(t *testing.T) {
 	login, err := e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text())
 	if err != nil || login.Shared || login.Automatic || !login.ID.Added() {
 		t.Fatalf("private key login: %v", err)
+	}
+	_, err = e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text())
+	if len(rt.started) != 1 || len(rt.input) != 1 {
+		t.Error("duplicate key sign-in started an extra command")
+	}
+	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "another name") || !strings.Contains(err.Error(), "--replace") || strings.Contains(err.Error(), "constraint") {
+		t.Fatal("missing duplicate key login guidance")
+	}
+	if _, err = e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, false, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "--replace") {
+		t.Fatal("missing duplicate device login guidance")
 	}
 	key := rand.Text()
 	next, err := e.sched.SignInCodexKey(ctx, e.member.ID, "", login.ID, key)
