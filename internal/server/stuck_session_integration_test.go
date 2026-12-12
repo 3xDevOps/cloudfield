@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/children"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -21,10 +22,10 @@ import (
 // pause its runtime never answers, then has the session's parent cancel it
 // again and again, each call giving up. Another member must still launch
 // and the parent's socket must still answer. The first cancel records the
-// session's end at once, so the session shows it ending and a later cancel
-// is told so rather than wait for the lock. Once the pause lets go, that
-// end finishes though its caller gave up: the session ends as its parent
-// stopped it, and its sandbox goes.
+// session's end at once, so the session shows it ending, and a later cancel
+// succeeds at once rather than wait for the lock or start another end. Once
+// the pause lets go, that end finishes though its caller gave up: the
+// session ends once, as its parent stopped it, and its sandbox goes.
 func TestIntegrationStuckSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -128,12 +129,15 @@ func TestIntegrationStuckSession(t *testing.T) {
 		callCtx, stop := context.WithTimeout(ctx, gaveUp)
 		defer stop()
 		_, err := subsessions.HandleAgent(callCtx, domain.RunID(parent.ID), protocol.MethodChildCancel, raw)
+		if err == nil {
+			err = callCtx.Err()
+		}
 		cancelled <- err
 	}()
 	select {
 	case err := <-cancelled:
-		if err == nil || !strings.Contains(err.Error(), "the session is ending") {
-			t.Errorf("child.cancel while the end waits for the pause = %v, want it told at once that session %s is ending", err, childID)
+		if err != nil {
+			t.Errorf("child.cancel while the end waits for the pause = %v, want success before its caller gives up after %v", err, gaveUp)
 		}
 	case <-time.After(prompt):
 		t.Errorf("child.cancel was still waiting for session %s %v after its caller gave up", childID, prompt-gaveUp)
@@ -155,6 +159,25 @@ func TestIntegrationStuckSession(t *testing.T) {
 		t.Errorf("session %s after its end = %s (%q), want it completed as stopped by its parent %s", childID, child.Status, child.Reason, parent.ID)
 	}
 	waitDestroyed(ctx, t, srv.srv, domain.RunID(childID))
+	kills := 0
+	for after, more := uint64(0), true; more; {
+		var page protocol.WorkspaceTimelineResult
+		if err = ctrl.Call(protocol.MethodWorkspaceTimeline, protocol.WorkspaceTimelineParams{
+			WorkspaceID: string(e.ws.ID), RunID: childID, Types: []string{string(events.TypeTimeline)}, AfterSeq: after,
+		}, &page); err != nil {
+			t.Fatalf("workspace.timeline: %v", err)
+		}
+		for _, ev := range page.Events {
+			var entry events.TimelinePayload
+			if json.Unmarshal(ev.Payload, &entry) == nil && entry.Kind == events.TimelineKill {
+				kills++
+			}
+		}
+		after, more = page.NextSeq, page.More
+	}
+	if kills != 1 {
+		t.Errorf("session %s has %d kill entries on its timeline after %d cancels, want the one end its parent started", childID, kills, coordSlots+1)
+	}
 	assertNoAgentError(t, att)
 }
 
