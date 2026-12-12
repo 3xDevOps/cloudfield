@@ -16,7 +16,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 
 const every: GatewayCapabilities = { gateway: 'remote', methods: ['*'], ws: [] }
-const closed = { id: 'run_1', status: 'merged', reason: 'closed; retained container', finished_at: '2026-08-14T10:30:00Z', container_retained_until: '2026-08-21T10:30:00Z' } as const
+const closed = { id: 'run_1', status: 'merged', reason: 'closed', finished_at: '2026-08-14T10:30:00Z' } as const
 
 function mount(over: Partial<ReturnType<typeof run>>, methods = every, props?: Pick<Parameters<typeof Composer>[0], 'docked' | 'collapsed' | 'onDropStatus'>, room = {} as never) {
   const record = toRecord(run({ ...over }))
@@ -73,34 +73,26 @@ describe('session drop target status', () => {
 describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const)('finished $mode session', (kind) => {
   const sandboxServer = () => act(() => useStore.setState({ info: { ...serverInfo, member: alice, features: ['sandbox'] } }))
 
-  it('offers Resume whether or not it kept its sandbox', async () => {
-    mount({ ...kind, ...closed, reason: 'closed', container_retained_until: undefined })
+  it('offers Resume, which starts a new sandbox', async () => {
+    mount({ ...kind, ...closed })
     sandboxServer()
     expect(screen.getByText('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.').role).toBe('status')
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
 
     await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
-    expect(api.runRelaunch).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toHaveProperty('disabled', false))
   })
 
   it('keeps a refused Resume above the box until Dismiss', async () => {
     vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: disk is 92% full'))
-    mount({ ...kind, ...closed, reason: 'closed', container_retained_until: undefined })
+    mount({ ...kind, ...closed })
     sandboxServer()
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Resume failed: disk is 92% full')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
-  })
-
-  it('reopens through run.relaunch on a server that keeps sandboxes to reopen', async () => {
-    mount({ ...kind, ...closed })
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
-    await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith('run_1'))
-    expect(api.runResume).not.toHaveBeenCalled()
   })
 
   it('asks how to resume a subsession whose parent ended', async () => {

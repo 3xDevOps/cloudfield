@@ -8,9 +8,10 @@ import { Spinner } from '@/components/ui/spinner'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { allowed } from '@/lib/permissions'
-import type { PublishRefusal } from '@/lib/types'
+import { discardFeature, type PublishRefusal } from '@/lib/types'
+import { useResumeAction } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
-import { useSelf } from '@/store/hooks'
+import { useCapability, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
 const kib = 1024
@@ -25,16 +26,26 @@ function readableSize(bytes: number): string {
 type Republish = { branch: string; pending: boolean; error?: string }
 
 /**
- * Each branch of the ended session Cloudfield has not published, with what publishes it, and Publish again, which asks
- * the server to try now what it tries every hour. Whoever may close the session may ask.
+ * Each branch Cloudfield has not published, of a session that ended or has no sandbox or one ending, with what publishes
+ * it, and Publish again, which asks the server to try now what it tries every hour. While the server keeps the session's
+ * checkout for them, Resume starts a new sandbox with it and Discard deletes it. Whoever may close the session may
+ * publish again or discard.
  */
 export function UnpublishedBranches({ run, className = '' }: { run: RunRecord; className?: string }) {
+  if (!run.publish_refusals?.length) return null
+  return <Refusals run={run} refusals={run.publish_refusals} className={className} />
+}
+
+function Refusals({ run, refusals, className }: { run: RunRecord; refusals: PublishRefusal[]; className: string }) {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const discardServer = useStore((s) => !!s.info?.features?.includes(discardFeature))
+  const cap = useCapability()
+  const resume = useResumeAction(run)
   const [republish, setRepublish] = useState<Republish | null>(null)
-  const refusals = run.publish_refusals
-  if (!refusals?.length) return null
-  const mayRepublish = allowed('kill', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const mayKill = allowed('kill', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const kept = refusals.some((refusal) => refusal.kept)
+  const mayDiscard = kept && mayKill && discardServer && cap.hasMethod('run.discard')
   const again = (branch: string) => {
     const identity = useStore.getState().identityKey
     setRepublish({ branch, pending: true })
@@ -44,22 +55,45 @@ export function UnpublishedBranches({ run, className = '' }: { run: RunRecord; c
       if (s.identityKey === identity) s.patchRun(run.id, { publish_refusals: rows.length ? rows : undefined })
     }, (err: unknown) => setRepublish({ branch, pending: false, error: message(err) }))
   }
+  // Resume and Discard act on the session's whole checkout, so they come once, after its last branch.
+  const keptActions = kept && (resume.action || mayDiscard) && (
+    <>
+      {resume.action && (
+        <Button type="button" size="sm" variant="secondary" disabled={resume.action.disabled} hint="Starts a new sandbox with the session's checkout" onClick={resume.action.act}>
+          {resume.action.label}
+        </Button>
+      )}
+      {mayDiscard && (
+        <Button type="button" size="sm" variant="secondary" hint="Asks first, then deletes the session's checkout and the work only it holds"
+          onClick={() => useStore.getState().openPaletteDialog('discard', run.id)}>
+          Discard…
+        </Button>
+      )}
+    </>
+  )
   return (
     <div className={`space-y-2 ${className}`}>
-      {refusals.map((refusal) => {
+      {refusals.map((refusal, i) => {
         const mine = republish?.branch === refusal.branch ? republish : undefined
-        const actions = mayRepublish && refusal.retry && (
+        // The session's end publishes it, and the server refuses a try of its own meanwhile.
+        const publishAgain = mayKill && refusal.retry && run.sandbox?.state !== 'ending' && (
+          <Button type="button" size="sm" variant="secondary" aria-disabled={republish?.pending || undefined} aria-busy={mine?.pending || undefined}
+            onClick={() => !republish?.pending && again(refusal.branch)}>
+            {mine?.pending && <Spinner />}
+            {mine?.pending ? 'Publishing…' : 'Publish again'}
+          </Button>
+        )
+        const last = i === refusals.length - 1 && keptActions
+        const actions = (publishAgain || last) && (
           <>
-            <Button type="button" size="sm" variant="secondary" aria-disabled={republish?.pending || undefined} aria-busy={mine?.pending || undefined}
-              onClick={() => !republish?.pending && again(refusal.branch)}>
-              {mine?.pending && <Spinner />}
-              {mine?.pending ? 'Publishing…' : 'Publish again'}
-            </Button>
+            {publishAgain}
+            {last}
             {mine?.error && <p role="alert" className="min-w-0 basis-full break-words text-state-failed">Publish again failed: {mine.error}</p>}
           </>
         )
         return <UnpublishedBranch key={refusal.branch} refusal={refusal} actions={actions || undefined} />
       })}
+      {resume.dialog}
     </div>
   )
 }
@@ -102,7 +136,7 @@ function UnpublishedBranch({ refusal, actions }: { refusal: PublishRefusal; acti
   if (outcome === 'checkout-kept') {
     return (
       <Callout tone="needs-you" role="status" title={title} actions={actions}>
-        <p>Cloudfield did not publish the commits of branch <Code>{branch}</Code>. The server said:</p>
+        <p>Cloudfield keeps the session&apos;s checkout of branch <Code>{branch}</Code>. The server said:</p>
         {gitError}
         {untried}
       </Callout>

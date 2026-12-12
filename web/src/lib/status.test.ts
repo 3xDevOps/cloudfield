@@ -280,12 +280,37 @@ describe('run presentation', () => {
     expect(Object.values(stateLabel)).toEqual([
       'Working', 'Waiting for agents', 'Waiting for CI', 'Waiting for process', 'Turn ended', 'Waiting', 'Answered', 'Needs you', 'Finished: review',
       'Failed', 'Disconnected', 'Completed', 'Finished: reported to its parent', 'Merged', 'Closed', 'Interrupted', 'Paused', 'Running', 'Possibly stalled',
-      'Agent not running',
+      'Agent not running', 'Closing',
     ])
     expect(stateTone).toMatchObject({
       'waiting-agents': 'waiting', 'waiting-ci': 'waiting', 'waiting-tools': 'waiting', ended: 'ended', waiting: 'ended',
       'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting', 'not-running': 'disconnected',
+      closing: 'closed',
     })
+  })
+
+  it("reads Closing with the end's step, open or ended, asks nothing of anyone and lists under Finished", () => {
+    const asks = { status: 'needs-attention', state: 'failed', reason: 'agent reported failure', outcome_unseen: true } as const
+    expect(groupOf(shown(asks))).toBe('needs-you')
+    for (const over of [asks, { status: 'running', state: 'working' }, { status: 'merged' }] as const) {
+      const closing = shown({ ...over, sandbox: { state: 'ending', step: 'Saving work' } })
+      expect(closing).toEqual({ state: 'closing', reason: 'Saving work' })
+      expect(stateLine(closing)).toBe('Closing · Saving work')
+      expect(groupOf(closing)).toBe('finished')
+    }
+    expect(stateLine(shown({ status: 'merged', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } }))).toBe('Closing · Waiting to save earlier work')
+    expect(stateLine(shown({ status: 'running', sandbox: { state: 'ending' } }))).toBe('Closing · Saving work')
+  })
+
+  it("says where an ended session's work is once its sandbox is gone, and nothing while the server keeps work its branch lacks", () => {
+    const closed = { status: 'merged', last_commit: 'abcdef0123456789', sandbox: { state: 'none' } } as const
+    expect(shown(closed)).toEqual({ state: 'merged', reason: 'Merged', next: 'Work is on aether/run-1-checkout at abcdef01.' })
+    expect(stateTitle(shown(closed), '2026-08-14T10:00:00Z', Date.parse('2026-08-14T10:05:00Z'))).toBe('Merged since 5 minutes ago. Work is on aether/run-1-checkout at abcdef01.')
+    const kept = { branch: 'aether/run-1-checkout', outcome: 'checkout-kept', head: 'b'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true } as const
+    expect(shown({ ...closed, publish_refusals: [kept] }).next).toBeUndefined()
+    expect(shown({ ...closed, sandbox: { state: 'ending', step: 'Removing the sandbox' } }).next).toBeUndefined()
+    expect(shown({ ...closed, sandbox: undefined }).next).toBeUndefined()
+    expect(shown({ ...closed, last_commit: undefined }).next).toBeUndefined()
   })
 })
 

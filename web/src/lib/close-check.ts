@@ -25,12 +25,6 @@ export function closeWarned(check: RunCloseCheck | undefined, outcome?: CloseOut
   return Boolean(check.error) || check.warnings.some((warning) => !(outcome === 'merged' && warning.kind === 'unmerged_work'))
 }
 
-/** The boot error a close made over this check acknowledges, from the session's own cleanup warning, or '': run.close then closes a session whose VM did not boot without its work. */
-export function closeAcknowledges(check: RunCloseCheck | undefined): string {
-  if (!check || check.error) return ''
-  return check.warnings.find((warning) => warning.kind === 'cleanup_pending' && !warning.subsession && warning.boot_error)?.boot_error ?? ''
-}
-
 /** What a close was asked against; a close is dropped when this changed before it runs, such as after Not yet. */
 export function closeState(run: Pick<Run, 'status_seq' | 'status' | 'review' | 'state'> | undefined): string {
   return run ? `${run.status_seq}|${run.status}|${run.review ?? ''}|${run.state ?? ''}` : ''
@@ -39,7 +33,7 @@ export function closeState(run: Pick<Run, 'status_seq' | 'status' | 'review' | '
 export const closeBusyText = 'Another close is waiting for your answer, so this session was not closed'
 
 // Mirrors archiveHolding in internal/sshd/close_check.go: what keeps a completed session from being archived.
-const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'pull_request', 'awaited', 'cleanup_pending'])
+const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'pull_request', 'awaited'])
 
 /** Every session's check, keyed by run id, 50 to a call; a failed or late call is the error of every session it covers. */
 export async function readCloseChecks(runIDs: string[], outcome?: CloseOutcome): Promise<Map<string, RunCloseCheck>> {

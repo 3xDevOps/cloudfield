@@ -1089,14 +1089,27 @@ describe('applyEvent', () => {
     expect(held()).toEqual({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?', warning: undefined, status_seq: 6 })
   })
 
-  it('forgets the finish time and runtime grace when a relaunch reopens a finished run', async () => {
+  it('forgets the finish time when a resume reopens a finished run, and keeps the branches the server keeps for it', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ status: 'merged', reason: 'closed; retained container', status_seq: 4, finished_at: '2026-08-14T11:00:00Z', container_retained_until: '2026-08-21T11:00:00Z' })] })) }))
+    const kept = { branch: 'b', outcome: 'checkout-kept' as const, head: 'h', size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true }
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ status: 'merged', reason: 'closed', status_seq: 4, finished_at: '2026-08-14T11:00:00Z', sandbox: { state: 'none' }, publish_refusals: [kept] })] })) }))
 
     await applyEvent(store, statusEvent({ id: 'evt_20', seq: 20, payload: { from: 'merged', to: 'running', state: 'working', status_seq: 5 } }), fakeApi())
 
-    expect(store.getState().runs.run_1).toMatchObject({ status: 'running', finished_at: null })
-    expect(store.getState().runs.run_1.container_retained_until).toBeUndefined()
+    expect(store.getState().runs.run_1).toMatchObject({ status: 'running', finished_at: null, publish_refusals: [kept] })
+  })
+
+  it("keeps an ending sandbox through the end's status write, until the end says the sandbox is gone", async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ status: 'running', status_seq: 4, sandbox: { state: 'ending', step: 'Saving work' } })] })) }))
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'merged', reason: 'closed', status_seq: 5, sandbox: { state: 'none' } })) })
+
+    await applyEvent(store, statusEvent({ id: 'evt_20', seq: 20, payload: { from: 'running', to: 'merged', reason: 'closed', status_seq: 5 } }), client)
+    expect(store.getState().runs.run_1).toMatchObject({ status: 'merged', sandbox: { state: 'ending', step: 'Saving work' } })
+    expect(client.runGet).not.toHaveBeenCalled()
+    await applyEvent(store, statusEvent({ id: 'evt_21', seq: 21, type: 'run.sleep', payload: { sandbox: { state: 'none' } } }), client)
+    expect(store.getState().runs.run_1.sandbox).toEqual({ state: 'none' })
+    expect(client.runGet).toHaveBeenCalledWith('run_1')
   })
 
   it('keeps the relaunch start time when an older snapshot arrives', async () => {
@@ -1140,7 +1153,7 @@ describe('applyEvent', () => {
   it('takes the status-change time from the wire and moves it only when the server does', async () => {
     const store = createRootStore()
     const finished = run({
-      status: 'completed', reason: 'agent reported success; retained container',
+      status: 'completed', reason: 'agent reported success',
       finished_at: '2026-08-14T10:00:00Z', status_changed_at: '2026-08-14T10:00:05Z',
     })
     const parked = run({
@@ -1158,18 +1171,11 @@ describe('applyEvent', () => {
     expect(changed('run_parked')).toEqual(['2026-08-14T10:17:00Z', false])
     expect(changed('run_legacy')).toEqual([legacy.started_at, true])
 
-    // Retention expiry relabels a run that finished a week ago.
-    await status('run_1', 6, '2026-08-21T10:00:00Z', { from: 'completed', to: 'completed', reason: 'agent reported success' })
-    expect(store.getState().runs.run_1.reason).toBe('agent reported success')
+    // A new reason for the same final status keeps the time.
+    await status('run_1', 6, '2026-08-21T10:00:00Z', { from: 'completed', to: 'completed', reason: 'closed' })
+    expect(store.getState().runs.run_1.reason).toBe('closed')
     expect(changed('run_1')).toEqual(['2026-08-14T10:00:05Z', false])
     await status('run_1', 7, '2026-08-21T11:00:00Z', { from: 'completed', to: 'merged', reason: 'closed' })
-    expect(changed('run_1')).toEqual(['2026-08-21T11:00:00Z', false])
-    // A retention update re-reads the record, not the snapshot's time.
-    await applyEvent(
-      store,
-      statusEvent({ id: 'evt_8', seq: 8, type: 'run.retention', payload: { cleanup_pending: true } }),
-      fakeApi(),
-    )
     expect(changed('run_1')).toEqual(['2026-08-21T11:00:00Z', false])
 
     await status('run_parked', 9, '2026-08-14T10:30:00Z', { from: 'needs-attention', to: 'needs-attention', reason: 'agent idle' })
@@ -1309,41 +1315,6 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.finished_at).toBe('2026-08-14T11:00:00Z')
   })
 
-  it('applies runtime retention independently of completion and clears it when the run reopens', async () => {
-    const store = createRootStore()
-    await hydrate(store, fakeApi())
-    const runGet = vi.fn()
-    const client = fakeApi({ runGet })
-    const deadline = '2030-01-02T03:04:05Z'
-    await applyEvent(store, statusEvent({ seq: 1, payload: {
-      to: 'completed', reason: 'agent reported success', outcome_unseen: true,
-    } }), client)
-    const completed = store.getState().runs.run_1
-    const retention = {
-      container_retained_until: deadline,
-      cleanup_pending: true,
-      cleanup_error: 'Evidence preservation failed',
-    }
-    await applyEvent(store, statusEvent({
-      seq: 2, type: 'run.retention', time: '2026-08-14T12:00:00Z', payload: retention,
-    }), client)
-    expect(store.getState().runs.run_1).toEqual({ ...completed, ...retention })
-    await applyEvent(store, statusEvent({
-      seq: 3, type: 'run.retention', time: '2026-08-14T13:00:00Z', payload: {},
-    }), client)
-    expect(store.getState().runs.run_1).toEqual({
-      ...completed,
-      container_retained_until: undefined,
-      cleanup_pending: undefined,
-      cleanup_error: undefined,
-    })
-    expect(runGet).not.toHaveBeenCalled()
-    await applyEvent(store, statusEvent({ seq: 4, type: 'run.retention', payload: retention }), client)
-    await applyEvent(store, statusEvent({ seq: 5, payload: { to: 'running' } }), client)
-    expect(store.getState().runs.run_1.container_retained_until).toBeUndefined()
-    expect(store.getState().runs.run_1.cleanup_error).toBeUndefined()
-  })
-
   it('rereads a run whose wait conditions changed', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -1391,8 +1362,8 @@ describe('applyEvent', () => {
     await hydrate(store, fakeApi())
     await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: { sandbox: { state: 'starting', step: 'Running setup' } } }), fakeApi())
     expect(store.getState().runs.run_1?.sandbox).toEqual({ state: 'starting', step: 'Running setup' })
-    const failed = { state: 'none', error: 'setup script exited 1', ended_before: 'completed' }
-    await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: { sandbox: failed } }), fakeApi())
+    const failed = { state: 'none', error: 'setup script exited 1', ended_before: 'completed' } as const
+    await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: { sandbox: failed } }), fakeApi({ runGet: vi.fn(async () => run({ sandbox: failed })) }))
     expect(store.getState().runs.run_1?.sandbox).toEqual(failed)
     await applyEvent(store, statusEvent({ seq: 8, payload: { from: 'needs-attention', to: 'completed', status_seq: 91 } }), fakeApi())
     expect(store.getState().runs.run_1?.sandbox).toBeUndefined()
@@ -1420,23 +1391,6 @@ describe('applyEvent', () => {
     })
     expect(await applyEvent(store, statusEvent({ seq: 7, type: 'run.wait.changed', payload: { wait_id: 'wait_1', state: 'resolved' } }), fakeApi({ runGet }), abort.signal)).toBe(false)
     expect(store.getState().runs.run_1).toBe(before)
-  })
-
-  it('hydrates an unknown run before applying its retention metadata', async () => {
-    const store = createRootStore()
-    await hydrate(store, fakeApi())
-    const retained = run({
-      id: 'run_retained', status: 'completed', finished_at: '2026-08-14T10:00:00Z',
-      outcome_unseen: true, reason: 'agent reported success',
-    })
-    const runGet = vi.fn().mockResolvedValue(retained)
-    const cleanup = { cleanup_pending: true, cleanup_error: 'Execution cleanup failed' }
-    await applyEvent(store, statusEvent({
-      run_id: retained.id, type: 'run.retention', payload: cleanup,
-    }), fakeApi({ runGet }))
-    expect(runGet).toHaveBeenCalledWith(retained.id)
-    expect(store.getState().runs[retained.id]).toMatchObject({ ...retained, ...cleanup })
-    expect(store.getState().runs[retained.id].stateChangedAt).toBe(retained.finished_at)
   })
 
   it('flags an agent-reported outcome, and clears it on run.outcome_seen or the next transition', async () => {
@@ -1753,6 +1707,28 @@ describe('applyEvent', () => {
     vi.mocked(client.runGet).mockResolvedValue(run())
     await applyEvent(store, note(11, 'Cloudfield removed the checkout it kept for branch b.'), client)
     expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+    vi.mocked(client.runGet).mockResolvedValue(run({ publish_refusals: [kept] }))
+    await applyEvent(store, note(12, 'Cloudfield keeps this session\'s checkout of branch b:\na stash holds work'), client)
+    vi.mocked(client.runGet).mockResolvedValue(run())
+    await applyEvent(store, note(13, 'Discarded the checkout Cloudfield kept for this session. What it held that the branches lack is gone:\nbranch b: a stash holds work'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+  })
+  it('re-reads which branches the server keeps when the sandbox state moves, which no other event says', async () => {
+    const store = createRootStore()
+    const kept = { branch: 'b', outcome: 'checkout-kept' as const, head: 'h', size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true }
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ status: 'running', status_seq: 4, sandbox: { state: 'none' }, publish_refusals: [kept] })] })) }))
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'running', status_seq: 4, sandbox: { state: 'starting', step: 'Starting sandbox' } })) })
+    const sleep = (seq: number, sandbox: Run['sandbox']) => applyEvent(store, statusEvent({ id: `evt_${seq}`, seq, type: 'run.sleep', payload: { sandbox } }), client)
+
+    await sleep(20, { state: 'starting', step: 'Starting sandbox' })
+    expect(client.runGet).toHaveBeenCalledTimes(1)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+    await sleep(21, { state: 'starting', step: 'Running setup' })
+    expect(client.runGet).toHaveBeenCalledTimes(1)
+    vi.mocked(client.runGet).mockResolvedValue(run({ status: 'running', status_seq: 4, sandbox: { state: 'none', error: 'setup script exited 1' }, publish_refusals: [kept] }))
+    await sleep(22, { state: 'none', error: 'setup script exited 1' })
+    expect(client.runGet).toHaveBeenCalledTimes(2)
+    expect(store.getState().runs.run_1.publish_refusals).toEqual([kept])
   })
   it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
     const store = createRootStore()

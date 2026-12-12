@@ -676,7 +676,6 @@ export const api = {
   /** Without limits it reads them; an admin's limits change them. */
   workspaceChildLimits: (workspaceID: string, limits: Partial<ChildLimits> = {}) =>
     call<ChildLimits>('workspace.child_limits', { workspace_id: workspaceID, ...limits }),
-  runRelease: (runID: string) => call<Record<string, never>>('run.release', { run_id: runID }),
   runGitStatus: (params: RunGitStatusParams) =>
     call<RunGitStatusResult>('run.git.status', params),
   runGitDiff: (params: RunGitDiffParams) =>
@@ -853,9 +852,8 @@ export const api = {
     call<{ run: Run }>('run.subscription.switch', { run_id: runID, account_member_id, login, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
-  /** acknowledged: the boot_error of the run.close_check warning the person was shown. */
-  runClose: (runID: string, outcome: 'merged' | 'abandoned', acknowledged = '') =>
-    call<{ run: Run }>('run.close', { run_id: runID, outcome, ...(acknowledged && { acknowledged }) }).then((r) => r.run),
+  runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
+    call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   runHandoff: (runID: string, toMemberID: string) =>
@@ -1184,8 +1182,6 @@ export const api = {
     call<unknown>('run.protect', { run_id: runID, protected: protect }),
   runArchive: (runID: string, archived: boolean) =>
     call<{ run: Run }>('run.archive', { run_id: runID, archived }).then((r) => r.run),
-  runRelaunch: (runID: string) =>
-    call<{ run: Run }>('run.relaunch', { run_id: runID }).then((r) => r.run),
   /** Publishes an ended session's unpublished branches again now; answers those still unpublished. */
   runRepublish: (runID: string) =>
     call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),

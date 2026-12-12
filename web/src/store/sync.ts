@@ -25,7 +25,6 @@ import type {
   RunPRPayload,
   RunModelPayload,
   RunProtectedPayload,
-  RunRetentionPayload,
   RunReviewPayload,
   RunStatusPayload,
   RunTitlePayload,
@@ -589,18 +588,6 @@ export async function applyEvent(
       if (live(was) !== live(p.to) && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       break
     }
-    case 'run.retention': {
-      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
-      const current = store.getState().runs[ev.run_id]
-      const p = ev.payload as RunRetentionPayload
-      if (current) store.getState().upsertRun({
-        ...current,
-        container_retained_until: p.container_retained_until,
-        cleanup_pending: p.cleanup_pending,
-        cleanup_error: p.cleanup_error,
-      })
-      break
-    }
     case 'run.review':
       store.getState().applyRunReview(ev.run_id, ev.payload as RunReviewPayload, ev.time)
       break
@@ -656,7 +643,11 @@ export async function applyEvent(
     case 'run.sleep': {
       // A run this client has not loaded arrives with its sleep in its snapshot.
       const p = ev.payload as RunSleepPayload
+      const held = store.getState().runs[ev.run_id]
       store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, asleep_in_memory: p.asleep_in_memory, waking: p.waking, wake_error: p.wake_error, wake_error_since: p.wake_error_since, conversation_error: p.conversation_error, conversation_resumable: p.conversation_resumable, sandbox: p.sandbox })
+      // Which unpublished branches the server shows, and whether it keeps their checkout, follow the sandbox's state, and no event says so.
+      const refusalsMove = held && held.sandbox?.state !== p.sandbox?.state && (held.publish_refusals?.length || p.sandbox?.state === 'none')
+      if (refusalsMove && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
     case 'run.protected': {
@@ -775,11 +766,11 @@ export async function applyEvent(
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
-      // Nor does a change to which of an ended session's branches are unpublished, which the record's publish_refusals say.
+      // Nor does a change to which of a session's branches are unpublished, which the record's publish_refusals say.
       const publishNote = kind === 'note' && [
         'Cloudfield did not publish branch ', 'Cloudfield published branch ', 'Cloudfield no longer tries to publish branch ',
         'Cloudfield could not commit the session\'s changes ', 'Cloudfield could not publish commit ', 'Cloudfield keeps this session\'s checkout ',
-        'Cloudfield removed the checkout it kept ',
+        'Cloudfield removed the checkout it kept ', 'Discarded the checkout Cloudfield kept ',
       ].some((start) => message?.startsWith(start))
       if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')

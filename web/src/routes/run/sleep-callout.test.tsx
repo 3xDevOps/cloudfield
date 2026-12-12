@@ -472,3 +472,19 @@ describe('the sandbox line of an open session with no sandbox', () => {
     expect(view.container.textContent).toBe('')
   })
 })
+
+describe('the sandbox line of a session whose end is removing its sandbox', () => {
+  it('names the step an end is at, on an open session, an asleep one and one already ended, with nothing to press', () => {
+    for (const [fields, said] of [
+      [{ sandbox: { state: 'ending', step: 'Saving work' } }, 'Closing… Saving work.'],
+      [{ asleep_since: since, sandbox: { state: 'ending', step: 'Saving work' } }, 'Closing… Saving work.'],
+      [{ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } }, 'Closing… Removing the sandbox.'],
+      [{ status: 'abandoned', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } }, 'Closing… Waiting to save earlier work.'],
+    ] as const) {
+      const view = render(<SleepCallout run={record(fields)} noComposer />)
+      expect(view.container.textContent).toBe(said)
+      expect(screen.queryByRole('button')).toBeNull()
+      view.unmount()
+    }
+  })
+})

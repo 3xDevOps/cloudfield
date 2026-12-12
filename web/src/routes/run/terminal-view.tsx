@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useIsMobile } from '@/lib/breakpoints'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
-import { isRetainedRun } from '@/lib/commands'
 import { message } from '@/lib/format'
 import { endedStatuses, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { DraftFailure } from '@/routes/run/composer'
@@ -30,13 +29,13 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
   const narrow = useMediaQuery('(max-width: 399px)')
   const { state } = agent.session
   const ended = endedStatuses.includes(run.status)
-  // A server without the sandbox block says only through retention whether an ended session kept its sandbox.
-  const removed = run.sandbox ? run.sandbox.state === 'none' : !isRetainedRun(run)
-  const sandbox = ended
-    ? `${removed ? 'Sandbox removed' : 'Sandbox stopped'} · read-only`
-    : run.sandbox?.state === 'starting'
-      ? 'Sandbox starting'
-      : run.sandbox?.state === 'none' && 'No sandbox'
+  const sandbox = run.sandbox?.state === 'ending'
+    ? 'Closing · read-only'
+    : ended
+      ? 'Sandbox removed · read-only'
+      : run.sandbox?.state === 'starting'
+        ? 'Sandbox starting'
+        : run.sandbox?.state === 'none' && 'No sandbox'
   const showConnection = !agent.starting && !sandbox && state.connection !== 'live'
   // Without a sandbox there is no terminal to control.
   const steerable = agent.steerable && !sandbox

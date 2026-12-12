@@ -193,7 +193,7 @@ interface WaitObserved {
   run_status?: string
 }
 
-export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'cleanup_pending'
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions'
 
 export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
 
@@ -208,8 +208,6 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
-  /** On the session's own cleanup_pending warning: its stored boot error, which run.close's acknowledged repeats. */
-  boot_error?: string
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -474,10 +472,6 @@ export interface Run {
   conversation_resumable?: boolean
   /** Absent from a server without the `sandbox` feature. */
   sandbox?: RunSandbox
-  /** Exact runtime grace deadline; files and results have separate lifetimes. */
-  container_retained_until?: string
-  cleanup_pending?: boolean
-  cleanup_error?: string
   /** The branches Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. */
   publish_refusals?: PublishRefusal[]
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
@@ -1284,13 +1278,6 @@ export interface RunReviewPayload {
   review: RunReview
   review_changed_at?: string
   status_seq: number
-}
-
-/** Complete runtime ownership metadata; omitted fields clear previous values. */
-export interface RunRetentionPayload {
-  container_retained_until?: string
-  cleanup_pending?: boolean
-  cleanup_error?: string
 }
 
 export interface GitBranchPayload {

@@ -1,6 +1,4 @@
 import { create } from 'zustand'
-import { isRetainedRun } from '@/lib/commands'
-import { plainReason } from '@/lib/reasons'
 import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
@@ -139,20 +137,12 @@ export const noSandboxHint = 'The session has no sandbox. Resume starts a new on
 
 export const typingStartsHint = 'The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.'
 
-const releasedReason = /^retained container (?:expired|unavailable|reclaimed for disk space)$/
-
 export function composerBlock(run: RunRecord, maySteer: boolean, canResume: boolean): string | null {
   if (isTerminal(run.status)) {
-    if (canResume) {
-      // A server without the sandbox block reopens only a session that kept its sandbox.
-      const gone = run.sandbox ? run.sandbox.state === 'none' : !isRetainedRun(run)
-      return gone
-        ? 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
-        : 'This session has finished. Resume reopens it in its kept sandbox.'
-    }
+    if (canResume) return 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
     if (run.mode === 'headless') return 'This session has finished. A Background session cannot resume; launch a new session on its branch.'
     if (!maySteer) return run.protected ? 'This session has finished. Only its owner or an admin can resume it.' : 'This session has finished. You can view it but not resume it.'
-    return releasedReason.test(run.reason ?? '') ? `This session has finished. ${plainReason(run.reason!)}.` : 'This session has finished.'
+    return 'This session has finished.'
   }
   if (run.status === 'queued' || run.status === 'provisioning') return 'The agent is still starting.'
   if (!maySteer) return run.protected ? 'This session is protected: only its owner or an admin can message the agent.' : 'You can watch this session but not message the agent.'

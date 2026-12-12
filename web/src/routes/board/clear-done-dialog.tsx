@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { CloseWarningLines } from '@/components/close-warnings'
 import { ChevronRight, TriangleAlert } from '@/components/icons'
-import { RunRetention } from '@/components/run-retention'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -16,13 +15,12 @@ import {
 import { InsetList } from '@/components/ui/inset-list'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Spinner } from '@/components/ui/spinner'
-import type { ClearDonePlan, ReleaseFinishedPlan } from '@/lib/commands'
+import type { ClearDonePlan } from '@/lib/commands'
 import type { IdleCandidate, IdleRow } from '@/lib/idle-archive'
 import { cn, focusRingShown } from '@/lib/utils'
 import type { RunCloseCheck } from '@/lib/types'
 import { compactAge } from '@/lib/format'
 import { finishedReason, runLabel } from '@/lib/status'
-import { useSandboxServer } from '@/store/hooks'
 
 const shownNames = 5
 
@@ -99,7 +97,7 @@ export function ClearDoneConfirm({
           )}
           {checking && (
             <p className="flex items-center gap-2 text-ui text-muted">
-              <Spinner className="size-3" /> Checking sessions for open pull requests, waiting sessions, subsessions and cleanup
+              <Spinner className="size-3" /> Checking sessions for open pull requests, waiting sessions and subsessions
             </p>
           )}
           <div className="flex min-w-0 flex-col divide-y divide-seam [&>section]:py-4 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0">
@@ -292,67 +290,5 @@ function NotIncluded({ excluded }: { excluded: IdleCandidate[] }) {
         </InsetList>
       )}
     </section>
-  )
-}
-
-export function ReleaseFinishedConfirm({
-  plan,
-  running,
-  onConfirm,
-  onCancel,
-}: {
-  plan: ReleaseFinishedPlan
-  running: boolean
-  onConfirm: () => void
-  onCancel: () => void
-}) {
-  const n = plan.eligible.length
-  const sandboxServer = useSandboxServer()
-  return (
-    <Dialog open onOpenChange={(next) => !running && !next && onCancel()}>
-      <DialogContent className="max-w-[min(440px,calc(100%-2rem))]">
-        <DialogHeader>
-          <DialogTitle>
-            {n === 0
-              ? 'No finished sessions keep a sandbox'
-              : `Free the retained sandboxes of ${n} finished ${n === 1 ? 'session' : 'sessions'}?`}
-          </DialogTitle>
-          <DialogDescription>
-            {n === 0 ? (
-              'This acts on finished sessions you may act on that still keep their sandbox.'
-            ) : (
-              <>
-                {sandboxServer
-                  ? "Their retained sandboxes will be removed; Resume then starts a new sandbox on a session's branch."
-                  : 'Their retained sandboxes will be removed and the sessions cannot be reopened.'}{' '}
-                Checkouts, homes and repositories follow their existing retention rules;
-                history is kept until explicit deletion. This does not archive the sessions.
-              </>
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        {n > 0 && (
-          <ul className="max-h-60 space-y-3 overflow-y-auto">
-            {plan.eligible.map((run) => (
-              <li key={run.id}>
-                <p className="text-ui font-medium">{runLabel(run)}</p>
-                <RunRetention run={run} />
-              </li>
-            ))}
-          </ul>
-        )}
-        <DialogFooter>
-          <Button variant="secondary" disabled={running} onClick={onCancel}>
-            {n === 0 ? 'Close' : 'Cancel'}
-          </Button>
-          {n > 0 && (
-            <Button disabled={running} onClick={onConfirm}>
-              {running && <Spinner className="size-3 text-current" />}
-              Free {n}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }
