@@ -8,6 +8,7 @@ import { api } from '@/lib/api'
 import { configPrompt } from '@/lib/config-prompt'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/agents'
+import { agentLabels } from './labels'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { useSignInDialog } from '@/store/sign-in-dialog'
@@ -373,7 +374,7 @@ describe('Claude Code logins', () => {
     ])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([]))
     mount()
-    const add = await screen.findByRole('button', { name: 'Add login' })
+    const add = await screen.findByRole('button', { name: agentLabels.addLogin })
     screen.getByRole('button', { name: 'Run Claude Code' }).focus()
     for (const control of [
       screen.getByRole('button', { name: 'More for Claude Code' }),
@@ -392,7 +393,7 @@ describe('Claude Code logins', () => {
     vi.mocked(api.agentLoginState).mockClear()
     mount()
     await flush()
-    expect(within(claudeRow()).queryByRole('button', { name: 'Add login' })).toBeNull()
+    expect(within(claudeRow()).queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
     expect(api.agentLoginState).not.toHaveBeenCalled()
   })
@@ -402,15 +403,15 @@ describe('Claude Code logins', () => {
     const view = mount()
     await flush()
     const before = claudeRow().textContent
-    expect(within(claudeRow()).queryByRole('button', { name: 'Add login' })).toBeNull()
+    expect(within(claudeRow()).queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
     view.unmount()
 
     loginsServer()
     mount()
     await flush()
     expect(api.agentLoginState).toHaveBeenCalledWith('claude')
-    expect(within(claudeRow()).getByRole('button', { name: 'Add login' })).toBeDefined()
-    expect(claudeRow().textContent?.replace('Add login', '')).toBe(before)
+    expect(within(claudeRow()).getByRole('button', { name: agentLabels.addLogin })).toBeDefined()
+    expect(claudeRow().textContent?.replace(agentLabels.addLogin, '')).toBe(before)
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
     expect(api.accountList).not.toHaveBeenCalled()
   })
@@ -439,7 +440,7 @@ describe('Claude Code logins', () => {
     await flush()
     expect(automatic.isConnected).toBe(true)
     expect(document.activeElement).toBe(automatic)
-    expect(logins.textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage. ')
+    expect(logins.textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage.')
   })
 
   it('jumps from Claude Code to its logins after the agent list and names the teammates shares reach', async () => {
@@ -455,13 +456,13 @@ describe('Claude Code logins', () => {
     fireEvent.click(within(claudeRow()).getByRole('button', { name: /^Manage logins, / }))
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Claude Code logins' }))
     expect(within(logins).getAllByRole('listitem').map((item) => item.getAttribute('aria-label'))).toEqual(['Login default', 'Login work'])
-    const footer = within(logins).getByRole('button', { name: 'Add login' })
-    expect(within(claudeRow()).getAllByRole('button', { name: 'Add login' })).toHaveLength(1)
+    const footer = within(logins).getByRole('button', { name: agentLabels.addLogin })
+    expect(within(claudeRow()).getAllByRole('button', { name: agentLabels.addLogin })).toHaveLength(1)
     fireEvent.click(footer)
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add' })
     await waitFor(() => expect(logins.textContent).toContain('Your account is shared with Bob'))
     expect(claudeRow().textContent).toContain('2 logins')
-    expect(within(logins).getAllByRole('link').map((link) => link.textContent)).toEqual(['How logins work'])
+    expect(within(logins).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['How logins work'])
   })
 
   const two = [
@@ -582,7 +583,7 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to Claude Code' }).className).not.toContain('bg-accent')
 
     act(() => useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events'] } }))
-    expect(screen.queryByRole('button', { name: 'Add login' })).toBeNull()
+    expect(screen.queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
     expect(screen.queryByRole('button', { name: /Sign in again/ })).toBeNull()
     expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
   })
@@ -593,7 +594,7 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
-    const add = screen.getAllByRole('button', { name: 'Add login' })
+    const add = screen.getAllByRole('button', { name: agentLabels.addLogin })
     expect(add).toHaveLength(2)
     for (const button of add) expect(button).toHaveProperty('disabled', true)
     const again = screen.getByRole('button', { name: 'Sign in again to work' })
@@ -690,6 +691,7 @@ describe('Claude Code logins', () => {
     fireEvent.click(within(claude!).getByRole('button', { name: 'Sign in again to Claude Code' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
     expect(within(codex!).getByRole('button', { name: 'Sign in to Codex' }).className).toContain('bg-accent')
+    expect(within(codex!).getByText(agentLabels.codexLogin)).toBeDefined()
     // One filled button on screen: the phone tab bar's New draws unfilled.
     expect(useStore.getState().headerPrimaries).toBe(1)
     fireEvent.click(within(codex!).getByRole('button', { name: 'Sign in to Codex' }))
@@ -706,7 +708,7 @@ describe('Claude Code logins', () => {
     fireEvent.click(within(work).getByRole('button', { name: 'Sign in again to work' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
     expect(screen.getByRole('listitem', { name: 'Login default' }).textContent).toContain('Your default login, kept in your home.')
-    fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Add login' }))
+    fireEvent.click(within(claudeRow()).getByRole('button', { name: agentLabels.addLogin }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add' })
   })
 

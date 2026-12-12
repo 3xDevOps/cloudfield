@@ -1,3 +1,4 @@
+import { agentLabels } from '../src/routes/agents/labels'
 // The sign-in dialog at phone width: a full-height sheet whose actions stay
 // at the bottom, above the keyboard, and whose terminal text a person can
 // select and copy, as a device code must be. The sign-in runs the stand-in
@@ -39,7 +40,7 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
-  const add = claudeRow(page).getByRole('button', { name: 'Add login' })
+  const add = claudeRow(page).getByRole('button', { name: agentLabels.addLogin })
   await expect(add).toBeVisible()
   expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   await add.tap()
@@ -118,7 +119,7 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await expect(page.getByRole('heading', { name: 'Claude Code logins' })).toBeInViewport()
   const logins = page.getByRole('region', { name: 'Claude Code logins' })
   await expect(logins.getByRole('listitem', { name: 'Login phone' }).getByRole('switch', { name: 'Automatic' })).toBeVisible()
-  const footer = logins.getByRole('button', { name: 'Add login' })
+  const footer = logins.getByRole('button', { name: agentLabels.addLogin })
   await expect(footer).toBeVisible()
   expect((await footer.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   await footer.tap()

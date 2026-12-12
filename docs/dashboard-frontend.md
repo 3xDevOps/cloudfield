@@ -8764,6 +8764,7 @@ or "Installed" when the agent reports no login status. Gateways without
 launch access show "Login found" in place of "Ready". A usage limit or
 login warning marks the row that needs attention. "Signed out" and
 "Sign-in refused" keep `login_problem` below unless it repeats the status.
+The Codex row explains that only the default login can be managed here.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 
@@ -8787,12 +8788,6 @@ deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
 member's definition) and what stays; a refusal appears in the open dialog, and
 success reloads the shared agent list, so the launcher's picker updates too.
 
-The overview and list share `account.usage` reads. The overview shows
-the first eligible automatic login before usage is weighed and the
-percentage left in its current 5-hour and 7-day windows. Codex uses the
-provider's window labels. Missing, expired and stale windows supply no
-overview meter. The list retains stale usage with its error.
-
 The main action and **More** precede the login and mode controls
 in tab order. Mode moves below the name on narrow rows. Agents without Enhanced support show "No Enhanced mode"
 beside **Default mode** and keep Standard and Background available.
@@ -8808,11 +8803,10 @@ signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
 
 **Several logins.** With the `logins` feature in `server.info` and a
-terminal socket, **Add login** beside Claude Code's default mode opens
-the sign-in dialog. A member with only the default
-login sees nothing else new, unless a switch of that login is off: the server
-keeps its row then, and the list below shows it with its switches, so they can
-be turned back on. With Automatic off there, the list's lead says that a
+terminal socket, **Add named login** on the Claude Code row opens
+the sign-in dialog. **Sign in** still signs in the default login.
+The login count opens the list when there are several logins or a lone
+default login has a switch off. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since the launch dialog's
 **Automatic** names none. Turned back on, the server drops the row; the page keeps
@@ -8822,20 +8816,23 @@ adds "default login signed out" when `login_blocks_launch` is set and
 "default login sign-in refused" otherwise. The row offers **Run** while
 any login works. An added login counts when the list reads its kind
 and names no `problem`. **Manage logins** moves focus to **Claude Code
-logins** below the agent list, where `agent-logins.tsx` shows
-`agent.login.list` in priority order. Each switch's accessible name includes
-the login, for example “Automatic, work” or “Use for shares, work”.
-Cancelling removal returns focus to that login's **Remove** button.
-The same **Add login** button appears
-below the list. The introduction distinguishes launch selection from a
+logins** below the agent list. The list shows `agent.login.list` in priority order.
+Each switch's accessible name includes the login, for example “Automatic,
+work”. Cancelling removal returns focus to that login's **More** button.
+
+The overview and list share `account.usage` reads. The overview shows
+the first eligible automatic login before usage is weighed and the
+percentage left in its current 5-hour and 7-day windows. Codex uses the
+provider's window labels. Missing, expired and stale windows supply no
+overview meter. The list retains stale usage with its error.
+The introduction distinguishes launch selection from a
 running session's automatic switch, which requires fallback and a recognized
 usage-limit response. Everything owner-only there, the list and its reads,
-whom the account is shared with, **Add login** and its outcome and the
+whom the account is shared with, **Add named login** and its outcome and the
 running sign-in, belongs to the signed-in identity: a gateway bound to
 another member shows none of it, and an answer read for the previous one
-never lands. Each login has its rank (1, 2, 3) with framed
-**Move <name> up** and **Move <name> down** arrows under it, the disabled
-one at either end drawn without a frame
+never lands. Each login has its rank (1, 2, 3) beside
+**Move <name> up** and **Move <name> down**, disabled at the ends
 (`agent.login.order`, every id). Each control is a server-decided action
 (see [Actions](#actions)): while its call and the read of the list after it
 are pending, it alone is locked (a switch with `aria-disabled`, so it keeps
@@ -8865,12 +8862,12 @@ kept as an API key or a Console profile, which has no file a share mounts.
 The teammates line is left out while `account.list` is unanswered, whose
 error the list's lead shows verbatim, and when the account is shared with
 nobody, which the lead says. The other two do not wait for it.
-**How logins work** beside the heading links to [agents.md](agents.md#several-logins).
+**How logins work** below the heading links to [agents.md](agents.md#several-logins).
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
-(`agent.login.share`) switches, each a row of its own; and its usage windows
-(`account.usage` with `login`), which show the percentage left. The reset reads in days and hours past 24
+(`agent.login.share`) switches; and its usage windows
+(`account.usage` with `login`), whose reset reads in days and hours past 24
 hours ("resets in 1d 16h"), as the launch dialog's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server
 reports `unsupported`, reads "No usage windows"; any other
@@ -8878,7 +8875,7 @@ read error shows verbatim, and windows kept from a refresh that failed (`stale`)
 add "Last read, not current:" with its error. A login billed per use with Automatic on, below
 the first automatic login, adds "Sessions can move here when the automatic
 logins above it run out, charged per use to <organisation>." An added login has **Rename** (inline,
-`agent.login.rename`) and **Remove** as icon buttons on its name line;
+`agent.login.rename`) and **Remove** under **More** on its name line;
 **Remove** confirms first, naming the email and organisation recorded for
 the login when there are any and saying it does not sign the login out at
 Anthropic (`agent.login.remove`). **Save** of a rename and **Remove** close
@@ -9121,8 +9118,8 @@ device, says "Login <name> is no longer in your logins." with **Close**.
 
 When `agent.login.list` carries `added_refused`, the server starts no
 added login of this agent (on a server whose `--agent-definitions` entry
-gives `claude` its own executable, for one): **Add login** and each added login's **Sign in again** show
-disabled, and one line under **Add login**, "Added logins cannot run on
+gives `claude` its own executable, for one): **Add named login** and each added login's **Sign in again** show
+disabled, and one line under **Add named login**, "Added logins cannot run on
 this server:" and the reason verbatim, describes them all
 (`aria-describedby`). The dialog opened in add or again mode shows the
 title "Added logins cannot run on this server", the reason verbatim and

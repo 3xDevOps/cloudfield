@@ -1,10 +1,10 @@
 import { type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Gauge, Pencil, Trash2 } from '@/components/icons'
+import { ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpRight, Ellipsis, Gauge, LogIn, Pencil, Trash2 } from '@/components/icons'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Input } from '@/components/ui/input'
-import { SectionLabel } from '@/components/ui/section-label'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Switch } from '@/components/ui/switch'
 import {
   AlertDialog,
@@ -19,7 +19,7 @@ import {
 import type { Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
-import { useReturnFocus } from '@/lib/hooks'
+import { handOverFocus, useReturnFocus } from '@/lib/hooks'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
@@ -144,7 +144,7 @@ function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: Agen
   const id = useId()
   return (
     <form
-      className="flex flex-col gap-1"
+      className="mb-2 flex flex-col gap-1"
       onSubmit={(event) => {
         event.preventDefault()
         setBusy(true)
@@ -157,8 +157,8 @@ function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: Agen
       }}
     >
       <label htmlFor={id} className="sr-only">New name for {login.name}</label>
-      <span className="flex flex-wrap items-center gap-2">
-        <Input id={id} value={name} autoFocus autoComplete="off" spellCheck={false} className="w-48 max-w-full" onChange={(event) => setName(event.target.value)} />
+      <span className="flex flex-wrap items-center gap-2 @max-[900px]/agents:*:min-h-11">
+        <Input id={id} value={name} autoFocus autoComplete="off" spellCheck={false} className="min-w-28 flex-1" onChange={(event) => setName(event.target.value)} />
         <Button size="sm" type="submit" variant="secondary" disabled={busy || !name.trim()}>{late ? stillWaiting : busy ? 'Saving…' : 'Save'}</Button>
         <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </span>
@@ -243,13 +243,13 @@ export function SwitchRow({ label, loginName, detail, disabled, checked, pending
   const id = useId()
   const said = disabled ?? detail
   return (
-    <span className="flex min-h-7 items-center justify-between gap-3 coarse:min-h-11">
-      <span className="flex min-w-0 flex-col">
-        <label htmlFor={id} className={cn('text-ui-sm', disabled ? 'text-muted' : 'text-text')}>{label}</label>
-        {said && <span id={`${id}-detail`} className="text-ui-sm text-muted">{said}</span>}
+    <span className={loginName ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2' : 'flex min-h-7 items-center justify-between gap-3 coarse:min-h-11'}>
+      <span className={loginName ? 'contents' : 'flex min-w-0 flex-col'}>
+        <label htmlFor={id} className={cn('text-ui-sm', disabled ? 'text-muted' : 'text-text', loginName && 'flex min-h-11 items-center @min-[900px]/agents:pointer-fine:min-h-8.5')}>{label}</label>
+        {said && <span id={`${id}-detail`} className={cn('text-ui-sm text-muted', loginName && 'col-span-2 row-start-3')}>{said}</span>}
       </span>
-      <span className="flex shrink-0 items-center gap-2">
-        {pending && <Pending label="Saving…" />}
+      <span className={loginName ? 'contents' : 'flex shrink-0 items-center gap-2'}>
+        {pending && <span className={loginName ? 'col-span-2 row-start-2' : undefined}><Pending label="Saving…" /></span>}
         <Switch
           id={id}
           checked={checked}
@@ -327,7 +327,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   problem?: string
   index: number
   count: number
-  /** This login is the first in the order with Automatic on. */
+  /** First automatic candidate before the server weighs usage. */
   firstAutomatic: boolean
   usage: Usage | undefined
   sharedWith: Member[] | null
@@ -359,66 +359,75 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   const who = [login.email, login.organization_name].filter(Boolean).join(' · ')
   const shares = reach(login, sharedWith)
   const automatic = login.automatic && !firstAutomatic ? automaticWords(login) : null
+  const more = useRef<HTMLButtonElement>(null)
+  const editing = !!renaming
+  useEffect(() => {
+    if (editing) return () => {
+      if (document.activeElement === document.body) more.current?.focus()
+    }
+  }, [editing])
+  const signInWords = added || problem ? 'Sign in again' : !login.kind ? 'Sign in' : null
+  const iconSize = 'size-11 @min-[900px]/agents:pointer-fine:size-8.5'
   return (
-    <li aria-label={`Login ${login.name}`} className="flex min-w-0 gap-2 p-3 wrap-anywhere">
-      <div className="flex shrink-0 flex-col items-center gap-1">
-        <span className="flex h-6 items-center text-ui-sm text-muted tabular-nums coarse:h-11">{index + 1}</span>
-        <Button variant={index === 0 ? 'ghost' : 'secondary'} size="icon-sm" label={`Move ${login.name} up`} disabled={ordering || index === 0} onClick={() => onMove(-1)}>
+    <li aria-label={`Login ${login.name}`} className="flex min-w-0 flex-col py-3 wrap-anywhere @min-[900px]/agents:py-2">
+      <div className="flex items-center gap-1.5">
+        <span className="w-5 shrink-0 text-ui text-muted tabular-nums">{index + 1}</span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5">
+          <span className="text-(length:--title-size) font-semibold text-text">{login.name}</span>
+          {firstAutomatic && <span className="text-ui-sm text-state-done">Tried first</span>}
+        </div>
+        <Button variant="ghost" size="icon" className={iconSize} label={`Move ${login.name} up`} disabled={ordering || index === 0} onClick={() => onMove(-1)}>
           <ArrowUp />
         </Button>
-        <Button variant={index === count - 1 ? 'ghost' : 'secondary'} size="icon-sm" label={`Move ${login.name} down`} disabled={ordering || index === count - 1} onClick={() => onMove(1)}>
+        <Button variant="ghost" size="icon" className={iconSize} label={`Move ${login.name} down`} disabled={ordering || index === count - 1} onClick={() => onMove(1)}>
           <ArrowDown />
         </Button>
-      </div>
-      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2 @2xl:grid-cols-[minmax(0,1fr)_auto_minmax(12rem,35%)] @2xl:gap-x-6">
-        <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 items-center coarse:min-h-11">
-          {renaming ?? (
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="min-w-0 text-ui font-medium text-text">{login.name}</span>
-              <span className="text-ui-sm text-muted">{kindWords(login)}</span>
-              {firstAutomatic && <span className="text-ui-sm text-state-done">Tried first</span>}
-              <LoginPerUseBadge login={login} />
-              {limit && <span className="inline-flex items-center gap-1 text-ui-sm text-state-needs-you"><Gauge aria-hidden className="size-3.5 shrink-0" />{login.name} · {limit}</span>}
-            </span>
-          )}
-        </div>
-        {added && !renaming && (
-          <div className="col-start-2 row-start-1 flex items-center justify-end gap-1">
-            <Button variant="ghost" size="icon-sm" label={`Rename ${login.name}`} onClick={onRename}>
-              <Pencil />
-            </Button>
-            <Button variant="ghost" size="icon-sm" label={`Remove ${login.name}`} onClick={onRemove}>
-              <Trash2 />
-            </Button>
-          </div>
-        )}
-        <div className="col-span-2 flex min-w-0 flex-col gap-0.5">
-          {moving && <Pending label="Moving…" />}
-          {who && <span className="text-ui-sm text-muted">{who}</span>}
-          {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
-          {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
-          {/* The vendor can reject an added login whose files look fine, which no problem shows, so every added login offers it. */}
-          {onSignIn && (
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 [&>button]:min-h-7">
-              {added || problem || login.kind === undefined
-                ? <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
-                : <Button size="sm" variant="secondary" aria-label={`Switch the account of ${login.name}`} onClick={onSignIn}>Switch account</Button>}
-            </span>
-          )}
-        </div>
-        <div className="col-span-2 flex min-w-0 flex-col coarse:pr-3.5 [&_[data-slot=switch]]:after:absolute pointer-fine:[&_[data-slot=switch]]:after:-inset-1.75 coarse:[&_[data-slot=switch]]:after:-inset-y-3.75 @2xl:col-span-1 @2xl:col-start-3 @2xl:row-span-3 @2xl:row-start-1">
-          <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
-          <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
-        </div>
-        {(perUseWindows || usageError || windows.length > 0) && (
-          <div className="col-span-2 min-w-0">
-            {perUseWindows && <span className="text-ui-sm text-muted">No usage windows</span>}
-            {usageError && <span className="text-ui-sm text-muted">Usage not read: <span className="font-code">{usageError}</span></span>}
-            {staleError && <span className="text-ui-sm text-muted">Last read, not current: <span className="font-code">{staleError}</span></span>}
-            {windows.length > 0 && <RemainingMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
-          </div>
+        {added && !editing && (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button ref={more} variant="ghost" size="icon" className={iconSize} label={`More for ${login.name}`}><Ellipsis /></Button>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem icon={<Pencil />} aria-label={`Rename ${login.name}`} onSelect={onRename}>Rename</MenuItem>
+              <MenuItem icon={<Trash2 />} aria-label={`Remove ${login.name}`} tone="danger" onSelect={() => { handOverFocus(more.current); onRemove() }}>Remove</MenuItem>
+            </MenuContent>
+          </Menu>
         )}
       </div>
+      {renaming}
+      {moving && <Pending label="Moving…" />}
+      <div className="flex flex-wrap items-center gap-x-2 text-ui-sm leading-[1.5] text-muted">
+        {kindWords(login)}
+        <LoginPerUseBadge login={login} />
+      </div>
+      {who && <span className="text-ui-sm leading-[1.5] text-text">{who}</span>}
+      {!added && <span className="mt-2.5 text-ui-sm leading-[1.5] text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
+      {problem && <span className="mt-1 font-code text-ui-sm text-state-needs-you">{problem}</span>}
+      {limit && <span className="mt-2 inline-flex items-center gap-2 text-ui-sm text-state-needs-you"><Gauge aria-hidden className="size-4 shrink-0" />{login.name} · {limit}</span>}
+      {(perUseWindows || usageError || windows.length > 0) && (
+        <div className="mt-2 flex min-w-0 flex-col gap-1 text-ui-sm text-muted @min-[900px]/agents:mt-3">
+          {perUseWindows && <span>No usage windows</span>}
+          {usageError && <span>Usage not read: <span className="font-code">{usageError}</span></span>}
+          {staleError && <span>Last read, not current: <span className="font-code">{staleError}</span></span>}
+          {windows.length > 0 && <RemainingMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
+        </div>
+      )}
+      <div className="mt-2.5 grid items-start gap-x-4 @min-[19rem]:grid-cols-2 @min-[900px]/agents:mt-2 @min-[900px]/agents:gap-x-7 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-3.75 @min-[900px]/agents:pointer-fine:[&_[data-slot=switch]]:after:-inset-1.75">
+        <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
+        <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
+      </div>
+      {onSignIn && (
+        <Button
+          variant="link"
+          className="min-h-11 self-start @min-[900px]/agents:text-ui-sm @min-[900px]/agents:pointer-fine:min-h-7"
+          disabled={added && !!signInRefusedBy}
+          aria-describedby={added ? signInRefusedBy : undefined}
+          aria-label={signInWords ? `${signInWords} to ${login.name}` : `Switch the account of ${login.name}`}
+          onClick={onSignIn}
+        >
+          {signInWords ? <LogIn className="size-4" /> : <ArrowRightLeft className="size-4" />}{signInWords ?? 'Switch account'}
+        </Button>
+      )}
     </li>
   )
 }
@@ -470,23 +479,30 @@ export function LoginList({ headingRef, readError, addLogin, logins, usage, edit
   // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
   return (
-    <section aria-label="Claude Code logins" className="@container flex min-w-0 flex-col gap-3 wrap-anywhere">
-      <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <SectionLabel as="h2" ref={headingRef} tabIndex={-1} className={cn(focusRing, 'scroll-mt-4 text-text')}>Claude Code logins</SectionLabel>
-        <a href={loginsGuide} target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex min-h-7 items-center text-ui-sm text-muted underline-offset-2 hover:text-accent hover:underline focus-visible:underline coarse:min-h-11')}>How logins work</a>
+    <section aria-label="Claude Code logins" className="@container flex min-w-0 flex-col wrap-anywhere [&_:is(button,a,input)]:scroll-mt-36 @min-[900px]/agents:[&_:is(button,a,input)]:scroll-mt-24">
+      <div className="sticky top-0 z-10 border-b border-seam bg-chrome py-2 @min-[900px]/agents:py-4.5">
+        <div className="flex items-center gap-1.5 @min-[900px]/agents:gap-3">
+          <h2 ref={headingRef} tabIndex={-1} className={cn(focusRing, 'min-w-0 flex-1 text-title text-text')}>Claude Code logins</h2>
+          {addLogin}
+        </div>
       </div>
-      <p className="text-ui-sm text-muted">
-        {lone && !lone.automatic
-          ? <>Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with <span className="font-code">{cli} agent logins auto {lone.name} on</span>.</>
-          : `At launch, Cloudfield considers automatic logins in order and checks usage.${lone ? '' : ' A running session can switch automatically only with fallback enabled and a recognized usage-limit response.'}`}
-        {sharedWith && (sharedWith.length > 0
-          ? ` Your account is shared with ${names(sharedWith)}: logins on for shares serve their sessions too.`
-          : ' Your account is not shared with anyone.')}
-        {!sharedWith && sharedError && <> Whom your account is shared with was not read: <span className="font-code">{sharedError}</span></>}
-      </p>
-      {readError}
-      {error && <Callout tone="failed" role="alert"><span className="font-code">{error}</span></Callout>}
-      <ol aria-label="Claude Code logins in priority order" className="flex flex-col divide-y divide-seam rounded-panel border border-seam">
+      <div className="mt-3.5 mb-1.5 flex flex-col gap-1.5 text-ui-sm leading-[1.5] text-muted @min-[900px]/agents:mt-3">
+        <p>
+          {lone && !lone.automatic
+            ? <>Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with <span className="font-code">{cli} agent logins auto {lone.name} on</span>.</>
+            : `At launch, Cloudfield considers automatic logins in order and checks usage.${lone ? '' : ' A running session can switch automatically only with fallback enabled and a recognized usage-limit response.'}`}
+        </p>
+        <p>
+          {sharedWith && (sharedWith.length > 0
+            ? `Your account is shared with ${names(sharedWith)}: logins on for shares serve their sessions too. `
+            : 'Your account is not shared with anyone. ')}
+          {!sharedWith && sharedError && <>Whom your account is shared with was not read: <span className="font-code">{sharedError}</span> </>}
+          <a href={loginsGuide} target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex min-h-11 items-center gap-1.5 font-medium text-accent underline-offset-2 hover:underline focus-visible:underline @min-[900px]/agents:pointer-fine:min-h-8.5')}>How logins work <ArrowUpRight aria-hidden className="size-3.5" /></a>
+        </p>
+        {readError}
+        {error && <Callout tone="failed" role="alert"><span className="font-code">{error}</span></Callout>}
+      </div>
+      <ol aria-label="Claude Code logins in priority order" className="flex flex-col divide-y divide-seam border-t border-seam">
         {logins.map((login, index) => (
           <LoginRow
             key={login.id}
@@ -513,7 +529,6 @@ export function LoginList({ headingRef, readError, addLogin, logins, usage, edit
           />
         ))}
       </ol>
-      {addLogin}
       {removing && (
         <RemoveLogin
           login={removing}
