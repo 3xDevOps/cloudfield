@@ -301,6 +301,12 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 		}
 		still = true
 	}
+	// A rename of the branch in flight ends before the final publish, and
+	// none starts after it: it runs git in the sandbox frozen below and
+	// starts again the watch stopped below.
+	entry.branchMu.Lock()
+	entry.branchFinal = true
+	entry.branchMu.Unlock()
 	s.cfg.Git.StopDiffWatch(run)
 	// A sandbox that stands still runs nothing to stop, and the guest of a
 	// VM that does not run answers nothing: the stops wait for it briefly.

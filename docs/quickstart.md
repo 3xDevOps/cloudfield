@@ -373,6 +373,14 @@ agent may change outside its checkout: `root`, `default` (the default) or
 The first session on a server pulls the environment image, so it starts slower. To
 let an agent hand parts of a task to other agents, see [subsessions](teams.md#subsessions).
 
+The session's branch starts as `cloudfield/<task>`, such as
+`cloudfield/add-a-health-check-endpoint`. After reading its first prompt the
+agent names it, as `cloudfield/<name>`; an agent that names nothing gets one
+at the end of its first turn, from the session's title and its Linear issue.
+The session's id is added only when another branch has the name. Once the
+branch is pushed or pulled, it keeps its name
+([Name the session branch](coordination.md#name-the-session-branch)).
+
 Every launch carries an idempotency key. If the call fails or you press
 Ctrl-C, the CLI prints the exact retry with `--idempotency-key`; running it
 returns the same session instead of starting another. Ctrl-C while the
@@ -396,7 +404,7 @@ cfd session "rename the /users endpoint in the API and the web client" \
 ```
 
 Each extra repo is cloned to `/repos/<workspace name>` (characters outside
-`A-Za-z0-9._-` become `-`), on its own session branch `cloudfield/run-<task>-<id>` in
+`A-Za-z0-9._-` become `-`), on its own session branch `cloudfield/<task>` in
 its own workspace. The agent's startup prompt lists the extra paths. The
 dashboard shows each repo on the session page, and the per-session Git, pull request
 and **Changes** methods take a `repo` (the repo's workspace ID) to pick one;
@@ -490,9 +498,10 @@ When the checkout holds work the branch lacks, such as a stash, the server
 keeps it, and Resume starts there
 ([A kept checkout](failure-handling.md#a-kept-checkout)).
 
-`cfd pull <session-id>` fetches the branch, `cloudfield/run-<task>-<id>`
-(`aether/run-<task>-<id>` for older sessions), into the clone linked for its
-workspace, without merging.
+`cfd pull <session-id>` fetches the branch, `cloudfield/<name>`
+(`cloudfield/run-<task>-<id>` or `aether/run-<task>-<id>` for older
+sessions), into the clone linked for its workspace, without merging. From
+then on the session's agent can no longer rename it.
 
 ### From a script or agent
 

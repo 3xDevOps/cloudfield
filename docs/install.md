@@ -1129,7 +1129,10 @@ variables. `<config dir>` is the directory that holds `config.json`.
 The sync daemon keeps a local clone current without `git fetch`: it fetches
 session branches as agents commit to them, and in a workspace without a source
 mirror it pushes your local base branch to the server. It is optional and runs
-once per clone.
+once per clone. Every branch under `cloudfield/` and every `aether/run-*`
+branch is fetched at each catch-up and branch event, with `--prune`: the
+remote-tracking ref of a branch the server no longer has, such as a
+session branch's name before a rename, is removed.
 
 ```sh
 cfd daemon install --repo ~/code/myproject
@@ -2429,9 +2432,13 @@ too:
 ```sh
 cd ~/code/myproject
 git branch --set-upstream-to=origin/main main
-git branch -D $(git branch --format='%(refname:short)' --list 'cloudfield/run-*' 'aether/run-*')
+git branch -d $(git branch --format='%(refname:short)' --list 'cloudfield/*' 'aether/run-*')
 git remote remove aether
 ```
+
+`-d` deletes a session branch you pulled, which its `aether` upstream holds,
+and refuses a branch of your own under `cloudfield/` with commits nothing
+else holds; git names each one it kept.
 
 An interrupted `cfd sync --live` can leave `*.aether-conflict` files next
 to your originals, holding local edits from when it paused.

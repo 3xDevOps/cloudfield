@@ -1,7 +1,7 @@
 # The MCP bridge
 
-Cloudfield's MCP bridge is an in-container MCP server for six coordination
-tools, a seventh (`aether_withdraw`) where the workspace has questions on, and
+Cloudfield's MCP bridge is an in-container MCP server for seven coordination
+tools, an eighth (`aether_withdraw`) where the workspace has questions on, and
 two team memory tools, registered automatically for Enhanced sessions
 and manually elsewhere. The canonical agent interface is the
 `cloudfield-internal` CLI (`aether-internal` in containers created before the
@@ -117,6 +117,7 @@ surface.
 | `aether_reply` | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
 | `aether_withdraw` | `coord.withdraw` | `question_id`; only where the workspace has questions on | `question_id`, `state` |
 | `aether_report` | `coord.report` | `outcome`, `summary`, optional `evidence_refs`, optional `waiting_for`, optional `until`, optional `questions` (at most 3), `idempotency_key` | durable `report_id`, outcome, summary, next action, evidence references, automatic `evidence_ref`, `question_ids`, `hint` |
+| `aether_branch` | `run.branch.name` | `name`, the part after `cloudfield/` | the branch's full name, `branch`; a final name is refused with the reason ([Name the session branch](coordination.md#name-the-session-branch)) |
 | `aether_memory_search` | `memory.search`, or `memory.show` with `id` | optional `query`, `id`, `kind`, `file`, `all` | up to 10 `items`, best first; with `id`, that note as the one item and its supersede `chain` |
 | `aether_memory_add` | `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` | the stored `item`, `duplicate`, up to 3 `similar` live notes, `warnings` naming what failed after the note was stored |
 | `aether_subsession_options` | `child.options` | optional `harness` | `allowed`, the refusal `reason`, `owner_member_id`, `limits`, `busy`, `queued`, each `choice` with its `status`; with `harness`, its `models` and a failed discovery's `models_error` |

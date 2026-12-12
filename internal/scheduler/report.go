@@ -311,6 +311,9 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			!report.SessionEnd && (entry.heldMessage != "" || turnEnd(execution) && !report.Interrupted) {
 			go s.forwardTurnEnd(entry, entry.turnStartedAt, cmp.Or(entry.heldMessage, report.LastMessage))
 		}
+		if turnEnd(execution) && entry.switching == "" && priorReport.State == agentstatus.Working && !report.SessionEnd {
+			s.goNameBranchAtTurnEndLocked(entry)
+		}
 		entry.stopHeld, entry.heldMessage = false, ""
 		if !finishes {
 			entry.parkedAt, entry.postParkActivity = time.Now().UTC(), time.Time{}

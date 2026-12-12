@@ -313,6 +313,7 @@ func RoleCard(g Guide) string {
 			"A subsession (`aether-internal subsession start`) is a separate session with its own sandbox, branch and setup time; its report wakes you. " +
 			SubsessionRule + " `aether-internal skill subsessions` says how.\n")
 	}
+	write("After reading your first prompt, name your git branch: `aether-internal branch <short-name>` or aether_branch, lowercase words joined by -, such as fix-login-redirect. It answers with the branch's final name.\n")
 	if g.LinearIssue != "" {
 		fmt.Fprintf(&b, "This session is linked to Linear issue %s (%s). Put \"Fixes %s\" in the description of any pull request you open, so Linear links the pull request and closes the issue when it merges.\n", g.LinearIssue, g.LinearIssueURL, g.LinearIssue)
 	}

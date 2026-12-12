@@ -165,9 +165,15 @@ func TestRenameSettlesAfterAStoppedServer(t *testing.T) {
 
 	// The restarted server settles it before another session can take the
 	// old name, which the session would otherwise keep as its own.
-	e.SettleRenames(ctx)
+	if branches := e.SettleRenames(ctx); branches["run1"] != renamed {
+		t.Fatalf("SettleRenames gave run1 %q, want %s for the store", branches["run1"], renamed)
+	}
 	if other, _ := publishRun(t, e, "ws1", "run2", "artifact"); other != old {
 		t.Fatalf("a new session with the same task got %s, want the freed name %s", other, old)
+	}
+	branch, err := e.RunBranch(ctx, "run1")
+	if err != nil || branch != renamed {
+		t.Fatalf("RunBranch = %q, %v, want %s", branch, err, renamed)
 	}
 	if meta, err = e.readRunMeta("run1"); err != nil || meta.Branch != renamed || meta.Rename != "" {
 		t.Fatalf("identity = %+v, %v, want %s settled", meta, err, renamed)

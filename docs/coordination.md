@@ -781,6 +781,7 @@ session's card:
 ```
 You are Cloudfield session <session-id> (role: interactive). Before acting, run the shell command `cloudfield-internal skill` (not a harness skill) for your live identity, capabilities, assignment and rules; `cloudfield-internal status` or aether_status shows live state. Your own shell tool's shells never appear in the Cloudfield dashboard, and a server restart can kill background commands they started; run long-running commands (dev servers, watchers, long builds) in a Cloudfield terminal instead, which people can see and which keeps running through a restart: `cloudfield-internal skill terminal`. Use only available capabilities.
 The majority of straightforward tasks can be done in one session: split parallel or bulky parts across your own subagents or workflows. They share your checkout, start in seconds, and their results land in your working tree. That includes reviews: a fresh subagent that did not write the change is an independent reviewer. A subsession (`cloudfield-internal subsession start`) is a separate session with its own sandbox, branch and setup time; its report wakes you. Reserve a subsession for a large, independent stream of work that needs its own branch or pull request, would run for hours, or needs another agent, model, or harness. Don't use subsessions in excess unless there is a need to use them over subagents/singular session workflows. `cloudfield-internal skill subsessions` says how.
+After reading your first prompt, name your git branch: `cloudfield-internal branch <short-name>` or aether_branch, lowercase words joined by -, such as fix-login-redirect. It answers with the branch's final name.
 REPORT ONCE A TURN, when its work is done: aether_report (a new idempotency_key each turn), else `cloudfield-internal report --outcome <o> [--for agents|ci|process] --summary "<one line>"`.
 Then give the result as text and stop; thinking and the summary are not a reply. Report again only if a refusal, `resolved` or new input changes it.
 - answered: you replied or discussed, nothing pending.
@@ -1253,6 +1254,48 @@ Search results carry no branches, so a search also reads each pull request
 whose head branch is not recorded yet, at most 10 per search.
 A recorded pull request counts in
 [Success rate](insights.md#success-rate), the close check and session watches.
+
+### Name the session branch
+
+A session's branch starts as `cloudfield/<task>`, named after its task. After
+reading its first prompt, the agent names it:
+
+```sh
+cloudfield-internal branch fix-login-redirect
+```
+
+The MCP tool `aether_branch` takes the same `name`. Both call
+`run.branch.name` with `{"name":"fix-login-redirect"}` and return
+`{"branch":"cloudfield/fix-login-redirect"}`. A name is lowercase words of
+`a-z` and `0-9` joined by `-`, with `/` between words, at most 48
+characters; uppercase is folded and anything else is refused with `-32602`.
+When a branch already holds the name, or is in its way (`x` for `x/y`), the
+session's id is appended: `cloudfield/fix-login-redirect-<id>`. The server
+moves the branch at its tip in the workspace's repository, runs
+`git branch -m` and sets `cloudfield.branch` in the checkout, records the
+name, and publishes `git.branch.renamed` with `from` and `to`.
+
+The name is final at the first of these; a later call is refused with
+`-32002` and the reason, and naming the final name again returns it:
+
+- the agent named it;
+- the session's first turn ended. An agent that named nothing gets the
+  Linear issue's key and the session's title,
+  `cloudfield/eng-12-fix-the-login-redirect`, or the title alone. Without a
+  title, a session with a Linear issue gets the key and its task's name
+  without links, or the key alone, and any other keeps its name;
+- the checkout holds `refs/remotes/<remote>/<branch>` or
+  `branch.<branch>.remote`: it was pushed;
+- a pull request was recorded for the session, or a subsession was started
+  from it;
+- a member pulled it (`cfd pull`, **Pull branch**) or pushed it with
+  **Push only**;
+- the session ended, also when it is resumed or reopened after.
+
+A mode-switched session keeps a final name; a non-final one becomes final
+at the next turn end the server observes, and a mode switch is no turn end.
+Commits and publication to the workspace's repository do not make a name
+final. Sessions from before agents named their branches keep their names.
 
 Custom or argv-overridden agents still receive the staged CLI and run socket
 but no guessed vendor startup flags. In taskless mode their authors must invoke

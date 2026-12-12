@@ -83,6 +83,11 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 		work func(t *testing.T, checkout, repo string) context.Context
 		// kept is what the removal's error names, "" when the checkout goes.
 		kept string
+		// rename, when set, renames the session's branch to cloudfield/<rename>
+		// before the work, in the checkout too unless oldNameInCheckout, as a
+		// server that stopped in the rename leaves it.
+		rename            string
+		oldNameInCheckout bool
 	}{
 		{
 			name: "clean and published",
@@ -112,6 +117,33 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 		},
 		{
 			name: "an unpublished HEAD",
+			work: func(t *testing.T, checkout, repo string) context.Context {
+				runCheckoutGit(t, repo, "config", boundKey, "20000")
+				commitRandom(t, checkout, "big.bin", 100_000)
+				return t.Context()
+			},
+			kept: "which holds work its branch lacks",
+		},
+		{
+			name:   "a renamed branch that holds the work",
+			rename: "login-redirect",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				write(t, checkout, "work.txt", "work\n")
+				return t.Context()
+			},
+		},
+		{
+			name:              "a renamed branch the checkout still calls by its old name",
+			rename:            "login-redirect",
+			oldNameInCheckout: true,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				write(t, checkout, "work.txt", "work\n")
+				return t.Context()
+			},
+		},
+		{
+			name:   "a renamed branch that lacks the work",
+			rename: "login-redirect",
 			work: func(t *testing.T, checkout, repo string) context.Context {
 				runCheckoutGit(t, repo, "config", boundKey, "20000")
 				commitRandom(t, checkout, "big.bin", 100_000)
@@ -297,6 +329,18 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc.rename != "" {
+				var inCheckout func(old, renamed string) error
+				if !tc.oldNameInCheckout {
+					inCheckout = func(old, renamed string) error {
+						runCheckoutGit(t, checkout, "branch", "-m", old, renamed)
+						return nil
+					}
+				}
+				if branch, err = e.RenameRunBranch(t.Context(), "run1", SessionBranchPrefix, tc.rename, inCheckout); err != nil {
+					t.Fatal(err)
+				}
+			}
 			ctx := tc.work(t, checkout, repo)
 			err = endCheckout(t, e, ctx, "run1")
 			_, statErr := os.Stat(checkout)
@@ -312,8 +356,8 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), tc.kept) || statErr != nil {
 				t.Fatalf("removal = %v with the checkout's stat %v; want it kept, naming %q", err, statErr, tc.kept)
 			}
-			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept {
-				t.Fatalf("kept checkouts = %+v, want run1's", f)
+			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch {
+				t.Fatalf("kept checkouts = %+v, want run1's on %s", f, branch)
 			}
 			if err = e.DiscardRunCheckout(t.Context(), "run1"); err != nil {
 				t.Fatal(err)

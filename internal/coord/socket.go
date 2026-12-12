@@ -620,6 +620,13 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result, rpcErr = s.Report(ctx, run, p)
 	case protocol.MethodRunTerminal:
 		result, rpcErr = s.Terminal(ctx, run)
+	case protocol.MethodRunBranchName:
+		p, perr := decodeParams[protocol.RunBranchNameParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = s.NameBranch(ctx, run, p)
 	default:
 		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)
