@@ -362,6 +362,53 @@ func TestADrainedSessionSaysItsSandboxWasRemoved(t *testing.T) {
 	}
 }
 
+// A close of an ended session whose kept sandbox waits in the drain stands:
+// the end that saves and removes that sandbox does not write the old
+// outcome back, whether the close comes before the end runs or while it
+// saves.
+func TestACloseDuringTheDrainStands(t *testing.T) {
+	t.Parallel()
+	for name, during := range map[string]bool{"before the end runs": false, "while the end saves": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			ctx := t.Context()
+			run, _ := e.launchFake(t, "kept, then abandoned")
+			entered, proceed := make(chan struct{}, 1), make(chan struct{})
+			e.git.mu.Lock()
+			e.git.commitHook = func(r domain.RunID, _ string) {
+				if during && r == run.ID {
+					entered <- struct{}{}
+					<-proceed
+				}
+			}
+			e.git.mu.Unlock()
+			leftByAnOlderServer(t, e, run)
+			s2 := e.newScheduler(t, e.rt, newFakePTY())
+			release := sync.OnceFunc(func() { close(proceed) })
+			t.Cleanup(release)
+			if err := s2.recoverRuns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if during {
+				s2.drainOne(ctx)
+				<-entered
+			}
+			if err := s2.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+				t.Fatalf("CloseRun: %v", err)
+			}
+			if !during {
+				s2.drainOne(ctx)
+			}
+			release()
+			waitEnded(t, s2, run.ID)
+			if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Status != domain.RunAbandoned {
+				t.Fatalf("row after the end = %+v, %v; want it abandoned, as the close said", row, err)
+			}
+		})
+	}
+}
+
 // A sandbox whose removal keeps failing goes behind the ends that wait, so
 // the drain still saves and removes every other sandbox.
 func TestASandboxThatWillNotGoDoesNotHoldTheDrain(t *testing.T) {

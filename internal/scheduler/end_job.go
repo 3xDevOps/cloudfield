@@ -244,7 +244,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 		}
 		s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
 	}
-	if !s.writeEnd(ctx, entry, intent) {
+	if !s.writeEnd(ctx, entry) {
 		return
 	}
 	evidenceKey := s.captureEndEvidence(ctx, entry, saved)
@@ -486,12 +486,13 @@ func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(noBootNote, text))
 }
 
-// writeEnd writes the end's status, and Mark complete's acceptance with it.
-// A write that fails is tried again, never undone. It reports false when
-// the server stops first.
-func (s *Scheduler) writeEnd(ctx context.Context, entry *supervised, intent endIntent) bool {
+// writeEnd writes the status of entry's end as recorded now, which a close
+// of the ended session changes, and Mark complete's acceptance with it. A
+// write that fails is tried again, never undone. It reports false when the
+// server stops first.
+func (s *Scheduler) writeEnd(ctx context.Context, entry *supervised) bool {
 	for {
-		err := s.writeEndOnce(ctx, entry, intent)
+		err := s.writeEndOnce(ctx, entry)
 		if err == nil {
 			return true
 		}
@@ -504,13 +505,14 @@ func (s *Scheduler) writeEnd(ctx context.Context, entry *supervised, intent endI
 	}
 }
 
-func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised, intent endIntent) error {
+func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	run := entry.runID
-	if s.runs[run] != entry {
+	if s.runs[run] != entry || entry.end == nil {
 		return nil
 	}
+	intent := *entry.end
 	if from := entry.status; from != intent.Outcome && legalTransition(from, intent.Outcome) {
 		err := s.transitionOutcomeLocked(ctx, run, entry.workspaceID, from, intent.Outcome, intent.Reason, intent.Actor, intent.Cause)
 		// Once the agent stopped, a parent's end stands though the child

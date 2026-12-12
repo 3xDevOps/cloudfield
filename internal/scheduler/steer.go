@@ -1299,6 +1299,14 @@ func (s *Scheduler) relabelEnded(ctx context.Context, entry *supervised, spec cl
 	if err := s.closeRefusalLocked(ctx, entry.runID, spec); err != nil {
 		return true, err
 	}
+	// The end writes the outcome it records whenever it runs again.
+	recorded, end := entry.end, *entry.end
+	end.Outcome, end.Reason, end.Actor, end.Cause, end.Note, end.Accept, end.Prefix = spec.outcome, spec.reason, spec.actor, spec.cause(), "", false, commitPrefix(spec.outcome)
+	entry.end = &end
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		entry.end = recorded
+		return true, fmt.Errorf("scheduler: record the close of session %s: %w", entry.runID, err)
+	}
 	if entry.status != spec.outcome {
 		if err := s.transitionOutcomeLocked(ctx, entry.runID, entry.workspaceID, entry.status, spec.outcome, spec.reason, spec.actor, spec.cause()); err != nil {
 			return true, err
