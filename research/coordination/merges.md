@@ -42,7 +42,7 @@ reported 292 `manual`, 193 `failed_checks`, 6 `invalid_merge_commit`,
 conflict and failed checks on separate attempts. A manual exit can follow
 failed CI (26 in the earlier [queue study](../2026-11-30-merge-queue/evidence/timings.md#5-leaving-the-queue-without-merging), [#1347](https://github.com/3xDevOps/cloudfield/pull/1347)).
 
-The [#1270 closure](https://github.com/3xDevOps/cloudfield/pull/1270#issuecomment-7251581719) describes a collision with #1281. Its three `RemovedFromMergeQueueEvent` records are all `manual`. [#914](https://github.com/3xDevOps/cloudfield/pull/914#issuecomment-6864934635) has two manual removals. Neither enters the conflict count. [#1241](https://github.com/3xDevOps/cloudfield/pull/1241#issuecomment-7237964135) has one `merge_conflict` removal.
+The [#1270 closure](https://github.com/3xDevOps/cloudfield/pull/1270#issuecomment-7251581719) describes a collision with #1281. Its three `RemovedFromMergeQueueEvent` records are all `manual`. [#914](https://github.com/3xDevOps/cloudfield/pull/914#issuecomment-6864934635) has two manual removals. Neither enters the conflict count. [#1241](https://github.com/3xDevOps/cloudfield/pull/1241#issuecomment-7237964135) has one `merge_conflict` removal at 10:28:08 UTC on Nov 28, exactly the `mergedAt` time of [#1149](https://github.com/3xDevOps/cloudfield/pull/1149). The closure links the removal to the repeated fix.
 
 In 39 of 42 cases the PR reentered, with a median delay of 22 min 22 s
 including idle time. [#11](https://github.com/3xDevOps/cloudfield/pull/11) merged without another recorded entry. [#16](https://github.com/3xDevOps/cloudfield/pull/16) and

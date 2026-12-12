@@ -34,50 +34,58 @@ For example, [#2563](https://github.com/3xDevOps/cloudfield/pull/2563) combined 
 
 **Confidence.** High for this reconstruction under this Git version. Low for extrapolation. The original strategy, settings, reused resolutions and actual intervention are unknown. A committer clock can differ from GitHub's clock. A stack may inherit changes. Updates before opening, rebases, force-pushed-away commits, reversed parents, abandoned branches and clean textual merges that break behavior can escape this measure. The 206 PRs without a qualifying update are unobserved by this test. The sample cannot establish a general conflict rate, causal effect or wasted hours.
 
+## Same 300 PRs at both stages
+
+All 300 show a queue entry and a merged exit. Only [#2183](https://github.com/3xDevOps/cloudfield/pull/2183) and [#2533](https://github.com/3xDevOps/cloudfield/pull/2533) have a recorded `merge_conflict` exit. Both are also among the 29 PRs with conflicting branch updates on replay. The exit times (Dec 5 at 15:02:08 and Dec 9 at 20:29:55 UTC respectively) precede their conflicting updates in the table.
+
+Of 38 conflicting updates, **34 in 26 PRs predate the first recorded queue entry**. Four occur later. [#2523](https://github.com/3xDevOps/cloudfield/pull/2523) appears on both sides. The timing is consistent with resolving conflicts before submission. It cannot establish which warnings or tools helped. The original committer's clock, rebases and GitHub history completeness limit this comparison.
+
+For each PR, request GitHub GraphQL `timelineItems(first:100,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT])`. No page reported a next page. Entry and exit counts balanced for each PR. Compare merge committer times to the earliest `AddedToMergeQueueEvent.createdAt`. Count `RemovedFromMergeQueueEvent.reason` separately. A second read from the last 100 events agreed on all 29 affected PRs.
+
 ## Conflict evidence by pull request
 
 Each row links one retained merge whose parents conflict on replay. The path is the first outside `docs/` if any, otherwise the first returned. A repeated PR counts once in the PR total.
 
-| PR | Merge | Example path |
-|---|---|---|
-| [#2563](https://github.com/3xDevOps/cloudfield/pull/2563) | [3963bf55b](https://github.com/3xDevOps/cloudfield/commit/3963bf55b28217f5076cab1b745182816fa3e92e) | `docs/vm-guest.md` |
-| [#1011](https://github.com/3xDevOps/cloudfield/pull/1011) | [0852d83aa](https://github.com/3xDevOps/cloudfield/commit/0852d83aa81a8d9f8cccf58e8dc2911a8c63cc4f) | `web/src/components/shell/sidebar-runs.tsx` |
-| [#1011](https://github.com/3xDevOps/cloudfield/pull/1011) | [0a3c1ece2](https://github.com/3xDevOps/cloudfield/commit/0a3c1ece285e8ca56cfe65746ca1a143266a0488) | `web/src/components/shell/sidebar-runs.tsx` |
-| [#2555](https://github.com/3xDevOps/cloudfield/pull/2555) | [562f80c05](https://github.com/3xDevOps/cloudfield/commit/562f80c0594a852772fce86fba54c9f2d9987804) | `cmd/aether/answer.go` |
-| [#2518](https://github.com/3xDevOps/cloudfield/pull/2518) | [455ed8d7e](https://github.com/3xDevOps/cloudfield/commit/455ed8d7e5d011c9d3b05b449d5eedee43d0d9dc) | `cmd/aether-server/main.go` |
-| [#2533](https://github.com/3xDevOps/cloudfield/pull/2533) | [398613610](https://github.com/3xDevOps/cloudfield/commit/398613610bda86c0eb3bcc22aafd9759f763f353) | `internal/store/migrate.go` |
-| [#2523](https://github.com/3xDevOps/cloudfield/pull/2523) | [62dc311c1](https://github.com/3xDevOps/cloudfield/commit/62dc311c1aad37bb2ee873708d44d094de97a4b1) | `cmd/aether/invite.go` |
-| [#2523](https://github.com/3xDevOps/cloudfield/pull/2523) | [8cad2c92f](https://github.com/3xDevOps/cloudfield/commit/8cad2c92fe9da9461e77ba543dc0d47dd55a534a) | `web/e2e/sign-ins-merge.spec.ts` |
-| [#2523](https://github.com/3xDevOps/cloudfield/pull/2523) | [d59944366](https://github.com/3xDevOps/cloudfield/commit/d5994436644dc67e674a3170695fbdbae2209eb1) | `internal/sshd/edge.go` |
-| [#2422](https://github.com/3xDevOps/cloudfield/pull/2422) | [2f0edd906](https://github.com/3xDevOps/cloudfield/commit/2f0edd906546c080a16b268ff1f9939fa047049f) | `web/src/components/launch/launch-dialog.tsx` |
-| [#2422](https://github.com/3xDevOps/cloudfield/pull/2422) | [9e1aca997](https://github.com/3xDevOps/cloudfield/commit/9e1aca997526e7ae10c5986f83dc24d70f0177c3) | `web/src/components/launch/launch-dialog.test.tsx` |
-| [#2514](https://github.com/3xDevOps/cloudfield/pull/2514) | [05b9019e0](https://github.com/3xDevOps/cloudfield/commit/05b9019e009ae7bd4bd49b6cd24bead8e0100ab2) | `internal/edge/service/templates/account.html` |
-| [#2411](https://github.com/3xDevOps/cloudfield/pull/2411) | [d99e4edd8](https://github.com/3xDevOps/cloudfield/commit/d99e4edd8be53536c86ca6d42846f9ca1f6d856a) | `web/src/components/launch/run-fields.tsx` |
-| [#1239](https://github.com/3xDevOps/cloudfield/pull/1239) | [b44004b21](https://github.com/3xDevOps/cloudfield/commit/b44004b2149715d4d437a7bbfd46297851390788) | `web/src/routes/run/session-view.tsx` |
-| [#2406](https://github.com/3xDevOps/cloudfield/pull/2406) | [642c2ffcd](https://github.com/3xDevOps/cloudfield/commit/642c2ffcda17a80d1fdfa4776a914950a9a12ded) | `internal/sshd/handlers.go` |
-| [#2416](https://github.com/3xDevOps/cloudfield/pull/2416) | [8c335d40b](https://github.com/3xDevOps/cloudfield/commit/8c335d40bd520804025cf77b2cf5b95db6b10b51) | `web/src/routes/run/index.tsx` |
-| [#1240](https://github.com/3xDevOps/cloudfield/pull/1240) | [6687976d5](https://github.com/3xDevOps/cloudfield/commit/6687976d54728b5e555a5404f03b7679af7db202) | `docs/connectors.md` |
-| [#1240](https://github.com/3xDevOps/cloudfield/pull/1240) | [1cb4d0af4](https://github.com/3xDevOps/cloudfield/commit/1cb4d0af48b261f6786af86e702cbebd2e67677e) | `internal/connector/authorize.go` |
-| [#2423](https://github.com/3xDevOps/cloudfield/pull/2423) | [dd7a09492](https://github.com/3xDevOps/cloudfield/commit/dd7a09492b8ca2e0d9501c561879ccaf717c2866) | `web/src/routes/run/header.tsx` |
-| [#2489](https://github.com/3xDevOps/cloudfield/pull/2489) | [23798ca45](https://github.com/3xDevOps/cloudfield/commit/23798ca4569d5f4b758dfa42e19eb0a343d3f947) | `web/src/routes/files/explorer.tsx` |
-| [#2472](https://github.com/3xDevOps/cloudfield/pull/2472) | [622ea30d4](https://github.com/3xDevOps/cloudfield/commit/622ea30d4f81e43778af57cc94dba04557ea8c7b) | `web/src/routes/files/editor.tsx` |
-| [#2481](https://github.com/3xDevOps/cloudfield/pull/2481) | [0f5e12452](https://github.com/3xDevOps/cloudfield/commit/0f5e12452759bb765ba65dd309110f0ed5d09b6e) | `web/src/components/tiles/tiles.test.tsx` |
-| [#2464](https://github.com/3xDevOps/cloudfield/pull/2464) | [cb949980c](https://github.com/3xDevOps/cloudfield/commit/cb949980c7735fa5e29846306fb60347d2ccfc2b) | `web/src/components/tiles/tiles-control.test.tsx` |
-| [#2372](https://github.com/3xDevOps/cloudfield/pull/2372) | [5e5807ce0](https://github.com/3xDevOps/cloudfield/commit/5e5807ce0d1cb6fd91c5d7f368c503c1992bf0e3) | `web/src/lib/url-state.ts` |
-| [#2372](https://github.com/3xDevOps/cloudfield/pull/2372) | [f803e7b88](https://github.com/3xDevOps/cloudfield/commit/f803e7b88495a70507ddb55bf69b09960fc2b0e9) | `web/src/routes/run/changes-bar.tsx` |
-| [#2372](https://github.com/3xDevOps/cloudfield/pull/2372) | [c6f31c75d](https://github.com/3xDevOps/cloudfield/commit/c6f31c75d4c32b5d45088db544064841c76df897) | `web/e2e/keyboard-focus.spec.ts` |
-| [#2427](https://github.com/3xDevOps/cloudfield/pull/2427) | [5032b9f2c](https://github.com/3xDevOps/cloudfield/commit/5032b9f2cac872248398de122f349b3103f7b147) | `internal/scheduler/launch.go` |
-| [#2409](https://github.com/3xDevOps/cloudfield/pull/2409) | [f5b6eacd8](https://github.com/3xDevOps/cloudfield/commit/f5b6eacd8bb6636434d9e503589f3b11dab26df0) | `internal/gitengine/publish_bound.go` |
-| [#2375](https://github.com/3xDevOps/cloudfield/pull/2375) | [6a9dbb777](https://github.com/3xDevOps/cloudfield/commit/6a9dbb77702af43ccd264907eac61ce35b9507c6) | `internal/runtime/vm/kvm_checkout_test.go` |
-| [#2386](https://github.com/3xDevOps/cloudfield/pull/2386) | [fbd96add2](https://github.com/3xDevOps/cloudfield/commit/fbd96add28f49cf5c13e8408330f5527138e978e) | `docs/vm-guest.md` |
-| [#2140](https://github.com/3xDevOps/cloudfield/pull/2140) | [0791a0dba](https://github.com/3xDevOps/cloudfield/commit/0791a0dba6a70ab210c073e7665406bd8617d173) | `internal/gitengine/engine.go` |
-| [#2140](https://github.com/3xDevOps/cloudfield/pull/2140) | [8512a24ac](https://github.com/3xDevOps/cloudfield/commit/8512a24ac82fe4a4cb83083eb833f9741aba4715) | `internal/gitengine/publish_bound.go` |
-| [#2140](https://github.com/3xDevOps/cloudfield/pull/2140) | [a3ee0f36e](https://github.com/3xDevOps/cloudfield/commit/a3ee0f36ecd124ad12e77cefee7ba7d3dbfadf1d) | `internal/gitengine/checkout.go` |
-| [#2183](https://github.com/3xDevOps/cloudfield/pull/2183) | [21959a524](https://github.com/3xDevOps/cloudfield/commit/21959a5241ec12ccd3f8edd14a3d22af34825b00) | `internal/scheduler/acp_background_test.go` |
-| [#2192](https://github.com/3xDevOps/cloudfield/pull/2192) | [813c47ee8](https://github.com/3xDevOps/cloudfield/commit/813c47ee8c5e938d1d609f474d39d710ae865b99) | `docs/install.md` |
-| [#2123](https://github.com/3xDevOps/cloudfield/pull/2123) | [eddef425e](https://github.com/3xDevOps/cloudfield/commit/eddef425ef34fb0deeb4bec3c87e8e99cfc0471c) | `internal/guest/home/locktable_stress_linux_test.go` |
-| [#2124](https://github.com/3xDevOps/cloudfield/pull/2124) | [6869049ef](https://github.com/3xDevOps/cloudfield/commit/6869049ef32fa4ed1311e151479b701e0c17b0f8) | `internal/gitengine/engine.go` |
-| [#2081](https://github.com/3xDevOps/cloudfield/pull/2081) | [a2eaab08d](https://github.com/3xDevOps/cloudfield/commit/a2eaab08d565e97cea72bf4f0528339e677a6754) | `internal/gitengine/engine.go` |
+| PR | Merge | Example path | Update UTC | First queue entry UTC |
+|---|---|---|---|---|
+| [#2563](https://github.com/3xDevOps/cloudfield/pull/2563) | [3963bf55b](https://github.com/3xDevOps/cloudfield/commit/3963bf55b28217f5076cab1b745182816fa3e92e) | `docs/vm-guest.md` | 2026-12-10T21:24:22Z | 2026-12-10T21:44:10Z |
+| [#1011](https://github.com/3xDevOps/cloudfield/pull/1011) | [0852d83aa](https://github.com/3xDevOps/cloudfield/commit/0852d83aa81a8d9f8cccf58e8dc2911a8c63cc4f) | `web/src/components/shell/sidebar-runs.tsx` | 2026-12-07T20:19:35Z | 2026-12-10T19:41:41Z |
+| [#1011](https://github.com/3xDevOps/cloudfield/pull/1011) | [0a3c1ece2](https://github.com/3xDevOps/cloudfield/commit/0a3c1ece285e8ca56cfe65746ca1a143266a0488) | `web/src/components/shell/sidebar-runs.tsx` | 2026-12-07T05:31:44Z | 2026-12-10T19:41:41Z |
+| [#2555](https://github.com/3xDevOps/cloudfield/pull/2555) | [562f80c05](https://github.com/3xDevOps/cloudfield/commit/562f80c0594a852772fce86fba54c9f2d9987804) | `cmd/aether/answer.go` | 2026-12-10T13:14:45Z | 2026-12-10T15:42:15Z |
+| [#2518](https://github.com/3xDevOps/cloudfield/pull/2518) | [455ed8d7e](https://github.com/3xDevOps/cloudfield/commit/455ed8d7e5d011c9d3b05b449d5eedee43d0d9dc) | `cmd/aether-server/main.go` | 2026-12-09T11:48:10Z | 2026-12-09T12:06:12Z |
+| [#2533](https://github.com/3xDevOps/cloudfield/pull/2533) | [398613610](https://github.com/3xDevOps/cloudfield/commit/398613610bda86c0eb3bcc22aafd9759f763f353) | `internal/store/migrate.go` | 2026-12-09T20:41:09Z | 2026-12-09T20:08:18Z |
+| [#2523](https://github.com/3xDevOps/cloudfield/pull/2523) | [62dc311c1](https://github.com/3xDevOps/cloudfield/commit/62dc311c1aad37bb2ee873708d44d094de97a4b1) | `cmd/aether/invite.go` | 2026-12-09T18:07:09Z | 2026-12-09T17:16:44Z |
+| [#2523](https://github.com/3xDevOps/cloudfield/pull/2523) | [8cad2c92f](https://github.com/3xDevOps/cloudfield/commit/8cad2c92fe9da9461e77ba543dc0d47dd55a534a) | `web/e2e/sign-ins-merge.spec.ts` | 2026-12-09T16:26:50Z | 2026-12-09T17:16:44Z |
+| [#2523](https://github.com/3xDevOps/cloudfield/pull/2523) | [d59944366](https://github.com/3xDevOps/cloudfield/commit/d5994436644dc67e674a3170695fbdbae2209eb1) | `internal/sshd/edge.go` | 2026-12-09T14:51:37Z | 2026-12-09T17:16:44Z |
+| [#2422](https://github.com/3xDevOps/cloudfield/pull/2422) | [2f0edd906](https://github.com/3xDevOps/cloudfield/commit/2f0edd906546c080a16b268ff1f9939fa047049f) | `web/src/components/launch/launch-dialog.tsx` | 2026-12-09T09:17:15Z | 2026-12-09T09:57:44Z |
+| [#2422](https://github.com/3xDevOps/cloudfield/pull/2422) | [9e1aca997](https://github.com/3xDevOps/cloudfield/commit/9e1aca997526e7ae10c5986f83dc24d70f0177c3) | `web/src/components/launch/launch-dialog.test.tsx` | 2026-12-09T08:50:50Z | 2026-12-09T09:57:44Z |
+| [#2514](https://github.com/3xDevOps/cloudfield/pull/2514) | [05b9019e0](https://github.com/3xDevOps/cloudfield/commit/05b9019e009ae7bd4bd49b6cd24bead8e0100ab2) | `internal/edge/service/templates/account.html` | 2026-12-09T09:38:02Z | 2026-12-09T09:57:16Z |
+| [#2411](https://github.com/3xDevOps/cloudfield/pull/2411) | [d99e4edd8](https://github.com/3xDevOps/cloudfield/commit/d99e4edd8be53536c86ca6d42846f9ca1f6d856a) | `web/src/components/launch/run-fields.tsx` | 2026-12-09T08:51:17Z | 2026-12-09T09:20:00Z |
+| [#1239](https://github.com/3xDevOps/cloudfield/pull/1239) | [b44004b21](https://github.com/3xDevOps/cloudfield/commit/b44004b2149715d4d437a7bbfd46297851390788) | `web/src/routes/run/session-view.tsx` | 2026-12-07T05:31:43Z | 2026-12-09T08:15:13Z |
+| [#2406](https://github.com/3xDevOps/cloudfield/pull/2406) | [642c2ffcd](https://github.com/3xDevOps/cloudfield/commit/642c2ffcda17a80d1fdfa4776a914950a9a12ded) | `internal/sshd/handlers.go` | 2026-12-09T07:36:23Z | 2026-12-09T08:43:39Z |
+| [#2416](https://github.com/3xDevOps/cloudfield/pull/2416) | [8c335d40b](https://github.com/3xDevOps/cloudfield/commit/8c335d40bd520804025cf77b2cf5b95db6b10b51) | `web/src/routes/run/index.tsx` | 2026-12-09T07:36:15Z | 2026-12-09T08:11:10Z |
+| [#1240](https://github.com/3xDevOps/cloudfield/pull/1240) | [6687976d5](https://github.com/3xDevOps/cloudfield/commit/6687976d54728b5e555a5404f03b7679af7db202) | `docs/connectors.md` | 2026-12-07T20:19:57Z | 2026-12-09T08:11:07Z |
+| [#1240](https://github.com/3xDevOps/cloudfield/pull/1240) | [1cb4d0af4](https://github.com/3xDevOps/cloudfield/commit/1cb4d0af48b261f6786af86e702cbebd2e67677e) | `internal/connector/authorize.go` | 2026-12-07T05:31:55Z | 2026-12-09T08:11:07Z |
+| [#2423](https://github.com/3xDevOps/cloudfield/pull/2423) | [dd7a09492](https://github.com/3xDevOps/cloudfield/commit/dd7a09492b8ca2e0d9501c561879ccaf717c2866) | `web/src/routes/run/header.tsx` | 2026-12-09T07:32:57Z | 2026-12-09T07:55:46Z |
+| [#2489](https://github.com/3xDevOps/cloudfield/pull/2489) | [23798ca45](https://github.com/3xDevOps/cloudfield/commit/23798ca4569d5f4b758dfa42e19eb0a343d3f947) | `web/src/routes/files/explorer.tsx` | 2026-12-08T09:29:00Z | 2026-12-08T09:54:17Z |
+| [#2472](https://github.com/3xDevOps/cloudfield/pull/2472) | [622ea30d4](https://github.com/3xDevOps/cloudfield/commit/622ea30d4f81e43778af57cc94dba04557ea8c7b) | `web/src/routes/files/editor.tsx` | 2026-12-08T09:26:32Z | 2026-12-08T09:29:57Z |
+| [#2481](https://github.com/3xDevOps/cloudfield/pull/2481) | [0f5e12452](https://github.com/3xDevOps/cloudfield/commit/0f5e12452759bb765ba65dd309110f0ed5d09b6e) | `web/src/components/tiles/tiles.test.tsx` | 2026-12-08T08:49:42Z | 2026-12-08T09:09:35Z |
+| [#2464](https://github.com/3xDevOps/cloudfield/pull/2464) | [cb949980c](https://github.com/3xDevOps/cloudfield/commit/cb949980c7735fa5e29846306fb60347d2ccfc2b) | `web/src/components/tiles/tiles-control.test.tsx` | 2026-12-08T03:24:52Z | 2026-12-08T04:38:30Z |
+| [#2372](https://github.com/3xDevOps/cloudfield/pull/2372) | [5e5807ce0](https://github.com/3xDevOps/cloudfield/commit/5e5807ce0d1cb6fd91c5d7f368c503c1992bf0e3) | `web/src/lib/url-state.ts` | 2026-12-07T09:57:01Z | 2026-12-07T19:16:07Z |
+| [#2372](https://github.com/3xDevOps/cloudfield/pull/2372) | [f803e7b88](https://github.com/3xDevOps/cloudfield/commit/f803e7b88495a70507ddb55bf69b09960fc2b0e9) | `web/src/routes/run/changes-bar.tsx` | 2026-12-07T07:59:29Z | 2026-12-07T19:16:07Z |
+| [#2372](https://github.com/3xDevOps/cloudfield/pull/2372) | [c6f31c75d](https://github.com/3xDevOps/cloudfield/commit/c6f31c75d4c32b5d45088db544064841c76df897) | `web/e2e/keyboard-focus.spec.ts` | 2026-12-07T04:59:14Z | 2026-12-07T19:16:07Z |
+| [#2427](https://github.com/3xDevOps/cloudfield/pull/2427) | [5032b9f2c](https://github.com/3xDevOps/cloudfield/commit/5032b9f2cac872248398de122f349b3103f7b147) | `internal/scheduler/launch.go` | 2026-12-07T08:34:46Z | 2026-12-07T09:50:36Z |
+| [#2409](https://github.com/3xDevOps/cloudfield/pull/2409) | [f5b6eacd8](https://github.com/3xDevOps/cloudfield/commit/f5b6eacd8bb6636434d9e503589f3b11dab26df0) | `internal/gitengine/publish_bound.go` | 2026-12-07T04:34:51Z | 2026-12-07T06:15:17Z |
+| [#2375](https://github.com/3xDevOps/cloudfield/pull/2375) | [6a9dbb777](https://github.com/3xDevOps/cloudfield/commit/6a9dbb77702af43ccd264907eac61ce35b9507c6) | `internal/runtime/vm/kvm_checkout_test.go` | 2026-12-07T03:22:32Z | 2026-12-07T04:04:41Z |
+| [#2386](https://github.com/3xDevOps/cloudfield/pull/2386) | [fbd96add2](https://github.com/3xDevOps/cloudfield/commit/fbd96add28f49cf5c13e8408330f5527138e978e) | `docs/vm-guest.md` | 2026-12-07T03:25:36Z | 2026-12-07T02:37:23Z |
+| [#2140](https://github.com/3xDevOps/cloudfield/pull/2140) | [0791a0dba](https://github.com/3xDevOps/cloudfield/commit/0791a0dba6a70ab210c073e7665406bd8617d173) | `internal/gitengine/engine.go` | 2026-12-05T15:11:14Z | 2026-12-05T19:21:52Z |
+| [#2140](https://github.com/3xDevOps/cloudfield/pull/2140) | [8512a24ac](https://github.com/3xDevOps/cloudfield/commit/8512a24ac82fe4a4cb83083eb833f9741aba4715) | `internal/gitengine/publish_bound.go` | 2026-12-05T13:49:11Z | 2026-12-05T19:21:52Z |
+| [#2140](https://github.com/3xDevOps/cloudfield/pull/2140) | [a3ee0f36e](https://github.com/3xDevOps/cloudfield/commit/a3ee0f36ecd124ad12e77cefee7ba7d3dbfadf1d) | `internal/gitengine/checkout.go` | 2026-12-05T11:51:05Z | 2026-12-05T19:21:52Z |
+| [#2183](https://github.com/3xDevOps/cloudfield/pull/2183) | [21959a524](https://github.com/3xDevOps/cloudfield/commit/21959a5241ec12ccd3f8edd14a3d22af34825b00) | `internal/scheduler/acp_background_test.go` | 2026-12-05T15:05:35Z | 2026-12-05T15:01:00Z |
+| [#2192](https://github.com/3xDevOps/cloudfield/pull/2192) | [813c47ee8](https://github.com/3xDevOps/cloudfield/commit/813c47ee8c5e938d1d609f474d39d710ae865b99) | `docs/install.md` | 2026-12-05T14:59:46Z | 2026-12-05T15:10:10Z |
+| [#2123](https://github.com/3xDevOps/cloudfield/pull/2123) | [eddef425e](https://github.com/3xDevOps/cloudfield/commit/eddef425ef34fb0deeb4bec3c87e8e99cfc0471c) | `internal/guest/home/locktable_stress_linux_test.go` | 2026-12-05T10:08:38Z | 2026-12-05T14:28:37Z |
+| [#2124](https://github.com/3xDevOps/cloudfield/pull/2124) | [6869049ef](https://github.com/3xDevOps/cloudfield/commit/6869049ef32fa4ed1311e151479b701e0c17b0f8) | `internal/gitengine/engine.go` | 2026-12-05T11:16:09Z | 2026-12-05T11:24:44Z |
+| [#2081](https://github.com/3xDevOps/cloudfield/pull/2081) | [a2eaab08d](https://github.com/3xDevOps/cloudfield/commit/a2eaab08d565e97cea72bf4f0528339e677a6754) | `internal/gitengine/engine.go` | 2026-12-05T09:14:05Z | 2026-12-05T10:35:11Z |
 
 <details>
 <summary>Full sample, newest main commit first. Times in UTC. Counts are qualifying updates and conflicting replays.</summary>
