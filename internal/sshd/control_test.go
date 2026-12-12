@@ -390,12 +390,25 @@ func TestControlHandoffAndPull(t *testing.T) {
 		t.Fatal("no timeline event for handoff")
 	}
 
+	// A pull of a repo the session does not have leaves its branch's name
+	// as it is.
+	var refused protocol.RunPullResult
+	if err := c.Call(protocol.MethodRunPull, protocol.RunPullParams{RunID: string(e.run.ID), Repo: "ws-none"}, &refused); err == nil {
+		t.Fatal("run.pull of a repo the session does not have succeeded")
+	}
+	if calls := e.runs.Calls(); slices.Contains(calls, "finalize-branch:"+string(e.run.ID)) {
+		t.Fatalf("RunController calls = %v after a refused pull, want the name left open", calls)
+	}
 	var pull protocol.RunPullResult
 	if err := c.Call(protocol.MethodRunPull, protocol.RunIDParams{RunID: string(e.run.ID)}, &pull); err != nil {
 		t.Fatalf("run.pull: %v", err)
 	}
 	if pull.WorkspaceID != string(e.ws.ID) || pull.RepoPath != "/"+string(e.ws.ID)+".git" || pull.Branch != e.run.Branch {
 		t.Errorf("run.pull = %+v", pull)
+	}
+	// The member's copy keeps the name the pull answered with.
+	if calls := e.runs.Calls(); !slices.Contains(calls, "finalize-branch:"+string(e.run.ID)) {
+		t.Errorf("RunController calls = %v, want the branch's name made final", calls)
 	}
 }
 

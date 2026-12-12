@@ -36,6 +36,9 @@ type fakeRuns struct {
 	// while missed is set, which AwaitSpare clears after awaitGone.
 	spare   domain.RunID
 	dropped []domain.RunID
+	// finalized are the sessions whose branch name FinalizeBranch made
+	// final.
+	finalized []domain.RunID
 	// reserved are the launches a spare was asked for, and startLogin the
 	// login a subsession that inherits none starts on.
 	reserved   []reservedLaunch
@@ -200,6 +203,13 @@ func (f *fakeRuns) DropReservedSpare(_ domain.MemberID, run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dropped = append(f.dropped, run)
+}
+
+func (f *fakeRuns) FinalizeBranch(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.finalized = append(f.finalized, run)
+	return nil
 }
 
 func (f *fakeRuns) drops() []domain.RunID {
@@ -516,6 +526,31 @@ func TestRunSettingOverridesOnlyWhileItsSetterOwnsTheRun(t *testing.T) {
 	}
 	if _, err := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex"}); code(err) != protocol.CodeDenied {
 		t.Fatalf("after a handoff to a member with subsessions off = %v, want denied", err)
+	}
+}
+
+// A subsession starts from its parent's branch by the name it has once
+// the start made that name final, not the one it read before.
+func TestASubsessionStartsFromTheParentsFinalBranchName(t *testing.T) {
+	h := newHarness(t)
+	parent := h.run(h.ada.ID, domain.LaunchACP, "fix login")
+	h.git.published = func() {
+		if err := h.db.SetRunBranch(h.ctx, parent.ID, "cloudfield/fix-login", domain.BranchByAgent); err != nil {
+			t.Error(err)
+		}
+	}
+	h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	children, err := h.db.ListChildren(h.ctx, parent.ID)
+	if err != nil || len(children) != 1 {
+		t.Fatalf("children = %v, %v; want one", children, err)
+	}
+	if children[0].BaseBranch != "cloudfield/fix-login" {
+		t.Fatalf("subsession's base branch = %q, want cloudfield/fix-login", children[0].BaseBranch)
+	}
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if !slices.Equal(h.runs.finalized, []domain.RunID{parent.ID}) {
+		t.Fatalf("branch names made final = %v, want the parent's", h.runs.finalized)
 	}
 }
 

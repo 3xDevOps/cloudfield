@@ -165,6 +165,12 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if s.continueExitedRun(entry, code) {
 		return
 	}
+	// A rename of the branch in flight ends before the final publish, and
+	// none starts after it: it would publish to the old name or restart the
+	// watch stopped below.
+	entry.branchMu.Lock()
+	entry.branchFinal = true
+	entry.branchMu.Unlock()
 	// Stopping the watch waits for a publish it is making, which ends only
 	// once its pack stops arriving: the post-exit work's budgets start after.
 	s.cfg.Git.StopDiffWatch(entry.runID)

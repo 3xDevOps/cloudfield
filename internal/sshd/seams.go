@@ -127,6 +127,9 @@ type RunController interface {
 	ContainerAddr(ctx context.Context, run domain.RunID) (string, error)
 	TerminalContainerAddr(ctx context.Context, member domain.MemberID) (string, error)
 	Kill(ctx context.Context, run domain.RunID, actor domain.MemberID) error
+	// FinalizeBranch makes run's branch name final as it stands, before a
+	// member fetches it.
+	FinalizeBranch(ctx context.Context, run domain.RunID) error
 	// RevokeAccount starts moving grantee's live runs on owner's account,
 	// whose share was just removed, to another account, or stopping them.
 	RevokeAccount(owner, grantee domain.MemberID)

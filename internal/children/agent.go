@@ -160,9 +160,17 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	if perr != nil {
 		return protocol.ChildReceipt{}, perr
 	}
+	// The subsession starts from the parent's branch by name, so the name
+	// is made final first and read after.
+	if err = s.cfg.Runs.FinalizeBranch(ctx, p.parent.ID); err != nil {
+		return protocol.ChildReceipt{}, rpcErr(method, fmt.Errorf("keep the parent's branch name: %w", err))
+	}
 	base, err := s.cfg.Git.PublishRunBranch(ctx, p.parent.ID)
 	if err != nil {
 		return protocol.ChildReceipt{}, rpcErr(method, fmt.Errorf("publish the parent's branch: %w", err))
+	}
+	if p.parent, err = s.cfg.Self(ctx, p.parent.ID); err != nil {
+		return protocol.ChildReceipt{}, rpcErr(method, err)
 	}
 	c := &domain.ChildReservation{
 		ParentRunID: p.parent.ID, RootRunID: p.root, TreeKey: p.treeKey, WorkspaceID: p.parent.WorkspaceID,

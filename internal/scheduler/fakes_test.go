@@ -840,6 +840,7 @@ type fakeGit struct {
 	watching      map[domain.RunID]domain.WorkspaceID
 	lastFile      map[domain.RunID]time.Time
 	baseCommits   map[domain.RunID]string
+	branches      map[domain.RunID]string
 	bases         map[domain.RunID]string
 	origins       map[domain.RunID]string
 	copied        map[domain.RunID]bool
@@ -860,6 +861,8 @@ type fakeGit struct {
 	// PublishRunBranch.
 	commitFail  error
 	publishHook func(run domain.RunID)
+	// renamed runs as RenameRunBranch returns a name it moved.
+	renamed func()
 	// vm makes every checkout a session VM's.
 	vm bool
 }
@@ -873,6 +876,7 @@ func newFakeGit(root string) *fakeGit {
 		watching:    make(map[domain.RunID]domain.WorkspaceID),
 		lastFile:    make(map[domain.RunID]time.Time),
 		baseCommits: make(map[domain.RunID]string),
+		branches:    make(map[domain.RunID]string),
 		bases:       make(map[domain.RunID]string),
 		origins:     make(map[domain.RunID]string),
 		copied:      make(map[domain.RunID]bool),
@@ -926,10 +930,30 @@ func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string
 	if g.nameErr != nil {
 		return "", g.nameErr
 	}
-	if task == "" {
-		return "aether/run-" + string(run), nil
+	branch := "aether/run-" + string(run)
+	if task != "" {
+		branch = "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run)
 	}
-	return "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run), nil
+	g.branches[run] = branch
+	return branch, nil
+}
+
+// RenameRunBranch renames run's branch to prefix+name.
+func (g *fakeGit) RenameRunBranch(_ context.Context, run domain.RunID, prefix, name string, inCheckout func(old, renamed string) error) (string, error) {
+	renamed := prefix + name
+	g.mu.Lock()
+	old := g.branches[run]
+	g.branches[run] = renamed
+	g.mu.Unlock()
+	if inCheckout != nil {
+		if err := inCheckout(old, renamed); err != nil {
+			return renamed, err
+		}
+	}
+	if g.renamed != nil {
+		g.renamed()
+	}
+	return renamed, nil
 }
 
 func (g *fakeGit) releasedSpares() []domain.RunID {
@@ -953,6 +977,7 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 		return "", "", err
 	}
 	branch := "aether/run-" + string(run)
+	g.branches[run] = branch
 	g.baseCommits[run] = baseCommit
 	g.copied[run] = copyObjects
 	g.bases[run] = baseBranch

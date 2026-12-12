@@ -68,6 +68,10 @@ type GitEngine interface {
 	// reserves and returns its name. The branch in the checkout is the
 	// caller's to rename.
 	NameRunBranch(ctx context.Context, run domain.RunID, task string) (branch string, err error)
+	// RenameRunBranch moves session run's branch to prefix+name, or that
+	// name with the session's id when it is taken, and has inCheckout
+	// rename it in the session's checkout (gitengine.Engine.RenameRunBranch).
+	RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, inCheckout func(old, renamed string) error) (branch string, err error)
 	// ReleaseSpareBranch deletes what spare session run holds in the
 	// repository of ws, the branch of a claim that did not finish included.
 	ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) error

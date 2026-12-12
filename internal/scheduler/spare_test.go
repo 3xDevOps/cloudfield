@@ -264,7 +264,7 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 	// The branch reads as a cold launch's does: named after the task, in
 	// the row and in the VM's checkout.
 	made, named := "aether/run-"+string(spare), "aether/run-say-pong-again-"+string(spare)
-	renames := slices.DeleteFunc(rt.execRuns(), func(c fakeExecCall) bool { return c.argv[0] != "git" })
+	renames := slices.DeleteFunc(rt.execRuns(), func(c fakeExecCall) bool { return len(c.argv) < 2 || c.argv[0] != "git" || c.argv[1] != "branch" })
 	if claimed.Branch != named || len(renames) != 1 || renames[0].id != e.cid(t, spare) || renames[0].workDir != e.sched.cfg.WorktreeMount ||
 		!slices.Equal(renames[0].argv, []string{"git", "branch", "-m", made, named}) {
 		t.Fatalf("claimed session's branch = %q, renamed in its VM by %+v; want %q", claimed.Branch, renames, named)

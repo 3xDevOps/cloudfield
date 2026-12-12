@@ -687,7 +687,11 @@ type supervised struct {
 	agentCost        float64
 	agentCostUnknown bool
 	sessionMu        sync.Mutex
-	agentExec        *runtime.ExecIdentity
+	// branchMu orders the session's branch renames with the checks that
+	// end them; branchFinal is set once its branch's name is known final.
+	branchMu    sync.Mutex
+	branchFinal bool
+	agentExec   *runtime.ExecIdentity
 	// agentKeeper is how to reattach to the keeper agentExec runs, nil for
 	// an adapter an older server ran without one.
 	agentKeeper *keeperRecord

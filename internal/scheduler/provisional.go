@@ -17,7 +17,8 @@ var provisionalGrace = 15 * time.Second
 // forwards it to the parent as a provisional report unless the turn
 // reported. A turn that started within provisionalGrace or a waiting outcome
 // keeps it back; an answered one does not, so the parent hears from a child
-// that stays open.
+// that stays open. A Headless run's turn end also ends the time its agent
+// may name its branch.
 func (s *Scheduler) TurnEnded(run domain.RunID, message string) {
 	s.mu.Lock()
 	entry := s.runs[run]
@@ -26,7 +27,18 @@ func (s *Scheduler) TurnEnded(run domain.RunID, message string) {
 		return
 	}
 	started := entry.turnStartedAt
+	// A Headless agent's turn ends with its result, which no report
+	// carries, and its process exits after it: the branch is named now,
+	// while the checkout is there, and finalize waits for it.
+	naming := entry.launchMode == domain.LaunchHeadless && !entry.acp && s.superCtx.Err() == nil
+	if naming {
+		s.wg.Add(1)
+	}
 	s.mu.Unlock()
+	if naming {
+		s.nameBranchAtTurnEnd(entry)
+		s.wg.Done()
+	}
 	s.forwardTurnEnd(entry, started, message)
 }
 
