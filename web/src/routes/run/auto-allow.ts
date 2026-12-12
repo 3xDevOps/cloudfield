@@ -22,6 +22,7 @@ interface AlwaysRequest {
   kind: string
   status?: string
   tool_kind?: string
+  tool_call_id?: string
   options?: { id: string; kind?: string }[]
 }
 
@@ -54,10 +55,12 @@ export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: s
 /** The allow_once option id of a pending agent request to use a tool, which Always allow can answer; undefined for anything else. */
 export function toolRequest(request: AlwaysRequest): string | undefined {
   if (request.kind !== 'permission' || (request.status !== undefined && request.status !== 'pending') || request.id.startsWith('sudo-')) return undefined
-  if (!answerableKinds.has(request.tool_kind ?? '')) return undefined
+  // Pi's adapter carries UI prompts as permission requests.
+  if (request.tool_call_id?.startsWith('pi-ui-') || !answerableKinds.has(request.tool_kind ?? '')) return undefined
   const options = request.options ?? []
-  const option = options.find((o) => o.kind === 'allow_once')
-  if (!option?.id || options.filter((o) => o.id === option.id).length !== 1) return undefined
+  const [option, other] = options.filter((o) => o.kind === 'allow_once')
+  if (other) return undefined
+  if (!option?.id.trim() || options.filter((o) => o.id === option.id).length !== 1) return undefined
   return option.id
 }
 

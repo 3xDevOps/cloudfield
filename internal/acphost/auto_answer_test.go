@@ -145,3 +145,80 @@ func TestAutoAnswerLeavesLoggedRequestsToAPerson(t *testing.T) {
 		t.Fatal("with an unreadable log, a request was taken for new")
 	}
 }
+
+func TestAutoAllowOnlyOneUnambiguousToolChoice(t *testing.T) {
+	option := func(id, kind string) map[string]string {
+		return map[string]string{"optionId": id, "kind": kind, "name": id}
+	}
+	allow, reject := option("yes", "allow_once"), option("no", "reject_once")
+	always := option("always", "allow_always")
+	usual := []any{always, allow, reject}
+	const (
+		allowed   = `{"outcome":{"optionId":"yes","outcome":"selected"}}`
+		rejected  = `{"outcome":{"optionId":"no","outcome":"selected"}}`
+		cancelled = `{"outcome":{"outcome":"cancelled"}}`
+	)
+	for _, tc := range []struct {
+		name, kind, id, method string
+		options                []any
+		want                   string
+	}{
+		{"tool", "execute", "t", "", usual, allowed},
+		{"ordinary other", "other", "t", "", usual, allowed},
+		{"plan", "switch_mode", "t", "", usual, rejected},
+		{"missing kind", "", "t", "", usual, rejected},
+		{"unknown kind", "unknown", "t", "", usual, rejected},
+		{"missing tool id", "edit", "", "", usual, rejected},
+		{"extension id", "other", "pi-ui-2", "", usual, rejected},
+		{"confirm", "other", "t", "confirm", usual, rejected},
+		{"select", "other", "t", "select", usual, rejected},
+		{"Pi choices", "other", "pi-ui-1", "select", []any{allow, option("second", "allow_once")}, cancelled},
+		{"two allows", "edit", "t", "", []any{allow, option("second", "allow_once"), reject}, rejected},
+		{"empty id", "edit", "t", "", []any{option("", "allow_once"), reject}, rejected},
+		{"shared id", "edit", "t", "", []any{allow, option("yes", "allow_always"), reject}, rejected},
+		{"shared reject id", "edit", "t", "", []any{option("no", "allow_once"), reject}, cancelled},
+		{"two rejects", "edit", "t", "", []any{reject, option("second", "reject_once")}, cancelled},
+		{"only persistent", "read", "t", "", []any{always, option("never", "reject_always")}, cancelled},
+		{"unknown allow", "read", "t", "", []any{option("later", "allow_later"), reject}, rejected},
+		{"no choices", "read", "t", "", nil, cancelled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMockAgent(t, loadFixture(t, "claude"))
+			startMock(t, m, Config{AutoAllow: true})
+			params := m.permissionRequest()
+			params["toolCall"] = map[string]any{"toolCallId": tc.id, "kind": tc.kind, "rawInput": map[string]string{"method": tc.method}}
+			params["options"] = tc.options
+			got := make(chan string, 1)
+			request := func(m *mockAgent) {
+				res, err := m.request(t.Context(), acp.ClientMethodSessionRequestPermission, params)
+				if err != nil {
+					got <- err.Error()
+					return
+				}
+				got <- string(res)
+			}
+			go request(m)
+			if res := receive(t, got); res != tc.want {
+				t.Fatalf("agent got %s, want %s", res, tc.want)
+			}
+			if tc.want == allowed {
+				return
+			}
+
+			m = newMockAgent(t, m.fix)
+			s, rec := startMock(t, m, Config{AutoAnswer: func(Request, <-chan struct{}) (AutoAnswer, bool) {
+				t.Error("consulted AutoAnswer about an ineligible request")
+				return AutoAnswer{}, false
+			}})
+			go request(m)
+			rec.waitInputs(t, 1)
+			if r := s.State().Pending[0]; r.AutoAnswerable() {
+				t.Errorf("Always allow available on %+v", r)
+			}
+			s.conn.cancelPending()
+			if res := receive(t, got); res != cancelled {
+				t.Errorf("agent got %s, want cancellation", res)
+			}
+		})
+	}
+}
