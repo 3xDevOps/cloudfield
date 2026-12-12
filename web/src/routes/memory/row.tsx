@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import { BookMarked, CircleCheck, ClipboardCheck, Pencil, Pin, PinOff, SlidersHorizontal, Trash2, TriangleAlert } from '@/components/icons'
+import { BookMarked, ClipboardCheck, Pencil, Pin, PinOff, ScrollText, SlidersHorizontal, Trash2, TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CardControls, CardTitle } from '@/components/ui/card'
@@ -17,7 +17,7 @@ const kindIcons = {
   decision: ClipboardCheck,
   gotcha: TriangleAlert,
   preference: SlidersHorizontal,
-  outcome: CircleCheck,
+  outcome: ScrollText,
 }
 
 export const NoteRow = memo(function NoteRow({
@@ -46,7 +46,8 @@ export const NoteRow = memo(function NoteRow({
   const replaced = superseded(item)
   const pinned = Boolean(item.pinned_at)
   const KindIcon = kindIcons[item.kind]
-  const preview = item.body.startsWith(`${item.title}\n`) ? item.body.slice(item.title.length).trim() : ''
+  const newline = item.body.indexOf('\n')
+  const preview = newline < 0 ? '' : item.body.slice(newline + 1).trim()
   const pinLabel = pinned ? 'Unpin' : item.scope === 'member' ? 'Pin for your new sessions' : 'Pin for every new session'
 
   const togglePin = async () => {
@@ -65,17 +66,17 @@ export const NoteRow = memo(function NoteRow({
       onFocus={() => onLook(item)}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && onLook(null)}
       className={cn(
-        'relative flex min-w-0 items-start gap-2.5 rounded-control px-2.5 py-3',
+        'group/row relative flex min-w-0 items-start gap-2.5 rounded-control px-2.5 py-3',
         'transition-colors duration-hover motion-reduce:transition-none hover:bg-hover focus-within:bg-hover',
       )}
     >
-      <KindIcon aria-hidden className={cn('mt-0.5 size-4 shrink-0 max-sm:hidden', pinned ? 'text-accent' : 'text-muted')} />
+      <KindIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted max-sm:hidden" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <CardTitle onOpen={() => onOpen(item)} className={cn('text-prose after:rounded-control', replaced && 'text-muted')}>
           {item.title}
         </CardTitle>
         {preview && <p className="truncate text-ui text-muted">{preview}</p>}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-muted">
           <span className="min-w-0 truncate">
             {kindLabel[item.kind]} · {sourceLabel[item.source]} · <Byline item={item} agents={agents} />
           </span>
@@ -84,7 +85,10 @@ export const NoteRow = memo(function NoteRow({
           ) : item.run_id && (
             <CardControls className="max-w-60 max-sm:hidden"><RunLink id={item.run_id} className="block min-w-0 shrink truncate" /></CardControls>
           )}
-          <RelativeTime at={item.created_at} compact className="shrink-0 tabular-nums" />
+          <span className="inline-flex shrink-0 items-center gap-1.5 tabular-nums">
+            <span aria-hidden>·</span>
+            <RelativeTime at={item.created_at} compact />
+          </span>
           {pinned && <PinBadge item={item} />}
           {replaced && <Badge tone="closed">Superseded</Badge>}
         </div>
@@ -96,14 +100,16 @@ export const NoteRow = memo(function NoteRow({
               <IconSwap swapped={pinned} from={<Pin />} to={<PinOff />} />
             </Button>
           )}
-          {!replaced && (
-            <Button variant="ghost" size="icon" label="Replace" className="coarse:hidden" onClick={() => onReplace(item)}>
-              <Pencil />
+          <span className="flex gap-1 opacity-0 transition-opacity duration-100 motion-reduce:transition-none group-hover/row:opacity-100 group-focus-within/row:opacity-100 coarse:hidden">
+            {!replaced && (
+              <Button variant="ghost" size="icon" label="Replace" onClick={() => onReplace(item)}>
+                <Pencil />
+              </Button>
+            )}
+            <Button variant="ghost" size="icon" label="Remove" className="hover:not-aria-disabled:text-state-failed" onClick={() => onRemove(item)}>
+              <Trash2 />
             </Button>
-          )}
-          <Button variant="ghost" size="icon" label="Remove" className="coarse:hidden hover:not-aria-disabled:text-state-failed" onClick={() => onRemove(item)}>
-            <Trash2 />
-          </Button>
+          </span>
         </CardControls>
       )}
     </article>

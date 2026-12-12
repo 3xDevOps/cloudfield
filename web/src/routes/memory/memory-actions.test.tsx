@@ -79,7 +79,7 @@ describe('memory page writes', () => {
     const field = composer().getByLabelText('Note')
     expect(document.activeElement).toBe(field)
     fireEvent.change(field, { target: { value: 'Ship on Fridays' } })
-    await waitFor(() => expect(footer()).toMatch(/adds · Esc cancels · 15 of 1024 bytes$/))
+    expect(composer().getByText('15 of 1024 bytes')).toBeDefined()
     fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })
 
     await waitFor(() => expect(footer()).toBe(`Added ${note.id}`))

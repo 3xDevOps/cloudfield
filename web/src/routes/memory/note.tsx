@@ -187,7 +187,7 @@ export function NoteDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-2xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle className="break-words">{item?.title ?? 'Note'}</DialogTitle>
+          <DialogTitle className="break-words whitespace-pre-wrap">{item?.title ?? 'Note'}</DialogTitle>
           <DialogDescription>{item ? `${kindLabel[item.kind]} · ${sourceLabel[item.source]} · ${item.id}` : id}</DialogDescription>
         </DialogHeader>
         {load.kind === 'loading' && <p className="text-ui text-muted">Reading the note…</p>}

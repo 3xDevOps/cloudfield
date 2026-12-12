@@ -41,7 +41,7 @@ export function NoteList({
   const heading = (index: number) => {
     if (!headed || (index !== 0 && index !== pinned)) return null
     const label = index === 0 ? 'Pinned' : load.kind === 'ready' && load.words ? 'Best matches' : 'Newest'
-    return <SectionLabel as="h2" className={cn('px-2.5 pb-1', index === 0 ? 'pt-2 text-accent' : 'border-t border-seam pt-3')}>{label}</SectionLabel>
+    return <SectionLabel as="h2" className={cn('px-2.5 pb-1', index === 0 ? 'pt-2' : 'border-t border-seam pt-3')}>{label}</SectionLabel>
   }
 
   return (

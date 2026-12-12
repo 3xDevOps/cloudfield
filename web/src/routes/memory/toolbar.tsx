@@ -19,7 +19,7 @@ export function ShowBar({
 }: {
   filter: Filter
   onFilter: (filter: Filter) => void
-  counts: Partial<Record<Filter, string>>
+  counts?: Partial<Record<Filter, string>>
   typed: string
   onTyped: (typed: string) => void
   onClear: () => void
@@ -30,7 +30,7 @@ export function ShowBar({
 
   useEffect(() => {
     pills.current?.querySelector('[data-state=checked]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
-  }, [filter])
+  }, [filter, counts])
 
   return (
     <div className="flex shrink-0 flex-col gap-2 border-b border-seam bg-chrome px-3 py-2 sm:px-4 sm:py-3">
@@ -65,8 +65,8 @@ export function ShowBar({
           {filters.map((f) => (
             <RadioPillsItem key={f.value} value={f.value} className="data-[state=checked]:text-accent">
               {f.label}
-              {counts[f.value] && ' '}
-              {counts[f.value] && <span className="text-ui-sm font-normal text-muted tabular-nums">{counts[f.value]}</span>}
+              {counts?.[f.value] && ' '}
+              {counts?.[f.value] && <span className="text-ui-sm font-normal text-muted tabular-nums">{counts[f.value]}</span>}
             </RadioPillsItem>
           ))}
         </RadioPills>

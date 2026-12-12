@@ -743,7 +743,8 @@ A phone screen has one filled button. A page whose own action is filled calls
 `ui` slice counts the holders in `headerPrimaries`, and while the count is
 above zero the **New** tab drops its filled pill. The holders are a session
 header with a primary action, Environment's **Open** or **Save environment**,
-onboarding, Files with a file open and the Changes view's **Publish…**.
+onboarding, Files with a file open, Memory with **Add note** or **Replace
+note**, and the Changes view's **Publish…**.
 
 **More** holds the workspace switcher, whose needs-you counts come from
 `attention.list` too, every page the desktop header and sidebar link to
@@ -7934,7 +7935,7 @@ When nothing matches, **Reset filters** clears both and focuses search.
   briefs) and **Superseded**; cited files are in the detail. Members who
   can change the note see **Pin for every new session** or **Pin for your
   new sessions** (no `scope`, as with `cfd memory pin`), or **Unpin**, on
-  the row. **Replace** and **Remove** are beside it on desktop and in the
+  the row. **Replace** and **Remove** appear on hover or focus and in the
   detail on touch screens. A replaced note offers only **Remove**. A pin or
   unpin glides the row into its group. While a new search or filter loads,
   the previous list stays dimmed. New results start at the top.
@@ -7947,8 +7948,8 @@ When nothing matches, **Reset filters** clears both and focuses search.
   edit to any field, **Replace** on another note leaves it open and says to
   finish or cancel it first. A duplicate answers with the live note already
   holding the text; its row scrolls into view and flashes.
-- The footer line, a live region: **Undo** after a removal, the composer's
-  keys and byte count against 1024, then the last result ("Added
+  The composer counts bytes against 1024 and shows its shortcuts under a fine pointer.
+- The footer line, a live region: **Undo** after a removal, then the last result ("Added
   note-…", "Replaced note-… with note-…", "Already kept as note-…") for four
   seconds, then what the hovered or focused row does for new sessions ("Pinned
   by Dana · in every new session's brief", "Not pinned · sessions find it by

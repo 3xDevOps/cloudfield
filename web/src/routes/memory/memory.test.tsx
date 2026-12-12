@@ -65,6 +65,14 @@ describe('memory page', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1' } })
   })
 
+  it('previews the continuation when the stored title differs from the first line', async () => {
+    seed()
+    const item = memoryItem({ title: 'Build instructions', body: 'Build instructions  \r\nRun make dashboard.' })
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [item] })) })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    expect(within(rowOf(item.title)).getByText('Run make dashboard.')).toBeDefined()
+  })
+
   it('counts each filter from the unfiltered read, and leaves Superseded uncounted', async () => {
     seed()
     const memorySearch = vi.fn(async (params: MemorySearchParams) => search(params))
@@ -171,6 +179,21 @@ describe('memory page', () => {
     expect(memorySearch).toHaveBeenCalledWith({ workspace_id: workspace.id, limit: 100, words: 'lease', source: 'agent' })
     expect(document.activeElement).toBe(screen.getByRole('searchbox'))
     await waitFor(() => expect(footer()).toBe('5 notes · 2 pinned'))
+  })
+
+  it('returns focus to the draft when resetting an empty list during composition', async () => {
+    seed()
+    const memorySearch = vi.fn(async (params: MemorySearchParams) => params.source ? { items: [] } : search(params))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    showFilter('Agent notes')
+    const reset = await screen.findByRole('button', { name: 'Reset filters' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+    const note = screen.getByRole('textbox', { name: 'Note' })
+    reset.focus()
+    fireEvent.click(reset)
+    await screen.findByRole('list', { name: 'Notes' })
+    expect(document.activeElement).toBe(note)
   })
 
   it('lists fewer than 100 pins with counts instead of a notice', async () => {
@@ -314,6 +337,7 @@ describe('memory page', () => {
     expect(toolbar.closest('header')).toBeNull()
     expect(within(toolbar).getByRole('combobox', { name: 'Workspace' })).toBeDefined()
     expect(await within(toolbar).findByRole('button', { name: /^Brief/ })).toBeDefined()
+    expect(useStore.getState().headerPrimaries).toBe(1)
   })
 
   it('offers no writes to a viewer', async () => {
