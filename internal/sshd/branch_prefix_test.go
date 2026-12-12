@@ -28,7 +28,7 @@ func TestWorkspaceSettingsBranchPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commit, err := exec.Command("git", "-C", repo, "commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-m", "seed").Output()
+	commit, err := exec.Command("git", "-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-m", "seed").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
