@@ -408,7 +408,7 @@ teammates' counted. The dialog shows the refusal with **Retry**; the CLI
 stops with it:
 
 ```text
-cloudfield: rpc error -32003: your default login is in use by your sessions run-… (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
+cloudfield: rpc error -32003: your default login is in use by your sessions run-… (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
 ```
 
 A spare session, made ahead of a launch and hidden from everyone, does not
@@ -753,7 +753,7 @@ yet (`the server is still recovering its sessions; try again in a moment`).
 The refusal names your own sessions and counts your teammates':
 
 ```text
-login "work" is in use by your sessions run-… (end them, or free the sandbox of one that has ended) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)
+login "work" is in use by your sessions run-… (they hold it until they end and their sandboxes are removed) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)
 ```
 
 A closed session has ended but keeps its container, and so the login, for

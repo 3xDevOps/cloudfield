@@ -336,7 +336,7 @@ func TestRemovingALoginInUseNamesTheOwnersSessionsAndCountsTheRest(t *testing.T)
 	_, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: "claude", LoginID: "lgn-work000000"})
 	own := []string{string(e.run.ID), "run-queuedchild"}
 	slices.Sort(own)
-	want := `login "work" is in use by your sessions ` + strings.Join(own, ", ") + ` (end them, or free the sandbox of one that has ended) and 1 of your teammates' sessions`
+	want := `login "work" is in use by your sessions ` + strings.Join(own, ", ") + ` (they hold it until they end and their sandboxes are removed) and 1 of your teammates' sessions`
 	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, want) || !strings.Contains(perr.Message, "cloudfield account revoke <member-id>") || strings.Contains(perr.Message, "use for shares") {
 		t.Fatalf("removal of a login in use: %v; want %q and the revoke command", perr, want)
 	}
@@ -379,7 +379,7 @@ func TestCheckingTheDefaultLoginNamesTheSessionsOnIt(t *testing.T) {
 	_, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"})
 	own := []string{string(e.run.ID), "run-queuedchild"}
 	slices.Sort(own)
-	want := `your default login is in use by your sessions ` + strings.Join(own, ", ") + ` (end them, or free the sandbox of one that has ended) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it`
+	want := `your default login is in use by your sessions ` + strings.Join(own, ", ") + ` (they hold it until they end and their sandboxes are removed) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it`
 	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
 		t.Fatalf("check with sessions on the default login: %v; want %q", perr, want)
 	}
