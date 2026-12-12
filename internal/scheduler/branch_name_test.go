@@ -327,6 +327,47 @@ func TestACancelledNameRequestStillRecordsTheMove(t *testing.T) {
 	}
 }
 
+// A request cancelled after the repository's branch moved still renames
+// the checkout's, so the two never disagree.
+func TestACancelAfterTheMoveStillRenamesTheCheckout(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login bug", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	var mu sync.Mutex
+	var renamedInCheckout bool
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if len(argv) > 2 && argv[1] == "config" && argv[2] == "--get" {
+			return 1, "", nil
+		}
+		if len(argv) > 2 && argv[1] == "branch" && argv[2] == "-m" {
+			mu.Lock()
+			renamedInCheckout = true
+			mu.Unlock()
+		}
+		return 0, "", nil
+	}
+	e.rt.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.git.mu.Lock()
+	e.git.moved = cancel
+	e.git.mu.Unlock()
+	branch, err := e.sched.NameBranch(ctx, run.ID, "login-redirect", domain.BranchByAgent)
+	if err != nil || branch != "cloudfield/login-redirect" {
+		t.Fatalf("NameBranch = %q, %v", branch, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !renamedInCheckout {
+		t.Fatal("the checkout's branch was not renamed after the request was cancelled")
+	}
+}
+
 // A Background session's exit waits for the rename its result started:
 // the diff watch stops and the final publish runs only after it.
 func TestBackgroundExitWaitsForItsBranchName(t *testing.T) {

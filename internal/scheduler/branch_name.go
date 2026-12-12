@@ -193,6 +193,10 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
+	// Once the repository's branch moves, the checkout, a move back and the
+	// store must follow even when the caller is cancelled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
+	defer cancel()
 	branch, err := s.cfg.Git.RenameRunBranch(ctx, row.ID, gitengine.SessionBranchPrefix, name, func(old, renamed string) error {
 		return s.renameInCheckout(ctx, cid, old, renamed)
 	})
@@ -202,16 +206,12 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 		}
 		return "", err
 	}
-	// The repository's branch moved whatever the caller does now, so the
-	// store follows it even when the request is cancelled.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
-	defer cancel()
-	if storeErr := s.cfg.Store.SetRunBranch(recordCtx, row.ID, branch, source); storeErr != nil {
+	if storeErr := s.cfg.Store.SetRunBranch(ctx, row.ID, branch, source); storeErr != nil {
 		return branch, errors.Join(err, storeErr)
 	}
 	entry.branchFinal = true
 	if branch != row.Branch {
-		s.publish(recordCtx, events.Event{WorkspaceID: row.WorkspaceID, RunID: row.ID,
+		s.publish(ctx, events.Event{WorkspaceID: row.WorkspaceID, RunID: row.ID,
 			Payload: events.GitBranchRenamedPayload{From: row.Branch, To: branch}})
 	}
 	return branch, err
