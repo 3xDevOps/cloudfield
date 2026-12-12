@@ -359,7 +359,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	// loginsRuntime cannot verify Codex directory mounts.
 	_, stderr, code = ada.cli("agent", "login", "codex", "--as", "work")
 	t.Logf("$ cloudfield agent login codex --as work </dev/null\n%s", stderr)
-	if code == 0 || !strings.Contains(stderr, "the shipped Codex agent on Docker") {
+	if code == 0 || !strings.Contains(stderr, "the shipped Codex agent. Codex also requires Docker with writable directory mounts and shared locks.") {
 		t.Fatalf("agent login codex --as work without a terminal = %d %q", code, stderr)
 	}
 	shown, code := ada.onTerminal(nil, "agent", "login", "claude", "--as=")
