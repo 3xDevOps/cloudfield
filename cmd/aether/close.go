@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -19,7 +17,7 @@ const closeUsage = "usage: cloudfield close <session-id> --outcome merged|abando
 func init() {
 	register(command{
 		name:    "close",
-		short:   "close a session as merged or abandoned",
+		short:   "close a session as merged or abandoned: its work is committed to its branch, then its sandbox is removed with the files git ignores; cloudfield resume reopens it in a new one",
 		usage:   "cloudfield close <session-id> --outcome <merged|abandoned> [--force]",
 		example: "cloudfield close run-d6ay38tj8j --outcome merged",
 		flags:   true,
@@ -67,34 +65,17 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 			}
 		}
 	}
-	// Only a close over the warning that named the boot error
-	// acknowledges it, by repeating it.
-	shown := ""
-	for _, w := range warnings {
-		if w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" {
-			shown = w.BootError
-		}
-	}
-	acknowledged := ""
-	if force {
-		acknowledged = shown
-	}
 	if ask && interactive && !force {
 		_, _ = fmt.Fprint(errOut, "Close anyway? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {
 			return fmt.Errorf(named("cloudfield close: %s was not closed"), runID)
 		}
-		acknowledged = shown
 	}
 	var res protocol.RunResult
-	if err = c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: outcome, Acknowledged: acknowledged}, &res); err != nil {
+	if err = c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: outcome}, &res); err != nil {
 		return runNotFound(runID, err)
 	}
-	_, _ = fmt.Fprintf(out, "session %s %s\n", res.Run.ID, res.Run.Status)
-	if strings.HasPrefix(res.Run.CleanupError, domain.WorkNotCapturedPrefix) {
-		_, _ = fmt.Fprintln(errOut, res.Run.CleanupError)
-	}
-	return nil
+	return printEnd(out, res.Run)
 }
 
 func closeWarnings(c *protocol.Client, runID, outcome string) ([]protocol.CloseWarning, error) {

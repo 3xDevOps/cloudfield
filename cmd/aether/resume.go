@@ -16,7 +16,7 @@ const resumeUsage = "usage: cloudfield resume <session-id> [--account <member-id
 func init() {
 	register(command{
 		name:  "resume",
-		short: "resume a session: un-pause or wake it, start a Standard session's agent that is not running, or reopen an ended session, in its kept sandbox or a new one on its branch",
+		short: "resume a session: un-pause or wake it, start a Standard session's agent that is not running, or reopen an ended session in a new sandbox on its branch",
 		usage: "cloudfield resume <session-id> [--account <member-id>] [--login <name>] [--on-its-own]",
 		example: "cloudfield resume run-d6ay38tj8j\n" +
 			"cloudfield resume run-d6ay38tj8j --login work",

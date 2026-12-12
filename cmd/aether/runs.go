@@ -113,6 +113,7 @@ type runView struct {
 	// PublishRefusals are the branches of the ended session Cloudfield has
 	// not published, as run.get gives them.
 	PublishRefusals []protocol.PublishRefusal `json:"publish_refusals,omitempty"`
+	Sandbox         *protocol.RunSandbox      `json:"sandbox,omitempty"`
 }
 
 // pendingInput.Options are those aether answer accepts; a standard run's
@@ -139,7 +140,7 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
 		WaitConditions: r.WaitConditions, ControllerMemberID: r.ControllerMemberID,
 		AccountLogin: r.AccountLogin, AccountLoginName: r.AccountLoginName, AccountLoginPerUse: r.AccountLoginPerUse,
-		PublishRefusals: r.PublishRefusals,
+		PublishRefusals: r.PublishRefusals, Sandbox: r.Sandbox,
 	}
 	offered := map[string][]protocol.AttentionOption{}
 	for _, it := range items {
@@ -285,11 +286,10 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	if v.WaitText != "" {
 		_, _ = fmt.Fprintf(tw, "wait\t%s\n", printable(v.WaitText))
 	}
-	if v.AsleepSince != nil {
-		wakes := named("a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it")
-		if domain.RunStatus(v.State).Terminal() {
-			wakes = cli.SelfCommand() + " reopen " + v.ID + " wakes it"
-		}
+	switch {
+	case ending(v.Sandbox):
+		_, _ = fmt.Fprintf(tw, "sandbox\tending: %s\n", v.Sandbox.Step)
+	case v.AsleepSince != nil:
 		held := "its container is stopped"
 		switch {
 		case v.AsleepInMemory:
@@ -297,7 +297,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		case v.AsleepSaved:
 			held = "it is saved to disk with every process"
 		}
-		_, _ = fmt.Fprintf(tw, "asleep\tsince %s; %s until %s\n", *v.AsleepSince, held, wakes)
+		_, _ = fmt.Fprintf(tw, "asleep\tsince %s; %s until %s\n", *v.AsleepSince, held, named("a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it"))
 	}
 	if v.WakeError != "" {
 		_, _ = fmt.Fprintf(tw, "wake failed\t%s\n", printable(v.WakeError))
@@ -349,16 +349,26 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		_, _ = fmt.Fprintf(tw, "pending\t%s %s\n", in.Kind, in.RequestID)
 	}
 	for _, r := range v.PublishRefusals {
-		line := printable(r.Branch) + ": " + publishOutcomeWords(r.Outcome)
-		if r.Head != "" {
-			line += ", commit " + r.Head
-		}
-		_, _ = fmt.Fprintf(tw, "unpublished\t%s\n", line)
+		_, _ = fmt.Fprintf(tw, "unpublished\t%s: %s\n", printable(r.Branch), refusalWords(r))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	return printPublishErrors(w, v.ID, v.PublishRefusals, false)
+}
+
+// ending reports a sandbox whose end saves its session's work and removes it.
+func ending(s *protocol.RunSandbox) bool {
+	return s != nil && s.State == protocol.SandboxEnding
+}
+
+// refusalWords is an unpublished branch's outcome in words, with its commit.
+func refusalWords(r protocol.PublishRefusal) string {
+	words := publishOutcomeWords(r.Outcome)
+	if r.Head != "" {
+		words += ", commit " + r.Head
+	}
+	return words
 }
 
 // publishOutcomeWords names an unpublished branch's outcome as the
@@ -382,9 +392,9 @@ func publishOutcomeWords(outcome string) string {
 }
 
 // printPublishErrors prints the error of each failed commit or publish and
-// kept checkout of refusals, but not of one a republish just left untried,
-// then why each untried one is not tried, and the command that publishes
-// the others again.
+// why each checkout is kept, but not for one a republish just left untried,
+// then why each untried one is not tried, the command that publishes the
+// others again, and the commands that take up or discard a kept checkout.
 func printPublishErrors(w io.Writer, runID string, refusals []protocol.PublishRefusal, republished bool) error {
 	retry := false
 	for _, r := range refusals {
@@ -392,12 +402,12 @@ func printPublishErrors(w io.Writer, runID string, refusals []protocol.PublishRe
 		if r.Error == "" || republished && !r.Retry {
 			continue
 		}
-		whose := "git's error"
+		what := "git's error for " + printable(r.Branch)
 		if r.Outcome == string(domain.PublishCheckoutKept) {
-			whose = "the server's error"
+			what = "why the server keeps the checkout of " + printable(r.Branch)
 		}
 		indented := "  " + strings.ReplaceAll(printableLines(r.Error), "\n", "\n  ")
-		if _, err := fmt.Fprintf(w, "%s for %s:\n%s\n", whose, printable(r.Branch), indented); err != nil {
+		if _, err := fmt.Fprintf(w, "%s:\n%s\n", what, indented); err != nil {
 			return err
 		}
 	}
@@ -409,10 +419,15 @@ func printPublishErrors(w io.Writer, runID string, refusals []protocol.PublishRe
 			return err
 		}
 	}
-	if !retry {
+	if retry {
+		if _, err := fmt.Fprintf(w, "publish again now: %s republish %s\n", cli.SelfCommand(), runID); err != nil {
+			return err
+		}
+	}
+	if !slices.ContainsFunc(refusals, func(r protocol.PublishRefusal) bool { return r.Kept }) {
 		return nil
 	}
-	_, err := fmt.Fprintf(w, "publish again now: %s republish %s\n", cli.SelfCommand(), runID)
+	_, err := fmt.Fprintf(w, named("work in the kept checkout: cloudfield resume %s\ndelete it and the work only it holds: cloudfield discard %s\n"), runID, runID)
 	return err
 }
 
@@ -564,7 +579,10 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 			account += " (fallback)"
 		}
 		status := displayStatus(r)
-		if r.AsleepSince != nil {
+		switch {
+		case ending(r.Sandbox):
+			status += " (ending)"
+		case r.AsleepSince != nil:
 			status += " (asleep)"
 		}
 		if r.ConversationError != "" && !standardRun(r) {

@@ -12,7 +12,7 @@ import (
 func init() {
 	register(command{
 		name:    "republish",
-		short:   "publish an ended session's unpublished branches to its workspace now, as the server's hourly try does",
+		short:   "publish to its workspace now the unpublished branches of a session that has no sandbox, as the server's hourly try does",
 		usage:   "cloudfield republish <session-id>",
 		example: "cloudfield republish run-d6ay38tj8j",
 		guides:  map[string]string{"republish": "docs/teams.md#push-and-publish-bounds"},
@@ -41,11 +41,7 @@ func printRepublished(w io.Writer, runID string, refusals []protocol.PublishRefu
 		return err
 	}
 	for _, r := range refusals {
-		line := fmt.Sprintf("session %s: %s is not published: %s", runID, printable(r.Branch), publishOutcomeWords(r.Outcome))
-		if r.Head != "" {
-			line += ", commit " + r.Head
-		}
-		if _, err := fmt.Fprintln(w, line); err != nil {
+		if _, err := fmt.Fprintf(w, "session %s: %s is not published: %s\n", runID, printable(r.Branch), refusalWords(r)); err != nil {
 			return err
 		}
 	}
