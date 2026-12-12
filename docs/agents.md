@@ -363,8 +363,9 @@ anything runs, except when it signs an added login of known kind in again,
 which runs that kind ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
 
 For Codex, choose ChatGPT device sign-in or an OpenAI API key when the
-server offers it. Saving a key uses no terminal tab. Cloudfield currently
-keeps one default Codex login per member across workspaces. Saving a key over
+server offers it. Saving a key uses no terminal tab. The dialog changes
+your default Codex login across workspaces. To keep more than one account,
+[add a named login from the CLI](#named-codex-logins). Saving a key over
 an existing login needs confirmation. A later account share can give
 teammates access to the key ([Codex](harnesses.md#codex)).
 
@@ -417,7 +418,8 @@ API key sign-in. To replace it with a key, run
 again before saving, including when the existing login is signed out.
 End Codex sessions using your login or your home first, even when another
 account pays. Free any sandboxes those sessions keep.
-`--as` and `--attach` apply only to Claude Code.
+A session on a [named Codex login](#named-codex-logins) mounts its own
+Codex directory and leaves the default alone.
 
 For Claude Code, **Switch account** opens the sign-in dialog on your signed-in default login,
 with **Sign in with** as above, so you can move it to another account or from
@@ -514,7 +516,56 @@ on a terminal, without `--console` and without `--attach`, on a server whose
 Claude subscription; add --console to sign in with an Anthropic Console
 account (API usage billing) instead`.
 
+## Named Codex logins
+
+Use `--as` to keep another ChatGPT account or API key alongside your
+default. Choose a different name for each login.
+
+```sh
+cloudfield agent login codex --as work
+cloudfield agent login codex --as project --with-api-key
+cloudfield agent logins codex
+cloudfield session "review the tests" --agent codex --login work
+```
+
+For ChatGPT, enter the device code on the page Codex prints. To return to
+an interrupted sign-in, run the printed `cloudfield agent login codex
+--attach <login-id>` command in a terminal. For an API key, use the hidden
+prompt or pipe the key on stdin. Never type it into a shell command.
+Saving a key checks the file. A successful request confirms access.
+
+Only you can select the login. Choose it when starting a new session.
+Leaving out `--login` keeps the usual default behavior. A named login
+is private, with no automatic fallback or subscription switching.
+Resume with `cloudfield resume <session-id>` to keep the same login.
+Start a new session to change accounts.
+
+- A named ChatGPT login serves one session at a time. A second session
+  could try to refresh the same token. End the first session and free
+  its sandbox, or choose another login for a new session.
+- An API key is billed per use and has no ChatGPT usage windows.
+  Concurrent sessions can use the same named key. A Codex subsession
+  inherits the named login, so the one-session limit blocks a second
+  Codex session on a named ChatGPT login.
+- Use the shipped Codex agent on Docker with Default or Root permission.
+  VM and Isolated sessions cannot use a named login. If the server
+  refuses the mount or reports a conflicting setting, see
+  [Codex runtime requirements](harnesses.md#codex).
+
+To sign in again, repeat the original command with `--replace`. Keep the
+same sign-in method and, for ChatGPT, the same account. Replacing a key
+can change who pays for future requests. To delete the login and its
+Codex files, run `cloudfield agent logins remove work --agent codex`.
+This does not revoke access at OpenAI. Replacement and removal are
+refused while a session, a queued subsession or a kept sandbox uses the
+login. To find active session IDs, run `cloudfield agent logins codex --json`
+and check `sessions` for that login. Ended sessions with kept sandboxes
+do not appear in that list.
+
 ## Several logins
+
+For Codex, see [Named Codex logins](#named-codex-logins). The priority
+order and sharing controls below apply to Claude Code.
 
 A **login** is one sign-in of an agent. Your **default login** is the one in
 your home, which **Agents** > **Sign in** or `cloudfield agent login claude`
@@ -932,7 +983,7 @@ usable again at 2026-11-27T18:00:00Z`
 | A workspace or server variable that signs Claude Code in, such as `ANTHROPIC_API_KEY` | `scheduler: a sign-in outside the login pays here: a workspace or server variable signs the agent in, so login lgn-… would not pay; launch on the default login` | Claude Code would pay with the variable. A launch that names no login stays on the default login. |
 | `apiKeyHelper`, or a variable that signs Claude Code in under `env`, in `~/.claude/settings.json` | The first row's refusal, with `apiKeyHelper in ~/.claude/settings.json signs the agent in`, or `ANTHROPIC_API_KEY under env in ~/.claude/settings.json signs the agent in`, in place of `a workspace or server variable signs the agent in` | Claude Code prefers those settings to a login file. |
 | A `~/.claude/settings.json` the server cannot read: not a regular file, another hard link, not JSON, or over 1 MiB | The first row's refusal, with `~/.claude/settings.json may sign the agent in and cannot be read: <error>` in place of `a workspace or server variable signs the agent in` | It may hold either of the above. Fix the file the error names, or launch on the default login. |
-| An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
+| An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: added logins require Claude Code or the shipped Codex agent. Codex also requires Docker with writable directory mounts and shared locks. Otherwise use the default login: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
 | An [Isolated](security.md#permission-tiers) session on an added Console login | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
 
 Anthropic's pages show how to stay [signed in to several accounts, each in

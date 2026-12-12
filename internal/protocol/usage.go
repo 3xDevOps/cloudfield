@@ -6,8 +6,8 @@ const MethodAccountUsage = "account.usage"
 // AccountUsageParams selects the account whose vendor quota is read. An empty
 // account_member_id means the authenticated member's own account. Refresh
 // bypasses the normal successful-result cache when the server permits it.
-// Login names one of the caller's own logins of Claude Code: "default" or
-// an added login's id; empty is the default login.
+// Login takes the ID of the caller's own added Claude Code or Codex login.
+// Empty or "default" selects the account's default login.
 type AccountUsageParams struct {
 	AccountMemberID string `json:"account_member_id,omitempty"`
 	Login           string `json:"login,omitempty"`

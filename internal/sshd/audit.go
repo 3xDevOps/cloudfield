@@ -40,11 +40,9 @@ const (
 	MethodConnectorCreate  = "connector.create"
 	MethodConnectorReused  = "connector.reused"
 	MethodConnectorRemoved = store.AuditConnectorRemoved
-	// MethodAgentLoginAdded is a sign-in adding the login it names, after
-	// the agent.login.add that started it returned.
+	// MethodAgentLoginAdded records a sign-in that added the login it names.
 	MethodAgentLoginAdded = "agent.login.added"
-	// MethodAgentLoginReplaced is a sign-in signing the login it names in
-	// again, after the agent.login.add that started it returned.
+	// MethodAgentLoginReplaced records a sign-in to an existing login.
 	MethodAgentLoginReplaced = "agent.login.replaced"
 )
 
@@ -111,6 +109,10 @@ type auditNote struct {
 	// always marks an answer that also turned auto-allow on, or a launch
 	// that chose it, which is audited whoever made it.
 	always bool
+	// The settled login comes from the sign-in handler. The audit must
+	// never read the API key request, even to identify a replacement.
+	loginID       domain.LoginID
+	loginReplaced bool
 }
 
 // noteChange marks the call behind ctx as having changed a connector, an
@@ -196,6 +198,14 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		workspace = string(note.workspace)
 	}
 	switch method {
+	case protocol.MethodAgentLoginAPIKey:
+		if perr == nil && note != nil && note.loginID.Added() {
+			target = string(note.loginID)
+			method = MethodAgentLoginAdded
+			if note.loginReplaced {
+				method = MethodAgentLoginReplaced
+			}
+		}
 	case protocol.MethodConnectorRevoke:
 		target = ids.ConnectorID
 	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole,

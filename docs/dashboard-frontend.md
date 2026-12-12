@@ -5372,8 +5372,30 @@ Escape already closes sheets and an accidental reject cancels the tool call.
 The header's **Answer** focuses the docked card on every screen. While Session shows the dock, Details' **Needs
 you** shows one link, "1 request, shown below the timeline", that closes a
 Details sheet and focuses the card; on other views it lists the cards. `routes/run/session-failure.tsx` shows an adapter failure with
-**Retry Enhanced** and **Open in Standard**, which starts a new Standard
-session when the switch is refused with `session_not_reported`, and a sign-in failure with the
+**Retry Enhanced** and **Open in Standard**. The latter switches the current
+session when possible. Otherwise, including on `session_not_reported`, it
+offers to start a new session. For a [named Codex login](agents.md#named-codex-logins)
+only the owner can switch. A named ChatGPT login serves one session at a time.
+When a switch is impossible the row gives the owner steps instead of a
+launch button. End this session, free its sandbox, then start a new session
+on the same login. **Copy Standard command** copies an example such as
+`cloudfield session "review the tests" --agent codex --mode standard --login work --no-fallback`.
+Replace the example task with yours.
+A named API key allows a second session. The confirmation names the private
+login, explains per-use billing and rules out fallback. The new session
+requests the login ID with `no_fallback`. Canceling or a refused launch
+leaves the original session open.
+On a sign-in failure the row opens with the steps above the full error.
+The owner ends sessions on that login and frees their sandboxes.
+**Copy sign-in command** copies just the command to run on their computer.
+For a login named `work` it copies `cloudfield agent login codex --as work --replace`
+for ChatGPT or `cloudfield agent login codex --as work --replace --with-api-key`
+for a key. The owner then starts a new session with `--login work`.
+If the name is missing or invalid, the steps point to
+`cloudfield agent logins codex --json` and omit the copy button.
+Other viewers see a request to contact the owner.
+
+For other logins a sign-in failure shows the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
 since signing in does not start it. Each is one row above the message box
 (`CalloutRow` in `components/ui/callout.tsx`): the title, the start of the
@@ -5384,12 +5406,12 @@ failure's row quotes the error's first line that starts with an error name
 (`Error:`, `TypeError:`) when it has one. A sign-in failure's row quotes the
 first it has of: the error, a login problem that blocks launches, the
 `added_refused` reason, the auth status. The row's arrow opens the steps, the auth methods and the
-whole error. **Open in Standard** that starts a replacement keeps,
-when the viewer owns the run, its account, fallback and subsession setting,
-naming no login: a run does not say whether its login was named at launch or
-chosen by the server, so the replacement is chosen as a launch that names
-none. Another viewer's replacement launches as any launch of theirs does, on
-their own account and settings. On a run on the viewer's own account it adds **Sign in
+whole error. Except for named Codex logins, **Open in Standard** names no
+login on a replacement. Cloudfield cannot tell whether the owner or the server
+chose a Claude Code login. The owner keeps the session's account, fallback
+and subsession setting. Another viewer launches on their own account and
+settings. For default and added Claude Code logins and other agents' default
+logins on the viewer's own account the row adds **Sign in
 again** as its primary action (the terminal buttons turn secondary), where the
 gateway serves the terminal socket, which opens the
 sign-in dialog in place on the run's login (`account_login`: an added one,

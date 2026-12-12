@@ -997,9 +997,9 @@ lists exactly what is shared.
 > your home to.
 
 - Sharing is one-way. Admins get no implicit access to anyone's account.
-- Sharing after saving a [Codex API key](harnesses.md#codex) can let the
+- Sharing after saving a default [Codex API key](harnesses.md#codex) can let the
   recipient read it and bill requests to it. Cloudfield refuses to save
-  a new Codex API key while the account is shared.
+  a new default Codex API key while the account is shared.
 - Revoking blocks new launches and moves the recipient's running sessions on the
   account to another account they may use, as [usage fallback](#usage-fallback)
   picks one. A session that cannot move fails with `account share revoked:
@@ -1043,6 +1043,9 @@ lists exactly what is shared.
   member home; that needs API 1.45 (Docker Engine 26.0) or newer`.
 
 ### Shares and several logins
+
+Sharing a Codex account reaches only its default login.
+[Named Codex logins](agents.md#named-codex-logins) stay private.
 
 An owner can keep several Claude Code logins
 ([agents.md](agents.md#several-logins)). A share reaches every one of them the
@@ -1161,7 +1164,10 @@ move parks or fails with a reason that says why
 
 ### Switch subscriptions mid-session
 
-Open **More → Switch subscription** in a running Claude Code or Codex session,
+A [named Codex login](agents.md#named-codex-logins) can only be selected
+at launch. A session using one cannot switch or move on resume.
+
+For other sessions, open **More → Switch subscription** in a running Claude Code or Codex session,
 choose a login and confirm. The session owner can switch in Enhanced or Standard
 mode once the agent has a conversation to resume. The picker includes eligible
 subscriptions on your account and accounts shared with you. Cloudfield replaces

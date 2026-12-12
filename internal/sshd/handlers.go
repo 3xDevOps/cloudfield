@@ -51,7 +51,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
-		features = append(features, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
+		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
 	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{
@@ -174,6 +174,15 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	}
 	if err := ValidateExtraWorkspaces(p.WorkspaceID, p.ExtraWorkspaceIDs); err != nil {
 		return nil, invalidParams(err.Error())
+	}
+	if p.Harness == "codex" && domain.LoginID(p.Login).Added() {
+		if !signInsInPerson(ctx) || p.AccountMemberID != "" && p.AccountMemberID != string(member) {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "only the owner can select a named Codex login"}
+		}
+		if p.Permission == string(domain.PermissionIsolated) || len(p.FallbackAccountMemberIDs) > 0 {
+			return nil, invalidParams("named Codex logins do not support Isolated sessions or fallback")
+		}
+		p.NoFallback = true
 	}
 	policy, err := fallback.Policy(p.FallbackAccountMemberIDs, p.NoFallback)
 	if err != nil {
@@ -499,6 +508,9 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	if err != nil {
 		*refused = err
 		if errors.Is(err, errLaunchOptionsUnsupported) {
+			if p.Harness == "codex" && login.Added() {
+				return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server cannot launch on a named Codex login. Update the server or start a new session on the default login"}
+			}
 			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.launch: launch options (a cached base, a model or an effort) are not supported by this server"}
 		}
 		return nil, rpcError(err)
