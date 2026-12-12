@@ -339,7 +339,10 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, getErr
 		}
 	}
-	if opts.AccountLogin.Added() {
+	if harness == "codex" && opts.AccountLogin.Added() {
+		opts.Fallback = domain.AccountFallback{Disabled: true}
+		err = s.checkCodexSelection(ctx, member, domain.Account{Member: account, Login: opts.AccountLogin}, workspace, opts.Permission, reservedID)
+	} else if opts.AccountLogin.Added() {
 		err = s.checkAddedLogin(ctx, member, domain.Account{Member: account, Login: opts.AccountLogin}, harness, opts.Permission == domain.PermissionIsolated)
 		if err == nil {
 			var payer string
@@ -408,7 +411,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 	}
 	run.Spare = sp != nil
-	if err := createRun(ctx, s.cfg.Store, run, reservedID, opts.Intent); err != nil {
+	if err := s.createRun(ctx, run, reservedID, opts.Intent); err != nil {
 		if reservedID != "" {
 			existing, getErr := s.cfg.Store.GetRun(ctx, reservedID)
 			if getErr == nil && sameReservedRun(existing, run) && (opts.CachedBase == "" || opts.CachedBase == existing.BaseCommit) {
@@ -1092,7 +1095,15 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 
 // createRun stores run under reserved when a caller minted its ID beforehand,
 // so a retry after a lost response cannot mint a second run.
-func createRun(ctx context.Context, st store.Store, run *domain.Run, reserved domain.RunID, intent bool) error {
+func (s *Scheduler) createRun(ctx context.Context, run *domain.Run, reserved domain.RunID, intent bool) error {
+	st := s.cfg.Store
+	if run.Harness == "codex" && run.AccountLogin.Added() {
+		// Serialize the final check and publication with login replacement.
+		defer s.LockLogins(run.AccountMember())()
+		if err := s.checkCodexSelection(ctx, run.MemberID, run.Account(), run.WorkspaceID, run.Permission, reserved); err != nil {
+			return err
+		}
+	}
 	if reserved == "" {
 		return st.CreateRun(ctx, run)
 	}

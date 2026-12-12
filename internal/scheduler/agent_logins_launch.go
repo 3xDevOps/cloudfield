@@ -22,8 +22,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// addedLoginMounts mounts run's added login from its directory over the
-// default login's three stores: the subscription sign-in file, the
+// addedLoginMounts covers the default Codex directory or Claude Code's
+// three stores: the subscription sign-in file, the
 // Anthropic profile directory, and a copy of the member's configuration
 // without the account keys, as a session on a shared account gets. A
 // sign-in's copy is scratch in the login's directory, and Claude Code's
@@ -42,6 +42,24 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	}
 	if info, statErr := os.Lstat(dir); statErr != nil || !info.IsDir() {
 		return nil, fmt.Errorf("scheduler: login %s has no directory on this server; it was removed", run.AccountLogin)
+	}
+	if profile.Name == "codex" {
+		if launcher != run.AccountMemberID || isolated {
+			return nil, errors.New("a named Codex login requires its owner's Default or Root session")
+		}
+		if err = s.checkCodexPlan(run, env, purpose); err != nil {
+			return nil, err
+		}
+		if err = s.cfg.Homes.PrepareLoginMountpoint(launcher, memberhome.CodexHome, true); err != nil {
+			return nil, err
+		}
+		target := path.Join(home, memberhome.CodexHome)
+		env["CODEX_HOME"] = target
+		kind := runtime.MountCodexLogin
+		if purpose == EnvironmentPurposeLogin {
+			kind = runtime.MountCodexSignIn
+		}
+		return []runtime.Mount{{HostPath: dir, Subpath: memberhome.CodexHome, ContainerPath: target, Kind: kind}}, nil
 	}
 	member := launcher
 	// A session's login is mounted by what its files hold now, which must
@@ -188,6 +206,21 @@ func AddedLoginProblem(logins *memberhome.Logins, account domain.Account, agent 
 	if err != nil {
 		return "", err
 	}
+	if agent == "codex" {
+		recorded, err := logins.Identity(account.Member, agent, account.Login)
+		if err != nil {
+			return "", err
+		}
+		if identity.Kind == "" {
+			return noSignInNow, nil
+		}
+		if identity != recorded {
+			return "the named Codex login changed account or billing method", nil
+		}
+		if identity.Kind == memberhome.LoginAPIKey {
+			return "", nil
+		}
+	}
 	switch identity.Kind {
 	case memberhome.LoginConsole:
 		return "", nil
@@ -246,6 +279,9 @@ func (s *Scheduler) loginRefusal(ctx context.Context, member domain.MemberID, lo
 // keepsAddedLogin reports whether any of members keeps an added login of
 // agent.
 func (s *Scheduler) keepsAddedLogin(ctx context.Context, agent string, members ...domain.MemberID) (bool, error) {
+	if agent == "codex" {
+		return false, nil
+	}
 	for _, member := range members {
 		logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
 		if err != nil {
@@ -330,6 +366,8 @@ func (s *Scheduler) addedLoginUnmountable(account domain.Account, agent string, 
 		return "", err
 	}
 	switch {
+	case isolated && agent == "codex":
+		return "an Isolated session cannot use a named Codex login", nil
 	case shape.Kind != "" && shape.Kind != recorded.Kind:
 		return fmt.Sprintf("it no longer holds the %s sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again", recorded.Kind), nil
 	case isolated && shape.Kind == memberhome.LoginConsole:
@@ -415,6 +453,9 @@ func (s *Scheduler) checkDefaultLoginShared(ctx context.Context, member, account
 // on their own account the launch is refused, naming each login and why it
 // does not serve, since one that is automatic off serves only when named.
 func (s *Scheduler) StartLogin(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error) {
+	if harness == "codex" {
+		return "", nil
+	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account, harness)
 	if err != nil || len(logins) == 0 {
 		return "", err
@@ -464,6 +505,15 @@ func (s *Scheduler) StartLogin(ctx context.Context, workspace domain.WorkspaceID
 // use, whichever its id: one named for the parent alone, or billed per use,
 // is chosen for anew.
 func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error) {
+	if harness == "codex" {
+		if !inherited.Added() {
+			return "", nil
+		}
+		if err := s.checkCodexSelection(ctx, owner, domain.Account{Member: account, Login: inherited}, workspace, permission, ""); err != nil {
+			return "", err
+		}
+		return inherited, nil
+	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account, harness)
 	if err != nil || len(logins) == 0 || inherited == "" {
 		if err != nil || len(logins) == 0 {
@@ -521,7 +571,7 @@ func (s *Scheduler) loginBilling(ctx context.Context, home domain.MemberID, logi
 		}
 		return identity.PerUse(), false, nil
 	}
-	if login.Member != home || s.cfg.Homes == nil {
+	if agent == "codex" || login.Member != home || s.cfg.Homes == nil {
 		return false, false, nil
 	}
 	if keeps, err := s.cfg.Store.ListAgentLogins(ctx, login.Member, agent); err != nil || len(keeps) == 0 {
@@ -585,11 +635,11 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 	// session mounts another account's login, even after a handoff.
 	usesLogin := func(r *domain.Run) bool {
 		return r.Harness == agent && !r.Spare && (r.Account() == account ||
-			agent == "codex" && domain.AccountOf(r.HomeMember()) == account)
+			agent == "codex" && !r.AccountLogin.Added() && domain.AccountOf(r.HomeMember()) == account)
 	}
 	inUse := make(map[domain.RunID]domain.MemberID)
 	for _, r := range runs {
-		if usesLogin(r) && r.SandboxReleasedAt == nil {
+		if usesLogin(r) && (r.SandboxReleasedAt == nil || agent == "codex" && account.Login.Added()) {
 			inUse[r.ID] = r.MemberID
 		}
 	}

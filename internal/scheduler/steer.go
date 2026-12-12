@@ -567,7 +567,15 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
 					home = r.AccountMember()
 				}
-				if err := s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt); err != nil {
+				if r.Harness == "codex" && r.AccountLogin.Added() {
+					if s.cfg.Logins == nil {
+						return ErrNoAddedLogins
+					}
+					err = s.cfg.Logins.RemoveConversation(r.Account(), profile, id, r.CreatedAt)
+				} else {
+					err = s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt)
+				}
+				if err != nil {
 					return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
 				}
 			}
@@ -840,7 +848,18 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 		return errNotPaused
 	}
 	workspace, cid, acp, appServer := entry.workspaceID, entry.containerID, entry.acp, entry.appServer
+	named, home := entry.harness == "codex" && entry.account.Login.Added(), entry.home
 	s.mu.Unlock()
+	var selected *domain.Run
+	if named {
+		var err error
+		if selected, err = s.cfg.Store.GetRun(ctx, run); err != nil {
+			return err
+		}
+		if err = s.checkCodexReuse(ctx, selected); err != nil {
+			return err
+		}
+	}
 	// The agent runs again only on files that hold its owner's pack; a
 	// session whose files cannot be set right stays paused.
 	if err := s.clearForeignPack(ctx, entry); err != nil {
@@ -853,6 +872,11 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	}
 	if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
 		return err
+	}
+	if named {
+		if err := s.checkMountedCodex(ctx, selected, cid, home); err != nil {
+			return errors.Join(err, s.cfg.Runtime.Pause(context.WithoutCancel(ctx), cid))
+		}
 	}
 	if err := s.resumeDevelopmentBrowser(ctx, run, cid); err != nil {
 		return errors.Join(err, s.cfg.Runtime.Pause(context.WithoutCancel(ctx), cid))

@@ -291,6 +291,65 @@ func TestUnknownUsageOwnAccountNeedsALoginOrKey(t *testing.T) {
 	}
 }
 
+func TestNamedCodexLeavesUnreadableDefaultUnmarked(t *testing.T) {
+	e, _, notes := newFallbackEnv(t, func(*Config) {})
+	ctx := t.Context()
+	e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, HomeMemberID: e.member.ID, Harness: "codex", Mode: domain.LaunchACP, Task: "limit", Status: domain.RunRunning, Fallback: domain.AccountFallback{Disabled: true}}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "codex", ID: "lgn-work000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "codex") })
+	if outcome, reason := e.sched.tryMove(ctx, &supervised{runID: run.ID}, usageMove); outcome != usageNoFallback || !strings.Contains(reason, "fallback is off") {
+		t.Fatalf("fallback: %s", reason)
+	}
+	measured, err := fallback.Measure(ctx, e.db, unreadableUsage{}, e.member.ID, run.Account(), "codex", domain.AccountFallback{})
+	if err != nil || len(measured) != 0 {
+		t.Fatalf("unreadable default recorded as exhausted: %v, %v", measured, err)
+	}
+}
+
+func TestNamedCodexLeavesSharedDefaultContinuationUnchanged(t *testing.T) {
+	for _, name := range []string{"default", "with private login"} {
+		t.Run(name, func(t *testing.T) {
+			e, rt, notes := newFallbackEnv(t, func(cfg *Config) {
+				cfg.Harnesses["codex"] = HarnessSpec{HeadlessArgs: []string{"fake-agent", "-p", "{task}"}, ACPArgs: []string{"acp-mock"}}
+			})
+			ctx := t.Context()
+			writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
+			writeHomeFiles(t, e.adaHome, ".codex/auth.json")
+			e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+			e.share(t)
+			run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.owner.ID, "", "codex", domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+			if name == "with private login" {
+				if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.owner.ID, Agent: "codex", ID: "lgn-work000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, _ = e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+			waitFor(t, "continuation or refusal", func() bool {
+				row, getErr := e.db.GetRun(ctx, run.ID)
+				return getErr == nil && (strings.HasPrefix(row.Reason, "Usage limit reached") || len(rt.all()) == 2 && len(rt.all()[1].wire.prompts(t)) > 0)
+			})
+			row, err := e.db.GetRun(ctx, run.ID)
+			if err != nil || row.Account() != domain.AccountOf(e.member.ID) || row.Status.Terminal() || len(rt.all()) != 2 {
+				t.Fatalf("shared default did not continue on the spare: %v", err)
+			}
+			prompts := rt.all()[1].wire.prompts(t)
+			if len(prompts) != 1 || prompts[0][0].Text == nil || prompts[0][0].Text.Text != usageMove.continuation("Grace", "Ada") {
+				t.Fatal("wrong continuation")
+			}
+		})
+	}
+}
+
 // Codex signs in from neither OPENAI_API_KEY nor, outside Background runs,
 // CODEX_API_KEY, so neither makes Ada's signed-out own account a fallback
 // for an Enhanced Codex run whose usage cannot be read.
