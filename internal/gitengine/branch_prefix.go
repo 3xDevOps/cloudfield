@@ -30,6 +30,8 @@ func (e *Engine) CheckBranchPrefix(ctx context.Context, ws domain.WorkspaceID, p
 		why = "it starts with -"
 	case strings.HasPrefix(prefix, "refs/"):
 		why = "it starts with refs/"
+	case reservedStart(prefix) != "":
+		why = reservedStart(prefix)
 	case e.checkBranchName(ctx, prefix+"x") != nil:
 		why = "git check-ref-format refuses names under it"
 	default:

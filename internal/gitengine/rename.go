@@ -43,12 +43,10 @@ func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch st
 	switch {
 	case branch == "main" || branch == "master" || branch == "HEAD":
 		return "it is a protected branch name"
-	case strings.HasPrefix(branch, "HEAD/"):
-		return "it starts with HEAD/, which nests with origin/HEAD in every clone of the repository"
+	case reservedStart(branch) != "":
+		return reservedStart(branch)
 	case branch == PreparedBranch:
 		return "it is the branch a session VM's checkout is prepared on"
-	case strings.HasPrefix(branch, PreparedBranch+"/"):
-		return "it starts with " + PreparedBranch + "/, which nests with the branch a session VM's checkout is prepared on"
 	case strings.HasPrefix(branch, "refs/"):
 		return "it starts with refs/"
 	case baseBranch != "" && branch == baseBranch:
@@ -59,6 +57,18 @@ func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch st
 	}
 	if err := e.checkBranchName(ctx, branch); err != nil {
 		return err.Error()
+	}
+	return ""
+}
+
+// reservedStart reports why no session branch may start as name does, or
+// "" when one may.
+func reservedStart(name string) string {
+	switch {
+	case strings.HasPrefix(name, "HEAD/"):
+		return "it starts with HEAD/, which nests with origin/HEAD in every clone of the repository"
+	case strings.HasPrefix(name, PreparedBranch+"/"):
+		return "it starts with " + PreparedBranch + "/, which nests with the branch a session VM's checkout is prepared on"
 	}
 	return ""
 }
