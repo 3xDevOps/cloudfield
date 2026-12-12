@@ -25,24 +25,21 @@ func codexIdentity(dir *os.Root) (LoginIdentity, error) {
 
 func CodexIdentity(data []byte) (LoginIdentity, error) {
 	mode, err := signinfile.CodexMode(data)
-	var auth struct {
-		Key           string `json:"OPENAI_API_KEY"`
-		Personal      any    `json:"personal_access_token"`
-		Bedrock       any    `json:"bedrock_api_key"`
-		BedrockAccess any    `json:"bedrock_access_keys"`
-		Tokens        *struct {
-			Access  string `json:"access_token"`
-			Refresh string `json:"refresh_token"`
-			Account string `json:"account_id"`
-		} `json:"tokens"`
-	}
-	if err == nil && json.Unmarshal(data, &auth) == nil && auth.Personal == nil && auth.Bedrock == nil && auth.BedrockAccess == nil {
+	// Match CodexMode's exact JSON keys. Struct unmarshaling also accepts
+	// case variants, which can overwrite the fields Codex actually uses.
+	var auth map[string]any
+	if err == nil && json.Unmarshal(data, &auth) == nil && auth["personal_access_token"] == nil && auth["bedrock_api_key"] == nil && auth["bedrock_access_keys"] == nil {
+		key, _ := auth["OPENAI_API_KEY"].(string)
+		tokens, _ := auth["tokens"].(map[string]any)
+		access, _ := tokens["access_token"].(string)
+		refresh, _ := tokens["refresh_token"].(string)
+		account, _ := tokens["account_id"].(string)
 		switch {
-		case mode == signinfile.CodexAPIKey && strings.TrimSpace(auth.Key) != "" && auth.Tokens == nil:
-			digest := sha256.Sum256([]byte(auth.Key))
+		case mode == signinfile.CodexAPIKey && strings.TrimSpace(key) != "" && auth["tokens"] == nil:
+			digest := sha256.Sum256([]byte(key))
 			return LoginIdentity{Kind: LoginAPIKey, CodexAccount: hex.EncodeToString(digest[:])}, nil
-		case mode == signinfile.CodexChatGPT && auth.Key == "" && auth.Tokens != nil && strings.TrimSpace(auth.Tokens.Access) != "" && strings.TrimSpace(auth.Tokens.Refresh) != "" && strings.TrimSpace(auth.Tokens.Account) != "":
-			digest := sha256.Sum256([]byte(auth.Tokens.Account))
+		case mode == signinfile.CodexChatGPT && (auth["OPENAI_API_KEY"] == nil || auth["OPENAI_API_KEY"] == "") && strings.TrimSpace(access) != "" && strings.TrimSpace(refresh) != "" && strings.TrimSpace(account) != "":
+			digest := sha256.Sum256([]byte(account))
 			return LoginIdentity{Kind: LoginSubscription, CodexAccount: hex.EncodeToString(digest[:])}, nil
 		}
 	}
@@ -58,8 +55,7 @@ func (l *Logins) CodexConfig(account domain.Account) ([]byte, error) {
 	return codexConfig(dir)
 }
 
-// CheckCodexSetup checks the files again after the workspace setup script
-// and before Docker releases the agent.
+// CheckCodexSetup verifies the settled home before Docker releases or reuses it.
 func CheckCodexSetup(base string) error {
 	dir, err := openManagedRoot(base, false)
 	if err != nil {
@@ -79,7 +75,7 @@ func CheckCodexSetup(base string) error {
 		return err
 	}
 	if current.Kind == "" || json.Unmarshal(data, &recorded) != nil || current != recorded {
-		return errors.New("the named Codex login changed during setup")
+		return errors.New("the named Codex login no longer matches its recorded identity")
 	}
 	return nil
 }

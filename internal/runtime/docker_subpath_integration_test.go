@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
 	"github.com/moby/moby/client/pkg/versions"
@@ -776,24 +778,45 @@ func TestNamedCodexDockerHomes(t *testing.T) {
 	const target = "/root/.codex"
 	const marker = ".codex/selected"
 	writeTree(t, h.launcher, map[string]string{marker: "default"})
-	for _, base := range []string{h.owner, h.victim} {
-		subpathVolume(t, d, base)
-		writeTree(t, base, map[string]string{marker: filepath.Base(base)})
+	logins, err := memberhome.NewLogins(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
+	provision := func(id domain.LoginID) string {
+		t.Helper()
+		base, addErr := logins.Add("member", "codex", id)
+		if addErr != nil {
+			t.Fatal(addErr)
+		}
+		subpathVolume(t, d, base)
+		writeTree(t, base, map[string]string{marker: filepath.Base(base), ".codex/auth.json": fmt.Sprintf(`{"OPENAI_API_KEY":%q}`, "fabricated-"+string(id))})
+		identity, inspectErr := logins.Inspect("member", "codex", id)
+		if inspectErr != nil {
+			t.Fatal(inspectErr)
+		}
+		if settleErr := logins.Settle("member", "codex", id, identity); settleErr != nil {
+			t.Fatal(settleErr)
+		}
+		return base
+	}
+	h.owner, h.victim = provision("lgn-a"), provision("lgn-b")
 	launch := func(base string) ID {
 		spec := subpathSpec("codex", h.home(), Mount{HostPath: base, Subpath: ".codex", ContainerPath: target, Kind: MountCodexLogin})
 		spec.Env = map[string]string{"HOME": "/root", "CODEX_HOME": target}
-		id := createContainer(t, d, spec)
-		if err := d.Start(ctx, id); err != nil {
-			t.Fatal(err)
+		if base == h.victim {
+			spec.Command = []string{"/bin/sh", "-c", `: > "$CODEX_HOME/ran" && exec sleep 300`}
 		}
-		if err := d.CheckCodexHome(ctx, id, base, target); err != nil {
-			t.Fatal(err)
+		id := createContainer(t, d, spec)
+		if startErr := d.Start(ctx, id); startErr != nil {
+			t.Fatal(startErr)
+		}
+		if checkErr := d.CheckCodexHome(ctx, id, base, target); checkErr != nil {
+			t.Fatal(checkErr)
 		}
 		return id
 	}
 	a, b, again := launch(h.owner), launch(h.victim), launch(h.owner)
-	if err := d.CheckCodexHome(ctx, a, h.victim, target); err == nil {
+	if err = d.CheckCodexHome(ctx, a, h.victim, target); err == nil {
 		t.Fatal("wrong mount accepted")
 	}
 	mustSh(t, d, a, `cd "$CODEX_HOME" && echo -n replaced > new && mv -f new selected`)
@@ -801,6 +824,21 @@ func TestNamedCodexDockerHomes(t *testing.T) {
 	wantContent(t, d, b, target+"/selected", filepath.Base(h.victim))
 	if readHost(t, filepath.Join(h.launcher, marker)) != "default" {
 		t.Fatal("default changed")
+	}
+	mustSh(t, d, b, `for i in 1 2 3; do test -e "$CODEX_HOME/ran" && exit 0; sleep 1; done; exit 1`)
+	if err = d.Stop(ctx, b, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(h.victim, ".codex", "ran")
+	if err = os.Remove(ran); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, h.victim, map[string]string{".codex/auth.json": `{"OPENAI_API_KEY":"changed"}`})
+	if err = d.Start(ctx, b); err == nil || !strings.Contains(err.Error(), "recorded identity") {
+		t.Fatal("restart did not reject the changed identity")
+	}
+	if _, err = os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("session command ran on a changed home")
 	}
 	lock, err := os.Create(filepath.Join(h.owner, ".codex", "lock"))
 	if err != nil {
