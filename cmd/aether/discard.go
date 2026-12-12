@@ -21,6 +21,7 @@ func init() {
 		short:   "delete the checkout Cloudfield keeps for a session's unpublished work, and that work; it lists what is lost and asks first",
 		usage:   "cloudfield discard <session-id> [--yes]",
 		example: "cloudfield discard run-d6ay38tj8j",
+		guides:  map[string]string{"discard": "docs/failure-handling.md#a-kept-checkout"},
 		flags:   true,
 		run:     runDiscard,
 	})
