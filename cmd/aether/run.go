@@ -64,7 +64,7 @@ func runRun(args []string) error {
 	permission := fs.String("permission", "", "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	account := fs.String("account", "", "member ID whose shared agent account to use")
-	login := fs.String("login", "", "one of your own logins of the agent to launch on, by name or id; default is the login in your home, and cloudfield agent logins lists the others (default: your first login the order and its switches allow)")
+	login := fs.String("login", "", "use your own login by name or id for this new session. Codex uses your default unless you name a login from cloudfield agent logins codex. Claude Code follows the order and switches in cloudfield agent logins")
 	template := fs.String("template", "", "launch a saved task template instead of a prompt")
 	cachedBase := fs.String("cached-base", "", "retry a launch from an exact accepted base commit")
 	fallbackOrder := fs.String("fallback", "", fallbackHelp)
@@ -94,7 +94,7 @@ func runRun(args []string) error {
 		promptsGiven = promptsGiven || f.Name == "permission-prompts"
 	})
 	if loginGiven && *login == "" {
-		return errors.New(named("--login needs a name: cloudfield agent logins lists yours"))
+		return fmt.Errorf("--login needs a name: %s lists yours", listLoginsCommand(*agent))
 	}
 	rest := fs.Args()
 	if task == "" && len(rest) > 0 {
@@ -176,6 +176,15 @@ func runRun(args []string) error {
 		params := launchParams(wsID, task, *agent, *mode, *model, *effort, *account, *cachedBase)
 		params.FallbackAccountMemberIDs, params.NoFallback = fallbacks, *noFallback
 		if *login != "" {
+			if *agent == "codex" && *login != "default" {
+				if err := requireCodexLogins(info); err != nil {
+					return err
+				}
+				if *account != "" && *account != info.Member.ID || len(fallbacks) > 0 || *permission == "isolated" {
+					return errors.New("a named Codex login requires your own account, Default or Root permission and no fallback")
+				}
+				params.NoFallback = true
+			}
 			id, err := launchLogin(c, info.Member.ID, *agent, *account, *login)
 			if err != nil {
 				return err

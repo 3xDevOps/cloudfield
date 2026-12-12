@@ -2,10 +2,12 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -64,5 +66,62 @@ func TestReadLoginKeepsTwoLoginsOfOneMemberApart(t *testing.T) {
 	}
 	if _, err := New(homes, nil).ReadLogin(ctx, domain.Account{Member: member, Login: sub}, false); err == nil {
 		t.Fatal("ReadLogin without logins configured succeeded")
+	}
+}
+
+func TestNamedCodexUsage(t *testing.T) {
+	homes, member := fixtureHomes(t, "", "")
+	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(homes, logins)
+	var calls atomic.Int32
+	old := usageHTTPClient.Transport
+	usageHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		id := req.Header.Get("ChatGPT-Account-Id")
+		if req.URL.String() != codexUsageEndpoint || req.Header.Get("Authorization") != "Bearer invented-"+id || id != "a" && id != "b" {
+			return nil, errors.New("wrong fake usage credentials")
+		}
+		return fixtureResponse(`{"plan_type":"` + id + `","rate_limit":{"primary_window":{"used_percent":30,"limit_window_seconds":1800}}}`), nil
+	})
+	t.Cleanup(func() { usageHTTPClient.Transport = old })
+	for _, name := range []string{"a", "b", "key"} {
+		id := domain.LoginID("lgn-" + name)
+		dir, err := logins.Add(member, "codex", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := `{"tokens":{"account_id":"` + name + `","access_token":"invented-` + name + `","refresh_token":"invented"}}`
+		if name == "key" {
+			data = `{"OPENAI_API_KEY":"invented"}`
+		}
+		file := filepath.Join(dir, ".codex", "auth.json")
+		if err = os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		identity, err := logins.Inspect(member, "codex", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = logins.Settle(member, "codex", id, identity); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			rows, err := service.ReadLogin(t.Context(), domain.Account{Member: member, Login: id}, false)
+			if err != nil || len(rows) != 2 || rows[0].Status != "unsupported" {
+				t.Fatalf("read %s: %v", name, err)
+			}
+			if name == "key" && rows[1].Status != "unsupported" || name != "key" && rows[1].Plan != name {
+				t.Fatalf("wrong usage row for %s: %s", name, rows[1].Status)
+			}
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != data {
+			t.Fatal("usage modified auth.json")
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("usage calls %d", calls.Load())
 	}
 }

@@ -6,8 +6,8 @@ import (
 )
 
 // A member's logins of an agent: the default login in their home and the
-// logins they added. Only Claude Code has added logins. Every method acts on
-// the caller's own logins; a login id of another member reads as not found.
+// logins they added. Every method acts on the caller's own logins.
+// Named Codex logins require FeatureCodexLogins and are always private.
 const (
 	// MethodAgentLoginList lists the caller's logins of an agent, the
 	// default login first when they added none.
@@ -51,7 +51,11 @@ const (
 
 const MaxCodexAPIKeyBytes = 4096
 
+const FeatureCodexLogins = "codex-logins"
+
 type AgentLoginAPIKeyParams struct {
+	Name        string `json:"name,omitempty"`
+	LoginID     string `json:"login_id,omitempty"`
 	Agent       string `json:"agent"`
 	APIKey      string `json:"api_key"`
 	Replace     bool   `json:"replace,omitempty"`
@@ -85,7 +89,8 @@ type AgentLoginParams struct {
 	LoginID string `json:"login_id,omitempty"`
 }
 
-// AgentLoginAddParams names the agent and the new login. Shared is whether
+// AgentLoginAddParams names the agent and the new login. Codex takes
+// Name or Replace and refuses Shared and Console. For Claude, Shared is whether
 // the login starts on for shares; the server remembers it as the caller's
 // ShareNew. Absent, the login follows ShareNew. A login billed per use
 // starts off either way. Replace, an added login's id, signs that login in
@@ -157,7 +162,7 @@ type AgentLoginSignIn struct {
 }
 
 // AgentLogin is one login. Kind is "subscription", "console" (a keyless
-// Anthropic Console sign-in) or, for the default login only, "api_key";
+// Anthropic Console sign-in) or "api_key";
 // empty when Cloudfield finds none. Plan, Email and the organisation are
 // what Claude Code recorded at sign-in, empty when it recorded none.
 // PerUse is a login billed per use rather than by a subscription's windows.

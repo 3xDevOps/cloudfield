@@ -351,9 +351,15 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		t.Fatalf("agent login claude --as work without a terminal = %d %q", code, stderr)
 	}
 	t.Logf("$ cloudfield agent login claude --as work </dev/null\n%s", stderr)
+	const unsupported = "only Claude Code and Codex keep added logins, so pi has none; cloudfield agent login pi signs in its one login\n"
+	_, stderr, code = ada.cli("agent", "login", "pi", "--as", "work")
+	if code == 0 || !strings.Contains(stderr, ada.named(unsupported)) {
+		t.Fatalf("agent login pi --as work without a terminal = %d %q", code, stderr)
+	}
+	// loginsRuntime cannot verify Codex directory mounts.
 	_, stderr, code = ada.cli("agent", "login", "codex", "--as", "work")
 	t.Logf("$ cloudfield agent login codex --as work </dev/null\n%s", stderr)
-	if code == 0 || !strings.Contains(stderr, ada.named("only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n")) {
+	if code == 0 || !strings.Contains(stderr, "the shipped Codex agent on Docker") {
 		t.Fatalf("agent login codex --as work without a terminal = %d %q", code, stderr)
 	}
 	shown, code := ada.onTerminal(nil, "agent", "login", "claude", "--as=")
@@ -361,16 +367,17 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	if code == 0 || shown != ada.name()+ada.named(": --as needs a name: cloudfield agent login claude --as <name>\n") {
 		t.Fatalf("agent login claude --as= on a terminal = %d:\n%s", code, shown)
 	}
-	shown, code = ada.onTerminal(nil, "agent", "login", "codex", "--attach", "lgn-test1")
-	t.Logf("$ cloudfield agent login codex --attach lgn-test1\n%s", shown)
-	if code == 0 || shown != ada.name()+ada.named(": only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n") {
-		t.Fatalf("agent login codex --attach on a terminal = %d:\n%s", code, shown)
+	shown, code = ada.onTerminal(nil, "agent", "login", "pi", "--attach", "lgn-test1")
+	if code == 0 || shown != ada.name()+ada.named(": "+unsupported) {
+		t.Fatalf("agent login pi --attach on a terminal = %d:\n%s", code, shown)
 	}
-	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", "lgn-test1")
-	t.Logf("$ cloudfield agent login claude --attach lgn-test1\n%s", shown)
-	if code != 1 || shown != "returning to the sign-in of login lgn-test1, which runs in a sandbox of its own; follow its prompts\n"+
-		ada.name()+": cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
-		t.Fatalf("agent login claude --attach with an unknown id = %d:\n%s", code, shown)
+	for _, agent := range []string{"claude", "codex"} {
+		shown, code = ada.onTerminal(nil, "agent", "login", agent, "--attach", "lgn-test1")
+		t.Logf("$ cloudfield agent login %s --attach lgn-test1\n%s", agent, shown)
+		if code != 1 || shown != "returning to the sign-in of login lgn-test1, which runs in a sandbox of its own; follow its prompts\n"+
+			ada.name()+": cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
+			t.Fatalf("agent login %s --attach with an unknown id = %d:\n%s", agent, code, shown)
+		}
 	}
 	if got := rows(); len(got) != 0 {
 		t.Fatalf("agent_logins rows before any login was added: %+v", got)

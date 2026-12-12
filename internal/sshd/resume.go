@@ -84,6 +84,9 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain.Run, p protocol.RunResumeParams, method string) (any, *protocol.Error) {
 	opts := scheduler.ResumeOptions{Detach: p.Detach}
 	if p.AccountMemberID != "" || p.Login != "" {
+		if run.Harness == "codex" && (run.AccountLogin.Added() || domain.LoginID(p.Login).Added()) {
+			return nil, invalidParams("select a named Codex login only on a new session")
+		}
 		login, perr := s.launchLogin(ctx, run.WorkspaceID, member, domain.MemberID(p.AccountMemberID), run.Harness, p.Login, run.Mode, run.Permission)
 		if perr != nil {
 			return nil, perr

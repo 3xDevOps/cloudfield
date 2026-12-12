@@ -105,7 +105,7 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 }
 
 // usageLogin resolves the login account.usage reads: one of the caller's
-// own logins of Claude Code. A share reaches its owner's default login only,
+// own logins. A share reaches its owner's default login only,
 // so a login named on another member's account is refused.
 func (s *Server) usageLogin(ctx context.Context, member, account domain.MemberID, login string) (domain.LoginID, *protocol.Error) {
 	id := domain.LoginID(login)
@@ -118,12 +118,21 @@ func (s *Server) usageLogin(ctx context.Context, member, account domain.MemberID
 	if _, ok := s.cfg.Services.Usage.(fallback.LoginReader); !ok {
 		return "", errNoAddedLogins
 	}
-	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, "claude")
+	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, "codex")
 	if err != nil {
 		return "", rpcError(err)
 	}
-	if _, perr := addedLogin(logins, login); perr != nil {
-		return "", perr
+	_, codexErr := addedLogin(logins, login)
+	logins, err = s.cfg.Store.ListAgentLogins(ctx, member, "claude")
+	if err != nil {
+		return "", rpcError(err)
+	}
+	_, claudeErr := addedLogin(logins, login)
+	if codexErr == nil && claudeErr == nil {
+		return "", invalidParams("ambiguous login id")
+	}
+	if codexErr != nil && claudeErr != nil {
+		return "", claudeErr
 	}
 	return id, nil
 }

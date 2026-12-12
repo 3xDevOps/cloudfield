@@ -23,16 +23,27 @@ import (
 	"golang.org/x/term"
 )
 
-// addedLoginsAgent is the one agent whose logins the subcommands of
-// cloudfield agent logins act on: only Claude Code has added logins.
+// Claude Code remains the default for agent logins.
 const addedLoginsAgent = "claude"
 
 // addLogin reserves the login, runs its sign-in in the terminal the server
 // opens for it, and prints the login the server added or its refusal.
-func addLogin(out io.Writer, agent protocol.AgentInfo, name string, console bool) error {
-	return withSignIn(func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
+func addLogin(out io.Writer, agent protocol.AgentInfo, name string, console, replace bool) error {
+	return withSignIn(agent.Name, func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
 		var added protocol.AgentLoginAddResult
-		if err := c.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: agent.Name, Name: name, Console: console}, &added); err != nil {
+		params := protocol.AgentLoginAddParams{Agent: agent.Name, Name: name, Console: console}
+		if replace {
+			logins, err := listLogins(c, agent.Name)
+			if err != nil {
+				return err
+			}
+			id, err := codexReplacementID(logins, name, "subscription")
+			if err != nil {
+				return err
+			}
+			params.Name, params.Replace = "", id
+		}
+		if err := c.Call(protocol.MethodAgentLoginAdd, params, &added); err != nil {
 			return addRefused(olderServer(err), agent.Name)
 		}
 		if _, err := fmt.Fprintf(out, "adding login %s as %s: %s runs in a sandbox of its own; follow its prompts\n"+
@@ -44,10 +55,26 @@ func addLogin(out io.Writer, agent protocol.AgentInfo, name string, console bool
 	})
 }
 
+func codexReplacementID(logins []protocol.AgentLogin, name, kind string) (string, error) {
+	id, err := loginID(logins, "codex", name)
+	if err != nil {
+		return "", err
+	}
+	if !domain.LoginID(id).Added() {
+		return "", errors.New("the server did not return a named Codex login ID")
+	}
+	for _, login := range logins {
+		if login.ID == id && login.Kind != "" && login.Kind != kind {
+			return "", fmt.Errorf("replace Codex login %q with the same sign-in method or choose another name", name)
+		}
+	}
+	return id, nil
+}
+
 // attachLogin reopens the terminal of a sign-in addLogin started, naming
 // the command the server says it runs.
 func attachLogin(out io.Writer, agent protocol.AgentInfo, id string) error {
-	return withSignIn(func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
+	return withSignIn(agent.Name, func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
 		var list protocol.AgentLoginListResult
 		if err := c.Call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: agent.Name}, &list); err != nil {
 			return err
@@ -82,7 +109,7 @@ func attachCommand(name, agent, id string) string {
 // withSignIn runs fn on a connection and its control channel. An
 // interrupted call may be stuck writing to SSH, so the connection closes
 // before the channel.
-func withSignIn(fn func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error) error {
+func withSignIn(agent string, fn func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error) error {
 	cfg, err := cli.Load()
 	if err != nil {
 		return err
@@ -96,7 +123,15 @@ func withSignIn(fn func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) erro
 	if err != nil {
 		return err
 	}
-	err = fn(cfg, conn, c)
+	if agent == "codex" {
+		var info protocol.ServerInfoResult
+		if err = c.Call(protocol.MethodServerInfo, struct{}{}, &info); err == nil {
+			err = requireCodexLogins(info)
+		}
+	}
+	if err == nil {
+		err = fn(cfg, conn, c)
+	}
 	if errors.Is(err, errInterrupted) {
 		_ = conn.Close()
 	}
@@ -108,6 +143,9 @@ func withSignIn(fn func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) erro
 // the server added. Whenever the sign-in may still be running, the error
 // names the command that returns to it.
 func signIn(out io.Writer, cfg cli.Config, conn *cli.Conn, c *protocol.Client, agent, id string) error {
+	if agent == "codex" && !loginIDForm.MatchString(id) {
+		return errors.New("a named Codex sign-in needs the login ID printed by --as")
+	}
 	cols, rows := termSize()
 	return followSignIn(out, os.Stderr, c, agent, id, func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
 		return conn.TerminalStream(protocol.TerminalRequest{AgentLogin: id, Cols: cols, Rows: rows})
@@ -282,6 +320,10 @@ func signInEnded(out io.Writer, agent, id string, login *protocol.AgentLogin, er
 			return err
 		}
 		return mayStillRun(err, agent, id)
+	}
+	if agent == "codex" {
+		_, err = fmt.Fprintf(out, "Saved Codex login %s. Start a session with %s session --agent codex --login %s\n", describeLogin(*login), cli.SelfCommand(), shellquote.Quote(login.Name))
+		return err
 	}
 	lines := []string{"added login " + describeLogin(*login)}
 	charged := ""
@@ -492,7 +534,13 @@ func onOff(on bool) string {
 	return "off"
 }
 
-// requireLogins refuses flag on a server that keeps no added logins.
+func requireCodexLogins(info protocol.ServerInfoResult) error {
+	if !slices.Contains(info.Features, protocol.FeatureCodexLogins) {
+		return fmt.Errorf("server %s lacks the %q feature, update the server with %s", info.ServerVersion, protocol.FeatureCodexLogins, serverUpdateCommand(info))
+	}
+	return nil
+}
+
 func requireLogins(info protocol.ServerInfoResult, flag string) error {
 	if slices.Contains(info.Features, protocol.FeatureLogins) {
 		return nil
@@ -510,6 +558,15 @@ func serverUpdateCommand(info protocol.ServerInfoResult) string {
 }
 
 func listLogins(c *protocol.Client, agent string) ([]protocol.AgentLogin, error) {
+	if agent == "codex" {
+		var info protocol.ServerInfoResult
+		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+			return nil, err
+		}
+		if err := requireCodexLogins(info); err != nil {
+			return nil, err
+		}
+	}
 	var list protocol.AgentLoginListResult
 	if err := c.Call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: agent}, &list); err != nil {
 		return nil, err
@@ -517,17 +574,24 @@ func listLogins(c *protocol.Client, agent string) ([]protocol.AgentLogin, error)
 	return list.Logins, nil
 }
 
+func listLoginsCommand(agent string) string {
+	if agent == "codex" {
+		return named("cloudfield agent logins codex")
+	}
+	return named("cloudfield agent logins")
+}
+
 // loginID resolves one of the caller's logins, named by its id or its name,
 // to its id. An id wins: a name taken before ids were reserved may look
 // like another login's id, and the id is how either is still reached.
-func loginID(logins []protocol.AgentLogin, name string) (string, error) {
+func loginID(logins []protocol.AgentLogin, agent, name string) (string, error) {
 	if i := slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.ID == name }); i >= 0 {
 		return logins[i].ID, nil
 	}
 	if i := slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.Name == name }); i >= 0 {
 		return logins[i].ID, nil
 	}
-	return "", fmt.Errorf(named("you have no login named %q; cloudfield agent logins lists yours"), name)
+	return "", fmt.Errorf("you have no login named %q; %s lists yours", name, listLoginsCommand(agent))
 }
 
 var loginIDForm = regexp.MustCompile(`^` + loginIDText.String() + `$`)
@@ -545,9 +609,15 @@ func launchLogin(c *protocol.Client, me, agent, account, value string) (string, 
 	if err != nil {
 		return "", err
 	}
-	id, err := loginID(logins, value)
+	id, err := loginID(logins, agent, value)
 	if err != nil {
+		if agent == "codex" {
+			return "", err
+		}
 		return "", fmt.Errorf("--login: %w", err)
+	}
+	if agent == "codex" && !domain.LoginID(id).Added() {
+		return "", errors.New("the server did not return a named Codex login ID")
 	}
 	return id, nil
 }
@@ -622,7 +692,7 @@ func renameLogin(args []string) error {
 		return errors.New(named("usage: cloudfield agent logins rename <login> <new-name>"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, args[0])
+		id, err := loginID(logins, addedLoginsAgent, args[0])
 		if err != nil {
 			return err
 		}
@@ -635,36 +705,50 @@ func renameLogin(args []string) error {
 }
 
 func removeLogin(args []string) error {
-	yes := len(args) == 2 && args[1] == "--yes"
-	if (len(args) != 1 && !yes) || strings.HasPrefix(args[0], "-") {
-		return errors.New(named("usage: cloudfield agent logins remove <login> [--yes]"))
+	fs := newFlagSet("agent logins remove")
+	agent := fs.String("agent", addedLoginsAgent, "claude or codex")
+	yes := fs.Bool("yes", false, "confirm removal")
+	name, err := parseLeadingArg(fs, args)
+	if err != nil || name == "" || strings.HasPrefix(name, "-") || (*agent != "codex" && *agent != addedLoginsAgent) {
+		return errors.New(named("usage: cloudfield agent logins remove <login> [--agent codex] [--yes]"))
 	}
-	interactive := term.IsTerminal(int(os.Stdin.Fd()))
-	if !yes && !interactive {
-		return errors.New(named("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove ") + shellquote.Quote(args[0]) + " --yes")
+	if !*yes && !term.IsTerminal(int(os.Stdin.Fd())) {
+		suffix := ""
+		if *agent == "codex" {
+			suffix = " --agent codex"
+		}
+		return errors.New(named("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove ") + shellquote.Quote(name) + suffix + " --yes")
 	}
-	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		return removeLoginOf(c, logins, args[0], yes, os.Stdin, os.Stdout)
+	return withControl(func(c *protocol.Client) error {
+		logins, err := listLogins(c, *agent)
+		if err != nil {
+			return err
+		}
+		return removeLoginOf(c, logins, *agent, name, *yes, os.Stdin, os.Stdout)
 	})
 }
 
-func removeLoginOf(c *protocol.Client, logins []protocol.AgentLogin, name string, yes bool, in io.Reader, out io.Writer) error {
-	id, err := loginID(logins, name)
+func removeLoginOf(c *protocol.Client, logins []protocol.AgentLogin, agent, name string, yes bool, in io.Reader, out io.Writer) error {
+	provider := "Anthropic"
+	if agent == "codex" {
+		provider = "OpenAI"
+	}
+	id, err := loginID(logins, agent, name)
 	if err != nil {
 		return err
 	}
 	if !yes && id != string(domain.DefaultLogin) {
 		login := logins[slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.ID == id })]
-		_, _ = fmt.Fprintf(out, "login %s\nRemoving it deletes its files from Cloudfield and does not sign it out at Anthropic; "+
-			"Cloudfield refuses while a session is on it. Remove? [y/N]: ", describeLogin(login))
+		_, _ = fmt.Fprintf(out, "login %s\nRemoving it deletes its files from Cloudfield and does not sign it out at %s; "+
+			"Cloudfield refuses while a session is on it. Remove? [y/N]: ", describeLogin(login), provider)
 		if !yesAnswer(bufio.NewReader(in)) {
 			return errors.New(named("cloudfield agent logins remove: nothing was removed"))
 		}
 	}
-	if err = c.Call(protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: addedLoginsAgent, LoginID: id}, nil); err != nil {
+	if err = c.Call(protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: agent, LoginID: id}, nil); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "removed login %s and its files from Cloudfield; this does not sign it out at Anthropic\n", name)
+	_, err = fmt.Fprintf(out, "removed login %s and its files from Cloudfield; this does not sign it out at %s\n", name, provider)
 	return err
 }
 
@@ -675,7 +759,7 @@ func orderLogins(args []string) error {
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
 		ids := make([]string, len(args))
 		for i, name := range args {
-			id, err := loginID(logins, name)
+			id, err := loginID(logins, addedLoginsAgent, name)
 			if err != nil {
 				return err
 			}
@@ -698,7 +782,7 @@ func automaticLogin(args []string) error {
 		return errors.New(named("usage: cloudfield agent logins auto <login> on|off"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, args[0])
+		id, err := loginID(logins, addedLoginsAgent, args[0])
 		if err != nil {
 			return err
 		}
@@ -720,7 +804,7 @@ func shareLogin(args []string) error {
 		return errors.New(named("usage: cloudfield agent logins share <login> on|off"))
 	}
 	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, args[0])
+		id, err := loginID(logins, addedLoginsAgent, args[0])
 		if err != nil {
 			return err
 		}

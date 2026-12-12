@@ -23,14 +23,16 @@ func init() {
 		usage: "cloudfield agent list [--json]\n" +
 			"cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]\n" +
 			"cloudfield agent login <name> [--console] [--as <login>]\n" +
-			"cloudfield agent login codex [--with-api-key [--replace]]\n" +
+			"cloudfield agent login codex [--with-api-key [--replace]]\ncloudfield agent login codex --as <login> [--with-api-key] [--replace]\n" +
 			"  Use a ChatGPT device code by default. For API billing, enter the key at the hidden prompt or pipe it on stdin.\n" +
 			"  " + codexExecBilling + "\n" +
-			"  To replace a login across all workspaces, add --replace. Sharing your account later can expose the key.\n" +
+			"  Sharing your account later can expose a default key. Named logins are private.\n" +
+			"  Choose one with cloudfield session --agent codex --login <login> on Docker at Default or Root.\n" +
+			"  A named ChatGPT login allows one session at a time. Free its sandbox or choose another login.\n" +
 			"cloudfield agent login <name> --attach <login-id>\n" +
 			"cloudfield agent logins [<agent>] [--json]\n" +
 			"cloudfield agent logins rename <login> <new-name>\n" +
-			"cloudfield agent logins remove <login> [--yes]\n" +
+			"cloudfield agent logins remove <login> [--agent codex] [--yes]\n" +
 			"cloudfield agent logins order <login> [<login> ...]\n" +
 			"cloudfield agent logins auto <login> on|off\n" +
 			"cloudfield agent logins share <login> on|off\n" +
