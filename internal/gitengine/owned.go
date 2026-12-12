@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"strings"
+	"time"
 )
 
 // ownedRefRoot holds a hidden marker beside each session branch the server
@@ -45,9 +46,18 @@ func deleteRefLines(ref, old string) []string {
 	return lines
 }
 
+// refTransactionTimeout bounds a ref transaction, which a cancelled
+// caller does not stop.
+const refTransactionTimeout = time.Minute
+
 // updateRefs applies lines to repo as one ref transaction: git takes every
-// ref's lock before it writes any, so a failed check changes nothing.
+// ref's lock before it writes any, so a failed check changes nothing. Its
+// commit writes the refs one by one, so a git killed there can leave a
+// branch without its marker and a stale lock: the caller's cancel does not
+// kill it.
 func (e *Engine) updateRefs(ctx context.Context, repo, message string, lines ...string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refTransactionTimeout)
+	defer cancel()
 	args := []string{"update-ref"}
 	if message != "" {
 		args = append(args, "-m", message)

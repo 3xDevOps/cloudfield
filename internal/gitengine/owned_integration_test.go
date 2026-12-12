@@ -3,6 +3,7 @@
 package gitengine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -111,5 +112,26 @@ func TestNamingASpareMarksItsBranch(t *testing.T) {
 	}
 	if ownedMarkerExists(t, e, "ws1", branch) {
 		t.Fatal("a released spare branch kept its owned marker")
+	}
+}
+
+// A caller's cancel must not kill git inside the commit of a transaction,
+// where it would leave a branch without its marker.
+func TestARefTransactionOutlivesItsCallersCancel(t *testing.T) {
+	e := newTestEngine(t, nil)
+	url := serveTransport(t, e)
+	seedWorkspace(t, e, url, "ws1")
+	repo, err := e.existingRepoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	claimed, err := e.claimBranch(ctx, repo, "after-cancel", bareRevParse(t, e, "ws1", "refs/heads/main"))
+	if err != nil || !claimed {
+		t.Fatalf("claimBranch with a cancelled context = %v, %v", claimed, err)
+	}
+	if !ownedMarkerExists(t, e, "ws1", "after-cancel") {
+		t.Fatal("the branch was made without its marker")
 	}
 }
