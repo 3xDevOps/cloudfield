@@ -8759,10 +8759,11 @@ if needed.
 After installation, **Done** waits for the refreshed list before focusing
 the installed agent's action.
 
-`AgentList` uses an `InsetList` with a coloured `AgentGlyph` in an `IconTile`.
-Each installed agent shows "Login found" or "No login found" from
-`login_found`, or "Installed" if the field is absent. A needs-you dot marks
-"Signed out" or "Sign-in refused" with `login_problem` verbatim below.
+Installed rows pair a coloured `AgentGlyph` with "Ready", "No login found"
+or "Installed" when the agent reports no login status. Gateways without
+launch access show "Login found" in place of "Ready". A usage limit or
+login warning marks the row that needs attention. "Signed out" and
+"Sign-in refused" keep `login_problem` below unless it repeats the status.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 
@@ -8776,8 +8777,7 @@ is on its row in the login list when sign-in is available. When the server
 refuses added logins, only the default login can make **Run** available
 on the agent row.
 The first setup action is primary before any install.
-After installation, the first missing login takes priority, then a
-sign-in problem. A running sign-in takes precedence over both.
+Missing logins get equally prominent **Sign in** actions. A running sign-in takes precedence over both.
 
 **More** holds **Set up again** for runnable agents. Where the gateway
 serves `agent.remove`, it also offers **Remove…** for an installed agent
@@ -8793,9 +8793,8 @@ percentage left in its current 5-hour and 7-day windows. Codex uses the
 provider's window labels. Missing, expired and stale windows supply no
 overview meter. The list retains stale usage with its error.
 
-The main action and **More** precede the default mode and login controls
-in tab order. Those controls wrap below the name when the list is narrower
-than 48rem. Agents without Enhanced support show "No Enhanced mode"
+The main action and **More** precede the login and mode controls
+in tab order. Mode moves below the name on narrow rows. Agents without Enhanced support show "No Enhanced mode"
 beside **Default mode** and keep Standard and Background available.
 **Default mode** writes `launchDefaults` without changing
 which agent **New session** preselects.
