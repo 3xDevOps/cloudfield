@@ -220,11 +220,9 @@ func TestAgentLoginAddNeedsTheSignInSeam(t *testing.T) {
 	}
 }
 
-// Only Claude Code keeps added logins: a method naming another agent is
-// refused rather than answered with a made-up default login.
-func TestAgentLoginMethodsNameClaudeOnly(t *testing.T) {
+func TestAgentLoginMethodsRejectOtherAgents(t *testing.T) {
 	e := newLoginEnv(t)
-	for _, agent := range []string{"", "codex", "Claude"} {
+	for _, agent := range []string{"", "pi", "Claude"} {
 		if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: agent}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 			t.Errorf("agent.login.list for %q: %v; want invalid params", agent, perr)
 		}
@@ -706,5 +704,117 @@ func TestRemovingALoginForgetsItsRunOuts(t *testing.T) {
 	measured, err := fallback.Measure(context.Background(), e.db, unreadableUsage{}, e.member.ID, def, "claude", domain.AccountFallback{})
 	if err != nil || measured != nil {
 		t.Fatalf("measured %v, %v; want the default login unread and not passed over", measured, err)
+	}
+}
+
+func TestNamedCodexProtocol(t *testing.T) {
+	e := newLoginEnv(t)
+	ctx := t.Context()
+	member := e.member.ID
+	_, other := addMember(t, e.testEnv, "Other", domain.RoleCollaborator, false)
+	if _, err := e.db.ShareAccount(ctx, member, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	sign := &signInSeam{}
+	e.srv.cfg.LoginSignIns = sign
+	add := protocol.AgentLoginAddParams{Agent: "codex", Name: "work"}
+	if _, perr := e.call(t, member, protocol.MethodAgentLoginAdd, add); perr != nil || len(sign.shared) != 1 || sign.shared[0] {
+		t.Fatalf("non-private sign-in: %v", perr)
+	}
+	const id = "lgn-work000000"
+	dir, err := e.logins.Add(member, "codex", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, dir, ".codex/auth.json", `{"OPENAI_API_KEY":"invented"}`)
+	identity, err := e.logins.Inspect(member, "codex", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.logins.Settle(member, "codex", id, identity); err != nil {
+		t.Fatal(err)
+	}
+	row, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "codex", Name: "work", ID: id, Shared: true, Automatic: true, CreatedAt: time.Now()}, "")
+	if err != nil || row.Shared || row.Automatic {
+		t.Fatalf("explicit-only at creation: %v", err)
+	}
+	params := protocol.AgentLoginParams{Agent: "codex", LoginID: id}
+	raw, perr := e.call(t, member, protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: "codex"})
+	var list protocol.AgentLoginListResult
+	if perr != nil || json.Unmarshal(raw, &list) != nil || len(list.Logins) != 2 || !list.Logins[1].PerUse || list.Logins[1].Kind != "api_key" || list.Logins[1].Shared || list.Logins[1].Automatic || list.Logins[1].Problem != "" || strings.Contains(string(raw), "invented") {
+		t.Fatal("wrong Codex billing, state or disclosure")
+	}
+	request := protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "codex", Task: "test", Login: id}
+	type legacy struct{ RunController }
+	if _, launchErr := launchWithOptions(ctx, legacy{e.runs}, e.ws.ID, member, member, "test", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: id}); !errors.Is(launchErr, errLaunchOptionsUnsupported) {
+		t.Fatal("controller without launch options dropped named login")
+	}
+	body, _ := json.Marshal(request)
+	if _, callErr := e.srv.AssistantLocal(member).Call(ctx, protocol.MethodRunLaunch, body); callErr == nil {
+		t.Fatal("assistant selected a named Codex login")
+	}
+	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder} {
+		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "login_ids": []string{"default", id}}); perr == nil {
+			t.Fatal(method)
+		}
+	}
+	for _, bad := range []protocol.AgentLoginAddParams{{Agent: "codex", Name: "work", Shared: new(true)}, {Agent: "codex", Name: "work", Console: true}, {Agent: "codex", Replace: "default"}} {
+		if _, perr = e.call(t, member, protocol.MethodAgentLoginAdd, bad); perr == nil {
+			t.Fatal("invalid add accepted")
+		}
+	}
+	stub := &loginUsageStub{}
+	installUsageStub(e.testEnv, stub)
+	usage := protocol.AccountUsageParams{Login: id}
+	if _, perr = e.call(t, member, protocol.MethodAccountUsage, usage); perr != nil || len(stub.read) != 1 || stub.read[0].Login != id {
+		t.Fatal("usage did not select the login")
+	}
+	usage.AccountMemberID = string(member)
+	if _, perr = e.call(t, other.ID, protocol.MethodAccountUsage, usage); perr == nil || len(stub.read) != 1 {
+		t.Fatal("read another member's login")
+	}
+	if _, perr = e.call(t, other.ID, protocol.MethodAgentLoginRemove, params); perr == nil {
+		t.Fatal("foreign removal")
+	}
+	if _, perr = e.call(t, other.ID, protocol.MethodRunLaunch, request); perr == nil {
+		t.Fatal("foreign launch")
+	}
+	request.AccountMemberID = string(member)
+	if _, perr = e.call(t, other.ID, protocol.MethodRunLaunch, request); perr == nil {
+		t.Fatal("shared launch")
+	}
+	request.Permission = "isolated"
+	if _, perr = e.call(t, member, protocol.MethodRunLaunch, request); perr == nil {
+		t.Fatal("isolated launch")
+	}
+	request.Permission = ""
+	request.FallbackAccountMemberIDs = []string{string(other.ID)}
+	if _, perr = e.call(t, member, protocol.MethodRunLaunch, request); perr == nil {
+		t.Fatal("fallback launch")
+	}
+	request.FallbackAccountMemberIDs = nil
+	if _, perr = e.call(t, member, protocol.MethodRunLaunch, request); perr != nil {
+		t.Fatal(perr)
+	}
+	request.Login = ""
+	if _, perr = e.call(t, member, protocol.MethodRunLaunch, request); perr != nil {
+		t.Fatal(perr)
+	}
+	e.runs.mu.Lock()
+	launches := slices.Clone(e.runs.launchOptions)
+	e.runs.mu.Unlock()
+	if len(launches) != 2 || launches[0].AccountLogin != id || !launches[0].Fallback.Disabled || launches[1].AccountLogin != "" {
+		t.Fatal("launch selection or fallback")
+	}
+	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{inUse: map[domain.RunID]domain.MemberID{e.run.ID: member}}
+	if _, perr = e.call(t, member, protocol.MethodAgentLoginRemove, params); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatal("removed busy login")
+	}
+	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
+	if _, perr = e.call(t, member, protocol.MethodAgentLoginRemove, params); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, err = os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatal("removed login remains")
 	}
 }
