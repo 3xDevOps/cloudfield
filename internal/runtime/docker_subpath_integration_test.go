@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
 	"github.com/moby/moby/client/pkg/versions"
@@ -489,7 +491,7 @@ func TestDockerSubpathLoginSurvivesOnlyPinnedRefreshes(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := loginTarget + " is not a mount point in the container; Docker lists the mount"
-			if err := d.checkSubpathMounts(t.Context(), shared, info.Container.HostConfig.Mounts); err == nil || !strings.Contains(err.Error(), want) {
+			if err := d.checkSubpathMounts(t.Context(), shared, info.Container.HostConfig.Mounts, false); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("check after the login was detached = %v, want an error containing %q", err, want)
 			}
 		})
@@ -763,4 +765,106 @@ func TestDockerSubpathVolumeOutlivesItsContainer(t *testing.T) {
 		t.Fatalf("RemoveSubpathVolume() of a removed volume: %v", err)
 	}
 	wantHostTree(t, h.owner, map[string]string{loginRel: "owner-login"})
+}
+
+func TestNamedCodexDockerHomes(t *testing.T) {
+	d := newSubpathDocker(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	if _, err := d.cli.ImageInspect(ctx, testImage); err != nil {
+		t.Fatalf("need local image %s: %v", testImage, err)
+	}
+	h := newSubpathHomes(t)
+	const target = "/root/.codex"
+	const marker = ".codex/selected"
+	writeTree(t, h.launcher, map[string]string{marker: "default"})
+	logins, err := memberhome.NewLogins(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	provision := func(id domain.LoginID) string {
+		t.Helper()
+		base, addErr := logins.Add("member", "codex", id)
+		if addErr != nil {
+			t.Fatal(addErr)
+		}
+		subpathVolume(t, d, base)
+		writeTree(t, base, map[string]string{marker: filepath.Base(base), ".codex/auth.json": fmt.Sprintf(`{"OPENAI_API_KEY":%q}`, "fabricated-"+string(id))})
+		identity, inspectErr := logins.Inspect("member", "codex", id)
+		if inspectErr != nil {
+			t.Fatal(inspectErr)
+		}
+		if settleErr := logins.Settle("member", "codex", id, identity); settleErr != nil {
+			t.Fatal(settleErr)
+		}
+		return base
+	}
+	h.owner, h.victim = provision("lgn-a"), provision("lgn-b")
+	launch := func(base string) ID {
+		spec := subpathSpec("codex", h.home(), Mount{HostPath: base, Subpath: ".codex", ContainerPath: target, Kind: MountCodexLogin})
+		spec.Env = map[string]string{"HOME": "/root", "CODEX_HOME": target}
+		if base == h.victim {
+			spec.Command = []string{"/bin/sh", "-c", `: > "$CODEX_HOME/ran" && exec sleep 300`}
+		}
+		id := createContainer(t, d, spec)
+		if startErr := d.Start(ctx, id); startErr != nil {
+			t.Fatal(startErr)
+		}
+		if checkErr := d.CheckCodexHome(ctx, id, base, target); checkErr != nil {
+			t.Fatal(checkErr)
+		}
+		return id
+	}
+	a, b, again := launch(h.owner), launch(h.victim), launch(h.owner)
+	if err = d.CheckCodexHome(ctx, a, h.victim, target); err == nil {
+		t.Fatal("wrong mount accepted")
+	}
+	mustSh(t, d, a, `cd "$CODEX_HOME" && echo -n replaced > new && mv -f new selected`)
+	wantContent(t, d, again, target+"/selected", "replaced")
+	wantContent(t, d, b, target+"/selected", filepath.Base(h.victim))
+	if readHost(t, filepath.Join(h.launcher, marker)) != "default" {
+		t.Fatal("default changed")
+	}
+	mustSh(t, d, b, `for i in 1 2 3; do test -e "$CODEX_HOME/ran" && exit 0; sleep 1; done; exit 1`)
+	if err = d.Stop(ctx, b, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(h.victim, ".codex", "ran")
+	if err = os.Remove(ran); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, h.victim, map[string]string{".codex/auth.json": `{"OPENAI_API_KEY":"changed"}`})
+	if err = d.Start(ctx, b); err == nil || !strings.Contains(err.Error(), "recorded identity") {
+		t.Fatal("restart did not reject the changed identity")
+	}
+	if _, err = os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("session command ran on a changed home")
+	}
+	lock, err := os.Create(filepath.Join(h.owner, ".codex", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []ID{a, again} {
+		if code, _ := sh(t, d, id, `exec 9< "$CODEX_HOME/lock"; flock -n 9`); code != 1 {
+			t.Fatalf("shared flock conflict exit %d", code)
+		}
+	}
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	mustSh(t, d, again, `exec 9< "$CODEX_HOME/lock"; flock -n 9`)
+	mustSh(t, d, again, `mkdir -p /etc/codex && echo 'model_provider = "fixture"' > /etc/codex/managed_config.toml`)
+	if err = d.CheckCodexHome(ctx, again, h.owner, target); err == nil || !strings.Contains(err.Error(), "system Codex configuration") {
+		t.Error("expected the system configuration refusal on reuse")
+	}
+	if err = d.Stop(ctx, again, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Start(ctx, again); err == nil || !strings.Contains(err.Error(), "system Codex configuration") {
+		t.Error("expected the system configuration refusal on restart")
+	}
 }

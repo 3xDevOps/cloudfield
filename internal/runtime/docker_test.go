@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -247,6 +248,43 @@ func TestContainerConfigPlumbing(t *testing.T) {
 	}
 	if hostCfg.LogConfig.Type != "local" || hostCfg.LogConfig.Config["max-size"] != "10m" || hostCfg.LogConfig.Config["max-file"] != "3" {
 		t.Errorf("unbounded logs: %+v", hostCfg.LogConfig)
+	}
+}
+
+func TestNamedCodexGate(t *testing.T) {
+	d := &Docker{namePrefix: defaultNamePrefix}
+	spec := validSpec()
+	spec.Mounts = []Mount{{HostPath: "/login", Subpath: ".codex", ContainerPath: "/root/.codex"}}
+	cfg, _ := d.containerConfig(spec, "")
+	if cfg.Labels[labelCodexLogin] != "" || cfg.Labels[labelCodexSignIn] != "" || !slices.Equal(cfg.Entrypoint, gateEntrypoint(cfg.Labels[labelSetupSentinel])) {
+		t.Error("a shared wrapper mount triggered the named Codex gate")
+	}
+	spec.Mounts[0].Kind = MountCodexLogin
+	if err := spec.Validate(); err == nil {
+		t.Fatal("named login without CODEX_HOME")
+	}
+	spec.Env = map[string]string{"HOME": "/root", "CODEX_HOME": "/root/.codex"}
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ = d.containerConfig(spec, "")
+	if cfg.Labels[labelCodexLogin] != "/login" || !slices.Equal(cfg.Entrypoint, gateEntrypoint("/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel]))) {
+		t.Error("missing named Codex gate")
+	}
+	spec.Mounts[0].Kind = MountCodexSignIn
+	cfg, _ = d.containerConfig(spec, "")
+	if cfg.Labels[labelCodexSignIn] != "/login" || cfg.Labels[labelCodexLogin] != "" || !slices.Equal(cfg.Entrypoint, gateEntrypoint("/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel]))) {
+		t.Error("missing sign-in gate")
+	}
+	spec.Mounts[0].ReadOnly = true
+	if spec.Validate() == nil {
+		t.Fatal("read-only sign-in mount accepted")
+	}
+	spec.Mounts[0].ReadOnly = false
+	spec.Mounts = append(spec.Mounts, spec.Mounts[0])
+	spec.Mounts[1].Kind = MountCodexLogin
+	if spec.Validate() == nil {
+		t.Fatal("ambiguous named home accepted")
 	}
 }
 
