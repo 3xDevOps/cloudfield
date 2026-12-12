@@ -1023,7 +1023,7 @@ type RunSeenParams struct {
 // until Release 1 of the knowledge layer is on (docs/knowledge.md).
 // BranchPrefix, when set, is the prefix of the branch names the
 // workspace's new sessions get, "" for none; it works the same way, and a
-// prefix the server refuses changes nothing. A request with none of the
+// prefix the server refuses, or null, changes nothing. A request with none of the
 // four keys sets steer_others to "".
 type WorkspaceSettingsParams struct {
 	WorkspaceID  string  `json:"workspace_id"`

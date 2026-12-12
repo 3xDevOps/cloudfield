@@ -85,3 +85,30 @@ func TestWorkspaceSettingsBranchPrefix(t *testing.T) {
 		}
 	}
 }
+
+// A branch_prefix of null is refused and changes neither the prefix nor
+// who may steer sessions.
+func TestWorkspaceSettingsNullBranchPrefix(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	if err := e.store.SetWorkspaceSteerOthers(ctx, e.ws.ID, domain.SteerOthersAdminsOnly); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetWorkspaceBranchPrefix(ctx, e.ws.ID, "team/"); err != nil {
+		t.Fatal(err)
+	}
+	var res protocol.WorkspaceSettingsResult
+	err := controlClient(t, e).Call(protocol.MethodWorkspaceSettings, map[string]any{"workspace_id": string(e.ws.ID), "branch_prefix": nil}, &res)
+	var perr *protocol.Error
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("branch_prefix null = %v, want invalid params", err)
+	}
+	ws, err := e.store.GetWorkspace(ctx, e.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.BranchPrefix != "team/" || ws.SteerOthers != domain.SteerOthersAdminsOnly {
+		t.Fatalf("after branch_prefix null the workspace has prefix %q and steer_others %q", ws.BranchPrefix, ws.SteerOthers)
+	}
+}

@@ -42,6 +42,11 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if !domain.ValidSteerOthers(policy) {
 		return nil, invalidParams(`steer_others must be "" or "admins_only"`)
 	}
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(params, &keys)
+	if _, named := keys["branch_prefix"]; named && p.BranchPrefix == nil {
+		return nil, invalidParams(`branch_prefix must be a string; "" names branches at the top level`)
+	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
@@ -60,8 +65,6 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	others := p.Questions != nil || p.Knowledge != nil || p.BranchPrefix != nil
-	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(params, &keys)
 	if _, steer := keys["steer_others"]; !steer && others {
 		return s.workspaceSwitches(ctx, member, id, p)
 	}
