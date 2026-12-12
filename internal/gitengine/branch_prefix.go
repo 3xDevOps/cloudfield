@@ -68,11 +68,13 @@ func (e *Engine) prefixBlocker(ctx context.Context, repo, prefix string) (string
 
 // runPrefix is prefix, or legacyRunBranchPrefix when repo can no longer
 // hold names under prefix: a branch took its directory's name after the
-// prefix was set.
+// prefix was set. When it cannot hold names under either, it is "".
 func (e *Engine) runPrefix(ctx context.Context, repo, prefix string) (string, error) {
-	blocker, err := e.prefixBlocker(ctx, repo, prefix)
-	if err != nil || blocker == "" {
-		return prefix, err
+	for _, p := range []string{prefix, legacyRunBranchPrefix} {
+		blocker, err := e.prefixBlocker(ctx, repo, p)
+		if err != nil || blocker == "" {
+			return p, err
+		}
 	}
-	return legacyRunBranchPrefix, nil
+	return "", nil
 }

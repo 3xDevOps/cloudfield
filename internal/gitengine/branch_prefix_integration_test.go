@@ -187,3 +187,28 @@ func TestAnUnusablePrefixFallsBack(t *testing.T) {
 		t.Fatalf("rename under a blocked prefix = %q, %v; want aether/run-auth", renamed, err)
 	}
 }
+
+// When the branch that blocks a prefix blocks aether/run- too, new
+// sessions' names take no prefix.
+func TestABlockedFallbackPrefixGivesNoPrefix(t *testing.T) {
+	e := newTestEngine(t, nil)
+	url := serveTransport(t, e)
+	seedWorkspace(t, e, url, "ws1")
+	ctx := t.Context()
+	base := bareRevParse(t, e, "ws1", "refs/heads/main")
+	repo, err := e.existingRepoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.git(ctx, repo, "update-ref", "refs/heads/aether", base); err != nil {
+		t.Fatal(err)
+	}
+	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-aeth1", base, "main", "aether/", "fix login", "", false)
+	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
+		t.Fatalf("launch under a blocked prefix and fallback = %q, %v; want fix-login", branch, err)
+	}
+	renamed, err := e.RenameRunBranch(ctx, "run-aeth1", "aether/", "auth", renameInCheckout(t, e, "run-aeth1"))
+	if err != nil || renamed != "auth" {
+		t.Fatalf("rename under a blocked prefix and fallback = %q, %v; want auth", renamed, err)
+	}
+}
