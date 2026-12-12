@@ -631,6 +631,18 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	session := e.publishLock(run)
 	session.Lock()
 	defer session.Unlock()
+	// A rename holds the same lock, so a branch read before it is stale.
+	if meta, err := e.readRunMeta(run); isBranchRef(ref) && !errors.Is(err, ErrRunMetadataNotFound) {
+		if err != nil {
+			return "", err
+		}
+		if meta, err = e.settleRename(ctx, run, meta, repo); err != nil {
+			return "", err
+		}
+		if ref != "refs/heads/"+meta.Branch {
+			return "", fmt.Errorf("gitengine: publish session branch %s: %w from %s to %s", run, errBranchMoved, strings.TrimPrefix(ref, "refs/heads/"), meta.Branch)
+		}
+	}
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()

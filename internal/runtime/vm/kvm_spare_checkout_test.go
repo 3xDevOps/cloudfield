@@ -74,7 +74,7 @@ func TestKVMASpareCheckoutGetsItsBranchAtTheClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "cloudfield/run-fix-login-bug-" + strings.TrimPrefix(key, "run-"); branch != want {
+	if want := "cloudfield/fix-login-bug"; branch != want {
 		t.Fatalf("the claimed branch = %q, want %q", branch, want)
 	}
 	reaches("refs/heads/"+branch, hook)

@@ -63,6 +63,9 @@ type runMeta struct {
 	// before it is made.
 	Spare bool   `json:"spare,omitempty"`
 	Claim string `json:"claim,omitempty"`
+	// Rename is the branch RenameRunBranch is moving Branch to, recorded
+	// before the move.
+	Rename string `json:"rename,omitempty"`
 	// RecordsWatch marks a VM checkout made by a server whose diff watch
 	// writes vmWatchedFile; an older server's left no record of its watch.
 	RecordsWatch bool `json:"records_watch,omitempty"`
@@ -253,11 +256,9 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 	return e.writeRunMeta(run, meta)
 }
 
-// uniqueRunBranch picks and reserves the run's branch name: the readable
-// short form (cloudfield/run-<slug>-<short-id>) unless that name is already
-// claimed in the workspace, in which case the full run ID disambiguates
-// it. Two runs of the same task can only collide on the short ID, and the
-// full ID is unique by construction, so this terminates after one retry.
+// uniqueRunBranch picks and reserves the run's branch name: the first of
+// branchNames that no ref of the workspace holds (cloudfield/<slug>, then
+// with the short id, then with the full one, unique by construction).
 //
 // The reservation is a ref write in the workspace bare repo rather than a
 // read-then-use check. Publication is a forced fetch, so two runs that
@@ -267,7 +268,7 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 // the ref already exists, which makes the claim atomic across concurrent
 // provisioning.
 //
-// A branch named cloudfield makes every cloudfield/run-* ref impossible,
+// A branch named cloudfield makes every cloudfield/* ref impossible,
 // because git stores refs/heads/cloudfield as a file where the directory
 // would go, so such a workspace keeps the aether/run- prefix.
 func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run domain.RunID, task string) (string, error) {
@@ -275,30 +276,24 @@ func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run dom
 	if err != nil {
 		return "", err
 	}
-	short := runBranch(prefix, task, shortID(run))
-	claimed, err := e.claimBranch(ctx, repo, short, base)
-	if err != nil {
-		return "", err
+	names := branchNames(prefix, task, run)
+	for _, name := range names {
+		claimed, err := e.claimBranch(ctx, repo, name, base)
+		if err != nil {
+			return "", err
+		}
+		if claimed {
+			return name, nil
+		}
 	}
-	if claimed {
-		return short, nil
-	}
-	full := runBranch(prefix, task, string(run))
-	claimed, err = e.claimBranch(ctx, repo, full, base)
-	if err != nil {
-		return "", err
-	}
-	if !claimed {
-		return "", fmt.Errorf("gitengine: branch %s already exists for session %s", full, run)
-	}
-	return full, nil
+	return "", fmt.Errorf("gitengine: branch %s already exists for session %s", names[len(names)-1], run)
 }
 
 // runPrefix is the prefix of the session branches repo can hold.
 func (e *Engine) runPrefix(ctx context.Context, repo string) (string, error) {
 	blocked, err := e.branchExists(ctx, repo, "cloudfield")
 	if err != nil || !blocked {
-		return runBranchPrefix, err
+		return SessionBranchPrefix, err
 	}
 	return legacyRunBranchPrefix, nil
 }
@@ -318,7 +313,8 @@ func (e *Engine) claimBranch(ctx context.Context, repo, branch, base string) (bo
 	if existsErr != nil {
 		return false, err
 	}
-	if exists {
+	// Taken, or a branch nests with it (x for x/y), which git refuses too.
+	if exists || e.blockedName(ctx, repo, branch) {
 		return false, nil
 	}
 	return false, err
@@ -772,7 +768,18 @@ func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest stri
 // is known from the watch registry. A want other than "" is the HEAD the
 // caller read, and a checkout on the server's disk whose HEAD has moved
 // from it since is not published.
-func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want string) (commit string, err error) {
+func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want string) (string, error) {
+	commit, err := e.publishRunBranchOnce(ctx, run, want)
+	if errors.Is(err, errBranchMoved) {
+		return e.publishRunBranchOnce(ctx, run, want)
+	}
+	return commit, err
+}
+
+// publishRunBranchOnce is publishRunBranch under the name the session's
+// identity holds when it starts; a rename meanwhile fails it with
+// errBranchMoved.
+func (e *Engine) publishRunBranchOnce(ctx context.Context, run domain.RunID, want string) (commit string, err error) {
 	checkout, err := e.existingCheckoutPath(run)
 	if err != nil {
 		return "", err

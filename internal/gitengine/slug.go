@@ -7,18 +7,18 @@ import (
 )
 
 // maxSlugLen caps the task slug embedded in run branch names.
-const maxSlugLen = 32
+const maxSlugLen = 40
 
 // legacyShortIDLen is how much of a legacy run ID the branch name carries.
 // Those IDs are 26-character ULIDs whose trailing characters are the random
 // half; six base32 characters (30 bits) make a collision rare, not
-// impossible, which is why uniqueRunBranch falls back to the full ID.
+// impossible, which is why branchNames ends with the full ID.
 const legacyShortIDLen = 6
 
-// slugify turns a task prompt into a branch-safe slug: lowercased, runs of
+// Slugify turns a task prompt or title into a branch-safe slug: lowercased, runs of
 // [^a-z0-9] collapsed to "-", trimmed of leading/trailing "-", capped at
 // maxSlugLen. Returns "" when nothing usable remains.
-func slugify(task string) string {
+func Slugify(task string) string {
 	var b strings.Builder
 	dash := false
 	for _, r := range strings.ToLower(task) {
@@ -53,25 +53,30 @@ func shortID(run domain.RunID) string {
 	return string(run)[len(run)-legacyShortIDLen:]
 }
 
-// New sessions' branches start with runBranchPrefix. Sessions created
+// New sessions' branches start with SessionBranchPrefix. Sessions created
 // before the rename keep legacyRunBranchPrefix, and a workspace whose
 // repository has a branch named cloudfield still gets it for new sessions.
+// Sessions created before names dropped the session id keep
+// cloudfield/run-; the update hook still protects that pattern.
 const (
-	runBranchPrefix       = "cloudfield/run-"
+	SessionBranchPrefix   = "cloudfield/"
+	idRunBranchPrefix     = "cloudfield/run-"
 	legacyRunBranchPrefix = "aether/run-"
 )
 
-func isRunBranch(branch string) bool {
-	return strings.HasPrefix(branch, runBranchPrefix) || strings.HasPrefix(branch, legacyRunBranchPrefix)
-}
-
-// runBranch is the run branch name: <prefix><slug>-<id>. The task leads
-// so the branch reads as what it is in `git branch` output, and the ID
-// trails as the disambiguator. Callers pass a short ID; uniqueRunBranch
-// passes the full one when a short branch is already taken.
-func runBranch(prefix, task, id string) string {
-	if slug := slugify(task); slug != "" {
-		return prefix + slug + "-" + id
+// branchNames are the names a session branch may take, in order: the slug
+// of task alone, then with the session's short id, then with its full id,
+// which is unique by construction. A task with no usable slug gives the
+// two id forms. An extra repository's branch always carries its key, so
+// it differs from the name of its session's own branch.
+func branchNames(prefix, task string, run domain.RunID) []string {
+	slug := Slugify(task)
+	if slug == "" {
+		return []string{prefix + shortID(run), prefix + string(run)}
 	}
-	return prefix + id
+	names := []string{prefix + slug, prefix + slug + "-" + shortID(run), prefix + slug + "-" + string(run)}
+	if _, extra := domain.ParentRun(run); extra {
+		return names[1:]
+	}
+	return names
 }

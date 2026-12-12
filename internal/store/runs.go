@@ -386,7 +386,8 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 }
 
 // UpdateRun writes a run snapshot back. It never writes linear_issue_url,
-// which is fixed at creation. It never writes home_member_id: the
+// which is fixed at creation, or branch, which SetRunCheckout, SetRunBranch
+// and a spare's claim write. It never writes home_member_id: the
 // home a run's container mounts is fixed when the row is created, and a
 // stale or hand-built snapshot must not be able to change or clear it. It
 // never writes archived_at, outcome_unseen or finish_unopened directly; a
@@ -464,7 +465,7 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	}
 	err = tx.QueryRowContext(ctx,
 		`UPDATE runs SET workspace_id = ?, member_id = ?, account_member_id = ?, task = ?, harness = ?,
-		     mode = ?, status = ?, reason = ?, branch = ?, worktree = ?,
+		     mode = ?, status = ?, reason = ?, worktree = ?,
 		     protected = ?, started_at = ?, finished_at = ?,
 		     profile_snapshot_id = ?, title = ?, last_commit = ?, last_commit_at = ?,
 		     harness_session_id = ?, base_commit = ?, base_branch = ?, base_source = ?,
@@ -477,7 +478,7 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 		     review = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN review ELSE ? END
 		 WHERE id = ? RETURNING status_seq`,
 		r.WorkspaceID, r.MemberID, r.AccountMemberID, r.Task, r.Harness, r.Mode, r.Status,
-		r.Reason, r.Branch, r.Worktree, r.Protected, startedAt, finishedAt,
+		r.Reason, r.Worktree, r.Protected, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, activity,
 		r.Status, r.Reason, activity, r.Status, r.Reason,
@@ -657,6 +658,48 @@ func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) err
 	return err
 }
 
+// SetRunBranch records the run's branch and who named it, leaving every
+// other column untouched.
+func (d *DB) SetRunBranch(ctx context.Context, id domain.RunID, branch string, source domain.BranchSource) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET branch = ?, branch_source = ? WHERE id = ?`, branch, source, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session branch: %w", err)
+	}
+	return err
+}
+
+// BranchFinal is why run's branch may no longer be renamed, as the store
+// knows it: someone named it, a pull request was recorded for it, or a
+// subsession was started from it. Empty when none of these holds.
+func (d *DB) BranchFinal(ctx context.Context, id domain.RunID) (string, error) {
+	var source string
+	var pulls, children bool
+	err := d.db.QueryRowContext(ctx, `SELECT branch_source,
+		EXISTS (SELECT 1 FROM run_pull_requests WHERE run_id = runs.id),
+		EXISTS (SELECT 1 FROM run_children WHERE parent_run_id = runs.id)
+		FROM `+d.runTable()+` AS runs WHERE id = ?`, id).Scan(&source, &pulls, &children)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: read whether session %s may rename its branch: %w", id, err)
+	}
+	switch {
+	case source == string(domain.BranchByAgent):
+		return "the agent named it already", nil
+	case source == string(domain.BranchFallback):
+		return "Cloudfield made it final at the end of the first turn, or when it was pulled, pushed or its session ended", nil
+	case source != "":
+		return "it was named at launch", nil
+	case pulls:
+		return "a pull request was opened from it", nil
+	case children:
+		return "a subsession was started from it", nil
+	}
+	return "", nil
+}
+
 func (d *DB) SetRunCheckout(ctx context.Context, id domain.RunID, worktree, branch string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
 		`UPDATE runs SET worktree = ?, branch = ? WHERE id = ?`, worktree, branch, id))
@@ -746,13 +789,14 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		     finish_unopened = CASE WHEN ? THEN 1 WHEN ? THEN 0 WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN finish_unopened ELSE ? END,
 		     status_changed_at = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_at ELSE ? END,
 		     review_changed_at = CASE WHEN `+review+` = review THEN review_changed_at ELSE ? END,
-		     review = `+review+`
+		     review = `+review+`,
+		     branch_source = CASE WHEN ? AND branch_source = '' AND spare = 0 THEN 'fallback' ELSE branch_source END
 		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`,
 		status, reason, activity, started, finished, reported, status, reason,
 		reported, byMember, status, reason, status.Terminal(),
 		status, reason, changed,
 		success, reason, status, reason, success, changed,
-		success, reason, status, reason, success, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
+		success, reason, status, reason, success, status.Terminal(), id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return RunStatusStamp{}, ErrNotFound

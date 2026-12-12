@@ -817,8 +817,8 @@ func TestCheckoutGC(t *testing.T) {
 			t.Fatalf("CreateRunCheckout: %v", err)
 		}
 		r.Worktree, r.Branch = path, "aether/run-"+string(r.ID)
-		if err := e.db.UpdateRun(ctx, r); err != nil {
-			t.Fatalf("UpdateRun: %v", err)
+		if err := e.db.SetRunCheckout(ctx, r.ID, r.Worktree, r.Branch); err != nil {
+			t.Fatalf("SetRunCheckout: %v", err)
 		}
 		if _, err := e.db.UpdateRunStatus(ctx, r.ID, domain.RunAbandoned, "", "", nil, &finished); err != nil {
 			t.Fatalf("UpdateRunStatus: %v", err)

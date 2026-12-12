@@ -110,7 +110,8 @@ func TestASpareHasNoBranchUntilALaunchNamesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NameRunBranch: %v", err)
 	}
-	if want := strings.Replace(cold, "cold1", "spare1", 1); branch != want {
+	// The cold launch holds the task's name, so the claim takes the id form.
+	if want := cold + "-spare1"; branch != want {
 		t.Fatalf("the claimed branch = %q, want %q, as the cold launch got %q", branch, want, cold)
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != hook {
@@ -148,17 +149,18 @@ func TestASpareHasNoBranchUntilALaunchNamesIt(t *testing.T) {
 	}
 }
 
-// The short name a launch gets may be a branch somebody pushed. The claim
-// then takes the full one and leaves theirs alone.
-func TestNamingASpareTakesTheFullNameWhenTheShortOneIsTaken(t *testing.T) {
+// The name a launch gets may be a branch somebody pushed. The claim then
+// takes it with the session id and leaves theirs alone.
+func TestNamingASpareAddsTheIDWhenTheNameIsTaken(t *testing.T) {
 	e, repo, _ := spareRepo(t)
 	ctx := t.Context()
 	newSpare(t, e, "run-spare1")
-	theirs := runBranch(runBranchPrefix, "Fix login bug", "spare1")
+	names := branchNames(SessionBranchPrefix, "Fix login bug", "run-spare1")
+	theirs := names[0]
 	runCheckoutGit(t, repo, "update-ref", "refs/heads/"+theirs, "refs/heads/main")
 
 	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug")
-	if want := runBranch(runBranchPrefix, "Fix login bug", "run-spare1"); err != nil || branch != want {
+	if want := names[1]; err != nil || branch != want {
 		t.Fatalf("NameRunBranch = %q, %v; want %q", branch, err, want)
 	}
 	if err = e.ReleaseSpareBranch(ctx, "ws1", "run-spare1"); err != nil {
