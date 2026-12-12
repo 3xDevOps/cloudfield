@@ -168,10 +168,15 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	undo := func() error { return os.Remove(s.sidecarPath(run)) }
 	if entry != nil {
 		saving = s.claimEndLocked(entry)
-		startedAt, relaunchedAt := entry.startedAt, entry.relaunchedAt
+		startedAt, relaunchedAt, end := entry.startedAt, entry.relaunchedAt, entry.end
+		// A restart before this step is done finds the end recorded and runs
+		// it, moving the session back to how it ended: this note says why.
+		cut := *end
+		cut.Note = resumeCutNote + "the server restarted"
+		entry.end = &cut
 		entry.starting, entry.endedBefore, entry.relaunchedAt = &startIntent{Step: protocol.SandboxStepSaveEarlier}, endedAs(latest), now
 		undo = func() error {
-			entry.starting, entry.endedBefore, entry.startClaim = nil, nil, nil
+			entry.starting, entry.endedBefore, entry.startClaim, entry.end = nil, nil, nil, end
 			entry.startedAt, entry.relaunchedAt, entry.endDone = startedAt, relaunchedAt, nil
 			close(saving)
 			return s.writeSidecar(entry.sidecar())
@@ -340,9 +345,12 @@ func (s *Scheduler) endResumeAsBefore(ctx context.Context, entry *supervised, ca
 		slog.Warn("scheduler: end the session again after its resume could not remove the sandbox it kept", "run", entry.runID, "error", err)
 	}
 	s.publishSleep(entry)
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote,
-		"Cloudfield could not save and remove the sandbox this session kept, so the session did not resume; resume it to try again: "+cause.Error())
+	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, resumeCutNote+cause.Error())
 }
+
+// resumeCutNote, with the cause, notes a resume whose first step did not
+// save and remove the sandbox the session kept.
+const resumeCutNote = "Cloudfield could not save and remove the sandbox this session kept, so the session did not resume; resume it to try again: "
 
 // goBuild builds the sandbox of entry's session, which a person's resume
 // reopened with none, after that call answered.

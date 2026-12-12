@@ -587,3 +587,50 @@ func TestASandboxThatDidNotStartTakesTheCheckoutItsBuildMade(t *testing.T) {
 		return os.IsNotExist(err)
 	})
 }
+
+// A restart while a resume saves the work of the sandbox an older server
+// kept ends the session again as it was, and says why it did not resume.
+func TestARestartDuringTheSaveOfAKeptSandboxSaysTheResumeDidNotHappen(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "resume cut by a restart")
+	leftByAnOlderServer(t, e, run)
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var held atomic.Bool
+	reached, release := make(chan struct{}), make(chan struct{})
+	e.git.mu.Lock()
+	e.git.commitHook = func(r domain.RunID, _ string) {
+		if r == run.ID && held.CompareAndSwap(false, true) {
+			close(reached)
+			<-release
+		}
+	}
+	e.git.mu.Unlock()
+	t.Cleanup(func() { close(release) })
+	if _, err := s2.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	select {
+	case <-reached:
+	case <-time.After(waitTimeout):
+		t.Fatal("the resume never saved the kept sandbox's work")
+	}
+
+	s3 := e.newScheduler(t, e.rt, newFakePTY())
+	if err := s3.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	s3.drainOne(ctx)
+	waitEnded(t, s3, run.ID)
+	if note := timelineNote(t, sub, run.ID, "did not resume"); !strings.Contains(note, "restarted") {
+		t.Fatalf("the end after the restart notes %q; want it to name the restart", note)
+	}
+	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Status != domain.RunMerged {
+		t.Fatalf("row after the restart's end = %+v, %v; want it merged again", row, err)
+	}
+}
