@@ -753,7 +753,7 @@ func TestEnhancedClaudeRunKeepsAQuestionAskedBeforeItsTurnEndedWithTasksLive(t *
 	e, _ := newACPEnv(t)
 	withCoordination(t, e)
 	sub := e.subscribe(t)
-	run := e.launchClaudeACP(t, "")
+	run := e.launchClaude(t, "", domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
 	waitFor(t, "idle session", func() bool { return e.sched.acp.session(run.ID) != nil })
 	sess := e.sched.acp.session(run.ID)
 	inject := func(text string) {

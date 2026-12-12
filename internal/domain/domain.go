@@ -396,6 +396,8 @@ type LaunchOptions struct {
 	PermissionPromptsClient string
 	// ReservedRunID creates the run under an ID minted beforehand.
 	ReservedRunID RunID
+	// PromptParent supplies the attached parent whose prompt choice a child inherits at launch.
+	PromptParent RunID
 	// Retry marks a launch tried again unasked after the server had no
 	// room for it: it reclaims no disk, and its refusals are counted apart
 	// from first attempts.

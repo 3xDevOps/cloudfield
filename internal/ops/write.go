@@ -48,7 +48,7 @@ type connectorLaunchInput struct {
 	Model           string `json:"model,omitempty"`
 	Children        string `json:"children,omitempty" jsonschema:"may the agent start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
-	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"allow: the agent's permission requests are allowed without asking; default the user's setting"`
+	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
 	SavedDefaults   string `json:"saved_defaults,omitempty" jsonschema:"ignore sends only the given fields"`
 	LinearIssueURL  string `json:"linear_issue_url,omitempty" jsonschema:"https://linear.app/<workspace>/issue/<TEAM>-<number>; default the first such link in task"`
 	accountChoice
@@ -320,11 +320,13 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
 // account, fallback policy, extra repositories, child-run setting,
-// permission tier and Linear issue. An omitted mode or
+// permission tier, launch prompt policy and Linear issue. An omitted mode or
 // model matches any; an omitted account is self, the member's own.
-func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, choices bool) (protocol.Run, bool, error) {
-	// A session's record does not say what its launch chose, so a launch
-	// that chooses is never taken for an earlier one.
+func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
+	choices := slices.Contains(features, protocol.FeatureAutoAllow)
+	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
+	// A session's current setting cannot tell us whether it started
+	// with the same explicit override.
 	if in.Prompts != "" {
 		return protocol.Run{}, false, nil
 	}
@@ -369,6 +371,21 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			// an Enhanced session's record shows no choice until it runs, so one not yet running may hide one.
 			(r.AutoAllow == nil || r.AutoAllow.From != domain.AutoAllowSession) && r.AutoAllowOff != domain.AutoAllowSession &&
 			(!choices || !r.ACP || r.Mode == string(domain.LaunchHeadless) || domain.RunStatus(r.Status).Live()) {
+			// Even with saved_defaults ignored, the server applies the
+			// member's prompt policy. Read it only for a possible match.
+			if defaultsSupported && prompts == "" {
+				var defaults protocol.LaunchDefaultsResult
+				if err := read(ctx, protocol.MethodLaunchDefaultsGet, nil, &defaults); err != nil {
+					return protocol.Run{}, false, fmt.Errorf("check prompt policy for a recent launch: %w", err)
+				}
+				prompts = defaults.PermissionPrompts.State
+				if prompts == "" {
+					return protocol.Run{}, false, nil
+				}
+			}
+			if defaultsSupported && (r.PromptPolicy == protocol.PermissionPromptsAsk) != (prompts == protocol.PermissionPromptsAsk) {
+				continue
+			}
 			return r, true, nil
 		}
 	}
@@ -418,7 +435,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		fingerprint := params
 		fingerprint.Permission = cmp.Or(params.Permission, string(domain.PermissionDefault))
 		params.IdempotencyKey, dup, found, done, err = keyless(info.Member.ID, protocol.MethodRunLaunch, fingerprint, func() (ok bool, err error) {
-			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now(), slices.Contains(info.Features, protocol.FeatureAutoAllow))
+			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now(), info.Features, saved.PermissionPrompts.State)
 			return ok, err
 		})
 		if err != nil {

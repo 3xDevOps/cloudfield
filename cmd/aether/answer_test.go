@@ -255,7 +255,7 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 	if got, want := string(set.params()), `{"run_id":"r1","state":"off","was":"on"}`; got != want {
 		t.Fatalf("run.auto_allow.set params = %s, want %s", got, want)
 	}
-	if got, want := out.String(), "session r1 permission prompts: ask, set on this session\n"; got != want {
+	if got, want := out.String(), "session r1 permission prompts: ask, set on this session\nOnly future Enhanced tool requests change. The agent keeps its launch flags.\n"; got != want {
 		t.Fatalf("printed %q, want %q", got, want)
 	}
 
@@ -263,7 +263,11 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 	if err := setPermissionPrompts(old, &out, "r1", promptStates["allow"]); err == nil || !strings.Contains(err.Error(), "server v0.9.0 has no Always allow") {
 		t.Fatalf("on a server without the feature = %v", err)
 	}
-	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {
+	implicit := protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceDefault, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}
+	if line := promptsLine(implicit); !strings.Contains(line, "always allow by default") || !strings.Contains(line, "shared accounts") || strings.Contains(line, "mem-ada") || !strings.Contains(line, named("cloudfield session set r1 --permission-prompts ask")) {
+		t.Fatalf("implicit allow = %q", line)
+	}
+	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceSettings, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {
 		t.Fatalf("the member setting's line does not say where it is changed: %q", line)
 	}
 	if line := promptsLine(protocol.Run{ID: "r1", AutoAllowOff: domain.AutoAllowSession, AutoAllowLostBy: "mem-bob"}); line != named("ask: always allow was turned off because mem-bob may no longer steer this session; cloudfield session set r1 --permission-prompts allow turns it on") {
@@ -339,7 +343,7 @@ func TestSessionSetPermissionPromptsReplacesAHiddenChoice(t *testing.T) {
 		if tc.refused != (err != nil) || (err != nil && !strings.Contains(err.Error(), conflict.Message)) || !slices.Equal(was, tc.was) {
 			t.Fatalf("--permission-prompts %s on a hidden choice = %v after was %v, want refused %v after was %v", tc.state, err, was, tc.refused, tc.was)
 		}
-		if !tc.refused && out.String() != "session r1 permission prompts: ask, set on this session\n" {
+		if !tc.refused && out.String() != "session r1 permission prompts: ask, set on this session\nOnly future Enhanced tool requests change. The agent keeps its launch flags.\n" {
 			t.Fatalf("--permission-prompts %s printed %q", tc.state, out.String())
 		}
 	}

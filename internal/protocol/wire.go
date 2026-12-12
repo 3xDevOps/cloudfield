@@ -45,6 +45,9 @@ type Run struct {
 	ModelError   string `json:"model_error,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Permission   string `json:"permission"`
+	// PromptPolicy is the launch-time permission setting, independent
+	// of changes to live Enhanced approvals.
+	PromptPolicy string `json:"prompt_policy,omitempty"`
 	// AutoAllow is set while the session's agent permission requests are
 	// answered without a person. LaunchedBy is the member who launched the
 	// session, whose own setting can cover it while they still own it.
@@ -359,6 +362,7 @@ func RunFromDomain(r *domain.Run) Run {
 		ModelError:          r.ModelError,
 		Effort:              r.Effort,
 		Permission:          string(r.Permission),
+		PromptPolicy:        string(r.PromptPolicy),
 		Via:                 r.Via,
 		ACP:                 r.ACP,
 		Status:              string(r.Status),
@@ -645,11 +649,10 @@ type RunLaunchParams struct {
 	Effort string `json:"effort,omitempty"`
 	// Permission is "root", "default" or "isolated"; empty is "default".
 	Permission string `json:"permission,omitempty"`
-	// PermissionPrompts is "ask" or "allow": whether Cloudfield answers
-	// the session's agent permission requests without a person. Empty
-	// follows the caller's own setting. Client is ClientDashboard from a
-	// dashboard and empty otherwise; the server records the kind of client
-	// with the choice.
+	// PermissionPrompts is "ask" or "allow" for ACP tool requests.
+	// Empty follows the caller's setting or the account default.
+	// Client is ClientDashboard from a dashboard and empty otherwise.
+	// The server records the kind of client with the choice.
 	PermissionPrompts string `json:"permission_prompts,omitempty"`
 	Client            string `json:"client,omitempty"`
 	// Empty means the caller's own account.

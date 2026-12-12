@@ -743,19 +743,23 @@ drops it and runs the agent as root. Session snapshots carry `permission`, and
 
 #### Always allow
 
-Auto-allow makes the server answer an Enhanced session's agent permission
-requests `allow_once` without a person. `server.info` lists the `auto-allow`
-feature. An older server drops `always` and asks, and refuses a `run.launch`
-that carries `permission_prompts` or `client` with `-32602`, so a client
-checks the feature before it sends either.
+Auto-allow makes the server answer an Enhanced session's unambiguous ACP tool
+request with `allow_once` without a person. `server.info` lists
+`permission-prompt-defaults` for new Enhanced sessions that default to
+automatic tool approvals on the launcher's own or a shared account, including
+after account fallback. The launcher's setting decides. Older sessions retain
+their recorded behavior. A client checks the feature before relying on the
+new launch default. `auto-allow` remains the feature for the set and answer
+calls below; a server without it drops `always` and asks, and refuses a
+`run.launch` carrying `permission_prompts` or `client` with `-32602`.
 
 | Call | Effect |
 | --- | --- |
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. The server stores an explicit Ask even though an unset preference also asks. Turning it on removes the `off` the caller set on their running top-level sessions; an `off` on a subsession or on a session that is not running stays, and so does one a handoff set or one that ended a choice of theirs when they could no longer steer the session. Each running Enhanced session the setting then decides for gets a note, and turning it off notes each one it decided for. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
-| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. An unset member gets `allow` without `set_at`. Older servers deleted the row on Ask. After upgrade, those members get the new default until they choose Ask again. The server now stores Ask. The change affects future ACP cards of running sessions, not their native flags. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask leaves eligible ACP tool requests for a person; native launch settings are unchanged. Omitted, a new session uses the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
   permission request to use a tool. With a sudo request, a question, a link
@@ -780,13 +784,15 @@ checks the feature before it sends either.
   needing its `control` scope; it cannot call `run.auto_allow.set` or
   `member.permission_prompts.set`.
 - `"state":"on"` and `always` need a running Enhanced session (`-32002`
-  otherwise). `permission_prompts` is `-32602` on a Background launch, which
-  never asks a person, and `allow` is `-32602` on a Standard one, which asks
-  in its own terminal.
+  otherwise). A launch accepts `permission_prompts` in every mode. A live
+  `run.auto_allow.set` changes only future ACP cards, not native flags or
+  requests already waiting. Standard has no Cloudfield tool approval layer.
+  Background over ACP uses a unique `allow_once` or refuses by default.
+  With `ask` eligible requests wait in **Needs you** for a person. Non-ACP
+  Background has no Cloudfield tool approval layer.
 - A session's own tools cannot reach any of these methods, and `child.start`
-  refuses `permission_prompts`: an Enhanced subsession follows its parent. A
-  Background subsession, like every Background session, never asks a person
-  whatever its parent's choice
+  refuses `permission_prompts`. A subsession inherits the parent's choice
+  at launch
   ([Modes](harnesses.md#modes-and-what-the-session-container-does)).
 
 Which choice covers a session is resolved when a request arrives: the
@@ -836,10 +842,19 @@ session's own `off` keeps this one asking. `auto_allow_lost_by` is the
 member whose choice ended because they may no longer steer the session,
 while that `off` is the session's own. Only turning the session on removes
 it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
+`prompt_policy` records the launch-time Cloudfield answer choice, independent
+of live changes and native launch settings. A session from before the upgrade
+omits it. When the agent refuses its bypass mode or switches away from it, the implicit default
+stops and `auto_allow` is absent until that mode returns or someone explicitly
+turns Always allow on. An active implicit default appears as
+`auto_allow.from: "member"` with `source: "default"` on the launcher's own or a
+shared account. Account fallback does not change the launcher's choice.
+Custom command definitions receive no new implicit automatic answers.
 `launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
-`launch.defaults.get` returns the caller's setting as `permission_prompts`.
+`launch.defaults.get` returns the caller's setting as `permission_prompts`;
+implicit `allow` has no `set_at`.
 Each change is a `note` on the session's timeline, written after the change
 is saved, so a call that returns a note error still took effect. So is each
 automatic answer, which is not given when its note cannot be written, with

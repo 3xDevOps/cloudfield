@@ -285,6 +285,8 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 	switch {
 	case run.MemberID != launch.MemberID || run.Account() != launch.Account():
 		return nil, nil, nil, "another member or account"
+	case run.PromptPolicy != launch.PromptPolicy:
+		return nil, nil, nil, "another permission prompt setting"
 	case run.WorkspaceID != launch.WorkspaceID:
 		return nil, nil, nil, "another workspace"
 	case run.Harness != launch.Harness || run.Mode != launch.Mode:

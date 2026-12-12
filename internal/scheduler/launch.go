@@ -1153,6 +1153,10 @@ func (s *Scheduler) noteLaunchChoice(ctx context.Context, run *domain.Run, membe
 	if opts.PermissionPrompts == "" {
 		return
 	}
+	if run.Mode != domain.LaunchACP {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, member, events.TimelineNote, "launched with permission prompts set to "+string(opts.PermissionPrompts))
+		return
+	}
 	word := "off: its permission requests wait for a person"
 	if opts.PermissionPrompts == domain.PermissionPromptsAllow {
 		word = "on for this session and the sessions under it"

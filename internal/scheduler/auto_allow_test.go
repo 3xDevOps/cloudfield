@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -680,4 +683,131 @@ func TestASweepGoesOnPastASessionItCannotJudge(t *testing.T) {
 	if !e.ended(t, good, e.bob.ID) {
 		t.Fatal("the sweep stopped before the session after the one it could not judge")
 	}
+}
+
+func (e *testEnv) waitToolPermission(t *testing.T, id domain.RunID) acphost.Request {
+	t.Helper()
+	var pending []acphost.Request
+	waitFor(t, "a tool permission request in Needs you", func() bool {
+		pending = e.sched.ACPPending(id)
+		row, err := e.db.GetRun(t.Context(), id)
+		return err == nil && row.Activity == domain.ActivityNeedsYou && len(pending) == 1 && pending[0].Kind == acphost.RequestPermission
+	})
+	return pending[0]
+}
+
+func TestShippedSessionPromptDefaults(t *testing.T) {
+	e, _ := newACPEnv(t)
+	ctx := t.Context()
+	launch := func(opts domain.LaunchOptions) *domain.Run {
+		t.Helper()
+		run := e.launchClaude(t, acpmock.PromptAskPermission, opts)
+		e.opened(t, run.ID)
+		return run
+	}
+	asks := func(run *domain.Run, mode string) {
+		t.Helper()
+		e.waitToolPermission(t, run.ID)
+		if got := e.sched.acp.session(run.ID).State().Mode; got != mode {
+			t.Fatalf("agent mode %q, want %q", got, mode)
+		}
+	}
+
+	run := launch(domain.LaunchOptions{})
+	waitItems(t, e.sched, run.ID, "automatic tool answer", assistantSaid("permission: allow"))
+	if choice, err := e.db.RunAutoAllow(ctx, run.ID); err != nil || !choice.On || choice.Source != domain.AutoAllowSourceDefault {
+		t.Fatalf("new session choice %+v, error %v", choice, err)
+	}
+	if err := e.sched.acp.session(run.ID).SetMode(ctx, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskPermission}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	asks(run, "default")
+
+	ask := launch(domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	asks(ask, "bypassPermissions")
+	if policy, err := e.sched.launchPrompts(ctx, e.member.ID, "omp", domain.LaunchOptions{PromptParent: ask.ID}); err != nil || policy != domain.PermissionPromptsAsk {
+		t.Fatalf("subsession policy %q, error %v", policy, err)
+	}
+	if err := e.db.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: e.member.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	asks(launch(domain.LaunchOptions{}), "bypassPermissions")
+	override := launch(domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAllow, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	waitItems(t, e.sched, override.ID, "explicit launch allow", assistantSaid("permission: allow"))
+}
+
+func TestBackgroundAskWaitsForOneToolAnswer(t *testing.T) {
+	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, acpmock.PromptAskPermission, enhancedAgent, domain.LaunchHeadless,
+		domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := e.waitToolPermission(t, run.ID)
+	if err := e.sched.ACPAnswer(run.ID, request.ID, "reject", nil); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
+}
+
+func TestAskLaunchDoesNotClaimSpareWithAnotherPolicy(t *testing.T) {
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	run := e.launchClaude(t, "say pong", domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	if run.ID == spare || run.PromptPolicy != domain.PermissionPromptsAsk {
+		t.Fatalf("ask launch %s, policy %q, allow spare %s", run.ID, run.PromptPolicy, spare)
+	}
+}
+
+func TestAskLaunchKeepsNativePermissions(t *testing.T) {
+	e := newTestEnv(t, nil)
+	opts := domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI}
+	launch := func(agent string, mode domain.LaunchMode) *fakeContainer {
+		t.Helper()
+		run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "write a file", agent, mode, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.ACP || run.PromptPolicy != domain.PermissionPromptsAsk {
+			t.Fatalf("%s %s: ACP %t, policy %q", agent, mode, run.ACP, run.PromptPolicy)
+		}
+		return e.rt.byName(string(run.ID))
+	}
+	for _, mode := range []domain.LaunchMode{domain.LaunchTUI, domain.LaunchHeadless} {
+		spec := launch("copilot", mode).spec
+		if !slices.Contains(spec.Command, "--allow-all") || spec.Env["COPILOT_ALLOW_ALL"] != "true" {
+			t.Errorf("%s Copilot lost --allow-all or COPILOT_ALLOW_ALL=true", mode)
+		}
+		if got := launch("opencode", mode).spec.Env["OPENCODE_CONFIG_CONTENT"]; got != `{"permission":"allow"}` {
+			t.Errorf("%s OPENCODE_CONFIG_CONTENT = %q", mode, got)
+		}
+	}
+}
+
+func TestStandardAskCarriesIntoEnhanced(t *testing.T) {
+	e := newSwitchEnv(t)
+	ctx := t.Context()
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchTUI,
+		domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sup.run = run.ID
+	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "tui-session"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.SwitchMode(ctx, run.ID, e.member.ID, domain.LaunchACP, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	if argv := e.rt.all()[0].argv; !slices.Contains(argv, "--auto-approve") {
+		t.Fatalf("ACP command %q lacks --auto-approve", argv)
+	}
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskPermission}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.waitToolPermission(t, run.ID)
 }
