@@ -32,7 +32,9 @@ func ompSideInput(items []acphost.Item, question string, history []SideExchange)
 	var chat []message
 	left := maxBytes
 	for _, item := range slices.Backward(items) {
-		if item.Kind == acphost.KindReset || left <= 0 {
+		// Standard may have started a different conversation. Restoring
+		// that conversation successfully does not emit a reset.
+		if left <= 0 || item.Kind == acphost.KindReset || item.Notice != nil && item.Notice.Title == switchedFromStandard {
 			break
 		}
 		m := item.Message

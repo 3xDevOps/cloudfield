@@ -550,8 +550,10 @@ catalogue (`agent.list`) has `side_questions`, also while the session sleeps or
 starts. Claude Code and oh-my-pi answer them. Claude Code reads its saved
 conversation through the Enhanced adapter, even when there is no standalone
 `claude` on `PATH`. oh-my-pi answers from recent Chat text and earlier side
-answers, not tool output or attachments. It needs an `omp` with the `btw`
-RPC command (18.6.3 or newer). Both run a second CLI in the session's sandbox.
+answers, not tool output or attachments. It needs oh-my-pi 19.2.0 or newer
+so that `--no-tools` also keeps MCP servers from starting. To update it,
+run `omp update` in your environment. Both agents run a second CLI in the
+session's sandbox.
 
 ## Permissions and input
 

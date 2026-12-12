@@ -36,6 +36,10 @@ func main() {
 			return
 		}
 	case "omp":
+		if slices.Contains(os.Args, "--version") {
+			fmt.Println("omp/19.5.1")
+			return
+		}
 		if slices.Contains(os.Args, "--mode=rpc") {
 			acpmock.ServeOMPSideQuestion(os.Stdin, os.Stdout)
 			return

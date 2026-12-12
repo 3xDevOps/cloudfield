@@ -78,7 +78,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, questi
 	if !ok {
 		return "", fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
 	}
-	model := run.Model
+	model, effort := run.Model, run.Effort
 	var prompt []byte
 	if profile.Name == "omp" {
 		if session := s.acp.session(id); session != nil {
@@ -86,6 +86,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, questi
 				return "", errors.New("the agent's conversation changed before the side question could be asked")
 			}
 			model = cmp.Or(session.Model(), model)
+			effort = cmp.Or(session.Effort(), effort)
 		}
 		prompt, err = s.ompSidePrompt(id, question, history)
 		if err != nil {
@@ -93,7 +94,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, questi
 		}
 	}
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
-		Argv:       profile.SideQuestionCommand(run.HarnessSessionID, model, run.Effort),
+		Argv:       profile.SideQuestionCommand(run.HarnessSessionID, model, effort),
 		WorkingDir: s.cfg.WorktreeMount, Env: slices.Clone(enhancedExecEnv), CreationKey: "side-" + rand.Text(),
 	})
 	if err != nil {

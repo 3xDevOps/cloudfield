@@ -50,6 +50,9 @@ func TestOMPSideQuestionBesideAWorkingAgent(t *testing.T) {
 	side.mu.Lock()
 	defer side.mu.Unlock()
 	argv := side.specs[0].Argv
+	if !slices.Contains(argv, "--thinking=high") {
+		t.Fatalf("side CLI did not take the agent's live thinking level: %q", argv)
+	}
 	if !slices.Contains(argv, "--no-session") || !slices.Contains(argv, "--no-tools") || strings.Contains(strings.Join(argv, " "), conversation) || !side.execs[0].exited() {
 		t.Fatalf("want a separate tool-free CLI that has stopped; got %q", argv)
 	}
@@ -60,6 +63,8 @@ func TestOMPSideInputKeepsOnlyRecentMainChat(t *testing.T) {
 	items := []acphost.Item{
 		{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "earlier conversation"}},
 		{Kind: acphost.KindReset},
+		{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "before a new Standard conversation"}},
+		{Kind: acphost.KindNotice, Notice: &acphost.Notice{Title: "Switched from Standard"}},
 		{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "build it"}},
 		{Kind: acphost.KindThought, Message: &acphost.Message{Text: "thinking"}},
 		{Kind: acphost.KindMessage, Message: &acphost.Message{ParentID: "subagent", Text: "not the main agent"}},

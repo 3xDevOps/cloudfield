@@ -233,6 +233,34 @@ mkdir -p "$dir" && printf '{"version":"%s"}' "${last##*@}" > "$dir/package.json"
 	}
 }
 
+func TestOMPSideQuestionRequiresToolFreeRPC(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("agents run in Linux sandboxes")
+	}
+	p, _ := Lookup("omp")
+	bin := t.TempDir()
+	stub := `#!/bin/sh
+if [ "$1" = --version ]; then echo "omp/$VERSION"; exit; fi
+case " $* " in *" --mode=rpc --no-session --no-tools "*) echo started;; esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "omp"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"18.20.3", "19.1.9", "unknown", "19.2.0", "19.5.1"} {
+		argv := p.SideQuestionCommand("s1", "", "")
+		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "VERSION=" + version}
+		out, err := cmd.CombinedOutput()
+		if version == "19.2.0" || version == "19.5.1" {
+			if err != nil || string(out) != "started\n" {
+				t.Errorf("omp %s: %s, %v", version, out, err)
+			}
+		} else if err == nil || !strings.Contains(string(out), "omp update") {
+			t.Errorf("omp %s: %s, %v; wanted refusal before starting RPC", version, out, err)
+		}
+	}
+}
+
 func TestSideQuestionUsesTheEnhancedClaudeCLI(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("adapters run in Linux containers")
