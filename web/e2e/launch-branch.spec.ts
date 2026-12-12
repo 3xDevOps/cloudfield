@@ -29,5 +29,7 @@ test('a protected branch name is refused in the server\'s words and a free one i
   const response = await answered
   expect(response.request().postDataJSON()).toMatchObject({ branch: 'fix/Login-redirect' })
   const result = await response.json()
-  if (result.run) expect(result.run.branch).toBe('fix/Login-redirect')
+  expect(response.ok(), JSON.stringify(result)).toBe(true)
+  if (result.waiting) expect(result.waiting.state).toBe('waiting')
+  else expect(result.run).toMatchObject({ branch: 'fix/Login-redirect', branch_source: 'launch' })
 })
