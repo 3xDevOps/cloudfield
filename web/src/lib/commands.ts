@@ -40,6 +40,7 @@ import { runLabel } from '@/lib/status'
 import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { exporting, exportSession } from '@/lib/session-export'
+import { shellQuote } from '@/lib/shell'
 import { sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
 import { dismissOnIdentityChange } from '@/components/failure'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
@@ -626,7 +627,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       report: (result) => {
         const pull = result as PullResult
         if (pull.current) return [`Pulled ${pull.branch}, the branch you are on`]
-        const command = `git switch ${pull.branch}`
+        const command = `git switch ${shellQuote(pull.branch)}`
         return [`Pulled ${pull.branch}`, {
           duration: 10_000,
           action: cap.hasLocal('pull.switch') ? { label: 'Switch to it', onClick: () => void switchToPull(id, pull) } : undefined,

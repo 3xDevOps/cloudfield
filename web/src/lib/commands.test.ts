@@ -171,3 +171,29 @@ describe('Resume', () => {
     expect(body('release', retained)).toContain('cannot be reopened')
   })
 })
+
+describe('Pull branch', () => {
+  const cap = { hasMethod: () => true, hasLocal: () => true, hasWS: () => true }
+  const copied = async (branch: string) => {
+    const writeText = vi.fn(async (_text: string) => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const pull = runCommands({ run: toRecord(run({ last_commit: 'a'.repeat(40) })), paused: false, cap, members: {}, self: { id: alice.id, role: 'admin' } })
+      .find((command) => command.id === 'pull')
+    const [, options] = pull!.report!({ branch, ref: `refs/remotes/aether/${branch}`, output: '', current: false, dirty: false })
+    ;(options?.cancel as unknown as { onClick: () => void }).onClick()
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    return writeText.mock.calls[0]![0]
+  }
+
+  it('copies a plain branch name as it is', async () => {
+    expect(await copied('cloudfield/fix-login')).toBe('git switch cloudfield/fix-login')
+  })
+
+  it.each([
+    ["Team/O'Brien", `git switch 'Team/O'\\''Brien'`],
+    ['a;b$(c)', `git switch 'a;b$(c)'`],
+  ])('quotes the branch name %j in the copied command', async (branch, want) => {
+    expect(await copied(branch)).toBe(want)
+  })
+})

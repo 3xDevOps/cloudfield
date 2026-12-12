@@ -3,6 +3,7 @@ import { CopyableCommand } from '@/components/copyable-command'
 import { CodeBlock } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { shellQuote } from '@/lib/shell'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -54,8 +55,8 @@ export function ReviewCommands({ run }: { run: RunRecord }) {
     <section aria-label="Review locally" className="grid min-w-0 gap-2">
       {run.branch && (
         <>
-          <CopyableCommand command={`git log --oneline ${tracking}`} />
-          <CopyableCommand command={`git diff ${base.slice(0, 8) || 'main'}...${tracking}`} />
+          <CopyableCommand command={`git log --oneline ${shellQuote(tracking)}`} />
+          <CopyableCommand command={`git diff ${shellQuote(`${base.slice(0, 8) || 'main'}...${tracking}`)}`} />
         </>
       )}
       {pulled && (
