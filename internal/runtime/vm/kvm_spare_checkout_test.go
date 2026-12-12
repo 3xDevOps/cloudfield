@@ -52,7 +52,7 @@ func TestKVMASpareCheckoutGetsItsBranchAtTheClaim(t *testing.T) {
 	}
 	before := offered()
 
-	checkout, made, err := h.git.CreateSpareCheckoutAt(ctx, ws, run, base, "main", "", false)
+	checkout, made, err := h.git.CreateSpareCheckoutAt(ctx, ws, run, base, "main", domain.DefaultBranchPrefix, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestKVMASpareCheckoutGetsItsBranchAtTheClaim(t *testing.T) {
 		t.Fatalf("a fetch is offered, after the spare published:\n%s\nwant what it was offered before:\n%s", got, before)
 	}
 
-	branch, err := h.git.NameRunBranch(ctx, run, "Fix login bug", "")
+	branch, err := h.git.NameRunBranch(ctx, run, domain.DefaultBranchPrefix, "Fix login bug", "")
 	if err != nil {
 		t.Fatal(err)
 	}

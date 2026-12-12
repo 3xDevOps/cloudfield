@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -50,10 +52,18 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if cerr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{Workspace: id}); cerr != nil {
 		return nil, checkError(protocol.MethodWorkspaceSettings, cerr)
 	}
+	if p.BranchPrefix != nil {
+		if err = s.cfg.Git.CheckBranchPrefix(ctx, id, *p.BranchPrefix); errors.Is(err, gitengine.ErrBranchPrefix) {
+			return nil, invalidParams(strings.TrimPrefix(err.Error(), "gitengine: "))
+		} else if err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	others := p.Questions != nil || p.Knowledge != nil || p.BranchPrefix != nil
 	var keys map[string]json.RawMessage
 	_ = json.Unmarshal(params, &keys)
-	if _, steer := keys["steer_others"]; !steer && (p.Questions != nil || p.Knowledge != nil) {
-		return s.workspaceSwitches(ctx, member, id, p.Questions, p.Knowledge)
+	if _, steer := keys["steer_others"]; !steer && others {
+		return s.workspaceSwitches(ctx, member, id, p)
 	}
 
 	var workspaceRuns []*domain.Run
@@ -97,8 +107,8 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
 		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
-	if p.Questions != nil || p.Knowledge != nil {
-		if _, perr := s.workspaceSwitches(ctx, member, id, p.Questions, p.Knowledge); perr != nil {
+	if others {
+		if _, perr := s.workspaceSwitches(ctx, member, id, p); perr != nil {
 			return nil, perr
 		}
 	}
@@ -122,18 +132,18 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 }
 
 // workspaceSwitches turns each of a workspace's questions and knowledge
-// switches that the request sets on or off, and notes each in the
-// workspace timeline.
-func (s *Server) workspaceSwitches(ctx context.Context, member domain.MemberID, id domain.WorkspaceID, questions, knowledge *bool) (any, *protocol.Error) {
+// switches that p sets on or off, sets its branch prefix when p does, and
+// notes each in the workspace timeline.
+func (s *Server) workspaceSwitches(ctx context.Context, member domain.MemberID, id domain.WorkspaceID, p protocol.WorkspaceSettingsParams) (any, *protocol.Error) {
 	for _, sw := range []struct {
 		name string
 		on   *bool
 		set  func(context.Context, domain.WorkspaceID, bool) error
 	}{
-		{"questions", questions, func(ctx context.Context, id domain.WorkspaceID, on bool) error {
+		{"questions", p.Questions, func(ctx context.Context, id domain.WorkspaceID, on bool) error {
 			return s.cfg.Store.SetWorkspaceQuestions(ctx, id, on, member)
 		}},
-		{"knowledge", knowledge, s.cfg.Store.SetWorkspaceKnowledge},
+		{"knowledge", p.Knowledge, s.cfg.Store.SetWorkspaceKnowledge},
 	} {
 		if sw.on == nil {
 			continue
@@ -152,6 +162,16 @@ func (s *Server) workspaceSwitches(ctx context.Context, member domain.MemberID, 
 			WorkspaceID: id,
 			ActorID:     member,
 			Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: "workspace settings: " + sw.name + " set to " + state},
+		})
+	}
+	if p.BranchPrefix != nil {
+		if err := s.cfg.Store.SetWorkspaceBranchPrefix(ctx, id, *p.BranchPrefix); err != nil {
+			return nil, rpcError(err)
+		}
+		_, _ = s.cfg.Bus.Publish(ctx, events.Event{
+			WorkspaceID: id,
+			ActorID:     member,
+			Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: fmt.Sprintf("workspace settings: branch_prefix set to %q", *p.BranchPrefix)},
 		})
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)

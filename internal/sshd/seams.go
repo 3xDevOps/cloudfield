@@ -21,6 +21,9 @@ import (
 type GitTransport interface {
 	UploadPack(ctx context.Context, ws domain.WorkspaceID, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error)
 	ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error)
+	// CheckBranchPrefix is why ws's sessions cannot take prefix for their
+	// branch names, wrapping gitengine.ErrBranchPrefix, or nil.
+	CheckBranchPrefix(ctx context.Context, ws domain.WorkspaceID, prefix string) error
 }
 
 // VMSync serves the live overlay of a checkout that lives in its session's

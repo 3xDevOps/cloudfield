@@ -264,6 +264,10 @@ type Workspace struct {
 	// Knowledge is the knowledge switch (docs/knowledge.md), sent only when
 	// on until Release 1 of the knowledge layer is switched on.
 	Knowledge bool `json:"knowledge,omitempty"`
+	// BranchPrefix starts the branch names Cloudfield gives the workspace's
+	// new sessions; "" names them at the top level. Absent from a server
+	// without the setting.
+	BranchPrefix *string `json:"branch_prefix,omitempty"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
 	Role      string `json:"role,omitempty"`
@@ -436,6 +440,7 @@ func WorkspaceFromDomain(w *domain.Workspace) Workspace {
 		OwnerMemberID: string(w.OwnerID),
 		Questions:     w.Questions,
 		Knowledge:     w.Knowledge,
+		BranchPrefix:  &w.BranchPrefix,
 		CreatedAt:     rfc3339(w.CreatedAt),
 	}
 }
@@ -1015,13 +1020,17 @@ type RunSeenParams struct {
 // workspace's questions on or off; a request that sets it and has no
 // steer_others key changes only questions. Knowledge works the same way
 // for the knowledge switch, which no help text or dashboard control names
-// until Release 1 of the knowledge layer is on (docs/knowledge.md). A
-// request with none of the three keys sets steer_others to "".
+// until Release 1 of the knowledge layer is on (docs/knowledge.md).
+// BranchPrefix, when set, is the prefix of the branch names the
+// workspace's new sessions get, "" for none; it works the same way, and a
+// prefix the server refuses changes nothing. A request with none of the
+// four keys sets steer_others to "".
 type WorkspaceSettingsParams struct {
-	WorkspaceID string  `json:"workspace_id"`
-	SteerOthers *string `json:"steer_others,omitempty"`
-	Questions   *bool   `json:"questions,omitempty"`
-	Knowledge   *bool   `json:"knowledge,omitempty"`
+	WorkspaceID  string  `json:"workspace_id"`
+	SteerOthers  *string `json:"steer_others,omitempty"`
+	Questions    *bool   `json:"questions,omitempty"`
+	Knowledge    *bool   `json:"knowledge,omitempty"`
+	BranchPrefix *string `json:"branch_prefix,omitempty"`
 }
 
 type WorkspaceSettingsResult struct {

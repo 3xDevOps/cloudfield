@@ -96,10 +96,10 @@ func TestNamingASpareMarksItsBranch(t *testing.T) {
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
-	if _, _, err := e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", "", false); err != nil {
+	if _, _, err := e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", domain.DefaultBranchPrefix, "", false); err != nil {
 		t.Fatal(err)
 	}
-	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug", "")
+	branch, err := e.NameRunBranch(ctx, "run-spare1", domain.DefaultBranchPrefix, "Fix login bug", "")
 	if err != nil {
 		t.Fatal(err)
 	}

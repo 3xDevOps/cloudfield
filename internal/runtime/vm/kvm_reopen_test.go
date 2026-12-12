@@ -121,7 +121,7 @@ func TestKVMAReopenedSessionBootsEachRepositoryAtItsTip(t *testing.T) {
 		r := &repos[i]
 		r.base = h.workspace(t, r.ws, 10)
 		var err error
-		if checkouts[i], r.branch, err = h.git.CreateRunCheckoutAt(ctx, r.ws, r.key, r.base, "main", "a task", "", false); err != nil {
+		if checkouts[i], r.branch, err = h.git.CreateRunCheckoutAt(ctx, r.ws, r.key, r.base, "main", domain.DefaultBranchPrefix, "a task", "", false); err != nil {
 			t.Fatal(err)
 		}
 	}

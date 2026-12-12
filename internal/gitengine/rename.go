@@ -49,6 +49,8 @@ func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch st
 		return "it is the branch a session VM's checkout is prepared on"
 	case strings.HasPrefix(branch, PreparedBranch+"/"):
 		return "it starts with " + PreparedBranch + "/, which nests with the branch a session VM's checkout is prepared on"
+	case strings.HasPrefix(branch, "refs/"):
+		return "it starts with refs/"
 	case baseBranch != "" && branch == baseBranch:
 		return "it is the session's base branch"
 	}
@@ -64,7 +66,8 @@ func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch st
 // RenameRunBranch moves the branch of session run to the first of
 // prefix+name, then with the session's short id, then with its full id,
 // that no ref of the workspace holds, at the tip the branch is at, and
-// returns the new name. name is normalized by NormalizeBranchName.
+// returns the new name. name is normalized by NormalizeBranchName; a
+// prefix the repository cannot hold gives way as at launch (runPrefix).
 //
 // One ref transaction creates the new branch and deletes the old one at
 // that tip, each with its owned marker, so the old branch is never
@@ -93,11 +96,8 @@ func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, 
 	if meta, err = e.settleRename(ctx, run, meta, repo); err != nil {
 		return "", err
 	}
-	// As at launch: a branch named cloudfield leaves no room for cloudfield/.
-	if prefix == SessionBranchPrefix {
-		if prefix, err = e.runPrefix(ctx, repo); err != nil {
-			return "", err
-		}
+	if prefix, err = e.runPrefix(ctx, repo, prefix); err != nil {
+		return "", err
 	}
 	old := meta.Branch
 	candidates := []string{prefix + name, prefix + name + "-" + shortID(run), prefix + name + "-" + string(run)}

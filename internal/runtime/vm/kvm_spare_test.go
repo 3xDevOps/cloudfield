@@ -30,7 +30,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	repo := filepath.Join(h.repos, string(ws)+".git")
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), key) })
-	checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, key, base, "main", "", false)
+	checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, key, base, "main", domain.DefaultBranchPrefix, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	advanced := time.Since(began) - resumed
-	branch, err := h.git.NameRunBranch(t.Context(), key, "a task", "")
+	branch, err := h.git.NameRunBranch(t.Context(), key, domain.DefaultBranchPrefix, "a task", "")
 	if err != nil {
 		t.Fatal(err)
 	}

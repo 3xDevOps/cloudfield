@@ -3614,6 +3614,12 @@ UPDATE runs SET reason = closed || substr(reason, length(retained) + 1) FROM rew
 WHERE status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted')
 	AND (reason = retained OR substr(reason, 1, length(retained) + 2) = retained || '; ');
 `,
+	// v164: the prefix of the branch names Cloudfield gives a workspace's
+	// sessions (store/sqlite.go): NULL until an admin sets one, which reads
+	// as domain.DefaultBranchPrefix; '' names them at the top level.
+	`
+ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

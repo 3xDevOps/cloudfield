@@ -47,14 +47,19 @@ func (e *Engine) launchBranchName(ctx context.Context, name string) (string, err
 
 // runBranchNames are the names a new session's branch in repo may take, in
 // the order it tries them: named alone when a person gave one at launch,
-// else the names of task (branchNames).
-func (e *Engine) runBranchNames(ctx context.Context, repo, baseBranch string, run domain.RunID, task, named string) ([]string, error) {
+// else the names of task under prefix (branchNames), the first left out
+// when it is reserved, as main is with no prefix.
+func (e *Engine) runBranchNames(ctx context.Context, repo, baseBranch, prefix string, run domain.RunID, task, named string) ([]string, error) {
 	if named == "" {
-		prefix, err := e.runPrefix(ctx, repo)
+		usable, err := e.runPrefix(ctx, repo, prefix)
 		if err != nil {
 			return nil, err
 		}
-		return branchNames(prefix, task, run), nil
+		names := branchNames(usable, task, run)
+		if e.reservedBranch(ctx, repo, names[0], baseBranch) != "" {
+			names = names[1:]
+		}
+		return names, nil
 	}
 	name, err := e.launchBranchName(ctx, named)
 	if err != nil {
@@ -89,7 +94,7 @@ func (e *Engine) CheckLaunchBranch(ctx context.Context, ws domain.WorkspaceID, b
 	if err != nil {
 		return "", err
 	}
-	names, err := e.runBranchNames(ctx, repo, baseBranch, "", "", name)
+	names, err := e.runBranchNames(ctx, repo, baseBranch, "", "", "", name)
 	if err != nil {
 		return "", err
 	}
@@ -100,5 +105,5 @@ func (e *Engine) CheckLaunchBranch(ctx context.Context, ws domain.WorkspaceID, b
 // branch, as a person gave it at launch: exactly that name, or an error
 // wrapping ErrBranchName that says why not.
 func (e *Engine) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (checkoutPath, made string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", branch, origin, copyObjects, false)
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", "", branch, origin, copyObjects, false)
 }

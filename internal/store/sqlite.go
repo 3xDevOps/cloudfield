@@ -266,7 +266,7 @@ func (d *DB) CreateWorkspace(ctx context.Context, w *domain.Workspace) error {
 	} else if n == 0 {
 		return fmt.Errorf("store: create workspace: %w: %s is not an approved admin or super admin", ErrConflict, w.OwnerID)
 	}
-	w.ID, w.CreatedAt, w.Environment, w.BaseBranch, w.Questions = domain.WorkspaceID(id), ts, envDef, baseBranch, true
+	w.ID, w.CreatedAt, w.Environment, w.BaseBranch, w.Questions, w.BranchPrefix = domain.WorkspaceID(id), ts, envDef, baseBranch, true, domain.DefaultBranchPrefix
 	return nil
 }
 
@@ -275,8 +275,9 @@ func scanWorkspace(row interface{ Scan(...any) error }) (*domain.Workspace, erro
 		w           domain.Workspace
 		environment string
 		createdAt   int64
+		prefix      sql.NullString
 	)
-	if err := row.Scan(&w.ID, &w.Name, &createdAt, &environment, &w.BaseBranch, &w.SteerOthers, &w.Origin, &w.OwnerID, &w.Questions, &w.Knowledge); err != nil {
+	if err := row.Scan(&w.ID, &w.Name, &createdAt, &environment, &w.BaseBranch, &w.SteerOthers, &w.Origin, &w.OwnerID, &w.Questions, &w.Knowledge, &prefix); err != nil {
 		return nil, err
 	}
 	if environment != "" && environment != "{}" {
@@ -284,11 +285,15 @@ func scanWorkspace(row interface{ Scan(...any) error }) (*domain.Workspace, erro
 			return nil, fmt.Errorf("store: decode workspace environment: %w", err)
 		}
 	}
+	w.BranchPrefix = domain.DefaultBranchPrefix
+	if prefix.Valid {
+		w.BranchPrefix = prefix.String
+	}
 	w.CreatedAt = decodeTime(createdAt)
 	return &w, nil
 }
 
-const workspaceCols = `id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id, questions, knowledge`
+const workspaceCols = `id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id, questions, knowledge, branch_prefix`
 
 func (d *DB) GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
 	w, err := scanWorkspace(d.db.QueryRowContext(ctx,
@@ -355,6 +360,16 @@ func (d *DB) SetWorkspaceKnowledge(ctx context.Context, id domain.WorkspaceID, o
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET knowledge = ? WHERE id = ?`, on, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: set workspace knowledge: %w", err)
+	}
+	return err
+}
+
+// SetWorkspaceBranchPrefix sets the prefix of the workspace's new session
+// branch names; gitengine.Engine.CheckBranchPrefix is what checks it.
+func (d *DB) SetWorkspaceBranchPrefix(ctx context.Context, id domain.WorkspaceID, prefix string) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET branch_prefix = ? WHERE id = ?`, prefix, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set workspace branch prefix: %w", err)
 	}
 	return err
 }

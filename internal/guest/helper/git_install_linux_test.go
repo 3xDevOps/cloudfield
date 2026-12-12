@@ -41,7 +41,7 @@ func TestOnlyASparesSwitchStoresItsObjectsLooseThenSyncsItsCheckout(t *testing.T
 	}
 
 	const spare = domain.RunID("ses2")
-	_, branch, err := p.host.CreateSpareCheckoutAt(ctx, testWorkspace, spare, p.base, "main", "", false)
+	_, branch, err := p.host.CreateSpareCheckoutAt(ctx, testWorkspace, spare, p.base, "main", domain.DefaultBranchPrefix, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

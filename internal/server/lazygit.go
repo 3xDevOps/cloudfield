@@ -32,11 +32,11 @@ func (g lazyGit) ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin i
 	return g.Engine.ReceivePack(ctx, ws, stdin, stdout, stderr)
 }
 
-func (g lazyGit) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (string, string, error) {
+func (g lazyGit) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, task, origin string, copyObjects bool) (string, string, error) {
 	if _, err := g.InitWorkspaceRepo(ctx, ws); err != nil {
 		return "", "", err
 	}
-	return g.Engine.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, task, origin, copyObjects)
+	return g.Engine.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, prefix, task, origin, copyObjects)
 }
 
 func (g lazyGit) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (string, string, error) {

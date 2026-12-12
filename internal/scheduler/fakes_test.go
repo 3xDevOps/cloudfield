@@ -834,10 +834,12 @@ type fakeGit struct {
 	// historyErr fails RemoveRunHistory.
 	historyErr error
 	// released are the spares ReleaseSpareBranch released, after
-	// releaseHook ran, and nameErr fails NameRunBranch.
+	// releaseHook ran, and nameErr fails NameRunBranch. prefixes are the
+	// prefixes CreateSpareCheckoutAt and NameRunBranch were given.
 	released      []domain.RunID
 	releaseHook   func(run domain.RunID)
 	nameErr       error
+	prefixes      []string
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
 	kept          map[domain.RunID]int
@@ -897,15 +899,18 @@ func (g *fakeGit) checkoutPath(run domain.RunID) string {
 }
 
 func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseBranch, task, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin, false)
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, "", task, origin, false)
 }
 
-func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, origin string, copyObjects bool) (string, string, error) {
+	g.mu.Lock()
+	g.prefixes = append(g.prefixes, "spare "+prefix)
+	g.mu.Unlock()
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, prefix, "", origin, copyObjects)
 }
 
 func (g *fakeGit) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (string, string, error) {
-	checkout, _, err := g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
+	checkout, _, err := g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", "", origin, copyObjects)
 	if err != nil {
 		return "", "", err
 	}
@@ -949,9 +954,10 @@ func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, b
 	return nil, nil
 }
 
-func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task, named string) (string, error) {
+func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, prefix, task, named string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.prefixes = append(g.prefixes, "claim "+prefix)
 	if g.nameErr != nil {
 		return "", g.nameErr
 	}
@@ -1002,7 +1008,7 @@ func (g *fakeGit) releasedSpares() []domain.RunID {
 	return slices.Clone(g.released)
 }
 
-func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string, copyObjects bool) (string, string, error) {
+func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, _, origin string, copyObjects bool) (string, string, error) {
 	hook := g.createHook
 	if hook != nil {
 		hook(run)

@@ -171,7 +171,7 @@ func TestASpareTakesTheExactLaunchName(t *testing.T) {
 		"main":   "it is a protected branch name",
 		"Taken/": "git check-ref-format refuses it",
 	} {
-		if branch, err := e.NameRunBranch(ctx, "run-spare1", "fix login", name); !errors.Is(err, ErrBranchName) || !strings.Contains(err.Error(), why) {
+		if branch, err := e.NameRunBranch(ctx, "run-spare1", domain.DefaultBranchPrefix, "fix login", name); !errors.Is(err, ErrBranchName) || !strings.Contains(err.Error(), why) {
 			t.Fatalf("NameRunBranch(%q) = %q, %v; want ErrBranchName saying %q", name, branch, err, why)
 		}
 		if after := heldRefs(t, e); after != before {
@@ -179,7 +179,7 @@ func TestASpareTakesTheExactLaunchName(t *testing.T) {
 		}
 	}
 
-	branch, err := e.NameRunBranch(ctx, "run-spare1", "fix login", "Team/Login")
+	branch, err := e.NameRunBranch(ctx, "run-spare1", domain.DefaultBranchPrefix, "fix login", "Team/Login")
 	if err != nil || branch != "Team/Login" {
 		t.Fatalf("NameRunBranch = %q, %v; want Team/Login", branch, err)
 	}

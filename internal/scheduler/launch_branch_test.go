@@ -145,7 +145,7 @@ func TestALaunchNameIsThePrimaryRepositorysBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LaunchWithOptions: %v", err)
 	}
-	if run.Branch != "Wire/API" || len(run.Extras) != 1 || !strings.HasPrefix(run.Extras[0].Branch, gitengine.SessionBranchPrefix+"wire-the-api-") {
+	if run.Branch != "Wire/API" || len(run.Extras) != 1 || !strings.HasPrefix(run.Extras[0].Branch, domain.DefaultBranchPrefix+"wire-the-api-") {
 		t.Fatalf("branch %q, extras %+v; want Wire/API and an automatic extra", run.Branch, run.Extras)
 	}
 }

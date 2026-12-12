@@ -499,7 +499,10 @@ type Workspace struct {
 	// Knowledge lets its sessions reach the knowledge methods; off, the
 	// old brief, by default (docs/knowledge.md).
 	Knowledge bool
-	CreatedAt time.Time
+	// BranchPrefix starts the names Cloudfield gives its sessions'
+	// branches; "" names them at the top level.
+	BranchPrefix string
+	CreatedAt    time.Time
 }
 
 // WorkspaceAccess is the workspaces a member owns and was granted.
@@ -690,6 +693,9 @@ func ValidMirrorFingerprint(fingerprint string) bool {
 }
 
 const DefaultBaseBranch = "main"
+
+// DefaultBranchPrefix is Workspace.BranchPrefix in a workspace that never set it.
+const DefaultBranchPrefix = "cloudfield/"
 
 // SteerOthersAdminsOnly is the restrictive Workspace.SteerOthers value.
 // The empty string is the permissive default.

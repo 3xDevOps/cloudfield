@@ -154,7 +154,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	made := run.Branch
 	// A git stopped between its ref writes would leave both the branch and
 	// the spare's hidden ref, so a launch that is cancelled does not stop it.
-	if run.Branch, err = s.cfg.Git.NameRunBranch(context.WithoutCancel(ctx), run.ID, run.Task, opts.Branch); err != nil {
+	if run.Branch, err = s.cfg.Git.NameRunBranch(context.WithoutCancel(ctx), run.ID, ws.BranchPrefix, run.Task, opts.Branch); err != nil {
 		miss("name its branch: " + err.Error())
 		// A cold launch could not take the name either.
 		if errors.Is(err, gitengine.ErrBranchName) {

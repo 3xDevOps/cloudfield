@@ -15,7 +15,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -326,7 +325,7 @@ func TestARenameAServerStoppedInReachesTheStoreAndCheckout(t *testing.T) {
 	ctx := t.Context()
 	sub := e.subscribe(t)
 	run := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
-	moved, err := e.sched.cfg.Git.RenameRunBranch(ctx, run.ID, gitengine.SessionBranchPrefix, "login/redirect", nil)
+	moved, err := e.sched.cfg.Git.RenameRunBranch(ctx, run.ID, domain.DefaultBranchPrefix, "login/redirect", nil)
 	if err != nil {
 		t.Fatalf("RenameRunBranch: %v", err)
 	}

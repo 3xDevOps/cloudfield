@@ -53,13 +53,12 @@ func shortID(run domain.RunID) string {
 	return string(run)[len(run)-legacyShortIDLen:]
 }
 
-// New sessions' branches start with SessionBranchPrefix. Sessions created
-// before the rename keep legacyRunBranchPrefix, and a workspace whose
-// repository has a branch named cloudfield still gets it for new sessions.
+// New sessions' branches start with their workspace's prefix. Sessions
+// created before the rename keep legacyRunBranchPrefix, and a workspace
+// whose repository cannot hold its prefix still gets it for new sessions.
 // Sessions created before names dropped the session id keep
 // cloudfield/run-; the update hook still protects that pattern.
 const (
-	SessionBranchPrefix   = "cloudfield/"
 	idRunBranchPrefix     = "cloudfield/run-"
 	legacyRunBranchPrefix = "aether/run-"
 )

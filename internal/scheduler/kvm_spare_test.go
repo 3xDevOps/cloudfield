@@ -98,7 +98,7 @@ func TestKVMALaunchClaimsAPausedSpare(t *testing.T) {
 // renames the checkout's branch after its task.
 type keptBranchGit struct{ GitEngine }
 
-func (keptBranchGit) NameRunBranch(_ context.Context, run domain.RunID, _, _ string) (string, error) {
+func (keptBranchGit) NameRunBranch(_ context.Context, run domain.RunID, _, _, _ string) (string, error) {
 	return "aether/run-" + string(run), nil
 }
 
