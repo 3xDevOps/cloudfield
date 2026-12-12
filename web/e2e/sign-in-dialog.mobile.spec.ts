@@ -39,7 +39,10 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
-  await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
+  const add = claudeRow(page).getByRole('button', { name: 'Add login' })
+  await expect(add).toBeVisible()
+  expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await add.tap()
   const dialog = signInDialog(page)
   const viewport = page.viewportSize()!
   // The sheet slides up as it opens, so its box is read once it has landed.
@@ -110,4 +113,8 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await expect(dialog.getByRole('heading', { name: 'Added phone' })).toBeVisible({ timeout: 60_000 })
   const done = (await dialog.getByRole('button', { name: 'Done' }).boundingBox())!
   expect(done.y + done.height).toBeGreaterThan(viewport.height - 100)
+  await dialog.getByRole('button', { name: 'Done' }).tap()
+  await claudeRow(page).getByRole('button', { name: 'Manage logins' }).tap()
+  await expect(page.getByRole('heading', { name: 'Claude Code logins' })).toBeInViewport()
+  await expect(page.getByRole('listitem', { name: 'Login phone' }).getByRole('switch', { name: 'Automatic' })).toBeVisible()
 })

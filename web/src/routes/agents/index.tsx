@@ -9,7 +9,7 @@ import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { modes } from '@/components/launch/modes'
-import { ArrowLeft, Plus } from '@/components/icons'
+import { ArrowDown, ArrowLeft, Bot, Columns2, Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -17,6 +17,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
+import { EmptyState } from '@/components/ui/empty-state'
+import { SectionLabel } from '@/components/ui/section-label'
 import { PageBody } from '@/components/ui/page-body'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ViewHeader } from '@/components/view-header'
@@ -46,7 +48,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   const value = defaultMode(agent, remembered)
   return (
     <Select value={value} onValueChange={(mode) => rememberChoice(agent.name, mode as LaunchMode, undefined, false)}>
-      <SelectTrigger aria-label={`Default mode for ${label(agent)}`} className="w-auto">
+      <SelectTrigger aria-label={`Default mode for ${label(agent)}`} className="w-auto max-w-full">
         <SelectValue>Default: {modes.find((mode) => mode.value === value)?.label}</SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -60,29 +62,32 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   )
 }
 
-function AgentRows({ agents, ...actions }: { agents: AgentInfo[] } & Pick<ComponentProps<typeof AgentList>, 'onSetUp' | 'canInstall' | 'onRun' | 'onRemove' | 'onSignIn' | 'switchAccount' | 'primary' | 'returnFocusTo' | 'below' | 'logins'>) {
-  const list = (shown: AgentInfo[], label?: string) => (
-    <AgentList
-      agents={shown}
-      label={label}
-      extra={(agent) => agent.installed === true && <DefaultMode agent={agent} />}
-      {...actions}
-    />
-  )
+function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
   const installed = agents.filter((agent) => agent.installed === true)
   const more = agents.filter((agent) => agent.installed !== true)
-  if (installed.length === 0 || more.length === 0) return list(agents)
   return (
-    <>
-      {list(installed)}
-      <Collapsible>
-        <CollapsibleTrigger aria-label={`More agents (${more.length})`}>
-          More agents
-          <CountBadge>{more.length}</CountBadge>
-        </CollapsibleTrigger>
-        <CollapsibleContent><div className="pt-2">{list(more, 'More agents')}</div></CollapsibleContent>
-      </Collapsible>
-    </>
+    <section className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <SectionLabel as="h2" className="flex items-center gap-1.5">
+          {installed.length ? 'Installed' : 'Available agents'}{' '}
+          <CountBadge>{installed.length || more.length}</CountBadge>
+        </SectionLabel>
+        <span className="text-ui-sm text-muted">
+          {installed.length ? 'Available in all workspaces' : 'Install a coding CLI once for all workspaces.'}
+        </span>
+      </div>
+      <AgentList agents={installed.length ? installed : more} {...actions} />
+      {installed.length > 0 && more.length > 0 && (
+        <Collapsible defaultOpen={more.some((agent) => agent.name === actions.returnFocusTo)}>
+          <CollapsibleTrigger aria-label={`More agents (${more.length})`} className="group gap-1.5">
+            More agents
+            <CountBadge>{more.length}</CountBadge>
+            <span className="min-w-0 flex-1 truncate text-ui-sm text-muted group-data-[state=open]:hidden">{more.map(label).join(', ')}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent><div className="pt-2"><AgentList agents={more} {...actions} label="More agents" /></div></CollapsibleContent>
+        </Collapsible>
+      )}
+    </section>
   )
 }
 
@@ -114,10 +119,11 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const [compare, setCompare] = useState(false)
   const [removing, setRemoving] = useState<AgentInfo | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
-  const claudeInstalled = agents?.some((agent) => agent.name === loginAgent && agent.installed === true) ?? false
+  const loginsHeading = useRef<HTMLHeadingElement>(null)
+  const claude = agents?.find((agent) => agent.name === loginAgent && agent.installed === true)
   const loginsServer = useLoginsServer()
   const identity = useStore((s) => s.identityKey)
-  const logins = useAgentLogins(client, claudeInstalled && loginsServer)
+  const logins = useAgentLogins(client, !!claude && loginsServer)
   // The server keeps a lone default login's row while a switch is off, and lists it so it can be turned back on.
   const listed = (logins.logins?.length ?? 0) > 1 || (logins.logins?.some((login) => !login.automatic || !login.shared) ?? false)
   // Turning that lone row's switch back on drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
@@ -153,9 +159,15 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const canSignIn = useCanSignIn()
   const canAddLogin = canSignIn && loginsServer && logins.logins !== null
   const addedRefusedID = useId()
-  const firstSignIn = signIn ? undefined : agents?.find((agent) => agent.installed === true && agent.login_command && agent.login_found === false)?.name
+  const canInstall = caps.hasMethod('agent.install') || canSignIn
+  const installed = agents?.filter((agent) => agent.installed === true)
+  const needsLogin = installed?.find((agent) => agent.login_command && agent.login_found === false)
+    ?? installed?.find((agent) => agent.login_command && agent.login_problem)
+  const primary = installed?.length
+    ? canSignIn && !signIn ? needsLogin?.name : undefined
+    : canInstall ? agents?.[0]?.name : undefined
   // The phone tab bar's New stays unfilled while this page shows its own filled button.
-  useHeaderPrimary(!screen && ((canSignIn && firstSignIn !== undefined) || (!!signIn && loginsServer && claudeInstalled)))
+  useHeaderPrimary(!screen && (primary !== undefined || (!!signIn && loginsServer && !!claude)))
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => setScreen('')
@@ -184,7 +196,12 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
         title="Agents"
         actions={screen
           ? <Button size="sm" variant="ghost" onClick={close}><ArrowLeft />All agents</Button>
-          : caps.hasMethod('agent.register') && <Button ref={addButton} size="sm" variant="secondary" onClick={() => setScreen(addScreen)}>Add agent…</Button>}
+          : <>
+              <Button size="sm" variant="ghost" onClick={() => setCompare(true)}><Columns2 />Compare modes</Button>
+              {caps.hasMethod('agent.register') && (
+                <Button ref={addButton} size="sm" variant="secondary" onClick={() => setScreen(addScreen)}><Plus />Add agent…</Button>
+              )}
+            </>}
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <PageBody width="lg" className="gap-6">
@@ -198,40 +215,54 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
               : <AgentsSkeleton />
           ) : (
             <>
-              <p className="max-w-2xl text-ui text-muted">
-                An agent is the coding CLI a session starts. Each one is installed once in your environment and every workspace uses it.
-                {' '}A session shows the agent in Standard or Enhanced mode.{' '}
-                <Button variant="link" size="sm" onClick={() => setCompare(true)}>What's the difference?</Button>
-              </p>
               {loading && <AgentsSkeleton />}
               {error && (
                 <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={reload}>Retry</Button>}>
                   {error}
                 </Callout>
               )}
-              {agents?.length === 0 && <p className="text-ui text-muted">This server lists no agents.</p>}
+              {agents?.length === 0 && (
+                <EmptyState icon={<Bot />} title="This server lists no agents">
+                  {caps.hasMethod('agent.register') && 'Use Add agent… to register a custom CLI.'}
+                </EmptyState>
+              )}
               {agents && agents.length > 0 && (
                 <AgentRows
                   agents={agents}
-                  canInstall={caps.hasMethod('agent.install') || canSignIn}
+                  canInstall={canInstall}
                   onSetUp={(agent) => openSetup(agent.name)}
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
                   onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
-                  switchAccount={(agent) => {
-                    if (!agent.login_found || agent.login_problem) return
-                    if (canSignIn && !shown && agent.name === loginAgent && agent.console_login_command) return () => openSignIn(switchDefault)
-                    if (agent.name === 'codex' && agent.source === 'shipped' && agent.api_key_login && caps.hasMethod('agent.login.check') && (canSignIn || caps.hasMethod('agent.login.api_key'))) {
-                      return () => openSignIn({ agent: 'codex', mode: 'again', switching: true })
-                    }
+                  settings={(agent, runnable) => {
+                    const canSwitch = runnable && agent.login_found && !agent.login_problem
+                    const switchClaude = canSignIn && !shown && agent.name === loginAgent && agent.console_login_command
+                    const switchCodex = agent.name === 'codex' && agent.source === 'shipped' && agent.api_key_login
+                      && caps.hasMethod('agent.login.check') && (canSignIn || caps.hasMethod('agent.login.api_key'))
+                    return (
+                      <>
+                        <DefaultMode agent={agent} />
+                        {canSwitch && (switchClaude || switchCodex) && (
+                          <Button variant="link" size="sm" aria-label={`Switch the account of ${label(agent)}`} onClick={() => openSignIn(switchClaude ? switchDefault : { agent: 'codex', mode: 'again', switching: true })}>Switch account</Button>
+                        )}
+                        {agent.name === loginAgent && shown && logins.logins && (
+                          <Button variant="link" size="sm" onClick={() => {
+                            loginsHeading.current?.focus()
+                            loginsHeading.current?.scrollIntoView()
+                          }}>Manage logins<ArrowDown className="hidden @sm:block" /></Button>
+                        )}
+                        {agent.name === loginAgent && canAddLogin && (
+                          <Button size="sm" variant="link" disabled={!!logins.addedRefused} aria-describedby={logins.addedRefused ? addedRefusedID : undefined} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus className="hidden @sm:block" />Add login</Button>
+                        )}
+                      </>
+                    )
                   }}
-                  primary={firstSignIn}
+                  primary={primary}
                   logins={(agent) => (agent.name === loginAgent ? logins.logins ?? undefined : undefined)}
-                  below={(agent) => agent.name === loginAgent && agent.installed === true && (
+                  below={(agent) => agent.name === loginAgent && (
                     <>
                       {signIn && loginsServer && (
                         <RunningSignIn
-                          className="basis-full sm:ml-11"
                           signIn={signIn}
                           client={client}
                           agent={loginAgent}
@@ -240,44 +271,43 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                         />
                       )}
                       {logins.error && (
-                        <Callout tone="failed" role="alert" className="basis-full" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
+                        <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
                           Logins not read: <span className="font-code">{logins.error}</span>
                         </Callout>
                       )}
-                      {shown && logins.logins && (
-                        <LoginList
-                          key={identity}
-                          logins={logins.logins}
-                          defaultProblem={agent.login_problem}
-                          sharedWith={sharedWith.members}
-                          sharedError={sharedWith.error}
-                          client={client}
-                          onChanged={logins.reload}
-                          onSignIn={canSignIn ? (login) => {
-                            const target = login.id !== 'default'
-                              ? { agent: loginAgent, mode: 'again', login: login.id, name: login.name } as const
-                              : agent.login_problem ? { agent: loginAgent, mode: 'again' } as const
-                                : login.kind === undefined ? { agent: loginAgent, mode: 'first' } as const
-                                  : agent.console_login_command ? switchDefault : null
-                            return target ? () => openSignIn(target) : undefined
-                          } : undefined}
-                          addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
-                        />
-                      )}
-                      {(canAddLogin || logins.addedRefused) && (
-                        <span className="flex flex-col items-start gap-1 sm:pl-11">
-                          {canAddLogin && <Button size="sm" variant="secondary" disabled={!!logins.addedRefused} aria-describedby={logins.addedRefused ? addedRefusedID : undefined} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>}
-                          {logins.addedRefused && (
-                            <span id={addedRefusedID} className="text-ui-sm text-muted">Added logins cannot run on this server: <span className="font-code break-words">{logins.addedRefused}</span></span>
-                          )}
-                        </span>
+                      {logins.addedRefused && (
+                        <span id={addedRefusedID} className="text-ui-sm wrap-anywhere text-muted">Added logins cannot run on this server: <span className="font-code">{logins.addedRefused}</span></span>
                       )}
                     </>
                   )}
                   returnFocusTo={returnFocusTo}
                 />
               )}
-              <AgentExtras client={client} caps={caps} identity github={github} onConnectGitHub={() => setScreen(githubScreen)} />
+              {claude && shown && logins.logins && (
+                <LoginList
+                  key={identity}
+                  headingRef={loginsHeading}
+                  logins={logins.logins}
+                  defaultProblem={claude.login_problem}
+                  sharedWith={sharedWith.members}
+                  sharedError={sharedWith.error}
+                  client={client}
+                  onChanged={logins.reload}
+                  onSignIn={canSignIn ? (login) => {
+                    const target = login.id !== 'default'
+                      ? { agent: loginAgent, mode: 'again', login: login.id, name: login.name } as const
+                      : claude.login_problem ? { agent: loginAgent, mode: 'again' } as const
+                        : login.kind === undefined ? { agent: loginAgent, mode: 'first' } as const
+                          : claude.console_login_command ? switchDefault : null
+                    return target ? () => openSignIn(target) : undefined
+                  } : undefined}
+                  addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
+                />
+              )}
+              <section className="@container/extras flex flex-col gap-2">
+                <SectionLabel as="h2">Agent settings</SectionLabel>
+                <AgentExtras client={client} caps={caps} identity github={github} onConnectGitHub={() => setScreen(githubScreen)} />
+              </section>
             </>
           )}
         </PageBody>
