@@ -177,12 +177,12 @@ func (s *Scheduler) clearWorktree(ctx context.Context, r *domain.Run) error {
 }
 
 // goRetryKept runs, off the supervisor's loop, one pass over the checkouts
-// Cloudfield keeps, unless a pass is still running: of every session with
-// an unpublished branch, open or ended, and of every ended session whose
-// checkout is still on this server. For one session at a time that has no
-// sandbox, and none starting or ending, it publishes what it can, commits
-// again a failed commit of a checkout on the server, and removes each
-// checkout that holds nothing its branch lacks. Shutdown cancels it.
+// Cloudfield keeps, unless a pass is still running: of every ended session
+// with an unpublished branch or whose checkout is still on this server. For
+// one session at a time that has no sandbox, and none starting or ending,
+// it publishes what it can, commits again a failed commit of a checkout on
+// the server, and removes each checkout that holds nothing its branch
+// lacks. Shutdown cancels it.
 func (s *Scheduler) goRetryKept(ctx context.Context) {
 	runs, err := s.keptRuns(ctx)
 	if err != nil {
@@ -256,7 +256,9 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 		return err
 	}
 	defer release()
-	if elsewhere(r) {
+	// An open session's checkout holds work no end has committed yet: its
+	// own end commits, publishes and removes it.
+	if elsewhere(r) || !r.Status.Terminal() {
 		return nil
 	}
 	if err = s.retryHeld(ctx, r); err != nil {
@@ -280,13 +282,24 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 // DiscardKept deletes, whatever they hold, the checkouts Cloudfield keeps
 // for run's unpublished branches, for a session with no sandbox and none
 // starting or ending, and notes on the session what was in them that its
-// branches lack. Its branches and history stay.
+// branches lack. Its branches and history stay. An open session qualifies
+// only while no sandbox has started since its resume: once one has, its
+// checkout may hold work no end has committed.
 func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
 	r, release, err := s.holdKept(ctx, run)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if !r.Status.Terminal() {
+		s.mu.Lock()
+		entry := s.runs[run]
+		ran := entry == nil || entry.endedBefore == nil
+		s.mu.Unlock()
+		if ran {
+			return fmt.Errorf("%w: session %s has run since its resume, so its checkout may hold work no end has saved: close the session, whose end commits and publishes that work, then discard what it keeps", ErrInvalidTransition, run)
+		}
+	}
 	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run)
 	if err != nil {
 		return fmt.Errorf("scheduler: read session %s's unpublished branches: %w", run, err)

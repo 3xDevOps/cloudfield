@@ -367,29 +367,6 @@ func (s *Scheduler) handBackClaim(entry *supervised) {
 	}
 }
 
-// closeNoSandboxLocked closes entry's open session, which has no sandbox,
-// by writing its status: there is nothing to stop or commit. The caller
-// holds entry.lifecycleMu and s.mu, which this lets go of.
-func (s *Scheduler) closeNoSandboxLocked(ctx context.Context, entry *supervised, spec closeSpec) error {
-	run := entry.runID
-	if err := s.transitionOutcomeLocked(ctx, run, entry.workspaceID, entry.status, spec.outcome, "closed", spec.actor, spec.cause()); err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	delete(s.runs, run)
-	s.mu.Unlock()
-	spec.written()
-	s.acp.ended(run)
-	s.removeSidecar(run)
-	s.closeDone(entry)
-	if err := s.captureFinishEvidence(ctx, run, spec.outcome, "none"); err != nil {
-		logEvidenceFailure(run, err)
-		s.persistEvidencePending(run, "none", err)
-		return err
-	}
-	return nil
-}
-
 // closeAsBefore closes entry's session by writing back the end a resume
 // reopened it from, and reports whether it did: only while no sandbox has
 // started for the session since, and the last try failed.

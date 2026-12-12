@@ -1142,7 +1142,7 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 	return nil
 }
 
-// closeRun is every way a session is closed: one with a sandbox through the
+// closeRun is every way a session is closed: one with a record through the
 // end job, one with none by a status write.
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
@@ -1249,9 +1249,6 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			return err
 		}
 	}
-	if handled, err := s.closeNoSandbox(ctx, entry, spec); handled {
-		return err
-	}
 	if handled, err := s.relabelEnded(ctx, entry, spec); handled {
 		return err
 	}
@@ -1294,32 +1291,4 @@ func (s *Scheduler) relabelEnded(ctx context.Context, entry *supervised, spec cl
 	}
 	spec.written()
 	return true, nil
-}
-
-// closeNoSandbox closes entry's open session when it has no sandbox, by
-// writing its status, and reports whether it did.
-func (s *Scheduler) closeNoSandbox(ctx context.Context, entry *supervised, spec closeSpec) (bool, error) {
-	none := func() bool {
-		return s.runs[entry.runID] == entry && entry.gone && entry.starting == nil && !entry.status.Terminal() && !entry.finalizing
-	}
-	s.mu.Lock()
-	gone := none()
-	s.mu.Unlock()
-	if !gone {
-		return false, nil
-	}
-	if err := entry.lockLifecycle(ctx); err != nil {
-		return true, err
-	}
-	defer entry.lifecycleMu.Unlock()
-	s.mu.Lock()
-	if !none() {
-		s.mu.Unlock()
-		return false, nil
-	}
-	if err := s.closeRefusalLocked(ctx, entry.runID, spec); err != nil {
-		s.mu.Unlock()
-		return true, err
-	}
-	return true, s.closeNoSandboxLocked(ctx, entry, spec)
 }

@@ -2791,14 +2791,15 @@ reason. The session's page shows it in a **Branch not published** box with
 `unpublished` line, followed by the commands for both. An open session with
 no sandbox shows it too.
 
-At start and then hourly, a pass goes over every session with an
-unpublished branch, open or ended, and every ended session whose checkout
-is still on the server, one session at a time and off the server's loop.
-For each that has no sandbox, and none starting or ending, it publishes
-what it can, commits again a failed commit of a checkout on the server, and
-deletes each checkout that now passes; the timeline notes `Cloudfield
-removed the checkout it kept for branch <branch>.` A resume of a session
-the pass holds is refused with `session <id> is still ending; try again`.
+At start and then hourly, a pass goes over every ended session with an
+unpublished branch or whose checkout is still on the server, one session
+at a time and off the server's loop; an open session's checkout waits for
+that session's own end. For each that has no sandbox, and none starting or
+ending, it publishes what it can, commits again a failed commit of a
+checkout on the server, and deletes each checkout that now passes; the
+timeline notes `Cloudfield removed the checkout it kept for branch
+<branch>.` A resume of a session the pass holds is refused with `session
+<id> is still ending; try again`.
 What only you can settle stays until you do:
 
 - **Resume** starts a new sandbox with the kept checkout as it was left
@@ -2815,7 +2816,10 @@ What only you can settle stays until you do:
   stopping the session, and is refused while the
   session has a sandbox or one is starting or ending (`it has a sandbox, or
   one is starting or ending`), and with `session <id> has no kept checkout to
-  discard`.
+  discard`. An open session that has run since its resume is refused with
+  `session <id> has run since its resume, so its checkout may hold work no
+  end has saved: close the session, whose end commits and publishes that
+  work, then discard what it keeps`.
 - **Delete run** deletes the checkout with the session.
 
 A checkout disk whose VM is gone holds the only copy of the work that never

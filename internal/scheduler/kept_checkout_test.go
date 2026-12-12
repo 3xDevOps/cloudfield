@@ -11,56 +11,98 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// A session resumed after its end whose sandbox did not start keeps the
-// checkout its end kept for a failed commit. The hourly pass commits and
-// publishes the work once the commit goes through, and removes the
-// checkout, while the session stays open with no sandbox.
-func TestTheHourlyPassRetriesAnOpenSessionsKeptCheckout(t *testing.T) {
+// A resumed session that loses its sandbox before it ends keeps its
+// checkout through the hourly pass and a Discard, though a row of its
+// earlier end names that checkout: what its agent wrote since is in no
+// commit yet.
+func TestTheHourlyPassKeepsTheCheckoutOfASessionThatHasNotEnded(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	seed(e.ws.ID)
+	ctx := t.Context()
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "parked, then resumed", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(run.Worktree, "parked.txt"), []byte("parked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, run.Worktree, "add", "parked.txt")
+	runGit(t, run.Worktree, "stash")
+	closeEnded(t, e, run)
+	e.sched.sweepKept(t, ctx)
+	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishCheckoutKept {
+		t.Fatalf("rows after the end %+v, want the checkout kept for its stash", rows)
+	}
+	waits := e.waitCalls()
+	if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	runGit(t, run.Worktree, "stash", "pop")
+	if err = os.WriteFile(filepath.Join(run.Worktree, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loseSandbox(t, e, run.ID, waits, errors.New("container removed"))
+
+	e.sched.sweepKept(t, ctx)
+	for _, name := range []string{"parked.txt", "new.txt"} {
+		if _, err = os.Stat(filepath.Join(run.Worktree, name)); err != nil {
+			t.Fatalf("the open session's uncommitted %s is gone after the pass: %v", name, err)
+		}
+	}
+	after, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || after.Status.Terminal() || after.Worktree != run.Worktree {
+		t.Fatalf("session after the pass = %+v, %v; want it open with checkout %q", after, err, run.Worktree)
+	}
+	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishCheckoutKept {
+		t.Fatalf("rows after the pass %+v, want the earlier end's row as it was", rows)
+	}
+	if err = e.sched.DiscardKept(ctx, run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) || errors.Is(err, errKeptBusy) {
+		t.Fatalf("Discard of the open session = %v; want it refused for the work since its resume", err)
+	}
+	if _, err = os.Stat(filepath.Join(run.Worktree, "new.txt")); err != nil {
+		t.Fatalf("the open session's uncommitted work is gone after a Discard: %v", err)
+	}
+}
+
+// Closing an open session whose sandbox is gone commits and publishes what
+// its checkout holds, as for one with a sandbox, so the hourly pass that
+// follows removes a checkout whose work is on the branch.
+func TestClosingASessionWithNoSandboxSavesItsWork(t *testing.T) {
 	t.Parallel()
 	e, seed := realGitEnv(t)
 	bare := seed(e.ws.ID)
 	ctx := t.Context()
-	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "locked branch", "fake", domain.LaunchTUI)
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "sandbox removed while asleep", "fake", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(run.Worktree, "work.txt"), []byte("work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	unlock := holdLock(t, branchLock(t, run.Worktree, run.Branch))
+	loseSandbox(t, e, run.ID, 0, nil)
 	closeEnded(t, e, run)
-	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishCommitFailed {
-		t.Fatalf("rows after the end %+v, want the failed commit", rows)
-	}
-	failedStart(t, e, run.ID)
-	forgetStartError(t, e.sched, run.ID)
-	open, err := e.db.GetRun(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if shown := e.sched.PublishRefusals(ctx, open); open.Status.Terminal() || len(shown) != 1 || shown[0].Outcome != string(domain.PublishCommitFailed) || !shown[0].Kept {
-		t.Fatalf("session %s shows %+v; want it open with its failed commit kept", open.Status, shown)
-	}
-
-	unlock()
-	e.sched.sweepKept(t, t.Context())
+	e.sched.sweepKept(t, ctx)
 	if got := runGit(t, bare, "ls-tree", "--name-only", run.Branch, "work.txt"); got != "work.txt" {
-		t.Fatalf("%s lacks the work after the pass: %q", run.Branch, got)
+		t.Fatalf("%s lacks the closed session's work: %q", run.Branch, got)
 	}
-	if rows := e.refusals(t, run.ID); len(rows) != 0 {
-		t.Fatalf("rows after the pass %+v, want none", rows)
-	}
-	if _, err = os.Stat(run.Worktree); !os.IsNotExist(err) {
-		t.Fatalf("the published checkout is still there: %v", err)
-	}
-	after, err := e.db.GetRun(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.Status != open.Status || after.Worktree != "" || e.sched.Sandbox(run.ID).State != protocol.SandboxNone {
-		t.Fatalf("session after the pass is %s with checkout %q and sandbox %+v; want it %s, with no checkout and no sandbox",
-			after.Status, after.Worktree, e.sched.Sandbox(run.ID), open.Status)
-	}
+}
+
+func (e *testEnv) waitCalls() int {
+	e.rt.mu.Lock()
+	defer e.rt.mu.Unlock()
+	return e.rt.waitCalls
+}
+
+// loseSandbox leaves run's open session with no sandbox, as a wake that
+// finds its container removed does, once its supervision waits on the
+// sandbox: more than waits waits have begun. A wait that began after would
+// end the session on its own.
+func loseSandbox(t *testing.T, e *testEnv, run domain.RunID, waits int, why error) {
+	t.Helper()
+	waitFor(t, "the session's supervision", func() bool { return e.waitCalls() > waits })
+	e.sched.sandboxGone(e.entryOf(run), why)
 }
 
 // A publish the bound refuses while a session works stays off its page, as
