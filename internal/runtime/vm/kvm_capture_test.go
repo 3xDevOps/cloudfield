@@ -93,7 +93,7 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 // TestKVMTheEndOfAHaltedVMFreezesItsSession halts a session VM whose writer
 // still runs, as the disk guard does, then boots it for capture: the
 // session comes back frozen, so the writer does not run on past its end and
-// the capture's commit holds what it wrote before the halt.
+// the capture's commit holds what it last wrote.
 func TestKVMTheEndOfAHaltedVMFreezesItsSession(t *testing.T) {
 	h := newCheckoutHost(t)
 	ws := domain.WorkspaceID("wshaltcap")
@@ -101,10 +101,13 @@ func TestKVMTheEndOfAHaltedVMFreezesItsSession(t *testing.T) {
 	key := fmt.Sprintf("run-vmhc-%x", time.Now().Unix())
 	h.session(t, ws, key, base)
 	run, ctx := domain.RunID(key), t.Context()
+	// Until EndCapture the guest serves only the capture's calls; any other
+	// read gets the recorded snapshot, which never changes.
+	capture := runtime.ForCapture(ctx)
 	h.sh(t, key, "date +%s%N > tick; (while :; do date +%s%N > tick.new && mv tick.new tick; sleep 0.05; done) >/dev/null 2>&1 &")
 	tick := func() string {
 		t.Helper()
-		got, err := h.git.FilesRead(ctx, ws, run, "", "tick", 0)
+		got, err := h.git.FilesRead(capture, ws, run, "", "tick", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +129,7 @@ func TestKVMTheEndOfAHaltedVMFreezesItsSession(t *testing.T) {
 	if now := tick(); now != frozen {
 		t.Fatalf("a halted VM booted for capture runs its session on: tick %q then %q", frozen, now)
 	}
-	commit, err := h.git.CommitAll(runtime.ForCapture(ctx), run, "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil)
+	commit, err := h.git.CommitAll(capture, run, "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil)
 	if err != nil || commit == "" {
 		t.Fatalf("commit of a halted VM booted for capture = %q, %v", commit, err)
 	}
