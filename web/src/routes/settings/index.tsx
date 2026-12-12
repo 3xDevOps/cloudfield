@@ -68,10 +68,11 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const member = useStore((s) => s.info?.member !== undefined)
   const workspace = useStore((s) => s.activeWorkspace !== '')
   const autoUpdate = useStore((s) => s.serverUpdate?.auto_update !== undefined)
+  const branchPrefix = useStore((s) => s.workspaces[s.activeWorkspace]?.branch_prefix !== undefined)
   const navigate = useStore((s) => s.navigate)
   const hydrated = useStore((s) => s.hydrated)
   const onboarding = surfaces(cap).some((surface) => surface.name === 'onboarding')
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate])
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix])
   const visible = visibleCategories(shown)
   const target = params.section
   const linked = target ? categoryOf(target, shown) : undefined

@@ -274,9 +274,16 @@ describe('settings view', () => {
   })
 
   it('offers Automatic updates in search only where the row shows', () => {
-    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate })
+    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate, branchPrefix: true })
     expect(visibleEntries(gates(false)).some((entry) => entry.id === 'auto-update')).toBe(false)
     expect(visibleEntries(gates(true)).some((entry) => entry.id === 'auto-update')).toBe(true)
+  })
+
+  it.each([['cloudfield/', true], ['', true], [undefined, false]])('offers Session branch prefix in search for a workspace prefix %j: %s', (prefix, offered) => {
+    seed({ workspaces: { [workspace.id]: { ...workspace, branch_prefix: prefix } }, capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] } })
+    render(<SettingsRoute params={{}} client={fakeApi()} />)
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'branch prefix' } })
+    expect(screen.queryByRole('button', { name: /Session branch prefix/ }) !== null).toBe(offered)
   })
 
   it('says which hotfix the server stays on when beta already reports its build', () => {

@@ -10121,7 +10121,8 @@ the query is non-empty the nav lists the results with their category, and a
 polite status reads `N settings` or `No settings match “q”`. Enter opens the
 first result; ArrowDown moves to the results; Escape clears the query, then
 leaves the field. Three results leave the page: **Workspace settings and
-budget** and **Session branch prefix** open the active workspace's settings
+budget** and **Session branch prefix**, offered only when the active workspace
+carries `branch_prefix`, open the active workspace's settings
 page, and **Members** opens Members.
 
 **Phone.** Below 768px the category list is the page. A category shows on its
