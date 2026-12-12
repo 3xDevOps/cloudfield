@@ -221,6 +221,35 @@ func TestAFailedEvidenceCaptureNoLongerHoldsASandbox(t *testing.T) {
 	}
 }
 
+// A delete of a session whose sandbox will not go is answered at once with
+// the runtime's error; a delete once it can go removes the session.
+func TestADeleteWhoseSandboxWillNotGoAnswersAtOnce(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "removal fails")
+	busy := "driver overlay2 failed to remove root filesystem: device or resource busy"
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New(busy)
+	e.rt.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := e.sched.DeleteRun(ctx, run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), busy) {
+		t.Fatalf("DeleteRun while the sandbox will not go = %v; want the refusal with the runtime's error", err)
+	}
+	if _, err := e.db.GetRun(ctx, run.ID); err != nil {
+		t.Fatalf("the session's row after the refused delete: %v", err)
+	}
+	e.rt.mu.Lock()
+	e.rt.destroyErr = nil
+	e.rt.mu.Unlock()
+	if err := e.sched.DeleteRun(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("DeleteRun once the sandbox can go: %v", err)
+	}
+	if e.rt.byName(string(run.ID)) != nil {
+		t.Fatal("the delete left the sandbox")
+	}
+}
+
 // A person's end waiting for the one capture boot goes ahead of a
 // background boot that waited first.
 func TestAPersonsEndGoesAheadOfABackgroundCapture(t *testing.T) {

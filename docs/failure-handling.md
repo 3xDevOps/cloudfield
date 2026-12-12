@@ -2731,6 +2731,13 @@ try failed longest ago or that has not run yet, so a sandbox whose removal
 keeps failing does not hold up the others, then the sandbox that uses the
 most disk, then the session that started first.
 
+A delete of a session whose end waits is answered at once with `the session
+is ending: Cloudfield is saving its work and removing its sandbox; it tries
+again from <time>: <error>; delete session <id> again once its end is
+done`, where the error is the boot's refusal or the runtime's removal error.
+While the boot backs off, a delete does not try it again; after a failed
+removal, a delete tries the removal again.
+
 When the VM does not boot, or the host refuses it a sixth time, the end
 goes on without the commit. It removes the VM, keeps the checkout disk by
 the rules below, and notes on the timeline `Cloudfield could not boot this

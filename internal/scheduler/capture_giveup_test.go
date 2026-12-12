@@ -168,6 +168,39 @@ func TestAnEndRetriesAfterARefusalForMemory(t *testing.T) {
 	}
 }
 
+// A delete of a session whose end waits for host memory is answered at
+// once with the refusal, and a delete again spends no boot try.
+func TestADeleteWhileTheEndWaitsForMemoryAnswersAtOnce(t *testing.T) {
+	t.Parallel()
+	var short atomic.Bool
+	e, _, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.hostMemory = func() (uint64, uint64, error) {
+			if short.Load() {
+				return 32 << 30, 1 << 20, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	short.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		if err := e.sched.DeleteRun(ctx, run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), ErrMemoryPressure.Error()) {
+			t.Fatalf("DeleteRun while the end waits for memory = %v; want the refusal naming it", err)
+		}
+	}
+	if tries, ending := e.bootTries(run.ID); !ending || tries != 1 {
+		t.Fatalf("after two deletes: ending %v after %d refused boots; want the end's one", ending, tries)
+	}
+	if _, err := e.db.GetRun(ctx, run.ID); err != nil {
+		t.Fatalf("the session's row after the refused deletes: %v", err)
+	}
+}
+
 // A resume whose first step host memory refuses the boot it needs ends the
 // session again as it was and says so; the end it leaves saves the work
 // once its backoff passes.

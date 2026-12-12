@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,23 +26,25 @@ const endKindEnding = "ending"
 // made. Prefix starts its commit message. Accept is Mark complete's
 // acceptance, written with the status. BootTries counts the boots for its
 // commit that host memory refused, BootError is the last refusal's or
-// failed boot's error, and RetryAt when it boots again. Left marks the end
+// failed boot's error, RemoveError the error of the last removal of the
+// sandbox that failed, and RetryAt when it tries again. Left marks the end
 // of a sandbox an earlier server kept for a session that had ended.
 type endIntent struct {
-	Kind      string           `json:"kind"`
-	Outcome   domain.RunStatus `json:"outcome"`
-	Reason    string           `json:"reason,omitempty"`
-	Actor     domain.MemberID  `json:"actor,omitempty"`
-	Cause     finishCause      `json:"cause,omitempty"`
-	Note      string           `json:"note,omitempty"`
-	Accept    bool             `json:"accept,omitempty"`
-	Prefix    string           `json:"prefix"`
-	Step      string           `json:"step,omitempty"`
-	Published string           `json:"published,omitempty"`
-	BootTries int              `json:"boot_tries,omitempty"`
-	BootError string           `json:"boot_error,omitempty"`
-	RetryAt   time.Time        `json:"retry_at,omitzero"`
-	Left      bool             `json:"left,omitempty"`
+	Kind        string           `json:"kind"`
+	Outcome     domain.RunStatus `json:"outcome"`
+	Reason      string           `json:"reason,omitempty"`
+	Actor       domain.MemberID  `json:"actor,omitempty"`
+	Cause       finishCause      `json:"cause,omitempty"`
+	Note        string           `json:"note,omitempty"`
+	Accept      bool             `json:"accept,omitempty"`
+	Prefix      string           `json:"prefix"`
+	Step        string           `json:"step,omitempty"`
+	Published   string           `json:"published,omitempty"`
+	BootTries   int              `json:"boot_tries,omitempty"`
+	BootError   string           `json:"boot_error,omitempty"`
+	RemoveError string           `json:"remove_error,omitempty"`
+	RetryAt     time.Time        `json:"retry_at,omitzero"`
+	Left        bool             `json:"left,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -156,6 +159,18 @@ func (s *Scheduler) runEnd(entry *supervised) {
 	}
 }
 
+// endWaitsLocked answers a delete of entry's session while its end waits
+// to go on, after a failed step or a boot host memory refused; nil while
+// its job runs or no end is recorded. The caller holds Scheduler.mu.
+func (s *Scheduler) endWaitsLocked(entry *supervised) error {
+	if s.runs[entry.runID] != entry || entry.end == nil || entry.endDone != nil {
+		return nil
+	}
+	end := entry.end
+	return fmt.Errorf("%w; it tries again from %s: %s; delete session %s again once its end is done",
+		errEnding, end.RetryAt.UTC().Format(time.RFC3339), cmp.Or(end.RemoveError, end.BootError), entry.runID)
+}
+
 // updateEnd changes entry's recorded end and publishes the sandbox state.
 func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 	s.mu.Lock()
@@ -212,7 +227,9 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 			s.mu.Unlock()
 		case !errors.Is(err, runtime.ErrNotFound):
 			slog.Warn("scheduler: find the sandbox of an ending session; trying again", "run", entry.runID, "error", err)
-			s.updateEnd(entry, func(i *endIntent) { i.RetryAt = s.cfg.Now() })
+			s.updateEnd(entry, func(i *endIntent) {
+				i.RetryAt, i.RemoveError = s.cfg.Now(), publicRunStatusReason("find the sandbox: "+err.Error())
+			})
 			return
 		}
 	}
@@ -536,7 +553,7 @@ func (s *Scheduler) removeSandbox(ctx context.Context, entry *supervised, cid ru
 	}
 	if err := s.destroyDevelopmentContainer(ctx, run, cid); err != nil {
 		slog.Warn("scheduler: remove an ending session's sandbox; trying again", "run", run, "error", err)
-		s.updateEnd(entry, func(i *endIntent) { i.RetryAt = s.cfg.Now() })
+		s.updateEnd(entry, func(i *endIntent) { i.RetryAt, i.RemoveError = s.cfg.Now(), publicRunStatusReason(err.Error()) })
 		return false
 	}
 	return true

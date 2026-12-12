@@ -472,6 +472,11 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		pendingDestroy := entry != nil && entry.destroyPending
 		terminal := entry != nil && entry.status.Terminal()
 		ending := entry != nil && entry.end != nil
+		// Running an end whose boot backs off would only spend a try.
+		var backingOff error
+		if ending && s.cfg.Now().Before(entry.end.RetryAt) {
+			backingOff = s.endWaitsLocked(entry)
+		}
 		var done <-chan struct{}
 		if entry != nil {
 			done = entry.done
@@ -493,6 +498,8 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				continue
 			}
 			switch {
+			case backingOff != nil:
+				return "", backingOff
 			case ending:
 				s.runEnd(entry)
 			case !terminal:
@@ -501,8 +508,16 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				}
 			}
 			if done != nil {
+				s.mu.Lock()
+				jobDone, waits := entry.endDone, s.endWaitsLocked(entry)
+				s.mu.Unlock()
+				if waits != nil {
+					return "", waits
+				}
 				select {
 				case <-done:
+				case <-jobDone:
+					continue
 				case <-ctx.Done():
 					return "", ctx.Err()
 				}
