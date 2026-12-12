@@ -7,7 +7,11 @@ name: Azure job
 # job that names the group anywhere else, or calls a copy of this file, is
 # never given a runner. Trusted is a push to main, a merge queue entry (a
 # maintainer queued it), a manual run and a pull request from a branch of
-# this repository. A pull request from a fork runs on a hosted runner.
+# this repository. A pull request from a fork runs on a hosted runner, and
+# so does every pull request unless the repository variable
+# AZURE_PULL_REQUESTS is "true": pull request runs are most of the jobs and
+# come spread through the day, which hosted runners carry for nothing, while
+# merge queue entries start together and are what a merge waits for.
 # Every runner is a virtual machine that runs one job and is deleted; it
 # holds no secret and no cloud identity.
 #
@@ -82,7 +86,7 @@ jobs:
             (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
             github.event_name == 'merge_group' ||
             github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)))
+            (github.event_name == 'pull_request' && vars.AZURE_PULL_REQUESTS == 'true' && github.event.pull_request.head.repo.full_name == github.repository)))
           && fromJSON(format('{{"group":"azure-trusted","labels":["azure-linux-{0}"]}}',
                (inputs.size >= 16 && 16) || (inputs.size >= 8 && 8) || 4)) || 'ubuntu-latest' }}
     timeout-minutes: ${{ inputs.timeout }}
