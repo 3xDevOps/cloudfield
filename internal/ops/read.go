@@ -412,6 +412,36 @@ type unpublishedBranch struct {
 	Kept        bool   `json:"kept,omitempty"`
 }
 
+// unpublished adds the branches of r Cloudfield has not published to out
+// and git's errors to untrusted, since a commit hook can write them, and
+// says so in words that end a summary; none when it has none.
+func unpublished(r protocol.Run, out, untrusted map[string]any) string {
+	if len(r.PublishRefusals) == 0 {
+		return ""
+	}
+	rows, errs, retry, keptCheckout := make([]unpublishedBranch, 0, len(r.PublishRefusals)), map[string]string{}, false, false
+	for _, p := range r.PublishRefusals {
+		rows = append(rows, unpublishedBranch{Branch: p.Branch, Outcome: p.Outcome, Head: p.Head, Size: p.Size, Bound: p.Bound, Command: p.Command,
+			Retry: p.Retry, RetryReason: p.RetryReason, Kept: p.Kept})
+		if p.Error != "" {
+			errs[p.Branch] = clip(p.Error, maxText)
+		}
+		retry, keptCheckout = retry || p.Retry, keptCheckout || p.Kept
+	}
+	out["publish_refusals"] = rows
+	if len(errs) > 0 {
+		untrusted["publish_errors"] = errs
+	}
+	summary := fmt.Sprintf(" Cloudfield has not published %d of its branches (publish_refusals)", len(rows))
+	if retry {
+		summary += "; a person can publish them again with Publish again on its page"
+	}
+	if keptCheckout {
+		summary += "; Cloudfield keeps the checkout that holds that work, which resuming the session takes up and Discard on its page deletes"
+	}
+	return summary + "."
+}
+
 func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	var got protocol.RunResult
 	if err := c.read(ctx, protocol.MethodRunGet, protocol.RunIDParams{RunID: in.RunID}, &got); err != nil {
@@ -525,29 +555,7 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]
 	}
-	if len(r.PublishRefusals) > 0 {
-		rows, errs, retry, keptCheckout := make([]unpublishedBranch, 0, len(r.PublishRefusals)), map[string]string{}, false, false
-		for _, p := range r.PublishRefusals {
-			rows = append(rows, unpublishedBranch{Branch: p.Branch, Outcome: p.Outcome, Head: p.Head, Size: p.Size, Bound: p.Bound, Command: p.Command,
-				Retry: p.Retry, RetryReason: p.RetryReason, Kept: p.Kept})
-			if p.Error != "" {
-				errs[p.Branch] = clip(p.Error, maxText)
-			}
-			retry, keptCheckout = retry || p.Retry, keptCheckout || p.Kept
-		}
-		out["publish_refusals"] = rows
-		if len(errs) > 0 {
-			untrusted["publish_errors"] = errs
-		}
-		summary += fmt.Sprintf(" Cloudfield has not published %d of its branches (publish_refusals)", len(rows))
-		if retry {
-			summary += "; a person can publish them again with Publish again on its page"
-		}
-		if keptCheckout {
-			summary += "; Cloudfield keeps the checkout that holds that work, which resuming the session takes up and Discard on its page deletes"
-		}
-		summary += "."
-	}
+	summary += unpublished(r, out, untrusted)
 	// The built-in assistant's calls have no deadline to keep.
 	slow := c.read
 	if c.surface.budget() > 0 {

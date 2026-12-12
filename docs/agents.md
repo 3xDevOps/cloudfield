@@ -1037,7 +1037,10 @@ every hour, prints what is still not published and exits 1 while any is
 ([teams.md](teams.md#push-and-publish-bounds)). A checkout the server
 keeps holds work its branch lacks: `cloudfield resume <session-id>` starts a
 new sandbox with it, and `cloudfield discard <session-id>` deletes it and
-that work; ask before you discard.
+that work; ask before you discard. `cloudfield close` and `cloudfield kill`
+print the same when the end finishes before they answer: a `session
+<session-id>: <branch> is not published: <outcome>` line per branch, then
+the error and the commands. They still exit 0, since the session did close.
 
 ## Update
 

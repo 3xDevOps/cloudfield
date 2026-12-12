@@ -107,3 +107,29 @@ func TestCloseAndKillSayAnEndGoesOnOnTheServer(t *testing.T) {
 		t.Fatalf("kill of a session whose end is done printed %q, %v", out.String(), err)
 	}
 }
+
+// A close or a kill whose end could not publish the session's work says so
+// at once: the branch, git's error or why the checkout is kept, and the
+// two ways on from it.
+func TestCloseAndKillSayWhatWasNotPublished(t *testing.T) {
+	kept := protocol.PublishRefusal{Branch: "cloudfield/run-1", Outcome: "checkout-kept", Error: `it holds work a commit cannot carry: a stash ("WIP on main")`, Kept: true}
+	ended := protocol.Run{ID: "run-1", Status: "merged", Sandbox: &protocol.RunSandbox{State: protocol.SandboxNone}, PublishRefusals: []protocol.PublishRefusal{kept}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunCloseCheck: {result: protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}},
+		protocol.MethodRunClose:      {result: protocol.RunResult{Run: ended}},
+		protocol.MethodRunKill:       {result: struct{}{}},
+		protocol.MethodRunGet:        {result: protocol.RunResult{Run: ended}},
+	})
+	want := "session run-1 merged\n" +
+		"session run-1: cloudfield/run-1 is not published: the server keeps its checkout\n" +
+		"why the server keeps the checkout of cloudfield/run-1:\n  it holds work a commit cannot carry: a stash (\"WIP on main\")\n" +
+		named("work in the kept checkout: cloudfield resume run-1\ndelete it and the work only it holds: cloudfield discard run-1\n")
+	var out, errOut bytes.Buffer
+	if err := closeSession(c, "run-1", "merged", false, false, strings.NewReader(""), &out, &errOut); err != nil || out.String() != want {
+		t.Fatalf("close printed %q, %v; want %q", out.String(), err, want)
+	}
+	out.Reset()
+	if err := killSession(c, &out, "run-1"); err != nil || out.String() != want {
+		t.Fatalf("kill printed %q, %v; want %q", out.String(), err, want)
+	}
+}

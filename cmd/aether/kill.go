@@ -39,14 +39,21 @@ func killSession(c *protocol.Client, w io.Writer, runID string) error {
 	return printEnd(w, r)
 }
 
-// printEnd says how r stands after a call that ends it: its status, or the
-// step of the end that, on the server, saves its work and removes its
-// sandbox.
+// printEnd says how r stands after a call that ends it: its status and
+// each branch its end did not publish, or the step of the end that, on the
+// server, saves its work and removes its sandbox.
 func printEnd(w io.Writer, r protocol.Run) error {
-	line := fmt.Sprintf("session %s %s\n", r.ID, r.Status)
 	if ending(r.Sandbox) {
-		line = fmt.Sprintf(named("session %s ending: %s; the server finishes it, and cloudfield sessions %s shows the outcome\n"), r.ID, r.Sandbox.Step, r.ID)
+		_, err := fmt.Fprintf(w, named("session %s ending: %s; the server finishes it, and cloudfield sessions %s shows the outcome\n"), r.ID, r.Sandbox.Step, r.ID)
+		return err
 	}
-	_, err := io.WriteString(w, line)
-	return err
+	if _, err := fmt.Fprintf(w, "session %s %s\n", r.ID, r.Status); err != nil {
+		return err
+	}
+	for _, p := range r.PublishRefusals {
+		if _, err := fmt.Fprintf(w, "session %s: %s is not published: %s\n", r.ID, printable(p.Branch), refusalWords(p)); err != nil {
+			return err
+		}
+	}
+	return printPublishErrors(w, r.ID, r.PublishRefusals, false)
 }

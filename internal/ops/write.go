@@ -864,7 +864,12 @@ func acted(ctx context.Context, read Call, l links, id, did string) (string, any
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done"
 	}
-	return fmt.Sprintf("%s session %s; it is %s%s%s.", did, r.ID, r.Status, paused, sandbox), out, nil
+	untrusted := map[string]any{}
+	said := fmt.Sprintf("%s session %s; it is %s%s%s.", did, r.ID, r.Status, paused, sandbox) + unpublished(r, out, untrusted)
+	if len(untrusted) > 0 {
+		out["untrusted"] = untrusted
+	}
+	return said, out, nil
 }
 
 func runAction(ctx context.Context, c calls, method, id, did string, params any) (string, any, error) {
