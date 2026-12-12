@@ -185,6 +185,37 @@ func TestIntegrationFetchRunsFetchesAnyName(t *testing.T) {
 	}
 }
 
+// A remote whose own fetch mapping writes the base branch leaves the local
+// base branch alone, checked out or not, and session branches still sync.
+func TestIntegrationFetchRunsIgnoresRemoteFetchMapping(t *testing.T) {
+	for _, checkedOut := range []bool{false, true} {
+		bare, local := newRepoPair(t)
+		gitc(t, local, "config", "remote.aether.fetch", "+refs/heads/main:refs/heads/main")
+		if err := os.WriteFile(filepath.Join(local, "f.txt"), []byte("unpushed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitc(t, local, "commit", "-am", "unpushed base work")
+		tip := gitc(t, local, "rev-parse", "HEAD")
+		if !checkedOut {
+			gitc(t, local, "checkout", "-b", "other")
+		}
+		sha := serverCommit(t, bare, "fix/login", "agent.txt")
+		d, err := New(Config{Server: "unused:1", RepoPath: local})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = d.fetchRuns(context.Background()); err != nil {
+			t.Fatalf("checked out %v: fetchRuns: %v", checkedOut, err)
+		}
+		if got := gitc(t, local, "rev-parse", "refs/heads/main"); got != tip {
+			t.Errorf("checked out %v: local main = %s, want the unpushed %s", checkedOut, got, tip)
+		}
+		if got := gitc(t, local, "rev-parse", "refs/remotes/aether/fix/login"); got != sha {
+			t.Errorf("checked out %v: session branch's remote-tracking ref = %s, want %s", checkedOut, got, sha)
+		}
+	}
+}
+
 func TestIntegrationPushBase(t *testing.T) {
 	bare, local := newRepoPair(t)
 	d, err := New(Config{Server: "unused:1", RepoPath: local})

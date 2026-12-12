@@ -45,9 +45,10 @@ func (d *Daemon) git(ctx context.Context, args ...string) (string, error) {
 // refs/remotes/<remote>/ under the same name. --prune drops the
 // remote-tracking ref of a branch the server no longer has, such as the
 // name a branch had before it was renamed, which would otherwise block a
-// later branch named under it.
+// later branch named under it. --refmap= keeps the remote's configured
+// fetch mapping, which could write a local branch, from also applying.
 func (d *Daemon) fetchRuns(ctx context.Context) error {
-	_, err := d.git(ctx, "fetch", "--quiet", "--no-tags", "--prune", d.cfg.Remote, runBranchRefspec(d.cfg.Remote))
+	_, err := d.git(ctx, "fetch", "--quiet", "--no-tags", "--prune", "--refmap=", d.cfg.Remote, runBranchRefspec(d.cfg.Remote))
 	return err
 }
 
