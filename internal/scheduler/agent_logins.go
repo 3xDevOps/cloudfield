@@ -34,7 +34,7 @@ const (
 
 // ErrNoAddedLogins refuses an added login on a server or for an agent that
 // keeps none.
-var ErrNoAddedLogins = errors.New("added logins require Claude Code or the shipped Codex agent on Docker with writable directory mounts and shared locks. Otherwise use the default login")
+var ErrNoAddedLogins = errors.New("added logins require Claude Code or the shipped Codex agent. Codex also requires Docker with writable directory mounts and shared locks. Otherwise use the default login")
 
 // ErrNoConsoleSignIn refuses a Console sign-in of an agent whose profile has
 // no ConsoleLoginCommand.
