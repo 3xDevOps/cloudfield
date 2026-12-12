@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -207,5 +208,41 @@ func TestCodexMountWaitsForHomeLoginPublication(t *testing.T) {
 	unlock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCodexBackgroundExecBilling(t *testing.T) {
+	t.Setenv("CODEX_API_KEY", "")
+	e := newTestEnv(t, nil)
+	home, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, home, ".codex/auth.json", `{"auth_mode":"apikey","OPENAI_API_KEY":"saved-marker"}`)
+	fake := filepath.Join(t.TempDir(), "codex")
+	if err = os.WriteFile(fake, []byte(`#!/bin/sh
+[ "$1" = exec ] || exit 1
+grep -q saved-marker "$HOME/.codex/auth.json" || exit 2
+case "$CODEX_API_KEY" in
+  workspace-marker) echo workspace ;;
+  "") echo saved ;;
+  *) exit 3 ;;
+esac
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	profile, _ := harness.Lookup("codex")
+	for value, want := range map[string]string{"workspace-marker": "workspace", "": "saved"} {
+		e.ws.Environment.Variables["CODEX_API_KEY"] = value
+		env, envErr := explicitEnvironment(profile, e.ws, nil)
+		if envErr != nil {
+			t.Fatal(envErr)
+		}
+		cmd := exec.CommandContext(t.Context(), fake, profile.HeadlessArgs[1:]...)
+		cmd.Env = []string{"HOME=" + home, "CODEX_API_KEY=" + env["CODEX_API_KEY"]}
+		out, runErr := cmd.Output()
+		if runErr != nil || strings.TrimSpace(string(out)) != want || signsIn(env, "codex", domain.LaunchHeadless) != (want == "workspace") {
+			t.Errorf("wrong Background exec payer, want %s", want)
+		}
 	}
 }

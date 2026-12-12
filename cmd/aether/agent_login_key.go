@@ -11,6 +11,8 @@ import (
 	"golang.org/x/term"
 )
 
+const codexExecBilling = "In Background codex exec, CODEX_API_KEY overrides the saved login."
+
 func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool) error {
 	agent, found, err := lookupAgent(c, "codex")
 	if err != nil {
@@ -25,12 +27,12 @@ func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool)
 	if agent.LoginFound != nil && *agent.LoginFound && !replace {
 		return errors.New(named("a Codex login is already saved. Saving an API key replaces it across all workspaces. To continue, run cloudfield agent login codex --with-api-key --replace"))
 	}
-	if err := checkDefaultSignIn(c, agent); err != nil {
+	if err = checkDefaultSignIn(c, agent); err != nil {
 		return err
 	}
 	var raw []byte
 	if fd := int(in.Fd()); term.IsTerminal(fd) {
-		fmt.Fprintln(os.Stderr, "API usage is billed separately. Sharing your account later can expose this key to teammates.")
+		fmt.Fprintln(os.Stderr, "API usage is billed separately. Sharing your account later can expose this key to teammates.", codexExecBilling)
 		if _, err = fmt.Fprint(os.Stderr, "OpenAI API key (input hidden) > "); err != nil {
 			return err
 		}
@@ -44,17 +46,17 @@ func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool)
 		return errors.New("could not read the OpenAI API key from stdin")
 	}
 	key := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
-	if err := protocol.ValidateCodexAPIKey(key); err != nil {
+	if err = protocol.ValidateCodexAPIKey(key); err != nil {
 		return err
 	}
 	p := protocol.AgentLoginAPIKeyParams{Agent: "codex", APIKey: key, Replace: replace}
-	if err := c.Call(protocol.MethodAgentLoginAPIKey, p, nil); err != nil {
+	if err = c.Call(protocol.MethodAgentLoginAPIKey, p, nil); err != nil {
 		if strings.Contains(err.Error(), key) {
 			return errors.New("the server failed to save the Codex API key")
 		}
 		return err
 	}
-	_, err = fmt.Fprintln(out, "Codex API key saved for all session modes. OpenAI has not verified it.")
+	_, err = fmt.Fprintln(out, "Codex API key saved. OpenAI has not verified it. Only a successful request using the saved key confirms access.", codexExecBilling)
 	return err
 }
 
@@ -65,7 +67,7 @@ func loginHint(agent protocol.AgentInfo) string {
 		if !agent.APIKeyLogin {
 			return ""
 		}
-		return named("For an OpenAI API key instead of ChatGPT device sign-in, run cloudfield agent login codex --with-api-key (all modes, billed per use).")
+		return named("For an OpenAI API key instead of ChatGPT device sign-in, run cloudfield agent login codex --with-api-key (billed per use). ") + codexExecBilling
 	case "claude":
 		hint = "Use a Claude subscription, --console for Anthropic Console, or ANTHROPIC_API_KEY."
 	case "pi", "omp":

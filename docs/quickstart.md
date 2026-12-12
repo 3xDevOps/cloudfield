@@ -306,16 +306,16 @@ cfd account usage
 
 For API billing, run `cfd agent login codex --with-api-key` instead of
 `cfd agent login codex`. Enter the key at the hidden prompt or supply it on
-stdin. The saved login works across workspaces in all modes. Review
+stdin. The saved login applies across workspaces. In Background `codex exec`,
+`CODEX_API_KEY` overrides the saved login and pays for the request. Review
 [replacement and sharing](harnesses.md#codex) before adding `--replace`.
 
 Without a terminal (an agent's shell, CI), `agent add` installs the agent and
 prints the end of the install log. By default `agent login` prints a device
 code for Codex. Other agents need a human at a terminal or a provider key
 ([harnesses.md](harnesses.md#use-an-api-key)). `cfd account usage` checks
-subscriptions. A saved API key still needs a successful request to verify
-access. Logins and limits per agent:
-[harnesses.md](harnesses.md).
+subscriptions. Only a successful request using the saved API key verifies it.
+See [Logins and limits per agent](harnesses.md).
 
 ### Upload agent configuration
 

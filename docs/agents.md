@@ -186,7 +186,9 @@ does the same:
 
 Check with `cloudfield agent list --json` (`login_found`) and
 `cloudfield account usage`, which checks subscription usage. A saved Codex
-API key reports `unsupported` there. A successful turn verifies access.
+API key reports `unsupported` there. Only a successful request using the
+saved key verifies it. In Background `codex exec`, `CODEX_API_KEY` overrides
+the saved login and pays for the request.
 Both commands look only for a login in your home. A key set with
 `cloudfield workspace env set --secret` writes none, so `login_found` stays
 false, `account usage` reports the agent unauthenticated, and `cloudfield status`
@@ -405,7 +407,9 @@ the sign-in runs in a terminal tab of its own, never in one already open. Close 
 
 ### Switch the default login's account
 
-For Codex, completing device sign-in replaces the current default login.
+For Codex, `cloudfield agent list` shows **API key** or **ChatGPT sign-in**
+when Cloudfield recognizes your saved login. Completing device sign-in
+replaces the current default login.
 The CLI checks for sessions using a healthy login first on a server offering
 API key sign-in. To replace it with a key, run
 `cloudfield agent login codex --with-api-key --replace`. The server checks

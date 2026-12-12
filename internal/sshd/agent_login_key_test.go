@@ -160,3 +160,56 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 		t.Fatal("share changed")
 	}
 }
+
+func TestCodexSavedLoginKind(t *testing.T) {
+	e := newLoginEnv(t)
+	e.srv.cfg.LoginSignIns = &codexKeySeam{}
+	member := e.member.ID
+	_, other := addMember(t, e.testEnv, "Other", domain.RoleCollaborator, false)
+	home, err := e.srv.cfg.Homes.Path(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(ctx context.Context, caller domain.MemberID, want string) {
+		t.Helper()
+		agents, listErr := e.srv.ListAgents(ctx, caller, member)
+		if listErr != nil {
+			t.Fatal(listErr)
+		}
+		raw, marshalErr := json.Marshal(agents)
+		if marshalErr != nil || strings.Contains(string(raw), "fixture-marker") {
+			t.Fatal("invalid or unsafe agent list")
+		}
+		if strings.Contains(string(raw), `"saved_login_kind"`) != (want != "") {
+			t.Error("wrong presence of saved_login_kind")
+		}
+		found := false
+		for _, row := range agents {
+			if row.Name == "codex" {
+				found = true
+				if row.LoginKind != "device" || row.SavedLoginKind != want {
+					t.Errorf("expected device login method and saved label %q", want)
+				}
+			} else if row.SavedLoginKind != "" {
+				t.Error("unexpected saved login label")
+			}
+		}
+		if !found {
+			t.Error("missing Codex")
+		}
+	}
+	ctx := t.Context()
+	check(ctx, member, "")
+	for _, tc := range []struct{ file, want string }{
+		{`{"auth_mode":"fixture-marker","OPENAI_API_KEY":"fixture-marker"}`, ""},
+		{`{"auth_mode":true,"OPENAI_API_KEY":"fixture-marker"}`, ""},
+		{`{"auth_mode":"apikey","OPENAI_API_KEY":null}`, ""},
+		{`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"access_token":"fixture-marker","refresh_token":"fixture-marker"}}`, "ChatGPT sign-in"},
+		{`{"auth_mode":"apikey","OPENAI_API_KEY":"fixture-marker","tokens":null}`, "API key"},
+	} {
+		writeFixture(t, home, signinfile.CodexFile, tc.file)
+		check(ctx, member, tc.want)
+	}
+	check(ctx, other.ID, "")
+	check(domain.WithVia(ctx, "Slack"), member, "")
+}

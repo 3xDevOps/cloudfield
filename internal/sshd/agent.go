@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -135,6 +136,11 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 		}
 		if source == "shipped" && profile.Name == "codex" && member == account && signInsInPerson(ctx) {
 			info.APIKeyLogin = s.cfg.Homes != nil && s.cfg.LoginSignIns != nil && s.cfg.LoginSignIns.SupportsCodexAPIKey()
+			if info.LoginFound != nil && *info.LoginFound {
+				if data, readErr := s.cfg.Homes.ReadExistingCredential(member, signinfile.CodexFile, signInFileLimit); readErr == nil {
+					_, info.SavedLoginKind, _, _, _ = codexSignIn(data)
+				}
+			}
 		}
 		if info.Switchable {
 			if info.Switchable, err = s.cfg.Runs.AgentSwitchable(ctx, member, account, profile.Name); err != nil {

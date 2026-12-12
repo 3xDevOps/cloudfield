@@ -28,7 +28,7 @@ var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|aether-login-e
 func agentLogin(args []string) error {
 	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login <name> --attach <login-id>"
 	fs := newFlagSet("agent login")
-	apiKey := fs.Bool("with-api-key", false, "save an OpenAI API key for all Codex session modes instead of using ChatGPT device sign-in. Enter it at the hidden prompt or pipe it on stdin, never as an argument")
+	apiKey := fs.Bool("with-api-key", false, "save an OpenAI API key for API billing. Enter it at the hidden prompt or pipe it on stdin, never as an argument. "+codexExecBilling)
 	replace := fs.Bool("replace", false, "allow --with-api-key to replace your default Codex login across all workspaces")
 	console := fs.Bool("console", false, "sign in with an Anthropic Console account (API usage billing) instead of a Claude subscription (Claude Code only)")
 	as := fs.String("as", "", "add another login of the agent under this name instead of signing in its default login (Claude Code only; cloudfield agent logins lists them)")

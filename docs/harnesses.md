@@ -519,7 +519,7 @@ The second prompts with input hidden or reads one key from stdin (up to
 Never pass the key as an argument. Cloudfield runs
 [`codex login --with-api-key`](https://developers.openai.com/codex/cli/reference/)
 with a pipe in your environment. It checks that Codex saved the supplied
-key. Only a successful request proves that OpenAI accepts it.
+key. Only a successful request using that key proves that OpenAI accepts it.
 `cfd account usage` reports `unsupported` for API keys.
 
 Both save the default login in `~/.codex/auth.json` for Standard, Enhanced
@@ -533,10 +533,11 @@ Cloudfield refuses to save an API key while your account is shared.
 `cfd account list` shows who has access. Sharing later can let teammates
 read the key and charge usage to it. Saving a key changes no shares.
 
-`CODEX_API_KEY` works for `codex exec` in Background only. A
-[Background session](enhanced-sessions.md#background-sessions) can use the
-installed adapter and app-server instead, where that variable alone is
-unreliable. `OPENAI_API_KEY` does not sign Codex in.
+In Background `codex exec`, `CODEX_API_KEY` overrides the saved login.
+The environment key pays for the request. To verify the saved key, use
+it in a session without that override. A [Background session](enhanced-sessions.md#background-sessions)
+can use the installed adapter and app-server, which may ignore `CODEX_API_KEY`.
+`OPENAI_API_KEY` does not sign Codex in.
 
 Codex reads no base-URL variable; for a gateway,
 set `openai_base_url` in `~/.codex/config.toml`.

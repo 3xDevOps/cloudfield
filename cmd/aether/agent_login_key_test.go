@@ -60,6 +60,9 @@ func TestCodexKeyCLI(t *testing.T) {
 	if err != nil || strings.Contains(out, key) || !strings.Contains(out, "saved") || !strings.Contains(out, "not verified") {
 		t.Fatal("unexpected key result")
 	}
+	if !strings.Contains(out, "Background codex exec") || !strings.Contains(out, "CODEX_API_KEY overrides") || !strings.Contains(out, "request using the saved key") {
+		t.Error("save result must distinguish the billing override from verification")
+	}
 	var p protocol.AgentLoginAPIKeyParams
 	if json.Unmarshal(save.params(), &p) != nil || p.APIKey != key || p.Agent != "codex" || !p.Replace || check.params() == nil {
 		t.Fatal("wrong key request")
@@ -78,5 +81,19 @@ func TestCodexKeyCLIRefusesInUseDeviceSwitch(t *testing.T) {
 	})
 	if err := agentLogin([]string{"codex"}); err == nil || !strings.Contains(err.Error(), "in use") || slices.Contains(subs(), protocol.SubsystemTerminal) {
 		t.Fatal("a device switch must check existing sessions before opening a terminal")
+	}
+}
+
+func TestCodexKeyBillingHelp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, args := range [][]string{{"agent", "--help"}, {"agent", "login", "--help"}} {
+		out, err := captureStdout(t, func() error { return dispatch(args) })
+		if err != nil || !strings.Contains(out, "Background codex exec") || !strings.Contains(out, "CODEX_API_KEY overrides") {
+			t.Errorf("%v must explain which key pays", args)
+		}
+	}
+	hint := loginHint(protocol.AgentInfo{Name: "codex", APIKeyLogin: true})
+	if !strings.Contains(hint, "CODEX_API_KEY overrides") {
+		t.Error("Codex login hint omits the billing override")
 	}
 }
