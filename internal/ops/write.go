@@ -48,7 +48,7 @@ type connectorLaunchInput struct {
 	Model           string `json:"model,omitempty"`
 	Children        string `json:"children,omitempty" jsonschema:"may the agent start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
-	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask removes native tool bypass where supported. allow uses it and allows eligible tool requests. Omit to follow the user's setting."`
+	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask restores tool prompts where supported. allow skips them. Omit for user setting."`
 	SavedDefaults   string `json:"saved_defaults,omitempty" jsonschema:"ignore sends only the given fields"`
 	LinearIssueURL  string `json:"linear_issue_url,omitempty" jsonschema:"https://linear.app/<workspace>/issue/<TEAM>-<number>; default the first such link in task"`
 	accountChoice
