@@ -84,7 +84,7 @@ describe('agents page', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].textContent).toContain('Claude Code')
     expect(rows[0].textContent).toContain('Login found')
-    expect(screen.getByRole('heading', { name: 'Installed 1' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: '1 ready to run' })).toBeDefined()
     expect(within(rows[0]).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
     expect(within(rows[0]).getByRole('combobox', { name: 'Default mode for Claude Code' })).toBeDefined()
     expect(screen.queryByRole('list', { name: 'More agents' })).toBeNull()
@@ -469,11 +469,24 @@ describe('Claude Code logins', () => {
     { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, email: 'alice@work.example.test', automatic: true, shared: true, position: 1 },
   ]
 
+  it.each([
+    ['temporary refusal', false, undefined, 'default'],
+    ['blocking problem', true, undefined, 'work'],
+    ['added logins refused', false, 'unsupported', 'default'],
+  ] as const)('keeps the first login consistent with launch eligibility under %s', async (_, blocked, refused, expected) => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ login_found: true, login_problem: refused ? undefined : 'refused', login_blocks_launch: blocked })])
+    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed(refused ? [two[1]!, two[0]!] : two), added_refused: refused })
+    mount()
+    await flush()
+    expect(within(screen.getByRole('listitem', { name: `Login ${expected}` })).getByText('Tried first')).toBeDefined()
+  })
+
   it('offers sign-in instead of Run when only a refused added login exists', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'fixture' })])
     vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed([{ ...two[0]!, kind: undefined }, two[1]!]), added_refused: 'unsupported' })
     mount()
     await flush()
+    expect(screen.getByRole('heading', { name: '1 needs sign-in' })).toBeDefined()
     expect(within(claudeRow()).queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
     expect(within(claudeRow()).getByRole('button', { name: 'Sign in to Claude Code' })).toBeDefined()
   })
@@ -484,6 +497,38 @@ describe('Claude Code logins', () => {
     mount()
     await flush()
     expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
+  })
+
+  it('shares current usage between the list and detail', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+    const read = vi.mocked(api.accountUsage).mockClear()
+    read.mockImplementation(async ({ login } = {}) => ({
+      account_member_id: 'alice',
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-11-26T10:00:00Z',
+        windows: [{ id: 'five_hour', label: '5 hours', used_percent: login ? 95 : 42 }] }],
+    }))
+    onTestFinished(() => { read.mockResolvedValue({ account_member_id: 'alice', providers: [] }) })
+    mount()
+    await flush()
+    expect(claudeRow().textContent).toContain('work · At its limit (5 hours)')
+    expect(screen.getByRole('meter', { name: 'Claude Code 5 hours left', value: { now: 58 } })).toBeDefined()
+    expect(screen.getByRole('meter', { name: 'Login default 5 hours left', value: { now: 58 } })).toBeDefined()
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a Codex subscription window by its server label, never for an API key', async () => {
+    const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, saved_login_kind: 'ChatGPT sign-in' })
+    vi.mocked(api.agentList).mockResolvedValue([codex])
+    vi.mocked(api.accountUsage).mockResolvedValueOnce({
+      account_member_id: 'alice',
+      providers: [{ provider: 'codex', status: 'ok', checked_at: '2026-11-26T10:00:00Z',
+        windows: [{ id: 'primary', label: '5 hours', used_percent: 24 }] }],
+    })
+    mount()
+    await flush()
+    expect(screen.getByRole('meter', { name: 'Codex 5 hours left', value: { now: 76 } })).toBeDefined()
+    act(() => useStore.getState().setAgentList(useStore.getState().identityKey, [{ ...codex, saved_login_kind: 'API key' }]))
+    expect(screen.queryByRole('meter')).toBeNull()
   })
 
   it("shows nothing of the member the gateway was bound to before once it is bound to another", async () => {

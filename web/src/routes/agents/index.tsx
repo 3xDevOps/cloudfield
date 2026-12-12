@@ -1,15 +1,20 @@
 import { type ComponentProps, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { LoginList, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
-import { AgentList } from '@/components/agents/agent-list'
+import { AgentList, usable } from '@/components/agents/agent-list'
+import { useLoginUsage } from '@/components/agents/agent-usage'
+import { RemainingMeters } from '@/components/agents/remaining-meters'
+import { savedCodexKind } from '@/components/agents/codex-login'
+import { useClock } from '@/lib/clock'
+import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { modes } from '@/components/launch/modes'
-import { ArrowDown, ArrowLeft, ArrowRightLeft, Bot, Columns2, Plus } from '@/components/icons'
+import { ArrowDown, ArrowLeft, ArrowRightLeft, Bot, Columns2, Gauge, Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -62,7 +67,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   )
 }
 
-function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
+function AgentRows({ agents, headline, ...actions }: ComponentProps<typeof AgentList> & { headline: string }) {
   const installHint = actions.installCli && 'This gateway cannot install agents. Use the CLI on your computer.'
   const installed = agents.filter((agent) => agent.installed === true)
   const more = agents.filter((agent) => agent.installed !== true)
@@ -70,8 +75,7 @@ function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
     <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <SectionLabel as="h2" className="flex items-center gap-1.5">
-          {installed.length ? 'Installed' : 'Available agents'}{' '}
-          <CountBadge>{installed.length || more.length}</CountBadge>
+          {installed.length ? headline : <>Available agents <CountBadge>{more.length}</CountBadge></>}
         </SectionLabel>
         <span className="text-ui-sm text-muted">
           {installed.length ? 'Available in all workspaces' : installHint || 'Install a coding CLI once for all workspaces.'}
@@ -195,7 +199,33 @@ function AgentsPage({ client }: { client: Api }) {
   }, [focus, returnFocusTo, error, screen, identity])
 
   const loginList = shown && logins.logins
+  const edits = useLoginEdits(logins.logins, logins.reload)
+  useClock()
+  const now = Date.now()
+  const codex = installed?.find((agent) => agent.name === 'codex' && agent.source === 'shipped')
+  const readUsage = caps.hasMethod('account.usage') && !dialogOpen && (!claude || !loginsServer || !!logins.logins || !!logins.error)
+  const readDefault = (claude?.source === 'shipped' && claude.login_found && !claude.login_problem)
+    || (codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key')
+  const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault)
+  const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
+  const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && limitWords(usage.default?.provider, now)
+  const limits = loginList ? loginList.flatMap((login) => {
+    const limit = limitWords(usage[login.id]?.provider, now)
+    return limit ? [`${login.name} · ${limit}`] : []
+  }) : defaultLimit ? [defaultLimit] : []
+  const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
+  const codexLimit = codexProvider?.status === 'ok' && currentWindows(codexProvider, now).find((window) => window.used_percent >= 95)
+  const automaticOff = loginList && !loginList.some((login) => login.automatic)
   const agentLogins = (agent: AgentInfo) => agent === claude ? logins.logins ?? undefined : undefined
+  const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), logins.addedRefused)
+  const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && codexLimit)
+    || (agent === claude && (limits.length || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
+  const need = issues.every(needsSignIn) ? 'sign-in' : 'attention'
+  const readyCount = (installed?.length ?? 0) - issues.length
+  const readyText = readyCount && caps.hasMethod('run.launch') ? `${readyCount} ready to run` : ''
+  const headline = signIn ? 'Sign-in in progress' : issues.length
+    ? [readyText, `${issues.length} ${issues.length === 1 ? 'needs' : 'need'} ${need}`].filter(Boolean).join(' · ')
+    : readyText || 'Installed'
   const readError = logins.error && (
     <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
       Logins not read: <span className="font-code">{logins.error}</span>
@@ -245,6 +275,22 @@ function AgentsPage({ client }: { client: Api }) {
       )}
     </>
   )
+  const summary = (agent: AgentInfo) => {
+    if (agent !== claude && agent !== codex) return null
+    const kind = savedCodexKind(agent)
+    const provider = agent === codex ? codexProvider : usage[first ? first.id : 'default']?.provider
+    const windows = currentWindows(provider, now).filter((window) => agent === codex || window.id === 'five_hour' || window.id === 'seven_day')
+    const showUsage = provider?.status === 'ok' && windows.length > 0 && kind !== 'API key'
+      && (agent === claude && loginList ? !!first : agent.login_found && !agent.login_problem)
+    return (
+      <>
+        {showUsage && <RemainingMeters label={label(agent)} windows={windows} now={now} />}
+        {(agent === claude ? limits : codexLimit ? [`At its limit (${codexLimit.label})`] : []).map((limit) => (
+          <span key={limit} className="flex items-center gap-2 text-ui-sm wrap-anywhere text-state-needs-you"><Gauge className="size-4 shrink-0" />{limit}</span>
+        ))}
+      </>
+    )
+  }
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <ViewHeader
@@ -298,6 +344,7 @@ function AgentsPage({ client }: { client: Api }) {
               )}
               {agents && agents.length > 0 && (
                 <AgentRows
+                  headline={headline}
                   agents={agents}
                   canInstall={canInstall}
                   installCli={canInstall ? undefined : cli}
@@ -336,13 +383,15 @@ function AgentsPage({ client }: { client: Api }) {
                   primary={primary}
                   logins={agentLogins}
                   addedRefused={logins.addedRefused}
-                  below={(agent) => agent.name === loginAgent && notices}
+                  below={(agent) => <>{summary(agent)}{agent.name === loginAgent && notices}</>}
                   returnFocusTo={returnFocusTo}
                 />
               )}
               {claude && loginList && (
                 <LoginList
-                  key={identity}
+                  edits={edits}
+                  firstAutomatic={first ? first.id : undefined}
+                  usage={usage}
                   headingRef={loginsHeading}
                   logins={loginList}
                   readError={readError}
