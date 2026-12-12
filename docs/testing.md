@@ -143,20 +143,21 @@ Each subtest is one rule, and its failure names the rule and the bytes:
   starts, pauses, resumes, saves, restores and boots no sandbox, attaches to
   none, runs nothing in one, changes no sandbox's command, and commits, tags
   and exports no image.
-- At its floor the server holds nothing it may release: no closed session's
-  sandbox, no sleeping session's saved memory, and no sandbox of a subsession
-  that reported success over 24 hours before.
+- At its floor the server holds nothing it may release: no sleeping
+  session's saved memory, and no sandbox of a subsession that reported
+  success over 24 hours before.
 - Until the filesystem is at its floor, a release step captures no evidence
   that is not stored yet and publishes no branch.
 - Once the launches stop, the filesystem gains free space and is under 85%
   used, and no subsession that reported success over 24 hours before is
   still open.
 - Nothing irreplaceable is destroyed: no sandbox whose work was not committed
-  and published is removed, every open session keeps its scratch, and the
-  session that cannot be captured keeps its sandbox and shows its real error.
+  and published is removed, and every open session keeps its scratch. The
+  session whose evidence capture fails still loses its sandbox at its end,
+  and its timeline shows the real error.
 
 A change to what sessions keep on disk, or to admission, reclaim, the disk
-guard, sleep, retention or the idle close, must keep this test passing.
+guard, sleep, a session's end or the idle close, must keep this test passing.
 
 It takes about ten seconds, and about a minute in `make test`, which runs it
 under the race detector:
@@ -298,7 +299,7 @@ script committed to the test repository).
 | --- | --- |
 | `TestIntegrationEndToEnd` | One member: push, launch, attach, detach, steer, finish, pull |
 | `TestIntegrationMultiMember` | Joining, roles, handoff, budget caps, an agent crash |
-| `TestIntegrationChaos*` | The server killed mid-session, disk pressure, a stalled agent |
+| `TestIntegrationChaos*` | The server killed mid-session and in the middle of a session's end, disk pressure, a stalled agent |
 | `TestIntegrationCoordination*` | Messages between sessions |
 | `TestIntegrationServerUpdate*` | `cloudfield-server update`: preflight, rollback, downgrade guards |
 | `TestIntegrationRestart*`, `TestIntegrationUpgradeFromReleaseMidTurn` | Sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
@@ -1751,7 +1752,7 @@ runs every package that has them:
 | `internal/guest/home` | `TestKVMSignalDuringACallDoesNotFailIt` | No VM: through a FUSE mount, a bind mount of a home file and a rename, each sent a signal after the file service ran it, succeed |
 | `internal/hosthome` | `TestKVMHomeUnitServesItsShare` | No VM: two home units of VMs on another machine, started under systemd with their confinement, each run as a user of its own, serve a share on their sockets, create files as the session's user, and are gone after a stop |
 | `internal/guest/home` | `TestKVMReaderOpensAFileReplacedInTheSameMount` | No VM: a file a shell replaces by rename in a loop, read in a loop through the same FUSE mount, never answers ENOENT or part of a file |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the session directory and its socket at both `/run/aether` and `/run/cloudfield` on a kernel command line 17 checkout disks fill to within 16 bytes of the limit, and, with `AETHER_VM_TEST_OLD_SERVER` set to a released `aether-server` from before `/run/cloudfield`, a VM booted on that release's helper keeping `/run/aether` alone through a wake on this one until its next cold boot |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the session directory and its socket at both `/run/aether` and `/run/cloudfield` on a kernel command line 17 checkout disks fill to within 16 bytes of the limit, and, with `AETHER_VM_TEST_OLD_SERVER` set to a released `aether-server` from before `/run/cloudfield`, a VM booted on that release's helper keeping `/run/aether` alone through a wake on this one until its next cold boot, and a guest on that release's helper, which cannot check for work a commit cannot carry, booted again for the check, which keeps the disk for a stash. The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
 | `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
 | `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, and the agent starts a process during a fork bomb and answers after a memory bomb |
 

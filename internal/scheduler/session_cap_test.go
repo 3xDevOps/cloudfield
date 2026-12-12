@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,13 +18,14 @@ import (
 // whose sandbox is gone does not count.
 func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	closed, _ := e.launchFake(t, "closed")
 	if err := e.sched.CloseRun(ctx, closed.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
 	e.waitStoreStatus(t, closed.ID, domain.RunMerged)
+	waitEnded(t, e.sched, closed.ID)
 	open, _ := e.launchFake(t, "open")
 	if err := e.db.SetMaxLiveSessionsPerMember(ctx, "", 1); err != nil {
 		t.Fatal(err)
@@ -32,15 +35,11 @@ func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 	if _, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "one more", "fake", domain.LaunchTUI); err == nil || err.Error() != want {
 		t.Fatalf("Launch at the limit = %v; want %q", err, want)
 	}
-	if _, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); err == nil || err.Error() != want {
+	var limit *store.LiveSessionLimitError
+	if _, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); !errors.As(err, &limit) || !strings.HasSuffix(err.Error(), want) {
 		t.Fatalf("Relaunch at the limit = %v; want %q", err, want)
 	}
-	e.sched.mu.Lock()
-	relaunched := e.sched.runs[closed.ID].relaunchedAt
-	e.sched.mu.Unlock()
-	if !relaunched.IsZero() {
-		t.Fatalf("the refused relaunch marked the session relaunched at %s", relaunched)
-	}
+	refusedChangedNothing(t, e, closed.ID)
 	if r, err := e.db.GetRun(ctx, closed.ID); err != nil || r.Status != domain.RunMerged {
 		t.Fatalf("closed session after the refused relaunch = %+v, %v; want it still merged", r, err)
 	}
@@ -89,7 +88,7 @@ func TestTheLimitRefusingASpareClaimRefusesTheLaunch(t *testing.T) {
 // was: no relaunch time, and its waits still on.
 func TestARelaunchTheRowRefusesLeavesTheSessionAsItWas(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	waits := &recordedWaits{}
 	e.sched.UseRunWaits(waits)
@@ -98,6 +97,7 @@ func TestARelaunchTheRowRefusesLeavesTheSessionAsItWas(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitStoreStatus(t, closed.ID, domain.RunMerged)
+	waitEnded(t, e.sched, closed.ID)
 	e.launchFake(t, "open")
 	if err := e.db.SetMaxLiveSessionsPerMember(ctx, "", 1); err != nil {
 		t.Fatal(err)
@@ -107,17 +107,21 @@ func TestARelaunchTheRowRefusesLeavesTheSessionAsItWas(t *testing.T) {
 	if _, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); !errors.As(err, &limit) {
 		t.Fatalf("Relaunch the row refuses = %v; want the limit", err)
 	}
-	e.sched.mu.Lock()
-	relaunched := e.sched.runs[closed.ID].relaunchedAt
-	e.sched.mu.Unlock()
-	if !relaunched.IsZero() {
-		t.Fatalf("the refused relaunch left the session relaunched at %s", relaunched)
-	}
-	if sc, err := e.sched.readSidecar(closed.ID); err != nil || sc.RelaunchedAt != nil {
-		t.Fatalf("sidecar after the refused relaunch = %+v, %v; want no relaunch time", sc.RelaunchedAt, err)
-	}
+	refusedChangedNothing(t, e, closed.ID)
 	if ended := waits.ended(); len(ended) != 0 {
 		t.Fatalf("the refused relaunch ended the waits of %v", ended)
+	}
+}
+
+// refusedChangedNothing checks that a refused relaunch left run with no
+// record, in memory or on disk.
+func refusedChangedNothing(t *testing.T, e *testEnv, run domain.RunID) {
+	t.Helper()
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	if _, err := os.Stat(e.sched.sidecarPath(run)); entry != nil || !os.IsNotExist(err) {
+		t.Fatalf("after the refused relaunch: record %v, record file %v; want neither", entry, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -93,10 +94,10 @@ func TestVMRemovalKeepsHistoryItCannotPublish(t *testing.T) {
 				}
 				root := filepath.Dir(filepath.Dir(p.repo))
 				disk := filepath.Join(root, "checkouts", string(testRun))
-				kept := func(when string, err error) {
+				kept := func(when, reason string, err error) {
 					t.Helper()
-					if err == nil || !strings.Contains(err.Error(), "not published") {
-						t.Fatalf("RemoveRunCheckout %s = %v, want the checkout kept", when, err)
+					if !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), reason) {
+						t.Fatalf("RemoveRunCheckout %s = %v, want the checkout kept, naming %q", when, err, reason)
 					}
 					if _, statErr := os.Stat(disk); statErr != nil {
 						t.Fatalf("the checkout's disk is gone %s: %v", when, statErr)
@@ -108,9 +109,9 @@ func TestVMRemovalKeepsHistoryItCannotPublish(t *testing.T) {
 						t.Fatalf("the uncommitted file %s = %q, %v", when, data, readErr)
 					}
 				}
-				kept("with the VM running", p.host.RemoveRunCheckout(ctx, testRun))
+				kept("with the VM running", "refuse objects of session", p.host.RemoveRunCheckout(ctx, testRun))
 				p.down.Store(true)
-				kept("with the VM stopped", p.host.RemoveRunCheckout(ctx, testRun))
+				kept("with the VM stopped", "which was never copied to the server", p.host.RemoveRunCheckout(ctx, testRun))
 				restarted, err := gitengine.New(gitengine.Config{
 					ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"),
 					VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) { return nil, guest.ErrVMNotRunning }},
@@ -119,7 +120,7 @@ func TestVMRemovalKeepsHistoryItCannotPublish(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = restarted.Close() })
-				kept("after a restart", restarted.RemoveRunCheckout(ctx, testRun))
+				kept("after a restart", "which was never copied to the server", restarted.RemoveRunCheckout(ctx, testRun))
 			})
 		}
 	}

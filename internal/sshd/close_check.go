@@ -143,24 +143,6 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 			out = append(out, w)
 		}
 	}
-	snap := s.runSnapshot(run)
-	var bootError string
-	if s.cfg.Runs != nil {
-		if retention, err := s.cfg.Runs.Retention(run); err == nil {
-			bootError = retention.BootError
-		}
-	}
-	if snap.CleanupPending || snap.CleanupError != "" || bootError != "" {
-		detail := "Cleanup of its container and checkout is still pending"
-		switch {
-		case snap.CleanupError != "":
-			detail = "Cleanup failed: " + snap.CleanupError
-		case bootError != "":
-			// A sleeping session whose saved memory a wake could not load.
-			detail = bootError
-		}
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: detail, BootError: bootError})
-	}
 	return out, merged, nil
 }
 
@@ -339,10 +321,10 @@ func plural(n int, one, many string) string {
 
 // archiveHolds refuses to archive a completed session whose result still
 // awaits review, which would hide a standing need, or that still holds work a
-// close would warn about: live subsessions, a pull request not merged,
-// sessions waiting on it, or pending cleanup. A Final session was closed past
-// those warnings already. The check runs before SetArchived takes its lock, so
-// work that appears in between is not seen.
+// close would warn about: live subsessions, a pull request not merged, or
+// sessions waiting on it. A Final session was closed past those warnings
+// already. The check runs before SetArchived takes its lock, so work that
+// appears in between is not seen.
 func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id domain.RunID) *protocol.Error {
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
@@ -376,7 +358,7 @@ func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id do
 
 func archiveHolding(kind string) bool {
 	switch kind {
-	case protocol.CloseWarningSubsessions, protocol.CloseWarningPullRequest, protocol.CloseWarningAwaited, protocol.CloseWarningCleanupPending:
+	case protocol.CloseWarningSubsessions, protocol.CloseWarningPullRequest, protocol.CloseWarningAwaited:
 		return true
 	}
 	return false

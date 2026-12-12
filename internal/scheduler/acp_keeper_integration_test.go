@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,11 +191,10 @@ func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	if err = s.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
-	// Close stops a container created for Enhanced, its agent and keeper
-	// with it.
-	state, err := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Status}}", container).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(state)) != "exited" {
-		t.Fatalf("after Close the container is %q, %v; want it exited", state, err)
+	// The close's end removes the container, its agent and keeper with it.
+	waitEnded(t, s, run.ID)
+	if _, err = docker.Inspect(ctx, runtime.ID(container)); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("after the close's end the container is still there: %v", err)
 	}
 }
 

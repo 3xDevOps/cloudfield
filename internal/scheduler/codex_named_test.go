@@ -149,7 +149,7 @@ func namedReady(t *testing.T, e *testEnv) {
 }
 
 func TestNamedCodexStandard(t *testing.T) {
-	e, rt, _ := newCodexEnv(t, namedTestConfig(t), func(c *Config) { c.RunContainerTTL = time.Hour })
+	e, rt, _ := newCodexEnv(t, namedTestConfig(t))
 	namedReady(t, e)
 	home, err := e.cfg.Homes.Path(e.member.ID)
 	if err != nil {
@@ -211,8 +211,9 @@ func TestNamedCodexStandard(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitStoreStatus(t, first.ID, domain.RunMerged)
-	if err := e.sched.codexReplaceReady(ctx, e.member.ID, first.AccountLogin, memberhome.LoginSubscription); err == nil {
-		t.Fatal("retained replacement permitted")
+	e.waitEnded(t, first.ID)
+	if err := e.sched.codexReplaceReady(ctx, e.member.ID, first.AccountLogin, memberhome.LoginSubscription); err != nil {
+		t.Fatalf("the login of a session whose sandbox is removed is still held: %v", err)
 	}
 	other := runs[1].Account()
 	if _, err := e.sched.ResumeSession(ctx, first.ID, e.member.ID, ResumeOptions{Account: &other}); err == nil {
@@ -242,7 +243,9 @@ func TestNamedCodexStandard(t *testing.T) {
 	if e.rt.byName(string(runs[1].ID)) != survivor {
 		t.Fatal("future environment change lost the running container")
 	}
-	rt.bridge(t, prior+2)
+	// The resumed session had no conversation recorded, so its new sandbox
+	// runs no agent: only the survivor dials its app-server again.
+	rt.bridge(t, prior+1)
 	if _, buildErr := s2.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "new", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: runs[1].AccountLogin}); buildErr == nil || !strings.Contains(buildErr.Error(), "OPENAI_API_KEY") {
 		t.Fatalf("new launch on conflicting workspace: %v", buildErr)
 	}
@@ -255,68 +258,33 @@ func TestNamedCodexStandard(t *testing.T) {
 }
 
 func TestNamedCodexMissingMount(t *testing.T) {
-	for _, where := range []string{"resume", "recovery"} {
-		t.Run(where, func(t *testing.T) {
-			e, rt, _ := newCodexEnv(t, namedTestConfig(t), func(c *Config) { c.RunContainerTTL = time.Hour })
-			namedReady(t, e)
-			login, err := namedDevice(t, e, "work", fakeCodexAuth(t, "work"), "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx := t.Context()
-			run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "test", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: login.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
-			srv, _ := rt.bridge(t, 1)
-			dialed(t, srv, 1)
-			gate := e.cfg.Runtime.(*namedTestRuntime)
-			if where == "resume" {
-				if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-					t.Fatal(err)
-				}
-				e.waitStoreStatus(t, run.ID, domain.RunMerged)
-			} else if err = e.sched.Close(); err != nil {
-				t.Fatal(err)
-			}
-			checks, attaches := gate.attempts.Load(), gate.attaches.Load()
-			gate.missing.Store(true)
-			if where == "resume" {
-				if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err == nil || !strings.Contains(err.Error(), "missing selected mount") {
-					t.Fatalf("missing mount on resume: %v", err)
-				}
-			} else {
-				s2 := e.newScheduler(t, gate, newFakePTY())
-				startScheduler(t, s2)
-				select {
-				case <-s2.RecoveryReady():
-				case <-time.After(10 * time.Second):
-					t.Fatal("recovery timeout")
-				}
-			}
-			if gate.attempts.Load() == checks || gate.attaches.Load() != attaches {
-				t.Fatal("reattached before checking the named login")
-			}
-			if where == "resume" {
-				checks = gate.attempts.Load()
-				if err = e.sched.WakeRun(ctx, run.ID, e.member.ID); err == nil || !strings.Contains(err.Error(), "missing selected mount") {
-					t.Errorf("missing mount on wake: %v", err)
-				}
-				cid := e.rt.byName(string(run.ID)).id
-				info, inspectErr := gate.Inspect(ctx, cid)
-				if inspectErr != nil || !info.Paused || gate.attempts.Load() == checks || gate.attaches.Load() != attaches {
-					t.Fatal("wake did not recheck and freeze before attachment")
-				}
-				gate.missing.Store(false)
-				if err = e.sched.WakeRun(ctx, run.ID, e.member.ID); err != nil {
-					t.Fatal(err)
-				}
-				waitAwake(t, e.sched, run.ID)
-				if gate.attaches.Load() <= attaches {
-					t.Fatal("retry did not reattach")
-				}
-			}
-		})
+	e, rt, _ := newCodexEnv(t, namedTestConfig(t))
+	namedReady(t, e)
+	login, err := namedDevice(t, e, "work", fakeCodexAuth(t, "work"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if _, err = e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "test", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: login.ID}); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	gate := e.cfg.Runtime.(*namedTestRuntime)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checks, attaches := gate.attempts.Load(), gate.attaches.Load()
+	gate.missing.Store(true)
+	s2 := e.newScheduler(t, gate, newFakePTY())
+	startScheduler(t, s2)
+	select {
+	case <-s2.RecoveryReady():
+	case <-time.After(10 * time.Second):
+		t.Fatal("recovery timeout")
+	}
+	if gate.attempts.Load() == checks || gate.attaches.Load() != attaches {
+		t.Fatal("reattached before checking the named login")
 	}
 }
 

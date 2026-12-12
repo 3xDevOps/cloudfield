@@ -419,7 +419,7 @@ func TestBusyDoesNotCountAReleasedClaim(t *testing.T) {
 // leaves no session behind.
 func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	closed, _ := e.launchFake(t, "retain")
 	if err := e.sched.CloseRun(ctx, closed.ID, e.member.ID, domain.RunMerged); err != nil {

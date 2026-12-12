@@ -25,7 +25,7 @@ func (e *testEnv) makeStateDisk(t *testing.T, run domain.RunID) string {
 
 func TestEndingASessionKeepsItsStateDisk(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.RunContainerTTL = -1 })
+	e := newTestEnv(t, nil)
 	run, _ := e.launchFake(t, "keep my state")
 	disk := e.makeStateDisk(t, run.ID)
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {

@@ -45,7 +45,7 @@ func (s *Scheduler) codexReplaceReady(ctx context.Context, member domain.MemberI
 		return err
 	}
 	if len(used) != 0 {
-		return fmt.Errorf("%w: Codex login %s is in use by a session or retained sandbox. End those sessions and free their sandboxes before replacing it. To list active session IDs, run cloudfield agent logins codex --json", store.ErrConflict, id)
+		return fmt.Errorf("%w: Codex login %s is in use by a session. End those sessions before replacing it. To list active session IDs, run cloudfield agent logins codex --json", store.ErrConflict, id)
 	}
 	return nil
 }

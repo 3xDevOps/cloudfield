@@ -181,3 +181,52 @@ func TestRecoverySavesOnlyThePausedVMsThatFitOnDiskTogether(t *testing.T) {
 		}
 	}
 }
+
+// An older server left a Standard session asleep in a container it kept,
+// frozen or up, once a resume in that container failed. A restart freezes
+// it, and a wake thaws it with the process it had: starting it again would
+// run the session's first task again.
+func TestAWakeThawsAStandardContainerAnOlderServerLeft(t *testing.T) {
+	t.Parallel()
+	for name, frozen := range map[string]bool{"frozen": true, "up": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			ctx := t.Context()
+			run, c := e.launchFake(t, "left asleep")
+			e.sched.mu.Lock()
+			entry := e.sched.runs[run.ID]
+			e.sched.mu.Unlock()
+			if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if frozen {
+				if err := e.rt.Pause(ctx, c.id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.mu.Lock()
+			kept := c.done
+			c.mu.Unlock()
+			next := e.newScheduler(t, e.rt, newFakePTY())
+			if err := next.recoverRuns(ctx); err != nil {
+				t.Fatalf("recoverRuns: %v", err)
+			}
+			if state := containerState(c); state != "paused" {
+				t.Fatalf("container after the restart = %s, want it frozen", state)
+			}
+			if err := next.WakeRun(ctx, run.ID, e.member.ID); err != nil {
+				t.Fatalf("WakeRun: %v", err)
+			}
+			c.mu.Lock()
+			same, state := c.done == kept, c.state
+			c.mu.Unlock()
+			if !same || state != "running" {
+				t.Fatalf("after the wake: same process %v, state %s; want the kept process thawed", same, state)
+			}
+		})
+	}
+}

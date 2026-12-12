@@ -124,12 +124,11 @@ describe('Machines', () => {
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
     expect(screen.getByText('Cloudfield data filesystem is under the launch line and Docker data-root is under the launch line only because of what writes under way have booked.')).toBeDefined()
     expect(screen.queryByText(/Launch again once they end/)).toBeNull()
-    expect(screen.getByText("40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 2.0 GiB is booked by the server's writes under way, such as a session that is starting, which raises the line until they end. Free at least 10.0 GiB: delete sessions you no longer need, or an admin frees retained sandboxes in Settings › Server, the Retained sandboxes row.")).toBeDefined()
+    expect(screen.getByText("40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 2.0 GiB is booked by the server's writes under way, such as a session that is starting, which raises the line until they end. Free at least 10.0 GiB: close or delete sessions you no longer need.")).toBeDefined()
     expect(screen.getAllByText(/Free at least/)).toHaveLength(1)
-    expect(screen.queryByRole('button', { name: 'Free retained sandboxes…' })).toBeNull()
     cleanup()
     await show(full({ disks: [disk], start_disk_bytes: gib }), bob)
-    expect(screen.getByText(/Free at least 10.0 GiB: delete sessions you no longer need, or an admin frees retained sandboxes in Settings › Server, the Retained sandboxes row\.$/)).toBeDefined()
+    expect(screen.getByText(/Free at least 10.0 GiB: close or delete sessions you no longer need\.$/)).toBeDefined()
   })
 
   test('shows each measurement error verbatim', async () => {

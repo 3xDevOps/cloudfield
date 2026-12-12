@@ -4,7 +4,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -137,7 +136,7 @@ func TestSwitchSubscriptionLandsWhenTheLoginTurnsAutomaticOffMidMove(t *testing.
 // next mounts that login and holds it.
 func TestASessionWithNoSandboxDoesNotHoldItsLogin(t *testing.T) {
 	t.Parallel()
-	e, rt, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	e, rt, _, _, second := newLoginMoveEnv(t, func(*Config) {})
 	ctx := t.Context()
 	first := domain.AccountOf(e.member.ID)
 	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "hold a login", "claude", domain.LaunchTUI, domain.LaunchOptions{})

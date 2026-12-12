@@ -93,7 +93,7 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 		}
 		return live, errSandboxNotLive
 	}
-	if e.containerID == "" || e.killRequested || e.finalizing || e.destroyPending || e.retained || (e.paused && !allowPaused) {
+	if e.containerID == "" || e.killRequested || e.finalizing || e.destroyPending || (e.paused && !allowPaused) {
 		s.mu.Unlock()
 		return live, fmt.Errorf("%w: the sandbox is stopping, gone or paused", ErrNoLiveEnvironment)
 	}
@@ -119,6 +119,8 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 // Scheduler.mu.
 func (e *supervised) noSandboxRefusal() error {
 	switch {
+	case e.endingLocked():
+		return errEnding
 	case !e.noSandbox():
 		return nil
 	case e.starting != nil:

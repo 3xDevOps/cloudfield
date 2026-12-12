@@ -7,13 +7,12 @@ const MethodRunCloseCheck = "run.close_check"
 const MaxCloseCheckRuns = 50
 
 const (
-	CloseWarningProtected      = "protected"
-	CloseWarningPullRequest    = "pull_request"
-	CloseWarningUnmergedWork   = "unmerged_work"
-	CloseWarningMessages       = "messages"
-	CloseWarningAwaited        = "awaited"
-	CloseWarningSubsessions    = "subsessions"
-	CloseWarningCleanupPending = "cleanup_pending"
+	CloseWarningProtected    = "protected"
+	CloseWarningPullRequest  = "pull_request"
+	CloseWarningUnmergedWork = "unmerged_work"
+	CloseWarningMessages     = "messages"
+	CloseWarningAwaited      = "awaited"
+	CloseWarningSubsessions  = "subsessions"
 )
 
 // RunCloseCheckParams.Outcome is the close the caller means: "merged",
@@ -50,10 +49,6 @@ type CloseWarning struct {
 	Subsession string   `json:"subsession,omitempty"`
 	Number     int      `json:"number,omitempty"`
 	ObservedAt string   `json:"observed_at,omitempty"`
-	// BootError, on the session's own cleanup_pending warning, is its
-	// stored error of a failed boot of its stopped VM to commit its work,
-	// which run.close's acknowledged repeats once a person was shown it.
-	BootError string `json:"boot_error,omitempty"`
 }
 
 type RunCloseCheckResult struct {

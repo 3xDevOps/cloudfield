@@ -37,10 +37,13 @@ it blocks until the member approves a card, as the confirmed tier does.
 Confirmed tier, blocks until the member approves a card in the dashboard:
 `aether_launch_session`, `aether_message_session`, `aether_save_environment`, and:
 
-- `aether_stop_session`: kill a session, which removes its sandbox for good, or with
-  `outcome` close it as merged or abandoned. A kill without `acknowledge` is refused with
-  what it loses: tell the member, and repeat it with `acknowledge: true` only if
-  they want it killed, not parked
+- `aether_stop_session`: kill a session, which ends it abandoned, or with `outcome`
+  close it as merged or abandoned. Either commits its work to its branch and
+  removes its sandbox; `aether_resume_session` reopens it in a new one. A kill
+  without `acknowledge` is refused with what it loses: tell the member, and
+  repeat it with `acknowledge: true` only if they want it killed, not parked
+- `aether_discard_checkout`: delete the checkout Cloudfield keeps for a
+  session's unpublished work, and that work with it, for good
 - `aether_session_lifecycle`: relaunch an ended session, protect
   it, archive or restore it
 - `aether_switch_session_mode`: move a live session between Standard and Enhanced;

@@ -396,9 +396,10 @@ func prOf(p *protocol.RunPullRequest) *pullRequest {
 	return &pullRequest{Number: p.Number, URL: p.URL, State: p.State, Draft: p.Draft, BaseBranch: p.BaseBranch, HeadOID: p.HeadOID, Repository: p.Repository}
 }
 
-// unpublishedBranch is a branch of an ended session Cloudfield has not
-// published; git's error, which a commit hook can write, is under
+// unpublishedBranch is a branch of a session with no sandbox Cloudfield
+// has not published; git's error, which a commit hook can write, is under
 // untrusted. Retry says Publish again tries it; RetryReason says why not.
+// Kept says Cloudfield keeps the checkout that holds its work.
 type unpublishedBranch struct {
 	Branch      string `json:"branch"`
 	Outcome     string `json:"outcome"`
@@ -408,6 +409,37 @@ type unpublishedBranch struct {
 	Command     string `json:"command,omitempty"`
 	Retry       bool   `json:"retry"`
 	RetryReason string `json:"retry_reason,omitempty"`
+	Kept        bool   `json:"kept,omitempty"`
+}
+
+// unpublished adds the branches of r Cloudfield has not published to out
+// and git's errors to untrusted, since a commit hook can write them, and
+// says so in words that end a summary; none when it has none.
+func unpublished(r protocol.Run, out, untrusted map[string]any) string {
+	if len(r.PublishRefusals) == 0 {
+		return ""
+	}
+	rows, errs, retry, keptCheckout := make([]unpublishedBranch, 0, len(r.PublishRefusals)), map[string]string{}, false, false
+	for _, p := range r.PublishRefusals {
+		rows = append(rows, unpublishedBranch{Branch: p.Branch, Outcome: p.Outcome, Head: p.Head, Size: p.Size, Bound: p.Bound, Command: p.Command,
+			Retry: p.Retry, RetryReason: p.RetryReason, Kept: p.Kept})
+		if p.Error != "" {
+			errs[p.Branch] = clip(p.Error, maxText)
+		}
+		retry, keptCheckout = retry || p.Retry, keptCheckout || p.Kept
+	}
+	out["publish_refusals"] = rows
+	if len(errs) > 0 {
+		untrusted["publish_errors"] = errs
+	}
+	summary := fmt.Sprintf(" Cloudfield has not published %d of its branches (publish_refusals)", len(rows))
+	if retry {
+		summary += "; a person can publish them again with Publish again on its page"
+	}
+	if keptCheckout {
+		summary += "; Cloudfield keeps the checkout that holds that work, which resuming the session takes up and Discard on its page deletes"
+	}
+	return summary + "."
 }
 
 func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
@@ -453,11 +485,13 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 			summary += " Cloudfield has been waking it since " + *r.WakingSince + "."
 		}
 	}
-	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting) {
+	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting || sb.State == protocol.SandboxEnding) {
 		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt}
 		switch {
 		case sb.State == protocol.SandboxStarting:
 			summary += fmt.Sprintf(" Its sandbox is starting (%s).", sb.Step)
+		case sb.State == protocol.SandboxEnding:
+			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s).", sb.Step)
 		case sb.Error != "":
 			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
 			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does."
@@ -521,26 +555,7 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]
 	}
-	if len(r.PublishRefusals) > 0 {
-		rows, errs, retry := make([]unpublishedBranch, 0, len(r.PublishRefusals)), map[string]string{}, false
-		for _, p := range r.PublishRefusals {
-			rows = append(rows, unpublishedBranch{Branch: p.Branch, Outcome: p.Outcome, Head: p.Head, Size: p.Size, Bound: p.Bound, Command: p.Command,
-				Retry: p.Retry, RetryReason: p.RetryReason})
-			if p.Error != "" {
-				errs[p.Branch] = clip(p.Error, maxText)
-			}
-			retry = retry || p.Retry
-		}
-		out["publish_refusals"] = rows
-		if len(errs) > 0 {
-			untrusted["publish_errors"] = errs
-		}
-		summary += fmt.Sprintf(" Cloudfield has not published %d of its branches (publish_refusals)", len(rows))
-		if retry {
-			summary += "; a person can publish them again with Publish again on its page"
-		}
-		summary += "."
-	}
+	summary += unpublished(r, out, untrusted)
 	// The built-in assistant's calls have no deadline to keep.
 	slow := c.read
 	if c.surface.budget() > 0 {

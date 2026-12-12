@@ -181,6 +181,17 @@ describe('board columns', () => {
     expect(merge.getByRole('img', { name: 'Merged' }).closest('article')!.querySelector('p')).toBeNull()
   })
 
+  it('shows a session whose end is under way as Closing in Finished, with the step and no action', () => {
+    seed([run({ id: 'run_closing', task: 'wrapping up', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', sandbox: { state: 'ending', step: 'Saving work' } })])
+    renderBoard()
+    const card = cardOf('wrapping up')
+
+    expect(column('Finished').getByText('wrapping up')).toBeDefined()
+    expect(card.getByText('Closing')).toBeDefined()
+    expect(card.getByText('Saving work')).toBeDefined()
+    expect(card.getAllByRole('button')).toHaveLength(1)
+  })
+
   it('adds the diff counts once a snapshot names them', () => {
     seed([working])
     useStore.getState().noteDiffSnapshot(working.id, {
@@ -603,22 +614,12 @@ describe('Finished footer', () => {
     expect(api.runArchive).toHaveBeenCalledWith(merged.id, true)
   })
 
-  it('offers Free retained sandboxes to admins only', async () => {
-    const retained = run({ ...merged, reason: 'closed; retained container' })
-    seed([run({ ...retained, member_id: bob.id })], { self: bob })
-    const { unmount } = renderBoard()
-    await userEvent.click(screen.getByRole('button', { name: 'More finished-session actions' }))
-    expect(await screen.findByRole('menuitem', { name: 'Archive finished sessions…' })).toBeDefined()
-    expect(screen.queryByRole('menuitem', { name: 'Free retained sandboxes…' })).toBeNull()
-    await userEvent.keyboard('{Escape}')
-    unmount()
-
-    seed([retained])
+  it('offers no way to free a finished session’s sandbox, which its end already removed', async () => {
+    seed([run({ ...merged, reason: 'closed; retained container' })])
     renderBoard()
     await userEvent.click(screen.getByRole('button', { name: 'More finished-session actions' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Free retained sandboxes…' }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Free 1' }))
-    await waitFor(() => expect(api.runRelease).toHaveBeenCalledWith(retained.id))
+    await screen.findByRole('menuitem', { name: 'Archive finished sessions…' })
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Archive finished sessions…'])
   })
 
   it('stacks into the list with Finished collapsed, and hides List, when three columns do not fit', () => {

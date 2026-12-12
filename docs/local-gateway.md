@@ -673,8 +673,8 @@ methods ignore unknown params.
 
 Session snapshots carry `status_changed_at` (RFC 3339): when the session entered its
 current `status`, or its current `reason` while it is `needs-attention`. A
-same-status rewrite of the reason, such as retention expiry relabelling a
-finished session, leaves it alone. It is absent on a session whose status last
+same-status rewrite of the reason, such as a cleanup note added to a
+finished session's reason, leaves it alone. It is absent on a session whose status last
 changed before the server recorded it; a client then estimates from
 `finished_at`, `started_at` or `created_at`.
 
@@ -892,36 +892,43 @@ base, or that an existing branch holds or nests with (`x` beside `x/y`) is
 `invalid branch name "fix/login": a branch of that name already exists`, and
 the launch starts nothing. Empty or blank lets the server name the branch.
 
-Session snapshots, including mutation results, also expose
-`container_retained_until` (RFC 3339), `cleanup_pending`, and `cleanup_error`
-when applicable. These describe the retained runtime, not the lifetime of
-files, history, or published Git results. Changes arrive as `run.retention`
-events with a complete replacement of `container_retained_until`,
-`cleanup_pending`, and `cleanup_error`; omitted fields clear prior values.
-Unchanged cleanup retries publish nothing. These events do not change status,
-completion timestamps, or the outcome-unseen flag and must not be treated as
-another `run.status` completion.
+Servers before this release also sent `container_retained_until`,
+`cleanup_pending` and `cleanup_error`, and `run.retention` events, for the
+sandbox a closed session kept. This server sends none; the event log keeps
+the old events. Against such a server the dashboard still reads them to
+offer **Resume** of a kept sandbox through `run.relaunch`.
 
 On a server whose `server.info` lists the `sandbox` feature, session
 snapshots and `run.sleep` events carry `sandbox`: `state` (`awake`,
-`asleep`, `none` or `starting`), `step` while a start runs (`Starting
-sandbox`, `Checking out the branch`, `Running setup` or `Reopening the
-conversation`), `error`, why the last start failed or was refused, which no
-start but a person's resume clears, `released_at`, when an open session lost
+`asleep`, `none`, `starting`, or `ending` while the session's end saves its
+work and removes its sandbox), `step` while a start runs (`Saving earlier
+work`, `Starting sandbox`, `Checking out the branch`, `Running setup` or
+`Reopening the conversation`) or an end runs (`Saving work`, `Removing the
+sandbox`, or, for an end that waits to go on, `Waiting for memory to save
+work` and `Waiting to save earlier work`;
+[How a session ends](failure-handling.md#how-a-session-ends)), `error`, why
+the last start failed or was refused, which no start but a person's resume
+clears, or, while an end waits after a failed boot or sandbox removal, that
+failure, with `retry_at`, when the end tries again (RFC 3339),
+`released_at`, when an open session lost
 its sandbox, and `ended_before`, the status a resume reopened the session
-from, until a start succeeds. A session this server holds no record of, an
-ended one that kept no sandbox among them, reads `none`.
+from, until a start succeeds. A session this server holds no record of,
+such as an ended one whose end is done, reads `none`.
 
-An ended session's snapshot also carries `publish_refusals` while Cloudfield
-has not published one of its branches, apart from `reason`: one entry per
+A snapshot carries `publish_refusals` while Cloudfield has not published one
+of the session's branches, for an ended session and for an open one whose
+sandbox is `none` or `ending`, apart from `reason`: one entry per
 repository with `branch`, `outcome` (`refused`, `branch-moved`,
 `branch-deleted`, `commit-failed`, `publish-failed` or `checkout-kept`),
 `head`, `size` (a lower bound unless `whole`), `bound`, `command`, which
 raises the bound enough, for a refusal, `error`, git's error of a failed
 commit or publish or the server's for a kept checkout, `note`, the words
-of [Teams](teams.md), and `retry`, true when `run.republish` tries it;
+of [Teams](teams.md), `retry`, true when `run.republish` tries it;
 when false, `retry_reason` says why, as for a VM's failed commit and a
-kept checkout. A `workspace.timeline` note
+kept checkout, and `kept`, true while the server keeps the session's
+checkout and the session has no sandbox, which is when Resume and
+`run.discard` apply ([A kept checkout](failure-handling.md#a-kept-checkout)).
+A `workspace.timeline` note
 starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
 `Cloudfield no longer tries to publish branch `,
 `Cloudfield could not commit the session's changes `,
@@ -937,8 +944,9 @@ repository it would be published from is gone; the session's timeline
 notes which. It uses the `Kill` capability, as `run.close`
 does, and only a person calls it: a connector and the assistant are
 refused with `-32001`, and a session's agent cannot reach it. A session
-that has not ended, or one on another machine, is refused with `-32002`,
-as is one reopened while the try ran. The try waits for another try of the
+with a sandbox, or one starting or ending, is refused with `-32002` (`it has
+a sandbox, or one is starting or ending`), and so is one on another
+machine. The try waits for another try of the
 same session, never of another one, and runs for at most 5 minutes,
 whether or not the caller waits; past that the call fails and the hourly
 try goes on.
@@ -1064,15 +1072,23 @@ events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
 
 
-`run.release` accepts `{"run_id":"..."}` and returns `{}`. It uses the same
-`Kill` permission as `run.kill`, but only releases a finished session's retained
-container and browser companion. It preserves the outcome, archive state,
-checkout, transcript and session record under their existing retention rules.
-A session whose container was released resumes in a new sandbox. A session that has become active is
-rejected with `-32002`; repeating a successful release is a no-op. Evidence
-capture or runtime cleanup errors are returned without claiming release.
-The dashboard offers this as **Free sandbox…** on one session and, for the
-selected workspace including archived sessions, **Free retained sandboxes…**.
+`run.discard` accepts `{"run_id":"..."}` and returns `{}`, with the `Kill`
+permission. It deletes every checkout the server keeps for the session,
+whatever it holds, and notes on the session's timeline what was in them that
+the branches lack ([A kept checkout](failure-handling.md#a-kept-checkout)).
+The assistant calls it as `aether_discard_checkout`, at the confirmed tier
+([mcp-bridge.md](mcp-bridge.md)), and no connector can. A session with a
+sandbox, or one starting or ending, is refused with `-32002` (`it has a sandbox, or one is starting or ending`), as
+are a session with no kept checkout (`session <id> has no kept checkout to
+discard`) and one on another machine. `server.info` lists the `discard`
+feature on a server that has it.
+
+`run.release` accepts `{"run_id":"..."}` and returns `{}`, with the same
+`Kill` permission as `run.kill`. For a finished session whose sandbox an
+end has not removed yet, it starts that end now, or joins the one under way,
+and waits for it up to 20 seconds. A finished session with no sandbox has
+nothing to release, and an open one is rejected with `-32002`. The dashboard
+no longer calls it.
 
 `run.delete` uses the same `Kill` capability as `run.kill` and accepts the
 same `{"run_id":"..."}` params. For a live session it stops the container and
@@ -1096,8 +1112,8 @@ and each granted member, whose streams may no longer carry `workspace.deleted`.
 `run.list` answers `{"runs":[...],"history":[...]}`. With no params `runs`
 holds the current sessions the caller reaches, oldest first: every open one,
 every `completed` one whose review is `ready` or `later` (a subsession's
-excepted, which its parent reads), and every finished one the scheduler
-still owns a sandbox or pending cleanup for. After them come the 100
+excepted, which its parent reads), and every finished one whose end is not
+done yet. After them come the 100
 finished, unarchived sessions that changed status last, across every
 workspace, newest first. A row's `task` is at most the first 512 bytes of
 the task, and `task_bytes` is then its whole length; `run.get` returns the
@@ -1182,7 +1198,7 @@ that the caller opened the session, which clears up to two flags on it:
   That includes a close or kill of a session that had already finished. When the
   call relabels the session, its `run.status` event carries the cleared flag;
   when it changes nothing else, the server publishes `run.finish_opened`.
-  `run.release` frees a container without dismissing the session and leaves the
+  `run.release` removes a sandbox without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
   clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
   it.
@@ -1193,7 +1209,7 @@ also tells clients that `finish_unopened` is clear; otherwise
 `run.finish_opened` when it cleared `finish_unopened`. A call that clears
 neither returns the session and publishes nothing. Every `run.status` payload
 carries both flags as the session's flags after that event. A same-status
-re-label such as retention expiry keeps them. `outcome_unseen` is `true` when
+re-label such as a cleanup note keeps them. `outcome_unseen` is `true` when
 a reported outcome becomes reviewable until the owner opens it, `false` after
 work resumes, Close or another status change. `finish_unopened` is `true`
 from the finish until a member opens or closes the session, `false` after work
@@ -1246,36 +1262,20 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
-| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. A live session asleep in a VM whose last wake failed while its saved memory was kept carries `boot_error` too, also as `detail`: `the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: <the restore's error>`, or, for a wake that failed otherwise, `the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: <the wake's error>`. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cfd close` and the connector's close tools show the
 warnings and ask first ([failure-handling.md](failure-handling.md#before-a-close)).
-`run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`) and
-an optional `"acknowledged"`: the `boot_error` of the session's own
-`cleanup_pending` warning, which a person saw and closes anyway. The
-dashboard and `cfd close` (`--force` or a `y` answer) send it only
-for a close made while that warning shows, never after a check that failed;
-the connector's close tools never send it, and the Assistant's calls are
-refused with it. When it equals the session's stored boot error at the
-close, the close gives the capture up without booting the VM and succeeds,
-or, for a sleeping session, discards its saved memory and closes it
-([failure-handling.md](failure-handling.md#close-a-sleeping-session-whose-vm-cannot-wake));
-the VM and its disk stay until a later try captures the work or the session
-is deleted
-([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-Any other value, or any value for a session whose sandbox removal is
-pending, closes as a close without it, which fails while the boot fails.
-A close that needs that boot waits for it until 20 seconds after the
-boot or the close started, whichever was first, inside the gateway's
-60-second call limit and the connector's 40-second tool limit; past that
-it fails with `Cloudfield is
-booting the VM to commit its work, and gives up by <time>` while the boot
-goes on on the server
-([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
-A close of a sleeping session that waits for its wake answers by the same
-20 seconds with `Cloudfield has been waking the VM since <time> to end it,
-and gives up by <time>` while the wake goes on.
+`run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`)
+and ignores the `"acknowledged"` an older client sends. A close, like
+`run.kill`, records the session's end, which goes on on the server whatever
+the caller does, waits for it up to 20 seconds, inside the gateway's
+60-second call limit and the connector's 40-second tool limit, and answers
+with the session as it stands then: its final status, or the `sandbox`
+state `ending` with the step
+([How a session ends](failure-handling.md#how-a-session-ends)). A close or
+kill of an open session that is ending is refused with `-32002` `the session
+is ending: Cloudfield is saving its work and removing its sandbox`.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
@@ -1311,18 +1311,15 @@ of a sandbox it has none of without waiting for it; a login there is
 
 On an ended Standard or Enhanced session it applies a launch's checks
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session))
-and reopens the same session row, which turns `needs-attention`. A sandbox the
-session kept until its `--run-container-ttl` deadline is used: a paused
-container is thawed with no admission, and a stopped container or VM passes
-the memory and disk checks of a wake. Otherwise the call answers at once and
-a new sandbox is built on the session's branch; its `sandbox` block and
-`run.sleep` events report the build. The response's
-`container_retained_until` is absent: the deadline is cleared while the
-session is open, `finished_at` is null, `started_at` is the resume, and the
-next close starts a new `--run-container-ttl` period. A Background session
-is `-32002`, and a row removed by `run.delete` returns not found. An older
-server, without the `sandbox` feature, reopens only a session that kept its
-sandbox, and only through `run.relaunch`.
+and reopens the same session row, which turns `needs-attention`. The call
+answers at once and a new sandbox is built on the session's branch; its
+`sandbox` block and `run.sleep` events report the build. In the response
+`finished_at` is null and `started_at` is the resume. A session whose end
+runs is `-32002` `session <id> is still ending; try again`, while one whose
+end waits is taken over: the resume saves its sandbox's work first. A
+Background session is `-32002`, and a row removed by `run.delete` returns
+not found. An older server, without the `sandbox` feature, reopens only a
+session that kept its sandbox, and only through `run.relaunch`.
 
 `run.wake` and `run.inject` never reopen an ended session: they answer
 `-32002` `<method>: session <id> has ended; resume it first with run.resume
@@ -1815,11 +1812,11 @@ The dashboard also calls these methods through the same route:
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |
 | `insights.get` | `{"workspace_id":"","scope":"mine"\|"everyone","from":"<RFC3339>","to":"<RFC3339>","time_zone":"America/Los_Angeles"}` | `{"generated_at":"...","from":"...","to":"...","time_zone":"...","bucket":"day"\|"week","totals":Totals,"previous":Totals,"series":[{"start":"2026-10-09","launched":3,"completed":2,"merged":1,"failed":0,"interrupted":0,"abandoned":0}],"heatmap":[{"date":"2026-04-20","runs":2}],"by_workspace":[{"workspace_id":"...","name":"...","launched":4,"finished":3,"failed":1}],"by_agent":[{"harness":"claude","model":"","launched":4,"finished":3,"failed":1}],"durations":{"runs_measured":9,"median_run_seconds":1260,"p90_run_seconds":4100,"state_runs_measured":6,"median_working_seconds":900,"median_waiting_seconds":240,"median_response_seconds":75},"cost":{"metered_runs":3,"unmetered_runs":6,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000,"by_agent":[{"harness":"claude","metered_runs":3,"unmetered_runs":0,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000}]},"pull_requests":{"opened":2,"merged":1},"success":{"runs":{"succeeded":4,"finished":9}},"outcomes":{"runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}],"members":[{"member_id":"...","display_name":"...","color":"#e6194b","runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}]}]},"recent":[{"run_id":"...","title":"...","workspace_id":"...","status":"completed","reason":"","harness":"claude","model":"","created_at":"...","finished_at":"...","duration_seconds":1200,"pr_url":"","pr_state":""}],"needs_you":2,"coverage":{"state_times_since":"...","pull_requests_since":""}}`; `Outcome` is `{"done","failed","abandoned"}`; `outcomes.members` is filled only for `scope` `everyone`. `Totals` is `{"launched","completed","merged","failed","interrupted","abandoned","killed","active","finished"}`. What each number counts is in [insights.md](insights.md) |
 | `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
-| `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes sessions using your home on another account and kept sandboxes. This check reserves nothing. |
+| `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes sessions using your home on another account, and ended sessions whose sandbox is not yet removed. This check reserves nothing. |
 | `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. | Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false` and `shared:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"` and `no_fallback:true`. |
 | `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
 | `agent.login.remove` | `{"agent":"codex","login_id":"<login-id>"}` | Removes the caller's named login and its files when unused. |
-| `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation, a Codex session or kept sandbox using the default path, or an active account share returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
+| `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation, a Codex session using the default path (an ended one until its sandbox is removed), or an active account share returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
 | `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. A shared account that a launch would refuse answers with that refusal. See [harnesses.md](harnesses.md#choose-a-model) |
 | `agent.install` | `{"name":"claude","enhanced":true}` (`enhanced` optional) | `{"log_tail":"...","installed":true,"enhanced_installed":true,"error":"the install command exited 1"}` - runs a shipped agent's install command, and its adapter's with `enhanced`, in the caller's environment terminal, starting it if needed; `error` is set when the command failed. Needs the launch capability. Answers within 10 minutes; one install per member at a time, a second answers `-32003` |
 | `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; cloudfield agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |

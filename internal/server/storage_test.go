@@ -37,14 +37,14 @@ func TestServerDiskDurableOwnershipAndPrivacy(t *testing.T) {
 	finished, future, past := now.Add(-96*time.Hour), now.Add(time.Hour), now.Add(-time.Hour)
 	cases := []struct {
 		name    string
-		until   *time.Time
+		kept    bool
 		pending bool
 		corrupt bool
+		reason  string
 	}{
-		{name: "expired checkout"},
-		{name: "retained", until: &future},
-		{name: "expired owner", until: &past},
-		{name: "evidence pending", pending: true},
+		{name: "ended", reason: "Checkout of an ended session"},
+		{name: "sandbox kept by an older server", kept: true, reason: "Sandbox of an ended session"},
+		{name: "evidence pending", pending: true, reason: "Evidence preservation pending"},
 		{name: "unknown lifecycle", corrupt: true},
 	}
 	runs := make([]*domain.Run, 0, len(cases))
@@ -60,8 +60,8 @@ func TestServerDiskDurableOwnershipAndPrivacy(t *testing.T) {
 		write(filepath.Join("checkouts", string(run.ID), "result"), []byte("retained work"))
 		write(filepath.Join("checkouts", string(run.ID)+".diffsnap", "object"), []byte("history"))
 		write(filepath.Join("transcripts", string(run.ID)+".cast"), []byte("run transcript"))
-		if tc.until != nil || tc.pending {
-			body, err := json.Marshal(map[string]any{"run_id": run.ID, "container_id": "retained-container", "retained": true, "retained_until": tc.until, "evidence_pending": tc.pending})
+		if tc.kept || tc.pending {
+			body, err := json.Marshal(map[string]any{"run_id": run.ID, "container_id": "retained-container", "retained": true, "retained_until": future, "evidence_pending": tc.pending})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,8 +136,8 @@ func TestServerDiskDurableOwnershipAndPrivacy(t *testing.T) {
 						}
 						continue
 					}
-					if tc.until != nil && entry.RetainedUntil != tc.until.Format(time.RFC3339Nano) {
-						t.Errorf("%s: lost actual deadline: %+v", tc.name, entry)
+					if entry.RetainedUntil != "" || !strings.HasPrefix(entry.Reason, tc.reason) {
+						t.Errorf("%s: checkout = %+v, want no deadline and a reason starting %q", tc.name, entry, tc.reason)
 					}
 					if tc.corrupt && entry.Error == "" {
 						t.Errorf("corrupt ownership has no error: %+v", entry)
@@ -223,7 +223,7 @@ func TestHistoryRetentionIsIndependentOfCheckout(t *testing.T) {
 	if err := s.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
-	deps := Deps{Store: s.db, Spares: s.db.WithSpares(), Runs: s.sched, DataDir: root, Config: Config{CheckoutTTL: time.Hour}}
+	deps := Deps{Store: s.db, Spares: s.db.WithSpares(), Runs: s.sched, DataDir: root}
 	for _, checkout := range []string{filepath.Join(root, "checkouts", string(run.ID)), ""} {
 		run.Worktree = checkout
 		if err := s.db.UpdateRun(t.Context(), run); err != nil {

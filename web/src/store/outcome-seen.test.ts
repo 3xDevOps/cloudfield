@@ -81,7 +81,6 @@ describe('watchOutcomeSeen', () => {
       expect(seen.outcome_unseen).toBe(false)
       expect(seen.status).toBe('needs-attention')
       expect(seen.finished_at).toBeNull()
-      expect(seen.container_retained_until).toBeUndefined()
       const question = { id: 'question_1', session_id: 'session_1', kind: 'question' as const }
       store.getState().applyRunInput(initial.id, [question])
       expect(store.getState().runs[initial.id].pending_inputs).toEqual([question])

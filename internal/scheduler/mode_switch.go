@@ -178,7 +178,7 @@ func (s *Scheduler) switchableLocked(entry *supervised, mode domain.LaunchMode) 
 	switch {
 	case s.runs[entry.runID] == entry && entry.noSandbox():
 		return entry.noSandboxRefusal()
-	case s.runs[entry.runID] != entry || entry.containerID == "" || entry.retained || entry.destroyPending ||
+	case s.runs[entry.runID] != entry || entry.containerID == "" || entry.destroyPending ||
 		entry.finalizing || entry.exitObserved || entry.killRequested:
 		return fmt.Errorf("%w: the session's sandbox is not live", ErrInvalidTransition)
 	case entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention:

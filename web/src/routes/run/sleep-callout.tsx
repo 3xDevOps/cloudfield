@@ -12,10 +12,12 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutRow } from '@/components/ui/callout'
+import { Code } from '@/components/ui/code'
 import { Spinner } from '@/components/ui/spinner'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { useClock, useSecondClock } from '@/lib/clock'
+import { canResumeEnded } from '@/lib/commands'
 import { clockTime, errorSentence, formatDuration } from '@/lib/format'
 import { agentNotRunning, isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
@@ -24,32 +26,69 @@ import { AgentCallout } from '@/routes/run/agent-callout'
 import { noSandboxHint } from '@/routes/run/composer-state'
 import { useResumeAction } from '@/routes/run/resume-action'
 import { sameIdentity, useStore } from '@/store'
-import { useSelf } from '@/store/hooks'
+import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
-// The session's record carries no start time, so the elapsed time counts from when this page first saw the start.
-const startsSeen = new Map<string, number>()
+// The session's record carries no time a start or an end began, so the elapsed time counts from when this page first saw it.
+const seen = new Map<string, { state: string; at: number }>()
 
 useStore.subscribe((state, previous) => {
   if (state.runs === previous.runs) return
-  for (const runID of startsSeen.keys()) {
-    if (state.runs[runID]?.sandbox?.state !== 'starting') startsSeen.delete(runID)
+  for (const [runID, first] of seen) {
+    if (state.runs[runID]?.sandbox?.state !== first.state) seen.delete(runID)
   }
 })
 
+/** When this page first saw the session's sandbox in its state, starting or ending. */
+function useSeenSince(run: RunRecord): number {
+  const state = run.sandbox!.state
+  const [since] = useState(() => (seen.get(run.id)?.state === state ? seen.get(run.id)!.at : Date.now()))
+  useEffect(() => {
+    seen.set(run.id, { state, at: since })
+  }, [run.id, state, since])
+  return since
+}
+
 /** A sandbox being built for the session: the step it is at, and after 10 seconds how long it has taken. */
 function StartingLine({ run }: { run: RunRecord }) {
-  const [since] = useState(() => startsSeen.get(run.id) ?? Date.now())
-  useEffect(() => {
-    startsSeen.set(run.id, since)
-  }, [run.id, since])
-  const took = useSecondClock(true) - since
+  const took = useSecondClock(true) - useSeenSince(run)
   return (
     <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
       <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
         <Spinner label="Starting the sandbox" />
         <span className="min-w-0 flex-1 break-words">
           {run.sandbox?.step || 'Starting sandbox'}…{took >= 10_000 && <> · <span className="tabular-nums">{formatDuration(took)}</span></>}
+        </span>
+      </p>
+    </Callout>
+  )
+}
+
+/**
+ * The session's end saving its work and removing its sandbox, open or already ended: the step the server names, where
+ * the work goes, why it waits and when it tries again or else after 10 seconds how long it has taken, and that Resume
+ * comes back once it is done.
+ */
+function EndingLine({ run, resumesAfter }: { run: RunRecord; resumesAfter: boolean }) {
+  const { error, retry_at: retryAt } = run.sandbox!
+  const step = run.sandbox!.step || 'Saving work'
+  const now = useSecondClock(true)
+  const took = now - useSeenSince(run)
+  return (
+    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
+        <Spinner label="Closing" />
+        <span className="min-w-0 flex-1 break-words">
+          Closing… {step}{step === 'Saving work' && <> to <Code>{run.branch}</Code></>}
+          {error && retryAt ? (
+            <>
+              . The last try did not work: {error}. Cloudfield tries again{' '}
+              {Date.parse(retryAt) > now ? <>at <time dateTime={retryAt}>{clockTime(retryAt, now)}</time></> : 'soon'}.
+            </>
+          ) : (
+            <>{took >= 10_000 && <> · <span className="tabular-nums">{formatDuration(took)}</span></>}.</>
+          )}
+          {resumesAfter && ' Resume comes back when Cloudfield is done.'}
         </span>
       </p>
     </Callout>
@@ -163,9 +202,10 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
 
 /**
  * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
- * or one whose sandbox is starting or did not start; or an awake one whose agent did not restore its conversation, and the
- * two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or paused, and the ways to start its
- * agent again. `noComposer`: no message box is on screen, so a session with no sandbox gets its own row with Resume.
+ * or one whose sandbox is starting, did not start or is being removed by its end; or an awake one whose agent did not
+ * restore its conversation, and the two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or
+ * paused, and the ways to start its agent again. `noComposer`: no message box is on screen, so a session with no sandbox
+ * gets its own row with Resume.
  */
 export function SleepCallout({ run, opensUp = false, noComposer = false }: { run: RunRecord; opensUp?: boolean; noComposer?: boolean }) {
   const now = useClock()
@@ -173,6 +213,9 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const paused = useStore((s) => isPaused(run, s))
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const cap = useCapability()
+  // canResumeEnded reads the server's features outside React.
+  useSandboxServer()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [open, setOpen] = useState(false)
@@ -180,6 +223,9 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   const since = run.asleep_since
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
+  if (run.sandbox?.state === 'ending') {
+    return <EndingLine run={run} resumesAfter={maySteer && !canResumeEnded(run, cap) && canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap)} />
+  }
   // A closed session reopens through Resume, which the header and its composer offer.
   if (isTerminal(run.status)) return null
   if (run.sandbox?.state === 'starting') return <StartingLine run={run} />

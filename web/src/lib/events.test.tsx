@@ -47,6 +47,15 @@ describe('event words', () => {
     expect(words('run.sleep', {})).toBe('Awake')
   })
 
+  it('words a sleep row by its sandbox while an end removes it, after it is gone, and while one starts', () => {
+    expect(words('run.sleep', { sandbox: { state: 'ending', step: 'Saving work' } })).toBe('Closing: saving work')
+    expect(words('run.sleep', { asleep_since: '2026-08-14T10:00:00Z', sandbox: { state: 'ending', step: 'Removing the sandbox' } })).toBe('Closing: removing the sandbox')
+    expect(words('run.sleep', { conversation_error: 'the agent exited with code 0', sandbox: { state: 'none' } })).toBe('Sandbox removed')
+    expect(words('run.sleep', { sandbox: { state: 'none', error: 'setup script exited with code 1' } })).toBe('Sandbox did not start: setup script exited with code 1')
+    expect(words('run.sleep', { sandbox: { state: 'starting', step: 'Running setup' } })).toBe('Starting sandbox: running setup')
+    expect(words('run.sleep', { sandbox: { state: 'awake' } })).toBe('Awake')
+  })
+
   it('does not claim an answer when the set of open questions is empty', () => {
     expect(words('run.input', { pending_inputs: [] })).toBe('The agent is not waiting on an answer')
   })

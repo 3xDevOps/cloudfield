@@ -122,7 +122,7 @@ func noFallbackReason(owner, harness string, measured fallback.Measured, from do
 // now: a live run nothing else is changing, in its terminal (Standard) when
 // terminal is set and otherwise Enhanced or headless. Caller holds s.mu.
 func (s *Scheduler) usageMovableLocked(entry *supervised, terminal bool) bool {
-	return s.runs[entry.runID] == entry && entry.containerID != "" && !entry.retained && !entry.destroyPending &&
+	return s.runs[entry.runID] == entry && entry.containerID != "" && !entry.destroyPending &&
 		!entry.killRequested && !entry.paused && entry.switching == "" && entry.switchIntent == nil &&
 		!entry.evidencePending && entry.reported == "" && !entry.reportFinishing &&
 		(entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) &&
@@ -266,7 +266,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
 	entry.waitYielded = false
-	claimed := s.runs[entry.runID] == entry && entry.containerID == cid && !entry.finalizing && !entry.retained
+	claimed := s.runs[entry.runID] == entry && entry.containerID == cid && !entry.finalizing
 	if claimed {
 		entry.finalizing = true
 	}

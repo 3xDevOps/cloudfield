@@ -455,7 +455,7 @@ func TestMergeKeepsTheLastSuperAdminBesideAPendingOne(t *testing.T) {
 	}
 }
 
-// A retained run mounts its launcher's home. Handed to another member, it
+// A resumed run mounts its launcher's home. Handed to another member, it
 // does not relaunch once that launcher lost a workspace of the run, even
 // when the caller and the account's owner still reach it.
 func TestRelaunchNeedsTheHomeMemberInEveryWorkspace(t *testing.T) {
@@ -479,7 +479,7 @@ func TestRelaunchNeedsTheHomeMemberInEveryWorkspace(t *testing.T) {
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunMerged, "closed; retained container", "", nil, nil); err != nil {
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.db.RevokeWorkspaceGrant(ctx, e.wsA.ID, launcher.ID, ""); err != nil {

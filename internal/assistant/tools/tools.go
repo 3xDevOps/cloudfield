@@ -81,6 +81,7 @@ var tiers = map[string]string{
 	protocol.MethodRunResume:            tierReversible,
 	protocol.MethodRunKill:              tierConfirmed,
 	protocol.MethodRunClose:             tierConfirmed,
+	protocol.MethodRunDiscard:           tierConfirmed,
 	protocol.MethodEnvSave:              tierConfirmed,
 	protocol.MethodRunInputRespond:      tierConfirmed,
 	protocol.MethodRunRoomPost:          tierConfirmed,
@@ -1152,12 +1153,6 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 		if strings.Contains(strings.ToLower(name), "member_id") && !slices.Contains(accountFields[method], name) &&
 			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") {
 			return nil, fmt.Errorf("%s is not accepted: calls act as the member this socket belongs to", name)
-		}
-		// Only a person who saw a close's warnings in the dashboard or the
-		// CLI acknowledges them; a confirmation card need not show them.
-		// The server's JSON decoding matches field names in any case.
-		if method == protocol.MethodRunClose && strings.EqualFold(name, "acknowledged") {
-			return nil, fmt.Errorf("%s is not accepted: only the person, in the dashboard or with cloudfield close, can acknowledge a close's warnings", name)
 		}
 	}
 	if method != protocol.MethodRunList {

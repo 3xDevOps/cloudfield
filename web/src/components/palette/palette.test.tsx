@@ -964,16 +964,8 @@ describe('command palette', () => {
 
   it('finds Resume on an ended session by "restart"', async () => {
     useStore.setState({
-      runs: {
-        [active.id]: toRecord(
-          run({
-            status: 'merged',
-            mode: 'tui',
-            reason: 'closed; retained container',
-            container_retained_until: '2030-01-01T00:00:00Z',
-          }),
-        ),
-      },
+      info: { ...serverInfo, features: ['sandbox'] },
+      runs: { [active.id]: toRecord(run({ status: 'merged', mode: 'tui', reason: 'closed' })) },
       route: { name: 'run', params: { runId: 'run_1' } },
       capabilities: {
         gateway: 'local',
@@ -984,40 +976,10 @@ describe('command palette', () => {
     })
     open()
     await userEvent.type(await screen.findByRole('combobox'), 'restart')
-    expect(api.runRelaunch).not.toHaveBeenCalled()
+    expect(api.runResume).not.toHaveBeenCalled()
 
     fireEvent.click(await screen.findByText('Resume session'))
 
-    await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith('run_1'))
-  })
-  it('offers release for archived retained history in the active workspace, even when no Done card is visible', async () => {
-    const archived = run({
-      id: 'retained_archived', status: 'merged', reason: 'closed; retained container',
-      archived_at: '2026-08-14T10:00:00Z',
-    })
-    useStore.setState({
-      runs: { [active.id]: toRecord(active), [archived.id]: toRecord(archived) },
-      capabilities: { gateway: 'remote', methods: ['run.release'], ws: [] },
-    })
-    open()
-    fireEvent.click(await screen.findByText('Free retained sandboxes…'))
-    expect(api.runRelease).not.toHaveBeenCalled()
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Free 1' }))
-    await waitFor(() => expect(api.runRelease).toHaveBeenCalledWith(archived.id))
-    expect(useStore.getState().runs[archived.id]?.archived_at).toBeDefined()
-  })
-
-  it('confirms focused release before calling the gateway', async () => {
-    useStore.setState({
-      runs: { [active.id]: toRecord(run({ ...active, status: 'merged', reason: 'closed; retained container' })) },
-      route: { name: 'run', params: { runId: active.id } },
-      capabilities: { gateway: 'remote', methods: ['run.release'], ws: [] },
-    })
-    open()
-    fireEvent.click(await screen.findByText('Free sandbox…'))
-    const dialog = within(await screen.findByRole('alertdialog'))
-    expect(api.runRelease).not.toHaveBeenCalled()
-    fireEvent.click(dialog.getByRole('button', { name: 'Free sandbox' }))
-    await waitFor(() => expect(api.runRelease).toHaveBeenCalledWith(active.id))
+    await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
   })
 })

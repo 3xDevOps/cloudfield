@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -64,15 +63,12 @@ type dockerEra struct {
 	unowned []string
 }
 
-func newDockerEraEnv(t *testing.T, mutate func(*Config)) (*testEnv, *replacedRuntime) {
+func newDockerEraEnv(t *testing.T) (*testEnv, *replacedRuntime) {
 	t.Helper()
 	rt := &replacedRuntime{}
 	e := newTestEnv(t, func(cfg *Config) {
 		rt.cacheImageRuntime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
 		cfg.Runtime = rt
-		if mutate != nil {
-			mutate(cfg)
-		}
 	})
 	return e, rt
 }
@@ -115,7 +111,7 @@ func (era dockerEra) requireKept(t *testing.T, when string, images ...string) {
 }
 
 func TestSweepRemovesUntaggedSavedImagesNoContainerUses(t *testing.T) {
-	e, rt := newDockerEraEnv(t, nil)
+	e, rt := newDockerEraEnv(t)
 	era := newDockerEra(t, e, rt)
 	e.sched.sweepCaches(t.Context(), false)
 	if era.rt.hasImage(era.orphan) {
@@ -125,7 +121,7 @@ func TestSweepRemovesUntaggedSavedImagesNoContainerUses(t *testing.T) {
 }
 
 func TestSweepLeavesImagesAReplacedContainerHolds(t *testing.T) {
-	e, rt := newDockerEraEnv(t, nil)
+	e, rt := newDockerEraEnv(t)
 	era := newDockerEra(t, e, rt)
 	handler := &recordingSlogHandler{}
 	previous := slog.Default()
@@ -150,7 +146,7 @@ func TestSweepLeavesImagesAReplacedContainerHolds(t *testing.T) {
 }
 
 func TestReclaimDiskRemovesReplacedTerminalsLastOneAtATime(t *testing.T) {
-	e, rt := newDockerEraEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e, rt := newDockerEraEnv(t)
 	era := newDockerEra(t, e, rt)
 	run := closeRetained(t, e, "closed session")
 	var free atomic.Uint64
@@ -215,7 +211,7 @@ func TestReclaimDiskRemovesReplacedTerminalsLastOneAtATime(t *testing.T) {
 // A reset or a removal ends a member's environment container, and so the
 // one the server kept in Docker for a switch back, running or not.
 func TestResetAndMemberRemovalRemoveTheReplacedTerminal(t *testing.T) {
-	e, rt := newDockerEraEnv(t, nil)
+	e, rt := newDockerEraEnv(t)
 	era := newDockerEra(t, e, rt)
 	era.rt.setRunning(true)
 	if err := e.sched.ResetEnvironment(t.Context(), e.member.ID); err != nil {

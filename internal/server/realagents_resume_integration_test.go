@@ -16,7 +16,7 @@ import (
 )
 
 // resumeCases are TestIntegrationRealAgents' sessions resumed after they
-// ended and their kept sandbox was freed: every Enhanced agent, and Claude
+// ended and their end removed their sandbox: every Enhanced agent, and Claude
 // Code and Codex in a terminal, come back in a new sandbox on the recorded
 // conversation and answer from before the end. A terminal session with no
 // conversation recorded boots a shell under the new sandbox's line, and a
@@ -36,7 +36,7 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 		t.Run(ag.name+"-enhanced-resume-ended", func(t *testing.T) {
 			t.Parallel()
 			a := r.told(ctx, t, ag, "ended")
-			r.freeEnded(ctx, t, a)
+			r.closeSession(ctx, t, a)
 			r.resumeEnded(ctx, t, a)
 			answers(t, a)
 		})
@@ -46,7 +46,7 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 		t.Run(ag.name+"-standard-resume-ended", func(t *testing.T) {
 			t.Parallel()
 			a := r.toldStandard(ctx, t, ag, "ended")
-			r.freeEnded(ctx, t, a)
+			r.closeSession(ctx, t, a)
 			r.resumeEnded(ctx, t, a)
 			answers(t, a)
 		})
@@ -55,7 +55,7 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 	t.Run("claude-standard-resume-ended-no-conversation", func(t *testing.T) {
 		t.Parallel()
 		a := r.toldStandard(ctx, t, realAgent{name: "claude", harness: "claude", ctrl: r.ctrl, ssh: r.sshClient}, "unrecorded")
-		r.freeEnded(ctx, t, a)
+		r.closeSession(ctx, t, a)
 		// As for a session that ended before its agent reported a conversation.
 		if err := a.srv.srv.db.SetRunAgentSession(ctx, domain.RunID(a.run.ID), ""); err != nil {
 			t.Fatal(err)
@@ -87,16 +87,11 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 	})
 }
 
-// freeEnded closes a's session and frees its kept sandbox, as the end of
-// its kept time does.
-func (r *realAgents) freeEnded(ctx context.Context, t *testing.T, a *realAgentRun) {
+func (r *realAgents) closeSession(ctx context.Context, t *testing.T, a *realAgentRun) {
 	t.Helper()
 	if err := a.ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: a.run.ID, Outcome: string(domain.RunMerged)}, nil); err != nil {
 		t.Fatalf("run.close: %v", err)
 	}
-	a.waitFor(ctx, t, "the ended session's kept sandbox freed", func() bool {
-		return a.ctrl.Call(protocol.MethodRunRelease, protocol.RunIDParams{RunID: a.run.ID}, nil) == nil
-	})
 	a.waitFor(ctx, t, "the ended session's container removed", func() bool {
 		_, err := r.docker.FindByCreationKey(ctx, a.run.ID)
 		return errors.Is(err, runtime.ErrNotFound)

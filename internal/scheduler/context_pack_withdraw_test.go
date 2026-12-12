@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -271,117 +270,6 @@ func TestKnowledgeARemovedNoteLeavesNoCopyInTheSessionsFiles(t *testing.T) {
 	})
 }
 
-// wokenStandard starts a closed Standard session's VM again from its
-// disk, with the command that reopens its conversation, reading the pack
-// from the instruction argument's value.
-func wokenStandard(t *testing.T) (*switchEnv, *hookedMemory, packSeed, *domain.Run) {
-	t.Helper()
-	h := &hookedMemory{}
-	var sr *saveRuntime
-	e := newSwitchEnv(t, withHookedMemory(t, h), func(cfg *Config) {
-		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
-		cfg.Runtime = sr
-	})
-	seed := seedKnowledge(t, e.testEnv, h.Service, true)
-	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
-	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-	e.sched.mu.Lock()
-	e.sched.runs[run.ID].agentSessionID = "sess-1"
-	e.sched.mu.Unlock()
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	command := sr.command(e.cid(t, run.ID))
-	boot := command[len(command)-1]
-	if ran := ranCommand(boot, filepath.Join(e.coord.root, string(run.ID))); strings.Contains(boot, seed.pinTitle) || !strings.Contains(ran, seed.pinTitle) {
-		t.Fatalf("the VM started from its disk with %q; want it to read the pack from its value", boot)
-	}
-	return e, h, seed, run
-}
-
-// assertPackFree fails unless the next-command file is before, as the wake
-// left it, and neither it nor the instruction argument's value holds the
-// pack.
-func assertPackFree(t *testing.T, e *switchEnv, run domain.RunID, seed packSeed, before, why string) {
-	t.Helper()
-	if after := e.coord.fileBody(run, coordtransport.NextCommandName); after != before {
-		t.Fatalf("next command %s %q; want what the wake left, %q", why, after, before)
-	}
-	assertNoText(t, e.coord, run, why, "<cloudfield-context", firstLine(seed.ruleText))
-}
-
-// The value the command of a Standard VM's wake read its pack from holds
-// none once the switch is turned off, and the wake left no next command. A
-// mode switch since then wrote its own, which holds no pack either.
-func TestKnowledgeAWakesCommandLosesItsPack(t *testing.T) {
-	for _, switched := range []bool{false, true} {
-		t.Run(map[bool]string{false: "woken", true: "switched since"}[switched], func(t *testing.T) {
-			e, _, seed, run := wokenStandard(t)
-			before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
-			if switched {
-				if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchACP, admitNow); err != nil {
-					t.Fatalf("switch to Enhanced: %v", err)
-				}
-				before = e.coord.fileBody(run.ID, coordtransport.NextCommandName)
-			}
-			switchOff(t, e.testEnv)
-			e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
-			assertPackFree(t, e, run.ID, seed, before, "after the switch-off")
-		})
-	}
-}
-
-// A server that restarted after the wake holds nothing of it in memory: a
-// purge once recovery's opens are done still takes the purged text out of
-// what the wake's command read and out of the session's context file, and
-// writes no next command.
-func TestKnowledgeAPurgeAfterARestartTakesThePackOutOfTheWakesValue(t *testing.T) {
-	e, h, seed, run := wokenStandard(t)
-	before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
-	woke := latestDelivery(t, e.testEnv, run.ID).ID
-	s2 := e.restart(t, func(s *Scheduler) { s.UseCoordination(e.coord, e.bin) })
-	select {
-	case <-s2.RecoveryReady():
-	case <-time.After(waitTimeout):
-		t.Fatal("recovery never finished")
-	}
-	if latestDelivery(t, e.testEnv, run.ID).ID == woke {
-		t.Fatal("recovery opened the surviving agent with no pack recorded")
-	}
-	purgePin(t, e.testEnv, h, seed)
-	s2.ClearWithdrawnPacks(t.Context(), "")
-	why := "after the restart and the purge"
-	if after := e.coord.fileBody(run.ID, coordtransport.NextCommandName); after != before {
-		t.Fatalf("next command %s %q; want what the wake left, %q", why, after, before)
-	}
-	assertNoText(t, e.coord, run.ID, why, seed.pinTitle)
-}
-
-// A note unpinned after the wake leaves the next open's pack while the
-// wake's command was written with it; once the note is removed, what that
-// command read does not hold its text.
-func TestKnowledgeAnUnpinnedThenRemovedNoteLeavesTheWakesValue(t *testing.T) {
-	e, h, seed, run := wokenStandard(t)
-	if _, err := h.Unpin(t.Context(), e.member.ID, protocol.MemoryUnpinParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
-	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Resume: %v", err)
-	}
-	purgePin(t, e.testEnv, h, seed)
-	if d := latestDelivery(t, e.testEnv, run.ID); d.Purged {
-		t.Fatalf("latest delivery after the removal %+v; want the resume's, which the removal kept", d)
-	}
-	e.sched.ClearWithdrawnPacks(t.Context(), "")
-	assertNoText(t, e.coord, run.ID, "after the unpinned note's removal", seed.pinTitle)
-}
-
 // A switch to Enhanced that fails brings the terminal back on the pack,
 // which the next-command file does not hold.
 func TestKnowledgeAFailedSwitchToEnhancedLeavesNoPackInTheNextCommand(t *testing.T) {
@@ -529,44 +417,6 @@ func TestKnowledgeASwitchOffBeforeTheWriteLeavesNoPack(t *testing.T) {
 		file := rc.fileBody(run.ID, profile.InstructionsFile)
 		if got, ok := contextFile(rc.root, run.ID); ok || strings.Contains(file, "<cloudfield-context") || !strings.Contains(file, "You are Cloudfield session") {
 			t.Fatalf("context file %q (exists %v), instructions file %q; want the card and no pack", got, ok, file)
-		}
-	})
-	t.Run("Copilot relaunch given the pack once a handoff lets go", func(t *testing.T) {
-		h := &hookedMemory{}
-		e := newTestEnv(t, func(cfg *Config) {
-			withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
-			withHookedMemory(t, h)(cfg)
-			cfg.RunContainerTTL = time.Hour
-		})
-		rc := recordingCoordination(t, e)
-		seedKnowledge(t, e, h.Service, true)
-		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
-		if err != nil {
-			t.Fatal(err)
-		}
-		profile, _ := harness.Lookup("copilot")
-		launch := latestDelivery(t, e, run.ID).ID
-		if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Fatal(err)
-		}
-		release, err := e.sched.tryHoldOwnership(run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-			t.Fatalf("Relaunch: %v", err)
-		}
-		offAtRender(t, e, h)
-		release()
-		var d *store.KnowledgeDelivery
-		waitFor(t, "the open's write recorded", func() bool {
-			d = latestDelivery(t, e, run.ID)
-			return d.ID != launch && (d.File == store.KnowledgeFileWritten || d.File == store.KnowledgeFileFailed)
-		})
-		file := rc.fileBody(run.ID, profile.InstructionsFile)
-		got, ok := contextFile(rc.root, run.ID)
-		if ok || strings.Contains(file, "<cloudfield-context") || d.FileError != "withdrawn: the knowledge switch is off" {
-			t.Fatalf("context file %q (exists %v), instructions file %q, delivery %+v; want no pack, the pack withdrawn", got, ok, file, d)
 		}
 	})
 	t.Run("switch to Standard", func(t *testing.T) {

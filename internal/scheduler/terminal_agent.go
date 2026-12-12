@@ -155,7 +155,7 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	cid, recorded, agent := entry.containerID, entry.conversationErr, entry.harness
 	var unread string
 	switch {
-	case s.runs[entry.runID] != entry || cid == "" || entry.status.Terminal() || entry.retained || entry.destroyPending || entry.exitObserved:
+	case s.runs[entry.runID] != entry || cid == "" || entry.status.Terminal() || entry.destroyPending || entry.exitObserved:
 		unread = "the session has no live sandbox"
 	case entry.launchMode != domain.LaunchTUI || entry.spare != nil:
 		unread = "the session is not Standard"

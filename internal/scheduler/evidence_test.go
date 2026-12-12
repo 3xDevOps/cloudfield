@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -197,63 +196,8 @@ func (h *recordingSlogHandler) hasMessage(want string) bool {
 	return false
 }
 
-func TestFinalizeKeepsOwnerAfterCleanupPersistenceFailure(t *testing.T) {
-	destroyErr := errors.New("test: destroy unavailable")
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.Runtime = &destroyFailureRuntime{Runtime: cfg.Runtime, destroyErr: destroyErr}
-	})
-	run, container := e.launchFake(t, "retained sidecar diagnostics")
-	// Development cleanup creates its state subdirectories. Block the actual
-	// sidecar destination so those writes cannot repair the injected failure.
-	e.sched.cfg.StateDir = t.TempDir()
-	if err := os.Mkdir(e.sched.sidecarPath(run.ID), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	container.exitNow(1)
-	failed := e.waitStoreStatus(t, run.ID, domain.RunFailed)
-	waitFor(t, "retained cleanup ownership after persistence failure", func() bool {
-		info, err := e.sched.Retention(failed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return info.CleanupPending && info.RetainedUntil != nil && info.CleanupError == cleanupRuntimeError
-	})
-	if e.rt.byName(string(run.ID)) != container {
-		t.Fatal("failed cleanup released the session's exact container ownership")
-	}
-}
-
-func TestCloseRunCaptureFailureKeepsFrozenEvidenceUntilRetry(t *testing.T) {
-	clock, advance := movableClock()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-		cfg.Now = clock
-	})
-	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	capture.failures = 1
-	e.sched.UseEvidence(capture)
-	run, container := e.launchFake(t, "retain evidence until captured")
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err == nil {
-		t.Fatal("close accepted failed evidence capture")
-	}
-	if container.currentState() != "paused" || !e.sched.RetainsContainer(t.Context(), run.ID) {
-		t.Fatal("failed capture released its frozen evidence sources")
-	}
-	e.sched.sweepRetained(t.Context())
-	if capture.requestCount() != 1 {
-		t.Fatalf("a sweep before the backoff tried the capture again: %d requests", capture.requestCount())
-	}
-	advance(cleanupRetryBase)
-	e.sched.sweepRetained(t.Context())
-	waitFor(t, "captured container cleanup", func() bool { return e.rt.byName(string(run.ID)) == nil })
-	if capture.packetCount() != 1 {
-		t.Fatalf("retry captured %d packets, want one durable packet", capture.packetCount())
-	}
-}
-
 func TestReleaseFreesRunWhoseCheckoutExceedsEvidenceLimit(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	capture.refusal = fmt.Errorf("evidence: retain git state: %w", gitengine.ErrEvidenceStorageLimit)
 	e.sched.UseEvidence(capture)
@@ -264,7 +208,8 @@ func TestReleaseFreesRunWhoseCheckoutExceedsEvidenceLimit(t *testing.T) {
 	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
-	if e.rt.byName(string(run.ID)) != nil || e.sched.RetainsContainer(t.Context(), run.ID) {
+	e.waitEnded(t, run.ID)
+	if e.rt.byName(string(run.ID)) != nil {
 		t.Fatal("a refused evidence capture kept the session's container")
 	}
 }
@@ -439,117 +384,6 @@ func TestRoomEvidenceMarksOmittedOlderPagesTruncated(t *testing.T) {
 	}
 }
 
-func TestFailedFinishCaptureRetainsResources(t *testing.T) {
-	e := newTestEnv(t, nil)
-	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	capture.failures = 1
-	e.sched.UseEvidence(capture)
-	run, container := e.launchFake(t, "retain on evidence failure")
-	container.exitNow(3)
-	e.waitStoreStatus(t, run.ID, domain.RunFailed)
-	waitFor(t, "retained evidence sidecar", func() bool {
-		sc, err := e.sched.readSidecar(run.ID)
-		return err == nil && sc.Retained
-	})
-	if got := capture.requestCount(); got != 1 {
-		t.Fatalf("finish capture requests = %d, want 1", got)
-	}
-	if e.rt.byName(string(run.ID)) == nil {
-		t.Fatal("container destroyed after required evidence capture failed")
-	}
-	sc, err := e.sched.readSidecar(run.ID)
-	if err != nil || sc.EvidenceIdentity != "tip" {
-		t.Fatalf("retained sidecar = %+v, %v", sc, err)
-	}
-	// The exit's reason names no container, so ownership is what tells a
-	// list this finished session still holds one.
-	failed, err := e.db.GetRun(t.Context(), run.ID)
-	if err != nil || strings.Contains(failed.Reason, domain.RetainedReasonSuffix) {
-		t.Fatalf("failed session reason = %q, %v; want the exit's own", failed.Reason, err)
-	}
-	if owned, err := e.sched.Owned(); err != nil || !slices.Contains(owned, run.ID) {
-		t.Fatalf("Owned = %v, %v; want the session whose cleanup waits", owned, err)
-	}
-	// The next server process supervises nothing yet: the state file alone
-	// tells it the session is still its to clean up.
-	cfg := e.cfg
-	cfg.PTY = newFakePTY()
-	next, nextErr := New(cfg)
-	if nextErr != nil {
-		t.Fatal(nextErr)
-	}
-	t.Cleanup(func() { _ = next.Close() })
-	if owned, err := next.Owned(); err != nil || !slices.Contains(owned, run.ID) {
-		t.Fatalf("Owned after a restart = %v, %v; want the session whose cleanup waits", owned, err)
-	}
-	e.sched.sweepRetained(t.Context())
-	waitFor(t, "ownership released once evidence is captured", func() bool {
-		owned, err := e.sched.Owned()
-		return err == nil && !slices.Contains(owned, run.ID)
-	})
-}
-
-func TestReleaseRejectsTerminalRunWhileFinishEvidenceIsPending(t *testing.T) {
-	e := newTestEnv(t, nil)
-	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	capture.failures = 1
-	e.sched.UseEvidence(capture)
-	run, container := e.launchFake(t, "release during finish evidence")
-	sub := e.subscribe(t)
-
-	// The terminal status is published before finish evidence begins. Keep
-	// Capture blocked so the first Release sees a live, not-yet-retained owner.
-	func() {
-		capture.mu.Lock()
-		defer capture.mu.Unlock()
-		container.exitNow(1)
-		waitStatusEvent(t, sub, run.ID, domain.RunFailed)
-		if err := e.sched.Release(t.Context(), run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) {
-			t.Fatalf("Release during finish evidence = %v, want ErrInvalidTransition", err)
-		}
-		if e.rt.byName(string(run.ID)) == nil || !e.sched.RetainsContainer(t.Context(), run.ID) {
-			t.Fatal("Release discarded the session's container ownership during finish evidence")
-		}
-	}()
-
-	waitFor(t, "evidence-retained sidecar", func() bool {
-		sc, err := e.sched.readSidecar(run.ID)
-		return err == nil && sc.Retained && sc.EvidencePending
-	})
-	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Release after failed finish evidence: %v", err)
-	}
-	if e.rt.byName(string(run.ID)) != nil || e.sched.RetainsContainer(t.Context(), run.ID) {
-		t.Fatal("Release after successful evidence retry kept the container or its owner")
-	}
-	if got := capture.requestCount(); got != 2 {
-		t.Fatalf("finish capture requests = %d, want failed attempt and successful retry", got)
-	}
-}
-
-func TestRetainedEvidenceRetryThenCleanup(t *testing.T) {
-	e := newTestEnv(t, nil)
-	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	capture.failures = 1
-	e.sched.UseEvidence(capture)
-	run, container := e.launchFake(t, "retry retained evidence")
-	container.exitNow(1)
-	e.waitStoreStatus(t, run.ID, domain.RunFailed)
-	waitFor(t, "retained evidence sidecar", func() bool {
-		sc, err := e.sched.readSidecar(run.ID)
-		return err == nil && sc.Retained
-	})
-	e.sched.sweepRetained(t.Context())
-	waitFor(t, "retained container cleanup", func() bool { return e.rt.byName(string(run.ID)) == nil })
-	waitFor(t, "retained sidecar cleanup", func() bool {
-		_, err := e.sched.readSidecar(run.ID)
-		return errors.Is(err, os.ErrNotExist)
-	})
-	if capture.packetCount() != 1 {
-		t.Fatalf("packets after retry = %d, want one", capture.packetCount())
-	}
-}
-
 func TestFinishEvidenceCrashRecoveryIsIdempotent(t *testing.T) {
 	e := newTestEnv(t, nil)
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
@@ -600,38 +434,26 @@ func TestExplicitCloseCapturesFinishEvidence(t *testing.T) {
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
-	if capture.packetCount() != 1 {
-		t.Fatalf("close packets = %d, want one", capture.packetCount())
-	}
-	request := capture.lastRequest()
-	if request.IdempotencyKey != "finish:"+string(run.ID)+":tip:merged" {
-		t.Fatalf("close request = %+v", request)
+	e.waitEnded(t, run.ID)
+	capture.mu.Lock()
+	first := capture.reqs[0]
+	capture.mu.Unlock()
+	if first.IdempotencyKey != "finish:"+string(run.ID)+":tip:merged" {
+		t.Fatalf("close request = %+v", first)
 	}
 }
 
-func TestAutomaticCheckoutCleanupCapturesBeforeRemoval(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-		cfg.CheckoutTTL = time.Hour
-	})
+func TestAnEndCapturesBeforeItRemovesTheCheckout(t *testing.T) {
+	e := newTestEnv(t, nil)
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	e.sched.UseEvidence(capture)
 	run, _ := e.launchFake(t, "cleanup evidence")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
-	row, err := e.db.GetRun(t.Context(), run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().UTC().Add(-2 * time.Hour)
-	row.FinishedAt = &old
-	if err = e.db.UpdateRun(t.Context(), row); err != nil {
-		t.Fatal(err)
-	}
-	e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
-	if capture.beforeCalls != 1 || !capture.cleanupObserved {
-		t.Fatalf("before-cleanup capture = calls %d durable=%v", capture.beforeCalls, capture.cleanupObserved)
+	e.waitEnded(t, run.ID)
+	if capture.beforeCalls != 1 || !capture.cleanupObserved || capture.packetCount() != 1 {
+		t.Fatalf("before-cleanup capture = calls %d durable=%v packets=%d, want one packet", capture.beforeCalls, capture.cleanupObserved, capture.packetCount())
 	}
 	fresh, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil {
@@ -643,26 +465,13 @@ func TestAutomaticCheckoutCleanupCapturesBeforeRemoval(t *testing.T) {
 }
 
 func TestCheckoutOverEvidenceLimitIsRemovedOnlyOncePublished(t *testing.T) {
-	clock, advance := movableClock()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-		cfg.CheckoutTTL = time.Hour
-		cfg.Now = clock
-	})
+	e := newTestEnv(t, nil)
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	capture.refusal = fmt.Errorf("evidence: retain git state: %w", gitengine.ErrEvidenceStorageLimit)
 	e.sched.UseEvidence(capture)
 	run, _ := e.launchFake(t, "oversized checkout")
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
 	row, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().UTC().Add(-2 * time.Hour)
-	row.FinishedAt = &old
-	if err = e.db.UpdateRun(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
 	worktree := func() string {
@@ -677,7 +486,10 @@ func TestCheckoutOverEvidenceLimitIsRemovedOnlyOncePublished(t *testing.T) {
 	e.git.mu.Lock()
 	e.git.publishErr = errors.New("repository unavailable")
 	e.git.mu.Unlock()
-	e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, run.ID)
 	if _, statErr := os.Stat(row.Worktree); statErr != nil || worktree() == "" {
 		t.Fatalf("unpublished checkout was removed without evidence: %v", statErr)
 	}
@@ -685,8 +497,7 @@ func TestCheckoutOverEvidenceLimitIsRemovedOnlyOncePublished(t *testing.T) {
 	e.git.mu.Lock()
 	e.git.publishErr = nil
 	e.git.mu.Unlock()
-	advance(cleanupRetryBase)
-	e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	e.sched.sweepKept(t, t.Context())
 	if _, statErr := os.Stat(row.Worktree); !os.IsNotExist(statErr) || worktree() != "" {
 		t.Fatalf("published checkout over the evidence limit was kept: %v", statErr)
 	}
@@ -695,43 +506,29 @@ func TestCheckoutOverEvidenceLimitIsRemovedOnlyOncePublished(t *testing.T) {
 	}
 }
 
-// TestTheCleanupSweepCommitsWithinTheFinalCommitBudget sweeps the
-// checkout of an ended session whose evidence is refused as over its
-// limit, or whose main checkout is gone: the commit the sweep makes first
-// runs within finalCommitTimeout.
-func TestTheCleanupSweepCommitsWithinTheFinalCommitBudget(t *testing.T) {
+// An end whose evidence is refused as over its limit, or whose main
+// checkout is gone, commits again before it removes the checkout, within
+// finalCommitTimeout.
+func TestTheCommitBeforeTheCleanupIsWithinTheFinalCommitBudget(t *testing.T) {
 	for _, refusal := range []error{gitengine.ErrEvidenceStorageLimit, gitengine.ErrCheckoutNotFound} {
 		t.Run(refusal.Error(), func(t *testing.T) {
-			e := newTestEnv(t, func(cfg *Config) {
-				cfg.RunContainerTTL = -time.Second
-				cfg.CheckoutTTL = time.Hour
-			})
+			e := newTestEnv(t, nil)
 			capture := newSchedulerEvidenceCapture(e.ws.ID)
-			capture.refusal = fmt.Errorf("evidence: retain git state: %w", refusal)
 			e.sched.UseEvidence(capture)
 			run, _ := e.launchFake(t, "cleanup commit budget")
+			capture.mu.Lock()
+			capture.refusal = fmt.Errorf("evidence: retain git state: %w", refusal)
+			capture.mu.Unlock()
+			commits := len(e.git.commitsFor(run.ID))
 			if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 				t.Fatal(err)
 			}
-			row, err := e.db.GetRun(t.Context(), run.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			old := time.Now().UTC().Add(-2 * time.Hour)
-			row.FinishedAt = &old
-			if err = e.db.UpdateRun(t.Context(), row); err != nil {
-				t.Fatal(err)
-			}
-			commits := len(e.git.commitsFor(run.ID))
-			e.git.mu.Lock()
-			e.git.commitBudget = 0
-			e.git.mu.Unlock()
-			e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
-			if len(e.git.commitsFor(run.ID)) == commits {
-				t.Fatal("the sweep made no commit before the cleanup")
+			e.waitEnded(t, run.ID)
+			if got := len(e.git.commitsFor(run.ID)); got < commits+2 {
+				t.Fatalf("%d commits, want the end's and the one before the cleanup", got-commits)
 			}
 			if left := e.git.lastCommitBudget(); left <= 0 || left > finalCommitTimeout {
-				t.Fatalf("the sweep's commit had %s left, want a deadline within %s", left, finalCommitTimeout)
+				t.Fatalf("the commit before the cleanup had %s left, want a deadline within %s", left, finalCommitTimeout)
 			}
 		})
 	}
@@ -750,108 +547,6 @@ func movableClock() (now func() time.Time, advance func(time.Duration)) {
 			at = at.Add(d)
 			mu.Unlock()
 		}
-}
-
-func TestFailingCheckoutCleanupBacksOffAndKeepsTheCheckout(t *testing.T) {
-	clock, advance := movableClock()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-		cfg.CheckoutTTL = time.Hour
-		cfg.Now = clock
-	})
-	capture := newSchedulerEvidenceCapture(e.ws.ID)
-	capture.refusal = fmt.Errorf("evidence: retain git state: %w", gitengine.ErrEvidenceStorageLimit)
-	e.sched.UseEvidence(capture)
-	run, _ := e.launchFake(t, "oversized checkout")
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	row, err := e.db.GetRun(t.Context(), run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().UTC().Add(-2 * time.Hour)
-	row.FinishedAt = &old
-	if err = e.db.UpdateRun(t.Context(), row); err != nil {
-		t.Fatal(err)
-	}
-	sweep := func() {
-		e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
-	}
-	fresh := func() *domain.Run {
-		t.Helper()
-		r, getErr := e.db.GetRun(t.Context(), run.ID)
-		if getErr != nil {
-			t.Fatal(getErr)
-		}
-		return r
-	}
-	kept := func(when string) {
-		t.Helper()
-		if _, statErr := os.Stat(row.Worktree); statErr != nil || fresh().Worktree == "" {
-			t.Fatalf("%s: checkout removed: %v", when, statErr)
-		}
-	}
-
-	e.git.mu.Lock()
-	e.git.removeErr = errors.New("events: read log: context deadline exceeded")
-	e.git.mu.Unlock()
-	closed := capture.requestCount()
-	sweep()
-	kept("first failed cleanup")
-	if !strings.HasSuffix(fresh().Reason, "; "+evidenceOverLimitReason) {
-		t.Fatalf("reason %q does not say the session has no evidence", fresh().Reason)
-	}
-	for attempt, wait := range []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 6 * time.Hour, 6 * time.Hour} {
-		advance(wait - time.Minute)
-		sweep()
-		sweep()
-		if got := capture.requestCount() - closed; got != attempt+1 {
-			t.Fatalf("captures %v after failure %d = %d, want %d", wait-time.Minute, attempt+1, got, attempt+1)
-		}
-		advance(time.Minute)
-		sweep()
-		if got := capture.requestCount() - closed; got != attempt+2 {
-			t.Fatalf("captures %v after failure %d = %d, want %d", wait, attempt+1, got, attempt+2)
-		}
-		kept(fmt.Sprintf("failure %d", attempt+2))
-	}
-
-	e.git.mu.Lock()
-	e.git.removeErr = nil
-	e.git.mu.Unlock()
-	advance(cleanupRetryMax)
-	sweep()
-	if _, statErr := os.Stat(row.Worktree); !os.IsNotExist(statErr) {
-		t.Fatalf("checkout kept once removal works: %v", statErr)
-	}
-	if r := fresh(); r.Worktree != "" || !strings.HasSuffix(r.Reason, "; "+evidenceOverLimitReason) {
-		t.Fatalf("removed run: worktree %q, reason %q", r.Worktree, r.Reason)
-	}
-}
-
-func TestCheckoutSweepWaiterLeavesOnCancel(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.checkoutSweepGate <- struct{}{}
-	defer func() { <-e.sched.checkoutSweepGate }()
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		e.sched.sweepCheckouts(ctx, time.Now().UTC())
-		close(done)
-	}()
-	select {
-	case <-done:
-		t.Fatal("waiter swept while another sweep held the slot")
-	case <-time.After(50 * time.Millisecond):
-	}
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("cancelled waiter still waits for the running sweep")
-	}
-	e.sched.trySweepCheckouts(t.Context(), time.Now().UTC())
 }
 
 func TestOnlyCheckoutNotFoundRejectsJoinedFailures(t *testing.T) {

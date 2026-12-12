@@ -98,13 +98,6 @@ func (s *Scheduler) waitHold(ctx context.Context, run domain.RunID, changed <-ch
 	return s.captureJobWaitLocked(job, fmt.Errorf("scheduler: session %s: %w", run, guest.ErrVMNotRunning))
 }
 
-// tryHoldRun is holdRun for a background path, which leaves a held run
-// for its next pass instead of waiting.
-func (s *Scheduler) tryHoldRun(ctx context.Context, run domain.RunID) (context.Context, func(), bool) {
-	held, release, _, _ := s.takeHold(ctx, run)
-	return held, release, held != nil
-}
-
 // takeHold holds run for ctx's caller if it can now. Otherwise held is nil,
 // and changed and job are what to wait for.
 func (s *Scheduler) takeHold(ctx context.Context, run domain.RunID) (held context.Context, release func(), changed <-chan struct{}, job *captureJob) {

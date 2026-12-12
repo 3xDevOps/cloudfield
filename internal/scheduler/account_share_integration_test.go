@@ -213,7 +213,6 @@ func newShareDockerEnv(t *testing.T, claude []string, mutate ...func(*Config)) (
 
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
-		cfg.RunContainerTTL = -time.Second
 		// An argv override keeps the shipped claude profile, whose login
 		// path is .claude/.credentials.json.
 		cfg.Harnesses = map[string]HarnessSpec{"claude": {TUIArgs: claude}}

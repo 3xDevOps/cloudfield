@@ -181,21 +181,16 @@ type Config struct {
 	// file changes before it parks at needs-attention; PollInterval is how
 	// often that is checked. FirstEventGrace and StreamQuietGrace shorten
 	// StallThreshold for an Enhanced turn with no first update yet, or quiet
-	// with no tool running. CheckoutTTL is how long a finished run's
-	// checkout is kept before the GC reclaims it (negative disables GC).
-	// RunContainerTTL retains exact containers after TUI Close, or an agent-finished
-	// TUI run (negative disables retention). RunSleepAfter stops an idle
-	// Enhanced session's container after that long, and VMSleepAfter puts
-	// an idle session VM to sleep (zero never does), paused in memory for
-	// VMUnloadAfter before it is saved to disk (zero saves it at once).
+	// with no tool running. RunSleepAfter stops an idle Enhanced session's
+	// container after that long, and VMSleepAfter puts an idle session VM
+	// to sleep (zero never does), paused in memory for VMUnloadAfter before
+	// it is saved to disk (zero saves it at once).
 	// MinFreeDiskBytes overrides the automatic data/runtime filesystem
 	// reserve. Negative disables disk admission, not host memory checks.
 	StallThreshold   time.Duration
 	FirstEventGrace  time.Duration
 	StreamQuietGrace time.Duration
 	PollInterval     time.Duration
-	CheckoutTTL      time.Duration
-	RunContainerTTL  time.Duration
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
@@ -552,8 +547,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		FirstEventGrace:      cfg.FirstEventGrace,
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
-		CheckoutTTL:          cfg.CheckoutTTL,
-		RunContainerTTL:      cfg.RunContainerTTL,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,

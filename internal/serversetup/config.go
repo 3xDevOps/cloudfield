@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
@@ -104,22 +105,44 @@ func Load(path string) (map[string]string, error) {
 //
 // Entries stay here permanently. The cost is one line; the cost of taking
 // one out is a server that will not boot for whoever upgrades late.
+//
+// True marks an option `serve` still takes on its command line, with its
+// value, and ignores there too (IgnoreRetired): an ExecStart that passes it
+// must not stop the first start after an update.
 var retiredOptions = map[string]bool{
 	// Removed with `aether dash` and the server-hosted dashboard, which
 	// `aether gui` replaced.
-	"dashboard-port": true,
-	"dashboard-addr": true,
+	"dashboard-port": false,
+	"dashboard-addr": false,
 	// Removed with session login copies for shared accounts.
-	"session-login-accounts": true,
+	"session-login-accounts": false,
 	// Removed with device approval: every server admits a signed-in
 	// member's new device.
-	"edge-access": true,
+	"edge-access": false,
 	// Removed with SSH key sign-in; Load reads true as tailnet-sign-in
 	// false.
-	"tailnet-require-key": true,
+	"tailnet-require-key": false,
 	// Removed when a tailnet login stopped admitting anyone new: people
 	// join with a GitHub invitation.
-	"tailnet-auto-join": true,
+	"tailnet-auto-join": false,
+	// Removed when a session's sandbox and checkout stopped outliving its
+	// end.
+	"checkout-ttl":      true,
+	"run-container-ttl": true,
+}
+
+// IgnoreRetired registers on set each retired option marked true as a flag
+// that takes a value, ignores it and logs the notice a config file's
+// retired key gets.
+func IgnoreRetired(set *flag.FlagSet) {
+	for key, flagged := range retiredOptions {
+		if flagged {
+			set.Func(key, "retired: ignored, with a notice", func(string) error {
+				slog.Warn("serve: option no longer exists and is ignored", "option", key, "from", "command line")
+				return nil
+			})
+		}
+	}
 }
 
 // Apply sets values on set, skipping every flag the operator already passed
@@ -143,10 +166,13 @@ func Apply(set *flag.FlagSet, values map[string]string) ([]string, error) {
 	var retired []string
 	keys := make([]string, 0, len(all))
 	for _, key := range all {
+		flagged, gone := retiredOptions[key]
 		switch {
+		case flagged:
+			retired = append(retired, key)
 		case set.Lookup(key) != nil:
 			keys = append(keys, key)
-		case retiredOptions[key]:
+		case gone:
 			retired = append(retired, key)
 		default:
 			return nil, fmt.Errorf("serversetup: unknown option %q", key)

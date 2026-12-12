@@ -448,10 +448,10 @@ Cloudfield checks that the host has free disk and memory, and that the server is
 not stalling on memory (its cgroup's `memory.pressure`, `some avg60` below
 10%). Otherwise the launch fails with `scheduler: insufficient disk headroom`,
 `scheduler: insufficient host memory headroom` or `scheduler: host capacity
-unavailable`. Cloudfield never stops a running agent to make room. Resuming a
-closed session whose container still runs needs no check; one whose
-container a sleep stopped is checked as a wake, on memory and for 1 GiB of
-free disk, and a new sandbox as a launch. A refusal for low available memory first
+unavailable`. Cloudfield never stops a running agent to make room. Waking a
+session whose container a sleep stopped is checked as a wake, on memory and
+for 1 GiB of free disk; the new sandbox a resume of an ended session builds
+is checked as a launch. A refusal for low available memory first
 saves idle session VMs to disk and checks once more. When the host runs out of
 memory, a session VM can be saved to disk while it works, with every process
 kept, and woken again once memory is back. [Recover from disk
@@ -468,8 +468,8 @@ sandbox or one starting, subsessions included, in every workspace, paused or
 asleep or not; an open session with no sandbox, as after a start that
 failed, does not count until it starts one again. A
 handoff is not checked: it moves a session and adds no load, so it can take
-the member who receives it over the limit. A finished session,
-one that only keeps its sandbox, and a
+the member who receives it over the limit. A finished session, even
+one whose end is still removing its sandbox, and a
 [spare session](enhanced-sessions.md#spare-sessions) do not count. It is
 `0`, no limit, on a new server and after an upgrade. Lowering it stops
 nothing that runs: a member over it is refused with
@@ -787,11 +787,10 @@ What changes:
   browser until then.
 - An idle session's VM is paused in memory, then saved to disk, with every
   process
-  ([Sessions in VMs](failure-handling.md#sessions-in-vms)), and closing a
-  session stops its VM, which keeps its disks except the cache disk
-  ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). Closing a
-  session while it is asleep wakes it first, so its final commit has its
-  uncommitted changes.
+  ([Sessions in VMs](failure-handling.md#sessions-in-vms)). A session's
+  end commits its work and removes its VM with every disk; a VM asleep is
+  booted for that commit without its agent, from its saved memory when it
+  loads ([How a session ends](failure-handling.md#how-a-session-ends)).
 - Switching to `vm` moves no running session: a session already in a
   container keeps it, through the restart and its sleeps and resumes, and
   gets a VM only when it needs a new sandbox.
@@ -806,14 +805,14 @@ An idle Enhanced Claude Code session sleeps, and so does any idle session in a
 VM ([Idle sleep](failure-handling.md#idle-sleep)). A session with no activity
 for 7 days, waiting for you or not, is closed for you as
 **Close** would close it ([What stays after a session
-ends](failure-handling.md#what-stays-after-a-session-ends)). **Close** keeps the session's container, or its VM's disks, for 30 days
-(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so **Resume** continues in it, unless the server's disk fills to 85% first; after that, **Resume** builds a new sandbox on the session's branch. The days pause
-while the session is open again and start over at its next close. Close
-removes the session's browser companion, the Chromium container behind its
-Browser view; a resumed session creates a new companion when its Browser
-view is next used.
+ends](failure-handling.md#what-stays-after-a-session-ends)). **Close**
+commits the session's work to its branch, then removes its container or VM
+with what was installed and the files git ignores, and its browser
+companion, the Chromium container behind its Browser view. **Resume**
+builds a new sandbox on the session's branch, with a new companion when its
+Browser view is next used.
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
-covers Close, Kill, **Free sandbox…** and Delete.
+covers Close, Kill and Delete.
 
 ## Workspace environment
 

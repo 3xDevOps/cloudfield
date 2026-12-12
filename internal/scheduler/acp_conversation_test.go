@@ -16,9 +16,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -191,22 +191,6 @@ func TestAFailedRestoreKeepsTheRecordedConversation(t *testing.T) {
 		}},
 		// A session launched Standard and switched to Enhanced closes with
 		// its sandbox frozen, not stopped.
-		{"a relaunch of a frozen sandbox", nil, func(t *testing.T, e *testEnv, _ *acpRuntime, run domain.RunID) *Scheduler {
-			c := e.container(t, run)
-			c.mu.Lock()
-			delete(c.spec.Env, coordtransport.EnhancedEnv)
-			c.mu.Unlock()
-			if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
-				t.Fatal(err)
-			}
-			if state := containerState(c); state != "paused" {
-				t.Fatalf("the closed sandbox is %s, want paused", state)
-			}
-			if _, err := e.sched.Relaunch(t.Context(), run, e.member.ID); err != nil {
-				t.Fatalf("the relaunch: %v, want the sandbox up with its conversation waiting", err)
-			}
-			return e.sched
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -682,9 +666,6 @@ func TestAClosedSessionStopsAskingForItsConversation(t *testing.T) {
 	if state := e.sched.Sleep(run); state.ConversationError != "" {
 		t.Fatalf("the closed session still asks for its conversation with %q", state.ConversationError)
 	}
-	if sc, err := e.sched.readSidecar(run); err != nil || sc.ConversationError != "" || sc.AgentSessionID != conversation {
-		t.Fatalf("the sidecar holds conversation %q with error %q, %v, want %s and none", sc.AgentSessionID, sc.ConversationError, err, conversation)
-	}
 	e.noAwakeEvent(t, sub, run)
 	select {
 	case err := <-delivered:
@@ -703,8 +684,8 @@ func TestAClosedSessionStopsAskingForItsConversation(t *testing.T) {
 }
 
 // noAwakeEvent fails when the scheduler published a sleep event that says
-// run is awake since sub opened, which the Activity feed would list as the
-// session waking.
+// run is awake, and not ending, since sub opened, which the Activity feed
+// would list as the session waking.
 func (e *testEnv) noAwakeEvent(t *testing.T, sub events.Subscription, run domain.RunID) {
 	t.Helper()
 	const last = "no awake event before this"
@@ -714,7 +695,7 @@ func (e *testEnv) noAwakeEvent(t *testing.T, sub events.Subscription, run domain
 		case ev := <-sub.Events():
 			switch p := ev.Payload.(type) {
 			case events.RunSleepPayload:
-				if ev.RunID == run && p.AsleepSince == nil {
+				if ev.RunID == run && p.AsleepSince == nil && (p.Sandbox == nil || p.Sandbox.State == protocol.SandboxAwake) {
 					t.Fatalf("the ending session published the sleep state %+v", p)
 				}
 			case events.TimelinePayload:

@@ -465,7 +465,7 @@ func TestInputRequestsCannotSurviveEndedLifetime(t *testing.T) {
 	for _, end := range []string{"completed", "deleted", "relaunched"} {
 		t.Run(end, func(t *testing.T) {
 			t.Parallel()
-			e := newReportingEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+			e := newReportingEnv(t, nil)
 			run, container := e.launchReporting(t)
 			request := domain.RunInputRequest{SessionID: "session", Kind: "question", ID: "stale"}
 			if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{inputUpdate("open", request)}}); err != nil {
@@ -497,8 +497,9 @@ func TestInputRequestsCannotSurviveEndedLifetime(t *testing.T) {
 				if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 					t.Fatal(err)
 				}
-				// The thawed agent still asks: TestARelaunchKeepsTheRequestsOfTheSameFrozenAgent.
-				assertPendingInputs(t, e.sched, run.ID, []domain.RunInputRequest{request})
+				// The agent of the new sandbox asks nothing the ended one did.
+				waitAwake(t, e.sched, run.ID)
+				assertPendingInputs(t, e.sched, run.ID, nil)
 				// Simulate a crash with the first lifetime's set in the
 				// sidecar. The run's StartedAt generation must win.
 				current, err := e.sched.readSidecar(run.ID)

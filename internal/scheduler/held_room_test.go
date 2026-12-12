@@ -50,7 +50,7 @@ func waitCause(t *testing.T, e *testEnv, id, want string, delivery store.AgentDe
 // new sandbox's agent has them, the second behind the first one's turn.
 func TestHeldMessagesTheAgentTookNoLongerWaitForTheSandbox(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, hostMemoryAvailable(16<<30), func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	e, _ := newACPEnv(t, hostMemoryAvailable(16<<30))
 	ctx := t.Context()
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))

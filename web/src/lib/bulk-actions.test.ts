@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
 import { ApiError, type Api } from '@/lib/api'
-import { runClearDone, runReleaseFinished } from '@/lib/commands'
+import { runClearDone } from '@/lib/commands'
 import { archiveState } from '@/lib/idle-archive'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -22,7 +22,7 @@ function deferredApi() {
       settle.set(id, { resolve: () => resolve(undefined as never), reject })
     })
   }
-  const api = { runArchive: vi.fn(pending), runRelease: vi.fn(pending) } as unknown as Api
+  const api = { runArchive: vi.fn(pending) } as unknown as Api
   return { api, calls, settle }
 }
 
@@ -88,21 +88,7 @@ describe('archive closed runs', () => {
   })
 })
 
-describe('free retained containers', () => {
-  it('keeps going past a refusal and reports the real error', async () => {
-    const [ok, bad] = finished(2)
-    const api = {
-      runRelease: vi.fn(async (id: string) => {
-        if (id === bad.id) throw new ApiError(409, 'evidence is still pending', -32001)
-        return {}
-      }),
-    } as unknown as Api
-    await runReleaseFinished([ok, bad], { api })
-
-    expect(api.runRelease).toHaveBeenCalledTimes(2)
-    expect(toast.error).toHaveBeenCalledWith('Freed 1, 1 failed: evidence is still pending')
-  })
-
+describe('close before archive', () => {
   it('skips a close whose session changed since the member chose it, naming it, and archives nothing of it', async () => {
     const chosen = toRecord(run({ id: 'run_moved', status: 'running', task: 'Moved on', status_seq: 4 }))
     useStore.setState({ runs: { [chosen.id]: { ...chosen, status_seq: 5, state: 'working' } } })

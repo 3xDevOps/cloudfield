@@ -252,12 +252,11 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 			if d.Runs == nil {
 				continue
 			}
-			until, reason, err := d.Runs.StorageRetention(ctx, run.ID)
+			reason, err := d.Runs.StorageRetention(ctx, run.ID)
 			if err != nil {
 				e.Error = "Session retention lookup failed"
 				continue
 			}
-			e.RetainedUntil = until
 			if reason != "" {
 				e.Reason = reason
 			}
@@ -305,36 +304,18 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 				e.Reason = "Lifecycle ownership is unavailable; cleanup eligibility unknown"
 				continue
 			}
-			until, reason, err := d.Runs.StorageRetention(ctx, run.ID)
+			reason, err := d.Runs.StorageRetention(ctx, run.ID)
 			if err != nil {
 				e.Reason, e.Error = "Lifecycle ownership could not be checked", "Session retention lookup failed"
 				continue
 			}
-			e.RetainedUntil = until
-			if reason != "" {
+			switch {
+			case reason != "":
 				e.Reason = reason
-				continue
-			}
-			if e.Kind == "coord" {
+			case e.Kind == "coord":
 				e.Reason = "Session coordination assets await owned lifecycle cleanup"
-				continue
-			}
-			ttl := d.Config.CheckoutTTL
-			if ttl == 0 {
-				ttl = 72 * time.Hour
-			}
-			if ttl < 0 {
-				e.Reason = "Automatic checkout expiry is disabled"
-			} else if run.FinishedAt == nil || !run.Status.Terminal() {
-				e.Reason = "No durable terminal completion time; checkout protected"
-			} else {
-				until := run.FinishedAt.Add(ttl)
-				e.RetainedUntil = &until
-				if now.Before(until) {
-					e.Reason = "Retained until checkout TTL expires; cleanup also requires evidence preservation"
-				} else {
-					e.Reason = "Checkout TTL expired; awaiting lifecycle and evidence cleanup checks"
-				}
+			default:
+				e.Reason = "Checkout of an ended session; deleted once a check finds all its work on the session's branch"
 			}
 		case "evidence":
 			e.Reason = "Evidence owner is unknown; cleanup eligibility unknown"

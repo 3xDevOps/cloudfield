@@ -46,6 +46,12 @@ describe('the Sandbox row', () => {
     expect(open({ state: 'awake' })).toBe('Running')
     expect(container(toRecord(run({ status: 'abandoned', sandbox: { state: 'none' } })))).toBe('Removed')
   })
+
+  it('names a sandbox its end is removing, open, asleep or ended, and an ended one as removed whatever its reason says', () => {
+    expect(container(toRecord(run({ status: 'needs-attention', asleep_since: '2026-08-14T10:00:00Z', sandbox: { state: 'ending', step: 'Saving work' } })))).toBe('Closing')
+    expect(container(toRecord(run({ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } })))).toBe('Closing')
+    expect(container(toRecord(run({ status: 'abandoned', reason: 'closed; retained container', asleep_saved: true })))).toBe('Removed')
+  })
 })
 
 describe('what held the session back', () => {

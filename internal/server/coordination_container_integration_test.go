@@ -208,7 +208,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 		if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &before); err != nil {
 			t.Fatalf("run.get before follow-up: %v", err)
 		}
-		if before.Run.FinishedAt != nil || before.Run.ContainerRetainedUntil != nil || before.Run.Paused {
+		if before.Run.FinishedAt != nil || before.Run.Paused {
 			t.Fatalf("reported run stopped its live environment: %+v", before.Run)
 		}
 		if _, err := att.stdin.Write([]byte("follow-up\r")); err != nil {
@@ -220,7 +220,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 			t.Fatalf("run.get after follow-up: %v", err)
 		}
 		if after.Run.Status != string(domain.RunNeedsAttention) || after.Run.Reason != "agent reported success" ||
-			!after.Run.OutcomeUnseen || after.Run.FinishedAt != nil || after.Run.ContainerRetainedUntil != nil || after.Run.Paused {
+			!after.Run.OutcomeUnseen || after.Run.FinishedAt != nil || after.Run.Paused {
 			t.Fatalf("follow-up outcome did not leave the same run open: %+v", after.Run)
 		}
 		if before.Run.StartedAt == nil || after.Run.StartedAt == nil || *before.Run.StartedAt != *after.Run.StartedAt {
@@ -230,16 +230,13 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 			t.Fatalf("explicit run.close: %v", err)
 		}
 		var closed protocol.RunResult
-		if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &closed); err != nil {
-			t.Fatalf("run.get after close: %v", err)
-		}
-		if closed.Run.ContainerRetainedUntil == nil || !closed.Run.Paused {
-			t.Fatalf("explicit close did not retain the environment: %+v", closed.Run)
-		}
-		until, err := time.Parse(time.RFC3339Nano, *closed.Run.ContainerRetainedUntil)
-		if err != nil || time.Until(until) < 6*24*time.Hour {
-			t.Fatalf("close did not provide the seven-day grace: %v, %v", closed.Run.ContainerRetainedUntil, err)
-		}
+		waitFor(t, time.Minute, "the close to remove the sandbox of "+run.ID, func() bool {
+			if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &closed); err != nil {
+				t.Fatalf("run.get after close: %v", err)
+			}
+			return closed.Run.Status == string(domain.RunMerged) && closed.Run.Sandbox != nil && closed.Run.Sandbox.State == protocol.SandboxNone
+		})
+		waitDestroyed(ctx, t, srv.srv, domain.RunID(run.ID))
 	}
 }
 

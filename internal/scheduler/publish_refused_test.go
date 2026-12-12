@@ -57,8 +57,8 @@ func (e *testEnv) retryNow(t *testing.T, run domain.RunID) {
 
 // A session whose final publish the bound refused ends with its reason as
 // it was and a row for the branch, which the page's note is made from. Once
-// the bound is raised, the retry publishes the kept commits, before the
-// checkout is due for cleanup, and the row and its note go.
+// the bound is raised, the pass publishes the kept commits, the row and its
+// note go, and so does the checkout.
 func TestARefusedFinalPublishIsRecordedThenPublishedByTheRetry(t *testing.T) {
 	t.Parallel()
 	e, seed := realGitEnv(t)
@@ -103,8 +103,7 @@ func TestARefusedFinalPublishIsRecordedThenPublishedByTheRetry(t *testing.T) {
 	if out, runErr := exec.Command("sh", "-c", strings.TrimPrefix(command, "sudo ")).CombinedOutput(); runErr != nil {
 		t.Fatalf("%s: %v\n%s", command, runErr, out)
 	}
-	e.sched.goRetryRefusedPublishes(t.Context())
-	waitFor(t, "the retry's publish", func() bool { return len(e.refusals(t, run.ID)) == 0 })
+	e.sched.sweepKept(t, t.Context())
 	if got := runGit(t, bare, "ls-tree", "--name-only", run.Branch, "big.bin"); got != "big.bin" {
 		t.Fatalf("%s lacks the kept commits after the retry: %q", run.Branch, got)
 	}
@@ -116,8 +115,11 @@ func TestARefusedFinalPublishIsRecordedThenPublishedByTheRetry(t *testing.T) {
 		t.Fatalf("after the publish the session reads %s %q, note %q; want it as it ended, without a note",
 			after.Status, after.Reason, e.note(t, after))
 	}
-	if _, err = os.Stat(run.Worktree); err != nil {
-		t.Fatalf("the retry removed the checkout before --checkout-ttl: %v", err)
+	if rows := e.refusals(t, run.ID); len(rows) != 0 {
+		t.Fatalf("rows after the pass %+v, want none", rows)
+	}
+	if _, err = os.Stat(run.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("the published checkout is still there: %v", err)
 	}
 }
 
@@ -316,11 +318,10 @@ func TestClosingARunningBackgroundSessionKeepsItsRefusedPublish(t *testing.T) {
 	}
 }
 
-// The retry runs at the server's start even when --checkout-ttl is
-// negative, which turns off only checkout removal.
-func TestRefusedPublishesAreRetriedWithANegativeCheckoutTTL(t *testing.T) {
+// The pass over kept checkouts runs as the server starts.
+func TestKeptCheckoutsAreRetriedAsTheServerStarts(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.CheckoutTTL = -1 })
+	e := newTestEnv(t, nil)
 	run, _ := e.launchFake(t, "x")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
 		t.Fatal(err)
@@ -366,9 +367,9 @@ func TestARefusedPublishRetryHasNoDeadlineAndEndsAtShutdown(t *testing.T) {
 	}
 	g := &blockingRetryGit{GitEngine: e.sched.cfg.Git, started: make(chan struct{})}
 	e.sched.cfg.Git = g
-	e.sched.goRetryRefusedPublishes(t.Context())
+	e.sched.goRetryKept(t.Context())
 	<-g.started
-	e.sched.goRetryRefusedPublishes(t.Context())
+	e.sched.goRetryKept(t.Context())
 	// A second retry, were one started, reaches the engine well within this.
 	time.Sleep(500 * time.Millisecond)
 	closed := make(chan error, 1)
@@ -424,8 +425,8 @@ func TestRefusedPublishRetriesRunOneAtATime(t *testing.T) {
 	}
 	g := &countingRetryGit{GitEngine: e.sched.cfg.Git}
 	e.sched.cfg.Git = g
-	e.sched.goRetryRefusedPublishes(t.Context())
-	e.sched.goRetryRefusedPublishes(t.Context())
+	e.sched.goRetryKept(t.Context())
+	e.sched.goRetryKept(t.Context())
 	for _, run := range runs {
 		waitFor(t, "the retry of "+string(run.ID), func() bool { return len(e.refusals(t, run.ID)) == 0 })
 	}

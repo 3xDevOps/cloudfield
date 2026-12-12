@@ -250,32 +250,21 @@ func TestClosingASessionClearsItsSudoRequestFromRunInput(t *testing.T) {
 	}
 }
 
-// The request stays for a Relaunch that thaws the same agent, where it can
-// be answered again.
+// A request open when its session closes goes with the sandbox: a decision
+// afterwards finds none, and nothing runs.
 func TestASudoDecisionAfterTheCloseIsRefused(t *testing.T) {
 	t.Parallel()
 	e, rt, run := newSudoEnv(t)
-	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	request, _ := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
-	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
-	var perr *protocol.Error
-	if !errors.As(err, &perr) || perr.Code != protocol.CodeDenied ||
-		perr.Message != "session "+string(run.ID)+" is closed, so its sudo request cannot be answered" {
-		t.Fatalf("decision on the closed session = %v, want it refused", err)
+	e.waitEnded(t, run.ID)
+	if err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); !errors.Is(err, ErrSudoNotPending) {
+		t.Fatalf("decision on the closed session = %v, want %v", err, ErrSudoNotPending)
 	}
 	if len(rt.ran()) != 0 {
 		t.Fatalf("execs = %+v, want none in the closed session", rt.ran())
-	}
-	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-done; got.err != nil || got.code != 7 || len(rt.ran()) != 1 {
-		t.Fatalf("Sudo after the relaunch = %+v, execs %+v", got, rt.ran())
 	}
 }
 
@@ -341,41 +330,6 @@ func sudoAfterHold(t *testing.T, e *testEnv, rt *acpSudoRuntime, run domain.RunI
 func (r *acpSudoRuntime) ExecAttached(context.Context, runtime.ID, runtime.AttachedExec) (int, error) {
 	r.ran.Add(1)
 	return 0, nil
-}
-
-// A closed session whose sandbox stopped starts a new agent at its
-// Relaunch, so a request from before the stop is gone even when its
-// connection outlived the stop.
-func TestASudoRequestFromBeforeASleepIsGoneAfterTheRelaunch(t *testing.T) {
-	t.Parallel()
-	var rt *acpSudoRuntime
-	e, _ := newACPEnv(t, func(cfg *Config) {
-		cfg.RunSleepAfter = time.Nanosecond
-		cfg.sleepAnyAgent = true
-		rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
-		cfg.Runtime = rt
-	})
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"})
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	e.sleepRun(t, run.ID)
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
-	got := <-done
-	if !errors.Is(err, ErrSudoNotPending) || got.err == nil || rt.ran.Load() != 0 {
-		t.Fatalf("after the relaunch: decision = %v, Sudo = %+v, %d commands ran; want no request and nothing run", err, got, rt.ran.Load())
-	}
-	if msg := refusal(t, got.err); msg != "the session was relaunched, so this command's request was withdrawn" {
-		t.Fatalf("refusal = %q", msg)
-	}
-	if inputs := e.sched.PendingInputs(run.ID); len(inputs) != 0 {
-		t.Fatalf("pending = %+v, want none", inputs)
-	}
 }
 
 // A sudo command that arrives while the session sleeps, or that the
@@ -684,12 +638,12 @@ func TestASudoRequestIsWithdrawnWhenADiskReclaimDropsTheSavedState(t *testing.T)
 	}
 }
 
-// A decision sent while the close pauses the agent would take the request
-// the Relaunch shows.
+// A decision sent while the close freezes the agent is refused: the end
+// that runs owns the sandbox.
 func TestASudoDecisionDuringTheCloseIsRefused(t *testing.T) {
 	t.Parallel()
 	e, rt, run := newSudoEnv(t)
-	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	request, _ := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
 	pausing, release := make(chan struct{}), make(chan struct{})
 	rt.pauseHook = func() {
 		close(pausing)
@@ -706,14 +660,9 @@ func TestASudoDecisionDuringTheCloseIsRefused(t *testing.T) {
 	if err = <-closed; err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-done; got.err != nil || got.code != 7 || len(rt.ran()) != 1 {
-		t.Fatalf("Sudo after the relaunch = %+v, execs %+v", got, rt.ran())
+	e.waitEnded(t, run.ID)
+	if len(rt.ran()) != 0 {
+		t.Fatalf("the refused sudo request ran %+v", rt.ran())
 	}
 }
 
@@ -728,7 +677,7 @@ func TestASudoDecisionDuringADeleteIsRefused(t *testing.T) {
 	}()
 	stopping, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	rt.stopHook = func() {
+	rt.pauseHook = func() {
 		once.Do(func() { close(stopping) })
 		<-release
 	}
@@ -737,7 +686,7 @@ func TestASudoDecisionDuringADeleteIsRefused(t *testing.T) {
 	<-stopping
 	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
 	close(release)
-	if got := refusal(t, err); got != "session "+string(run.ID)+" is being stopped, so its sudo request cannot be answered" {
+	if got := refusal(t, err); got != "session "+string(run.ID)+" is closing, so its sudo request cannot be answered" {
 		t.Fatalf("decision during the delete = %q", got)
 	}
 	if err = <-deleted; err != nil {
@@ -764,7 +713,7 @@ func TestAHeadlessCloseRefusesWithoutOfferingARelaunch(t *testing.T) {
 	}()
 	stopping, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	rt.stopHook = func() {
+	rt.pauseHook = func() {
 		once.Do(func() { close(stopping) })
 		<-release
 	}
@@ -773,7 +722,7 @@ func TestAHeadlessCloseRefusesWithoutOfferingARelaunch(t *testing.T) {
 	<-stopping
 	err = e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
 	close(release)
-	if got := refusal(t, err); got != "session "+string(run.ID)+" is closed, so its sudo request cannot be answered" {
+	if got := refusal(t, err); got != "session "+string(run.ID)+" is closing, so its sudo request cannot be answered" {
 		t.Fatalf("decision during the headless close = %q", got)
 	}
 	if err = <-closed; err != nil {
@@ -874,25 +823,6 @@ func TestACloseWhoseCallerLeavesStillClearsRunInput(t *testing.T) {
 		}
 	case <-time.After(waitTimeout):
 		t.Fatal("the close published no run.input")
-	}
-}
-
-// A Delete whose stop fails leaves the session live with killRequested set,
-// and its sudo requests can still be answered.
-func TestASudoDecisionAfterAFailedDeleteIsAccepted(t *testing.T) {
-	t.Parallel()
-	e, rt, run := newSudoEnv(t)
-	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
-	rt.stopErr = errors.New("docker: stop failed")
-	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err == nil {
-		t.Fatal("DeleteRun succeeded with a failing stop")
-	}
-	rt.stopErr = nil
-	if err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-done; got.err != nil || got.code != 7 || len(rt.ran()) != 1 {
-		t.Fatalf("Sudo after the failed delete = %+v, execs %+v", got, rt.ran())
 	}
 }
 

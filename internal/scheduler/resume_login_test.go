@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,41 +12,36 @@ import (
 )
 
 // A resume that names another login builds the session a sandbox that
-// mounts it, and never starts the sandbox the session kept, which mounts
-// the login it leaves.
+// mounts it.
 func TestAResumeOnAnotherLoginBuildsASandboxThatMountsIt(t *testing.T) {
 	t.Parallel()
-	for name, ttl := range map[string]time.Duration{"no kept sandbox": -time.Second, "a kept sandbox": time.Hour} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { cfg.RunContainerTTL = ttl })
-			ctx := t.Context()
-			run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "change login", "claude", domain.LaunchTUI, domain.LaunchOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			startScheduler(t, e.sched)
-			old := e.rt.byName(string(run.ID))
-			if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-				t.Fatal(err)
-			}
-			e.waitStoreStatus(t, run.ID, domain.RunMerged)
-			if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{Account: &second}); err != nil {
-				t.Fatalf("ResumeSession: %v", err)
-			}
-			waitAwake(t, e.sched, run.ID)
-			built := e.rt.byName(string(run.ID))
-			if built == nil || built == old || !e.mountsLogin(t, built.spec, second) {
-				t.Fatal("the resumed session's sandbox is not a new one on the chosen login")
-			}
-			row, err := e.db.GetRun(ctx, run.ID)
-			if err != nil || row.Account() != second {
-				t.Fatalf("row = %+v, %v; want it on %s", row, err, second)
-			}
-			if segments, segErr := e.db.ListRunAccountSegments(ctx, run.ID); segErr != nil || len(segments) != 2 || segments[1].Reason != store.RunAccountManualReason {
-				t.Fatalf("account segments = %+v, %v; want the change of login recorded", segments, segErr)
-			}
-		})
+	e, _, _, _, second := newLoginMoveEnv(t, func(*Config) {})
+	ctx := t.Context()
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "change login", "claude", domain.LaunchTUI, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startScheduler(t, e.sched)
+	old := e.rt.byName(string(run.ID))
+	if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunMerged)
+	waitEnded(t, e.sched, run.ID)
+	if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{Account: &second}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	built := e.rt.byName(string(run.ID))
+	if built == nil || built == old || !e.mountsLogin(t, built.spec, second) {
+		t.Fatal("the resumed session's sandbox is not a new one on the chosen login")
+	}
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || row.Account() != second {
+		t.Fatalf("row = %+v, %v; want it on %s", row, err, second)
+	}
+	if segments, segErr := e.db.ListRunAccountSegments(ctx, run.ID); segErr != nil || len(segments) != 2 || segments[1].Reason != store.RunAccountManualReason {
+		t.Fatalf("account segments = %+v, %v; want the change of login recorded", segments, segErr)
 	}
 }
 
@@ -56,7 +50,7 @@ func TestAResumeOnAnotherLoginBuildsASandboxThatMountsIt(t *testing.T) {
 // start error, and nothing starts on that account.
 func TestABuildOnARevokedShareIsAStartError(t *testing.T) {
 	t.Parallel()
-	e, _, _ := newFallbackEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	e, _, _ := newFallbackEnv(t, func(*Config) {})
 	e.share(t)
 	ctx := t.Context()
 	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.owner.ID, "shared account", "claude", domain.LaunchTUI)
@@ -88,7 +82,7 @@ func TestALegacySessionNeverResumesOnAnotherMembersHome(t *testing.T) {
 	for name, launchedOnOwner := range map[string]bool{"launched on the owner's account": true, "resumed on the owner's login": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := newShareEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+			e := newShareEnv(t, nil)
 			ctx := t.Context()
 			if _, err := e.db.ShareAccount(ctx, e.owner.ID, e.member.ID); err != nil {
 				t.Fatal(err)
@@ -150,37 +144,6 @@ func TestALegacySessionWithNoSandboxGetsNoNewOneOnAnotherMembersHome(t *testing.
 	}
 }
 
-// A resume on another login that the live-session limit refuses keeps the
-// sandbox the session kept, to resume in once a slot is free.
-func TestALimitRefusalOfAResumeOnAnotherLoginKeepsTheKeptSandbox(t *testing.T) {
-	t.Parallel()
-	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	ctx := t.Context()
-	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "kept", "claude", domain.LaunchTUI, domain.LaunchOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	startScheduler(t, e.sched)
-	kept := e.rt.byName(string(run.ID))
-	if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	if _, err = e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "takes the slot", "claude", domain.LaunchTUI, domain.LaunchOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.db.SetMaxLiveSessionsPerMember(ctx, "", 1); err != nil {
-		t.Fatal(err)
-	}
-	var limit *store.LiveSessionLimitError
-	if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{Account: &second}); !errors.As(err, &limit) {
-		t.Fatalf("ResumeSession at the limit = %v; want the limit's refusal", err)
-	}
-	if sc, scErr := e.sched.readSidecar(run.ID); e.rt.byName(string(run.ID)) != kept || scErr != nil || !sc.Retained {
-		t.Fatalf("after the refusal: sandbox %v (kept %v), record %+v, %v; want the kept sandbox and its record", e.rt.byName(string(run.ID)), kept, sc, scErr)
-	}
-}
-
 // accountHookStore runs set before a session's login is written.
 type accountHookStore struct {
 	store.Store
@@ -197,7 +160,7 @@ func (s *accountHookStore) SetRunAccount(ctx context.Context, id domain.RunID, a
 // on the login it leaves.
 func TestAResumeOnAnotherLoginShowsTheSessionOpenOnlyOnIt(t *testing.T) {
 	t.Parallel()
-	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	e, _, _, _, second := newLoginMoveEnv(t, func(*Config) {})
 	ctx := t.Context()
 	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "change login", "claude", domain.LaunchTUI, domain.LaunchOptions{})
 	if err != nil {

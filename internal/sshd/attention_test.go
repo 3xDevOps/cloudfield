@@ -234,7 +234,7 @@ func TestAttentionListCarriesTheLinkOfALinkRequest(t *testing.T) {
 
 func TestPlainReasonMatchesTheDashboard(t *testing.T) {
 	for reason, want := range map[string]string{
-		"killed; retained container":     "Stopped",
+		"killed":                         "Stopped",
 		"agent exited 2: boom":           "Agent exited with code 2: boom",
 		"turn ended: max_tokens":         "Stopped: the reply reached its token limit",
 		"turn ended: end_turn":           "The agent finished its turn",

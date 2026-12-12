@@ -14,10 +14,13 @@ import (
 
 // A session's final commit and the publish after it each get their own
 // budget, so a slow commit leaves the publish all of its own. The commit
-// before a cleanup removes a checkout gets the commit's.
+// before a cleanup removes a checkout gets the commit's. Each check for
+// work a commit cannot carry gets its own too: git over the files a
+// session wrote can run for ever.
 const (
-	finalCommitTimeout  = time.Minute
-	finalPublishTimeout = time.Minute
+	finalCommitTimeout    = time.Minute
+	finalPublishTimeout   = time.Minute
+	uncarriedCheckTimeout = time.Minute
 )
 
 type finalResult struct {
@@ -56,9 +59,9 @@ func (s *Scheduler) finalCommitPublish(ctx context.Context, run domain.RunID, me
 
 // recordFinal keeps a failed final commit, or a failed publish other than
 // a refusal, as run's row with git's error, as recordPublish keeps a
-// refusal: once run has ended, or for its end. A commit that succeeded
-// drops a failed one's row that the publish left. A checkout that is gone
-// is not a failure.
+// refusal: once run has ended or while it ends, else for its end. A commit
+// that succeeded drops a failed one's row that the publish left. A checkout
+// that is gone is not a failure.
 func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res finalResult) {
 	commitFailed := finalFailures(domain.PublishRefusal{Key: run, Outcome: domain.PublishCommitFailed}, res.commitErr)
 	publishFailed := finalFailures(domain.PublishRefusal{Key: run, Outcome: domain.PublishFailed, Head: res.committed}, res.publishErr)
@@ -73,6 +76,7 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 	// no other.
 	committed := res.commitErr == nil || len(gitengine.FinalFailures(res.commitErr)) > 0
 	extrasPublished := !slices.ContainsFunc(publishFailed, func(f domain.PublishRefusal) bool { return f.Key == run })
+	ending := s.endUnderWay(run)
 	s.publishRefusedMu.Lock()
 	defer s.publishRefusedMu.Unlock()
 	r, err := s.cfg.Store.GetRun(ctx, run)
@@ -83,13 +87,14 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 	for i := range failed {
 		ofRun(r, &failed[i])
 	}
-	if !r.Status.Terminal() {
+	if !r.Status.Terminal() && !ending {
 		for _, f := range failed {
 			pending := slices.DeleteFunc(s.publishRefused[run], func(p domain.PublishRefusal) bool { return p.Key == f.Key })
 			s.publishRefused[run] = append(pending, f)
 		}
 		return
 	}
+	delete(s.publishRefused, run)
 	held, err := s.cfg.Store.ListPublishRefusals(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: read a session's refused publishes", "run", run, "error", err)
@@ -163,8 +168,8 @@ func boundedError(err error) string {
 	return strings.ToValidUTF8(msg[:domain.PublishErrorLimit], "")
 }
 
-// retryFailedCommit commits and publishes again the work of ended run,
-// whose final commit failed and whose checkout is on the server.
+// retryFailedCommit commits and publishes again the work of r, whose final
+// commit failed and whose checkout is on the server.
 func (s *Scheduler) retryFailedCommit(ctx context.Context, r *domain.Run) {
 	msg := "wip: "
 	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
