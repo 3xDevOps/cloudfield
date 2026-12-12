@@ -14,7 +14,7 @@ import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { modes } from '@/components/launch/modes'
-import { ArrowDown, ArrowLeft, ArrowRightLeft, Bot, Columns2, Gauge, Plus } from '@/components/icons'
+import { ArrowLeft, ArrowRightLeft, Bot, ChevronRight, Columns2, Gauge, MessagesSquare, Plus, SquareTerminal } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -53,8 +53,9 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   const value = defaultMode(agent, remembered)
   return (
     <Select value={value} onValueChange={(mode) => rememberChoice(agent.name, mode as LaunchMode, undefined, false)}>
-      <SelectTrigger aria-label={`Default mode for ${label(agent)}`} className="w-auto max-w-full">
-        <SelectValue>Default: {modes.find((mode) => mode.value === value)?.label}</SelectValue>
+      <SelectTrigger aria-label={`Default mode for ${label(agent)}`} className="h-11 w-auto max-w-full border-0 px-0 shadow-none read-only:cursor-pointer read-only:bg-transparent read-only:hover:bg-hover-chrome coarse:min-h-11 @min-[27rem]/list:h-8.5 @min-[27rem]/list:px-2 @min-[27rem]/list:read-only:bg-chrome @min-[27rem]/list:read-only:text-text">
+        {value === 'acp' ? <MessagesSquare className="size-4 text-muted" /> : <SquareTerminal className="size-4 text-muted" />}
+        <SelectValue>{modes.find((mode) => mode.value === value)?.label}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {modes.map((mode) => (
@@ -177,13 +178,10 @@ function AgentsPage({ client }: { client: Api }) {
   const cli = useCommandName()
   const canInstall = caps.hasMethod('agent.install') || canSignIn
   const installed = agents?.filter((agent) => agent.installed === true)
-  const needsLogin = installed?.find((agent) => agent.login_command && agent.login_found === false)
-    ?? installed?.find((agent) => agent.login_command && agent.login_problem)
-  const primary = installed?.length
-    ? canSignIn && !signIn ? needsLogin?.name : undefined
-    : canInstall ? agents?.[0]?.name : undefined
-  // The phone tab bar's New stays unfilled while this page shows its own filled button.
-  useHeaderPrimary(!screen && (primary !== undefined || (!!signIn && loginsServer && !!claude)))
+  const primary = !installed?.length && canInstall ? agents?.[0]?.name : undefined
+  // The phone tab bar yields to setup and sign-in prompts.
+  const prompt = canSignIn && installed?.some((agent) => agent.login_command && (agent.login_found === false || agent.login_problem))
+  useHeaderPrimary(!screen && (primary !== undefined || !!prompt || (!!signIn && loginsServer && !!claude)))
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => {
@@ -226,6 +224,10 @@ function AgentsPage({ client }: { client: Api }) {
   const headline = signIn ? 'Sign-in in progress' : issues.length
     ? [readyText, `${issues.length} ${issues.length === 1 ? 'needs' : 'need'} ${need}`].filter(Boolean).join(' · ')
     : readyText || 'Installed'
+  const warning = (agent: AgentInfo) => {
+    if (agent === claude && signIn) return 'Sign-in in progress'
+    if (issues.includes(agent)) return 'Needs attention'
+  }
   const readError = logins.error && (
     <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
       Logins not read: <span className="font-code">{logins.error}</span>
@@ -233,9 +235,8 @@ function AgentsPage({ client }: { client: Api }) {
   )
   const addLogin = canAddLogin && (
     <Button
-      size="sm"
-      variant="secondary"
-      className="min-h-7 self-start"
+      variant="link"
+      className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
       disabled={!!logins.addedRefused}
       aria-describedby={logins.addedRefused ? addedRefusedID : undefined}
       onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}
@@ -278,12 +279,31 @@ function AgentsPage({ client }: { client: Api }) {
   const summary = (agent: AgentInfo) => {
     if (agent !== claude && agent !== codex) return null
     const kind = savedCodexKind(agent)
+    const count = loginList && (loginList.length === 1 ? '1 login' : `${loginList.length} logins`)
     const provider = agent === codex ? codexProvider : usage[first ? first.id : 'default']?.provider
     const windows = currentWindows(provider, now).filter((window) => agent === codex || window.id === 'five_hour' || window.id === 'seven_day')
     const showUsage = provider?.status === 'ok' && windows.length > 0 && kind !== 'API key'
       && (agent === claude && loginList ? !!first : agent.login_found && !agent.login_problem)
     return (
       <>
+        {agent === claude && loginList && (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-ui-sm @min-[27rem]/list:text-ui">
+            {automaticOff && <span className="text-state-needs-you">Automatic off</span>}
+            {first && <span className="wrap-anywhere"><span className="text-muted">Automatic · </span>Tries {first.name} first</span>}
+            <Button variant="link" aria-label={`Manage logins, ${count}`} className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
+              onClick={() => {
+                loginsHeading.current?.focus()
+                loginsHeading.current?.scrollIntoView()
+              }}>
+              {count}<ChevronRight />
+            </Button>
+          </div>
+        )}
+        {agent === codex && (
+          <div className="flex flex-col gap-0.5 empty:hidden">
+            {kind && <span className="text-ui font-medium">Default login · {kind}</span>}
+          </div>
+        )}
         {showUsage && <RemainingMeters label={label(agent)} windows={windows} now={now} />}
         {(agent === claude ? limits : codexLimit ? [`At its limit (${codexLimit.label})`] : []).map((limit) => (
           <span key={limit} className="flex items-center gap-2 text-ui-sm wrap-anywhere text-state-needs-you"><Gauge className="size-4 shrink-0" />{limit}</span>
@@ -345,6 +365,9 @@ function AgentsPage({ client }: { client: Api }) {
               {agents && agents.length > 0 && (
                 <AgentRows
                   headline={headline}
+                  summary={summary}
+                  warning={warning}
+                  mode={(agent) => <DefaultMode agent={agent} />}
                   agents={agents}
                   canInstall={canInstall}
                   installCli={canInstall ? undefined : cli}
@@ -359,31 +382,20 @@ function AgentsPage({ client }: { client: Api }) {
                       && caps.hasMethod('agent.login.check') && (canSignIn || caps.hasMethod('agent.login.api_key'))
                     return (
                       <>
-                        <DefaultMode agent={agent} />
                         {!enhancedSupported(agent) && <span className="text-ui-sm text-muted">No Enhanced mode</span>}
-                        <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
-                          {canSwitch && (switchClaude || switchCodex) && (
-                            <Button variant="secondary" size="sm" className="min-h-7" aria-label={`Switch the account of ${label(agent)}`} onClick={() => openSignIn(switchClaude ? switchDefault : { agent: 'codex', mode: 'again', switching: true })}>
-                              <ArrowRightLeft />Switch account
-                            </Button>
-                          )}
-                          {agent.name === loginAgent && loginList && (
-                            <Button variant="secondary" size="sm" className="min-h-7" onClick={() => {
-                              loginsHeading.current?.focus()
-                              loginsHeading.current?.scrollIntoView()
-                            }}>
-                              <ArrowDown />Manage logins
-                            </Button>
-                          )}
-                          {agent.name === loginAgent && addLogin}
-                        </div>
+                        {canSwitch && (switchClaude || switchCodex) && (
+                          <Button variant="link" className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11" aria-label={`Switch the account of ${label(agent)}`} onClick={() => openSignIn(switchClaude ? switchDefault : { agent: 'codex', mode: 'again', switching: true })}>
+                            <ArrowRightLeft />Switch account
+                          </Button>
+                        )}
+                        {agent.name === loginAgent && addLogin}
                       </>
                     )
                   }}
                   primary={primary}
                   logins={agentLogins}
                   addedRefused={logins.addedRefused}
-                  below={(agent) => <>{summary(agent)}{agent.name === loginAgent && notices}</>}
+                  below={(agent) => agent.name === loginAgent && notices}
                   returnFocusTo={returnFocusTo}
                 />
               )}
