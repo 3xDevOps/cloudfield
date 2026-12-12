@@ -7900,9 +7900,9 @@ back live, dropping answers to an older request.
 The header holds **Workspace** (shown with more than one, opening on
 `activeWorkspace` or the first; notes belong to one workspace, so there is no
 "all"), **Private preferences** (opens Settings → Memory where available)
-and **Brief**. The brief opens above the notes and shows exactly what
-`memory.brief` returns for the viewing member. Its size against the 3072-byte
-cap appears on the button, or inside the preview on narrow screens. On a
+and, outside Overview, **Brief**. **Preview exact brief** on Overview and
+**Brief** elsewhere read and show `memory.brief` for the viewing member.
+The size is in bytes against a 3072-byte cap. On a
 phone the controls wrap above the notes. The panel is at most 1152px wide,
 bordered from 640px and full-bleed below that.
 

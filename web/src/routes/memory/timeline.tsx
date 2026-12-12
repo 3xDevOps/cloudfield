@@ -6,8 +6,8 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import type { MemoryItem } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { kindLabel, superseded } from '@/routes/memory/model'
-import { PRLink, RunLink } from '@/routes/memory/note'
+import { kindLabel, sourceLabel, superseded } from '@/routes/memory/model'
+import { Byline, PRLink, RunLink } from '@/routes/memory/note'
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
@@ -58,7 +58,7 @@ export function MemoryTimeline({ items, onOpen }: { items: MemoryItem[]; onOpen:
   }
 
   return (
-    <div ref={top} className="min-w-0 pb-4">
+    <div ref={top} className="mx-auto min-w-0 max-w-3xl pb-4">
       <nav aria-label="Timeline" className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-seam bg-canvas py-2">
         <RadioPills aria-label="Show notes" value={filter} onValueChange={(value) => { setFilter(value); jump(0) }}>
           <RadioPillsItem value="all">All notes</RadioPillsItem>
@@ -89,11 +89,12 @@ export function MemoryTimeline({ items, onOpen }: { items: MemoryItem[]; onOpen:
               <article key={item.id} className="relative flex min-w-0 flex-col gap-1 rounded-control py-2 pr-1 hover:bg-hover">
                 <span aria-hidden className={cn(
                   'absolute top-3 -left-3 size-2 -translate-x-1/2 rounded-full ring-2 ring-canvas sm:-left-5',
-                  past ? 'border border-muted bg-canvas' : item.kind === 'decision' ? 'bg-accent' : 'bg-muted',
+                  past ? 'border border-control bg-canvas' : 'bg-icon-faint',
                 )} />
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
                   <time dateTime={item.created_at} className="tabular-nums">{clock.format(new Date(item.created_at))}</time>
-                  <span className={cn(!past && item.kind === 'decision' && 'font-medium text-accent')}>{kindLabel[item.kind]}</span>
+                  <span className={cn(item.kind === 'decision' && 'font-medium text-text')}>{kindLabel[item.kind]}</span>
+                  <span className="min-w-0 truncate">{sourceLabel[item.source]} · <Byline item={item} agents={{}} /></span>
                   {past && <Badge tone="closed">Superseded</Badge>}
                   {item.run_id && <CardControls className="max-w-full"><RunLink id={item.run_id} className="block min-w-0 shrink truncate" /></CardControls>}
                   {item.pr_url && <CardControls><PRLink item={item} className="truncate" /></CardControls>}

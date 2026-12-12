@@ -29,7 +29,7 @@ Preconditions:
 - Baseline from [README.md](README.md). Memory needs no session and no Docker.
 
 - **Add from the page.** Click `Memory`, `Add note`; in region `Add a note` pick radio `Convention`, fill `Note` with `Use bun in web/; never npm.\nThe lockfile is bun.lock.`, check `Pin`, click `Add note`. The form hides; `list "Notes"` has an `article` with the title showing `Pinned by you`, `Convention` and `Member note`.
-- **Brief.** Click the `Brief` button. `region "Brief"` `pre` contains a line matching `- note-\w+ convention \(.+\): Use bun in web/; never npm.` Second view: `rpc('memory.brief', { workspace_id })` answers `text` equal to the `pre` text.
+- **Brief.** Click `Preview exact brief` on Overview or `Brief` elsewhere. `region "Brief"` `pre` contains a line matching `- note-\w+ convention \(.+\): Use bun in web/; never npm.` Second view: `rpc('memory.brief', { workspace_id })` answers `text` equal to the `pre` text.
 - **Add from the CLI.** `$H cli <run> -- cloudfield memory add --kind gotcha "Run make build before the e2e suite."` prints `added note-<id>; searchable now, in briefs once pinned: cloudfield memory pin note-<id>`.
 - **Search.** `$H cli <run> -- cloudfield memory search build` prints the header `ID KIND SOURCE BY RUN AGE PINNED TITLE` and the note with `PINNED -`. On the page, choose tab `List`, fill searchbox `Search notes` with `build`; `list "Notes"` shows an `article` with that title (the search waits 250 ms after typing).
 - **Pin from the CLI.** `$H cli <run> -- cloudfield memory pin note-<id>` prints `pinned note-<id>: every new session's brief lists it`; `memory search` now shows `for the workspace` under `PINNED`, and `cloudfield memory brief` lists it.

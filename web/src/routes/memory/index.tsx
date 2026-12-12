@@ -67,7 +67,9 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const [picked, setPicked] = useState<string | null>(null)
   // Notes belong to one workspace, so there is no "all" reading.
-  const workspaceID = picked ?? (activeWorkspace || workspaces[0]?.id || '')
+  const workspaceID = picked && workspaces.some((w) => w.id === picked) ? picked : activeWorkspace || workspaces[0]?.id || ''
+  const reach = useStore((s) => s.reachChanges)
+  const identity = useStore((s) => s.identityKey)
   const canWrite = allowed('push', useSelf(workspaceID))
   const [typed, setTyped] = useState('')
   const [words, setWords] = useState('')
@@ -81,6 +83,12 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const notes = useNotes(client, workspaceID, view === 'list' ? words : '', view === 'list' ? filter : 'all')
   const removal = useRemoval(client, workspaceID, notes.refresh)
   const { load, refresh } = notes
+
+  useLayoutEffect(() => {
+    setOpen(null)
+    setDraft((current) => current?.replaces ? null : current)
+    setNotice('')
+  }, [reach, identity])
 
   const listRef = useRef<HTMLDivElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
@@ -132,7 +140,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const reveal = useRef<{ id: string; flash: boolean } | null>(null)
   useLayoutEffect(() => {
     if (load.kind !== 'ready') return
-    const key = `${workspaceID}\n${load.filter}\n${load.words}`
+    const key = [workspaceID, view, load.filter, load.words].join('\n')
     const before = shown.current
     shown.current = { key, ids: new Set(items.map((item) => item.id)) }
     // A note added outside this view is not revealed later, when the viewer moves to one that shows it.
@@ -160,7 +168,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
       const row = rowOf(item.id)
       if (row) playEntrance(row, { motion: { duration: '--duration-360', easing: '--ease-enter' }, rise: 4, index })
     })
-  }, [load, items, workspaceID])
+  }, [load, items, workspaceID, view])
 
   const { patch } = notes
   const startRemoval = removal.remove
@@ -238,8 +246,8 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     setNotice(old
       ? `Replaced ${old} with ${id}${result.duplicate ? ', which already held this text' : ''}`
       : result.duplicate ? `Already kept as ${id}` : `Added ${id}`)
-    reveal.current = { id, flash: Boolean(result.duplicate) }
-    if (draft?.reopen) {
+    reveal.current = view === 'list' ? { id, flash: Boolean(result.duplicate) } : null
+    if (draft?.reopen || (view !== 'list' && result.duplicate)) {
       setDraft(null)
       setOpen(id)
     } else {
@@ -275,9 +283,13 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const addButton = canWrite && !draft && (
     <Button ref={addRef} onClick={() => setDraft({ reopen: false })}>
       <Plus aria-hidden />
-      <span className={view === 'list' ? undefined : 'max-sm:sr-only'}>Add note</span>
+      Add note
     </Button>
   )
+  const toggleBrief = () => {
+    if (!briefOpen) void notes.readBrief()
+    setBriefOpen(!briefOpen)
+  }
   const controls = workspaceID && (
     <>
       {workspaces.length > 1 && (
@@ -296,7 +308,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
           <span className="sm:max-lg:sr-only">Private preferences</span>
         </Button>
       )}
-      {load.kind !== 'unsupported' && <BriefToggle brief={notes.brief} open={briefOpen} onToggle={() => setBriefOpen((o) => !o)} />}
+      {load.kind !== 'unsupported' && view !== 'overview' && <BriefToggle brief={notes.brief} open={briefOpen} onToggle={toggleBrief} />}
     </>
   )
 
@@ -320,7 +332,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
               setInitialKind(undefined)
               navigate('memory', value === 'overview' ? {} : { tab: value })
             }}>
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-seam px-3 sm:px-4 sm:pt-1">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-seam px-3 py-1 sm:px-4">
                 <TabsList aria-label="Memory view" className="h-10">
                   <TabsTrigger value="overview">Overview</TabsTrigger>
                   <TabsTrigger value="map">Map</TabsTrigger>
@@ -376,12 +388,12 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                       : view === 'overview' ? (
                         <div className="pt-4">
                           {load.kind === 'ready' && load.filter === 'all' && !load.words ? (
-                            <Overview items={items} row={row} onMap={(kind) => {
+                            <Overview items={items} recent={load.items.slice(load.newestStart).filter((item) => !removal.hidden.has(item.id))} row={row} onMap={(kind) => {
                               setInitialKind(kind)
                               navigate('memory', { tab: 'map' })
                             }} onList={() => navigate('memory', { tab: 'list' })}>
-                              <ContextPanel brief={notes.brief} knowledge={knowledge}
-                                onOpen={setOpen} onPreview={() => setBriefOpen(true)} onRetry={() => void notes.readBrief()} />
+                              <ContextPanel brief={notes.brief} knowledge={knowledge} hidden={removal.hidden} open={briefOpen}
+                                onOpen={setOpen} onPreview={toggleBrief} onRetry={() => void notes.readBrief()} />
                             </Overview>
                           ) : <p role="status" className="text-muted">Reading notes…</p>}
                         </div>

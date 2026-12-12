@@ -1,29 +1,29 @@
 import { useMemo, type ReactNode } from 'react'
-import { ArrowUpRight } from '@/components/icons'
+import { ArrowRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { MemoryItem, MemoryKind } from '@/lib/types'
 import { clusters } from '@/routes/memory/connections'
 import { Constellation } from '@/routes/memory/constellation'
 
-export function Overview({ items, children, onMap, onList, row }: {
+export function Overview({ items, recent, children, onMap, onList, row }: {
   items: MemoryItem[]
+  recent: MemoryItem[]
   children: ReactNode
   onMap: (kind?: MemoryKind) => void
   onList: () => void
   row: (item: MemoryItem) => ReactNode
 }) {
   const groups = useMemo(() => clusters(items, false), [items])
-  const latest = useMemo(() => [...items].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 6), [items])
+  const latest = recent.slice(0, 6)
   return (
-    <div className="grid min-w-0 items-start gap-4 @3xl/explorer:grid-cols-[minmax(0,1fr)_19rem]">
-      <div className="min-w-0 space-y-4">
-        <section className="space-y-2">
+    <div className="grid min-w-0 grid-cols-1 items-start gap-4 @3xl/explorer:grid-cols-[minmax(0,1fr)_19rem]">
+        <section className="min-w-0 space-y-2">
           <header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-title">Memory atlas</h2>
-            <Button variant="secondary" size="sm" onClick={() => onMap()}>Full map <ArrowUpRight aria-hidden /></Button>
+            <Button variant="secondary" size="sm" onClick={() => onMap()}>Full map <ArrowRight aria-hidden /></Button>
           </header>
           {items.length ? (
-            <Constellation count={items.length} caption="notes" nodes={groups.map(({ key, title, items, kind }) => ({
+            <Constellation count={items.length} caption="in view" nodes={groups.map(({ key, title, items, kind }) => ({
               key, label: title, kind, detail: `${items.length} ${items.length === 1 ? 'note' : 'notes'}`,
               onSelect: () => onMap(items[0].kind),
             }))} />
@@ -32,8 +32,9 @@ export function Overview({ items, children, onMap, onList, row }: {
           )}
           {items.length > 0 && <p className="text-ui-sm text-muted">Pins and recent notes by kind. Open a group to explore its full history.</p>}
         </section>
+        <div className="min-w-0 @3xl/explorer:col-start-2 @3xl/explorer:row-span-2 @3xl/explorer:row-start-1">{children}</div>
         {!!latest.length && (
-          <section>
+          <section className="min-w-0">
             <header className="flex items-center justify-between gap-2 border-t border-seam pt-3 pb-1">
               <h2 className="text-title">Recently learned</h2>
               <Button variant="link" size="sm" onClick={onList}>Search all notes</Button>
@@ -43,8 +44,6 @@ export function Overview({ items, children, onMap, onList, row }: {
             </ul>
           </section>
         )}
-      </div>
-      {children}
     </div>
   )
 }

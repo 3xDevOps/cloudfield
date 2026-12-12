@@ -26,8 +26,8 @@ export function connections(note: MemoryItem, items: MemoryItem[]) {
   const links: { item: MemoryItem; reason: string }[] = []
   for (const item of items) {
     if (item.id === note.id) continue
-    const reason = item.superseded_by === note.id ? 'Replaces'
-      : note.superseded_by === item.id ? 'Replaced by'
+    const reason = item.superseded_by === note.id ? 'Earlier version'
+      : note.superseded_by === item.id ? 'Later version'
       : note.run_id && note.run_id === item.run_id ? 'Same session'
       : note.pr_url && note.pr_url === item.pr_url ? 'Same PR'
       : item.files?.find((path) => files.has(path))

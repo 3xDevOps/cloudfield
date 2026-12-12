@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { MemorySearchParams } from '@/lib/types'
 import { MemoryRoute } from '@/routes/memory'
 import { connections } from '@/routes/memory/connections'
@@ -28,7 +28,7 @@ it('connects visible replacements, PRs and exact paths, never just a matching fi
   expect(connections(agentNote, [agentNote, other, shared, pr])).toEqual([
     { item: shared, reason: 'internal/scheduler/lease.go' }, { item: pr, reason: 'Same PR' },
   ])
-  expect(connections(replaced, [other, workspacePin])).toEqual([{ item: workspacePin, reason: 'Replaced by' }])
+  expect(connections(replaced, [other, workspacePin])).toEqual([{ item: workspacePin, reason: 'Later version' }])
   expect(connections(replaced, [other])).toEqual([])
 })
 
@@ -39,4 +39,36 @@ it('keeps the oldest note on a busy date reachable on the timeline', async () =>
   render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items })) })} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Older' }))
   expect(screen.getByRole('button', { name: 'Event 48' })).toBeDefined()
+})
+
+it('drops an open map when access to a second repository is revoked', async () => {
+  seedMemory()
+  useStore.setState({ route: { name: 'memory', params: { tab: 'map' } } })
+  let items = [agentNote]
+  const client = fakeApi({ memorySearch: vi.fn(async () => ({ items })) })
+  render(<MemoryRoute params={{}} client={client} />)
+  fireEvent.change(await screen.findByRole('searchbox', { name: 'Search map' }), { target: { value: 'lease.go' } })
+  expect(screen.getByText(agentNote.title)).toBeDefined()
+  items = []
+  await act(async () => useStore.getState().noteReachChange())
+  expect(screen.queryByText(agentNote.title)).toBeNull()
+  expect(await screen.findByText('No notes to map yet')).toBeDefined()
+})
+
+it('hides a pin in the session panel during Undo and restores it without sending a removal', async () => {
+  seedMemory()
+  useStore.setState({ route: { name: 'memory', params: {} } })
+  const client = fakeApi({
+    memorySearch: vi.fn(async () => ({ items: [workspacePin] })),
+    memoryBrief: vi.fn(async () => ({ text: workspacePin.title, context: { pins: [workspacePin] } })),
+    memoryRm: vi.fn(async () => ({ ids: [workspacePin.id] })),
+  })
+  render(<MemoryRoute params={{}} client={client} />)
+  const pin = { name: /^Open pin from team brief/ }
+  await screen.findByRole('button', pin)
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  expect(screen.queryByRole('button', pin)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(await screen.findByRole('button', pin)).toBeDefined()
+  expect(client.memoryRm).not.toHaveBeenCalled()
 })

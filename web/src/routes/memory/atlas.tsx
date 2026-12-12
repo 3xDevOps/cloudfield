@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronRight, Search, X } from '@/components/icons'
+import { ArrowLeft, Network, Search, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -11,7 +11,7 @@ import { Constellation, type Node } from '@/routes/memory/constellation'
 import { byteLength, kindLabel, superseded } from '@/routes/memory/model'
 import { PinBadge } from '@/routes/memory/note'
 
-const pageSize = 6
+const batch = 48
 
 export function Atlas({ items, initialKind, onOpen }: {
   items: MemoryItem[]
@@ -22,7 +22,7 @@ export function Atlas({ items, initialKind, onOpen }: {
   const [group, setGroup] = useState<string | undefined>(initialKind)
   const [selected, setSelected] = useState<string>()
   const [query, setQuery] = useState('')
-  const [offset, setOffset] = useState(0)
+  const [limit, setLimit] = useState(batch)
   const heading = useRef<HTMLHeadingElement>(null)
   const needle = query.trim().toLowerCase()
   const matches = useMemo(() => needle ? items.filter((item) =>
@@ -34,13 +34,11 @@ export function Atlas({ items, initialKind, onOpen }: {
   const related = useMemo(() => focus ? connections(focus, items) : [], [items, focus])
   const notes = cluster?.items ?? (needle ? matches : undefined)
   const count = focus ? related.length : notes?.length ?? groups.length
-  const start = Math.min(offset, Math.max(0, Math.floor((count - 1) / pageSize) * pageSize))
-  const end = Math.min(count, start + pageSize)
 
   function zoom(id?: string, key = group) {
     setSelected(id)
     setGroup(key)
-    setOffset(0)
+    setLimit(batch)
     heading.current?.focus({ preventScroll: true })
     heading.current?.scrollIntoView?.({ block: 'nearest' })
   }
@@ -49,20 +47,13 @@ export function Atlas({ items, initialKind, onOpen }: {
     setQuery(value)
     setSelected(undefined)
     setGroup(undefined)
-    setOffset(0)
+    setLimit(batch)
   }
 
-  const nodes: Node[] = []
-  for (let i = start; i < end; i++) {
-    const item = focus ? related[i].item : notes?.[i]
-    if (item) {
-      const detail = focus ? related[i].reason : superseded(item) ? 'Superseded' : kindLabel[item.kind]
-      nodes.push({ key: item.id, label: item.title, detail, kind: item.kind, highlight: Boolean(needle) && matches.includes(item), onSelect: () => zoom(item.id) })
-    } else {
-      const { key, title, items, kind } = groups[i]
-      nodes.push({ key, label: title, kind, detail: `${items.length} ${items.length === 1 ? 'note' : 'notes'}`, onSelect: () => zoom(undefined, key) })
-    }
-  }
+  const nodes: Node[] = related.slice(0, 6).map(({ item, reason }) => ({
+    key: item.id, label: item.title, kind: item.kind, detail: reason,
+    highlight: Boolean(needle) && matches.includes(item), onSelect: () => zoom(item.id),
+  }))
 
   if (!items.length) return <EmptyState title="No notes to map yet">Add a note, then open a group to explore it.</EmptyState>
   return (
@@ -70,7 +61,7 @@ export function Atlas({ items, initialKind, onOpen }: {
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex min-w-0 flex-1 basis-56 items-center">
           <Search aria-hidden className="absolute left-2 size-4 text-muted" />
-          <Input type="search" aria-label="Search map" placeholder="Search notes, files or sessions…" className="pr-9 pl-8 coarse:pr-12 [&::-webkit-search-cancel-button]:appearance-none"
+          <Input type="search" aria-label="Search map" placeholder="Search map" className="pr-9 pl-8 coarse:pr-12 [&::-webkit-search-cancel-button]:appearance-none"
             value={query} onChange={(e) => search(e.target.value)} />
           {query && <Button variant="ghost" size="icon-sm" label="Clear map search" className="absolute right-0.5" onClick={() => search('')}><X /></Button>}
         </div>
@@ -90,7 +81,7 @@ export function Atlas({ items, initialKind, onOpen }: {
             if (focus) zoom()
             else {
               setGroup(undefined)
-              setOffset(0)
+              setLimit(batch)
               heading.current?.focus()
             }
           }}><ArrowLeft aria-hidden /> Zoom out</Button>
@@ -98,13 +89,7 @@ export function Atlas({ items, initialKind, onOpen }: {
         <h2 ref={heading} tabIndex={-1} className="min-w-0 flex-1 text-title wrap-anywhere outline-none">
           {focus ? 'Connections' : cluster?.title ?? (needle ? 'Search results' : 'Workspace map')}
         </h2>
-        {count > pageSize && (
-          <div className="flex items-center gap-1 text-ui-sm text-muted tabular-nums">
-            <Button variant="ghost" size="icon" label="Previous nodes" disabled={!start} onClick={() => setOffset(start - pageSize)}><ChevronLeft /></Button>
-            {start + 1}–{end} of {count}
-            <Button variant="ghost" size="icon" label="Next nodes" disabled={end >= count} onClick={() => setOffset(end)}><ChevronRight /></Button>
-          </div>
-        )}
+        <span className="text-ui-sm text-muted tabular-nums">{count.toLocaleString()} {focus ? 'connection' : notes ? 'note' : 'group'}{count !== 1 && 's'}</span>
       </div>
       {focus && (
         <section aria-label="Selected note" className="flex flex-wrap items-center gap-3 rounded-panel border border-seam bg-chrome p-3">
@@ -122,28 +107,42 @@ export function Atlas({ items, initialKind, onOpen }: {
           <Button variant="secondary" onClick={() => onOpen(focus)}>Open note</Button>
         </section>
       )}
-      {nodes.length ? (
+      {focus ? (nodes.length ? (
         <>
-          <Constellation nodes={nodes} count={focus || notes ? count : items.length} caption={focus ? 'links' : 'notes'} />
-          <p className="text-ui-sm text-muted">
-            {focus ? 'Each link shows a replacement, a shared session, a pull request or an exact file path.'
-              : notes ? 'Select a note to see its connections, including superseded notes.'
-                : 'Zoom into a group to explore notes and their history.'}
-          </p>
-          {focus && (
-            <ul aria-label="Related notes" className="divide-y divide-seam">
-              {related.slice(start, end).map(({ item, reason }) => (
-                <li key={item.id} className="flex flex-wrap items-center gap-x-3 py-2">
-                  <span className="min-w-0 flex-1 basis-40 text-ui-sm text-muted wrap-anywhere">{reason}</span>
-                  <Button variant="link" className="min-w-0 flex-1 basis-60 justify-start text-left whitespace-normal wrap-anywhere" onClick={() => onOpen(item)}>{item.title}</Button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Constellation title={focus.title} nodes={nodes} count={count} caption={count === 1 ? 'link' : 'links'} />
+          <p className="text-ui-sm text-muted">{count > nodes.length && 'The map shows the first six connections. '}Select a neighbour to explore it or open its note below.</p>
+          <ul aria-label="Related notes" className="divide-y divide-seam">
+            {related.slice(0, limit).map(({ item, reason }) => (
+              <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+                <span className="min-w-0 text-ui-sm text-muted wrap-anywhere">{reason}</span>
+                <Button variant="link" className="min-w-0 max-w-full shrink text-left whitespace-normal wrap-anywhere" onClick={() => onOpen(item)}>{item.title}</Button>
+                {superseded(item) && <Badge tone="closed">Superseded</Badge>}
+                <Button variant="ghost" size="icon" className="ml-auto" label={'Explore ' + item.title} onClick={() => zoom(item.id)}><Network /></Button>
+              </li>
+            ))}
+          </ul>
         </>
-      ) : focus ? (
-        <EmptyState title="No connections yet">No other note cites the same file, session or pull request, or replaces this note.</EmptyState>
-      ) : <EmptyState title="No matching notes" action={<Button variant="secondary" onClick={() => search('')}>Clear search</Button>} />}
+      ) : <EmptyState title="No connections yet">No other note cites the same file, session or pull request, or replaces this note.</EmptyState>) : (
+        <div className="grid min-w-0 gap-2 @xl/explorer:grid-cols-2 @4xl/explorer:grid-cols-3">
+          {notes ? notes.slice(0, limit).map((item) => (
+            <Button key={item.id} variant="secondary" onClick={() => zoom(item.id)}
+              className="h-auto min-h-16 flex-col items-start p-3 text-left whitespace-normal coarse:h-auto">
+              <span className="line-clamp-2 wrap-anywhere">{item.title}</span>
+              <span className="flex items-center gap-2 text-ui-sm font-normal text-muted">
+                {kindLabel[item.kind]}
+                {superseded(item) && <Badge tone="closed">Superseded</Badge>}
+              </span>
+            </Button>
+          )) : groups.slice(0, limit).map((entry) => (
+            <Button variant="secondary" key={entry.key} className="h-auto min-h-16 justify-between gap-3 p-3 text-left whitespace-normal coarse:h-auto" onClick={() => zoom(undefined, entry.key)}>
+              <span className="wrap-anywhere">{entry.title}</span>
+              <span className="shrink-0 text-ui-sm text-muted tabular-nums">{entry.items.length} {entry.items.length === 1 ? 'note' : 'notes'}</span>
+            </Button>
+          ))}
+          {!count && <EmptyState title="No matching notes" action={<Button variant="secondary" onClick={() => search('')}>Clear search</Button>} />}
+        </div>
+      )}
+      {count > limit && <Button variant="secondary" onClick={() => setLimit(limit + batch)}>Show more ({count - limit} left)</Button>}
     </div>
   )
 }

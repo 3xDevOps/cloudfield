@@ -8,13 +8,15 @@ import { briefMaxBytes, byteLength } from '@/routes/memory/model'
 import type { Brief } from '@/routes/memory/use-notes'
 
 const groups = [
-  { scope: 'workspace', label: 'Workspace' },
-  { scope: 'member', label: 'Mine' },
+  { scope: 'workspace', label: 'Workspace pins' },
+  { scope: 'member', label: 'Your pins' },
 ] as const
 
-export function ContextPanel({ brief, knowledge, onOpen, onPreview, onRetry }: {
+export function ContextPanel({ brief, knowledge, hidden, open, onOpen, onPreview, onRetry }: {
   brief: Brief
   knowledge: boolean
+  hidden: ReadonlySet<string>
+  open: boolean
   onOpen: (id: string) => void
   onPreview: () => void
   onRetry: () => void
@@ -51,7 +53,7 @@ export function ContextPanel({ brief, knowledge, onOpen, onPreview, onRetry }: {
           ) : (
             <>
               {groups.map(({ scope, label }) => {
-                const pins = context.pins?.filter((pin) => pin.scope === scope) ?? []
+                const pins = context.pins?.filter((pin) => pin.scope === scope && !hidden.has(pin.id)) ?? []
                 return (
                   <section key={scope} className="space-y-1 border-t border-seam pt-3">
                     <SectionLabel as="h3" className="flex justify-between">
@@ -77,8 +79,8 @@ export function ContextPanel({ brief, knowledge, onOpen, onPreview, onRetry }: {
               </section>
             </>
           )}
-          <Button type="button" variant="secondary" onClick={onPreview}>
-            <ScrollText aria-hidden /> Preview exact brief
+          <Button type="button" variant="secondary" aria-expanded={open} onClick={onPreview}>
+            <ScrollText aria-hidden /> {open ? 'Close preview' : 'Preview exact brief'}
           </Button>
         </>
       )}
