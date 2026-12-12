@@ -83,7 +83,9 @@ model must cover it.
   prompt, so it starts no sandbox by itself (docs/coordination.md: "The
   server's own notices ... never start one"). Peer mail from
   `sendMessage` is never marked that way.
-- `socket.go` `Release` deletes the session's wake state.
+- `socket.go` `Release` deletes the session's wake state, and
+  `wakeEnhanced` deletes it after a refusal from an earlier opening of
+  the agent's session (`enhancedRefusals`).
 
 ## Run the check
 
@@ -200,7 +202,9 @@ the build and exits 1: the four route tests fail, each with
 rule. A change that opens another route to losing a wake, for example in
 `Inbox`, `DeliverRunMessages`, `readInTurn`, `noteRead` or `readWritten`,
 does not show in run 1 unless its path is shorter or does not end in the
-known marking, and the Go tests cover only the five known routes. So for
+known marking, and the Go tests cover only four of the five known routes
+(the caller going
+away has none). So for
 such a change the check gives no verdict on `WokenMailWasHanded` until the
 fix lands. Say so in your hand-off. `PromptNeverRacesInboxWait` and
 deadlock are checked in full by run 2.
@@ -314,9 +318,10 @@ same change as the fix, or right after it:
 
 `WakeUnwoken` merges `readInTurn` and `unwoken`, which take `s.mu`
 separately. Between them only `noteRead` or `readWritten` can change the
-recorded read. Seeing an older read there can only make a message look
-already read, so the wake skips it and marks nothing; the merge hides no
-marking.
+recorded read. `unwoken` reads only `s.enhancedWoken`, and `noteRead` and
+`readWritten` write only `s.enhancedReads`, so a read recorded between
+the two is the same as one recorded after the merged step, an order the
+model has; the merge hides no marking.
 
 The state: `admissionHeld` is the wake between `WakeAdmitted` and the end
 of its prompt; `InboxRegister` waits for it. `batch` is the unread
