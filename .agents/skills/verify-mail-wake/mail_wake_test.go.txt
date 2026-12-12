@@ -76,13 +76,20 @@ type inboxResult struct {
 // pausedInbox starts an inbox --wait call of b and returns once it is held
 // between its last read and its return.
 func (f *wakeFixture) pausedInbox() <-chan inboxResult {
-	f.mail.armed.Store(true)
+	done := f.startInbox(true)
+	<-f.mail.paused
+	return done
+}
+
+// startInbox starts an inbox --wait call of b outside any agent turn (the
+// fake waker has none in flight), held before it returns when pause is set.
+func (f *wakeFixture) startInbox(pause bool) <-chan inboxResult {
+	f.mail.armed.Store(pause)
 	done := make(chan inboxResult, 1)
 	go func() {
 		result, err := f.h.svc.Inbox(context.Background(), f.b, protocol.CoordInboxParams{WaitSeconds: 1})
 		done <- inboxResult{result, err}
 	}()
-	<-f.mail.paused
 	return done
 }
 
@@ -172,6 +179,41 @@ func TestVerifyMailWakeMailAfterAnInboxWaitIsWoken(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.waker.next(t)
+}
+
+// WokenMailWasHanded: a message an inbox call outside any turn returns is
+// not read in a turn (readInTurn), so it must still wake the idle session.
+func TestVerifyMailWakeMailAnInboxCallOutsideATurnReturnsIsWoken(t *testing.T) {
+	f := newWakeFixture(t)
+	f.waker.endTurn(f.b)
+	f.inbox = f.startInbox(true)
+	time.Sleep(100 * time.Millisecond)
+	if _, err := f.h.svc.Send(t.Context(), f.a, sendParams(f.b, "returned to a call nobody reads")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.mail.paused
+	if got := f.sweepWhilePaused(t); got.err != nil || len(got.result.Messages) != 1 {
+		t.Fatalf("the inbox call returned %d messages and %v, want 1 and no error", len(got.result.Messages), got.err)
+	}
+	f.wantWake(t)
+}
+
+// The control: the same call, not raced by a sweep, leaves the message
+// owed, and a sweep prompts for it.
+func TestVerifyMailWakeMailAnInboxCallOutsideATurnReturnedIsWokenAfterIt(t *testing.T) {
+	f := newWakeFixture(t)
+	f.waker.endTurn(f.b)
+	inbox := f.startInbox(false)
+	time.Sleep(100 * time.Millisecond)
+	if _, err := f.h.svc.Send(t.Context(), f.a, sendParams(f.b, "returned to a call nobody reads")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-inbox; got.err != nil || len(got.result.Messages) != 1 {
+		t.Fatalf("the inbox call returned %d messages and %v, want 1 and no error", len(got.result.Messages), got.err)
+	}
+	if got, want := f.waker.next(t), protocol.CoordInboxContext(1)+protocol.CoordReportReminder; got != want {
+		t.Fatalf("wake prompt %q, want %q", got, want)
+	}
 }
 
 // holdingWaker blocks in Wake until released, as a slow prompt write.

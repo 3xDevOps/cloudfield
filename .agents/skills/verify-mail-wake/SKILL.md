@@ -1,42 +1,48 @@
 ---
 name: verify-mail-wake
-description: "Model-check how the server wakes a session for unread mail against the agent's own `inbox --wait` call (internal/coord/acp_wake.go wakeEnhanced, markWokenLocked; internal/coord/mailbox.go Inbox, waiter, releaseWaiter, wakeInbox; internal/store/coord.go DeliverRunMessages). Use before and after any change to those functions, to s.inboxConsumers, s.enhancedWoken, inboxAdmissionLock or enhancedWakeLock, to how a message batch is read, or to the order of the calls in Inbox; and to judge whether such a change loses a wake or prompts an agent its waiting inbox call already serves."
+description: "Model-check how the server wakes a session for unread mail against the agent's own `inbox --wait` call (internal/coord/acp_wake.go wakeEnhanced, readInTurn, markWokenLocked; internal/coord/mailbox.go Inbox, waiter, releaseWaiter, wakeInbox; internal/store/coord.go DeliverRunMessages). Use before and after any change to those functions, to s.inboxConsumers, s.enhancedWoken, s.enhancedReads, inboxAdmissionLock or enhancedWakeLock. While CLO-159 is open it checks the admission-lock ordering in full, but shows only the shortest route by which a wake is lost, so it cannot tell whether a change adds another route."
 ---
 
 # Verify mail wake
 
 When mail arrives for a session whose agent is idle, the server prompts
 the agent to read its inbox (a *wake*). The agent can also wait for mail
-itself with `cloudfield-internal inbox --wait`. A TLA+ model,
-`MailWake.tla`, checks every order of the steps of three actors on one
-session: a sender, the agent's inbox calls, and the server's wake. It
-checks two rules.
+itself with `cloudfield-internal inbox --wait`, in a turn or left running
+outside one. A TLA+ model, `MailWake.tla`, checks every order of the steps
+of four actors on one session: a sender, the agent's turns, its inbox
+calls, and the server's wake. It checks two rules.
 
 | Rule | Promise | Harm when broken |
 |---|---|---|
-| `WokenMailWasHanded` | Once no inbox call is in flight that could still return it, every unread message the server marked woken was handed to the agent, in a wake prompt or in an inbox result. | A message marked woken but never handed is never announced: the session sits idle with unread mail and no wake. |
-| `PromptNeverRacesInboxWait` | When a wake is about to write its prompt, no `inbox --wait` call of the session is registered: a call registered first takes the mail and no prompt is written, and a call that starts later waits until the prompt is written. | An agent waiting in `inbox --wait` would also be prompted for the same mail, and a turn or steer is spent on mail its call returns. |
+| `WokenMailWasHanded` | Whenever no inbox call and no agent turn is in flight, every unread message the server marked woken was handed in a wake prompt, or was read in a turn: returned by an inbox read that began and was answered in one agent turn which ended with `end_turn` (`readInTurn`). | A message marked woken that was neither is never announced: the session sits idle with unread mail and no wake. |
+| `PromptNeverRacesInboxWait` | When a wake is about to write a mail prompt, no `inbox --wait` call of the session is registered: a call registered first takes the mail and no mail prompt is written, and a call that starts later waits until the prompt is written. | An agent waiting in `inbox --wait` would also be prompted for the same mail, and a turn or steer is spent on mail its call returns. |
 
-Sources: docs/coordination.md ("A session owes a wake while it has unread
-mail that no wake has yet started a turn for"; "an earlier registered
-consumer keeps priority, but a consumer registered after an admitted frame
-cannot revoke the already-accepted wake") and the comment in
-`wakeEnhanced`: "the admission lock orders this against the wait's start".
+Sources. `WokenMailWasHanded`: docs/coordination.md, "A session owes a
+wake while it has unread mail that no wake has yet started a turn for",
+and "a `coord.inbox` read that began and was answered during one turn
+settles the wake for the batch it returned once that turn ends with
+`end_turn`"; the code is `readInTurn`, `noteRead` and `readWritten`.
+`PromptNeverRacesInboxWait`: the comment in `wakeEnhanced`, "An agent
+waiting in aether-internal inbox takes the mail from that call; the
+admission lock orders this against the wait's start", and
+docs/coordination.md for a Standard Codex session, "Mail that a
+`cloudfield-internal inbox --wait` is waiting for goes to that call
+instead". The same lock orders the native hook path (`hook_socket.go`),
+which the model leaves out.
 
 **At the sync commit, `WokenMailWasHanded` breaks on the code.** That is a
 known reliability fault, tracked in CLO-159 ("Mail that arrives while an
 inbox wait is ending is marked woken but never delivered"). See
-[The known break](#the-known-break) and
+[The known break](#the-known-break), [What the check cannot tell while
+CLO-159 is open](#what-the-check-cannot-tell-while-clo-159-is-open) and
 [When the CLO-159 fix lands](#when-the-clo-159-fix-lands).
 `PromptNeverRacesInboxWait` holds.
 
 ## Files
 
 - `MailWake.tla`: the model. Each action names the code it stands for.
-- `MailWake.cfg`: the code as it is.
-- `MailWakeFixShape.cfg`: the same model and bounds with
-  `MarkWhileInboxReads = FALSE`, which no code has yet. It lets the check
-  see past the known break.
+- `MailWakeHanded.cfg`: checks `WokenMailWasHanded`.
+- `MailWakeRace.cfg`: checks `PromptNeverRacesInboxWait` and deadlock.
 - `view.mjs`: plain-English labels for the `statechart` report.
 - `mail_wake_test.go.txt`: Go tests of both rules on the real code. The
   suffix keeps it out of every Go package and of `gofmt`.
@@ -55,7 +61,7 @@ The change needs this check when it touches any function in the
 writes the state the rules guard:
 
 ```sh
-git grep -n -e inboxConsumers -e enhancedWoken -e markWokenLocked -e inboxWaiters -e inboxAdmissionLock -e enhancedWakeLock -- internal ':!*_test.go'
+git grep -n -e inboxConsumers -e enhancedWoken -e enhancedReads -e markWokenLocked -e inboxWaiters -e inboxAdmissionLock -e enhancedWakeLock -- internal ':!*_test.go'
 ```
 
 At the sync commit this lists these files only:
@@ -66,12 +72,18 @@ At the sync commit this lists these files only:
 of them, is new code on the guarded state: read it and decide whether the
 model must cover it.
 
-`children.go` `notifyRun` is the one other writer of `s.enhancedWoken`:
-for a server notice stored to a session with no sandbox (`stored` true and
-`SandboxNone`), it marks the notice woken without a prompt, so the notice
-starts no sandbox by itself (docs/coordination.md: "The server's own
-notices ... never start one"). Peer mail from `sendMessage` is never
-marked that way. The model leaves these notices out.
+`s.enhancedWoken` has these writers besides `wakeEnhanced`'s
+`markWokenLocked` call, all left out of the model:
+
+- `acp_wake.go` `wakeEnhanced`, typed path: a held typed wake whose notice
+  is settled (`HoldWake` returns `settled`) marks the listed mail woken.
+- `acp_wake.go` `TypeHeldWake`: marks the mail it types a line for.
+- `children.go` `notifyRun`: a server notice stored to a session with no
+  sandbox (`stored` true and `SandboxNone`) is marked woken without a
+  prompt, so it starts no sandbox by itself (docs/coordination.md: "The
+  server's own notices ... never start one"). Peer mail from
+  `sendMessage` is never marked that way.
+- `socket.go` `Release` deletes the session's wake state.
 
 ## Run the check
 
@@ -81,8 +93,8 @@ install the tools on this machine. Pass it absolute paths. Run it twice,
 each time with a new output folder outside the checkout, such as one
 under `/tmp`:
 
-1. spec `MailWake.tla`, config `MailWake.cfg`, view `view.mjs`;
-2. spec `MailWake.tla`, config `MailWakeFixShape.cfg`, view `view.mjs`.
+1. spec `MailWake.tla`, config `MailWakeHanded.cfg`, view `view.mjs`;
+2. spec `MailWake.tla`, config `MailWakeRace.cfg`, view `view.mjs`.
 
 Read each `report.md` with the `statechart` skill.
 
@@ -93,102 +105,110 @@ root. The existing ones:
 go test ./internal/coord -run 'TestEnhancedWakeOncePerUnreadSet|TestWakeLeavesMailToAnInboxWait' -count=1
 ```
 
-The skill's own, with your uncommitted changes under `internal/`:
+The skill's own:
 
 ```sh
 sh .agents/skills/verify-mail-wake/run-go-tests.sh
 ```
 
 The script makes a new directory with `mktemp -d`, adds a detached
-worktree of `HEAD` there, applies `git diff HEAD -- internal` to it,
-copies `mail_wake_test.go.txt` in as
+worktree of `HEAD` there, writes `git diff HEAD -- internal` to a file in
+that directory and applies it, copies `mail_wake_test.go.txt` in as
 `internal/coord/verify_mail_wake_test.go`, runs
 `go test ./internal/coord -run TestVerifyMailWake -count=1 -v`, removes
 only that worktree and directory, and exits with `go test`'s status. It
-stops before the test if the worktree or the patch fails. Nothing is
-added to your checkout.
+stops before the test if the worktree or the patch fails. It carries your
+uncommitted changes to tracked files under `internal/`; a new file you
+have not added with `git add` is left out. Nothing is added to your
+checkout.
 
-- `TestVerifyMailWakeMailArrivingAsAnInboxWaitEndsIsWoken`,
-  `TestVerifyMailWakeMailOfAFailedInboxCallIsWoken` and
-  `TestVerifyMailWakeMailLeftOutOfAFullBatchIsWoken` are
-  `WokenMailWasHanded`, one per route to it.
-  Each holds an inbox call inside `CountUndeliveredRunMessages`, after its
-  last read and before `releaseWaiter`, lets the 50 ms test sweep run, and
-  wants a wake. The pause only widens a window the code has.
-- `TestVerifyMailWakeMailAfterAnInboxWaitIsWoken` is their control: a
-  message sent after the call returned.
-- `TestVerifyMailWakeInboxCallWaitsForAPromptBeingWritten` is
-  `PromptNeverRacesInboxWait`: it holds a wake inside `Waker.Wake` and
-  wants an inbox call started then to wait for it. It fails when
-  `inboxAdmissionLock` is dropped from `waiter` or from the `wakeEnhanced`
-  callback.
+| Test | Rule | What it does |
+|---|---|---|
+| `TestVerifyMailWakeMailArrivingAsAnInboxWaitEndsIsWoken` | `WokenMailWasHanded` | route: the message arrives as the wait ends |
+| `TestVerifyMailWakeMailOfAFailedInboxCallIsWoken` | `WokenMailWasHanded` | route: the call fails after its read |
+| `TestVerifyMailWakeMailLeftOutOfAFullBatchIsWoken` | `WokenMailWasHanded` | route: the batch is full |
+| `TestVerifyMailWakeMailAnInboxCallOutsideATurnReturnsIsWoken` | `WokenMailWasHanded` | route: the call returns the message outside a turn |
+| `TestVerifyMailWakeMailAfterAnInboxWaitIsWoken` | control | a message sent after the call returned wakes |
+| `TestVerifyMailWakeMailAnInboxCallOutsideATurnReturnedIsWokenAfterIt` | control | the outside-a-turn call without a racing sweep: the sweep then prompts for the message |
+| `TestVerifyMailWakeInboxCallWaitsForAPromptBeingWritten` | `PromptNeverRacesInboxWait` | holds a wake inside `Waker.Wake` and wants an inbox call started then to wait for it |
+
+The four route tests hold an inbox call inside
+`CountUndeliveredRunMessages`, after its last read and before
+`releaseWaiter`, let the 50 ms test sweep run, and want a wake. The pause
+only widens a window the code has. The fake waker has no agent turn in
+flight, so every test call runs outside a turn. The last test fails when
+`inboxAdmissionLock` is dropped from `waiter` or from the `wakeEnhanced`
+callback.
 
 ## Expected results at the sync commit
 
-Run 1 (`MailWake.cfg`, about 5 seconds), `report.md`:
+Run 1 (`MailWakeHanded.cfg`, 15 to 20 seconds), `report.md`:
 
-- `TLC reached 41,665 states`.
-- `## WokenMailWasHanded breaks`, `The shortest path has 11 steps`:
+- `## WokenMailWasHanded breaks`, `The shortest path has 12 steps`, in an
+  Enhanced session:
   1. another session's message is stored
   2. the agent runs inbox --wait
-  3. the inbox call reads 1 message
-  4. the inbox call fails after its read
-  5. a sweep or turn end starts a wake
-  6. the wake lists 1 message unread
-  7. the wake checks what is not yet woken
-  8. admission runs the wake
-  9. the inbox call returns an error and no messages
-  10. the wake sees the inbox call and writes no prompt
-  11. the wake marks the mail woken
+  3. the inbox call registers
+  4. the inbox call reads 1 message
+  5. the inbox call fails after its read
+  6. a sweep or turn end starts a wake
+  7. the wake lists 1 message unread
+  8. the wake checks what is neither woken nor read in a turn
+  9. admission runs the wake
+  10. the inbox call returns an error and no messages
+  11. the wake sees the inbox call and writes no mail prompt
+  12. the wake marks the mail woken
 
-  The TLC actions, in `tlc.out`: SendAppend, InboxRegister,
+  The TLC actions, in `tlc.out`: SendAppend, InboxBegins, InboxRegister,
   InboxFirstRead, InboxFails, WakeStartSweep, WakeList, WakeUnwoken,
   WakeAdmitted, InboxRelease, WakePrompt, WakeMark.
-- `## Rules that hold`: `PromptNeverRacesInboxWait, NoDeadlock`.
+- `## Rules not checked`: `NoDeadlock`. After a break `statechart` caps
+  its rerun; run 2 checks deadlock.
 
-Run 2 (`MailWakeFixShape.cfg`, about 3 seconds): `TLC reached 36,917
-states`, and `## Rules that hold`: `WokenMailWasHanded,
-PromptNeverRacesInboxWait, NoDeadlock`.
+Run 2 (`MailWakeRace.cfg`, 10 to 15 seconds): `TLC reached 326,307
+states`, and `## Rules that hold`: `PromptNeverRacesInboxWait,
+NoDeadlock`.
 
-The existing Go tests pass. `run-go-tests.sh` takes about 25 seconds with
-the build, exits 1, and reports, with file and line prefixes, times and
-log lines left out:
-
-```
-    while the inbox call holds its waiter: 1 message(s) marked woken, 0 prompts
-    a message stays unread and no wake was sent for it
---- FAIL: TestVerifyMailWakeMailArrivingAsAnInboxWaitEndsIsWoken
-    while the inbox call holds its waiter: 1 message(s) marked woken, 0 prompts
-    a message stays unread and no wake was sent for it
---- FAIL: TestVerifyMailWakeMailOfAFailedInboxCallIsWoken
-    while the inbox call holds its waiter: 2 message(s) marked woken, 0 prompts
-    a message stays unread and no wake was sent for it
---- FAIL: TestVerifyMailWakeMailLeftOutOfAFullBatchIsWoken
---- PASS: TestVerifyMailWakeMailAfterAnInboxWaitIsWoken
---- PASS: TestVerifyMailWakeInboxCallWaitsForAPromptBeingWritten
-```
+The existing Go tests pass. `run-go-tests.sh` takes 25 to 40 seconds with
+the build and exits 1: the four route tests fail, each with
+`while the inbox call holds its waiter: N message(s) marked woken, 0 prompts`
+(N is 2 for the full batch, 1 otherwise) and
+`a message stays unread and no wake was sent for it`; the two controls and
+`TestVerifyMailWakeInboxCallWaitsForAPromptBeingWritten` pass.
 
 ## Tell the known break from a new one
 
 - The known break: run 1 reports `WokenMailWasHanded` broken, run 2
-  passes, and the Go output is the one above. Run 2 differs from run 1
-  only in the step every route of the known break needs: a wake that saw
-  an inbox call marks the mail woken. So while run 2 passes, a
-  `WokenMailWasHanded` path in run 1 that differs from the one above is
-  another route to the known break. Check that it ends with "the wake sees
-  the inbox call and writes no prompt; the wake marks the mail woken", and
-  add the route to [The known break](#the-known-break).
+  passes, and the Go results are the ones above. A run-1 path that differs
+  from the one above but ends with "the wake sees the inbox call and
+  writes no mail prompt; the wake marks the mail woken" is another route to
+  the known break: add it to [The known break](#the-known-break).
 - A new break, which is your change's until you prove otherwise:
-  - `PromptNeverRacesInboxWait` breaks in either run;
   - run 2 reports any rule broken;
+  - run 1 reports a path that does not end that way;
   - a Go test that passes above fails;
-  - a state count that moved without a model change means the model
-    changed by accident: diff it.
+  - run 2's state count moved without a model change: diff the model.
 - Before calling it a bug, replay the path against the real code step by
   step. If a step cannot happen in the code, the model is wrong: fix the
   model and say what was wrong. If every step can happen, report it as a
   bug with the path in the code's words. Never weaken a rule or narrow
   the model to make it pass.
+
+## What the check cannot tell while CLO-159 is open
+
+`WokenMailWasHanded` already breaks, and TLC reports one shortest path per
+rule. A change that opens another route to losing a wake, for example in
+`Inbox`, `DeliverRunMessages`, `readInTurn`, `noteRead` or `readWritten`,
+does not show in run 1 unless its path is shorter or does not end in the
+known marking, and the Go tests cover only the five known routes. So for
+such a change the check gives no verdict on `WokenMailWasHanded` until the
+fix lands. Say so in your hand-off. `PromptNeverRacesInboxWait` and
+deadlock are checked in full by run 2.
+
+Removing the known marking from the model does not help: if a wake whose
+callback saw an inbox call marks nothing, every message is marked only
+right after a prompt for it, and the rule holds by construction whatever
+the inbox does.
 
 ## The known break
 
@@ -199,14 +219,14 @@ the same end:
    counts it in `s.inboxConsumers[run]`. `releaseWaiter` is deferred.
 2. Before the call reaches `releaseWaiter`, a wake from
    `sweepEnhancedWakes` or a turn end (`WakeIdle`) runs `wakeEnhanced`.
-   `ListUnackedRunMessageIDs` lists a message the call will not return,
-   and `unwoken` finds it fresh.
+   `ListUnackedRunMessageIDs` lists a message that the call will not
+   settle, `readInTurn` does not cover it, and `unwoken` finds it fresh.
 3. The admission callback reads `s.inboxConsumers[run] > 0` as true and
-   writes no prompt. The callback returns nil.
+   writes no mail prompt. The callback returns nil.
 4. `wakeEnhanced` calls `markWokenLocked` for every listed ID. Every later
    wake finds them in `s.enhancedWoken[run]` and sends nothing.
 
-The routes differ in why the call does not return the message:
+The routes differ in why the call does not settle the message:
 
 - **The call fails after its read** (the shortest path). Its
   `DeliverRunMessages` stamped the message, then `GetCoordReport` or
@@ -222,18 +242,25 @@ The routes differ in why the call does not return the message:
   `store.RunMessageBatchBytes` (16 KiB as printed; `batchFit`), and an
   outstanding batch alone. The call returns the oldest messages with
   `more` set; the rest were listed and marked woken.
+- **The call returns the message outside a turn.** The agent left
+  `inbox --wait` running with no turn in flight, as a background command
+  of an idle Enhanced session. The call's last read returns the message,
+  but a read that did not begin in a turn never settles a wake
+  (`readInTurn`), and the response goes to a command nobody reads. Without
+  the racing wake, the next sweep prompts for it.
 
 The message is announced again only when new mail arrives or after a
 server restart. An agent that reads its inbox on its own gets it, but no
 wake tells it to. It is exposed in sessions that `Scheduler.Wakeable`
-reports wakeable while an inbox call is in flight: a Standard Codex
-session on its app-server, or an idle Enhanced session whose agent left an
-`inbox --wait` running.
+reports wakeable while an inbox call is in flight: an idle Enhanced
+session whose agent left an `inbox --wait` running, or a Standard Codex
+session on its app-server, where no inbox read settles a wake.
 
-`MailWakeFixShape.cfg` sets `MarkWhileInboxReads = FALSE`: a wake whose
-callback saw an inbox call marks nothing, and the mail stays owed. A fix
-must be at least this strong for the model to pass. It is not the only
-possible fix.
+Two candidate fixes, tried as scratch model changes: marking only the
+listed IDs the call returned still breaks the rule (the outside-a-turn
+route); marking nothing when the callback saw an inbox call passes, but
+see [above](#what-the-check-cannot-tell-while-clo-159-is-open) for why
+that pass alone proves little. Neither is a prescription.
 
 ## When the CLO-159 fix lands
 
@@ -241,29 +268,22 @@ The fix is done when `WokenMailWasHanded` holds on the fixed code. In the
 same change as the fix, or right after it:
 
 1. **Model.** Change the actions the fix touches to describe the fixed
-   code. Most likely that is `WakePrompt`'s next `wpc` (what
-   `wakeEnhanced` does after a callback that saw an inbox call), or the
-   `cpc` actions (if `Inbox` changes when it reads, fails or releases).
-   Use [Mapping a code change to a model change](#mapping-a-code-change-to-a-model-change).
-   Delete the constant `MarkWhileInboxReads` from `MailWake.tla` and
-   `MailWake.cfg`, and delete `MailWakeFixShape.cfg`.
-2. **Run the check** keeps only run 1: delete run 2 from the list.
-3. **Expected results.** Run 1 must report no rule broken and
-   `## Rules that hold`: `WokenMailWasHanded, PromptNeverRacesInboxWait,
-   NoDeadlock`. Write its new state count and run time. `run-go-tests.sh`
-   must exit 0 with all five tests passing; replace the expected Go
-   output with that.
-4. **Able to fail.** Put the old marking back as a scratch change to the
-   code and the matching change to the model. Run 1 and the three
-   `WokenMailWasHanded` Go tests must fail. Drop the scratch change.
-5. **Text.** Delete the CLO-159 paragraph at the top, the
-   `MailWakeFixShape.cfg` line in [Files](#files),
-   [The known break](#the-known-break), this section, the
-   reference to that section in the list of Go tests, and the known-break
-   item and the run-2 item in
+   code, most likely `WakePrompt`'s next `wpc` and `WakeMark`. Use
+   [Mapping a code change to a model change](#mapping-a-code-change-to-a-model-change).
+2. **Expected results.** Run 1 must report no rule broken and
+   `## Rules that hold`: `WokenMailWasHanded, NoDeadlock`; write its state
+   count and run time. `run-go-tests.sh` must exit 0 with all seven tests
+   passing; replace the expected Go results with that.
+3. **Able to fail.** Put the old marking back as a scratch change to the
+   code and the matching change to the model. Run 1 and the four route
+   tests must fail. Drop the scratch change.
+4. **Text.** Delete the CLO-159 paragraph at the top, the CLO-159 sentence
+   in the frontmatter description, [The known break](#the-known-break),
+   [What the check cannot tell while CLO-159 is open](#what-the-check-cannot-tell-while-clo-159-is-open),
+   this section, and the known-break item in
    [Tell the known break from a new one](#tell-the-known-break-from-a-new-one):
    from then on any broken rule is a new break.
-6. **Sync commit.** Set it to the commit with the fix in the
+5. **Sync commit.** Set it to the commit with the fix in the
    [coverage record](#coverage-record) and in the `git diff` command of
    [Does a change touch the verified code?](#does-a-change-touch-the-verified-code),
    update the `git grep` file list, and add any function the fix adds to
@@ -277,25 +297,37 @@ same change as the fix, or right after it:
 |---|---|---|
 | `SendAppend` | `coord/mailbox.go` `sendMessage` -> `appendRunMessage` | one store transaction |
 | `SendWakeInbox` | `coord/mailbox.go` `wakeInbox` -> `coord/acp_wake.go` `offerWakeLocked` -> `wakeEnhancedLocked` | `s.mu` |
+| `TurnStarts`, `TurnEnds` | the agent session's turn state, as `scheduler/acp_session.go` `AgentTurn` and `AgentTurnStop` report it; a wake prompt also starts a turn (`WakePrompt`) | one state change of the agent session |
+| `InboxBegins` | `coord/mailbox.go` `Inbox` -> `coord/acp_wake.go` `turnBegun` | one read of `AgentTurn` |
 | `InboxRegister` | `coord/mailbox.go` `waiter` | `inboxAdmissionLock`, then `s.mu` |
 | `InboxFirstRead`, `InboxSecondRead`, `InboxLastRead` | `coord/mailbox.go` `Inbox`, its three `DeliverRunMessages` calls; `store/coord.go` `DeliverRunMessages`: `ackBatch` (first read only, with the agent's token), the outstanding batch alone, or a new batch cut by `batchFit` | one store transaction each |
 | `InboxWaitEnds`, `InboxCancelled` | `coord/mailbox.go` `Inbox`, the `select` on the waiter channel or timer, and on `ctx.Done` | one select |
-| `InboxReturns`, `InboxFails` | `coord/mailbox.go` `Inbox` after its last read: `GetCoordReport`, `CountUndeliveredRunMessages`, `noteRead`; either returns an error | the outcome is decided here; nothing else in the model reads it |
-| `InboxRelease` | `coord/mailbox.go` `releaseWaiter`, deferred in `Inbox`, then the result reaching the agent | `s.mu` only, not `inboxAdmissionLock` |
-| `WakeStartSpawned`, `WakeStartSweep` | `coord/acp_wake.go` `wakeEnhanced` entry, from `wakeEnhancedLocked`, `sweepEnhancedWakes` or `WakeIdle` | `enhancedWakeLock`: one wake per run at a time |
+| `InboxReturns`, `InboxFails` | `coord/mailbox.go` `Inbox` after its last read: `GetCoordReport`, `CountUndeliveredRunMessages`, then `coord/acp_wake.go` `noteRead`; or an error from either | `noteRead` is one `s.mu` section; the store calls before it change nothing the model reads |
+| `InboxRelease` | `coord/mailbox.go` `releaseWaiter`, deferred in `Inbox` | `s.mu` only, not `inboxAdmissionLock` |
+| `InboxResponds`, `InboxResponseLost` | `coord/socket.go` writes the response, then `coord/acp_wake.go` `readWritten`; or the write fails | `readWritten`: one `AgentTurn` read, then `s.mu` |
+| `WakeStartSpawned`, `WakeStartSweep` | `coord/acp_wake.go` `wakeEnhanced` entry (`Waker.Wakeable`, then `enhancedWakeLock`), from `wakeEnhancedLocked`, `sweepEnhancedWakes` or `WakeIdle` | `enhancedWakeLock`: one wake per run at a time |
 | `WakeList` | `coord/acp_wake.go` `wakeEnhanced` -> `ListUnackedRunMessageIDs` | one store call |
-| `WakeUnwoken` | `coord/acp_wake.go` `unwoken` | `s.mu` |
+| `WakeUnwoken` | `coord/acp_wake.go` `readInTurn`, then `unwoken` | merged, see below |
 | `WakeRefused`, `WakeAdmitted` | `cfg.WakeAdmission` refusing, or running the callback, which takes `inboxAdmissionLock` and reads `s.inboxConsumers[run]` under `s.mu` | admission, then `inboxAdmissionLock` |
-| `WakePrompt`, `WakePromptFails` | the callback's empty-prompt return or `cfg.Waker.Wake` (`domain.ErrPromptRefused` counts as handed), and the other `Wake` errors | still under `inboxAdmissionLock` |
+| `WakePrompt`, `WakePromptFails` | the callback's empty-prompt return, or `cfg.Waker.Wake`, which fails unless the session is still wakeable (`domain.ErrPromptRefused` counts as handed); other `Wake` errors | still under `inboxAdmissionLock` |
 | `WakeMark` | `coord/acp_wake.go` `markWokenLocked` | `s.mu` |
 
-`admissionHeld` in the model is the wake between `WakeAdmitted` and the
-end of its prompt. `InboxRegister` waits for it. `batch` is the unread
+`WakeUnwoken` merges `readInTurn` and `unwoken`, which take `s.mu`
+separately. Between them only `noteRead` or `readWritten` can change the
+recorded read. Seeing an older read there can only make a message look
+already read, so the wake skips it and marks nothing; the merge hides no
+marking.
+
+The state: `admissionHeld` is the wake between `WakeAdmitted` and the end
+of its prompt; `InboxRegister` waits for it. `batch` is the unread
 messages stamped with a `delivery_token`; `tokenHeld` is the agent having
-that token from a call that returned it. Messages are numbered in the
-order they are stored, which is the batch order (`created_at, rowid`).
-`InboxRelease` hands the call's result to the agent at once: a response
-that is lost after it is the same as `InboxFails`.
+that token. `readIds`, `readTurn` and `readWr` are `s.enhancedReads[run]`.
+`turn` is the agent turn in flight, 0 for none; `normal` holds the turns
+that ended with `end_turn`. `kind` is the session: "enhanced" is wakeable
+only with no turn in flight, and `AgentTurn` reports its turns; "codex"
+is wakeable mid-turn (a steer), and `AgentTurn` reports none, so its
+reads never settle a wake. Messages are numbered in the order they are
+stored, which is the batch order (`created_at, rowid`).
 
 ### Mapping a code change to a model change
 
@@ -307,33 +339,39 @@ that is lost after it is the same as `InboxFails`.
   with a new `cpc` or `wpc` value between them.
 - A change to what `DeliverRunMessages` returns or stamps: change
   `Deliver`.
+- A change to when a read settles a wake (`noteRead`, `readWritten`,
+  `readInTurn`, `turnBegun`): change `InboxReturns`, `InboxResponds` and
+  `ReadInTurn`, and the rule text if the promise changed on purpose.
 - A new caller of `wakeEnhanced` or of `markWokenLocked`, or new code that
-  writes `s.enhancedWoken`, `s.inboxConsumers` or the unread mail: a new
-  action, or new starts for the existing ones.
+  writes `s.enhancedWoken`, `s.enhancedReads`, `s.inboxConsumers` or the
+  unread mail: a new action, or new starts for the existing ones.
 - A new branch in `wakeEnhanced` that returns before `markWokenLocked`, or
-  marks under a new condition: change `WakePrompt`'s next `wpc`.
+  marks under a new condition: change `WakePrompt`'s next `wpc` or
+  `WakeMark`.
 - A change to when `Inbox` reads, waits, fails or releases: change the
   `cpc` actions to match the new order.
 
 ## Bounds, assumptions and what is not covered
 
-- Bounds (both configs): one session, 2 messages, 2 `inbox --wait` calls
-  made one after the other, 2 wakes from the sweep or a turn end, plus one
-  wake per stored message.
-- Assumed: the session stays wakeable throughout (`Scheduler.Wakeable`
-  true; not modeled). Admission either runs the callback or refuses. Any
-  non-empty prefix of the unread messages can fill a batch.
-- Not modeled: inbox reads without `--wait` and the acknowledging calls
-  (`AckOnly`) that `internal/coordcli/inbox.go` makes (they count no
-  consumer; the model acknowledges only through a `--wait`
-  call's first read); a batch an earlier server stamped that `batchFit`
-  splits; typed wakes (`HoldWake`, `TypeHeldWake`); overlap steers;
-  `readInTurn` (mail read in a turn that ended); `enhancedRefusals` and
-  `enhancedOpens`; the timing of the retry loop in `wakeEnhancedLocked`;
-  the hook path in `hook_socket.go` and `hook_wait.go`; the server notices
-  `children.go` `notifyRun` marks woken; `Service.Release` in `socket.go`,
-  which retires the session's mailbox (`RetireRunMessages`) and its wake
-  state; and the wait notices in the prompt.
+- Bounds: one session, Enhanced and Codex; 2 messages; 1 agent turn that
+  no wake starts, plus one per wake prompt; 2 wakes from the sweep or a
+  turn end, plus one per stored message; `inbox --wait` calls made one
+  after the other, 2 in run 1 and 1 in run 2 (2 calls in run 2 take
+  3,113,899 states and about 75 seconds, and pass).
+- Assumed: admission either runs the callback or refuses. Any non-empty
+  prefix of the unread messages can fill a batch. The agent's
+  conversation and agent session stay the same.
+- Not modeled: a new conversation or a reopened agent session
+  (`ConversationCleared`, `enhancedOpens`, `enhancedRefusals`); the
+  100-message inbox limit; inbox reads without `--wait` and the
+  acknowledging calls (`AckOnly`) that `internal/coordcli/inbox.go` makes
+  (the model acknowledges only through a `--wait` call's first read); a
+  batch an earlier server stamped that `batchFit` splits; typed wakes
+  (`HoldWake`, `TypeHeldWake`); overlap steers, which a callback that saw
+  an inbox call can still write; the timing of the retry loop in
+  `wakeEnhancedLocked`; the hook path in `hook_socket.go` and
+  `hook_wait.go`; the other writers of `s.enhancedWoken` listed above; and
+  the wait notices in the prompt.
 - Not checked: that a wake is eventually sent (liveness); that a message is
   never announced twice.
 
@@ -343,17 +381,21 @@ Sync commit: `c99c11f69bb8aac870a40586f2e47ae2ae081b8a`. At that commit the
 model describes:
 
 - `internal/coord/acp_wake.go`: `WakeIdle`, `offerWakeLocked`,
-  `sweepEnhancedWakes`, `wakeEnhancedLocked`, `wakeEnhanced`,
-  `markWokenLocked`, `unwoken`, `enhancedWakeLock`.
+  `sweepEnhancedWakes`, `wakeEnhancedLocked`, `wakeEnhanced` (typed false),
+  `markWokenLocked`, `unwoken`, `enhancedWakeLock`, `noteRead`,
+  `turnBegun`, `readWritten`, `readInTurn`.
 - `internal/coord/mailbox.go`: `Inbox`, `sendMessage`, `appendRunMessage`,
   `waiter`, `releaseWaiter`, `wakeInbox`.
+- `internal/coord/socket.go`: the response write and `readWritten` call in
+  the request loop.
 - `internal/coord/coord.go`: `inboxAdmissionLock`.
 - `internal/store/coord.go`: `DeliverRunMessages`, `ackBatch`,
   `outstandingToken`, `batchFit`.
-- `internal/scheduler/acp_session.go`: `Scheduler.Wakeable` (assumed true,
-  not modeled).
+- `internal/scheduler/acp_session.go`: `Scheduler.Wakeable`, `AgentTurn`,
+  `AgentTurnStop`, as described for the two session kinds.
 - Left out on purpose: `internal/coord/children.go` `notifyRun`,
-  `internal/coord/socket.go` `Release`.
+  `internal/coord/socket.go` `Release`, the typed path of `wakeEnhanced`
+  and `TypeHeldWake`.
 
 Move the sync commit only after you confirm that the model describes the
 code at the new commit, and the expected results above are what the check

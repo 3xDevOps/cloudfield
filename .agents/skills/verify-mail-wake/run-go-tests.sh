@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs mail_wake_test.go.txt against this checkout, uncommitted changes
-# under internal/ included, in a throwaway worktree it creates and removes.
+# Runs mail_wake_test.go.txt against this checkout, uncommitted changes to
+# tracked files under internal/ included (new untracked files are not), in a
+# throwaway worktree it creates and removes.
 # Exits with go test's status.
 set -eu
 
