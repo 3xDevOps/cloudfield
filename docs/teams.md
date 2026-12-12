@@ -391,7 +391,8 @@ replaces the first, and `cfd status` lists them.
 
 Session branches belong to the server and cannot be force-pushed or deleted:
 `cloudfield/<name>` for new sessions, whose agent
-[names the branch](coordination.md#name-the-session-branch);
+[names the branch](coordination.md#name-the-session-branch); the exact name a
+person gave at launch;
 `cloudfield/run-*` for sessions from before that; and `aether/run-*` for
 sessions created before the rename and in a workspace whose repository has a
 branch named `cloudfield`. The server recognizes a session branch by a hidden

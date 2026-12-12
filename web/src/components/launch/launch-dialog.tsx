@@ -9,7 +9,7 @@ import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/
 import { agentLabel } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { LoginPicker, MoveSwitch, useOwnLogins } from '@/components/launch/login-picker'
-import { automaticFallback, ChildRunsSwitch, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspaceLine } from '@/components/launch/launch-options'
+import { automaticFallback, BranchField, ChildRunsSwitch, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspaceLine } from '@/components/launch/launch-options'
 import { PermissionControl, permissionFeature } from '@/components/launch/permission-control'
 import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
@@ -134,6 +134,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [link, setLink] = useState(restored ? restored.linear ?? null : offered)
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
   const [task, setTask] = useState(restored?.task ?? prefill)
+  const [branch, setBranch] = useState(restored?.branch ?? '')
   const pictures = useLaunchImages()
   const imagesOffered = cap.hasMethod('terminal.image') && cap.hasMethod('run.inject')
   const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
@@ -287,6 +288,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     version: 1, id: draftID, workspace: workspaceID, extras, account, fallback,
     permission, childRuns, limits, harness, mode, model, effort, task,
     ...(link ? { linear: link } : {}),
+    ...(branch ? { branch } : {}),
     ...(login ? { login } : {}),
     ...(followUp ? { followUp } : {}),
     ...(reopened ? { reopened } : {}),
@@ -298,7 +300,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, reopened, launchDraftError])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, link, login, followUp, reopened, launchDraftError])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -415,6 +417,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
+      ...(branch.trim() ? { branch: branch.trim() } : {}),
       ...(sharedAccount ? { account_member_id: account } : {}),
       ...(pickedLogin ? { login: pickedLogin } : {}),
       ...fallbackParams(fallback, accounts, account, ownForm),
@@ -612,6 +615,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
   const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
+  const branchChoice = <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} extras={reposOffered && pickedExtras.length > 0} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
   const launchLabel = (
@@ -662,6 +666,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             {permissionChoice}
             {promptsChoice}
             {childRunsChoice}
+            {branchChoice}
             {reposChoice}
             {limitsChoice}
           </>
@@ -727,6 +732,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           </div>
           <div className={group}>
             {childRunsChoice}
+            {branchChoice}
             {reposChoice}
             {limitsChoice}
           </div>

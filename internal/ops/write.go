@@ -46,11 +46,12 @@ type connectorLaunchInput struct {
 	TemplateVersion string `json:"template_version,omitempty" jsonschema:"refused if the template changed"`
 	Mode            string `json:"mode,omitempty" jsonschema:"default acp if installed"`
 	Model           string `json:"model,omitempty"`
-	Children        string `json:"children,omitempty" jsonschema:"may the agent start subsessions; default your setting"`
+	Children        string `json:"children,omitempty" jsonschema:"may it start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
 	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
 	SavedDefaults   string `json:"saved_defaults,omitempty" jsonschema:"ignore sends only the given fields"`
-	LinearIssueURL  string `json:"linear_issue_url,omitempty" jsonschema:"https://linear.app/<workspace>/issue/<TEAM>-<number>; default the first such link in task"`
+	LinearIssueURL  string `json:"linear_issue_url,omitempty" jsonschema:"a linear.app issue URL; default the first one in task"`
+	Branch          string `json:"branch,omitempty" jsonschema:"used as typed; omit to let the agent name it"`
 	accountChoice
 	// Reason is the assistant's, for the member's confirmation card; the
 	// server never sees it.
@@ -109,11 +110,11 @@ const killRule = " A kill without acknowledge is refused, with what it loses."
 
 var writeOps = []Op{
 	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
-		"Use this when starting an agent on a task or saved template, one call per task; then poll aether_get_session."+
-			idempotencyRule+"without one, a repeat within 60s, of a template while it starts, or of a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
+		"Use this when starting an agent on a task or saved template, one call per task; poll aether_get_session."+
+			idempotencyRule+"without one, a repeat within 60s, of a template still starting or a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
-		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason").hide(Assistant, "permission_prompts").
+		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason").hide(Assistant, "permission_prompts", "branch").
 		waiting().offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodLaunchDefaultsGet, protocol.MethodAgentList, protocol.MethodRunList,
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
@@ -320,8 +321,9 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
 // account, fallback policy, extra repositories, child-run setting,
-// permission tier, launch prompt policy and Linear issue. An omitted mode or
-// model matches any; an omitted account is self, the member's own.
+// permission tier, launch prompt policy, Linear issue and a given branch.
+// An omitted mode or model matches any; an omitted account is self, the
+// member's own.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
 	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
@@ -363,6 +365,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) &&
 			cmp.Or(in.AccountMemberID, self) == cmp.Or(r.RequestedAccountMemberID, r.AccountMemberID) &&
 			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
+			(in.Branch == "" || strings.TrimSpace(in.Branch) == r.Branch) &&
 			cmp.Or(in.Permission, string(domain.PermissionDefault)) == cmp.Or(r.Permission, string(domain.PermissionDefault)) &&
 			sameRepos(in.ExtraWorkspaceIDs, extras) && !domain.RunStatus(r.Status).Final() && recent(r.CreatedAt, now) &&
 			// A subsession follows the session above it, which a launch from here never does.
@@ -425,7 +428,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model,
 		AccountMemberID: in.AccountMemberID, FallbackAccountMemberIDs: in.FallbackAccountMemberIDs, NoFallback: in.NoFallback,
 		ExtraWorkspaceIDs: in.ExtraWorkspaceIDs, Children: in.Children, Permission: in.Permission, IdempotencyKey: in.IdempotencyKey,
-		LinearIssueURL: in.LinearIssueURL, PermissionPrompts: in.Prompts}
+		LinearIssueURL: in.LinearIssueURL, PermissionPrompts: in.Prompts, Branch: in.Branch}
 	// A server that keeps a launch it has no room for is asked to.
 	params.Wait = slices.Contains(info.Features, protocol.FeatureLaunchWait)
 	dup, done := false, func(error) {}

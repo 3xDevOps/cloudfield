@@ -242,6 +242,14 @@ there is room; the dashboard lists it with **Cancel launch**.
 before, and so do a server that does not keep launches and
 `cloudfield session --template`.
 
+`--branch <name>` creates the session on the branch `<name>`, exactly as
+typed: no prefix is added, and the agent cannot rename it. The server
+refuses a name that is taken, protected or not a valid branch name, and the
+command prints its error, such as
+`rpc error -32602: invalid branch name "main": it is a protected branch name`.
+Without `--branch`, the agent
+[names the branch](coordination.md#name-the-session-branch).
+
 `--linear-issue <url>` links the session to a Linear issue, for example
 `--linear-issue https://linear.app/acme/issue/ENG-123`. Without it, the first
 Linear issue link in the task is used. The link is fixed at launch. A

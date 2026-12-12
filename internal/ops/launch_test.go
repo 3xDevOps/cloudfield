@@ -272,6 +272,33 @@ func TestLaunchReason(t *testing.T) {
 	}
 }
 
+// The connector passes a branch name to run.launch as given, and a keyless
+// repeat is a duplicate only on the same name; the assistant refuses it.
+func TestLaunchBranch(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: testRun})
+	args := map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude", "branch": " fix/Login ", "idempotency_key": "k1"}
+	if text, _, failed := try(t, assistantSession(t, f.call), "aether_launch_session", args); !failed || !strings.Contains(text, `unknown argument "branch"`) {
+		t.Fatalf("an assistant launch with a branch = %q", text)
+	}
+	run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", args)
+	if sent := f.acted().params; !strings.Contains(sent, `"branch":" fix/Login "`) {
+		t.Fatalf("connector run.launch params = %s", sent)
+	}
+	recentRun := testRun
+	recentRun.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	recentRun.Branch = "fix/Login"
+	for branch, duplicate := range map[string]bool{" fix/Login ": true, "fix/login": false, "": true} {
+		f := newFake(t)
+		f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{recentRun}})
+		f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: testRun})
+		_, out := run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": recentRun.Task, "harness": "claude", "branch": branch})
+		if dup := out["duplicate"] == true; dup != duplicate {
+			t.Errorf("keyless launch with branch %q: duplicate %v, want %v", branch, out["duplicate"], duplicate)
+		}
+	}
+}
+
 // A keyless launch is a duplicate only of a recent run with the same
 // account, fallback policy, extra repositories and permission tier; an
 // omitted account is the caller's own and an omitted tier the default.

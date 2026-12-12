@@ -731,10 +731,13 @@ time on purpose, pass a new `idempotency_key`.
 `aether_launch_session` takes `account_member_id`, `fallback_account_member_ids` (an
 order), `no_fallback`, `extra_workspace_ids`, `children` (`on` or `off`:
 whether its agent may start [subsessions](teams.md#subsessions); without it, your
-setting decides) and `permission` (`root`, `default` or `isolated`: the
-session's [permission tier](security.md#permission-tiers)) and `linear_issue_url`
+setting decides), `permission` (`root`, `default` or `isolated`: the
+session's [permission tier](security.md#permission-tiers)), `linear_issue_url`
 (the Linear issue the session works on; without it, the first Linear issue link in
-`task`), as `cfd session` does. Any other `permission` fails with the
+`task`) and `branch` (the session's branch name, used exactly as typed with no
+prefix added; without it, the agent
+[names the branch](coordination.md#name-the-session-branch)), as `cfd session`
+does. Any other `permission` fails with the
 tool's schema error, such as
 `validating /properties/permission: enum: admin does not equal any of: [ root default isolated]`. The server
 checks the account before anything starts: a launch with an agent
