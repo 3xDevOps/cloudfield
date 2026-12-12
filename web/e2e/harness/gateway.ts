@@ -9,7 +9,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { binaries } from './paths'
-import { type Child, reservePort, start, waitFor } from './process'
+import { type Child, start, waitFor } from './process'
 
 /** One line of JSON on stdout: the contract `aether gui --json` publishes. */
 interface Handshake {
@@ -58,10 +58,9 @@ export async function startGateway(dir: string, name: string): Promise<Gateway> 
   mkdirSync(home, { recursive: true })
   mkdirSync(configDir, { recursive: true })
 
-  const port = await reservePort()
   const child: Child = start(
     binaries().cli,
-    ['gui', '--json', '--port', String(port)],
+    ['gui', '--json', '--port', '0'],
     gatewayEnv(home, configDir),
     home,
   )

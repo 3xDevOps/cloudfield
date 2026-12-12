@@ -1,4 +1,3 @@
-import { androidGateway, capability } from '@/lib/capability'
 import type { GatewayCapabilities, MemberList, Run, ServerInfo, Workspace } from '@/lib/types'
 import type { RootState, RootStore } from '@/store'
 import type { RunsLeft, SubsessionsLeft } from '@/store/runs'
@@ -39,13 +38,15 @@ export const terminalHistoryDatabase = 'aether-terminal-history'
 
 /**
  * Whether this browser keeps what the dashboard saves for its server: the
- * snapshot here, New session drafts and terminal history. Not on the Android
- * app's gateway, which listens on a fixed loopback port that another app can
- * squat and serve script that would read what is saved. Undefined until the
- * gateway's capabilities are known.
+ * snapshot here, New session drafts and terminal history. On a local gateway
+ * only when it picked its port for this launch: on a port that repeats, such
+ * as the Android app's or a named `--port`, another program can later serve
+ * script on the same origin that would read what is saved. A gateway too old
+ * to say counts as not fresh. Undefined until the gateway's capabilities are
+ * known.
  */
 export function keptInBrowser(s: Pick<RootState, 'capabilities'>): boolean | undefined {
-  return s.capabilities === null ? undefined : !androidGateway(capability(s.capabilities))
+  return s.capabilities === null ? undefined : s.capabilities.gateway !== 'local' || s.capabilities.fresh_port === true
 }
 
 export function forgetTerminalHistory(): void {

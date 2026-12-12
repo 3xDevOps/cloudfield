@@ -325,6 +325,26 @@ func TestCapabilities(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesSayWhetherThePortIsFresh(t *testing.T) {
+	for _, tc := range []struct {
+		port  int
+		fresh bool
+	}{{0, true}, {48123, false}} {
+		g, err := New(Config{Backend: &apiStubBackend{}, Port: tc.port})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		rec := do(g, http.MethodGet, "/api/v1/capabilities", "", true)
+		var caps protocol.GatewayCapabilities
+		if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if caps.FreshPort != tc.fresh {
+			t.Errorf("port %d: fresh_port = %v, want %v", tc.port, caps.FreshPort, tc.fresh)
+		}
+	}
+}
+
 func TestMethodNotAllowedGuard(t *testing.T) {
 	g := newTestGateway(t, &apiStubBackend{})
 

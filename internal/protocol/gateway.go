@@ -226,4 +226,7 @@ type GatewayCapabilities struct {
 	Version string `json:"version,omitempty"`
 	// Commit is that build's short git commit.
 	Commit string `json:"commit,omitempty"`
+	// FreshPort says a local gateway let the OS pick its port for this launch
+	// rather than binding one named with --port.
+	FreshPort bool `json:"fresh_port,omitempty"`
 }

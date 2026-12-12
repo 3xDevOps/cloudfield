@@ -63,8 +63,11 @@ request ([What an edge stores](#what-an-edge-stores)).
   `aether.launch-drafts.closed.v1:<encoded identity>`, with the time it
   closed; each stays until Restore or Discard on a New session form, or until
   the launch it was closed during succeeds.
-  In Cloudfield Edge mode the app keeps drafts in memory only, because another
-  app could serve script from the gateway's loopback port. Elsewhere,
+  On a local gateway that did not pick its port for this launch, the
+  dashboard keeps drafts in memory only, because another program could later
+  serve script from that loopback port. That is the Android app's gateway
+  (Cloudfield Edge mode), `cfd gui --port`, and a gateway too old to say how
+  it picked its port. Elsewhere,
   reopening the same dashboard address in the same browser profile restores
   it collapsed. It is not
   synchronized to another browser, device or the desktop app. Clearing site
@@ -94,9 +97,8 @@ request ([What an edge stores](#what-an-edge-stores)).
   token, a refused or removed member, a revoked device, or one an older
   server holds for approval); after a refusal nothing is saved again until a
   load succeeds. Switching servers deletes it before the page reloads. It is
-  skipped above 1 MB. In Cloudfield Edge mode the dashboard never saves it and
-  deletes any copy, because another app could serve script from the gateway's
-  loopback port. `localStorage` itself stays on in the app's WebView there;
+  skipped above 1 MB. Where drafts stay in memory, the dashboard never saves
+  it and deletes any copy. `localStorage` itself stays on in the Android app's WebView;
   the app turns off only its HTTP cache and service workers' network loads.
   Each `cfd gui` start without `--port` is a new address, so this copy and
   the drafts above saved under earlier addresses stay in the browser until
@@ -113,8 +115,8 @@ request ([What an edge stores](#what-an-edge-stores)).
 - **Terminal history the dashboard loaded**, in IndexedDB under
   `aether-terminal-history`: a session terminal's output and scroll position,
   so a reopened terminal shows it at once. It is kept wherever the snapshot
-  above is. In Cloudfield Edge mode the dashboard writes none, and deletes any
-  as soon as it learns the gateway is that one. The desktop app deletes it at
+  above is. Where drafts stay in memory, the dashboard writes none, and deletes
+  any as soon as it reads the gateway's capabilities. The desktop app deletes it at
   each start, with its `localStorage`. In a browser, *Clear site data* deletes
   it.
 

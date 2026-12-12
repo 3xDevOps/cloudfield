@@ -44,6 +44,11 @@ cfd gui --json        # print one JSON line, then keep serving
 cfd gui --server prod # serve a named link profile (cfd link --name)
 ```
 
+A dashboard on a named `--port` keeps nothing in the browser (no saved
+snapshot, New session draft or terminal history), because another program can
+listen on that port later. Without `--port`, the gateway reports
+`fresh_port` in `/api/v1/capabilities` and the dashboard keeps them.
+
 The gateway binds `127.0.0.1` only - there is no exposure flag - and mints
 a per-process bearer token that every request must carry (as
 `Authorization: Bearer`, or `?token=` on WebSocket handshakes and the

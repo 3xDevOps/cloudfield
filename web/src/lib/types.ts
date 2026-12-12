@@ -1018,6 +1018,8 @@ export interface GatewayCapabilities {
   /** The CLI build serving this gateway; absent before the field existed. */
   version?: string
   commit?: string
+  /** A local gateway that picked its port for this launch; absent on older ones. */
+  fresh_port?: boolean
 }
 
 export interface TerminalStatusResult {
