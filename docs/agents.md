@@ -338,11 +338,12 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   once its login is signed out. This signs in the agent's default login. Only
   an agent with a login command has it, as the shipped agents do; sign an agent
   without one in from your Environment terminal with its own login command.
-- **Agents**, **Switch account** beside a Claude Code default login that is
-  signed in with no problem: on the default login's row, or beside **Run**
-  while that row is hidden, on a server whose Claude Code has a Console
-  sign-in command. It signs the default login in again, with either kind
-  ([Switch the default login's account](#switch-the-default-logins-account)).
+- **Agents**, **Switch account** on the default Claude Code login's row.
+  When that row is hidden, look in the Claude Code row with the default
+  mode selector. The button appears when the default login is signed in
+  without a problem and the server offers Console sign-in. You can
+  [switch the default login's account](#switch-the-default-logins-account)
+  using either sign-in method.
 - **Agents**, **Add login**: adds a Claude Code login beside the default one
   ([Several logins](#several-logins)). **Sign in again** on an added login's
   row signs that login in again.
