@@ -32,6 +32,8 @@ export async function answeredSession(page: Page, aether: Aether) {
 
   await page.goto(`${member.url}&run=${run.id}`)
   await expect(page.getByRole('log', { name: 'Chat' }).getByText('The totals now round to cents before they are returned.')).toBeVisible({ timeout: 120_000 })
+  // The answer shows before its turn ends, and the Close dialog drops a close the turn's end lands under as stale.
+  await expect.poll(async () => (await read()).status, { timeout: 60_000 }).toBe('needs-attention')
   return { member, runID: run.id, workspace, home: aether.server.memberHome(id), read }
 }
 

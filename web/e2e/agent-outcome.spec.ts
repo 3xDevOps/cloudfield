@@ -4,15 +4,27 @@ import { memberID, seedWorkspace } from './harness/setup'
 import { holdEnd } from './held-end'
 import { SessionViews } from './pages/session-views'
 
+const conversation = '5b8e1d4c-2f7a-4c19-a63e-90d4b7e2c158'
+
 // The run may still be provisioning, which includes up to 25 seconds of the
 // pre-launch harness update, so the report retries for as long as the test
-// waits for the card. The outcome becomes reviewable at the Stop hook.
-const reportSuccess = `end=$(($(date +%s) + 180))
-until aether-internal report --outcome success --summary 'outcome review fixture' --idempotency-key outcome-review-fixture >/dev/null; do
-  if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
-  sleep 0.1
+// waits for the card. The outcome becomes reviewable at the Stop hook, which
+// records the conversation as Claude Code's does: a new sandbox starts the
+// agent again only with `--resume <id>`, and then it only reads prompts.
+const reportSuccess = `resumed=
+prev=
+for arg; do
+  [ "$prev" != --resume ] || resumed=$arg
+  prev=$arg
 done
-printf '%s\\n' '{"hook_event_name":"Stop"}' | /opt/aether/aether-server report claude
+if [ -z "$resumed" ]; then
+  end=$(($(date +%s) + 180))
+  until aether-internal report --outcome success --summary 'outcome review fixture' --idempotency-key outcome-review-fixture >/dev/null; do
+    if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
+    sleep 0.1
+  done
+  printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}"}' | /opt/aether/aether-server report claude
+fi
 while IFS= read -r line; do
   printf '%s\\n' '{"hook_event_name":"UserPromptSubmit"}' | /opt/aether/aether-server report claude
   echo "follow-up received: $line"
