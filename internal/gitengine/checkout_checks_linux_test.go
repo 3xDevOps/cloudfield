@@ -1683,3 +1683,40 @@ func TestAPackCheckThatCannotRunFailsOnlyThatRead(t *testing.T) {
 		t.Fatalf("cat-file -t %s once the check can run = %q, %v", head, kind, err)
 	}
 }
+
+// TestForgottenHistoryStopsItsPackCheck forgets, as a spare's switch in its
+// VM does, the history of a guest checkout whose new pack index-pack is
+// checking: the check stops with the store, and the pack reads after.
+func TestForgottenHistoryStopsItsPackCheck(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	e.cfg.Relay = struct{ Relay }{}
+	newPack(t, checkout, 1<<10)
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`case "$*" in *index-pack*--max-input-size*) cd "$2" && shift 2 && touch %s; until [ -e %s ]; do sleep 0.05; done;; esac`, q(started), q(release)))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	read := make(chan error, 1)
+	go func() {
+		_, err := refreshReader(ctx, e, checkout)
+		read <- err
+	}()
+	for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
+		select {
+		case readErr := <-read:
+			t.Fatalf("the read ended before index-pack ran: %v", readErr)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-read
+	if err := e.ForgetCheckoutHistory(t.Context(), readerRun); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, release, "")
+	if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err != nil || kind != "commit" {
+		t.Fatalf("cat-file -t %s once the history was forgotten = %q, %v", head, kind, err)
+	}
+}

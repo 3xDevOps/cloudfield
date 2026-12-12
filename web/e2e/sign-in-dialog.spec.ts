@@ -33,7 +33,7 @@ test('adds a subscription login and shows what was added with its switches live'
   await expect(share).not.toBeChecked()
   await dialog.getByRole('button', { name: 'Done' }).click()
   await expect(dialog).toBeHidden()
-  await claudeRow(page).getByRole('button', { name: 'Manage logins' }).click()
+  await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   await expect(page.getByRole('heading', { name: 'Claude Code logins' })).toBeFocused()
   const row = page.getByRole('listitem', { name: 'Login team-max' })
   await expect(row).toContainText('ada@example.com · Test Org')
