@@ -406,13 +406,27 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 var errEndWaits = errors.New("scheduler: the end waits for host memory")
 
 // bootForEnd boots entry's VM, which does not run, for the end to save its
-// work. A refusal for host memory is errEndWaits, backing off as a capture
-// boot does, until the tries are spent.
+// work. Short of memory, it makes room as a wake does: it removes the
+// spares, then saves session VMs nobody uses. A refusal for host memory is
+// errEndWaits, backing off as a capture boot does, until the tries are
+// spent.
 func (s *Scheduler) bootForEnd(entry *supervised, booter runtime.CaptureRuntime, cid runtime.ID) (func(), error) {
 	s.mu.Lock()
 	urgent := entry.end != nil && entry.end.Actor != ""
 	s.mu.Unlock()
 	release, err := s.bootOnce(booter, entry.runID, cid, urgent)
+	var short *memoryShortage
+	if errors.As(err, &short) && s.dropSpares(s.superCtx, true, nil) {
+		release, err = s.bootOnce(booter, entry.runID, cid, urgent)
+	}
+	if errors.As(err, &short) {
+		s.vmMemoryMu.Lock()
+		saved := s.saveIdleVMs(s.superCtx, short.need+short.claimed)
+		s.vmMemoryMu.Unlock()
+		if saved {
+			release, err = s.bootOnce(booter, entry.runID, cid, urgent)
+		}
+	}
 	if err == nil || s.superCtx.Err() != nil ||
 		!errors.Is(err, ErrMemoryPressure) && !errors.Is(err, ErrCapacityUnknown) && !errors.Is(err, ErrServerUpdating) {
 		return release, err

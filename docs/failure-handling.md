@@ -2697,7 +2697,9 @@ it goes on from the step it reached:
    asleep is restored from its saved memory, which may hold writes its disks
    do not, and starts from its disks only when the restore fails. One such
    boot runs on the server at a time, an end a person asked for first, and
-   it gives up after 90 seconds. A VM whose guest is older than the server
+   it gives up after 90 seconds. When the host is short of memory for it,
+   the boot first removes spare sessions and then saves session VMs nobody
+   is using, as a wake does. A VM whose guest is older than the server
    is stopped and booted again from its disks, so the check runs in the
    current guest.
 3. **Removing the sandbox.** The final status is written, with Mark

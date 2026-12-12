@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // keptVMGit is vmCheckoutGit with the part of rule 5 an end relies on: a
@@ -165,6 +166,56 @@ func TestAnEndRetriesAfterARefusalForMemory(t *testing.T) {
 	if row := e.waitTerminal(t, run.ID); row.Status != domain.RunAbandoned || len(e.git.commitsFor(run.ID)) != 1 || vr.boots.Load() != 1 || e.rt.byName(string(run.ID)) != nil {
 		t.Fatalf("status %s, commits %q, %d boots, VM kept %v; want the work committed by one boot and the VM gone",
 			row.Status, e.git.commitsFor(run.ID), vr.boots.Load(), e.rt.byName(string(run.ID)) != nil)
+	}
+}
+
+// An end whose boot host memory refuses makes room as a wake does, by
+// saving a session VM nobody uses, and boots at once.
+func TestAnEndMakesRoomForItsBoot(t *testing.T) {
+	t.Parallel()
+	floor := memoryFloor(32 << 30)
+	var (
+		tight atomic.Bool
+		other atomic.Value
+		vr    *checkoutVMs
+	)
+	e, vms, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.hostMemory = func() (uint64, uint64, error) {
+			if cid, _ := other.Load().(runtime.ID); tight.Load() && !vr.isSaved(cid) {
+				return 32 << 30, floor + startupMemoryBytes - 1, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
+	})
+	vr = vms
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	idle := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, idle.ID, "the other task's turn", turnEnded("end_turn", 1))
+	cid := e.cid(t, idle.ID)
+	waitFor(t, "the other session idle, its guest let go", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.liveFactsLocked(e.sched.runs[idle.ID]).busy == "" && e.sched.guestsNeeded[cid] == 0
+	})
+	other.Store(cid)
+	tight.Store(true)
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	waitFor(t, "the end to finish or wait", func() bool {
+		_, ending := e.bootTries(run.ID)
+		return !ending || e.sched.Sandbox(run.ID).Step == protocol.SandboxStepWaitToSave
+	})
+	if tries, ending := e.bootTries(run.ID); ending {
+		t.Fatalf("the end waits after %d refused boots; want it to make room and boot", tries)
+	}
+	e.waitEnded(t, run.ID)
+	if len(e.git.commitsFor(run.ID)) != 1 || vr.boots.Load() != 1 || !vr.isSaved(cid) || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("commits %q, %d boots, idle VM saved %v, VM kept %v; want the idle VM saved, one boot, the work committed and the VM gone",
+			e.git.commitsFor(run.ID), vr.boots.Load(), vr.isSaved(cid), e.rt.byName(string(run.ID)) != nil)
 	}
 }
 
