@@ -32,7 +32,7 @@ import { GitHubConnect } from '@/routes/onboarding/github-connect'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { rememberChoice, rememberedChoice, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useHeaderPrimary, useLoginsServer } from '@/store/hooks'
+import { useCapability, useCommandName, useHeaderPrimary, useLoginsServer } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addScreen = '@add'
@@ -63,6 +63,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
 }
 
 function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
+  const cli = useCommandName()
   const installed = agents.filter((agent) => agent.installed === true)
   const more = agents.filter((agent) => agent.installed !== true)
   return (
@@ -73,7 +74,9 @@ function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
           <CountBadge>{installed.length || more.length}</CountBadge>
         </SectionLabel>
         <span className="text-ui-sm text-muted">
-          {installed.length ? 'Available in all workspaces' : 'Install a coding CLI once for all workspaces.'}
+          {installed.length ? 'Available in all workspaces'
+            : actions.canInstall ? 'Install a coding CLI once for all workspaces.'
+              : <>This gateway cannot install agents. Run <code className="font-code">{cli} agent add &lt;name&gt;</code> in your terminal.</>}
         </span>
       </div>
       <AgentList agents={installed.length ? installed : more} {...actions} />

@@ -8705,8 +8705,11 @@ returns from setup or registration.
 
 While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
-and **Set up** where available. After that, **Installed** lists agents
-across all workspaces. **More agents** previews the remaining names beside
+and **Set up** where available. If the gateway offers neither `agent.install`
+nor a terminal socket, the page shows `cloudfield agent add <name>`
+with the local CLI name from `useCommandName` instead.
+After the first install, **Installed** lists agents across all workspaces.
+**More agents** previews the remaining names beside
 a `CountBadge` and expands to show their setup actions. **All agents**
 returns focus to the agent's action, opening **More agents** if needed.
 After installation, **Done** waits for the refreshed list before focusing
@@ -8895,8 +8898,9 @@ separate home or Cloudfield installation.
   ignore that variable. Verify the saved key with a request that uses it.
 
 Only shipped Codex with `api_key_login` in `agent.list` offers key entry
-and **Switch account** beside **Run**. The dialog reads `agent.list`
-on open and again on **Start device sign-in** or **Save API key**.
+and **Switch account** in the agent row with **Default mode**.
+The dialog reads `agent.list` on open and again on **Start device sign-in**
+or **Save API key**.
 A healthy existing login requires `agent.login.check` each time.
 If the server lacks that check or accepts only Claude Code, ask an admin
 to update the Cloudfield server before replacing a Codex login.
@@ -9131,11 +9135,13 @@ has no event, so it reads again every 60 seconds while the page is visible,
 on window focus, and when one of the member's runs gets a new
 `enhanced turn failed: ` or `enhanced session failed: ` reason.
 
-Under **Agent settings**, `AgentExtras` groups three disclosures for **Git identity**
-(Agents page only), which says agents commit as the name and email in the
-member's Profile and opens it with **Set it in Profile** rather than editing
-the identity itself; **GitHub**; and **Agent config files**, a prompt that
-has an agent on the member's computer upload its configuration.
+Under **Agent settings**, `AgentExtras` always shows **GitHub**.
+On the Agents page, **Git identity** appears when the gateway serves
+`member.git`. It explains that agents commit with the name and email in
+the member's Profile and opens it with **Set it in Profile**.
+**Agent config files** requires both `config.roots` and `config.import`.
+It gives the member a prompt for an agent on their computer to upload
+its configuration.
 
 **Set up** opens `agent-setup.tsx`, three numbered steps: **Choose how sessions
 show it**, **Install and log in** and **Check**. The first is

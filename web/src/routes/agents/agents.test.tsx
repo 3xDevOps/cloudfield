@@ -12,7 +12,7 @@ import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { useSignInDialog } from '@/store/sign-in-dialog'
 import type { AgentLogin } from '@/lib/types'
-import { agentInfo, serverInfo } from '@/test/fixtures'
+import { agentInfo, serverInfo, updateStatus } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 import { StubSocket } from '@/test/stub-socket'
 
@@ -95,6 +95,19 @@ describe('agents page', () => {
     expect(within(more[0]).getByLabelText('Supports Standard only')).toBeDefined()
     expect(within(more[0]).getByRole('button', { name: 'Set up myagent' })).toBeDefined()
     expect(within(more[0]).queryByRole('combobox')).toBeNull()
+  })
+
+  it('gives the local install command before the first install on a list-only gateway', async () => {
+    useStore.setState({
+      capabilities: { gateway: 'remote', methods: ['agent.list'], ws: [] },
+      update: updateStatus({ update_command: 'cfd update' }),
+    })
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ installed: false })])
+    mount()
+    await screen.findByRole('heading', { name: /Available agents/ })
+    expect(screen.queryByRole('button', { name: /Set up/ })).toBeNull()
+    expect(screen.getByText('cfd agent add <name>')).toBeDefined()
+    expect(screen.queryByText('Install a coding CLI once for all workspaces.')).toBeNull()
   })
 
   it('keeps setup visible before the first install and returns focus inside More agents', async () => {
