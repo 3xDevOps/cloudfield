@@ -1,20 +1,25 @@
 import { type ComponentProps, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { LoginList, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
-import { AgentList } from '@/components/agents/agent-list'
+import { AgentList, usable } from '@/components/agents/agent-list'
+import { useLoginUsage } from '@/components/agents/agent-usage'
+import { RemainingMeters } from '@/components/agents/remaining-meters'
+import { savedCodexKind } from '@/components/agents/codex-login'
+import { useClock } from '@/lib/clock'
+import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { modes } from '@/components/launch/modes'
-import { ArrowDown, ArrowLeft, ArrowRightLeft, Bot, Columns2, Plus } from '@/components/icons'
+import { ArrowDown, ArrowLeft, ArrowRightLeft, Bot, Columns2, Gauge, Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -62,7 +67,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   )
 }
 
-function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
+function AgentRows({ agents, headline, ...actions }: ComponentProps<typeof AgentList> & { headline: string }) {
   const installHint = actions.installCli && 'This gateway cannot install agents. Use the CLI on your computer.'
   const installed = agents.filter((agent) => agent.installed === true)
   const more = agents.filter((agent) => agent.installed !== true)
@@ -70,8 +75,7 @@ function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
     <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <SectionLabel as="h2" className="flex items-center gap-1.5">
-          {installed.length ? 'Installed' : 'Available agents'}{' '}
-          <CountBadge>{installed.length || more.length}</CountBadge>
+          {installed.length ? headline : <>Available agents <CountBadge>{more.length}</CountBadge></>}
         </SectionLabel>
         <span className="text-ui-sm text-muted">
           {installed.length ? 'Available in all workspaces' : installHint || 'Install a coding CLI once for all workspaces.'}
@@ -100,6 +104,7 @@ function AgentRows({ agents, ...actions }: ComponentProps<typeof AgentList>) {
 function AgentsSkeleton() {
   return (
     <div role="status" aria-label="Loading agents">
+      <h2 className="mb-4 text-title">Loading agents</h2>
       <InsetList>
         {['w-32', 'w-24', 'w-28'].map((width) => (
           <InsetListItem key={width}>
@@ -115,14 +120,18 @@ function AgentsSkeleton() {
   )
 }
 
-function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
+function AgentsRoute(props: RouteProps & { client?: Api }) {
+  const identity = useStore((s) => s.identityKey)
+  return <AgentsPage key={identity} client={props.client ?? api} />
+}
+
+function AgentsPage({ client }: { client: Api }) {
   const caps = useCapability()
   const { agents, error, reload } = useAgentList(client, true)
   useLaunchDefaultsRead(client)
   const [screen, setScreen] = useState('')
   const [focus, setFocus] = useState<{ name: string; identity: string | null; waitForInstall: boolean } | null>(null)
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
-  const [compare, setCompare] = useState(false)
   const [removing, setRemoving] = useState<AgentInfo | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const loginsHeading = useRef<HTMLHeadingElement>(null)
@@ -178,17 +187,45 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => {
-    if (settingUp) setFocus({ name: settingUp.name, identity, waitForInstall: false })
+    if (settingUp || screen === addScreen) setFocus({ name: screen, identity, waitForInstall: false })
     setScreen('')
   }
   // Done returns before agent.list moves the new installation out of More agents.
   const returnFocusTo = focus && focus.identity === identity && (!focus.waitForInstall || installed?.some((agent) => agent.name === focus.name))
     ? focus.name : undefined
   useEffect(() => {
+    if (returnFocusTo === addScreen) addButton.current?.focus()
     if (focus && (returnFocusTo || error || screen || focus.identity !== identity)) setFocus(null)
   }, [focus, returnFocusTo, error, screen, identity])
 
   const loginList = shown && logins.logins
+  const edits = useLoginEdits(logins.logins, logins.reload)
+  useClock()
+  const now = Date.now()
+  const codex = installed?.find((agent) => agent.name === 'codex' && agent.source === 'shipped')
+  const readUsage = caps.hasMethod('account.usage') && !dialogOpen && (!claude || !loginsServer || !!logins.logins || !!logins.error)
+  const readDefault = (claude?.source === 'shipped' && claude.login_found && !claude.login_problem)
+    || (codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key')
+  const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault)
+  const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
+  const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && limitWords(usage.default?.provider, now)
+  const limits = loginList ? loginList.flatMap((login) => {
+    const limit = limitWords(usage[login.id]?.provider, now)
+    return limit ? [`${login.name} · ${limit}`] : []
+  }) : defaultLimit ? [defaultLimit] : []
+  const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
+  const codexLimit = codexProvider?.status === 'ok' && currentWindows(codexProvider, now).find((window) => window.used_percent >= 95)
+  const automaticOff = loginList && !loginList.some((login) => login.automatic)
+  const agentLogins = (agent: AgentInfo) => agent === claude ? logins.logins ?? undefined : undefined
+  const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), logins.addedRefused)
+  const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && codexLimit)
+    || (agent === claude && (limits.length || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
+  const need = issues.every(needsSignIn) ? 'sign-in' : 'attention'
+  const readyCount = (installed?.length ?? 0) - issues.length
+  const readyText = readyCount && caps.hasMethod('run.launch') ? `${readyCount} ready to run` : ''
+  const headline = signIn ? 'Sign-in in progress' : issues.length
+    ? [readyText, `${issues.length} ${issues.length === 1 ? 'needs' : 'need'} ${need}`].filter(Boolean).join(' · ')
+    : readyText || 'Installed'
   const readError = logins.error && (
     <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
       Logins not read: <span className="font-code">{logins.error}</span>
@@ -221,6 +258,39 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
     state.openPaletteDialog('launch')
   }
 
+  const notices = (
+    <>
+      {signIn && loginsServer && (
+        <RunningSignIn
+          signIn={signIn}
+          client={client}
+          agent={loginAgent}
+          onReturn={() => openSignIn({ agent: loginAgent, mode: 'add', login: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null, console: !!signIn.console })}
+          onCancelled={() => void logins.reload()}
+        />
+      )}
+      {!loginList && readError}
+      {logins.addedRefused && (
+        <span id={addedRefusedID} className="text-ui-sm wrap-anywhere text-muted">Added logins cannot run on this server: <span className="font-code">{logins.addedRefused}</span></span>
+      )}
+    </>
+  )
+  const summary = (agent: AgentInfo) => {
+    if (agent !== claude && agent !== codex) return null
+    const kind = savedCodexKind(agent)
+    const provider = agent === codex ? codexProvider : usage[first ? first.id : 'default']?.provider
+    const windows = currentWindows(provider, now).filter((window) => agent === codex || window.id === 'five_hour' || window.id === 'seven_day')
+    const showUsage = provider?.status === 'ok' && windows.length > 0 && kind !== 'API key'
+      && (agent === claude && loginList ? !!first : agent.login_found && !agent.login_problem)
+    return (
+      <>
+        {showUsage && <RemainingMeters label={label(agent)} windows={windows} now={now} />}
+        {(agent === claude ? limits : codexLimit ? [`At its limit (${codexLimit.label})`] : []).map((limit) => (
+          <span key={limit} className="flex items-center gap-2 text-ui-sm wrap-anywhere text-state-needs-you"><Gauge className="size-4 shrink-0" />{limit}</span>
+        ))}
+      </>
+    )
+  }
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <ViewHeader
@@ -228,7 +298,18 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
         actions={screen
           ? <Button size="sm" variant="ghost" onClick={close}><ArrowLeft />All agents</Button>
           : <>
-              <Button size="sm" variant="secondary" onClick={() => setCompare(true)}><Columns2 />Compare modes</Button>
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="secondary"><Columns2 />Compare modes</Button>
+                </DialogTrigger>
+                <DialogContent className="sm:max-w-3xl">
+                  <DialogHeader>
+                    <DialogTitle>Standard or Enhanced</DialogTitle>
+                    <DialogDescription>Two ways a session can show the same agent. You pick one per session; the default is set per agent.</DialogDescription>
+                  </DialogHeader>
+                  <ModeOverview />
+                </DialogContent>
+              </Dialog>
               {caps.hasMethod('agent.register') && (
                 <Button ref={addButton} size="sm" variant="secondary" onClick={() => setScreen(addScreen)}><Plus />Add agent…</Button>
               )}
@@ -252,7 +333,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
             <>
               {loading && <AgentsSkeleton />}
               {error && (
-                <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={reload}>Retry</Button>}>
+                <Callout tone="failed" role="alert" title="Agents could not be loaded" actions={<Button size="sm" variant="secondary" onClick={reload}>Retry</Button>}>
                   {error}
                 </Callout>
               )}
@@ -263,6 +344,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
               )}
               {agents && agents.length > 0 && (
                 <AgentRows
+                  headline={headline}
                   agents={agents}
                   canInstall={canInstall}
                   installCli={canInstall ? undefined : cli}
@@ -299,30 +381,17 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                     )
                   }}
                   primary={primary}
-                  logins={(agent) => (agent.name === loginAgent ? logins.logins ?? undefined : undefined)}
-                  below={(agent) => agent.name === loginAgent && (
-                    <>
-                      {signIn && loginsServer && (
-                        <RunningSignIn
-                          signIn={signIn}
-                          client={client}
-                          agent={loginAgent}
-                          onReturn={() => openSignIn({ agent: loginAgent, mode: 'add', login: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null, console: !!signIn.console })}
-                          onCancelled={() => void logins.reload()}
-                        />
-                      )}
-                      {!loginList && readError}
-                      {logins.addedRefused && (
-                        <span id={addedRefusedID} className="text-ui-sm wrap-anywhere text-muted">Added logins cannot run on this server: <span className="font-code">{logins.addedRefused}</span></span>
-                      )}
-                    </>
-                  )}
+                  logins={agentLogins}
+                  addedRefused={logins.addedRefused}
+                  below={(agent) => <>{summary(agent)}{agent.name === loginAgent && notices}</>}
                   returnFocusTo={returnFocusTo}
                 />
               )}
               {claude && loginList && (
                 <LoginList
-                  key={identity}
+                  edits={edits}
+                  firstAutomatic={first ? first.id : undefined}
+                  usage={usage}
                   headingRef={loginsHeading}
                   logins={loginList}
                   readError={readError}
@@ -352,15 +421,6 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
         </PageBody>
       </div>
       {removing && <RemoveAgent agent={removing} client={client} onRemoved={reload} focusAfterRemoval={() => focusAfterRemoval(removing)} onClose={() => setRemoving(null)} />}
-      <Dialog open={compare} onOpenChange={setCompare}>
-        <DialogContent className="sm:max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>Standard or Enhanced</DialogTitle>
-            <DialogDescription>Two ways a session can show the same agent. You pick one per session; the default is set per agent.</DialogDescription>
-          </DialogHeader>
-          <ModeOverview />
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

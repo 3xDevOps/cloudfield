@@ -47,7 +47,7 @@ export function AgentExtras({
         <Extra title="Git identity" summary="The author of your agents' commits">
           <p className="text-ui text-text">
             Your agents commit as the name and email in your Profile.{' '}
-            <Button variant="link" onClick={() => setProfile(true)}>Set it in Profile</Button>
+            <Button variant="link" className="coarse:min-h-11" onClick={() => setProfile(true)}>Set it in Profile</Button>
           </p>
           <ProfileDialog open={profile} onOpenChange={setProfile} client={client} />
         </Extra>

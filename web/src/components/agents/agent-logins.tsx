@@ -19,19 +19,22 @@ import {
 import type { Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
-import type { AgentLogin, AgentLoginListResult, Member, UsageProvider } from '@/lib/types'
-import { currentWindows, limitWords, UsageMeters } from '@/routes/settings/usage'
+import { useReturnFocus } from '@/lib/hooks'
+import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
+import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
+import type { Usage } from './agent-usage'
+import { RemainingMeters } from './remaining-meters'
 
 /** Only Claude Code has added logins. */
 export const loginAgent = 'claude'
 
 const loginsGuide = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins'
 
-export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare' | 'accountUsage'>
+export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare'>
 
 /** The signed-in member's logins, running sign-in and remembered share choice: a read made for another identity never shows. */
 export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean) {
@@ -74,6 +77,10 @@ export function kindWords(login: AgentLogin): string {
   if (login.kind === 'console') return 'Console'
   if (login.kind === 'api_key') return 'API key'
   return 'No login found'
+}
+
+export function firstAutomaticLogin(logins: AgentLogin[], defaultBlocked?: boolean, addedRefused?: string | null) {
+  return logins.find((login) => login.automatic && login.kind && !(login.id === 'default' ? defaultBlocked : addedRefused || login.problem))
 }
 
 export function names(members: Member[]): string {
@@ -129,25 +136,6 @@ function Pending({ label }: { label: string }) {
   return <span role="status" className="text-ui-sm text-muted">{late ? stillWaiting : label}</span>
 }
 
-type Usage = { provider?: UsageProvider; error?: string }
-
-function useLoginUsage(client: Pick<Api, 'accountUsage'>, logins: AgentLogin[]): Record<string, Usage> {
-  const [usage, setUsage] = useState<Record<string, Usage>>({})
-  // Sorted, so a reorder reads nothing again.
-  const ids = logins.map((login) => login.id).sort().join(' ')
-  useEffect(() => {
-    let live = true
-    for (const id of ids.split(' ')) {
-      client.accountUsage(id === 'default' ? {} : { login: id }).then(
-        (result) => live && setUsage((current) => ({ ...current, [id]: { provider: result.providers.find((p) => p.provider === loginAgent) } })),
-        (err: unknown) => live && setUsage((current) => ({ ...current, [id]: { error: message(err) } })),
-      )
-    }
-    return () => { live = false }
-  }, [client, ids])
-  return usage
-}
-
 function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: AgentLogin; client: LoginsClient; onDone: () => void; onFailed: () => void; onCancel: () => void }) {
   const [name, setName] = useState(login.name)
   const [busy, setBusy] = useState(false)
@@ -187,6 +175,7 @@ const teammateSessions = "of your teammates' sessions"
 
 export function RemoveLogin({ login, client, onChanged, onClose }: { login: AgentLogin; client: LoginsClient; onChanged: () => void; onClose: () => void }) {
   const navigate = useStore((s) => s.navigate)
+  const returnFocus = useReturnFocus()
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
@@ -198,7 +187,7 @@ export function RemoveLogin({ login, client, onChanged, onClose }: { login: Agen
   const who = [login.email, login.organization_name].filter(Boolean).join(' · ')
   return (
     <AlertDialog open onOpenChange={() => !busy && onClose()}>
-      <AlertDialogContent>
+      <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle className="break-words">Remove the login “{login.name}”?</AlertDialogTitle>
           <AlertDialogDescription className="break-words">
@@ -250,7 +239,7 @@ export function RemoveLogin({ login, client, onChanged, onClose }: { login: Agen
 }
 
 /** A login's switch; `detail` says what it does for this login, and `disabled` why it cannot be changed, in its place. */
-export function SwitchRow({ label, detail, disabled, checked, pending = false, onChange }: { label: string; detail?: string; disabled?: string; checked: boolean; pending?: boolean; onChange: (on: boolean) => void }) {
+export function SwitchRow({ label, loginName, detail, disabled, checked, pending = false, onChange }: { label: string; loginName?: string; detail?: string; disabled?: string; checked: boolean; pending?: boolean; onChange: (on: boolean) => void }) {
   const id = useId()
   const said = disabled ?? detail
   return (
@@ -265,6 +254,7 @@ export function SwitchRow({ label, detail, disabled, checked, pending = false, o
           id={id}
           checked={checked}
           disabled={disabled !== undefined}
+          aria-label={loginName ? `${label}, ${loginName}` : undefined}
           aria-disabled={pending || undefined}
           aria-describedby={said ? `${id}-detail` : undefined}
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 disabled:border-icon-faint disabled:bg-icon-faint/40 disabled:data-[state=checked]:border-icon-faint disabled:data-[state=checked]:bg-icon-faint/40 disabled:*:bg-icon-faint disabled:*:data-[state=checked]:bg-icon-faint"
@@ -385,9 +375,10 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {renaming ?? (
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="min-w-0 text-ui font-medium text-text">{login.name}</span>
-              <span className="text-ui-sm text-muted">{kindWords(login)}{firstAutomatic && ' · tried first'}</span>
+              <span className="text-ui-sm text-muted">{kindWords(login)}</span>
+              {firstAutomatic && <span className="text-ui-sm text-state-done">Tried first</span>}
               <LoginPerUseBadge login={login} />
-              {limit && <span className="inline-flex items-center gap-1 text-ui-sm text-state-needs-you"><Gauge aria-hidden className="size-3.5 shrink-0" />{limit}</span>}
+              {limit && <span className="inline-flex items-center gap-1 text-ui-sm text-state-needs-you"><Gauge aria-hidden className="size-3.5 shrink-0" />{login.name} · {limit}</span>}
             </span>
           )}
         </div>
@@ -416,15 +407,15 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           )}
         </div>
         <div className="col-span-2 flex min-w-0 flex-col coarse:pr-3.5 [&_[data-slot=switch]]:after:absolute pointer-fine:[&_[data-slot=switch]]:after:-inset-1.75 coarse:[&_[data-slot=switch]]:after:-inset-y-3.75 @2xl:col-span-1 @2xl:col-start-3 @2xl:row-span-3 @2xl:row-start-1">
-          <SwitchRow label="Automatic" detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
-          <SwitchRow label="Use for shares" detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
+          <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
+          <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
         </div>
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="col-span-2 min-w-0">
             {perUseWindows && <span className="text-ui-sm text-muted">No usage windows</span>}
             {usageError && <span className="text-ui-sm text-muted">Usage not read: <span className="font-code">{usageError}</span></span>}
             {staleError && <span className="text-ui-sm text-muted">Last read, not current: <span className="font-code">{staleError}</span></span>}
-            {windows.length > 0 && <UsageMeters label={`Login ${login.name}`} windows={windows} now={now} days />}
+            {windows.length > 0 && <RemainingMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
           </div>
         )}
       </div>
@@ -432,12 +423,27 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   )
 }
 
+// An order can commit even when its refresh fails. Closing the panel must not unlock a stale order.
+export function useLoginEdits(logins: AgentLogin[] | null, onChanged: () => Promise<boolean>) {
+  const controls = useLoginControls(onChanged)
+  const [unread, setUnread] = useState(false)
+  const [shown, setShown] = useState(logins)
+  if (shown !== logins) {
+    setShown(logins)
+    setUnread(false)
+  }
+  return { ...controls, unread, setUnread }
+}
+
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ headingRef, readError, addLogin, logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ headingRef, readError, addLogin, logins, usage, edits, firstAutomatic, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
   headingRef?: Ref<HTMLHeadingElement>
   readError?: ReactNode
   addLogin?: ReactNode
   logins: AgentLogin[]
+  usage: Record<string, Usage>
+  edits: ReturnType<typeof useLoginEdits>
+  firstAutomatic?: string
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
   /** Whom the account is shared with; null until `account.list` answers. */
@@ -451,25 +457,16 @@ export function LoginList({ headingRef, readError, addLogin, logins, defaultProb
   /** The id of the line saying why the server refuses added logins, when it does. */
   addedRefusedBy?: string
 }) {
-  const usage = useLoginUsage(client, logins)
   const cli = useCommandName()
   useClock()
-  const { pending, error, act } = useLoginControls(onChanged)
+  const { pending, error, act, unread, setUnread } = edits
   const [renaming, setRenaming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<AgentLogin | null>(null)
-  // The read after an order call failed, so the order shown may not be the server's until another list lands.
-  const [unread, setUnread] = useState(false)
-  const [shown, setShown] = useState(logins)
-  if (shown !== logins) {
-    setShown(logins)
-    setUnread(false)
-  }
   const move = (index: number, by: number) => {
     const ids = logins.map((login) => login.id)
     ;[ids[index], ids[index + by]] = [ids[index + by], ids[index]]
     act('order', logins[index]!.id, client.agentLoginOrder(loginAgent, ids), () => onChanged().then((landed) => setUnread(!landed)))
   }
-  const firstAutomatic = logins.find((login) => login.automatic)?.id
   // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
   return (

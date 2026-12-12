@@ -1,12 +1,13 @@
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps } from 'react'
-import { LoginList, useAgentLogins } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import type { Api } from '@/lib/api'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { useStore } from '@/store'
 import { alice, bob, fakeApi } from '@/test/fixtures'
 import { stillWaiting } from '@/store/optimistic'
+import { useLoginUsage } from './agent-usage'
 
 const logins: AgentLogin[] = [
   { id: 'default', name: 'default', kind: 'subscription', plan: 'max', email: 'alice@example.test', organization_name: 'Alice personal', automatic: true, shared: true, position: 0 },
@@ -14,10 +15,16 @@ const logins: AgentLogin[] = [
   { id: 'lgn-console0001', name: 'console', kind: 'console', email: 'alice@example.test', organization_name: 'Alice API', per_use: true, automatic: false, shared: true, position: 2 },
 ]
 
+function LoginsWithUsage(props: Omit<ComponentProps<typeof LoginList>, 'usage' | 'client' | 'edits'> & { client: Api }) {
+  const usage = useLoginUsage(props.client, props.logins)
+  const edits = useLoginEdits(props.logins, props.onChanged)
+  return <LoginList {...props} usage={usage} edits={edits} firstAutomatic={props.firstAutomatic ?? firstAutomaticLogin(props.logins)?.id} />
+}
+
 function show(over: Parameters<typeof fakeApi>[0] = {}, sharedWith: Member[] | null = [bob]) {
   const client = fakeApi(over)
   const onChanged = vi.fn(async () => true)
-  render(<LoginList logins={logins} sharedWith={sharedWith} client={client} onChanged={onChanged} />)
+  render(<LoginsWithUsage logins={logins} sharedWith={sharedWith} client={client} onChanged={onChanged} />)
   return { client, onChanged }
 }
 
@@ -36,11 +43,12 @@ describe('login list', () => {
     expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['Login default', 'Login work', 'Login console'])
 
     expect(items.map((item) => item.textContent?.charAt(0))).toEqual(['1', '2', '3'])
-    expect(within(row('default')).getByText('Subscription · max · tried first').dataset.slot).toBeUndefined()
-    expect(row('work').textContent).not.toContain('tried first')
+    expect(within(row('default')).getByText('Subscription · max')).toBeDefined()
+    expect(within(row('default')).getByText('Tried first')).toBeDefined()
+    expect(row('work').textContent).not.toContain('Tried first')
     expect(row('default').textContent).toContain('alice@example.test · Alice personal')
     expect(row('default').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too.`)
-    expect(await within(row('default')).findByRole('progressbar', { name: 'Login default 5-hour usage' })).toBeDefined()
+    expect(await within(row('default')).findByRole('meter', { name: 'Login default 5-hour left', value: { now: 58 } })).toBeDefined()
     expect(row('work').textContent).not.toContain('Sessions of')
     expect(row('work').textContent).not.toContain('your sessions')
     expect(within(row('work')).queryByText('Billed per use')).toBeNull()
@@ -69,6 +77,14 @@ describe('login list', () => {
     expect(screen.getByText('Your account is not shared with anyone.', { exact: false })).toBeDefined()
   })
 
+  it('marks the first automatic login that can sign in and preserves each refusal', () => {
+    const list = [logins[0]!, { ...logins[1]!, problem: 'Claude OAuth access token is expired' }, { ...logins[2]!, automatic: true }]
+    render(<LoginsWithUsage logins={list} defaultProblem="Signed out" firstAutomatic={firstAutomaticLogin(list, true)?.id} sharedWith={[]} client={fakeApi()} onChanged={async () => true} />)
+    expect(row('default').textContent).toContain('Signed out')
+    expect(row('work').textContent).toContain('Claude OAuth access token is expired')
+    expect(row('console').contains(screen.getByText('Tried first'))).toBe(true)
+  })
+
   it('sends the whole order, Automatic and a rename, then reads the list again', async () => {
     const user = userEvent.setup()
     const { client, onChanged } = show({
@@ -80,7 +96,7 @@ describe('login list', () => {
     expect(client.agentLoginOrder).toHaveBeenCalledWith('claude', ['default', 'lgn-console0001', 'lgn-work0000001'])
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
 
-    await user.click(within(row('console')).getByRole('switch', { name: 'Automatic' }))
+    await user.click(screen.getByRole('switch', { name: 'Automatic, console' }))
     expect(client.agentLoginAutomatic).toHaveBeenCalledWith('claude', 'lgn-console0001', true)
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
 
@@ -118,7 +134,7 @@ describe('login list', () => {
     const client = fakeApi({
       agentLoginOrder: vi.fn<Api['agentLoginOrder']>().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('login_ids must name each of your logins once, default included')),
     })
-    render(<LoginList logins={logins} sharedWith={[]} client={client} onChanged={onChanged} />)
+    render(<LoginsWithUsage logins={logins} sharedWith={[]} client={client} onChanged={onChanged} />)
     await user.click(within(row('default')).getByRole('button', { name: 'Move default down' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     expect(within(row('work')).getByRole('button', { name: 'Move work down' })).toHaveProperty('disabled', true)
@@ -141,7 +157,7 @@ describe('login list', () => {
       })),
     })
     expect(await within(row('default')).findByText(/At its limit/)).toBeDefined()
-    expect(await within(row('work')).findByText('20% used')).toBeDefined()
+    expect(await within(row('work')).findByRole('meter', { name: 'Login work 5 hours left', value: { now: 80 } })).toBeDefined()
     const guide = screen.getByRole('region', { name: 'Claude Code logins' }).textContent
     expect(guide).toContain('At launch')
     expect(guide).toContain('only with fallback enabled and a recognized usage-limit response')
@@ -161,8 +177,8 @@ describe('login list', () => {
         providers: [{ provider: 'claude' as const, status: 'ok' as const, windows: windows[params.login ?? 'default'] ?? [], checked_at: at(0) }],
       })),
     })
-    expect(await within(row('work')).findByText('At its limit (7 days) · resets in 1d 16h')).toBeDefined()
-    expect(await within(row('default')).findByText('58% used · resets in 3d 18h')).toBeDefined()
+    expect(await within(row('work')).findByText('work · At its limit (7 days) · resets in 1d 16h')).toBeDefined()
+    expect(await within(row('default')).findByText('resets in 3d 18h')).toBeDefined()
     expect(row('default').textContent).not.toContain('At its limit')
     expect(row('console').textContent).not.toContain('At its limit')
   })
@@ -180,8 +196,8 @@ describe('login list', () => {
         providers: [{ provider: 'claude' as const, checked_at: resets, error: 'claude usage: 429 Too Many Requests', ...(usage[params.login ?? 'default'] ?? { status: 'ok' as const, windows: [] }) }],
       })),
     })
-    expect(await within(row('default')).findByRole('progressbar', { name: 'Login default 7 days (Opus) usage' })).toBeDefined()
-    expect(await within(row('work')).findByRole('progressbar', { name: 'Login work 5 hours usage' })).toBeDefined()
+    expect(await within(row('default')).findByRole('meter', { name: 'Login default 7 days (Opus) left' })).toBeDefined()
+    expect(await within(row('work')).findByRole('meter', { name: 'Login work 5 hours left' })).toBeDefined()
     expect(row('default').textContent).not.toContain('At its limit')
     expect(row('work').textContent).not.toContain('At its limit')
   })
@@ -191,11 +207,11 @@ describe('login list', () => {
     const refusal = 'you have no login "lgn-work0000001"'
     const share = vi.fn<Api['agentLoginShare']>().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error(refusal))
     const { client, onChanged } = show({ agentLoginShare: share })
-    expect(within(row('work')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    expect(screen.getByRole('switch', { name: 'Use for shares, work' }).getAttribute('aria-checked')).toBe('false')
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect(client.agentLoginShare).toHaveBeenCalledWith('claude', 'lgn-work0000001', true)
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
-    await user.click(within(row('default')).getByRole('switch', { name: 'Use for shares' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, default' }))
     expect(client.agentLoginShare).toHaveBeenLastCalledWith('claude', 'default', false)
     expect((await screen.findByRole('alert')).textContent).toBe(refusal)
     expect(onChanged).toHaveBeenCalledTimes(2)
@@ -222,31 +238,45 @@ describe('login list', () => {
 
   it('says sessions can move onto a login billed per use and whom that charges, and whose sessions it serves', () => {
     const client = fakeApi()
-    const { unmount } = render(<LoginList logins={logins.map((login) => ({ ...login, automatic: true }))} sharedWith={[]} client={client} onChanged={async () => true} />)
+    const { unmount } = render(<LoginsWithUsage logins={logins.map((login) => ({ ...login, automatic: true }))} sharedWith={[]} client={client} onChanged={async () => true} />)
     expect(row('console').textContent).toContain('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
     expect(row('work').textContent).not.toContain('Sessions can move here')
     unmount()
 
     const carol = { ...bob, id: 'member-carol', display_name: 'Carol' }
     const shared = logins.map((login) => ({ ...login, automatic: true }))
-    const { unmount: again } = render(<LoginList logins={shared} sharedWith={[bob, carol]} client={client} onChanged={async () => true} />)
+    const { unmount: again } = render(<LoginsWithUsage logins={shared} sharedWith={[bob, carol]} client={client} onChanged={async () => true} />)
     expect(row('console').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name} and Carol) can run on this login too, charged per use to Alice API.`)
     expect(row('default').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name} and Carol) can run on this login too.`)
     expect(row('default').textContent).not.toContain('charged')
     again()
 
-    render(<LoginList logins={shared.map((login) => ({ ...login, organization_name: undefined }))} sharedWith={[bob]} client={client} onChanged={async () => true} />)
+    render(<LoginsWithUsage logins={shared.map((login) => ({ ...login, organization_name: undefined }))} sharedWith={[bob]} client={client} onChanged={async () => true} />)
     expect(row('console').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to login console.`)
     expect(within(row('console')).getByTitle('Billed per use to login console')).toBeDefined()
   })
 
-  it('associates the billing and sharing details with their switches at every width', () => {
+  it('names each switch by login and keeps its billing or sharing description', async () => {
     const client = fakeApi()
     const shared = logins.map((login) => ({ ...login, automatic: true }))
-    const describedBy = (name: string) => within(row('console')).getByRole('switch', { name }).getAttribute('aria-describedby')
-    render(<LoginList logins={shared} sharedWith={[bob]} client={client} onChanged={async () => true} />)
-    expect(document.getElementById(describedBy('Automatic')!)!.textContent).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
-    expect(document.getElementById(describedBy('Use for shares')!)!.textContent).toBe(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to Alice API.`)
+    render(<LoginsWithUsage logins={shared} sharedWith={[bob]} client={client} onChanged={async () => true} />)
+    expect(await screen.findByRole('switch', {
+      name: 'Automatic, console',
+      description: 'Sessions can move here when the automatic logins above it run out, charged per use to Alice API.',
+    })).toBeDefined()
+    expect(screen.getByRole('switch', {
+      name: 'Use for shares, console',
+      description: `Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to Alice API.`,
+    })).toBeDefined()
+  })
+
+  it('returns focus to the right login after cancelling removal', async () => {
+    const user = userEvent.setup()
+    show()
+    const remove = screen.getByRole('button', { name: 'Remove work' })
+    await user.click(remove)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(remove))
   })
 
   it('confirms a removal, says Anthropic keeps the sign-in, and shows a refusal verbatim with ways to act on it', async () => {
@@ -279,20 +309,20 @@ describe('login list', () => {
   })
 
   it('claims nothing about shares while whom the account is shared with is unread, and shows why it is', () => {
-    const { unmount } = render(<LoginList logins={logins} sharedWith={null} client={fakeApi()} onChanged={async () => true} />)
+    const { unmount } = render(<LoginsWithUsage logins={logins} sharedWith={null} client={fakeApi()} onChanged={async () => true} />)
     const section = screen.getByRole('region', { name: 'Claude Code logins' })
     expect(section.textContent).not.toContain('not shared')
     expect(section.textContent).not.toContain('Sessions of')
     unmount()
 
-    render(<LoginList logins={logins} sharedWith={null} sharedError="account.list: server unreachable: dial tcp: connection refused" client={fakeApi()} onChanged={async () => true} />)
+    render(<LoginsWithUsage logins={logins} sharedWith={null} sharedError="account.list: server unreachable: dial tcp: connection refused" client={fakeApi()} onChanged={async () => true} />)
     expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).toContain('Whom your account is shared with was not read: account.list: server unreachable: dial tcp: connection refused')
     expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).not.toContain('not shared with anyone')
   })
 
   it('says a share cannot use a default login kept as an API key or a Console profile', () => {
     for (const kind of ['api_key', 'console'] as const) {
-      const { unmount } = render(<LoginList logins={[{ ...logins[0]!, kind, plan: undefined }, logins[1]!]} sharedWith={[bob]} client={fakeApi()} onChanged={async () => true} />)
+      const { unmount } = render(<LoginsWithUsage logins={[{ ...logins[0]!, kind, plan: undefined }, logins[1]!]} sharedWith={[bob]} client={fakeApi()} onChanged={async () => true} />)
       expect(row('default').textContent).toContain('A share cannot use this kind of login.')
       expect(row('default').textContent).not.toContain('Sessions of')
       unmount()
@@ -309,7 +339,7 @@ describe('login list', () => {
     })
     expect(await within(row('default')).findByText('claude usage: 429 Too Many Requests')).toBeDefined()
     expect(row('default').textContent).toContain('Last read, not current: claude usage: 429 Too Many Requests')
-    expect(within(row('default')).getByRole('progressbar', { name: 'Login default 5-hour usage' })).toBeDefined()
+    expect(within(row('default')).getByRole('meter', { name: 'Login default 5-hour left', value: { now: 58 } })).toBeDefined()
   })
 
   it('reads the list again after a refused rename and after a call the server may have run without answering', async () => {
@@ -324,7 +354,7 @@ describe('login list', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect((await screen.findByRole('alert')).textContent).toBe('agent.login.share: server did not answer agent.login.share within 1m0s')
     expect(onChanged).toHaveBeenCalledTimes(2)
   })
@@ -338,36 +368,36 @@ describe('login list', () => {
       agentLoginShare: vi.fn(() => new Promise<unknown>((resolve) => { answer = () => resolve({}) })),
       agentLoginOrder: vi.fn(() => new Promise<unknown>(() => {})),
     })
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect(within(row('work')).getByRole('status').textContent).toBe('Saving…')
     // Locked, it keeps its focus, and a second press sends nothing.
-    expect(document.activeElement).toBe(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'Use for shares, work' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect(client.agentLoginShare).toHaveBeenCalledTimes(1)
-    expect(within(row('work')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-disabled')).toBe('true')
-    expect(within(row('work')).getByRole('switch', { name: 'Automatic' }).getAttribute('aria-disabled')).toBe(null)
-    expect(within(row('default')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Use for shares, work' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('switch', { name: 'Automatic, work' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Use for shares, default' }).getAttribute('aria-disabled')).toBe(null)
     expect(within(row('work')).getByRole('button', { name: 'Move work up' })).toHaveProperty('disabled', false)
     expect(within(row('console')).getByRole('button', { name: 'Remove console' })).toHaveProperty('disabled', false)
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
     expect(within(row('work')).getByRole('status').textContent).toBe(stillWaiting)
     await act(async () => answer())
     expect(within(row('work')).queryByRole('status')).toBeNull()
-    expect(within(row('work')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Use for shares, work' }).getAttribute('aria-disabled')).toBe(null)
 
     await user.click(within(row('console')).getByRole('button', { name: 'Move console up' }))
     expect(client.agentLoginOrder).toHaveBeenCalledWith('claude', ['default', 'lgn-console0001', 'lgn-work0000001'])
     expect(within(row('console')).getByRole('status').textContent).toBe('Moving…')
     expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', true)
-    expect(within(row('default')).getByRole('switch', { name: 'Automatic' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Automatic, default' }).getAttribute('aria-disabled')).toBe(null)
     expect(within(row('work')).getByRole('button', { name: 'Rename work' })).toHaveProperty('disabled', false)
   })
 })
 
 /** A server keeping the logins in the order the calls leave them, read through the page's hook. */
-function ServedLogins({ client }: { client: Parameters<typeof useAgentLogins>[0] & ComponentProps<typeof LoginList>['client'] }) {
+function ServedLogins({ client }: { client: Api }) {
   const { logins: list, reload } = useAgentLogins(client, true)
-  return list ? <LoginList logins={list} sharedWith={[]} client={client} onChanged={reload} /> : null
+  return list ? <LoginsWithUsage logins={list} sharedWith={[]} client={client} onChanged={reload} /> : null
 }
 
 describe('login list against a server', () => {
@@ -429,7 +459,7 @@ describe('login list reads', () => {
     const user = userEvent.setup()
     const named = { ...logins[1]!, name: 'run-abcdefghij' }
     const client = fakeApi({ agentLoginRemove: vi.fn(async () => { throw new Error('login "run-abcdefghij" is in use by your sessions run-7kq2m9x4ab, run-8kq2m9x4ab (end them)') }) })
-    render(<LoginList logins={[logins[0]!, named]} sharedWith={[]} client={client} onChanged={async () => true} />)
+    render(<LoginsWithUsage logins={[logins[0]!, named]} sharedWith={[]} client={client} onChanged={async () => true} />)
     await user.click(screen.getByRole('button', { name: 'Remove run-abcdefghij' }))
     const dialog = screen.getByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }))

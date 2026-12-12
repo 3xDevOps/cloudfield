@@ -8770,12 +8770,14 @@ The **Agents** page (`src/routes/agents/`) and onboarding's Agent step
 share `src/components/agents/`. In the page header **Compare modes** opens
 the Standard and Enhanced cards (`ModeOverview`). **Add agent…** registers
 a custom CLI where the gateway serves `agent.register`. **All agents**
-returns from setup or registration.
+returns from setup or registration. Leaving registration with **Cancel**
+or **All agents** returns focus to **Add agent…**. Closing the comparison
+returns focus to **Compare modes**.
 
 While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
-and **Set up** where available. After the first install, **Installed**
-lists agents across all workspaces. **More agents** previews the remaining
+and **Set up** where available. After the first install, the heading
+counts agents ready to run or needing attention. **More agents** previews the remaining
 names beside a `CountBadge` and expands to show their setup actions.
 If the gateway offers neither `agent.install` nor a terminal socket, both
 catalogs show a command to run on your computer for each uninstalled
@@ -8800,7 +8802,9 @@ ready or **Log in** for setup. With a terminal socket and `login_command`,
 When an added login makes **Run** available, **Sign in again** appears
 beside it only with sign-in support and an explicit `login_problem` on
 the default login. If the default login is simply missing, **Sign in**
-is on its row in the login list when sign-in is available.
+is on its row in the login list when sign-in is available. When the server
+refuses added logins, only the default login can make **Run** available
+on the agent row.
 The first setup action is primary before any install.
 After installation, the first missing login takes priority, then a
 sign-in problem. A running sign-in takes precedence over both.
@@ -8812,6 +8816,12 @@ It opens `RemoveAgent` (`remove-agent.tsx`), a confirmation that says what is
 deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
 member's definition) and what stays; a refusal appears in the open dialog, and
 success reloads the shared agent list, so the launcher's picker updates too.
+
+The overview and list share `account.usage` reads. The overview shows
+the first eligible automatic login before usage is weighed and the
+percentage left in its current 5-hour and 7-day windows. Codex uses the
+provider's window labels. Missing, expired and stale windows supply no
+overview meter. The list retains stale usage with its error.
 
 The main action and **More** precede the default mode and login controls
 in tab order. Those controls wrap below the name when the list is narrower
@@ -8844,7 +8854,10 @@ adds "default login signed out" when `login_blocks_launch` is set and
 any login works. An added login counts when the list reads its kind
 and names no `problem`. **Manage logins** moves focus to **Claude Code
 logins** below the agent list, where `agent-logins.tsx` shows
-`agent.login.list` in priority order. The same **Add login** button appears
+`agent.login.list` in priority order. Each switch's accessible name includes
+the login, for example “Automatic, work” or “Use for shares, work”.
+Cancelling removal returns focus to that login's **Remove** button.
+The same **Add login** button appears
 below the list. The introduction distinguishes launch selection from a
 running session's automatic switch, which requires fallback and a recognized
 usage-limit response. Everything owner-only there, the list and its reads,
@@ -8866,9 +8879,8 @@ an order call until a list read after it lands, since the next move is built
 from the order the server keeps. If that read fails, the arrows stay off
 until **Retry** lands a list. "Logins not read" and **Retry** appear above
 the login list or on the Claude Code row when no list is visible.
-Each login shows its name, kind and plan, "· tried
-first" in the same muted text on the first login with Automatic on (the login a launch that
-names none starts from before usage is weighed), a **Billed per use** badge,
+Each login shows its name, kind and plan, "Tried first" on the
+first eligible automatic login, a **Billed per use** badge,
 and, in the needs-you colour with a gauge icon, "At its limit (<window>) ·
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
@@ -8889,7 +8901,7 @@ The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
 (`agent.login.share`) switches, each a row of its own; and its usage windows
-(`account.usage` with `login`), whose reset reads in days and hours past 24
+(`account.usage` with `login`), which show the percentage left. The reset reads in days and hours past 24
 hours ("resets in 1d 16h"), as the launch dialog's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server
 reports `unsupported`, reads "No usage windows"; any other

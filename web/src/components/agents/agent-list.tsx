@@ -11,9 +11,11 @@ import { StatusDot } from '@/components/ui/status-dot'
 import { cn } from '@/lib/utils'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
-/** An added login that can sign its agent in: one with the kind it read at sign-in and no signed-out problem. */
-function addedLoginFound(logins: AgentLogin[] | undefined): boolean {
-  return logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem) ?? false
+/** An added login can run the agent while its default login cannot. */
+export function usable(agent: AgentInfo, logins?: AgentLogin[] | null, addedRefused?: string | null): boolean {
+  if (ready(agent)) return true
+  if (!agent.installed || addedRefused) return false
+  return !!logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem)
 }
 
 function facts(agent: AgentInfo, logins: AgentLogin[] | undefined, grouped: boolean): string {
@@ -38,6 +40,7 @@ export function AgentList({
   settings,
   below,
   logins,
+  addedRefused,
   returnFocusTo,
   primary,
 }: {
@@ -55,6 +58,7 @@ export function AgentList({
   below?: (agent: AgentInfo) => ReactNode
   /** The agent's logins, where it keeps added ones. */
   logins?: (agent: AgentInfo) => AgentLogin[] | undefined
+  addedRefused?: string | null
   returnFocusTo?: string
   primary?: string
 }) {
@@ -72,9 +76,8 @@ export function AgentList({
         const catalog = settings && !installed
         const showCommand = catalog && installCli && agent.source === 'shipped'
         const shown = logins?.(agent)
-        // Another login that is found can run the agent while the default one cannot.
-        const usable = ready(agent) || (installed && addedLoginFound(shown))
-        const runnable = usable && onRun
+        const available = usable(agent, shown, addedRefused)
+        const runnable = available && onRun
         const removable = onRemove && (agent.source === 'member' || installed)
         const setup = canInstall || (installed && agent.source === 'shipped') ? onSetUp : undefined
         const signIn = onSignIn && installed && agent.login_command ? onSignIn : undefined
@@ -92,7 +95,7 @@ export function AgentList({
               <span className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted', settings && installed && 'flex-nowrap wrap-anywhere', settings && problem && 'text-state-needs-you', catalog && '@3xl/list:order-last @3xl/list:basis-1/2 @3xl/list:pl-3')}>
                 {(!settings || installed) && (
                   <>
-                    <StatusDot tone={problem ? 'needs-you' : usable ? 'done' : 'neutral'} />
+                    <StatusDot tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
                     <span>{facts(agent, shown, !!settings)}</span>
                   </>
                 )}
