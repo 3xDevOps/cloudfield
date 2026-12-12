@@ -15,7 +15,7 @@ const limit = 48
 
 type Group = { date: string; part: number; notes: MemoryItem[] }
 
-export function MemoryTimeline({ items, onOpen }: { items: MemoryItem[]; onOpen: (item: MemoryItem) => void }) {
+export function MemoryTimeline({ items, agents, onOpen }: { items: MemoryItem[]; agents: Record<string, string>; onOpen: (item: MemoryItem) => void }) {
   const top = useRef<HTMLDivElement>(null)
   const [filter, setFilter] = useState('all')
   const [start, setStart] = useState(0)
@@ -94,7 +94,7 @@ export function MemoryTimeline({ items, onOpen }: { items: MemoryItem[]; onOpen:
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
                   <time dateTime={item.created_at} className="tabular-nums">{clock.format(new Date(item.created_at))}</time>
                   <span className={cn(item.kind === 'decision' && 'font-medium text-text')}>{kindLabel[item.kind]}</span>
-                  <span className="min-w-0 truncate">{sourceLabel[item.source]} · <Byline item={item} agents={{}} /></span>
+                  <span className="min-w-0 truncate">{sourceLabel[item.source]} · <Byline item={item} agents={agents} /></span>
                   {past && <Badge tone="closed">Superseded</Badge>}
                   {item.run_id && <CardControls className="max-w-full"><RunLink id={item.run_id} className="block min-w-0 shrink truncate" /></CardControls>}
                   {item.pr_url && <CardControls><PRLink item={item} className="truncate" /></CardControls>}

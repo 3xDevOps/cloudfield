@@ -72,3 +72,14 @@ it('hides a pin in the session panel during Undo and restores it without sending
   expect(await screen.findByRole('button', pin)).toBeDefined()
   expect(client.memoryRm).not.toHaveBeenCalled()
 })
+
+it('preserves a replacement draft when another session is deleted', async () => {
+  seedMemory()
+  const client = fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })) })
+  render(<MemoryRoute params={{}} client={client} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }))
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Still writing this note' } })
+  await act(async () => useStore.getState().noteReachChange())
+  await screen.findByRole('list', { name: 'Notes' })
+  expect(screen.getByDisplayValue('Still writing this note')).toBeDefined()
+})

@@ -12,12 +12,13 @@ type Snapshot = { items: MemoryItem[]; partial: boolean }
 
 // Mounted only for Map and Timeline, keyed by workspace. Finish a pass before
 // starting another so frequent memory.change events cannot starve the view.
-export function MemoryHistory({ client, workspaceID, revision, hidden, view, initialKind, onOpen }: {
+export function MemoryHistory({ client, workspaceID, revision, hidden, view, agents, initialKind, onOpen }: {
   client: Api
   workspaceID: string
   revision: Listing | null
   hidden: ReadonlySet<string>
   view: 'map' | 'timeline'
+  agents: Record<string, string>
   initialKind?: MemoryKind
   onOpen: (item: MemoryItem) => void
 }) {
@@ -25,8 +26,13 @@ export function MemoryHistory({ client, workspaceID, revision, hidden, view, ini
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const refresh = useRef<() => void>(undefined)
+  const checking = !revision
 
   useEffect(() => {
+    if (checking) {
+      setSnapshot(undefined)
+      return
+    }
     let stopped = false
     let reading = false
     let queued = false
@@ -62,18 +68,22 @@ export function MemoryHistory({ client, workspaceID, revision, hidden, view, ini
     }
     refresh.current = () => void read()
     return () => { stopped = true }
-  }, [client, workspaceID])
+  }, [client, workspaceID, checking])
 
-  useEffect(() => { refresh.current?.() }, [client, workspaceID, revision, retry])
-  const items = useMemo(() => snapshot?.items.filter((note) => !hidden.has(note.id)), [snapshot, hidden])
+  useEffect(() => {
+    if (revision) refresh.current?.()
+  }, [client, workspaceID, revision, retry])
+  const items = useMemo(() => checking ? undefined : snapshot?.items.filter((note) => !hidden.has(note.id)), [checking, snapshot, hidden])
   if (error) return <FailureCallout error={error} onRetry={() => setRetry((n) => n + 1)} />
-  if (!items) return <p role="status" className="py-6 text-center text-ui text-muted">Reading workspace notes…</p>
   return (
     <>
-      {snapshot?.partial && <Callout tone="neutral" className="my-3">This server only returned the newest {listLimit} notes. Update the server to explore the full history.</Callout>}
-      {view === 'map'
-        ? <Atlas items={items} initialKind={initialKind} onOpen={onOpen} />
-        : <MemoryTimeline items={items} onOpen={onOpen} />}
+      {!items && <p role="status" className="py-6 text-center text-ui text-muted">Reading workspace notes…</p>}
+      <div hidden={!items}>
+        {snapshot?.partial && <Callout tone="neutral" className="my-3">This server only returned the newest {listLimit} notes. Update the server to explore the full history.</Callout>}
+        {view === 'map'
+          ? <Atlas items={items ?? []} initialKind={initialKind} onOpen={onOpen} />
+          : <MemoryTimeline items={items ?? []} agents={agents} onOpen={onOpen} />}
+      </div>
     </>
   )
 }

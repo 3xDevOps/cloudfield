@@ -126,7 +126,10 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
         clearTimeout(briefTimer)
         briefTimer = setTimeout(readBrief, changeDelay)
       }
-      if (s.memoryChanges[workspaceID] === previous.memoryChanges[workspaceID] && s.prSeq === previous.prSeq) return
+      const changedPR = s.prSeq !== previous.prSeq && Object.keys(s.prSeq).some((id) =>
+        s.prSeq[id] !== previous.prSeq[id] && (!s.runs[id] || s.runs[id].workspace_id === workspaceID),
+      )
+      if (s.memoryChanges[workspaceID] === previous.memoryChanges[workspaceID] && !changedPR) return
       clearTimeout(briefTimer)
       clearTimeout(timer)
       timer = setTimeout(refresh, changeDelay)

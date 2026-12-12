@@ -86,9 +86,9 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
 
   useLayoutEffect(() => {
     setOpen(null)
-    setDraft((current) => current?.replaces ? null : current)
+    setDraft(null)
     setNotice('')
-  }, [reach, identity])
+  }, [identity])
 
   const listRef = useRef<HTMLDivElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
@@ -138,10 +138,18 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   // search fades the list in, and a few rows arriving in place enter one by one.
   const shown = useRef<{ key: string; ids: Set<string> } | null>(null)
   const reveal = useRef<{ id: string; flash: boolean } | null>(null)
+  // Access checks also run when someone deletes an unrelated session.
+  // Preserve the reader's place while the list reloads without cached rows.
+  const restoreScroll = useRef(0)
+  useLayoutEffect(() => {
+    restoreScroll.current = listRef.current?.scrollTop ?? 0
+  }, [reach])
   useLayoutEffect(() => {
     if (load.kind !== 'ready') return
     const key = [workspaceID, view, load.filter, load.words].join('\n')
     const before = shown.current
+    if (restoreScroll.current && listRef.current && view === 'list') listRef.current.scrollTop = restoreScroll.current
+    restoreScroll.current = 0
     shown.current = { key, ids: new Set(items.map((item) => item.id)) }
     // A note added outside this view is not revealed later, when the viewer moves to one that shows it.
     if (before && before.key !== key) reveal.current = null
@@ -397,9 +405,9 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                             </Overview>
                           ) : <p role="status" className="text-muted">Reading notes…</p>}
                         </div>
-                      ) : notes.all && (
+                      ) : (
                         <MemoryHistory client={client} workspaceID={workspaceID} revision={notes.all} hidden={removal.hidden}
-                          view={view} initialKind={initialKind} onOpen={openNote} />
+                          view={view} agents={agentNames} initialKind={initialKind} onOpen={openNote} />
                       )}
                   </div>
                 )}
