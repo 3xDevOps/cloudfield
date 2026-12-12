@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // v123 rebuilds run_auto_allow to take source steer-lost: every row of an
@@ -82,5 +85,37 @@ func TestSteerLostSourceMigrationFromV122(t *testing.T) {
 	var n int
 	if err := db.db.QueryRow(`SELECT COUNT(*) FROM run_auto_allow WHERE run_id = 'r-off-card'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("rows of a deleted session = %d, %v", n, err)
+	}
+}
+
+func TestAutoAllowMigrationFromV160(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
+	raw := openLegacy(t, path, 160)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, tailnet_login, color, role, created_at)
+			VALUES ('m1', 'Ada', 'ada@example.com', '#e6194b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
+			VALUES ('w1', 'proj', 1, '{}', 'main', '', '');
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('r1', 'w1', 'm1', 'm1', 'm1', 't', 'claude', 'acp', 'running', 'b', 'w', 1);
+		INSERT INTO member_auto_allow (member_id, set_at, source, client) VALUES ('m1', 2, 'card', 'dashboard');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if r, err := db.GetRun(t.Context(), "r1"); err != nil || r.PromptPolicy != "" {
+		t.Fatalf("legacy session = %+v, %v", r, err)
+	}
+	want := AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: AutoAllowRow{On: true, SetBy: "m1",
+		SetAt: time.Unix(0, 2).UTC(), Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}}
+	if got, err := db.RunAutoAllow(t.Context(), "r1"); err != nil || got != want {
+		t.Fatalf("migrated choice = %+v, %v, want %+v", got, err, want)
 	}
 }

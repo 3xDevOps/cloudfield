@@ -29,14 +29,13 @@ func init() {
 const importedDefaultName = "imported"
 
 // signInAgainHere is how a Codex or GitHub sign-in an import leaves out is
-// signed in again here; cloudfield agent login codex signs in with ChatGPT
-// only.
+// signed in again here.
 func signInAgainHere(it protocol.MemberSignInImport) string {
 	switch {
 	case it.Agent == signinfile.GitHub:
 		return "sign in again here: run cloudfield github connect"
 	case it.Kind == "API key":
-		return "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin"
+		return "sign in again here: run cloudfield agent login codex --with-api-key"
 	default:
 		return "sign in again here: run cloudfield agent login codex"
 	}

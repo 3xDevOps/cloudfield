@@ -7,10 +7,11 @@ const (
 	AutoAllowMember  = "member"
 )
 
-// What a person did to make an auto-allow choice, and from which client.
+// Where the auto-allow choice came from. Default has no client.
 // Handoff and SteerLost are the server's own off rows: a handoff, and a
 // choice whose chooser may no longer steer the session.
 const (
+	AutoAllowSourceDefault   = "default"
 	AutoAllowSourceCard      = "card"
 	AutoAllowSourceLaunch    = "launch"
 	AutoAllowSourceSettings  = "settings"

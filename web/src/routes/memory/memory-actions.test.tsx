@@ -79,7 +79,7 @@ describe('memory page writes', () => {
     const field = composer().getByLabelText('Note')
     expect(document.activeElement).toBe(field)
     fireEvent.change(field, { target: { value: 'Ship on Fridays' } })
-    await waitFor(() => expect(footer()).toMatch(/adds · Esc cancels · 15 of 1024 bytes$/))
+    expect(composer().getByText('15 of 1024 bytes')).toBeDefined()
     fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })
 
     await waitFor(() => expect(footer()).toBe(`Added ${note.id}`))
@@ -233,7 +233,7 @@ describe('memory page writes', () => {
     await act(async () => finish({ item: { ...agentNote, pinned_by: alice.id, pinned_at: '2026-10-18T14:00:00Z' } }))
     await waitFor(() => expect(memorySearch.mock.calls.length).toBe(reads + 4))
     expect(memorySearch.mock.calls[reads][0]).toMatchObject({ kind: 'outcome' })
-    await waitFor(() => expect(screen.getByRole('list', { name: 'Notes' }).parentElement!.className).not.toContain('opacity-50'))
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Notes' }).closest('[aria-busy]')?.getAttribute('aria-busy')).toBe('false'))
     expect(titles()).toEqual([outcome.title])
   })
 

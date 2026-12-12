@@ -1,6 +1,7 @@
 package localops
 
 import (
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,34 @@ func TestPullCreatesBranchWhenNotCurrent(t *testing.T) {
 	}
 	if got := git(t, local, "for-each-ref", "--format=%(upstream:short)", "refs/heads/run-branch"); got != "" {
 		t.Fatalf("local branch upstream = %q, want none without a remote", got)
+	}
+}
+
+// A local branch of the session branch's name with commits the session
+// does not have is the member's own, and a pull leaves it alone.
+func TestPullRefusesToMoveALocalBranchWithOtherCommits(t *testing.T) {
+	requireGit(t)
+	local, remote := scratchRepos(t, "cloudfield/feature")
+	git(t, local, "commit", "--allow-empty", "-m", "private work")
+	mine := git(t, local, "rev-parse", "HEAD")
+	git(t, local, "switch", "-c", "main")
+
+	_, err := pull(local, "aether", remote, "cloudfield/feature")
+	if !errors.Is(err, ErrPushPrecondition) || !strings.Contains(err.Error(), "git branch -m cloudfield/feature <new-name>") {
+		t.Fatalf("Pull = %v, want a refusal that says how to keep the local branch", err)
+	}
+	if got := git(t, local, "rev-parse", "refs/heads/cloudfield/feature"); got != mine {
+		t.Fatalf("local branch moved to %s, want it left at %s", got, mine)
+	}
+
+	// One that is behind the session's is brought up to it.
+	git(t, local, "branch", "--force", "cloudfield/feature", "aether/cloudfield/feature")
+	git(t, remote, "commit", "--allow-empty", "-m", "more agent work")
+	if _, err = pull(local, "aether", remote, "cloudfield/feature"); err != nil {
+		t.Fatalf("Pull of a branch behind the session's: %v", err)
+	}
+	if got, want := git(t, local, "rev-parse", "refs/heads/cloudfield/feature"), git(t, remote, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("local branch at %s, want %s", got, want)
 	}
 }
 

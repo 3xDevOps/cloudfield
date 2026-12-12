@@ -15,7 +15,7 @@ func answerControl(t *testing.T, items []protocol.AttentionItem, respond *fakeRe
 	t.Helper()
 	post := &fakeReply{result: protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-1"}}}
 	return fakeControlMethods(t, map[string]*fakeReply{
-		protocol.MethodRunGet:          {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "needs-attention"}}},
+		protocol.MethodRunGet:          {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Mode: "acp", ACP: true, Status: "needs-attention"}}},
 		protocol.MethodAttentionList:   {result: protocol.AttentionListResult{Items: items}},
 		protocol.MethodServerInfo:      {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}}},
 		protocol.MethodRunInputRespond: respond,
@@ -111,7 +111,7 @@ func TestAnswerRepliesToATeammatesQuestion(t *testing.T) {
 }
 
 // dated is a session from a server that dates the requests it waits on.
-var dated = protocol.Run{NeedsYouSince: new("2026-11-26T10:00:00Z")}
+var dated = protocol.Run{Mode: "acp", ACP: true, Status: "needs-attention", NeedsYouSince: new("2026-11-26T10:00:00Z")}
 
 func TestNeedLinesNameTheAnswer(t *testing.T) {
 	standard := protocol.AttentionItem{Kind: protocol.AttentionKindQuestion, RunID: "r2", Reason: "Question: answer in the terminal",
@@ -147,6 +147,33 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 	}
 }
 
+func TestAnswerBackgroundPermissionOnlyOnce(t *testing.T) {
+	tool := permissionItem()
+	tool.Request.ToolKind = "execute"
+	run := protocol.Run{ID: "r1", WorkspaceID: "ws1", Mode: "headless", ACP: true, Status: "needs-attention"}
+	lines := strings.Join(needLines(tool, run), "\n")
+	if strings.Contains(lines, "--always") || !strings.Contains(lines, named("cloudfield answer r1 req-1 allow-1")) || !strings.Contains(lines, named("cloudfield answer r1 req-1 reject-1")) {
+		t.Errorf("Background permission options = %s", lines)
+	}
+	respond := &fakeReply{result: protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:          {result: protocol.RunResult{Run: run}},
+		protocol.MethodAttentionList:   {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{tool}}},
+		protocol.MethodServerInfo:      {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}}},
+		protocol.MethodRunInputRespond: respond,
+	})
+	var out bytes.Buffer
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "running Enhanced session") || respond.params() != nil {
+		t.Fatalf("Background --always = %v, sent %s", err, respond.params())
+	}
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(respond.params()); got != `{"run_id":"r1","request_id":"req-1","option_id":"allow-1"}` {
+		t.Fatalf("Background answer sent %s", got)
+	}
+}
+
 // --always goes only with a permission request's allow once option, and
 // says how to turn it off.
 func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
@@ -163,6 +190,16 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	c, _ = answerControl(t, []protocol.AttentionItem{tool}, respond)
 	if lines := strings.Join(needLines(tool, dated), "\n"); !strings.Contains(lines, named("cloudfield answer r1 req-1 allow-1 --always    # Allow once, and every later request to use a tool in this session and every subsession under it")) {
 		t.Fatalf("a tool request's lines do not offer --always: %s", lines)
+	}
+	ambiguous := permissionItem()
+	ambiguous.Request.ToolKind = "execute"
+	ambiguous.Request.Options = append(ambiguous.Request.Options, protocol.AttentionOption{ID: "allow-2", Kind: "allow_once"})
+	if lines := strings.Join(needLines(ambiguous, dated), "\n"); strings.Contains(lines, "--always") {
+		t.Fatalf("offered --always for ambiguous options: %s", lines)
+	}
+	ac, _ := answerControl(t, []protocol.AttentionItem{ambiguous}, respond)
+	if err := answer(ac, &out, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "single allow once") {
+		t.Fatalf("--always with two allow options = %v", err)
 	}
 	multiline := permissionItem()
 	multiline.Request.ToolKind = "execute"
@@ -218,7 +255,7 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 	if got, want := string(set.params()), `{"run_id":"r1","state":"off","was":"on"}`; got != want {
 		t.Fatalf("run.auto_allow.set params = %s, want %s", got, want)
 	}
-	if got, want := out.String(), "session r1 permission prompts: ask, set on this session\n"; got != want {
+	if got, want := out.String(), "session r1 permission prompts: ask, set on this session\nOnly future Enhanced tool requests change. The agent keeps its launch flags.\n"; got != want {
 		t.Fatalf("printed %q, want %q", got, want)
 	}
 
@@ -226,7 +263,11 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 	if err := setPermissionPrompts(old, &out, "r1", promptStates["allow"]); err == nil || !strings.Contains(err.Error(), "server v0.9.0 has no Always allow") {
 		t.Fatalf("on a server without the feature = %v", err)
 	}
-	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {
+	implicit := protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceDefault, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}
+	if line := promptsLine(implicit); !strings.Contains(line, "always allow by default") || !strings.Contains(line, "shared accounts") || strings.Contains(line, "mem-ada") || !strings.Contains(line, named("cloudfield session set r1 --permission-prompts ask")) {
+		t.Fatalf("implicit allow = %q", line)
+	}
+	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceSettings, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {
 		t.Fatalf("the member setting's line does not say where it is changed: %q", line)
 	}
 	if line := promptsLine(protocol.Run{ID: "r1", AutoAllowOff: domain.AutoAllowSession, AutoAllowLostBy: "mem-bob"}); line != named("ask: always allow was turned off because mem-bob may no longer steer this session; cloudfield session set r1 --permission-prompts allow turns it on") {
@@ -302,7 +343,7 @@ func TestSessionSetPermissionPromptsReplacesAHiddenChoice(t *testing.T) {
 		if tc.refused != (err != nil) || (err != nil && !strings.Contains(err.Error(), conflict.Message)) || !slices.Equal(was, tc.was) {
 			t.Fatalf("--permission-prompts %s on a hidden choice = %v after was %v, want refused %v after was %v", tc.state, err, was, tc.refused, tc.was)
 		}
-		if !tc.refused && out.String() != "session r1 permission prompts: ask, set on this session\n" {
+		if !tc.refused && out.String() != "session r1 permission prompts: ask, set on this session\nOnly future Enhanced tool requests change. The agent keeps its launch flags.\n" {
 			t.Fatalf("--permission-prompts %s printed %q", tc.state, out.String())
 		}
 	}

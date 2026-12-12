@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { MemoryItem } from '@/lib/types'
+import type { MemoryBriefResult, MemoryItem } from '@/lib/types'
 import { listLimit, reads, type Filter, type Listing } from '@/routes/memory/model'
 import { useStore } from '@/store'
 
@@ -15,13 +15,16 @@ export type Load =
   | { kind: 'failed'; message: string }
   | { kind: 'unsupported' }
 
-export type Brief = { kind: 'loading' } | { kind: 'ready'; text: string } | { kind: 'failed'; message: string }
+export type Brief = { kind: 'loading' } | ({ kind: 'ready' } & MemoryBriefResult) | { kind: 'failed'; message: string }
 
 async function readPair(client: Api, workspaceID: string, words: string, filter: Filter): Promise<Listing> {
   const params = reads(workspaceID, words, filter)
   const results = await Promise.all(params.map((p) => client.memorySearch(p)))
   const filled = (pinned: boolean) => params.some((p, i) => Boolean(p.pinned) === pinned && results[i].items.length >= listLimit)
-  return { items: results.flatMap((result) => result.items), pinsFull: filled(true), full: filled(false) }
+  return {
+    items: results.flatMap((result) => result.items), pinsFull: filled(true), full: filled(false),
+    newestStart: results.length === 2 ? results[0].items.length : 0,
+  }
 }
 
 const patched = (items: MemoryItem[], item: MemoryItem) => items.map((old) => (old.id === item.id ? item : old))
@@ -34,6 +37,8 @@ const patched = (items: MemoryItem[], item: MemoryItem) => items.map((old) => (o
  */
 export function useNotes(client: Api, workspaceID: string, words: string, filter: Filter) {
   const connection = useStore((s) => s.connection)
+  const reach = useStore((s) => s.reachChanges)
+  const identity = useStore((s) => s.identityKey)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [all, setAll] = useState<Listing | null>(null)
   const [brief, setBrief] = useState<Brief>({ kind: 'loading' })
@@ -74,7 +79,7 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
     const id = ++requests.current.brief
     try {
       const result = await client.memoryBrief(workspaceID)
-      if (id === requests.current.brief) setBrief({ kind: 'ready', text: result.text })
+      if (id === requests.current.brief) setBrief({ kind: 'ready', ...result })
     } catch (error) {
       if (id === requests.current.brief) setBrief({ kind: 'failed', message: message(error) })
     }
@@ -91,34 +96,50 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
   const refresh = useCallback(() => latest.current(), [])
 
   // A new search or filter keeps the list on screen until its answer lands; another workspace's notes do not.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    requests.current.list++
+    requests.current.all++
+    requests.current.brief++
     setLoad({ kind: 'loading' })
     setAll(null)
     setBrief({ kind: 'loading' })
-  }, [workspaceID])
+  }, [workspaceID, reach, identity])
 
   useEffect(() => {
     if (connection === 'live' && workspaceID) void readList()
-  }, [connection, workspaceID, readList])
+  }, [connection, workspaceID, reach, identity, readList])
 
   useEffect(() => {
     if (connection !== 'live' || !workspaceID) return
     void readBrief()
     if (!covered.current) void readAll()
-  }, [connection, workspaceID, readBrief, readAll])
+  }, [connection, workspaceID, reach, identity, readBrief, readAll])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
+    let briefTimer: ReturnType<typeof setTimeout> | undefined
     const stop = useStore.subscribe((s, previous) => {
-      if (s.memoryChanges[workspaceID] === previous.memoryChanges[workspaceID]) return
+      if (s.connection !== 'live') return
+      if (s.runs !== previous.runs && Object.values(s.runs).some((run) =>
+        run.workspace_id === workspaceID && run.finished_at !== previous.runs[run.id]?.finished_at,
+      )) {
+        clearTimeout(briefTimer)
+        briefTimer = setTimeout(readBrief, changeDelay)
+      }
+      const changedPR = s.prSeq !== previous.prSeq && Object.keys(s.prSeq).some((id) =>
+        s.prSeq[id] !== previous.prSeq[id] && (!s.runs[id] || s.runs[id].workspace_id === workspaceID),
+      )
+      if (s.memoryChanges[workspaceID] === previous.memoryChanges[workspaceID] && !changedPR) return
+      clearTimeout(briefTimer)
       clearTimeout(timer)
       timer = setTimeout(refresh, changeDelay)
     })
     return () => {
       stop()
       clearTimeout(timer)
+      clearTimeout(briefTimer)
     }
-  }, [workspaceID, refresh])
+  }, [workspaceID, refresh, readBrief])
 
   /** Shows a note's new state at once, ahead of the re-read that confirms it. */
   const patch = useCallback((item: MemoryItem) => {

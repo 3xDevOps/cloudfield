@@ -118,6 +118,36 @@ describe('saved launch defaults settings', () => {
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
   })
 
+  it('defaults to allow on shared accounts and offers to include existing sessions and custom commands', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }
+    const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 1 } }, info)
+    const toggle = await screen.findByRole('switch', { name: 'Answer tool requests automatically' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(/^On by default.*new Enhanced sessions on your own and shared accounts/)).toBeDefined()
+    expect(screen.getByText(/also covers custom commands and 1 running session.*clears your Ask choices/)).toBeDefined()
+    const explicit = { state: 'allow' as const, set_at: '2026-11-28T10:00:00Z', sessions: 1 }
+    vi.mocked(client.permissionPromptsSet).mockResolvedValue(explicit)
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: explicit })
+    await userEvent.click(screen.getByRole('button', { name: /Allow in all my sessions/ }))
+    expect(client.permissionPromptsSet).toHaveBeenCalledWith('allow', 'allow')
+    expect(await screen.findByText(/^On since/)).toBeDefined()
+    vi.mocked(client.permissionPromptsSet).mockResolvedValue({ state: 'ask', sessions: 1 })
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: { state: 'ask', sessions: 1 } })
+    await userEvent.click(toggle)
+    expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    expect(screen.getByText(/Off.*wait in Needs you/)).toBeDefined()
+    expect(screen.getByText(/Turning this back on also covers custom commands and 1 running session.*clears your Ask choices/)).toBeDefined()
+  })
+
+  it('explains the wider scope without showing a zero session count', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }
+    show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 0 } }, info)
+    expect(await screen.findByText(/Allow in all my sessions also covers custom commands/)).toBeDefined()
+    expect(screen.queryByText(/0 running sessions/)).toBeNull()
+    expect(screen.getByText(/clears your Ask choices on running top-level sessions/)).toBeDefined()
+  })
+
   it('shows no Always allow setting on a server without auto-allow', async () => {
     show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 } })
     expect(await screen.findByText(/Saved by the assistant/)).toBeDefined()

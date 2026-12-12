@@ -286,6 +286,19 @@ func (r *Run) NeedKey() string {
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
 }
 
+// BranchSource is who named a session's branch. Until one did, the name
+// is provisional and the session's agent may rename it.
+type BranchSource string
+
+const (
+	BranchByAgent BranchSource = "agent"
+	// BranchFallback is the server's name: the one it gave at the end of
+	// the first turn, or the one the branch had when something outside the
+	// server took it, such as a member's pull or a push, or when its
+	// session ended.
+	BranchFallback BranchSource = "fallback"
+)
+
 // LaunchMode is how the agent process is hosted inside a run.
 type LaunchMode string
 
@@ -391,6 +404,8 @@ type LaunchOptions struct {
 	PermissionPromptsClient string
 	// ReservedRunID creates the run under an ID minted beforehand.
 	ReservedRunID RunID
+	// PromptParent supplies the attached parent whose prompt choice a child inherits at launch.
+	PromptParent RunID
 	// Retry marks a launch tried again unasked after the server had no
 	// room for it: it reclaims no disk, and its refusals are counted apart
 	// from first attempts.
@@ -953,6 +968,9 @@ type Run struct {
 	ModelError   string
 	Effort       string
 	Permission   Permission
+	// PromptPolicy records the launch choice for Cloudfield's ACP tool approvals.
+	// Empty keeps the behavior of older sessions and custom agents.
+	PromptPolicy PermissionPrompts
 	// ACP is true when the server drives the agent over the Agent Client
 	// Protocol: every LaunchACP run, and a LaunchHeadless run whose agent
 	// serves ACP. Such a run has a session item log.
@@ -964,9 +982,9 @@ type Run struct {
 	Activity RunActivity
 	// StatusSeq increases on every change of status, reason or activity.
 	StatusSeq int64
-	// Branch is cloudfield/run-<slug>-<id>, or aether/run-<slug>-<id> for
-	// sessions created before the rename and in a workspace with a branch
-	// named cloudfield.
+	// Branch is the session's branch in its workspace's repository: a name
+	// under cloudfield/, or aether/run-<slug>-<id> for sessions created
+	// before the rename and in a workspace with a branch named cloudfield.
 	Branch string
 	// LastCommit is the most recently published commit on the run branch.
 	LastCommit   string

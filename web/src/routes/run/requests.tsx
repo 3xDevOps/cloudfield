@@ -153,7 +153,12 @@ function SudoCard({ run, request }: { run: RunRecord; request: RunInputRequest }
       id={requestCardID.input(request.id)}
       avatar={<IconTile aria-hidden><AgentGlyph agent={run.harness} className="size-4" /></IconTile>}
       title="The agent asks to run a command as root"
-      description={<Clamped className="max-h-[6lh]">{request.title}</Clamped>}
+      description={(
+        <>
+          <Clamped className="max-h-[6lh]">{request.title}</Clamped>
+          <p>Automatic tool approvals never cover sudo requests.</p>
+        </>
+      )}
       footer={(
         <RequestFooter>
           {mayAllow

@@ -1,7 +1,7 @@
 package protocol
 
 const (
-	// MethodRunSideAsk asks an Enhanced session's agent a side question,
+	// MethodRunSideAsk asks a side question about a session,
 	// which it answers from its conversation without adding to it, while it
 	// works. It needs Steer and no control lease. It returns the question
 	// pending at once; a run.side_question event follows once it is
@@ -24,6 +24,9 @@ type RunSideAskParams struct {
 	RunID          string `json:"run_id"`
 	Question       string `json:"question"`
 	IdempotencyKey string `json:"idempotency_key"`
+	// UseAssistant consents to sending this question and bounded context
+	// to the asker's own Assistant instead of the session's agent.
+	UseAssistant bool `json:"use_assistant,omitempty"`
 }
 
 type RunSideAskResult struct {

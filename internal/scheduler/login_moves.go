@@ -124,6 +124,9 @@ func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domai
 // login, or where nobody involved keeps added logins, whose reason stays as
 // before logins existed.
 func (s *Scheduler) triedLogins(ctx context.Context, f *UsageFallback, run *domain.Run, m accountMove) string {
+	if run.Harness == "codex" {
+		return ""
+	}
 	segments, err := s.cfg.Store.ListRunAccountSegments(ctx, run.ID)
 	if err != nil {
 		return ""

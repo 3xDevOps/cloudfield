@@ -21,7 +21,7 @@ export type SignInTarget = {
   onAdded?: (login: AgentLogin) => void
 }
 
-/** Whether the gateway serves the terminal socket every sign-in runs on. */
+/** Whether the gateway can run an interactive terminal sign-in. */
 export function useCanSignIn(): boolean {
   return useCapability().hasWS('terminal')
 }

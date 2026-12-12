@@ -226,8 +226,18 @@ Copyright (c) 2026 Lauren Tan:
 | [`create-verification-skill`](../.agents/skills/create-verification-skill/SKILL.md), with `references/feature-map-example/` | `pstack/skills/create-verification-skill/` | `.cursor/skills/` paths name `.agents/skills/`; the pointer to the maintenance skill names its file instead of a slash command. The example is unchanged. |
 | [`maintain-verification-skill`](../.agents/skills/maintain-verification-skill/SKILL.md) | `pstack/skills/maintain-verification-skill/SKILL.md` | `.cursor/skills/` paths name `.agents/skills/`; the two pointers to the creation skill name the skill instead of a slash command. |
 
+Three more are adapted from the same project, read at commit
+[`c6a1d764ee9eb0308ee099e17c04e566c76128b9`](https://github.com/cursor/plugins/tree/c6a1d764ee9eb0308ee099e17c04e566c76128b9/pstack),
+under the same licence and copyright:
+
+| Skill | Source | What changed |
+| --- | --- | --- |
+| [`create-formal-verification-skill`](../.agents/skills/create-formal-verification-skill/SKILL.md) | `pstack/skills/create-formal-verification-skill/SKILL.md` | The generated skill is written under `.agents/skills/`; the pointers to the `statechart` and maintenance skills name the skill and its file instead of a slash command. |
+| [`maintain-formal-verification-skill`](../.agents/skills/maintain-formal-verification-skill/SKILL.md) | `pstack/skills/maintain-formal-verification-skill/SKILL.md` | Verify skills are looked for under `.agents/skills/`; the two pointers to the creation skill name the skill instead of a slash command. |
+| [`statechart`](../.agents/skills/statechart/SKILL.md), with `references/` and `scripts/` | `pstack/skills/statechart/` | `SKILL.md` names the `TLA2TOOLS` and `JAVA` variables and the `MISE_DATA_DIR` setting a Cloudfield session needs. `scripts/test/`, the skill's own test suite, is left out, and `scripts/package.json` drops the `test` script and the `fast-check` development dependency that only it used. Every other file is unchanged. |
+
 The licence text and copyright notice are the `LICENSE` file in each of the
-two directories.
+five directories.
 
 ## Not distributed by the app
 

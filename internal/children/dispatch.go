@@ -629,7 +629,7 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
 	}
 	return chosen.Member, domain.LaunchOptions{
-		Model: c.Model, Permission: parent.Permission, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback,
+		Model: c.Model, Permission: parent.Permission, PromptParent: parent.ID, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback,
 		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, ExtraWorkspaces: workspaces[1:],
 		LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
 	}, nil

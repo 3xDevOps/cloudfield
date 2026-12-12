@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -91,6 +93,36 @@ func TestEveryContainerMethodIsRouted(t *testing.T) {
 	}
 	if !declared["FindByCreationKey"] || !declared["ContainerStats"] || !declared["Capacity"] {
 		t.Error("Runtime must also route FindByCreationKey, ContainerStats and Capacity")
+	}
+}
+
+func TestCheckCodexHomeRoutesOnlyDockerContainers(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet || !strings.HasSuffix(req.URL.Path, "/containers/0123abcd/json") {
+			t.Errorf("unexpected Docker request: %s %s", req.Method, req.URL.Path)
+		}
+		http.Error(w, "synthetic inspection failure", http.StatusNotFound)
+	}))
+	defer api.Close()
+	t.Setenv("DOCKER_HOST", "tcp://"+api.Listener.Addr().String())
+	t.Setenv("DOCKER_API_VERSION", "1.51")
+	t.Setenv("DOCKER_CERT_PATH", "")
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+	docker, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = docker.Close() }()
+	r := &Runtime{Docker: docker, remote: &remote{vms: map[string]*remoteVM{
+		"run-away": {run: "run-away", host: "machine-1"},
+	}}}
+	for _, id := range []runtime.ID{"vm-run-local", "vm-run-away", "vm-login-signin-lgn-test", "vmb-run-local"} {
+		if err := r.CheckCodexHome(t.Context(), id, "/login", "/home/test/.codex"); !errors.Is(err, errors.ErrUnsupported) {
+			t.Errorf("CheckCodexHome(%q) = %v, want unsupported", id, err)
+		}
+	}
+	if err := r.CheckCodexHome(t.Context(), "0123abcd", "/login", "/home/test/.codex"); err == nil || !strings.Contains(err.Error(), "synthetic inspection failure") {
+		t.Errorf("Docker inspection error lost: %v", err)
 	}
 }
 

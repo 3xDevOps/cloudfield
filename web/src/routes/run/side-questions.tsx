@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useAssistantAvailable } from '@/components/assistant/button'
 import { MessagesSquare, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -33,9 +34,20 @@ export function sideQuestionOf(body: string): string | null {
   return match ? (match[1] ?? '').trim() : null
 }
 
-export function useSideQuestionsSupported(run: RunRecord): boolean {
+export function useSideQuestionMode(mode: string | undefined) {
   const entry = useRunAgent()?.agentEntry
-  return run.mode === 'acp' && entry?.side_questions === true
+  const available = useAssistantAvailable()
+  const loaded = useStore((s) => s.agentList?.identity === s.identityKey && s.agentList != null)
+  // A custom agent may not be listed in this viewer's catalogue at all.
+  if (!entry) return loaded ? 'unsupported' : 'unknown'
+  if (mode !== 'tui' && mode !== 'acp') return 'unknown'
+  if (mode === 'tui' ? entry.standard_side_questions : entry.side_questions) return 'native'
+  if (entry.source === 'shipped' && entry.assistant_side_questions) return available ? 'assistant' : 'history'
+  return 'unsupported'
+}
+
+export function assistantQuestionContext(standard: boolean) {
+  return standard ? 'the session task, recent sent user messages and the latest report' : 'recent Chat messages'
 }
 
 /**
@@ -44,9 +56,10 @@ export function useSideQuestionsSupported(run: RunRecord): boolean {
  */
 export function useSideQuestionsPanel(run: RunRecord, controls: boolean, agentID: string | undefined, closeAgent: () => void) {
   const runID = run.id
-  const supported = useSideQuestionsSupported(run)
+  const mode = useSideQuestionMode(run.mode)
+  const supported = mode !== 'unknown' && mode !== 'unsupported'
   const unseen = useStore((s) => s.sideQuestionsUnseen[runID] === true)
-  const open = useStore((s) => s.sideQuestionsPanel?.runID === runID) && controls
+  const open = useStore((s) => s.sideQuestionsPanel?.runID === runID) && controls && supported
   useEffect(() => {
     if (open && agentID) closeAgent()
   }, [open])
@@ -103,6 +116,15 @@ function Entry({ question, enters }: { question: SideQuestion; enters: boolean }
 }
 
 function SideQuestionList({ runID }: { runID: string }) {
+  const mode = useStore((s) => s.runs[runID]?.mode)
+  const standard = mode === 'tui'
+  const sideMode = useSideQuestionMode(mode)
+  const assistant = sideMode === 'assistant'
+  const harness = useRunAgent()?.agentEntry?.name
+  const context = assistant ? `With your approval, your Claude Code Assistant receives your question, ${assistantQuestionContext(standard)} and earlier side questions and answers. No tools or terminal captures.`
+    : !standard ? 'Answers use the conversation so far, without tools.'
+    : harness === 'claude' ? 'Answers use Claude’s saved conversation, without tools or raw terminal contents.'
+    : 'Answers use only the session task, recent sent user messages and the latest report, without tools or raw terminal contents.'
   const questions = useStore((s) => s.sideQuestions[runID] ?? none)
   const events = useStore((s) => s.sideQuestionEvents[runID] ?? 0)
   const [failure, setFailure] = useState<string>()
@@ -152,11 +174,13 @@ function SideQuestionList({ runID }: { runID: string }) {
           </ol>
         ) : read && (
           <EmptyState icon={<MessagesSquare />} title="No side questions yet">
-            Type <code className="font-code">/btw</code> and a question in the composer. The agent keeps working, and the question stays out of its conversation.
+            {sideMode === 'history' ? 'Questions and answers shared with this session appear here.' : (
+              <>Type <code className="font-code">/btw</code> and a question in the composer. The agent keeps working, and the question stays out of its conversation.</>
+            )}
           </EmptyState>
         )}
       </div>
-      {questions.length > 0 && <p className="shrink-0 border-t border-seam px-3 py-2 text-ui-xs text-muted">Answers use the conversation so far, without tools.</p>}
+      {sideMode !== 'history' && (assistant || standard || questions.length > 0) && <p className="shrink-0 border-t border-seam px-3 py-2 text-ui-xs text-muted">{context}</p>}
       <p role="status" className="sr-only">{said}</p>
     </>
   )

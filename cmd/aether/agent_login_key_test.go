@@ -1,0 +1,99 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+func TestCodexKeyCLI(t *testing.T) {
+	const key = "fabricated-stdin"
+	agent := protocol.AgentInfo{Name: "codex", Source: "shipped", Installed: true, APIKeyLogin: true, LoginFound: new(false)}
+	save := &fakeReply{result: struct{}{}}
+	check := &fakeReply{result: struct{}{}}
+	list := &fakeReply{}
+	subs := fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodAgentList: list, protocol.MethodAgentLoginAPIKey: save, protocol.MethodAgentLoginCheck: check,
+	})
+	old := os.Stdin
+	defer func() { os.Stdin = old }()
+	login := func(input string, args ...string) (string, error) {
+		t.Helper()
+		list.answer(protocol.AgentListResult{Agents: []protocol.AgentInfo{agent}})
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Close() }()
+		os.Stdin = r
+		go func() { _, _ = w.WriteString(input); _ = w.Close() }()
+		return captureStdout(t, func() error { return agentLogin(args) })
+	}
+	for _, args := range [][]string{
+		{"codex", "--with-api-key=" + key}, {"codex", "--with-api-key", key}, {"codex", "--with-api-key", "--" + key},
+		{"codex", "--replace"}, {"claude", "--with-api-key"}, {"codex", "--with-api-key", "--as", "work"}, {"codex", "--with-api-key", "--console"},
+	} {
+		if err := agentLogin(args); err == nil || strings.Contains(err.Error(), key) {
+			t.Fatal("invalid flags accepted or input echoed")
+		}
+	}
+	if len(subs()) != 0 {
+		t.Fatal("invalid flags reached the server")
+	}
+	for _, v := range []string{"", key + "\nextra", key + "\x00", strings.Repeat("a", protocol.MaxCodexAPIKeyBytes+1)} {
+		if out, err := login(v, "codex", "--with-api-key"); err == nil || out != "" || strings.Contains(err.Error(), key) {
+			t.Fatal("bad stdin accepted or echoed")
+		}
+	}
+	agent.LoginFound = new(true)
+	if _, err := login(key, "codex", "--with-api-key"); err == nil || !strings.Contains(err.Error(), "--replace") {
+		t.Fatal("missing replacement warning")
+	}
+	if save.params() != nil {
+		t.Fatal("attempted save before consent")
+	}
+	out, err := login(key+"\r\n", "--with-api-key", "--replace", "codex")
+	if err != nil || strings.Contains(out, key) || !strings.Contains(out, "saved") || !strings.Contains(out, "not verified") {
+		t.Fatal("unexpected key result")
+	}
+	if !strings.Contains(out, "Background codex exec") || !strings.Contains(out, "CODEX_API_KEY overrides") || !strings.Contains(out, "request using the saved key") {
+		t.Error("save result must distinguish the billing override from verification")
+	}
+	var p protocol.AgentLoginAPIKeyParams
+	if json.Unmarshal(save.params(), &p) != nil || p.APIKey != key || p.Agent != "codex" || !p.Replace || check.params() == nil {
+		t.Fatal("wrong key request")
+	}
+	if slices.Contains(subs(), protocol.SubsystemTerminal) {
+		t.Fatal("key sign-in opened a terminal")
+	}
+}
+
+func TestCodexKeyCLIRefusesInUseDeviceSwitch(t *testing.T) {
+	found := true
+	agent := protocol.AgentInfo{Name: "codex", Source: "shipped", Installed: true, APIKeyLogin: true, LoginFound: &found, LoginCommand: "codex login --device-auth", LoginKind: "device"}
+	subs := fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodAgentList:       {result: protocol.AgentListResult{Agents: []protocol.AgentInfo{agent}}},
+		protocol.MethodAgentLoginCheck: {err: &protocol.Error{Code: protocol.CodeConflict, Message: "in use"}},
+	})
+	if err := agentLogin([]string{"codex"}); err == nil || !strings.Contains(err.Error(), "in use") || slices.Contains(subs(), protocol.SubsystemTerminal) {
+		t.Fatal("a device switch must check existing sessions before opening a terminal")
+	}
+}
+
+func TestCodexKeyBillingHelp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, args := range [][]string{{"agent", "--help"}, {"agent", "login", "--help"}} {
+		out, err := captureStdout(t, func() error { return dispatch(args) })
+		if err != nil || !strings.Contains(out, "Background codex exec") || !strings.Contains(out, "CODEX_API_KEY overrides") {
+			t.Errorf("%v must explain which key pays", args)
+		}
+	}
+	hint := loginHint(protocol.AgentInfo{Name: "codex", APIKeyLogin: true})
+	if !strings.Contains(hint, "CODEX_API_KEY overrides") {
+		t.Error("Codex login hint omits the billing override")
+	}
+}

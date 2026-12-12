@@ -75,20 +75,22 @@ func IsApprovalCode(s string) bool {
 }
 
 const deviceCols = `id, member_id, provider, subject, email, login, name, credential, label, status,
-	approval_code, created_at, last_seen_at, approved_by`
+	approval_code, created_at, last_seen_at, approved_by, signed_in_at`
 
 func scanDevice(row interface{ Scan(...any) error }) (*domain.Device, error) {
 	var (
 		dev       domain.Device
 		createdAt int64
 		lastSeen  *int64
+		signedIn  int64
 	)
 	if err := row.Scan(&dev.ID, &dev.Member, &dev.Provider, &dev.Subject, &dev.Email, &dev.Login, &dev.Name,
-		&dev.Credential, &dev.Label, &dev.Status, &dev.ApprovalCode, &createdAt, &lastSeen, &dev.ApprovedBy); err != nil {
+		&dev.Credential, &dev.Label, &dev.Status, &dev.ApprovalCode, &createdAt, &lastSeen, &dev.ApprovedBy, &signedIn); err != nil {
 		return nil, err
 	}
 	dev.CreatedAt = decodeTime(createdAt)
 	dev.LastSeenAt = decodeTimePtr(lastSeen)
+	dev.SignedInAt = decodeTime(signedIn)
 	return &dev, nil
 }
 
@@ -147,10 +149,10 @@ func insertDevice(ctx context.Context, q *sql.Tx, dev *domain.Device, cond strin
 	}
 	err = notFoundOnZeroRows(q.ExecContext(ctx,
 		`INSERT INTO member_devices (id, member_id, provider, subject, email, login, name, credential,
-		                             label, status, approval_code, created_at, approved_by)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE `+cond,
+		                             label, status, approval_code, created_at, approved_by, signed_in_at)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE `+cond,
 		append([]any{id, dev.Member, dev.Provider, dev.Subject, dev.Email, dev.Login, dev.Name, dev.Credential,
-			dev.Label, dev.Status, code, createdAt, dev.ApprovedBy}, args...)...,
+			dev.Label, dev.Status, code, createdAt, dev.ApprovedBy, createdAt}, args...)...,
 	))
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -158,7 +160,7 @@ func insertDevice(ctx context.Context, q *sql.Tx, dev *domain.Device, cond strin
 	case err != nil:
 		return fmt.Errorf("store: register device: %w", mapConstraint(err, ErrNotFound))
 	}
-	dev.ID, dev.ApprovalCode, dev.CreatedAt, dev.LastSeenAt = domain.DeviceID(id), code, ts, nil
+	dev.ID, dev.ApprovalCode, dev.CreatedAt, dev.LastSeenAt, dev.SignedInAt = domain.DeviceID(id), code, ts, nil, ts
 	return nil
 }
 
@@ -208,7 +210,7 @@ func (d *DB) TouchDevice(ctx context.Context, id domain.DeviceID, at time.Time) 
 		return fmt.Errorf("store: touch device: %w", err)
 	}
 	err = notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE member_devices SET last_seen_at = ? WHERE id = ?`, seen, id))
+		`UPDATE member_devices SET last_seen_at = ?1, signed_in_at = ?1 WHERE id = ?2`, seen, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: touch device: %w", err)
 	}

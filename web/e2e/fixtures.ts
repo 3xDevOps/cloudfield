@@ -22,6 +22,7 @@ import { type Gateway, startGateway } from './harness/gateway'
 import { cloneRepo, seedRepo } from './harness/git'
 import { repoRoot, scratchDir } from './harness/paths'
 import { dockerReachable, type Server, type ServerOptions, standardImage, startServer } from './harness/server'
+import { memberID, seedWorkspace } from './harness/setup'
 
 export interface Member {
   name: string
@@ -80,9 +81,8 @@ export interface Aether {
    * Installs acpmock as `claude`'s Enhanced adapter (`claude-agent-acp`)
    * and as `claude`, so a `claude` Enhanced run gets the shipped profile's
    * background-task tracking and side questions. Adds the words `hold in
-   * background` and `release background`. As `claude` it answers a side
-   * question with `Side answer: <question>`, fails the question `fail`, and
-   * exits at once for anything else.
+   * background` and `release background`. With `--cli` the adapter answers
+   * a side question with `Side answer: <question>` and fails `fail`.
    */
   installClaudeACPMock: (memberID: string) => void
 }
@@ -100,6 +100,42 @@ function buildACPMock(): string {
     })
   }
   return acpMock
+}
+
+/** A shipped profile, with only its executables replaced, for both dashboard layouts. */
+export async function launchSideSession(
+  aether: Aether,
+  harness: 'claude' | 'omp' | 'pi' | 'codex' | 'antigravity',
+  mode: 'acp' | 'tui',
+) {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const id = await memberID(alice)
+  if (harness === 'claude') {
+    aether.installClaudeACPMock(id)
+  } else {
+    const executables = {
+      omp: ['omp'], pi: ['pi', 'pi-acp'], codex: ['codex', 'codex-acp'], antigravity: ['agy'],
+    }
+    const bin = path.join(aether.server.memberHome(id), '.local', 'bin')
+    mkdirSync(bin, { recursive: true })
+    for (const name of executables[harness]) copyFileSync(buildACPMock(), path.join(bin, name))
+  }
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const workspace_id = workspaces[0].id
+  if (harness === 'codex' || harness === 'antigravity') await alice.api.rpc('assistant.settings', { use_assistant: true })
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id, harness, mode, task: 'demo' })
+  const params = { run_id: run.id }
+  return {
+    url: `${alice.url}&run=${run.id}`,
+    home: aether.server.memberHome(id),
+    questions: async () => (await alice.api.rpc<{ side_questions: unknown[] }>('run.side.list', params)).side_questions,
+    chat: async () => {
+      const room = await alice.api.rpc('run.room.list', { workspace_id, ...params })
+      const history = mode === 'acp' ? await alice.api.rpc('run.acp.history', params) : null
+      return JSON.stringify({ room, history })
+    },
+  }
 }
 
 /**

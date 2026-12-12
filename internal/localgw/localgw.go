@@ -120,9 +120,10 @@ func New(cfg Config) (*Gateway, error) {
 	core, err := webgate.New(webgate.Config{
 		Authorize: g.authorize,
 		Capabilities: protocol.GatewayCapabilities{
-			Gateway: "local",
-			WS:      []string{"events", "attach", "acp", "assistant", "terminal", "dev/browser"},
-			Local:   g.verbs,
+			Gateway:   "local",
+			WS:        []string{"events", "attach", "acp", "assistant", "terminal", "dev/browser"},
+			Local:     g.verbs,
+			FreshPort: cfg.Port == 0,
 		},
 		Static: cfg.Static,
 	})

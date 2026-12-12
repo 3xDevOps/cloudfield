@@ -78,13 +78,13 @@ type Config struct {
 	// RestoreError.
 	ReplaceLost bool
 	Logger      *slog.Logger
-	// AutoAllow answers every permission request with allow_once, or else
-	// the first allow_* option.
+	// AutoAllow answers unattended tool requests with a unique allow_once.
+	// Other tool permission requests are rejected or cancelled.
 	AutoAllow bool
-	// AutoAnswer is asked about each permission request that offers
-	// allow_once: with ok, the request is answered allow_once without a
-	// person and recorded with the answer it returns. It must not say ok
-	// once cancelled is closed: the turn was cancelled.
+	// AutoAnswer is asked about each new AutoAnswerable request when
+	// AutoAllow is off. With ok, the request is answered allow_once and
+	// recorded with the answer it returns. It must not say ok once
+	// cancelled is closed: the turn was cancelled.
 	AutoAnswer func(r Request, cancelled <-chan struct{}) (AutoAnswer, bool)
 	// DenyTools names tools the session refuses: a permission request for
 	// one is rejected, before AutoAllow and AutoAnswer, and a completed call

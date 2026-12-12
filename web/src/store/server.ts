@@ -1,5 +1,5 @@
 import { clearLaunchDraft, launchDraftGatewayPending, readClosedLaunchDrafts, readLaunchDraft } from '@/components/launch/draft'
-import { androidGateway, capability } from '@/lib/capability'
+import { keptInBrowser } from '@/lib/snapshot-cache'
 import { bareVersion } from '@/lib/format'
 import { compareVersions } from '@/lib/version'
 import type { ConnectionState } from '@/lib/stream'
@@ -270,11 +270,11 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
     setIdentityKey: (identityKey) => {
       set((s) => {
         if (s.identityKey === identityKey) return { identityKey }
-        const android = s.capabilities !== null && androidGateway(capability(s.capabilities))
-        const stored = s.capabilities !== null && !android
+        const kept = keptInBrowser(s)
+        const stored = kept === true
         const restored = readLaunchDraft(identityKey, stored)
         const closed = readClosedLaunchDrafts(identityKey, stored)
-        const storageError = android ? clearLaunchDraft(identityKey) : null
+        const storageError = kept === false ? clearLaunchDraft(identityKey) : null
         const inMemoryDraft = s.identityKey === null ? s.launchDraft : null
         const inMemoryClosed = s.identityKey === null ? s.closedLaunchDrafts : []
         const runViewMemory = s.savedRunViews[identityKey] ?? {}
@@ -307,7 +307,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
     setCapabilities: (capabilities) => {
       set((s) => {
         if (s.launchDraftError !== launchDraftGatewayPending || !s.identityKey || capabilities === null) return { capabilities }
-        if (androidGateway(capability(capabilities))) {
+        if (keptInBrowser({ capabilities }) === false) {
           const error = clearLaunchDraft(s.identityKey)
           return {
             capabilities,

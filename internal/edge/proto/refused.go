@@ -34,6 +34,7 @@ const (
 	RefusedJoinWrong            RefusedKind = "join-wrong"
 	RefusedInvitationNeedsLink  RefusedKind = "invitation-needs-link"
 	RefusedAdmitFailed          RefusedKind = "admit-failed"
+	RefusedDeviceLease          RefusedKind = "device-lease-expired"
 )
 
 // Refusals the edge answers over HTTP, and the client's own when it holds

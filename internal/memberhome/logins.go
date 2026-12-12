@@ -22,6 +22,7 @@ import (
 // what a session on the login mounts; Config and Backups are the sign-in's
 // scratch, removed when it ends.
 const (
+	CodexHome        = ".codex"
 	LoginCredentials = "credentials.json"
 	LoginAnthropic   = "anthropic"
 	LoginConfig      = ".claude.json"
@@ -41,10 +42,10 @@ const (
 	LoginAPIKey       = "api_key"
 )
 
-// LoginIdentity is what Claude Code recorded about a login when it signed
-// in: its kind, plan, and the account and organisation it cached. It holds
-// no secret.
+// LoginIdentity records the sign-in method and account. CodexAccount is
+// the server-only digest of the ChatGPT account ID or API key.
 type LoginIdentity struct {
+	CodexAccount     string `json:"codex_account,omitempty"`
 	Kind             string `json:"kind"`
 	Plan             string `json:"plan,omitempty"`
 	Email            string `json:"email,omitempty"`
@@ -169,6 +170,15 @@ func (l *Logins) Add(member domain.MemberID, agent string, id domain.LoginID) (s
 		return "", fmt.Errorf("memberhome: create login directory: %w", err)
 	}
 	defer func() { _ = dir.Close() }()
+	if agent == "codex" {
+		if err := dir.Mkdir(CodexHome, 0o700); err != nil {
+			return "", fmt.Errorf("memberhome: create Codex home: %w", err)
+		}
+		if err := writeNew(dir, ".codex/config.toml", []byte("cli_auth_credentials_store = \"file\"\n"), 0600); err != nil {
+			return "", err
+		}
+		return filepath.Join(l.root, filepath.FromSlash(rel)), nil
+	}
 	if err := writeNew(dir, LoginCredentials, nil, 0o600); err != nil {
 		return "", fmt.Errorf("memberhome: create login directory: %w", err)
 	}
@@ -208,7 +218,11 @@ func (l *Logins) Stamp(member domain.MemberID, agent string, id domain.LoginID) 
 		return "", err
 	}
 	defer func() { _ = dir.Close() }()
-	stamp, err := stampIn(dir, []string{LoginCredentials, LoginAnthropic})
+	paths := []string{LoginCredentials, LoginAnthropic}
+	if agent == "codex" {
+		paths = []string{codexCredentialPath}
+	}
+	stamp, err := stampIn(dir, paths)
 	if err != nil {
 		return "", fmt.Errorf("memberhome: login %s: %w", id, err)
 	}
@@ -461,7 +475,11 @@ func (l *Logins) ReadCredential(member domain.MemberID, agent string, id domain.
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	data, err := readRegularFile(dir, LoginCredentials, limit)
+	file := LoginCredentials
+	if agent == "codex" {
+		file = codexCredentialPath
+	}
+	data, err := readRegularFile(dir, file, limit)
 	if err != nil {
 		return nil, fmt.Errorf("memberhome: read login %s: %w", id, err)
 	}
@@ -494,6 +512,9 @@ func (l *Logins) Inspect(member domain.MemberID, agent string, id domain.LoginID
 		return LoginIdentity{}, err
 	}
 	defer func() { _ = dir.Close() }()
+	if agent == "codex" {
+		return codexIdentity(dir)
+	}
 	identity, err := claudeIdentity(dir, LoginCredentials, []string{LoginConfig}, LoginAnthropic)
 	if err != nil {
 		return LoginIdentity{}, fmt.Errorf("memberhome: read login %s: %w", id, err)
@@ -556,7 +577,7 @@ func (l *Logins) Identity(member domain.MemberID, agent string, id domain.LoginI
 // With an error, Kind is still LoginSubscription when the subscription
 // sign-in file reads as one.
 func (m *Manager) DefaultIdentity(member domain.MemberID, agent string) (LoginIdentity, error) {
-	if agent != "claude" {
+	if agent != "claude" && agent != "codex" {
 		return LoginIdentity{}, nil
 	}
 	home, err := m.openExistingHome(member)
@@ -567,6 +588,9 @@ func (m *Manager) DefaultIdentity(member domain.MemberID, agent string) (LoginId
 		return LoginIdentity{}, err
 	}
 	defer func() { _ = home.Close() }()
+	if agent == "codex" {
+		return codexIdentity(home)
+	}
 	identity, err := claudeIdentity(home, claudeCredentialPath, []string{claudeLegacyConfigPath, claudeConfigPath}, AnthropicProfileDir)
 	if err != nil {
 		return identity, fmt.Errorf("memberhome: read the default login of %q: %w", member, err)

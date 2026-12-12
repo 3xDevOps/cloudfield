@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -630,6 +631,18 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	session := e.publishLock(run)
 	session.Lock()
 	defer session.Unlock()
+	// A rename holds the same lock, so a branch read before it is stale.
+	if meta, err := e.readRunMeta(run); isBranchRef(ref) && !errors.Is(err, ErrRunMetadataNotFound) {
+		if err != nil {
+			return "", err
+		}
+		if meta, err = e.settleRename(ctx, run, meta, repo); err != nil {
+			return "", err
+		}
+		if ref != "refs/heads/"+meta.Branch {
+			return "", fmt.Errorf("gitengine: publish session branch %s: %w from %s to %s", run, errBranchMoved, strings.TrimPrefix(ref, "refs/heads/"), meta.Branch)
+		}
+	}
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
@@ -669,7 +682,18 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 	if _, err := e.git(ctx, repo, "rev-list", "--quiet", "--objects", head, "--not", "--all"); err != nil {
 		return "", fmt.Errorf("gitengine: publish session branch %s: the repository lacks objects of %s: %w", run, head, err)
 	}
-	_, casErr := e.git(ctx, repo, "update-ref", "-m", "cloudfield: publish session "+string(run), ref, head, before)
+	// The marker is written again with each publish that moves the
+	// branch, so a branch that lost it, as an operator's hand deletion
+	// does, is protected again from then on.
+	lines := []string{"update " + ref + " " + head + " " + cmp.Or(before, zeroObjectID)}
+	if isBranchRef(ref) {
+		marker, err := e.markerObject(ctx, repo)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, "update "+ownedRef(ref)+" "+marker)
+	}
+	casErr := e.updateRefs(ctx, repo, "cloudfield: publish session "+string(run), lines...)
 	if casErr == nil {
 		return head, nil
 	}

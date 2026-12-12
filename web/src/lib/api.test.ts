@@ -2,7 +2,7 @@
 // job is to move the credential into sessionStorage and out of the address
 // bar - the one place it would otherwise sit in history and screenshots.
 
-import { api } from '@/lib/api'
+import { api, onUpgradeRequired } from '@/lib/api'
 
 function fakeFetch(result: unknown = {}) {
   return vi.fn(async (_input: unknown, _init?: RequestInit) => ({
@@ -195,10 +195,23 @@ describe('Claude Code login methods', () => {
     window.sessionStorage.clear()
   })
 
+  it('refuses key redirects and never forwards an echoed key error to the global upgrade notice', async () => {
+    const upgrade = vi.fn()
+    onUpgradeRequired(upgrade)
+    onTestFinished(() => onUpgradeRequired(() => {}))
+    const send = vi.fn(async () => Response.json({ error: { message: 'fabricated', code: -32005 } }, { status: 426 }))
+    vi.stubGlobal('fetch', send)
+    await expect(api.agentLoginApiKey('fabricated', false)).rejects.toMatchObject({ status: 426 })
+    expect(send).toHaveBeenCalledWith('/api/v1/agent.login.api_key', expect.objectContaining({ redirect: 'error' }))
+    expect(upgrade).not.toHaveBeenCalled()
+  })
+
   it('posts each agent.login method with the server\'s field names and opens the sign-in terminal by login id', async () => {
     const fetchSpy = fakeFetch({ agent: 'claude', logins: [], login_id: 'lgn-new00000001' })
     vi.stubGlobal('fetch', fetchSpy)
 
+    await api.agentLoginApiKey('fabricated', false)
+    await api.agentLoginApiKey('fabricated', true, 'link-a')
     await api.agentLoginList('claude')
     await api.agentLoginAdd('claude', 'work')
     await api.agentLoginAdd('claude', 'work', { shared: false, replace: 'lgn-old00000001' })
@@ -211,6 +224,8 @@ describe('Claude Code login methods', () => {
     await api.agentLoginShare('claude', 'default', false)
 
     expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(init?.body as string)])).toEqual([
+      ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated' }],
+      ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated', replace: true, gateway_link: 'link-a' }],
       ['/api/v1/agent.login.list', { agent: 'claude' }],
       ['/api/v1/agent.login.add', { agent: 'claude', name: 'work' }],
       ['/api/v1/agent.login.add', { agent: 'claude', name: 'work', shared: false, replace: 'lgn-old00000001' }],

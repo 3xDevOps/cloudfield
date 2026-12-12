@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -33,6 +34,8 @@ const (
 	defaultNamePrefix = "cloudfield-run-"
 
 	labelManaged       = "aether.managed"
+	labelCodexLogin    = "cloudfield.codex-login"
+	labelCodexSignIn   = "cloudfield.codex-sign-in"
 	labelSetupScript   = "aether.setup-script"
 	labelSetupSentinel = "aether.setup-sentinel"
 	labelNestedDocker  = "aether.nested-docker"
@@ -326,7 +329,7 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 	// A saved image carries these labels from the container it was committed
 	// from, and Docker merges image labels into new containers; empty values
 	// keep them from reaching a container that has no gate or dockerd.
-	for _, key := range []string{labelSetupScript, labelSetupSentinel, labelNestedDocker, labelSudo, labelSecretEnv} {
+	for _, key := range []string{labelCodexLogin, labelCodexSignIn, labelSetupScript, labelSetupSentinel, labelNestedDocker, labelSudo, labelSecretEnv} {
 		cfg.Labels[key] = ""
 	}
 	cfg.Labels[labelFingerprint] = spec.Fingerprint
@@ -336,6 +339,18 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 	if spec.SetupScript != "" || nestedDockerd || subpaths || Unprivileged(spec.User) {
 		sentinel := newSetupSentinel()
 		cfg.Entrypoint = gateEntrypoint(sentinel)
+		for _, m := range spec.Mounts {
+			switch m.Kind {
+			case MountCodexLogin:
+				cfg.Labels[labelCodexLogin] = m.HostPath
+			case MountCodexSignIn:
+				cfg.Labels[labelCodexSignIn] = m.HostPath
+			default:
+				continue
+			}
+			// /dev/shm starts empty on every start, unlike the setup sentinel.
+			cfg.Entrypoint = gateEntrypoint("/dev/shm/" + filepath.Base(sentinel))
+		}
 		cfg.Cmd = spec.Command
 		cfg.Labels[labelSetupSentinel] = sentinel
 	}
@@ -540,7 +555,7 @@ func (d *Docker) Start(ctx context.Context, id ID) error {
 		return fmt.Errorf("runtime: inspect container: %w", err)
 	}
 	wasRunning := info.Container.State != nil && info.Container.State.Running
-	if _, err := d.cli.ContainerStart(ctx, string(id), client.ContainerStartOptions{}); err != nil {
+	if _, err = d.cli.ContainerStart(ctx, string(id), client.ContainerStartOptions{}); err != nil {
 		// The daemon may have started it despite the error (a cancelled ctx
 		// mid-request).
 		if !wasRunning {
@@ -552,19 +567,40 @@ func (d *Docker) Start(ctx context.Context, id ID) error {
 		}
 		return fmt.Errorf("runtime: start container: %w", err)
 	}
-	if err := d.checkSubpathMounts(ctx, id, info.Container.HostConfig.Mounts); err != nil {
+	labels := info.Container.Config.Labels
+	namedCodex := labels[labelCodexLogin] != "" || labels[labelCodexSignIn] != ""
+	if err = d.checkSubpathMounts(ctx, id, info.Container.HostConfig.Mounts, namedCodex); err != nil {
 		if !wasRunning {
 			_, _ = d.cli.ContainerKill(context.WithoutCancel(ctx), string(id), client.ContainerKillOptions{Signal: "KILL"})
 		}
 		return err
 	}
-	labels := info.Container.Config.Labels
 	sentinel := labels[labelSetupSentinel]
 	if sentinel == "" {
 		return nil
 	}
 	secrets := secretEnvValues(labels[labelSecretEnv], info.Container.Config.Env)
-	if err := d.prepare(ctx, id, labels, sentinel, info.Container.Config.WorkingDir, info.Container.Config.User, EnvValue(info.Container.Config.Env, "HOME"), secrets); err != nil {
+	base := labels[labelCodexLogin]
+	if base == "" {
+		base = labels[labelCodexSignIn]
+	}
+	home := EnvValue(info.Container.Config.Env, "HOME")
+	if base != "" {
+		err = d.checkCodexHome(ctx, id, base, filepath.Join(home, ".codex"), info.Container.HostConfig.Mounts)
+	}
+	if err == nil {
+		err = d.prepare(ctx, id, labels, sentinel, info.Container.Config.WorkingDir, info.Container.Config.User, home, secrets)
+	}
+	if err == nil && base != "" && labels[labelSetupScript] != "" {
+		err = d.checkCodexHome(ctx, id, base, filepath.Join(home, ".codex"), info.Container.HostConfig.Mounts)
+	}
+	if err == nil && labels[labelCodexLogin] != "" {
+		err = memberhome.CheckCodexSetup(base)
+	}
+	if err == nil && base != "" {
+		err = d.releaseGate(ctx, id, "/dev/shm/"+filepath.Base(sentinel))
+	}
+	if err != nil {
 		// Never kill a run that was already live before this Start call: a
 		// redundant Start must not take down a healthy container.
 		if !wasRunning {

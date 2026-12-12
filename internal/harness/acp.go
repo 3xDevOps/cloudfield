@@ -87,9 +87,35 @@ func resumeArgv(template []string, session, prompt string, launch []string) []st
 	return Argv(out, prompt, launch)
 }
 
-// SideQuestionCommand starts the CLI that answers side questions about session.
-func (p Profile) SideQuestionCommand(session, model, effort string) []string {
-	return append(expand(p.SideQuestionArgs, SessionPlaceholder, session), p.LaunchArgs(model, effort)...)
+// Before 19.2, --no-tools can still start configured MCP servers. Check in
+// the sandbox, which may use an image install or a borrowed binary. Bound
+// the RPC process there too: a paused VM may miss the server's stop request.
+const ompSideQuestion = `version=$(omp --version </dev/null) || exit 1
+if ! printf '%s\n' "$version" | awk -F '[/.]' '/^omp\/[0-9]+\.[0-9]+\.[0-9]+$/ { ok = $2 > 19 || ($2 == 19 && $3 >= 2) } END { exit !ok }'; then
+  echo "Side questions need oh-my-pi 19.2.0 or newer; found $version. Run omp update in your environment." >&2
+  exit 1
+fi
+exec omp "$@"`
+
+// SideQuestionCommand starts a second CLI. Only Claude Code needs a saved
+// conversation. Standard sessions may have no Enhanced adapter installed.
+func (p Profile) SideQuestionCommand(session, model, effort string, enhanced bool) []string {
+	if len(p.SideQuestionArgs) == 0 {
+		return nil
+	}
+	if p.Name != "claude" {
+		return append(slices.Clone(p.SideQuestionArgs), p.LaunchArgs(model, effort)...)
+	}
+	if session == "" {
+		return nil
+	}
+	args := append(expand(p.SideQuestionArgs, SessionPlaceholder, session), p.LaunchArgs(model, effort)...)
+	if !enhanced {
+		return args
+	}
+	// The side exec does not inherit the Enhanced adapter's CLI selection.
+	adapter := append([]string{claudeACP.Binary, "--cli"}, args[1:]...)
+	return p.ACPCommand(adapter, args[0], "")
 }
 
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI

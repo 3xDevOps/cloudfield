@@ -140,12 +140,6 @@ class AgentStep extends Step {
     return this.button('Done')
   }
 
-  /** The terminal dock's overlay while the environment container starts. */
-  containerStarting(): Locator {
-    return this.section.getByRole('status').filter({ hasText: 'Starting your environment' })
-  }
-
-
   continue(): Locator {
     return this.button('Continue')
   }

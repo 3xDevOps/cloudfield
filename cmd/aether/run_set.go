@@ -18,7 +18,7 @@ func runSet(args []string) error {
 	fs := newFlagSet("session set")
 	model := fs.String("model", "", "model to change to, one the session's agent offers")
 	effort := fs.String("effort", "", "effort or thinking level to change to, one the session's agent offers")
-	prompts := fs.String("permission-prompts", "", "allow: Cloudfield answers the agent's own permission requests in this session and every subsession under it without you, replacing a subsession's own choice; ask: they wait for a person; follow: drop the session's own choice so it follows its parent session or your setting")
+	prompts := fs.String("permission-prompts", "", "change only future Enhanced tool requests. The agent keeps its launch flags. Allow or ask replaces the choice in this session and its subsessions. Follow drops this session's choice so it follows its parent or your setting")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}

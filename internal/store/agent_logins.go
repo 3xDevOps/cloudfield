@@ -117,9 +117,9 @@ func (d *DB) AddAgentLogin(ctx context.Context, login domain.AgentLogin, before 
 			login.MemberID, login.Agent).Scan(&next); err != nil {
 			return err
 		}
-		insert := `INSERT INTO agent_logins (` + agentLoginColumns + `) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+		insert := `INSERT INTO agent_logins (` + agentLoginColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 		if next == 0 {
-			if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, domain.DefaultLogin, domain.DefaultLogin, 0, true, created); err != nil {
+			if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, domain.DefaultLogin, domain.DefaultLogin, 0, true, true, created); err != nil {
 				return mapConstraint(err, ErrNotFound)
 			}
 			next = 1
@@ -142,10 +142,14 @@ func (d *DB) AddAgentLogin(ctx context.Context, login domain.AgentLogin, before 
 				}
 			}
 		}
-		if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, login.ID, login.Name, next, login.Shared, created); err != nil {
+		login.Automatic = login.Agent != "codex"
+		if !login.Automatic {
+			login.Shared = false
+		}
+		if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, login.ID, login.Name, next, login.Automatic, login.Shared, created); err != nil {
 			return mapConstraint(err, ErrNotFound)
 		}
-		login.Position, login.Automatic = next, true
+		login.Position = next
 		return nil
 	})
 	if err != nil {

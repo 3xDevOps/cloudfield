@@ -220,7 +220,9 @@ so take access away on the server, which checks it on every connection:
   longer joins, and its link stops working.
 - Signing out at the edge (`cfd logout`, or the edge's Devices page) closes
   the device's relayed connections. Its key still reaches the server's direct
-  address until it is revoked there.
+  and tailnet addresses until its lease runs out, 24 hours after its last
+  connection through the edge ([edge.md](edge.md#device-lease)), or until it
+  is revoked on the server.
 
 `cfd member remove` fails with `in use` while sessions or schedules still belong
 to the member. Delete those first. It is also refused while the member owns
@@ -390,11 +392,15 @@ replaces the first, and `cfd status` lists them.
 Session branches belong to the server and cannot be force-pushed or deleted:
 `cloudfield/run-*` for new sessions, and `aether/run-*` for sessions created
 before the rename and in a workspace whose repository has a branch named
-`cloudfield`. Every other branch behaves like a normal git remote, except
-that git refuses a branch named `cloudfield` or `aether` once session branches
-under that name exist, in the server's repository or in the publish
-destination. `cfd pull <session>` brings a session's branches into the
-linked clones.
+`cloudfield`. The server recognizes a session branch by a hidden marker it
+writes beside the branch, `refs/aether/owned/heads/<branch>`, in the same ref
+transaction that creates the branch and again whenever a publish moves it;
+branches made before the marker existed are recognized by those two name
+patterns. Pushes cannot write `refs/aether/` and fetches do not see it. Every
+other branch behaves like a normal git remote, except that git refuses a
+branch named `cloudfield` or `aether` once session branches under that name
+exist, in the server's repository or in the publish destination.
+`cfd pull <session>` brings a session's branches into the linked clones.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -994,6 +1000,9 @@ lists exactly what is shared.
 > your home to.
 
 - Sharing is one-way. Admins get no implicit access to anyone's account.
+- Sharing after saving a [Codex API key](harnesses.md#codex) can let the
+  recipient read it and bill requests to it. Cloudfield refuses to save
+  a new Codex API key while the account is shared.
 - Revoking blocks new launches and moves the recipient's running sessions on the
   account to another account they may use, as [usage fallback](#usage-fallback)
   picks one. A session that cannot move fails with `account share revoked:
@@ -1114,7 +1123,8 @@ not run on reads **Skipped:** and the reason. Your own account with no login
 file for the agent reads **No saved login**: a launch may still fall back to
 it, last, and the agent asks you to sign in, but a running session moves
 there only if an API key (`ANTHROPIC_API_KEY`, or `CODEX_API_KEY` in
-Background) signs the agent in. A Claude Code sign-in through the Anthropic
+Background) qualifies it. The installed Codex adapter may still need a
+[saved login](harnesses.md#codex). A Claude Code sign-in through the Anthropic
 Console is a login on your own account, so a session can fall back to it, and
 the API then bills that session. From the CLI:
 
@@ -1143,7 +1153,7 @@ that spent it. The account that ran out is not read again: the agent's report
 counts as exhausted. The move picks an account with usage left as a launch
 does; when none has, it tries one whose usage cannot be read, in the same
 order, since the session would stop anyway. Your own account qualifies there only
-with a login, or an API key the agent signs in with in that mode:
+with a login or an API key Cloudfield counts for that mode:
 `ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex session
 ([per-agent setup](harnesses.md#per-agent-setup)). An account the session already used is
 never tried again: your own, or a shared one whose login the server confirmed

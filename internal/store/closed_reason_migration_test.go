@@ -7,14 +7,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// v160: no ended session reads as keeping its sandbox any more. The retained
+// v163: no ended session reads as keeping its sandbox any more. The retained
 // suffix goes and the three reasons for a kept sandbox that went read closed,
 // each with any cleanup note after it. "killed", a cleanup note on its own
 // and an open session are left as they are.
-func TestClosedReasonMigrationFromV159(t *testing.T) {
+func TestClosedReasonMigrationFromV162(t *testing.T) {
 	t.Parallel()
 	const (
-		previous = 159
+		previous = 162
 		missing  = "evidence unavailable: session checkout missing"
 		gone     = "work could not be captured: the session VM stopped before its final commit and is gone"
 	)

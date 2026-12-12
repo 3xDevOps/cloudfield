@@ -120,7 +120,15 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 	if text == "" || profile.InstructionsConfig == "" || s.cfg.Homes == nil {
 		return text, nil
 	}
-	config, err := s.cfg.Homes.HomeRead(ctx, run.HomeMember(), profile.InstructionsConfig)
+	var config memberhome.ConfigRead
+	if run.Harness == "codex" && run.AccountLogin.Added() {
+		if s.cfg.Logins == nil {
+			return "", ErrNoAddedLogins
+		}
+		config.Content, err = s.cfg.Logins.CodexConfig(run.Account())
+	} else {
+		config, err = s.cfg.Homes.HomeRead(ctx, run.HomeMember(), profile.InstructionsConfig)
+	}
 	// Aether refuses to follow a linked config; Codex still reads it, and
 	// the launch's setting replaces its value.
 	if errors.Is(err, memberhome.ErrConfigNotFound) || errors.Is(err, memberhome.ErrConfigDenied) {

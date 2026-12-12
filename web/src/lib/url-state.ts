@@ -7,6 +7,7 @@ const renamedViews: Record<string, string> = { diff: 'changes' }
 const pageIDs: Record<string, string> = {
   workspace: 'workspaceId',
   insights: 'tab',
+  memory: 'tab',
   settings: 'section',
   templates: 'template',
   'needs-you': 'question',

@@ -108,14 +108,18 @@ func DialLinked(ctx context.Context, cfg Config) (*ssh.Client, error) {
 		var (
 			refused    *refusalError
 			structured *edgeproto.Refused
+			renewed    string
 		)
 		switch {
+		case errors.As(directErr, &structured) && structured.Kind == edgeproto.RefusedDeviceLease:
+			directErr = fmt.Errorf("%s refused this device's lease for direct connections: %w", cfg.Addr, structured)
+			renewed = ", which renews the lease"
 		case errors.As(directErr, &structured):
 			directErr = fmt.Errorf("%s refused this device: %s", cfg.Addr, structured.Kind)
 		case errors.As(directErr, &refused):
 			directErr = refused.err
 		}
-		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead\n", directErr, cfg.ServerID, cfg.EdgeURL)
+		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead%s\n", directErr, cfg.ServerID, cfg.EdgeURL, renewed)
 		return client, nil
 	}
 	return nil, fmt.Errorf("cli: server %s is unreachable\n  direct: %w\n  edge: %w", cfg.ServerID, directErr, edgeErr)

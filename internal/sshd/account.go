@@ -80,7 +80,10 @@ func (s *Server) accountShare(ctx context.Context, member domain.MemberID, raw j
 	if target.Pending {
 		return nil, invalidParams("cannot share an account with a pending member, never admitted")
 	}
+	// Order the grant with the final check and save of a Codex API key.
+	s.authorizationMu.Lock()
 	shared, err := s.cfg.Store.ShareAccount(ctx, member, grantee)
+	s.authorizationMu.Unlock()
 	if err != nil {
 		return nil, rpcError(err)
 	}

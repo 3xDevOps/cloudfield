@@ -319,7 +319,7 @@ describe('saved launch draft', () => {
     useStore.getState().setIdentityKey('server/alice')
     useStore.getState().closeLaunchDraft(draft({ task: 'closed while pending' }))
     expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
-    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'] })
+    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'], fresh_port: true })
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed while pending'])
   })
 
@@ -485,11 +485,14 @@ describe('saved launch draft', () => {
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('Alice private draft')
   })
 
-  it('keeps a draft in memory on the Android app\'s gateway and removes its browser copy', () => {
+  it.each([
+    ['the Android app\'s', androidCaps],
+    ['on a named port', { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }],
+  ])('keeps a draft in memory on a gateway %s and removes its browser copy', (_, caps) => {
     const saved = draft()
     const key = 'aether.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
-    useStore.getState().setCapabilities(androidCaps)
+    useStore.getState().setCapabilities(caps)
     useStore.getState().setIdentityKey('server/alice')
 
     expect(useStore.getState().launchDraft).toBeNull()
@@ -508,13 +511,16 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
     expect(useStore.getState().launchDraftError).toContain('has not answered yet')
 
-    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'] })
+    useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'], fresh_port: true })
 
     expect(useStore.getState().launchDraft).toEqual({ ...saved, reopened: true })
     expect(useStore.getState().launchDraftError).toBeNull()
   })
 
-  it('never reads a draft from browser storage once the gateway proves to be the Android app\'s', () => {
+  it.each([
+    ['the Android app\'s', androidCaps],
+    ['on a named port', { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }],
+  ])('never reads a draft from browser storage once the gateway proves to be %s', (_, caps) => {
     const saved = draft()
     const key = 'aether.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
@@ -522,7 +528,7 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
     expect(localStorage.getItem(key)).not.toBeNull()
 
-    useStore.getState().setCapabilities(androidCaps)
+    useStore.getState().setCapabilities(caps)
 
     expect(useStore.getState().launchDraft).toBeNull()
     expect(useStore.getState().launchDraftError).toBeNull()
@@ -1159,6 +1165,74 @@ describe('new run', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', permission: 'root' }))
   })
 
+  function enablePromptDefaults() {
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+  }
+
+  it('shows automatic approval by default on a shared account and omits the launch override', async () => {
+    enablePromptDefaults()
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: { account_member_id: bob.id }, permission_prompts: { state: 'allow', sessions: 0 } })
+    await open()
+    const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
+    expect(group.getByRole('radio', { name: 'Auto-allow' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(/Allow once for each eligible tool request on your own and shared accounts.*follows your personal setting/)).toBeDefined()
+    await userEvent.click(group.getByRole('radio', { name: 'Always allow' }))
+    expect(group.getByRole('radio', { name: 'Always allow' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(/even if you change your personal setting later/)).toBeDefined()
+    await userEvent.click(group.getByRole('radio', { name: 'Auto-allow' }))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id }))
+  })
+
+  it.each([
+    ['Standard', 'tui', 'Ask me', 'ask'],
+    ['Background', 'headless', 'Always allow', 'allow'],
+    ['Background', 'headless', 'Ask me', 'ask'],
+    ['Enhanced', 'acp', 'Always allow', 'allow'],
+    ['Enhanced', 'acp', 'Ask me', 'ask'],
+  ])('sends explicit permission prompts in %s mode', async (name, mode, label, state) => {
+    enablePromptDefaults()
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
+    await open()
+    setTask('Check the build')
+    await userEvent.click(modeSegment(name))
+    const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
+    await userEvent.click(group.getByRole('radio', { name: label }))
+    if (state === 'ask') expect(screen.getByText(/can still act without asking/)).toBeDefined()
+    if (mode === 'tui') {
+      expect(screen.getByText(/Attached subsessions can inherit this choice/)).toBeDefined()
+      expect(screen.queryByText(/if you switch to Enhanced/)).toBeNull()
+    }
+    if (mode === 'headless') expect(screen.getByText('Runs the task once without a chat composer.', { selector: 'p' })).toBeDefined()
+    if (mode !== 'tui' && state === 'ask') expect(screen.getByText(/wait in Needs you/)).toBeDefined()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ mode, permission_prompts: state, client: 'dashboard' })))
+  })
+
+  it.each([
+    { agent: claude({ name: 'myagent', source: 'member' }), caveat: /Custom agents keep their own launch commands/ },
+    { agent: claude({ name: 'pi' }), caveat: /Pi has no built-in permission prompts/ },
+  ])('explains the limits of permission prompts for $agent.name', async ({ agent, caveat }) => {
+    enablePromptDefaults()
+    vi.mocked(api.agentList).mockResolvedValue([agent])
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
+    await open()
+    const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
+    expect(within(group).getByRole('radio', { name: /^Ask me/ }).getAttribute('aria-checked')).toBe('true')
+    expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(caveat)
+  })
+
+  it('can ask for permission prompts even when the member setting could not be read', async () => {
+    enablePromptDefaults()
+    vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
+    await open()
+    expect(screen.getByText(/will use your setting for tool requests/)).toBeDefined()
+    await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ permission_prompts: 'ask', client: 'dashboard' })))
+  })
+
   it('starts permission prompts on the member\'s setting and sends nothing the person did not pick', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
@@ -1199,13 +1273,18 @@ describe('new run', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Permission prompts' })).toBeNull()
   })
 
-  it('hides permission prompts for a Background session, which never asks', async () => {
+  it('hides permission prompts outside Enhanced on older auto-allow servers', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
-    expect(await screen.findByRole('radiogroup', { name: 'Permission prompts' })).toBeDefined()
+    const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
+    await userEvent.click(within(group).getByRole('radio', { name: 'Ask me' }))
     await userEvent.click(modeSegment('Background'))
     expect(screen.queryByRole('radiogroup', { name: 'Permission prompts' })).toBeNull()
+    await userEvent.click(modeSegment('Standard'))
+    expect(screen.queryByRole('radiogroup', { name: 'Permission prompts' })).toBeNull()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'tui' }))
   })
 
   it('offers no permission on a server without tiers, and sends none', async () => {

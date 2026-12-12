@@ -16,7 +16,7 @@ type MemoryService interface {
 	Add(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (protocol.MemoryAddResult, error)
 	Search(ctx context.Context, member domain.MemberID, p protocol.MemorySearchParams) (protocol.MemorySearchResult, error)
 	Show(ctx context.Context, member domain.MemberID, p protocol.MemoryShowParams) (protocol.MemoryShowResult, error)
-	Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, self domain.RunID) (string, error)
+	DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID) (protocol.MemoryBriefResult, error)
 	Pin(ctx context.Context, member domain.MemberID, p protocol.MemoryPinParams) (protocol.MemoryPinResult, error)
 	Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error)
 	Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error)
@@ -122,9 +122,9 @@ func (s *Server) memoryBrief(ctx context.Context, caller domain.MemberID, raw js
 		}
 		member = m.ID
 	}
-	text, err := svc.Brief(ctx, domain.WorkspaceID(p.WorkspaceID), member, caller, "")
+	brief, err := svc.DescribeBrief(ctx, domain.WorkspaceID(p.WorkspaceID), member, caller)
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.MemoryBriefResult{Text: text}, nil
+	return brief, nil
 }

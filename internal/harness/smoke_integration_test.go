@@ -1,6 +1,6 @@
 //go:build integration
 
-package harness
+package harness_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -256,16 +257,16 @@ func assertArgvAccepted(t *testing.T, name, mode, output string) {
 
 func smokeBothModes(t *testing.T, name string, env map[string]string) {
 	image := requireSmokeImage(t, name)
-	p, ok := Lookup(name)
+	p, ok := harness.Lookup(name)
 	if !ok {
 		t.Fatalf("Lookup(%q) missing", name)
 	}
 	t.Run("tui", func(t *testing.T) {
-		out := runSmoke(t, image, Argv(p.TUIArgs, smokeTask, nil), env)
+		out := runSmoke(t, image, harness.Argv(p.TUIArgs, smokeTask, nil), env)
 		assertArgvAccepted(t, name, "tui", out)
 	})
 	t.Run("headless", func(t *testing.T) {
-		out := runSmoke(t, image, Argv(p.HeadlessArgs, smokeTask, nil), env)
+		out := runSmoke(t, image, harness.Argv(p.HeadlessArgs, smokeTask, nil), env)
 		assertArgvAccepted(t, name, "headless", out)
 	})
 }
@@ -274,13 +275,13 @@ func smokeBothModes(t *testing.T, name string, env map[string]string) {
 // credentials: TERM and the harness's own launch requirements
 // (Profile.Env). Setting anything here that a real run does not get would
 // make these tests prove something about a container Aether never starts.
-func launchEnv(p Profile) map[string]string {
+func launchEnv(p harness.Profile) map[string]string {
 	env := map[string]string{"TERM": "xterm-256color"}
 	maps.Copy(env, p.Env)
 	return env
 }
 
-func passthroughEnv(p Profile) map[string]string {
+func passthroughEnv(p harness.Profile) map[string]string {
 	env := launchEnv(p)
 	for _, k := range p.EnvPassthrough {
 		if v := os.Getenv(k); v != "" {
@@ -291,12 +292,12 @@ func passthroughEnv(p Profile) map[string]string {
 }
 
 func TestSmokeClaude(t *testing.T) {
-	p, _ := Lookup("claude")
+	p, _ := harness.Lookup("claude")
 	smokeBothModes(t, "claude", passthroughEnv(p))
 }
 
 func TestSmokeOpencode(t *testing.T) {
-	p, _ := Lookup("opencode")
+	p, _ := harness.Lookup("opencode")
 	smokeBothModes(t, "opencode", passthroughEnv(p))
 }
 
@@ -304,15 +305,15 @@ func TestSmokeOpencode(t *testing.T) {
 // headless mode must emit JSON lines, pinning `exec --json`.
 func TestSmokeCodexFlags(t *testing.T) {
 	image := requireSmokeImage(t, "codex")
-	p, _ := Lookup("codex")
+	p, _ := harness.Lookup("codex")
 	env := passthroughEnv(p)
 
 	t.Run("tui", func(t *testing.T) {
-		out := runSmoke(t, image, Argv(p.TUIArgs, smokeTask, nil), env)
+		out := runSmoke(t, image, harness.Argv(p.TUIArgs, smokeTask, nil), env)
 		assertArgvAccepted(t, "codex", "tui", out)
 	})
 	t.Run("headless-json", func(t *testing.T) {
-		out := runSmoke(t, image, Argv(p.HeadlessArgs, smokeTask, nil), env)
+		out := runSmoke(t, image, harness.Argv(p.HeadlessArgs, smokeTask, nil), env)
 		assertArgvAccepted(t, "codex", "headless", out)
 		if !strings.Contains(out, "{") {
 			t.Fatalf("codex headless produced no JSON:\n%s", out)
@@ -340,7 +341,7 @@ func TestSmokeHeadlessNoLogin(t *testing.T) {
 			if !ok {
 				t.Skipf("AETHER_SMOKE_IMAGE_%s_NOLOGIN unset", strings.ToUpper(name))
 			}
-			p, found := Lookup(name)
+			p, found := harness.Lookup(name)
 			if !found {
 				t.Fatalf("Lookup(%q) missing", name)
 			}
@@ -348,7 +349,7 @@ func TestSmokeHeadlessNoLogin(t *testing.T) {
 				lower := strings.ToLower(out)
 				return slices.ContainsFunc(noLoginProofs[name], func(m string) bool { return strings.Contains(lower, m) })
 			}
-			out := smokeRun(t, image, Argv(p.HeadlessArgs, smokeTask, nil), launchEnv(p), proven)
+			out := smokeRun(t, image, harness.Argv(p.HeadlessArgs, smokeTask, nil), launchEnv(p), proven)
 			assertArgvAccepted(t, name, "headless-no-login", out)
 			if !proven(out) {
 				t.Fatalf("%s headless with no login never got past its own argument parsing:\n%s", name, out)

@@ -991,7 +991,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 
 	d.s.mu.Lock()
-	paused, cid, coordDir, cachedSession, task := entry.paused, entry.containerID, entry.coordDir, entry.agentSessionID, entry.task
+	paused, cid, coordDir, cachedSession, task, home := entry.paused, entry.containerID, entry.coordDir, entry.agentSessionID, entry.task, entry.home
 	oneShot := entry.launchMode == domain.LaunchHeadless
 	marked := entry.usageLimit != ""
 	kept := entry.agentKeeper != nil
@@ -1004,6 +1004,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		return nil
 	}
 	a, err := d.agentCommand(ctx, entry.runID)
+	if err == nil {
+		err = d.s.checkMountedCodex(ctx, a.run, cid, home)
+	}
 	if err != nil {
 		return err
 	}
@@ -1379,8 +1382,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		// Decided before the agent starts: a prompt cannot arrive between.
 		ReplaceLost: unprompted,
 		Logger:      slog.Default().With("run", runID),
-		AutoAllow:   oneShot,
+		AutoAllow:   oneShot && run.PromptPolicy != domain.PermissionPromptsAsk,
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
+			if oneShot {
+				return acphost.AutoAnswer{}, false
+			}
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
 		SystemPrompt:    systemPrompt,

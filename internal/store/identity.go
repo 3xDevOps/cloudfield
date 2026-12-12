@@ -78,6 +78,8 @@ type IdentityStore interface {
 	// RevokeDevice revokes id while its status is from, or any status when
 	// from is empty.
 	RevokeDevice(ctx context.Context, id domain.DeviceID, from domain.DeviceStatus) error
+	// TouchDevice records that the edge vouched for device id at at: it
+	// sets both its LastSeenAt and its SignedInAt.
 	TouchDevice(ctx context.Context, id domain.DeviceID, at time.Time) error
 }
 

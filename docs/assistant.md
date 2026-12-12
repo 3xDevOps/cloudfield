@@ -167,6 +167,17 @@ conversation. Watches the assistant made stay, but send nothing while it
 is off ([Assistant watches](watches.md#assistant-watches)). Turning it on
 again starts nothing until your next message.
 
+## Side questions
+
+For a session whose agent cannot answer [side questions](enhanced-sessions.md#side-questions),
+**Ask my Assistant** uses your Claude Code Assistant. Each question needs
+your approval. A separate tool-free CLI runs in a clean sandbox with your
+verified sign-in. It does not use or change the Assistant conversation, switch
+agents or turn the Assistant on. The session's viewers can read the question
+and answer. If the Assistant is busy, wait for it to finish before asking.
+A side question reserves its sandbox until the answer arrives, so a new
+Assistant prompt may wait for it.
+
 ## First use
 
 With no ready agent the panel shows **Needs setup** and lists Claude Code and

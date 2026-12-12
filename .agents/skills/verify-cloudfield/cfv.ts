@@ -233,8 +233,21 @@ function ownState(run: string): State {
   return state
 }
 
+function servesGateway(meta: Meta, pid: number, addr: string): boolean {
+  if (!(pid > 0) || !alive(pid) || !/^127\.0\.0\.1:[1-9]\d{0,4}$/.test(addr)) return false
+  const argv = cmdline(pid)
+  if (argv[0] !== path.join(meta.repo, 'dist', 'aether') || argv[1] !== 'gui' || !argv.includes('--json')) return false
+  // Both gateways start with --port 0. Only root can see the socket owner for a stack launched through sudo.
+  const ss = ['ss', '-H4ltnp', 'src', addr]
+  const [command, ...args] = uid === 0 ? ss : asRoot(meta, ss)
+  const listener = execFileSync(command, args, { encoding: 'utf8', timeout: 10_000 })
+  return listener.includes(`,pid=${pid},`)
+}
+
 // The checks doctor prints first; drive and cli refuse unless every one holds.
-function liveChecks(run: string, state: State): [boolean, string][] {
+function liveChecks(meta: Meta, state: State): [boolean, string][] {
+  const { run } = meta
+  const children = childrenOf(state.supervisor_pid)
   const has = (pid: number, ...words: string[]) => alive(pid) && words.every((w) => cmdline(pid).includes(w))
   const gatewayChecks = ({ gateway, member }: Person): [boolean, string][] => {
     let url: URL | undefined
@@ -244,7 +257,7 @@ function liveChecks(run: string, state: State): [boolean, string][] {
       // Reported below.
     }
     return [
-      [has(gateway.pid, 'gui', '--json', gateway.addr.split(':')[1]), `${member.name}'s gateway pid ${gateway.pid} serves ${gateway.addr}`],
+      [children.includes(gateway.pid) && servesGateway(meta, gateway.pid, gateway.addr), `${member.name}'s gateway pid ${gateway.pid} serves ${gateway.addr}`],
       [gateway.addr.startsWith('127.0.0.1:') && url?.protocol === 'http:' && url.host === gateway.addr,
         `${member.name}'s gateway is on loopback and its dashboard URL names it, ${gateway.addr}`],
     ]
@@ -257,8 +270,8 @@ function liveChecks(run: string, state: State): [boolean, string][] {
   ]
 }
 
-function refuseUnlessLive(run: string, state: State): void {
-  const failed = liveChecks(run, state).filter(([ok]) => !ok)
+function refuseUnlessLive(meta: Meta, state: State): void {
+  const failed = liveChecks(meta, state).filter(([ok]) => !ok)
   if (failed.length > 0) fail(`refusing: ${failed.map(([, what]) => `not true: ${what}`).join('; ')}; run doctor`)
 }
 
@@ -606,11 +619,13 @@ async function stack(run: string | undefined): Promise<void> {
     if (flush) clearInterval(flush)
     let containers: string[] = []
     let members: string[] = []
-    const relinked = gateway && server ? await linkProblem(gateway.addr, gateway.token, server.addr) : undefined
-    if (relinked) console.error(`teardown: ${relinked}; not asking it what it owns, cleanup removes the containers that mount ${run}`)
-    if (gateway && !relinked) {
-      const api = new GatewayClient(gateway.addr, gateway.token)
+    if (gateway && server) {
+      const { addr, token } = gateway
       try {
+        if (!childrenOf(process.pid).some((pid) => servesGateway(meta, pid, addr))) throw new Error(`no gateway child serves ${addr}`)
+        const problem = await linkProblem(addr, token, server.addr)
+        if (problem) throw new Error(problem)
+        const api = new GatewayClient(addr, token)
         const listed = await api.rpc<{ members: { id: string }[] }>('member.list')
         const { runs } = await api.rpc<{ runs: { id: string }[] | null }>('run.list')
         members = listed.members.map((m) => m.id)
@@ -643,8 +658,7 @@ async function stack(run: string | undefined): Promise<void> {
       await removeUpdaters(members)
       for (const problem of removeOwnImages(members)) console.error(`teardown: ${problem}`)
     }
-    // reservePort claims from this block only (web/e2e/harness/process.ts), including ports it then found unbindable
-    // and the one a startup interrupted before startServer or startGateway returned.
+    // Include ports reservePort found unbindable and claims left by an interrupted server startup.
     const base = Number(process.env.CLOUDFIELD_E2E_PORT_BASE)
     dropClaims(Array.from({ length: 500 }, (_, i) => String(base + i)), process.pid, (file) => rmSync(file))
     console.log('teardown: done')
@@ -692,7 +706,7 @@ async function stack(run: string | undefined): Promise<void> {
     const kids = childrenOf(process.pid).map((pid) => ({ pid, argv: cmdline(pid) }))
     const serverPid = kids.find((k) => k.argv.includes('serve') && k.argv.includes(server!.dataDir))?.pid
     const record = (g: { addr: string; url: string; token: string }): Gateway => {
-      const pid = kids.find((k) => k.argv.includes('gui') && k.argv.includes(g.addr.split(':')[1]))?.pid
+      const pid = kids.find((k) => servesGateway(meta, k.pid, g.addr))?.pid
       if (!pid) throw new Error(`could not find the gateway ${g.addr} among this process's children: ${JSON.stringify(kids)}`)
       return { pid, addr: g.addr, url: g.url, token: g.token }
     }
@@ -733,7 +747,7 @@ async function doctor(runArg: string | undefined): Promise<void> {
     console.log(`not worth driving: fix the FAIL lines or run \`${helper} cleanup ${run}\` and launch again`)
     process.exit(1)
   }
-  for (const [ok, what] of liveChecks(run, state)) check(ok, what)
+  for (const [ok, what] of liveChecks(meta, state)) check(ok, what)
   const head = execFileSync('git', ['-C', meta.repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const built = commitOf(binaries().cli)
   check(head.startsWith(built) && meta.commit.startsWith(built), `dist/aether is built from ${built}; checkout HEAD ${head.slice(0, 12)}; launched at ${meta.commit.slice(0, 12)}`)
@@ -798,7 +812,7 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   if (logging) fail(`refusing to drive: ${logging}, and its lines carry the gateways' tokened URLs, which no redaction sees; unset it`)
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
-  refuseUnlessLive(run, state)
+  refuseUnlessLive(meta, state)
   await refuseUnlessLinked(state)
   if (!script) fail('name a drive script, for example drives/launch-session.ts')
   let viewport = 'desktop'
@@ -968,7 +982,7 @@ async function runOnTerminal(argv: string[], send: string | undefined): Promise<
 async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
-  refuseUnlessLive(run, state)
+  refuseUnlessLive(meta, state)
   await refuseUnlessLinked(state)
   const { as, pty, send, args } = confined(() => cliTarget(rest))
   const person = people(state).find((p) => p.member.name === as)
@@ -1017,7 +1031,7 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
 function standIn(runArg: string | undefined, name: string | undefined): void {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
-  refuseUnlessLive(run, state)
+  refuseUnlessLive(meta, state)
   if (name !== 'claude') fail('usage: control-cloudfield stand-in <run> claude')
   const bin = path.join(state.server.data_dir, 'homes', state.member.id, '.local', 'bin')
   const argv = asRoot(meta, ['install', '-m', '755', path.join(skillDir, 'stand-ins', 'claude'), path.join(bin, 'claude')])
@@ -1071,7 +1085,9 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
   const left: string[] = []
   if (ours(supervisor, 'stack', run)) {
     // Its children, read now: if it has to be killed, they are stopped by hand.
-    const kids = childrenOf(supervisor).map((pid) => ({ pid, argv: cmdline(pid) }))
+    const kids = childrenOf(supervisor)
+      .filter((pid) => !state || !people(state).some((p) => p.gateway.pid === pid))
+      .map((pid) => ({ pid, argv: cmdline(pid) }))
     console.log(`stopping the stack (pid ${supervisor}); it stops the gateways, the server and their containers`)
     root(['kill', '-TERM', String(supervisor)])
     const deadline = Date.now() + 120_000
@@ -1088,18 +1104,18 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
     }
   }
   const procs = state ? [
-    { what: 'server', pid: state.server.pid, words: ['serve', '--data-dir', state.server.data_dir] },
-    ...people(state).map(({ gateway, member }) => ({ what: `${member.name}'s gateway`, pid: gateway.pid, words: ['gui', '--json', gateway.addr.split(':')[1]] })),
+    { what: 'server', pid: state.server.pid, matches: () => ours(state.server.pid, 'serve', '--data-dir', state.server.data_dir) },
+    ...people(state).map(({ gateway, member }) => ({ what: `${member.name}'s gateway`, pid: gateway.pid, matches: () => servesGateway(meta, gateway.pid, gateway.addr) })),
   ] : []
-  for (const { what, pid, words } of procs) {
-    if (ours(pid, ...words)) {
+  for (const { what, pid, matches } of procs) {
+    if (matches()) {
       console.log(`killing the ${what} left behind (pid ${pid})`)
       root(['kill', '-KILL', String(pid)])
     }
   }
   const stillOurs = () => [
     ...(ours(supervisor, 'stack', run) ? [supervisor] : []),
-    ...procs.filter(({ pid, words }) => ours(pid, ...words)).map(({ pid }) => pid),
+    ...procs.filter((proc) => proc.matches()).map(({ pid }) => pid),
   ]
   for (const until = Date.now() + 5000; stillOurs().length > 0 && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 200))
   for (const pid of stillOurs()) left.push(`process ${pid} (${cmdline(pid).slice(0, 3).join(' ')})`)

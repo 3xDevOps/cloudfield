@@ -328,7 +328,13 @@ export interface WaitCondition {
 }
 
 /** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
-export interface AutoAllow {
+export type AutoAllow = {
+  from: 'member'
+  source: 'default'
+  set_by?: string
+  set_at?: string
+  client?: string
+} | {
   from: AutoAllowFrom
   set_by: string
   set_at: string
@@ -894,10 +900,12 @@ export interface MemorySearchParams {
   replaced?: boolean
   pinned?: boolean
   limit?: number
+  cursor?: string
 }
 
 export interface MemorySearchResult {
   items: MemoryItem[]
+  next_cursor?: string
 }
 
 /** `chain` is every note it replaced or was replaced by, in replacement order. */
@@ -909,6 +917,10 @@ export interface MemoryShowResult {
 /** `text` is empty when there is nothing to brief. */
 export interface MemoryBriefResult {
   text: string
+  context?: {
+    pins?: { id: string; title: string; scope: MemoryScope }[]
+    recent?: string[]
+  }
 }
 
 /** `warnings` name what failed after the change was stored, such as its Activity entry. */
@@ -1020,6 +1032,8 @@ export interface GatewayCapabilities {
   /** The CLI build serving this gateway; absent before the field existed. */
   version?: string
   commit?: string
+  /** A local gateway that picked its port for this launch; absent on older ones. */
+  fresh_port?: boolean
 }
 
 export interface TerminalStatusResult {
@@ -1742,6 +1756,10 @@ export interface AgentInfo {
   switchable?: boolean
   /** Whether the agent's Enhanced sessions answer side questions (`/btw`). */
   side_questions?: boolean
+  /** Whether the agent's Standard sessions answer side questions from the composer (`/btw`). */
+  standard_side_questions?: boolean
+  /** Allows an explicit, per-question request to the asker's own Claude Code Assistant. */
+  assistant_side_questions?: boolean
   /** Shared account: refused because its owner has no login for this agent. */
   login_missing?: boolean
   /** Shared account: refused because the caller's own definition runs only on their account. */
@@ -1755,6 +1773,9 @@ export interface AgentInfo {
   enhanced_install_script?: string
   /** The vendor's sign-in command for the default login; absent for a member's own agent. */
   login_command?: string
+  /** The caller can save an API key as the shipped Codex default login. */
+  api_key_login?: boolean
+  saved_login_kind?: 'API key' | 'ChatGPT sign-in'
   /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
   console_login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */

@@ -10,7 +10,7 @@ import { memberName } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
 import type { Run } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { type AlwaysOffer, autoAllowFeature, autoAllowLive, autoAllowSource, followTarget, memberAlwaysNote, ownChoice, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
+import { type AlwaysOffer, autoAllowFeature, autoAllowLabel, autoAllowLive, autoAllowSource, followTarget, implicitAllow, memberAlwaysNote, ownChoice, permissionPromptDefaultsFeature, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { sameIdentity, useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
@@ -31,7 +31,7 @@ function MemberAlwaysNote({ ownChoice }: { ownChoice: boolean }) {
   return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions, ownChoice)}</p>
 }
 
-/** What a read after an always answer verified: whether the session's record landed, and the member setting as read (undefined when not read). */
+/** What a read after an always answer verified: whether the session's record landed, and the member setting (undefined when unread or implicit). */
 export interface AlwaysRead {
   run: boolean
   setting?: 'ask' | 'allow'
@@ -53,7 +53,9 @@ export async function readAfterAlways(runID: string, always: Always, err?: unkno
   if (always !== 'member') return { run }
   // Only the read this call started counts: one superseded by a newer read says nothing about this answer.
   const read = await refreshLaunchDefaults()
-  return { run, setting: read?.permission_prompts?.state }
+  const prompts = read?.permission_prompts
+  if (implicitAllow(prompts, useStore.getState().info?.features?.includes(permissionPromptDefaultsFeature))) return { run }
+  return { run, setting: prompts?.state }
 }
 
 /**
@@ -74,6 +76,7 @@ export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, stacked =
   )
   return (
     <div className={cn('flex min-w-0 flex-col gap-3', className)}>
+      <p className="text-ui-xs text-muted">{stillAsked}</p>
       <div role="group" aria-label="Always allow" className={cn('grid min-w-0 gap-3', !stacked && '@min-[36rem]:grid-cols-2')}>
         <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
           {choice('session', 'Always allow in this session')}
@@ -86,7 +89,6 @@ export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, stacked =
           </div>
         )}
       </div>
-      <p className="text-ui-xs text-muted">{stillAsked}</p>
     </div>
   )
 }
@@ -97,15 +99,17 @@ export function autoAllowShown(run: Run, supported: boolean): boolean {
 }
 
 function useSetBy(run: Run): string {
-  return useStore((s) => (run.auto_allow ? memberName(s, run.auto_allow.set_by) : ''))
+  return useStore((s) => (run.auto_allow && run.auto_allow.source !== 'default' ? memberName(s, run.auto_allow.set_by) : ''))
 }
 
-/** "Always allow on" with who chose it, when and where it comes from, and the control that turns it off. */
 export function AutoAllowStatus({ run }: { run: Run }) {
   useLaunchDefaultsRead()
   const viewer = useStore((s) => s.info?.member.id)
   const upsertRun = useStore((s) => s.upsertRun)
-  const setting = useLaunchDefaults((s) => s.result?.permission_prompts?.state)
+  const defaults = useStore((s) => s.info?.features?.includes(permissionPromptDefaultsFeature))
+  const prompts = useLaunchDefaults((s) => s.result?.permission_prompts)
+  // Only the server knows whether the implicit default would cover this session.
+  const setting = implicitAllow(prompts, defaults) ? undefined : prompts?.state
   const setBy = useSetBy(run)
   const source = useStore((s) => (run.auto_allow ? autoAllowSource(run.auto_allow, viewer, (id) => memberName(s, id)) : ''))
   const [busy, setBusy] = useState(false)
@@ -136,7 +140,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   const parentSetBy = useStore((s) => (follow?.to === 'parent' ? memberName(s, follow.auto.set_by) : ''))
   // The server ended a choice whose member could no longer steer the session; only a fresh turn-on brings it back.
   const lostBy = useStore((s) => (run.auto_allow_lost_by && !auto ? (run.auto_allow_lost_by === viewer ? 'you' : memberName(s, run.auto_allow_lost_by)) : undefined))
-  const turnOn = lostBy !== undefined && autoAllowLive(run) && steers
+  const turnOn = !auto && autoAllowLive(run) && steers && (lostBy !== undefined || !!defaults)
   // The server refuses turning it on or following while another member holds the session's control.
   const holder = useStore((s) => (run.controller_member_id && run.controller_member_id !== viewer ? memberName(s, run.controller_member_id) : undefined))
   const offers = (turnOn || !!follow) && holder === undefined
@@ -149,8 +153,8 @@ export function AutoAllowStatus({ run }: { run: Run }) {
     <div className="flex min-w-0 flex-col gap-1.5">
       {auto ? (
         <p>
-          <span className="font-medium">Always allow on</span>
-          <span className="text-muted"> · {source} · turned on by {who} <RelativeTime at={auto.set_at} /></span>
+          <span className="font-medium">{autoAllowLabel(auto)}</span>
+          <span className="text-muted"> · {source}{auto.source !== 'default' && <> · turned on by {who} <RelativeTime at={auto.set_at} /></>}</span>
         </p>
       ) : lostBy !== undefined ? (
         <p>Always allow was turned off: {lostBy} could no longer steer this session.</p>
@@ -160,7 +164,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       {(auto || offers) && (
         <div className="flex flex-wrap gap-2">
           {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {offers && turnOn && <Button size="sm" variant="secondary" aria-label="Turn Always allow on in this session" title="Turn Always allow on in this session" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Turn on'}</Button>}
+          {offers && turnOn && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Allow in this session'}</Button>}
           {offers && follow && (
             <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
               {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
@@ -169,16 +173,16 @@ export function AutoAllowStatus({ run }: { run: Run }) {
         </div>
       )}
       {(turnOn || follow) && holder !== undefined && <p className="text-ui-sm text-muted">{holder} controls this session, so Always allow can be turned on only once they release it.</p>}
-      {offers && (
+      {offers && turnOn && <p className="text-ui-xs text-muted">Allow in this session also replaces Ask choices in attached subsessions.</p>}
+      {defaults && <p className="text-ui-xs text-muted">Changes affect only future Enhanced tool requests. Pending requests and launch options stay unchanged.</p>}
+      {offers && follow && (
         <p className="text-ui-xs text-muted">
-          {turnOn
-            ? 'Turning it on stops this session asking you for tool requests.'
-            : follow?.to === 'parent'
-              ? "Following it, this session takes its parent session's choice instead of its own."
-              : 'Following it, this session stops asking you for tool requests.'}
+          {follow.to === 'parent'
+            ? "Following it, this session takes its parent session's choice instead of its own."
+            : 'Following it, this session stops asking you for tool requests.'}
         </p>
       )}
-      {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
+      {auto?.from === 'member' && auto.source !== 'default' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
       {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
       {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
     </div>
@@ -193,9 +197,10 @@ export function AutoAllowBadge({ run }: { run: Run }) {
   const auto = run.auto_allow
   if (!supported || !auto) return null
   const who = auto.set_by === viewer ? 'you' : setBy
+  const source = auto.source === 'default' ? 'On by default' : `Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}`
   return (
-    <Badge tone="needs-you" className="shrink-0" title={`Cloudfield answers this session's permission requests. Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}; turn it off in Details.`}>
-      Always allow on
+    <Badge tone={auto.source === 'default' ? 'neutral' : 'needs-you'} className="shrink-0" title={`Cloudfield allows eligible tool requests. ${source}. Turn it off in Details.`}>
+      {autoAllowLabel(auto)}
     </Badge>
   )
 }

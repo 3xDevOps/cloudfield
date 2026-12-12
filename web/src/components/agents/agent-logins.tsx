@@ -1,9 +1,10 @@
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Gauge, Pencil, Trash2 } from '@/components/icons'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Input } from '@/components/ui/input'
+import { SectionLabel } from '@/components/ui/section-label'
 import { Switch } from '@/components/ui/switch'
 import {
   AlertDialog,
@@ -17,11 +18,10 @@ import {
 } from '@/components/ui/alert-dialog'
 import type { Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
-import { useMediaQuery } from '@/lib/hooks'
 import { message } from '@/lib/format'
 import type { AgentLogin, AgentLoginListResult, Member, UsageProvider } from '@/lib/types'
 import { currentWindows, limitWords, UsageMeters } from '@/routes/settings/usage'
-import { cn } from '@/lib/utils'
+import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
@@ -369,10 +369,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   const who = [login.email, login.organization_name].filter(Boolean).join(' · ')
   const shares = reach(login, sharedWith)
   const automatic = login.automatic && !firstAutomatic ? automaticWords(login) : null
-  // Below Tailwind's lg the switches stack under the facts, and each line sits under the switch it explains.
-  const stacked = useMediaQuery('(max-width: 1023px)')
   return (
-    <li aria-label={`Login ${login.name}`} className="flex gap-2 py-3 first:pt-0 last:pb-0">
+    <li aria-label={`Login ${login.name}`} className="flex min-w-0 gap-2 p-3 wrap-anywhere">
       <div className="flex shrink-0 flex-col items-center gap-1">
         <span className="flex h-6 items-center text-ui-sm text-muted tabular-nums coarse:h-11">{index + 1}</span>
         <Button variant={index === 0 ? 'ghost' : 'secondary'} size="icon-sm" label={`Move ${login.name} up`} disabled={ordering || index === 0} onClick={() => onMove(-1)}>
@@ -382,11 +380,11 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           <ArrowDown />
         </Button>
       </div>
-      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 lg:grid-cols-[minmax(0,1fr)_auto_3rem]">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2 @2xl:grid-cols-[minmax(0,1fr)_auto_minmax(12rem,35%)] @2xl:gap-x-6">
         <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 items-center coarse:min-h-11">
           {renaming ?? (
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="min-w-0 truncate text-ui font-medium text-text">{login.name}</span>
+              <span className="min-w-0 text-ui font-medium text-text">{login.name}</span>
               <span className="text-ui-sm text-muted">{kindWords(login)}{firstAutomatic && ' · tried first'}</span>
               <LoginPerUseBadge login={login} />
               {limit && <span className="inline-flex items-center gap-1 text-ui-sm text-state-needs-you"><Gauge aria-hidden className="size-3.5 shrink-0" />{limit}</span>}
@@ -394,7 +392,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           )}
         </div>
         {added && !renaming && (
-          <div className="col-start-2 row-start-1 flex items-center justify-end lg:col-start-3">
+          <div className="col-start-2 row-start-1 flex items-center justify-end gap-1">
             <Button variant="ghost" size="icon-sm" label={`Rename ${login.name}`} onClick={onRename}>
               <Pencil />
             </Button>
@@ -403,36 +401,30 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
             </Button>
           </div>
         )}
-        <div className="col-span-2 flex min-w-0 flex-col gap-0.5 lg:col-span-1 lg:col-start-1 lg:row-start-2">
+        <div className="col-span-2 flex min-w-0 flex-col gap-0.5">
           {moving && <Pending label="Moving…" />}
-          {who && <span className="min-w-0 truncate text-ui-sm text-muted" title={who}>{who}</span>}
-          {!stacked && shares && <span className="text-ui-sm text-muted">{shares}</span>}
-          {!stacked && automatic && <span className="text-ui-sm text-muted">{automatic}</span>}
+          {who && <span className="text-ui-sm text-muted">{who}</span>}
           {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
           {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
           {/* The vendor can reject an added login whose files look fine, which no problem shows, so every added login offers it. */}
           {onSignIn && (
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 [&>button]:min-h-7">
               {added || problem || login.kind === undefined
                 ? <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
                 : <Button size="sm" variant="secondary" aria-label={`Switch the account of ${login.name}`} onClick={onSignIn}>Switch account</Button>}
             </span>
           )}
         </div>
-        <div className="col-span-2 flex flex-col lg:col-span-1 lg:col-start-2 lg:row-span-3 lg:row-start-1">
-          <SwitchRow label="Automatic" detail={stacked ? automatic ?? undefined : undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
-          <SwitchRow label="Use for shares" detail={stacked ? shares ?? undefined : undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
+        <div className="col-span-2 flex min-w-0 flex-col coarse:pr-3.5 [&_[data-slot=switch]]:after:absolute pointer-fine:[&_[data-slot=switch]]:after:-inset-1.75 coarse:[&_[data-slot=switch]]:after:-inset-y-3.75 @2xl:col-span-1 @2xl:col-start-3 @2xl:row-span-3 @2xl:row-start-1">
+          <SwitchRow label="Automatic" detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
+          <SwitchRow label="Use for shares" detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
         </div>
         {(perUseWindows || usageError || windows.length > 0) && (
-          <div className="col-span-2 min-w-0 lg:col-span-1 lg:col-start-1 lg:row-start-3">
+          <div className="col-span-2 min-w-0">
             {perUseWindows && <span className="text-ui-sm text-muted">No usage windows</span>}
             {usageError && <span className="text-ui-sm text-muted">Usage not read: <span className="font-code">{usageError}</span></span>}
             {staleError && <span className="text-ui-sm text-muted">Last read, not current: <span className="font-code">{staleError}</span></span>}
-            {windows.length > 0 && (
-              <div className="max-w-sm">
-                <UsageMeters label={`Login ${login.name}`} windows={windows} now={now} days />
-              </div>
-            )}
+            {windows.length > 0 && <UsageMeters label={`Login ${login.name}`} windows={windows} now={now} days />}
           </div>
         )}
       </div>
@@ -441,7 +433,10 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ headingRef, readError, addLogin, logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
+  headingRef?: Ref<HTMLHeadingElement>
+  readError?: ReactNode
+  addLogin?: ReactNode
   logins: AgentLogin[]
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
@@ -478,19 +473,23 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
   // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
   return (
-    <section aria-label="Claude Code logins" className="flex min-w-0 basis-full flex-col gap-3 border-t border-seam pt-3 sm:pl-11">
+    <section aria-label="Claude Code logins" className="@container flex min-w-0 flex-col gap-3 wrap-anywhere">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <SectionLabel as="h2" ref={headingRef} tabIndex={-1} className={cn(focusRing, 'scroll-mt-4 text-text')}>Claude Code logins</SectionLabel>
+        <a href={loginsGuide} target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex min-h-7 items-center text-ui-sm text-muted underline-offset-2 hover:text-accent hover:underline focus-visible:underline coarse:min-h-11')}>How logins work</a>
+      </div>
       <p className="text-ui-sm text-muted">
         {lone && !lone.automatic
           ? <>Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with <span className="font-code">{cli} agent logins auto {lone.name} on</span>.</>
-          : `Sessions start on the first automatic login in your order with usage left, and move to the first other one with usage left when it runs out.${lone ? '' : ' A login with Automatic off is used only when you pick it at launch.'}`}
+          : `At launch, Cloudfield considers automatic logins in order and checks usage.${lone ? '' : ' A running session can switch automatically only with fallback enabled and a recognized usage-limit response.'}`}
         {sharedWith && (sharedWith.length > 0
           ? ` Your account is shared with ${names(sharedWith)}: logins on for shares serve their sessions too.`
           : ' Your account is not shared with anyone.')}
         {!sharedWith && sharedError && <> Whom your account is shared with was not read: <span className="font-code">{sharedError}</span></>}
-        {' '}<a href={loginsGuide} target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">How logins work</a>
       </p>
+      {readError}
       {error && <Callout tone="failed" role="alert"><span className="font-code">{error}</span></Callout>}
-      <ol aria-label="Claude Code logins in priority order" className="flex flex-col divide-y divide-seam">
+      <ol aria-label="Claude Code logins in priority order" className="flex flex-col divide-y divide-seam rounded-panel border border-seam">
         {logins.map((login, index) => (
           <LoginRow
             key={login.id}
@@ -517,6 +516,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
           />
         ))}
       </ol>
+      {addLogin}
       {removing && (
         <RemoveLogin
           login={removing}

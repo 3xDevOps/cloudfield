@@ -79,6 +79,9 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	if err := validateRun(r, "create"); err != nil {
 		return err
 	}
+	if !r.PromptPolicy.Valid() {
+		return fmt.Errorf("store: create session: invalid prompt policy %q", r.PromptPolicy)
+	}
 	r.AccountMemberID = r.AccountMember()
 	if r.HomeMemberID == "" {
 		r.HomeMemberID = r.MemberID
@@ -137,13 +140,13 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 		                   reason, branch, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
 		                   harness_session_id, base_commit, base_branch, base_source, base_checked_at, acp,
-		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, prompt_policy, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, r.WorkspaceID, r.MemberID, r.AccountMemberID, r.HomeMemberID, r.Task, r.Harness, r.Mode, r.Status,
 		r.Reason, r.Branch, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.ACP, createdAt,
-		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.Via,
+		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.PromptPolicy, r.Via,
 		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare, r.Machine, r.VMGeneration,
 	); err != nil {
 		return fmt.Errorf("store: create session: %w", mapConstraint(err, ErrNotFound))
@@ -184,7 +187,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.LastCommit, &lastCommitAt, &r.HarnessSessionID, &r.BaseCommit, &r.BaseBranch,
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
-		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.Via,
+		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
 		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
@@ -214,7 +217,7 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.reason, runs.activity, runs.status_seq, runs.branch, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
 	runs.title, runs.last_commit, runs.last_commit_at, runs.harness_session_id, runs.base_commit, runs.base_branch, runs.base_source,
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
-	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.via,
+	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
 	runs.children, runs.children_set_by,
 	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at`
 
@@ -383,7 +386,8 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 }
 
 // UpdateRun writes a run snapshot back. It never writes linear_issue_url,
-// which is fixed at creation. It never writes home_member_id: the
+// which is fixed at creation, or branch, which SetRunCheckout, SetRunBranch
+// and a spare's claim write. It never writes home_member_id: the
 // home a run's container mounts is fixed when the row is created, and a
 // stale or hand-built snapshot must not be able to change or clear it. It
 // never writes archived_at, outcome_unseen or finish_unopened directly; a
@@ -461,7 +465,7 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	}
 	err = tx.QueryRowContext(ctx,
 		`UPDATE runs SET workspace_id = ?, member_id = ?, account_member_id = ?, task = ?, harness = ?,
-		     mode = ?, status = ?, reason = ?, branch = ?, worktree = ?,
+		     mode = ?, status = ?, reason = ?, worktree = ?,
 		     protected = ?, started_at = ?, finished_at = ?,
 		     profile_snapshot_id = ?, title = ?, last_commit = ?, last_commit_at = ?,
 		     harness_session_id = ?, base_commit = ?, base_branch = ?, base_source = ?,
@@ -474,7 +478,7 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 		     review = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN review ELSE ? END
 		 WHERE id = ? RETURNING status_seq`,
 		r.WorkspaceID, r.MemberID, r.AccountMemberID, r.Task, r.Harness, r.Mode, r.Status,
-		r.Reason, r.Branch, r.Worktree, r.Protected, startedAt, finishedAt,
+		r.Reason, r.Worktree, r.Protected, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, activity,
 		r.Status, r.Reason, activity, r.Status, r.Reason,
@@ -654,6 +658,48 @@ func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) err
 	return err
 }
 
+// SetRunBranch records the run's branch and who named it, leaving every
+// other column untouched.
+func (d *DB) SetRunBranch(ctx context.Context, id domain.RunID, branch string, source domain.BranchSource) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET branch = ?, branch_source = ? WHERE id = ?`, branch, source, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session branch: %w", err)
+	}
+	return err
+}
+
+// BranchFinal is why run's branch may no longer be renamed, as the store
+// knows it: someone named it, a pull request was recorded for it, or a
+// subsession was started from it. Empty when none of these holds.
+func (d *DB) BranchFinal(ctx context.Context, id domain.RunID) (string, error) {
+	var source string
+	var pulls, children bool
+	err := d.db.QueryRowContext(ctx, `SELECT branch_source,
+		EXISTS (SELECT 1 FROM run_pull_requests WHERE run_id = runs.id),
+		EXISTS (SELECT 1 FROM run_children WHERE parent_run_id = runs.id)
+		FROM `+d.runTable()+` AS runs WHERE id = ?`, id).Scan(&source, &pulls, &children)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: read whether session %s may rename its branch: %w", id, err)
+	}
+	switch {
+	case source == string(domain.BranchByAgent):
+		return "the agent named it already", nil
+	case source == string(domain.BranchFallback):
+		return "Cloudfield made it final at the end of the first turn, or when it was pulled, pushed or its session ended", nil
+	case source != "":
+		return "it was named at launch", nil
+	case pulls:
+		return "a pull request was opened from it", nil
+	case children:
+		return "a subsession was started from it", nil
+	}
+	return "", nil
+}
+
 func (d *DB) SetRunCheckout(ctx context.Context, id domain.RunID, worktree, branch string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
 		`UPDATE runs SET worktree = ?, branch = ? WHERE id = ?`, worktree, branch, id))
@@ -743,13 +789,14 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		     finish_unopened = CASE WHEN ? THEN 1 WHEN ? THEN 0 WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN finish_unopened ELSE ? END,
 		     status_changed_at = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_at ELSE ? END,
 		     review_changed_at = CASE WHEN `+review+` = review THEN review_changed_at ELSE ? END,
-		     review = `+review+`
+		     review = `+review+`,
+		     branch_source = CASE WHEN ? AND branch_source = '' AND spare = 0 THEN 'fallback' ELSE branch_source END
 		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`,
 		status, reason, activity, started, finished, reported, status, reason,
 		reported, byMember, status, reason, status.Terminal(),
 		status, reason, changed,
 		success, reason, status, reason, success, changed,
-		success, reason, status, reason, success, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
+		success, reason, status, reason, success, status.Terminal(), id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return RunStatusStamp{}, ErrNotFound

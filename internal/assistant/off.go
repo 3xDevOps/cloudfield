@@ -42,6 +42,7 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 	if p.UseAssistant == nil || *p.UseAssistant {
 		return s.setSettings(ctx, id, p)
 	}
+	defer s.member(id).blockSideQuestions(ErrOff)()
 	// A request that ends once "off" is stored must not leave the
 	// assistant running behind it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)

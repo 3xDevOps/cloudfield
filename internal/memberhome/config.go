@@ -795,6 +795,10 @@ func configRootPath(localRoot string) (string, error) {
 	if localRoot == "" || strings.Contains(localRoot, "\\") || strings.ContainsRune(localRoot, 0) || path.IsAbs(localRoot) {
 		return "", fmt.Errorf("%w: invalid profile root", ErrConfigDenied)
 	}
+	// A member-defined config root must not strip off the protected directory.
+	if strings.HasPrefix(localRoot, codexStagePrefix) {
+		return "", ErrConfigDenied
+	}
 	clean := path.Clean(localRoot)
 	if clean != localRoot || clean == "." || strings.HasPrefix(clean, "../") || clean == ".." {
 		return "", fmt.Errorf("%w: invalid profile root", ErrConfigDenied)
@@ -988,8 +992,12 @@ func atomicConfigWrite(owner, root *os.Root, name string, content []byte, mode o
 		}
 	}()
 	target := path.Base(name)
+	prefix := ".aether-config-"
+	if name == codexCredentialPath {
+		prefix = codexStagePrefix
+	}
 	for range 10 {
-		tmp := ".aether-config-" + rand.Text()
+		tmp := prefix + rand.Text()
 		f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			continue

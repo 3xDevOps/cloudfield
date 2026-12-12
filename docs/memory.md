@@ -180,7 +180,10 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cfd import FILE [--only notes] [--workspace OLD=NEW]... [--leave-out NAME]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace, or removed, replaced or withdrawn there, is skipped, and `--leave-out` keeps out every note the file has in that workspace. Agent files and memory are written to your home only with their flag; the environment recipe is written there unless `--only` leaves it out, and never run ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations, except export and
-import, which are on **Settings → Memory**. Its **Add note**
+import, which are on **Settings → Memory**. **Overview** groups pins and
+recent notes by kind and previews your brief. **Map** follows shared file
+paths, sessions, pull requests and replacements. **Timeline** orders notes
+by date. Use **List** for full-text search and filters. The **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens
 that composer filled from the note and saves it as `--supersedes` does.
 **Remove** waits five seconds, with **Undo**, before it sends `memory.rm`. A

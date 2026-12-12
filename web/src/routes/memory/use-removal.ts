@@ -48,6 +48,7 @@ export function useRemoval(client: Api, workspaceID: string, onSettled: () => vo
   }, [client])
 
   const remove = useCallback((item: MemoryItem) => {
+    if (entry.current?.item.id === item.id) return
     commit()
     entry.current = { item, workspaceID, timer: setTimeout(commit, undoMs) }
     setPending(item)

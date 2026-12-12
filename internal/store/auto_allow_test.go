@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -138,7 +139,7 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 		t.Fatalf("Bob's reach = %d, %v, want 0", n, err)
 	}
 
-	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
 	if a := resolve(parent); a.On {
@@ -194,7 +195,7 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 	if a := resolve(running); !a.On || a.From != domain.AutoAllowMember {
 		t.Fatalf("the member setting does not cover a running session set to ask before it: %+v", a)
 	}
-	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -279,7 +280,7 @@ func TestEndRunAutoAllowEndsOnlyTheChoiceItRead(t *testing.T) {
 	if err := db.EndRunAutoAllow(ctx, solo.ID, resolve(solo), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetMemberAutoAllow(ctx, setting); err != nil {
@@ -358,5 +359,173 @@ func TestOnlyATurnOnReplacesASteerLostOff(t *testing.T) {
 	}
 	if a, err := db.RunAutoAllow(ctx, parent.ID); err != nil || !a.On || a.SetBy != ada.ID {
 		t.Fatalf("Ada's turn-on = %+v, %v", a, err)
+	}
+}
+
+func TestRunAutoAllowDefaultCoversSharedAccountsAndFallback(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	w := mustCreateWorkspace(t, db)
+	owner, other := mustCreateMember(t, db).ID, mustCreateTeammate(t, db).ID
+	launch := func(policy domain.PermissionPrompts, account domain.MemberID) *domain.Run {
+		t.Helper()
+		r := &domain.Run{WorkspaceID: w.ID, MemberID: owner, AccountMemberID: account, Harness: "claude",
+			Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, PromptPolicy: policy}
+		if err := db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	check := func(r *domain.Run, want AutoAllow) {
+		t.Helper()
+		if got, err := db.RunAutoAllow(ctx, r.ID); err != nil || got != want {
+			t.Fatalf("RunAutoAllow(%s) = %+v, %v, want %+v", r.ID, got, err, want)
+		}
+	}
+	own := launch(domain.PermissionPromptsAllow, owner)
+	shared := launch(domain.PermissionPromptsAllow, other)
+	ask := launch(domain.PermissionPromptsAsk, other)
+	legacy := launch("", owner)
+	implicit := AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: AutoAllowRow{
+		On: true, SetBy: owner, Source: domain.AutoAllowSourceDefault, SetAt: own.CreatedAt}}
+	check(own, implicit)
+	sharedDefault := implicit
+	sharedDefault.SetAt = shared.CreatedAt
+	check(shared, sharedDefault)
+	check(ask, AutoAllow{})
+	check(legacy, AutoAllow{})
+	if got, err := db.MemberAutoAllow(ctx, owner); err != nil || got != (AutoAllowRow{}) {
+		t.Fatalf("unset member choice = %+v, %v", got, err)
+	}
+	if ids, err := db.AutoAllowCandidates(ctx); err != nil || len(ids) != 2 || !slices.Contains(ids, own.ID) || !slices.Contains(ids, shared.ID) {
+		t.Fatalf("default candidates = %v, %v, want %s and %s", ids, err, own.ID, shared.ID)
+	}
+	move := func(account domain.MemberID) {
+		t.Helper()
+		if _, err := db.SetRunAccount(ctx, own.ID, domain.Account{Member: account}, false, "fallback", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(other)
+	check(own, implicit)
+	move(owner)
+	check(own, implicit)
+	own.PromptPolicy = domain.PermissionPromptsAsk
+	if err := db.UpdateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.GetRun(ctx, own.ID); err != nil || got.PromptPolicy != domain.PermissionPromptsAllow {
+		t.Fatalf("launch policy after update = %+v, %v", got, err)
+	}
+
+	parent := liveACP(t, db, w.ID, owner)
+	attachChild(t, db, parent, shared)
+	row := AutoAllowRow{RunID: parent.ID, SetBy: owner, On: true, SetAt: time.Now().UTC(), Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}
+	if err := db.SetRunAutoAllow(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	check(shared, AutoAllow{From: domain.AutoAllowParent, AutoAllowRow: row})
+	if err := db.ClearRunAutoAllow(ctx, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	off := AutoAllowRow{SetBy: owner, SetAt: time.Now().UTC(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}
+	if err := db.SetMemberAutoAllow(ctx, off); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.MemberAutoAllow(ctx, owner); err != nil || got != off {
+		t.Fatalf("explicit ask = %+v, %v, want %+v", got, err, off)
+	}
+	check(own, AutoAllow{})
+	check(shared, AutoAllow{})
+	if ids, err := db.AutoAllowCandidates(ctx); err != nil || len(ids) != 0 {
+		t.Fatalf("candidates after ask = %v, %v", ids, err)
+	}
+	on := AutoAllowRow{SetBy: owner, On: true, SetAt: time.Now().UTC(), Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}
+	if err := db.SetMemberAutoAllow(ctx, on); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*domain.Run{own, shared, ask, legacy} {
+		check(r, AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: on})
+	}
+}
+
+func TestRunAutoAllowDefaultNeedsAnIntactTreeAndEndsOnSteerLoss(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	parent := liveACP(t, db, w.ID, m.ID)
+	child := &domain.Run{ID: "child", WorkspaceID: w.ID, MemberID: m.ID, Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunCompleted, PromptPolicy: domain.PermissionPromptsAllow}
+	if err := db.CreateRunWithID(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	attachChild(t, db, parent, child)
+	if ids, err := db.AutoAllowCandidates(ctx); err != nil || len(ids) != 1 || ids[0] != child.ID {
+		t.Fatalf("candidates for a closed Standard session = %v, %v", ids, err)
+	}
+	choice, err := db.RunAutoAllow(ctx, child.ID)
+	if err != nil || !choice.On || choice.Source != domain.AutoAllowSourceDefault {
+		t.Fatalf("child default = %+v, %v", choice, err)
+	}
+	if err := db.EndRunAutoAllow(ctx, child.ID, choice, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.RunAutoAllow(ctx, child.ID); err != nil || got.On || got.Source != domain.AutoAllowSourceSteerLost || got.SetBy != m.ID {
+		t.Fatalf("after losing steer = %+v, %v", got, err)
+	}
+	other := mustCreateTeammate(t, db)
+	orphan := *child
+	orphan.ID = "orphan"
+	if err := db.CreateRunWithID(ctx, &orphan); err != nil {
+		t.Fatal(err)
+	}
+	foreign := liveACP(t, db, w.ID, other.ID)
+	attachChild(t, db, foreign, &orphan)
+	if got, err := db.RunAutoAllow(ctx, orphan.ID); err != nil || got.On {
+		t.Fatalf("default through another owner = %+v, %v", got, err)
+	}
+	if err := db.DeleteRun(ctx, foreign.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.RunAutoAllow(ctx, orphan.ID); err != nil || got.On {
+		t.Fatalf("default through a missing parent = %+v, %v", got, err)
+	}
+}
+
+func TestMergeAutoAllowDefaultAndExplicitAsk(t *testing.T) {
+	t.Parallel()
+	for _, ask := range []bool{false, true} {
+		db := openTestDB(t)
+		ctx := t.Context()
+		survivor, absorbed := mustCreateMember(t, db), mustCreateTeammate(t, db)
+		r := &domain.Run{WorkspaceID: mustCreateWorkspace(t, db).ID, MemberID: absorbed.ID, Harness: "claude",
+			Mode: domain.LaunchACP, Status: domain.RunInterrupted, PromptPolicy: domain.PermissionPromptsAllow}
+		if err := db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		want := domain.AutoAllowSourceSteerLost
+		if ask {
+			want = domain.AutoAllowSourceHandoff
+			if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: absorbed.ID, SetAt: time.Now(),
+				Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tx, err := db.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeRows(ctx, tx, *survivor, *absorbed, survivor.Role, false, time.Now()); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.RunAutoAllow(ctx, r.ID); err != nil || got.On || got.Source != want {
+			t.Fatalf("ask=%v after merge = %+v, %v, want %s", ask, got, err, want)
+		}
 	}
 }

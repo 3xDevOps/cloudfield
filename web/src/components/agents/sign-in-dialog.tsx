@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { ConsoleDetail, LeaveNote, LoginFacts, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
@@ -406,24 +406,34 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   )
 }
 
-/** The one sign-in dialog: any surface opens it with openSignIn. A full-height sheet at phone width. */
+/** The one sign-in dialog: any surface opens it with openSignIn. */
 export function SignInDialog({ client = api }: { client?: Api }) {
   const target = useSignInDialog((s) => s.target)
   const identity = useStore((s) => s.identityKey)
   if (!target) return null
   const added = target.agent === loginAgent && (target.mode === 'add' || (target.mode === 'again' && !!target.login && target.login !== 'default'))
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) closeSignIn() }}>
+    <SignInSheet codex={target.agent === 'codex'} onClose={closeSignIn}>
+      {added
+        ? <AddedSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
+        : <DefaultSignIn key={`${identity}:${target.agent}`} target={target} client={client} />}
+    </SignInSheet>
+  )
+}
+
+export function SignInSheet({ children, onClose, codex }: { children: ReactNode; onClose: () => void; codex?: boolean }) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent
         aria-describedby={undefined}
         className={cn(
-          'flex flex-col sm:max-w-xl sm:has-[[data-sign-in-terminal]]:max-w-3xl',
-          'max-md:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:pt-[calc(1rem+var(--safe-top))]',
+          'flex flex-col',
+          codex
+            ? 'md:max-w-3xl max-md:has-[[data-sign-in-terminal]]:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:has-[[data-sign-in-terminal]]:max-h-none max-md:has-[[data-sign-in-terminal]]:rounded-none max-md:has-[[data-sign-in-terminal]]:border-0 max-md:has-[[data-sign-in-terminal]]:pt-[calc(1rem+var(--safe-top))]'
+            : 'sm:max-w-xl sm:has-[[data-sign-in-terminal]]:max-w-3xl max-md:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:pt-[calc(1rem+var(--safe-top))]',
         )}
       >
-        {added
-          ? <AddedSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
-          : <DefaultSignIn key={`${identity}:${target.agent}`} target={target} client={client} />}
+        {children}
       </DialogContent>
     </Dialog>
   )

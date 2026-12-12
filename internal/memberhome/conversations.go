@@ -178,6 +178,25 @@ func (m *Manager) RemoveConversation(member domain.MemberID, agent harness.Profi
 	}
 	defer func() { _ = home.Close() }()
 	defer m.lock(string(member))()
+	return removeConversation(home, member, agent, id, since)
+}
+
+func (l *Logins) RemoveConversation(account domain.Account, agent harness.Profile, id string, since time.Time) error {
+	if !domain.ValidAgentSessionID(id) || agent.ConversationID == nil || !agent.ConversationID.MatchString(id) {
+		return nil
+	}
+	dir, err := l.openLogin(account.Member, agent.Name, account.Login)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return removeConversation(dir, account.Member, agent, id, since)
+}
+
+func removeConversation(home *os.Root, member domain.MemberID, agent harness.Profile, id string, since time.Time) error {
 	for _, pattern := range agent.ConversationFiles {
 		matches, err := fs.Glob(home.FS(), strings.ReplaceAll(pattern, harness.SessionPlaceholder, id))
 		if err != nil {

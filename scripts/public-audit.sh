@@ -180,7 +180,7 @@ stays 'cmd/aether-server/update\.go' 'ExecStart does not run `aether-server serv
 stays 'docs/(failure-handling|install)\.md' "'aether-server serve'" # pgrep: the process's command line
 stays 'docs/failure-handling\.md' '`aether-server (serve|mcp)` process' # a person finding the process
 stays 'docs/testing\.md' 'staged `aether-server mcp` bridge' # people reading the soak test: the staged binary
-stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'runs `aether(-server serve --data-dir <run>/data| gui --json --port <port>)' # agents reading what the e2e harness runs: dist/aether-server and dist/aether by path
+stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'runs `aether(-server serve --data-dir <run>/data| gui --json --port 0)' # agents reading what the e2e harness runs: dist/aether-server and dist/aether by path
 stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether ' # git: the remote is named aether in every linked checkout
 # A program's name before its version:
 stays '(internal/edge/relay/http\.go|docs/(connectors|edge)\.md)' 'runs aether-server (\%s|<version>), which (has no MCP endpoint|does not serve the connector)' # a person reading the edge's refusal: the version that server runs

@@ -6,14 +6,16 @@ import { SessionMock } from '@/components/agents/session-mock'
 import { TerminalMock } from '@/components/agents/terminal-mock'
 import type { AgentInfo } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
+import { permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
+import { useStore } from '@/store'
 
 export type SetupMode = 'tui' | 'acp'
 
 const copy = {
   tui: {
     title: 'Standard',
-    description: "Your agent's own terminal, exactly as on your machine.",
-    tradeOff: 'No structured view; the agent acts without asking, and anything it asks is answered in the terminal.',
+    description: "Your agent runs in its own terminal.",
+    tradeOff: 'Built-in agents can act without asking. Custom commands use their own settings.',
   },
   acp: {
     title: 'Enhanced',
@@ -113,6 +115,7 @@ export function ModeComparison({
   value: SetupMode
   onChange: (mode: SetupMode) => void
 }) {
+  const promptDefaults = useStore((s) => !!s.info?.features?.includes(permissionPromptDefaultsFeature))
   const unavailable = enhancedUnavailable(agent)
   const lines = modeLines(agent)
   return (
@@ -126,7 +129,7 @@ export function ModeComparison({
         <ModeCard value="tui" note="Works with every agent." />
         <ModeCard
           value="acp"
-          note={unavailable ?? permissionNote(agent)}
+          note={unavailable ?? permissionNote(agent, promptDefaults)}
           disabled={unavailable !== null}
         />
       </RadioGroupPrimitive.Root>

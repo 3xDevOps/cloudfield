@@ -132,10 +132,13 @@ type MemorySearchParams struct {
 	Replaced    bool   `json:"replaced,omitempty"`
 	Pinned      bool   `json:"pinned,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
+	// Cursor pages a chronological read, starting with the empty string.
+	Cursor *string `json:"cursor,omitempty"`
 }
 
 type MemorySearchResult struct {
-	Items []MemoryItem `json:"items"`
+	Items      []MemoryItem `json:"items"`
+	NextCursor *string      `json:"next_cursor,omitempty"`
 }
 
 type MemoryShowParams struct {
@@ -159,7 +162,20 @@ type MemoryBriefParams struct {
 
 // MemoryBriefResult.Text is empty when there is nothing to brief.
 type MemoryBriefResult struct {
-	Text string `json:"text"`
+	Text    string              `json:"text"`
+	Context *MemoryBriefContext `json:"context,omitempty"`
+}
+
+// MemoryBriefContext describes the lines that fit in the member's brief.
+type MemoryBriefContext struct {
+	Pins   []MemoryBriefPin `json:"pins,omitempty"`
+	Recent []string         `json:"recent,omitempty"`
+}
+
+type MemoryBriefPin struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Scope string `json:"scope"`
 }
 
 // MemoryPinParams pins a note into every brief in the workspace, or with

@@ -107,6 +107,45 @@ func TestConfigSetTakesConfigAfterTheKey(t *testing.T) {
 	}
 }
 
+// Emptying edge-url first says what ends without the edge and how to come
+// back, then writes; emptying it again says nothing more.
+func TestConfigSetEdgeURLOffWarnsFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"edge-url": "https://edge.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	set := func() string {
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout := os.Stdout
+		os.Stdout = w
+		err = configCmd([]string{"set", "edge-url", "", "--config", path})
+		os.Stdout = stdout
+		_ = w.Close()
+		if err != nil {
+			t.Fatalf("config set edge-url \"\": %v", err)
+		}
+		var out bytes.Buffer
+		if _, err = out.ReadFrom(r); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	want := "without an edge nothing vouches for this server's devices, so their direct and tailnet access ends within 24 hours " +
+		"of each one's last connection through the edge; tailnet logins and the server's console keep working\n" +
+		"to come back, run:\n  cloudfield-server config set" + configFlag(path) + " edge-url https://edge.example.com\n  systemctl restart aether-server\n" +
+		path + ": edge-url =  (was https://edge.example.com)\napply it with:\n  systemctl restart aether-server\n"
+	if got := set(); got != want {
+		t.Errorf("config set edge-url \"\" printed:\n%s\nwant:\n%s", got, want)
+	}
+	if got := set(); strings.Contains(got, "without an edge") {
+		t.Errorf("config set edge-url \"\" with no edge printed:\n%s", got)
+	}
+}
+
 // Turning VMs on names the step that installs what they need, against the
 // same config file.
 func TestConfigSetSessionRuntimeVMNamesVMInstall(t *testing.T) {

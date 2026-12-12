@@ -63,8 +63,11 @@ request ([What an edge stores](#what-an-edge-stores)).
   `aether.launch-drafts.closed.v1:<encoded identity>`, with the time it
   closed; each stays until Restore or Discard on a New session form, or until
   the launch it was closed during succeeds.
-  In Cloudfield Edge mode the app keeps drafts in memory only, because another
-  app could serve script from the gateway's loopback port. Elsewhere,
+  On a local gateway that did not pick its port for this launch, the
+  dashboard keeps drafts in memory only, because another program could later
+  serve script from that loopback port. That is the Android app's gateway
+  (Cloudfield Edge mode), `cfd gui --port`, and a gateway too old to say how
+  it picked its port. Elsewhere,
   reopening the same dashboard address in the same browser profile restores
   it collapsed. It is not
   synchronized to another browser, device or the desktop app. Clearing site
@@ -94,9 +97,8 @@ request ([What an edge stores](#what-an-edge-stores)).
   token, a refused or removed member, a revoked device, or one an older
   server holds for approval); after a refusal nothing is saved again until a
   load succeeds. Switching servers deletes it before the page reloads. It is
-  skipped above 1 MB. In Cloudfield Edge mode the dashboard never saves it and
-  deletes any copy, because another app could serve script from the gateway's
-  loopback port. `localStorage` itself stays on in the app's WebView there;
+  skipped above 1 MB. Where drafts stay in memory, the dashboard never saves
+  it and deletes any copy. `localStorage` itself stays on in the Android app's WebView;
   the app turns off only its HTTP cache and service workers' network loads.
   Each `cfd gui` start without `--port` is a new address, so this copy and
   the drafts above saved under earlier addresses stay in the browser until
@@ -113,8 +115,8 @@ request ([What an edge stores](#what-an-edge-stores)).
 - **Terminal history the dashboard loaded**, in IndexedDB under
   `aether-terminal-history`: a session terminal's output and scroll position,
   so a reopened terminal shows it at once. It is kept wherever the snapshot
-  above is. In Cloudfield Edge mode the dashboard writes none, and deletes any
-  as soon as it learns the gateway is that one. The desktop app deletes it at
+  above is. Where drafts stay in memory, the dashboard writes none, and deletes
+  any as soon as it reads the gateway's capabilities. The desktop app deletes it at
   each start, with its `localStorage`. In a browser, *Clear site data* deletes
   it.
 
@@ -1226,7 +1228,7 @@ Passphrase (input hidden):
 from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
 claude   imported   subscription; the file says max, ada@example.com  would add as login "imported", not shared; MOVES
 claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
-codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin
+codex    default    API key  would skip: sign in again here: run cloudfield agent login codex --with-api-key
 github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
 linear   default    API key  would save as your Linear key
 sign in again here: codex, github
@@ -1270,7 +1272,7 @@ What happens to each sign-in:
   without showing it. No home is needed.
 - **Codex and GitHub** are left out, to be signed in again here: a Codex
   ChatGPT sign-in with `cfd agent login codex`, a Codex API key with
-  `codex login --with-api-key` in `cfd terminal`
+  `cfd agent login codex --with-api-key`
   ([harnesses.md](harnesses.md#codex)), and GitHub with
   `cfd github connect`.
 - **Linear**: the file's key is saved as your Linear key

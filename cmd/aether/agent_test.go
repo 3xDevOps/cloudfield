@@ -17,7 +17,7 @@ func TestPrintAgents(t *testing.T) {
 	var b strings.Builder
 	err := printAgents(&b, []protocol.AgentInfo{
 		{Name: "claude", Source: "shipped", Installed: true, Enhanced: "adapter", LoginFound: &missing},
-		{Name: "codex", Source: "shipped", Installed: true, Enhanced: "adapter", EnhancedInstalled: true, LoginFound: &found},
+		{Name: "codex", Source: "shipped", Installed: true, Enhanced: "adapter", EnhancedInstalled: true, LoginFound: &found, SavedLoginKind: "ChatGPT sign-in"},
 		{Name: "myagent", Source: "member", Enhanced: "none"},
 	})
 	if err != nil {
@@ -25,7 +25,7 @@ func TestPrintAgents(t *testing.T) {
 	}
 	want := "AGENT    SOURCE   INSTALLED  ENHANCED       LOGIN\n" +
 		"claude   shipped  yes        not installed  not found\n" +
-		"codex    shipped  yes        installed      found\n" +
+		"codex    shipped  yes        installed      ChatGPT sign-in\n" +
 		"myagent  member   no         none           -\n"
 	if b.String() != want {
 		t.Fatalf("output =\n%s\nwant\n%s", b.String(), want)

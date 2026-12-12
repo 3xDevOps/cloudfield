@@ -6,7 +6,6 @@ import type { Api } from '@/lib/api'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { useStore } from '@/store'
 import { alice, bob, fakeApi } from '@/test/fixtures'
-import { atViewport } from '@/test/viewport'
 import { stillWaiting } from '@/store/optimistic'
 
 const logins: AgentLogin[] = [
@@ -60,7 +59,7 @@ describe('login list', () => {
     expect(within(row('default')).getByRole('button', { name: 'Move default up' }).className).not.toContain('shadow-button')
     expect(within(row('default')).getByRole('button', { name: 'Move default down' }).className).toContain('shadow-button')
     expect(within(row('console')).getByRole('button', { name: 'Move console down' })).toHaveProperty('disabled', true)
-    expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).toContain('Sessions start on the first automatic login in your order with usage left, and move to the first other one with usage left when it runs out.')
+    expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage.')
     expect(within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('link', { name: 'How logins work' }).getAttribute('href')).toBe('https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins')
   })
 
@@ -129,6 +128,23 @@ describe('login list', () => {
     await user.click(within(row('work')).getByRole('button', { name: 'Move work down' }))
     expect((await screen.findByRole('alert')).textContent).toBe('login_ids must name each of your logins once, default included')
     expect(onChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('distinguishes a 95% launch warning from a running session switching logins', async () => {
+    show({
+      accountUsage: vi.fn(async (params: { login?: string } = {}) => ({
+        account_member_id: alice.id,
+        login: params.login,
+        providers: [{ provider: 'claude' as const, status: 'ok' as const, windows: [
+          { id: 'five_hour', label: '5 hours', used_percent: params.login ? 20 : 95 },
+        ], checked_at: new Date().toISOString() }],
+      })),
+    })
+    expect(await within(row('default')).findByText(/At its limit/)).toBeDefined()
+    expect(await within(row('work')).findByText('20% used')).toBeDefined()
+    const guide = screen.getByRole('region', { name: 'Claude Code logins' }).textContent
+    expect(guide).toContain('At launch')
+    expect(guide).toContain('only with fallback enabled and a recognized usage-limit response')
   })
 
   it('says which login is at its limit and when it serves again, in days past 24 hours', async () => {
@@ -224,17 +240,10 @@ describe('login list', () => {
     expect(within(row('console')).getByTitle('Billed per use to login console')).toBeDefined()
   })
 
-  it('puts each line under the switch it explains below 1024px, and beside the switches from there', () => {
+  it('associates the billing and sharing details with their switches at every width', () => {
     const client = fakeApi()
     const shared = logins.map((login) => ({ ...login, automatic: true }))
     const describedBy = (name: string) => within(row('console')).getByRole('switch', { name }).getAttribute('aria-describedby')
-    const wide = render(<LoginList logins={shared} sharedWith={[bob]} client={client} onChanged={async () => true} />)
-    expect(describedBy('Automatic')).toBeNull()
-    expect(describedBy('Use for shares')).toBeNull()
-    expect(row('console').textContent).toContain('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
-    wide.unmount()
-
-    atViewport(1023)
     render(<LoginList logins={shared} sharedWith={[bob]} client={client} onChanged={async () => true} />)
     expect(document.getElementById(describedBy('Automatic')!)!.textContent).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
     expect(document.getElementById(describedBy('Use for shares')!)!.textContent).toBe(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to Alice API.`)

@@ -8,13 +8,12 @@
 // A file named .acp-mock-lost in $HOME when it starts makes it fail every
 // session/resume and session/load, as an agent does whose conversation
 // files are gone.
-// Run as claude, it plays only the Claude Code CLI that answers Cloudfield's
-// side questions (claude ... --input-format stream-json), and exits at once
-// for any other argv.
+// Run as claude-agent-acp --cli or omp --mode=rpc it answers side questions.
 package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,15 +27,51 @@ import (
 var ballast []byte
 
 func main() {
-	if filepath.Base(os.Args[0]) == "claude" {
+	name := "claude"
+	switch filepath.Base(os.Args[0]) {
+	case "claude":
 		if slices.Contains(os.Args, "--input-format") {
 			acpmock.ServeSideQuestions(os.Stdin, os.Stdout)
 		}
 		return
-	}
-	name := "claude"
-	if len(os.Args) > 1 {
-		name = os.Args[1]
+	case "pi-acp", "codex-acp":
+		// Play the default adapter fixture under the shipped name.
+	case "pi":
+		if slices.Contains(os.Args, "--version") {
+			fmt.Println("1.10.0")
+		} else if slices.Contains(os.Args, "rpc") {
+			acpmock.ServePiSideQuestion(os.Stdin, os.Stdout)
+		}
+		return
+	case "agy":
+		if !slices.Contains(os.Args, "--version") {
+			terminal()
+		}
+		return
+	case "claude-agent-acp":
+		if slices.Contains(os.Args, "--cli") {
+			acpmock.ServeSideQuestions(os.Stdin, os.Stdout)
+			return
+		}
+	case "omp":
+		if slices.Contains(os.Args, "--version") {
+			fmt.Println("omp/19.5.1")
+			return
+		}
+		if slices.Contains(os.Args, "--mode=rpc") {
+			acpmock.ServeOMPSideQuestion(os.Stdin, os.Stdout)
+			return
+		}
+		if !slices.Contains(os.Args, "acp") {
+			if slices.Contains(os.Args, "--auto-approve") {
+				terminal()
+			}
+			return
+		}
+	default:
+		if len(os.Args) > 1 {
+			name = os.Args[1]
+		}
 	}
 	fix, err := acpmock.Load(name)
 	if err != nil {
@@ -58,4 +93,9 @@ func main() {
 		}
 	}
 	acpmock.New(fix).Serve(os.Stdin, os.Stdout)
+}
+
+func terminal() {
+	fmt.Println("Ready")
+	_, _ = io.Copy(io.Discard, os.Stdin)
 }

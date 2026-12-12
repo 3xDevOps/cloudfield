@@ -97,6 +97,14 @@ func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run do
 			return nil, perr
 		}
 	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if !r.ACP || r.Mode != domain.LaunchACP || !r.Status.Live() {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"%s: Always allow requires a running Enhanced session. Session %s has mode %s and status %s", method, run, r.Mode, r.Status)}
+	}
 	return &always{scope: scope, client: client}, nil
 }
 
@@ -416,16 +424,16 @@ func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberI
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	is := protocol.PermissionPromptsAsk
-	if setting.On {
-		is = protocol.PermissionPromptsAllow
-	}
-	if is != p.Was {
+	if is := permissionPromptsState(setting); is != p.Was {
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: your setting is %q now, not %q; read it again", protocol.MethodPermissionPromptsSet, is, p.Was)}
 	}
-	if err = s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, domain.AutoAllowSourceSettings, client); err != nil {
-		return nil, rpcError(err)
+	// An implicit allow can become explicit. Replaying that write must
+	// not clear a session the member has since set back to ask.
+	if setting.SetBy == "" || p.Was != p.State {
+		if err = s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, domain.AutoAllowSourceSettings, client); err != nil {
+			return nil, rpcError(err)
+		}
 	}
 	out, err := s.permissionPrompts(ctx, member)
 	if err != nil {
@@ -434,14 +442,21 @@ func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberI
 	return out, nil
 }
 
+func permissionPromptsState(setting store.AutoAllowRow) string {
+	if setting.SetBy != "" && !setting.On {
+		return protocol.PermissionPromptsAsk
+	}
+	return protocol.PermissionPromptsAllow
+}
+
 func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) (protocol.PermissionPromptsResult, error) {
-	out := protocol.PermissionPromptsResult{State: protocol.PermissionPromptsAsk}
 	setting, err := s.cfg.Store.MemberAutoAllow(ctx, member)
 	if err != nil {
-		return out, err
+		return protocol.PermissionPromptsResult{}, err
 	}
-	if setting.On {
-		out.State, out.SetAt = protocol.PermissionPromptsAllow, setting.SetAt.Format(time.RFC3339)
+	out := protocol.PermissionPromptsResult{State: permissionPromptsState(setting)}
+	if setting.SetBy != "" {
+		out.SetAt = setting.SetAt.Format(time.RFC3339)
 	}
 	out.Sessions, err = s.cfg.Store.MemberAutoAllowReach(ctx, member)
 	return out, err
@@ -498,6 +513,9 @@ func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protoco
 			lostBy = string(a.SetBy)
 		}
 		return nil, a.From, lostBy
+	}
+	if a.Source == domain.AutoAllowSourceDefault && (s.cfg.Runs == nil || !s.cfg.Runs.DefaultAutoAllowActive(run)) {
+		return nil, "", ""
 	}
 	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, "", ""
 }

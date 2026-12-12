@@ -48,6 +48,15 @@ func configCmd(args []string) error {
 		if len(rest) != 2 {
 			return errors.New(named("usage: cloudfield-server config set <key> <value>"))
 		}
+		if rest[0] == "edge-url" && rest[1] == "" {
+			values, err := serversetup.Load(*path)
+			if err != nil {
+				return err
+			}
+			if was := values["edge-url"]; was != "" {
+				edgeOffWarning(os.Stdout, was, *path, false)
+			}
+		}
 		return configSet(os.Stdout, *path, rest[0], rest[1])
 	case "edit":
 		return configEdit(os.Stdout, *path)

@@ -461,6 +461,15 @@ func (r *Runtime) Cgroups(ctx context.Context) func(runtime.ID) (string, error) 
 	}
 }
 
+func (r *Runtime) CheckCodexHome(ctx context.Context, id runtime.ID, base, target string) error {
+	_, isVM := vmKey(id) // Local and remote VMs share the same ID prefix.
+	_, isBrowser := browserKey(id)
+	if isVM || isBrowser {
+		return fmt.Errorf("vm runtime: verifying a named Codex home requires a Docker container: %w", errors.ErrUnsupported)
+	}
+	return r.Docker.CheckCodexHome(ctx, id, base, target)
+}
+
 func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
 	if v, ok := r.onHost(id); ok {
 		return 0, v.notHere("read the init process of")

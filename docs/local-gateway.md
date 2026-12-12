@@ -44,6 +44,11 @@ cfd gui --json        # print one JSON line, then keep serving
 cfd gui --server prod # serve a named link profile (cfd link --name)
 ```
 
+A dashboard on a named `--port` keeps nothing in the browser (no saved
+snapshot, New session draft or terminal history), because another program can
+listen on that port later. Without `--port`, the gateway reports
+`fresh_port` in `/api/v1/capabilities` and the dashboard keeps them.
+
 The gateway binds `127.0.0.1` only - there is no exposure flag - and mints
 a per-process bearer token that every request must carry (as
 `Authorization: Bearer`, or `?token=` on WebSocket handshakes and the
@@ -228,7 +233,7 @@ sent a third time. A method unsafe to run twice is not replayed: one
 whose second run creates a duplicate (`run.launch`, `template.launch`,
 `workspace.add`, `member.invitation.create`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
-`run.pr.*`, `dev.*`), or fails where the first succeeded (`run.delete`,
+`run.pr.*`, `dev.*`, `agent.login.api_key`), or fails where the first succeeded (`run.delete`,
 `run.pause`, `agent.remove`, `home.rename`). The full list is `noReplay`
 in `internal/localgw/backend.go`. Their lost response may follow a committed write,
 so uncertainty surfaces immediately. A subsequent explicit request can
@@ -738,19 +743,23 @@ drops it and runs the agent as root. Session snapshots carry `permission`, and
 
 #### Always allow
 
-Auto-allow makes the server answer an Enhanced session's agent permission
-requests `allow_once` without a person. `server.info` lists the `auto-allow`
-feature. An older server drops `always` and asks, and refuses a `run.launch`
-that carries `permission_prompts` or `client` with `-32602`, so a client
-checks the feature before it sends either.
+Auto-allow makes the server answer an Enhanced session's unambiguous ACP tool
+request with `allow_once` without a person. `server.info` lists
+`permission-prompt-defaults` for new Enhanced sessions that default to
+automatic tool approvals on the launcher's own or a shared account, including
+after account fallback. The launcher's setting decides. Older sessions retain
+their recorded behavior. A client checks the feature before relying on the
+new launch default. `auto-allow` remains the feature for the set and answer
+calls below; a server without it drops `always` and asks, and refuses a
+`run.launch` carrying `permission_prompts` or `client` with `-32602`.
 
 | Call | Effect |
 | --- | --- |
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running top-level sessions; an `off` on a subsession or on a session that is not running stays, and so does one a handoff set or one that ended a choice of theirs when they could no longer steer the session. Each running Enhanced session the setting then decides for gets a note, and turning it off notes each one it decided for. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
-| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. An unset member gets `allow` without `set_at`. Older servers deleted the row on Ask. After upgrade, those members get the new default until they choose Ask again. The server now stores Ask. The change affects future ACP cards of running sessions, not their native flags. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask leaves eligible ACP tool requests for a person; native launch settings are unchanged. Omitted, a new session uses the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
   permission request to use a tool. With a sudo request, a question, a link
@@ -775,13 +784,15 @@ checks the feature before it sends either.
   needing its `control` scope; it cannot call `run.auto_allow.set` or
   `member.permission_prompts.set`.
 - `"state":"on"` and `always` need a running Enhanced session (`-32002`
-  otherwise). `permission_prompts` is `-32602` on a Background launch, which
-  never asks a person, and `allow` is `-32602` on a Standard one, which asks
-  in its own terminal.
+  otherwise). A launch accepts `permission_prompts` in every mode. A live
+  `run.auto_allow.set` changes only future ACP cards, not native flags or
+  requests already waiting. Standard has no Cloudfield tool approval layer.
+  Background over ACP uses a unique `allow_once` or refuses by default.
+  With `ask` eligible requests wait in **Needs you** for a person. Non-ACP
+  Background has no Cloudfield tool approval layer.
 - A session's own tools cannot reach any of these methods, and `child.start`
-  refuses `permission_prompts`: an Enhanced subsession follows its parent. A
-  Background subsession, like every Background session, never asks a person
-  whatever its parent's choice
+  refuses `permission_prompts`. A subsession inherits the parent's choice
+  at launch
   ([Modes](harnesses.md#modes-and-what-the-session-container-does)).
 
 Which choice covers a session is resolved when a request arrives: the
@@ -831,10 +842,19 @@ session's own `off` keeps this one asking. `auto_allow_lost_by` is the
 member whose choice ended because they may no longer steer the session,
 while that `off` is the session's own. Only turning the session on removes
 it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
+`prompt_policy` records the launch-time Cloudfield answer choice, independent
+of live changes and native launch settings. A session from before the upgrade
+omits it. When the agent refuses its bypass mode or switches away from it, the implicit default
+stops and `auto_allow` is absent until that mode returns or someone explicitly
+turns Always allow on. An active implicit default appears as
+`auto_allow.from: "member"` with `source: "default"` on the launcher's own or a
+shared account. Account fallback does not change the launcher's choice.
+Custom command definitions receive no new implicit automatic answers.
 `launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
-`launch.defaults.get` returns the caller's setting as `permission_prompts`.
+`launch.defaults.get` returns the caller's setting as `permission_prompts`;
+implicit `allow` has no `set_at`.
 Each change is a `note` on the session's timeline, written after the change
 is saved, so a call that returns a note error still took effect. So is each
 automatic answer, which is not given when its note cannot be written, with
@@ -1553,15 +1573,30 @@ that was deleted answers without its text and attachments.
 
 #### Side questions
 
-`run.side.ask` asks the agent of an Enhanced Claude Code session a side
-question, as Claude Code's `/btw` does: the agent answers from its
-conversation while it works, and neither the question nor the answer enters
-that conversation. The server starts
-`claude -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`,
-with the session's model and effort, in the session's sandbox, sends it the
-question and, of the session's newest 20 answered side questions, those
-asked about the same conversation, and stops it once it answered. It runs
-no hook and starts no MCP server. A sleeping session wakes for it.
+`run.side.ask` asks a side question about a Standard or Enhanced session.
+Neither the question nor the answer enters the agent's conversation. The
+server includes earlier answers about that conversation from the newest 20
+answered questions. For a native answer a sleeping session wakes, and a
+second CLI runs in its sandbox. Standard uses the launch model and effort
+or the CLI defaults, not changes made later inside the terminal.
+
+- Claude Code: `claude-agent-acp --cli -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`
+  uses the [Enhanced CLI selection](harnesses.md#enhanced-adapters), including
+  the adapter's copy when `claude` is missing or older. It runs no hook and
+  starts no MCP server.
+  A Standard Claude Code session uses `claude` directly.
+- oh-my-pi and pi run in RPC mode without tools or session persistence.
+- For other built-in agents the caller must explicitly set `use_assistant:
+  true` with the asker's consent on this question and have **Launch** as well
+  as **Steer**. A separate tool-free CLI in a clean Assistant sandbox answers
+  with the asker's Claude Code sign-in. Neither the
+  session's account nor the Assistant's existing conversation is used.
+
+Except for native Claude Code, the question includes recent text: in Enhanced,
+up to 32 KiB from the newest 256 main Chat messages since the last reset or
+switch from Standard; in Standard, the task, up to ten recent sent messages
+and the latest report, each cut to 2,000 characters. It also includes up to
+32 KiB of recent complete side exchanges. It never includes terminal output.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is
@@ -1575,16 +1610,16 @@ exited without an answer, `no answer within 2m0s`,
 `the server restarted before the answer arrived` for one a restart cut off.
 The event stays out of the workspace timeline. Side questions are not counted
 in [cost reports](insights.md#cost) or [workspace budgets](teams.md#budgets):
-the server does not read that `claude` process's usage.
+the server does not read the second CLI's usage.
 
 A session answers one side question at a time: another while one is
 pending answers `-32003` `A side question is still being answered.` A
-session that is not Enhanced, or whose agent has no side questions, answers
-`-32002`; a server whose `--agent-definitions` replace `claude` stores the
-question and fails it instead. Repeating the call with the same `idempotency_key` returns the
-stored question and asks nothing. An agent's `agent.list` entry carries
-`side_questions: true` when the agent can answer them; an older server never
-sends it. A connector is refused both methods
+session without a supported agent, or a request that selects the wrong
+answering agent, gets `-32002`. Repeating the same `idempotency_key` returns
+the stored question and asks nothing. `agent.list` carries `side_questions`
+for native Enhanced answers, `standard_side_questions` for native Standard
+answers and `assistant_side_questions` for answers requiring consent. A
+connector is refused both methods
 (`-32001`), and the gateway does not replay `run.side.ask`.
 
 ### Methods for an external assistant
@@ -1764,7 +1799,9 @@ The dashboard also calls these methods through the same route:
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |
 | `insights.get` | `{"workspace_id":"","scope":"mine"\|"everyone","from":"<RFC3339>","to":"<RFC3339>","time_zone":"America/Los_Angeles"}` | `{"generated_at":"...","from":"...","to":"...","time_zone":"...","bucket":"day"\|"week","totals":Totals,"previous":Totals,"series":[{"start":"2026-10-09","launched":3,"completed":2,"merged":1,"failed":0,"interrupted":0,"abandoned":0}],"heatmap":[{"date":"2026-04-20","runs":2}],"by_workspace":[{"workspace_id":"...","name":"...","launched":4,"finished":3,"failed":1}],"by_agent":[{"harness":"claude","model":"","launched":4,"finished":3,"failed":1}],"durations":{"runs_measured":9,"median_run_seconds":1260,"p90_run_seconds":4100,"state_runs_measured":6,"median_working_seconds":900,"median_waiting_seconds":240,"median_response_seconds":75},"cost":{"metered_runs":3,"unmetered_runs":6,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000,"by_agent":[{"harness":"claude","metered_runs":3,"unmetered_runs":0,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000}]},"pull_requests":{"opened":2,"merged":1},"success":{"runs":{"succeeded":4,"finished":9}},"outcomes":{"runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}],"members":[{"member_id":"...","display_name":"...","color":"#e6194b","runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}]}]},"recent":[{"run_id":"...","title":"...","workspace_id":"...","status":"completed","reason":"","harness":"claude","model":"","created_at":"...","finished_at":"...","duration_seconds":1200,"pr_url":"","pr_state":""}],"needs_you":2,"coverage":{"state_times_since":"...","pull_requests_since":""}}`; `Outcome` is `{"done","failed","abandoned"}`; `outcomes.members` is filled only for `scope` `everyone`. `Totals` is `{"launched","completed","merged","failed","interrupted","abandoned","killed","active","finished"}`. What each number counts is in [insights.md](insights.md) |
-| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
+| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
+| `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes sessions using your home on another account, and ended sessions whose sandbox is not yet removed. This check reserves nothing. |
+| `agent.login.api_key` | `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. An existing login without confirmation, a Codex session using your login or home (an ended one until its sandbox is removed), or an active account share returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
 | `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. A shared account that a launch would refuse answers with that refusal. See [harnesses.md](harnesses.md#choose-a-model) |
 | `agent.install` | `{"name":"claude","enhanced":true}` (`enhanced` optional) | `{"log_tail":"...","installed":true,"enhanced_installed":true,"error":"the install command exited 1"}` - runs a shipped agent's install command, and its adapter's with `enhanced`, in the caller's environment terminal, starting it if needed; `error` is set when the command failed. Needs the launch capability. Answers within 10 minutes; one install per member at a time, a second answers `-32003` |
 | `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; cloudfield agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |
@@ -1859,6 +1896,18 @@ empty fields omitted.
 | `memory.pin` | `{"workspace_id":"...","id":"note-...","scope":"workspace"\|"member"}` (`scope` optional, default the note's own) | `{"item":MemoryItem,"warnings":["..."]}`; `warnings`, omitted when empty, names what failed after the change was stored |
 | `memory.unpin` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem,"warnings":["..."]}`; `warnings`, omitted when empty, names what failed after the change was stored |
 | `memory.rm` | `{"workspace_id":"...","id":"note-..."}` or `{"workspace_id":"...","run_id":"run-..."}` | `{"ids":["note-..."],"warnings":["..."]}`, the notes deleted, sorted; `warnings`, omitted when empty, names what failed after they were deleted |
+
+For chronological pages, send `memory.search` with `"cursor":""` and no
+`words` or `file`. Pass each `next_cursor` back as `cursor` with the same
+filters until it is `""`. Each call checks access again and reads notes
+older than the last one on the previous page, breaking ties by ID. It does
+not hold a snapshot across requests. Without `cursor`, or on an older server,
+`next_cursor` is absent.
+
+The member's `memory.brief` also returns `context` with `pins` (each
+`id`, `scope` and `title`) and `recent` (session lines without the bullet).
+Only lines that fit in `text` appear. Empty arrays are omitted. Older servers
+return `text` alone.
 
 A refusal for the role, a secret or a brief tag is `-32001`; a pin past
 its budget and pinning or replacing a replaced note are `-32003`; a bad
@@ -1970,7 +2019,7 @@ server encrypts or opens another sign-ins file.
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
 | `member.signins.export` | `{"passphrase":"...","inventory":"...","dry_run":false}` (`passphrase` and the dry run's `inventory` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","inventory":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
-| `member.signins.import` | `{"content_base64":"...","passphrase":"...","dry_run":true}` (`content_base64` and `passphrase` required); a write sets no `dry_run` and sends the preview's `"plan"` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","format":1,"sign_ins":[{"agent":"claude","login":"work","kind":"subscription","account":"team, ada@example.com","moves":true,"outcome":"add"},{"agent":"codex","login":"default","kind":"API key","outcome":"skip","reason":"sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin"}],"sign_in_again":["codex"],"slack_error":"..."}` (`sign_in_again` only when not empty, `slack_error` only when Slack refused the notice of a write) |
+| `member.signins.import` | `{"content_base64":"...","passphrase":"...","dry_run":true}` (`content_base64` and `passphrase` required); a write sets no `dry_run` and sends the preview's `"plan"` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","format":1,"sign_ins":[{"agent":"claude","login":"work","kind":"subscription","account":"team, ada@example.com","moves":true,"outcome":"add"},{"agent":"codex","login":"default","kind":"API key","outcome":"skip","reason":"sign in again here: run cloudfield agent login codex --with-api-key"}],"sign_in_again":["codex"],"slack_error":"..."}` (`sign_in_again` only when not empty, `slack_error` only when Slack refused the notice of a write) |
 | `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export

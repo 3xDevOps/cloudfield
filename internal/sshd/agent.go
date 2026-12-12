@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -133,6 +134,14 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 		if err != nil {
 			return protocol.AgentInfo{}, fmt.Errorf("check agent %q: %w", profile.Name, err)
 		}
+		if source == "shipped" && profile.Name == "codex" && member == account && signInsInPerson(ctx) {
+			info.APIKeyLogin = s.cfg.Homes != nil && s.cfg.LoginSignIns != nil && s.cfg.LoginSignIns.SupportsCodexAPIKey()
+			if info.LoginFound != nil && *info.LoginFound {
+				if data, readErr := s.cfg.Homes.ReadExistingCredential(member, signinfile.CodexFile, signInFileLimit); readErr == nil {
+					_, info.SavedLoginKind, _, _, _ = codexSignIn(data)
+				}
+			}
+		}
 		if info.Switchable {
 			if info.Switchable, err = s.cfg.Runs.AgentSwitchable(ctx, member, account, profile.Name); err != nil {
 				return protocol.AgentInfo{}, fmt.Errorf("check agent %q switch: %w", profile.Name, err)
@@ -191,18 +200,21 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 // describeAgent describes a launch by member on account. A member's own
 // definition runs only on their own account, so it has no install command.
 func (s *Server) describeAgent(member, account domain.MemberID, profile harness.Profile, source, executable string) (protocol.AgentInfo, error) {
+	builtin := source == "shipped" && !s.cfg.Runs.AgentOverridden(profile.Name)
 	info := protocol.AgentInfo{
-		Name:            profile.Name,
-		DisplayName:     profile.Label(),
-		Glyph:           profile.Name,
-		Executable:      executable,
-		Source:          source,
-		Enhanced:        string(profile.EnhancedSupport()),
-		Switchable:      profile.Capabilities.ModeSwitch,
-		SideQuestions:   len(profile.SideQuestionArgs) > 0,
-		DefaultMode:     string(domain.LaunchTUI),
-		EnhancedDefault: profile.Capabilities.EnhancedDefault,
-		EffortLevels:    profile.EffortLevels,
+		Name:                   profile.Name,
+		DisplayName:            profile.Label(),
+		Glyph:                  profile.Name,
+		Executable:             executable,
+		Source:                 source,
+		Enhanced:               string(profile.EnhancedSupport()),
+		Switchable:             profile.Capabilities.ModeSwitch,
+		SideQuestions:          builtin && len(profile.SideQuestionArgs) > 0,
+		StandardSideQuestions:  builtin && len(profile.SideQuestionArgs) > 0,
+		AssistantSideQuestions: builtin && len(profile.SideQuestionArgs) == 0,
+		DefaultMode:            string(domain.LaunchTUI),
+		EnhancedDefault:        profile.Capabilities.EnhancedDefault,
+		EffortLevels:           profile.EffortLevels,
 	}
 	if err := s.cfg.Runs.WakeRefusal(profile.Name, domain.LaunchTUI); err != nil {
 		info.WakeStandardRefusal = err.Error()

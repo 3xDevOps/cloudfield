@@ -53,6 +53,9 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if old, err = s.cfg.Store.GetRun(ctx, run); err != nil {
 		return nil, err
 	}
+	if old.Harness == "codex" && opts.Account != nil && (old.AccountLogin.Added() || opts.Account.Login.Added()) {
+		return nil, errors.New("select a named Codex login only on a new session")
+	}
 	if !old.Status.Terminal() {
 		s.mu.Lock()
 		entry := s.runs[run]
@@ -77,6 +80,11 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			return nil, err
 		}
 	}
+	if old.Harness == "codex" && old.AccountLogin.Added() {
+		if err = s.checkCodexReuse(ctx, old); err != nil {
+			return nil, err
+		}
+	}
 	mounted := old.AccountMember()
 	if opts.Account != nil {
 		mounted = opts.Account.Member
@@ -88,6 +96,11 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if opts.Account != nil && *opts.Account != old.Account() {
 		login = &resumeLogin{account: *opts.Account}
 		if login.perUse, err = s.LoginPerUse(ctx, old.HomeMember(), login.account, old.Harness); err != nil {
+			return nil, err
+		}
+	}
+	if old.Harness == "codex" && old.AccountLogin.Added() {
+		if err = s.checkCodexWorkspace(ctx, old.WorkspaceID, old.AccountLogin); err != nil {
 			return nil, err
 		}
 	}

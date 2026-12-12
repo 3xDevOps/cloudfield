@@ -743,7 +743,8 @@ A phone screen has one filled button. A page whose own action is filled calls
 `ui` slice counts the holders in `headerPrimaries`, and while the count is
 above zero the **New** tab drops its filled pill. The holders are a session
 header with a primary action, Environment's **Open** or **Save environment**,
-onboarding, Files with a file open and the Changes view's **Publish…**.
+onboarding, Files with a file open, Memory with **Add note** or **Replace
+note**, and the Changes view's **Publish…**.
 
 **More** holds the workspace switcher, whose needs-you counts come from
 `attention.list` too, every page the desktop header and sidebar link to
@@ -1594,9 +1595,11 @@ What gives way first:
   the reason and what follows it leave. A row that still overflows folds the
   state's label, then its pull request into **More**, then its panel switches
   into a **Panels** menu ([Header](#header)).
-  Above that the mode, the permission badge, the **Always allow on** badge
-  (while `auto_allow` is set; its title says who turned it on and when; a
-  phone's subtitle puts "· Always allow on" after the state instead),
+  Above that the mode, the permission badge, the **Auto-allow** (default) or
+  **Always allow on** (explicit) badge
+  (while `auto_allow` is set; its title names the source, and gives a time
+  for an explicit choice; a
+  phone's subtitle puts the same label after the state instead),
   the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
@@ -1921,6 +1924,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   never carries the state.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
+  Opening a live ACP stream or changing the agent mode also refreshes the
+  choice. If the agent refuses its bypass mode or leaves it, the implicit
+  default stops until the agent returns to that mode.
   The server ends a choice whose member can no longer steer the session, so
   the events that change who may steer read the state of every
   running Enhanced session using that workspace, as its own or an extra
@@ -3470,9 +3476,11 @@ the stored list, and a tab shows another tab's changes once it changes the
 list itself or reloads. Another device, browser
 profile or the desktop app has separate storage. The desktop app's gateway
 gets a new port each launch, so no page can read what an earlier launch
-saved, and the app deletes all `localStorage` when it starts. The
-Android app's gateway (Edge mode) keeps the draft in memory only, because
-another app could serve script from its fixed loopback port. Until the
+saved, and the app deletes all `localStorage` when it starts. A local
+gateway that did not pick its port for this launch (no `fresh_port` in its
+capabilities), such as the Android app's (Edge mode) or `cfd gui --port`,
+keeps the draft in memory only, because another program could later serve
+script from that port. Until the
 gateway's capabilities arrive, the form keeps the draft in memory; when the
 signed-in member is known before them, it also says it is waiting for the
 gateway. A read error is shown; the current form is kept in
@@ -3526,7 +3534,7 @@ way.
 [enhanced-sessions.md](enhanced-sessions.md)), **Standard** (`tui`) and
 **Background** (`headless`). A line under it describes the chosen one:
 "Native messages, approvals and progress.", "Your agent's own terminal." or
-"Runs the task once, no interaction.". Enhanced is disabled, with the reason
+"Runs the task once without a chat composer.". Enhanced is disabled, with the reason
 as its tooltip and under the control, when the agent reports
 `enhanced: none` ("<agent> has no Enhanced support.") or the adapter is not
 installed ("The Enhanced adapter for <agent> is not installed.", with
@@ -3601,18 +3609,24 @@ each change through `launch.defaults.set` at once, and goes on the wire as
 `permission`. A server without the feature gets no field and no `permission`.
 
 **Permission prompts** (`PermissionPromptsControl` in
-`src/components/launch/permission-prompts-control.tsx`) follows it when
-`server.info` lists `auto-allow` and `launch.defaults.get` returned
-`permission_prompts`: **Ask me** or **Always allow**, starting on the member's
-setting, which is marked **Your setting**. While **Always allow** is chosen, a
-line under it says what still asks (`stillAsked` in `routes/run/auto-allow.ts`,
-the one sentence the card and Settings also use). The launch sends
-`permission_prompts` with `client: "dashboard"` whenever the person picked
-one, the setting's own value included, so the pick holds if the setting changes elsewhere; untouched, it
-sends neither and the session follows the setting. A
-launch that is not Enhanced hides the field and sends neither: the server
-refuses it for Background, and `allow` for Standard. It is not saved in the
-draft.
+`src/components/launch/permission-prompts-control.tsx`) follows it in every
+mode when `server.info` lists `permission-prompt-defaults`. A server with only
+`auto-allow` shows it in Enhanced only, with the member’s setting selected.
+Without a saved choice, **Auto-allow** in Enhanced starts with native
+bypass where available and automatic answers on the member’s own or a
+shared account, including after account fallback. It follows the launcher's setting. **Ask me** leaves
+eligible ACP tool requests for a person without changing the agent's native
+launch settings. Attached subsessions can inherit a Standard session’s
+choice. If the agent supports switching to Enhanced, the choice also applies
+after the switch. Background adapters answer eligible requests once on any
+account unless the person chooses Ask.
+A saved choice starts selected and is marked **Your setting**. In Enhanced
+mode, choosing **Always allow** shows a line naming what still asks
+(`stillAsked` in `routes/run/auto-allow.ts`). The launch sends
+`permission_prompts` with `client: "dashboard"` when the person picks one,
+including the shown setting value; untouched, it sends neither and the
+session follows the setting. It is not saved in the draft. A live change
+affects future Enhanced ACP cards only.
 
 Where the gateway offers `launch.defaults.get`, the form starts from the
 member's [saved launch choices](teams.md#saved-launch-choices) on the
@@ -5174,7 +5188,7 @@ agent's mode picker, one picker for its model and effort that reads
 `Fable 5.2 / High`, the context meter, and the send pill
 at the end, with the dictation mic (see [Dictation](#dictation)) just left of
 it. The Standard composer's row has attach, **Insert a template**, the mic and
-Send. The pill is a
+Send (or **Ask** for a side question). The pill is a
 round arrow while it reads **Send**, a round stop square for **Interrupt**
 and **Stop waiting**, and widens to its word otherwise. Hints
 and the 45-second delivery notice sit under the box. A footer too narrow for
@@ -5871,9 +5885,9 @@ reconstruction.
 `history-cache.ts` stores pages, continuation metadata and the frozen HTML view
 in IndexedDB, with an eight-page resident text LRU. Where `keptInBrowser`
 (`src/lib/snapshot-cache.ts`) says this browser keeps nothing, which is on
-the Android app's gateway, it keeps pages in memory only, and the gateway
-probe, `saveSnapshot` and `refuseSnapshot` delete the database. A saved view
-read back is drawn only after `storedRow`
+a local gateway that did not pick its port for this launch, it keeps pages in
+memory only, and the gateway probe, `saveSnapshot` and `refuseSnapshot` delete
+the database. A saved view read back is drawn only after `storedRow`
 (`src/components/terminal-presentation.ts`) matches each row to the text
 capture writes: a `div` of `span`s holding escaped text, with inline styles
 of the properties and colour values capture uses. A view with any other row is
@@ -7317,12 +7331,14 @@ and applies again once there is room. Sections (`details.tsx`):
   with `auto-allow`, while `auto_allow` is set or the session is a running
   Enhanced one: "Always allow on · set on this session", "inherited from its
   parent session", "from your setting" or "from *name*'s setting", "· turned
-  on by *name*" and when, with **Turn off in this session**, which sends
+  on by *name*" and when for an explicit choice, or "Auto-allow · Cloudfield default" with no time
+  for implicit allow, with **Turn off in this session**, which sends
   `run.auto_allow.set` `off`, and a line that the setting or the parent
   stays on for other sessions. When the server ended a choice because its
   member could no longer steer the session (`auto_allow_lost_by`), "Always
   allow was turned off: *name* could no longer steer this session." stands
-  in for "Asks you", with **Turn on** (`run.auto_allow.set` `on`) on a
+  in for "Asks you", with **Allow in this session** (`run.auto_allow.set` `on`), which replaces
+  Ask choices in attached subsessions, on a
   running Enhanced session for a viewer who may steer it by the same check
   as other steer controls (owner, protection and the workspace's
   steer-others rule, which the steer-others note reads again), and no
@@ -7448,11 +7464,13 @@ reduced motion requested, neither animates.
 
 `routes/run/side-questions.tsx` draws
 [side questions](enhanced-sessions.md#side-questions); `store/side-questions.ts`
-holds them. They show in an Enhanced session (`mode: 'acp'`) whose agent's
-`agent.list` entry has `side_questions`, read from the session's `agentEntry`
-as `switchable` is, so they hold while the session sleeps, starts or has no
-live agent: the composer's `/` menu then leads with the dashboard's own `/btw`,
-dropping an agent command of that name, and the header gains the **Side
+holds them. The session's `agentEntry` gives the capability even while it
+sleeps: `side_questions` in Enhanced, `standard_side_questions` in Standard,
+or `assistant_side_questions` for a built-in agent that needs the asker's
+Claude Code Assistant. In that case **Ask** opens a confirmation for this
+question only. The request carries `use_assistant: true` only after **Ask my
+Assistant**. Both composers recognize `/btw`; the Enhanced `/` menu lists it
+first, dropping an agent command of that name. The header gains the **Side
 questions** toggle.
 
 A draft that is `/btw` or starts with `/btw ` never reaches the agent. `Enter`,
@@ -7925,25 +7943,49 @@ back live, dropping answers to an older request.
 
 The header holds **Workspace** (shown with more than one, opening on
 `activeWorkspace` or the first; notes belong to one workspace, so there is no
-"all") and **Brief**, which shows the brief's size against the 3072-byte cap
-and opens it at the top of the page: the bytes `memory.brief` returns for the
-viewing member, in a code block. On a phone both sit in a row at the top of
-the panel instead, which wraps. Below sits one bounded panel, at most 768px
-wide and as tall as the page, bordered from 640px and full-bleed on a phone.
-Top to bottom:
+"all"), **Private preferences** (opens Settings → Memory where available)
+and, outside Overview, **Brief**. **Preview exact brief** on Overview and
+**Brief** elsewhere read and show `memory.brief` for the viewing member.
+The size is in bytes against a 3072-byte cap. On a
+phone the controls wrap above the notes. The panel is at most 1152px wide,
+bordered from 640px and full-bleed below that.
+
+**Overview** opens first. Its atlas groups the pins and recent notes from
+the unfiltered list by kind. **Recently learned** shows the six newest of
+those notes. **Next session** shows the size in bytes of the viewing member's
+brief and the workspace pins, member pins and recent sessions that fit.
+With the knowledge switch on, **Team brief** shows that same preview but
+sessions get the [context pack](knowledge.md#the-context-pack) instead.
+
+**Map** (`&id=map`) and **Timeline** (`&id=timeline`) read the workspace's
+visible notes, including replacements, in pages of 100. An older server that
+returns 100 without a cursor gets a notice that the history may be incomplete.
+
+- On **Map**, open a kind or a cited file, then a note. **Connections** shows
+  one reason per neighbour: a direct replacement, the same session or pull
+  request, or an exact file path. **Search map** matches a substring of
+  the title, body, paths, PR URL or session ID, ignoring case. Open a match
+  to see its neighbours even outside the search. Use **Open note** for
+  the text, provenance and pin controls.
+- **Timeline** groups notes by local date, newest first, with links to
+  earlier or later versions. **Decisions** filters the timeline. Use
+  the slider to jump between dates or parts of a busy date.
+
+**List** (`&id=list`) keeps the server's ranked search and filters.
+**Search notes** and **Add note** sit above the filters. Search sends the
+words to `memory.search` 250 ms after typing stops. Switching filters keeps
+the words. Escape in the field or **Clear search** clears just the words.
+When nothing matches, **Reset filters** clears both and focuses search or,
+if the composer is open, the draft.
 
 - **Show**, a radio group of pills: **All**, **Pinned**, **Agent notes**,
   **Outcomes**, **Answers** and **Superseded**, which `memory.search` applies
   as `pinned: true`, `source: agent`, `kind: outcome`, `source: answer` and
   `replaced: true`, so a match older than the newest 100 notes is still
   listed. Arrows move the choice; Home and End pick the first and last. Each
-  pill counts from the unfiltered pair of reads, and only while the count is
-  exact: "100+" when a read stopped at 100, no count for Agent notes,
-  Outcomes and Answers once the newest read stopped, and none for Superseded.
-  **Search notes** swaps the pills for a search field whose placeholder names
-  the filter; its words go to `memory.search` 250 ms after typing stops, with
-  the filter kept. Escape or **Close search** clears them and brings the
-  pills back.
+  pill counts from the unfiltered pair of reads when there is no search:
+  "100+" when a read stopped at 100, no count for Agent notes, Outcomes and
+  Answers once the newest read stopped, and none for Superseded.
 - **Notes.** Two reads with the same words and filter: the 100 newest pinned
   notes or best pinned matches (`pinned: true`), and the 100 newest notes or
   best matches, which **Pinned** skips. **Superseded** makes only the second
@@ -7951,19 +7993,20 @@ Top to bottom:
   pinned first, each group in the server's order, so a pin older than the
   newest 100 still leads; **Pinned** and **Newest** (**Best matches** while
   searching) head the groups when both have notes. A row is the title, at
-  most two lines, and one line of kind, source (Agent note, Member note, Run
-  report), the author with the agent's display name, the pull
+  most two lines, a one-line preview when the body continues after the
+  title line, then kind, source (Agent note, Member note, Session report,
+  Answer), the author with the agent's display name, the pull
   request or else the session as a link (not on a phone, where the detail lists
   them), the age, the pin badge ("Pinned by
   Dana", or "Pinned for you" or "Pinned for Dana" on a pin for one member's
-  briefs) and **Superseded**; cited files are in the detail. Under a mouse,
-  hover or focus shows **Pin for every new session** or **Pin for your new sessions**
-  (no `scope`, so the note keeps its own, as `cfd memory pin`), **Unpin**,
-  **Replace** and **Remove**; a replaced note offers only **Remove**. On a
-  touch screen a tap opens the detail instead. A pin or unpin glides the row
-  into its group. While a new search or filter is read, the previous list
-  stays on screen, dimmed.
-- **Add note**, which opens the composer in place: the text (first line is the
+  briefs) and **Superseded**; cited files are in the detail. Members who
+  can change the note see **Pin for every new session** or **Pin for your
+  new sessions** (no `scope`, as with `cfd memory pin`), or **Unpin**, on
+  the row. **Replace** and **Remove** appear on hover or focus and in the
+  detail on touch screens. A replaced note offers only **Remove**. A pin or
+  unpin glides the row into its group. While a new search or filter loads,
+  the previous list stays dimmed. New results start at the top.
+- **Add note** replaces the search and filters with the composer: the text (first line is the
   title), **Kind** as pills (decision, convention, gotcha or preference),
   **Files** (cited repository paths, one per line, sent as `files` trimmed
   and without blank lines), **Only me** (`scope: member`) and **Pin**.
@@ -7972,8 +8015,8 @@ Top to bottom:
   edit to any field, **Replace** on another note leaves it open and says to
   finish or cancel it first. A duplicate answers with the live note already
   holding the text; its row scrolls into view and flashes.
-- The footer line, a live region: **Undo** after a removal, the composer's
-  keys and byte count against 1024, then the last result ("Added
+  The composer counts bytes against 1024 and shows its shortcuts under a fine pointer.
+- The footer line, a live region: **Undo** after a removal, then the last result ("Added
   note-…", "Replaced note-… with note-…", "Already kept as note-…") for four
   seconds, then what the hovered or focused row does for new sessions ("Pinned
   by Dana · in every new session's brief", "Not pinned · sessions find it by
@@ -7981,7 +8024,7 @@ Top to bottom:
   When a read returns 100 notes it says what the list holds instead: every
   pinned note, or the 100 newest pinned notes or best pinned matches, then
   the 100 newest notes or best matches. Each member's own pins have their own
-  budget, so a workspace can hold more than 100 pins; there is no paging, and
+  budget, so a workspace can hold more than 100 pins; List does not page, and
   an older pin is found by searching. With nothing to say, such as on an
   empty list, the line folds away.
 
@@ -8720,40 +8763,59 @@ changed lands on the list of the workspace it was sent from, not the shown one.
 ## Agents
 
 An **agent** is the coding CLI a session starts, such as Claude Code or Codex.
-`src/routes/agents/` is the **Agents** page; it and onboarding's Agent step
-render the same parts from `src/components/agents/`, so this section covers
-both. The page header has **Add agent…** where the gateway serves
-`agent.register`, and a sub-screen there shows **All agents** to go back.
+The **Agents** page (`src/routes/agents/`) and onboarding's Agent step
+share `src/components/agents/`. In the page header **Compare modes** opens
+the Standard and Enhanced cards (`ModeOverview`). **Add agent…** registers
+a custom CLI where the gateway serves `agent.register`. **All agents**
+returns from setup or registration.
 
-`AgentList` rows show the agent's coloured `AgentGlyph` (`ui/agent-glyph.tsx`
-maps each shipped name to an icon and its `--agent-*` colour token), its
-display name,
-"Not installed", "Installed", "Installed · Login found" or "Installed · No
-login found" (from `login_found`), or "Signed out" or "Sign-in refused" with
-a needs-you dot and `login_problem` verbatim on a line of its own when the
-server reports one,
-"Standard · Enhanced" or "Standard", and
-one button by state: **Set up** while not installed, **Log in** while
-installed with no login found or signed out, and **Run** once ready, with **Set up again**
-in the row's **More** menu; closing a setup returns focus to that row's
-button. On the Agents page, where the gateway serves the terminal socket, an
-installed agent whose `agent.list` row carries `login_command` has **Sign in**
-in place of **Log in** (primary on the first such row while no sign-in runs),
-and a signed-out one **Sign in again**, beside **Run** when another login can
-run it; both open the sign-in dialog on its default
-login. On the Agents page only, where the gateway serves `agent.remove`, the
-**More** menu of a member agent or an installed agent also has **Remove…**.
+While `agent.list` is pending, three row skeletons appear after 200ms.
+Before the first install, **Available agents** lists each CLI, its modes
+and **Set up** where available. After the first install, **Installed**
+lists agents across all workspaces. **More agents** previews the remaining
+names beside a `CountBadge` and expands to show their setup actions.
+If the gateway offers neither `agent.install` nor a terminal socket, both
+catalogs show a command to run on your computer for each uninstalled
+shipped agent, such as `cloudfield agent add codex`. The command uses
+`useCommandName` and the exact `agent.name`. Custom agents get no command.
+
+**All agents** returns focus to the agent's action, opening **More agents**
+if needed.
+After installation, **Done** waits for the refreshed list before focusing
+the installed agent's action.
+
+`AgentList` uses an `InsetList` with a coloured `AgentGlyph` in an `IconTile`.
+Each installed agent shows "Login found" or "No login found" from
+`login_found`, or "Installed" if the field is absent. A needs-you dot marks
+"Signed out" or "Sign-in refused" with `login_problem` verbatim below.
+Onboarding and Settings keep the installation status and supported modes
+on each row.
+
+On the Agents page the first control beside the name is **Run** when
+ready or **Log in** for setup. With a terminal socket and `login_command`,
+**Sign in** or **Sign in again** opens the dialog for the default login.
+When an added login makes **Run** available, **Sign in again** appears
+beside it only with sign-in support and an explicit `login_problem` on
+the default login. If the default login is simply missing, **Sign in**
+is on its row in the login list when sign-in is available.
+The first setup action is primary before any install.
+After installation, the first missing login takes priority, then a
+sign-in problem. A running sign-in takes precedence over both.
+
+**More** holds **Set up again** for runnable agents. Where the gateway
+serves `agent.remove`, it also offers **Remove…** for an installed agent
+or a member's custom definition.
 It opens `RemoveAgent` (`remove-agent.tsx`), a confirmation that says what is
 deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
 member's definition) and what stays; a refusal appears in the open dialog, and
-success reloads the shared agent list, so the launcher's picker updates too. On the Agents page an installed agent's row also has a **Default
-mode** select, shown as "Default: Standard", which writes `launchDefaults`
-without changing which agent **New session** preselects. Rows sit in an `InsetList` with the glyph in an `IconTile`. Once one agent is
-installed the page folds the rest under **More agents**, whose count is a
-`CountBadge` (the button is named "More agents (n)"). While `agent.list` is
-pending, three row-shaped skeletons stand in after ~200ms. **What's the
-difference?** beside the page's lead opens the Standard and Enhanced cards
-(`ModeOverview`) in a dialog.
+success reloads the shared agent list, so the launcher's picker updates too.
+
+The main action and **More** precede the default mode and login controls
+in tab order. Those controls wrap below the name when the list is narrower
+than 48rem. Agents without Enhanced support show "No Enhanced mode"
+beside **Default mode** and keep Standard and Background available.
+**Default mode** writes `launchDefaults` without changing
+which agent **New session** preselects.
 **Run** remembers the agent and its default mode and opens **New session** on it;
 in onboarding it moves to First session with that agent preselected. **Add
 agent…** (`add-agent.tsx`) asks for a name, a Standard and a Background
@@ -8763,22 +8825,26 @@ command's first word, which is also the executable. A session that is not
 signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
 
-**Several logins.** Where `server.info` lists the `logins` feature, the
-installed Claude Code row adds **Add login** under its logins, which opens the
-sign-in dialog. A member with only the default
+**Several logins.** With the `logins` feature in `server.info` and a
+terminal socket, **Add login** beside Claude Code's default mode opens
+the sign-in dialog. A member with only the default
 login sees nothing else new, unless a switch of that login is off: the server
 keeps its row then, and the list below shows it with its switches, so they can
 be turned back on. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since the launch dialog's
 **Automatic** names none. Turned back on, the server drops the row; the page keeps
-it, and the focus on its switch, until the member leaves the page. With more, the row's status reads "Installed · 3
-logins" ("Installed · 3 logins · default login signed out" while
-`login_problem` names the default one and `login_blocks_launch` is set,
-"… · default login sign-in refused" while it is not), the row offers **Run** while any
-login can sign it in (an added login counts when the list reads its kind
-and names no `problem`), and the row lists `agent.login.list` in priority order
-(`agent-logins.tsx`). Everything owner-only there, the list and its reads,
+it, and the focus on its switch, until the member leaves the page. With multiple
+logins the status shows the count, such as "3 logins". A `login_problem`
+adds "default login signed out" when `login_blocks_launch` is set and
+"default login sign-in refused" otherwise. The row offers **Run** while
+any login works. An added login counts when the list reads its kind
+and names no `problem`. **Manage logins** moves focus to **Claude Code
+logins** below the agent list, where `agent-logins.tsx` shows
+`agent.login.list` in priority order. The same **Add login** button appears
+below the list. The introduction distinguishes launch selection from a
+running session's automatic switch, which requires fallback and a recognized
+usage-limit response. Everything owner-only there, the list and its reads,
 whom the account is shared with, **Add login** and its outcome and the
 running sign-in, belongs to the signed-in identity: a gateway bound to
 another member shows none of it, and an answer read for the previous one
@@ -8794,8 +8860,10 @@ deadline. Any outcome of a change, an answer, a refusal or a failure that
 may hide a committed change, reads the list again, and only the newest read
 of the list lands; a call waits for that newest read. Every arrow waits for
 an order call until a list read after it lands, since the next move is built
-from the order the server keeps: if that read fails, the arrows stay off
-under the "Logins not read" error until **Retry** lands a list. Each login shows its name, kind and plan, "· tried
+from the order the server keeps. If that read fails, the arrows stay off
+until **Retry** lands a list. "Logins not read" and **Retry** appear above
+the login list or on the Claude Code row when no list is visible.
+Each login shows its name, kind and plan, "· tried
 first" in the same muted text on the first login with Automatic on (the login a launch that
 names none starts from before usage is weighed), a **Billed per use** badge,
 and, in the needs-you colour with a gauge icon, "At its limit (<window>) ·
@@ -8812,8 +8880,8 @@ moves onto it while Automatic is off; one already on it keeps running."; or "A s
 kept as an API key or a Console profile, which has no file a share mounts.
 The teammates line is left out while `account.list` is unanswered, whose
 error the list's lead shows verbatim, and when the account is shared with
-nobody, which the lead says; the other two do not wait for it. The lead ends
-with **How logins work**, a link to [agents.md](agents.md#several-logins).
+nobody, which the lead says. The other two do not wait for it.
+**How logins work** beside the heading links to [agents.md](agents.md#several-logins).
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
@@ -8846,29 +8914,93 @@ none found; signed in with no problem, it has **Switch account** (named
 `console_login_command`, as without one the dialog offers no choice of kind.
 While the list is hidden, a Claude Code default login that `agent.list`
 reads as found with no `login_problem`, with a `console_login_command`, puts
-**Switch account** ("Switch the account of Claude Code") beside **Run** on the
-agent's row (`agent-list.tsx` `switchAccount`). Both open
+**Switch account** ("Switch the account of Claude Code") beside **Default mode**
+on the agent's row. Both open
 `{ agent: 'claude', mode: 'again', switching: true }`. Every added login has **Sign in again** under its facts,
 whether or not it shows a problem, as the vendor can reject a login whose
-files look fine. Each opens the sign-in dialog on that login. Below
-1024px the switches sit under the facts and above the usage bars, and the
-share line and the Automatic line each sit under the switch they explain.
+files look fine. Each opens the sign-in dialog on that login. Each switch
+references its explanation with `aria-describedby`. The switches sit beside the
+login details when the list is at least 42rem wide and above the usage
+bars on narrower lists.
 
-**Sign-in dialog.** `SignInDialog` (`components/agents/sign-in-dialog.tsx`), mounted once by
-`AppShell`, is the one place a sign-in runs. A surface opens it with
+**Sign-in dialog.** `AppShell` mounts `SignInDialog`
+(`components/agents/sign-in-dialog.tsx`). A surface opens it with
 `openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
 signs a default login in, `add` adds a Claude Code login (with `login`, it
 returns to that running sign-in), `again` signs a login in again (with
 `login`, an added one; `switching` from **Switch account**); `onAdded` hears of the login an `add` added, which
 the launch dialog picks. The store holds only that, never anything typed, and
-is not persisted. Surfaces open it only where the gateway serves the terminal
-socket (`useCanSignIn`). It is a portal over the page, so the signed-out
-band coming or going above the page never resizes its terminal. Below 768px the dialog is a full-height sheet whose
-actions stay at its bottom, above the keyboard, while the step's body
-scrolls; wider, it is 576px, and 768px on the Sign in step. A
+is not persisted. Terminal sign-in needs the gateway's terminal socket
+(`useCanSignIn`). An uninstalled agent offers **Open Agents** for setup.
+The dialog is a portal over the page, so the signed-out
+band coming or going above the page never resizes its terminal. Below
+768px the actions stay above the keyboard while the body scrolls.
+Codex uses a bottom sheet sized to its contents. Its terminal and other
+agents use the full height. On wider screens the dialog is up to 576px
+wide, or 768px for Codex and any terminal step. A
 `StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
 `add`, Sign in and Done otherwise, each step checked once done; a sign-in
 that added nothing crosses out the last step and names it "Not added".
+
+**Codex.** **Sign in**, **Sign in again** and **Switch account** offer
+two methods before anything runs. Cloudfield keeps one default Codex
+login across workspaces. When the server reports `saved_login_kind`,
+the Agents row and replacement prompt show **API key** or **ChatGPT
+sign-in**. Confirm **Replace my existing Codex login**
+to overwrite it, even if the old login has expired. To keep both, use a
+separate home or Cloudfield installation.
+
+- **ChatGPT device code** uses the ChatGPT plan. **Start device sign-in**
+  runs `codex login --device-auth` in a new Environment terminal tab.
+  Enable device codes in ChatGPT security settings or workspace permissions.
+  After an account switch the old login may still be present. The dialog
+  reports **Account change unconfirmed** because `agent.list` cannot
+  identify the account.
+- **OpenAI API key** bills API usage separately. **Save API key** sends
+  `agent.login.api_key` for the caller's default Codex login with
+  `replace: true` only after confirmation. The server passes the key on
+  private standard input and checks that Codex saved it. OpenAI checks it
+  on use. Anyone with access to that home can read the key. Active shares
+  or sessions using the login can block the save. The saved login works in
+  Standard, Enhanced and Background. In Background sessions running
+  `codex exec`, `CODEX_API_KEY` overrides the saved login. An adapter may
+  ignore that variable. Verify the saved key with a request that uses it.
+
+Only shipped Codex with `api_key_login` in `agent.list` offers key entry
+and **Switch account** in the agent row with **Default mode**.
+The dialog reads `agent.list` on open and again on **Start device sign-in**
+or **Save API key**.
+A healthy existing login requires `agent.login.check` each time.
+If the server lacks that check or accepts only Claude Code, ask an admin
+to update the Cloudfield server before replacing a Codex login.
+First-time device sign-in still works. Signed-out recovery skips the
+session check so a waiting session can resume. The server checks key saves.
+If the login files are in use, end those sessions. Include sessions
+using your home on another account.
+
+If the login or sign-in options change before submission, the dialog
+stops and explains why. Review the options, enter the key again if
+needed and confirm any replacement.
+
+The masked field requires a secure context and a gateway that serves
+`agent.login.api_key`. **Save API key** stays disabled until the field has
+a value and any replacement is confirmed. For `cloudfield gui` the dialog
+matches the displayed member and link against `server.info` and
+`link.status` before entry and submission. It sends the opening
+`link_key` as `gateway_link`. If the dialog cannot match the server and
+account to the opening details, reload Cloudfield and check both before
+signing in. Submission, changing methods and closing clear the field.
+Key errors use fixed messages.
+
+Where a gateway cannot start the selected method, run
+`cloudfield agent login codex` on your computer for ChatGPT. On a server
+that supports key sign-in, use `cloudfield agent login codex --with-api-key`,
+adding `--replace` to replace an existing login.
+
+**Other shipped agents.** The default sign-in step and setup show the
+agent's native sign-in and its named environment alternative from
+[Per-agent setup](harnesses.md#per-agent-setup). Anyone who can start or
+message a session in a workspace can read its workspace secrets.
 
 When `agent.list` gives the agent a `console_login_command` (Claude Code on a
 current server), every path but one asks **Sign in with** before anything
@@ -9015,15 +9147,15 @@ title "Added logins cannot run on this server", the reason verbatim and
 **Sign in** stays. **Start again** of a **Sign in again** shows only while
 that read still lists the login.
 
-A default login signs in as `cfd agent login` does: the agent's
+For a default login through the terminal, the agent's
 `login_command`, or `console_login_command` when "Anthropic Console" is
 chosen, runs in a fresh Environment terminal tab
 (`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
 after the agent exits reaches a shell. The description above names the
-command. Opened with `switching`, it first calls `agent.login.check`:
+command before start. For Claude Code, opening with `switching` first calls `agent.login.check`:
 "Checking the sessions on your default login…", then the refusal verbatim
-with **Retry** and **Cancel**, or the choice; method not found (an older
-server) passes. **Start sign-in** checks again, showing a refusal the same
+with **Retry** and **Cancel**, or the choice. Only Claude Code accepts
+method not found from an older server. **Start sign-in** checks again, showing a refusal the same
 way, and types the command only once the check passes; **Start again**
 checks again too. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
 only. **Cancel sign-in** is enabled once the terminal attached, as the
@@ -9072,11 +9204,13 @@ has no event, so it reads again every 60 seconds while the page is visible,
 on window focus, and when one of the member's runs gets a new
 `enhanced turn failed: ` or `enhanced session failed: ` reason.
 
-Below the list, `AgentExtras` holds collapsed disclosures: **Git identity**
-(Agents page only), which says agents commit as the name and email in the
-member's Profile and opens it with **Set it in Profile** rather than editing
-the identity itself; **GitHub**; and **Agent config files**, a prompt that
-has an agent on the member's computer upload its configuration.
+Under **Agent settings**, `AgentExtras` always shows **GitHub**.
+On the Agents page, **Git identity** appears when the gateway serves
+`member.git`. It explains that agents commit with the name and email in
+the member's Profile and opens it with **Set it in Profile**.
+**Agent config files** requires both `config.roots` and `config.import`.
+It gives the member a prompt for an agent on their computer to upload
+its configuration.
 
 **Set up** opens `agent-setup.tsx`, three numbered steps: **Choose how sessions
 show it**, **Install and log in** and **Check**. The first is
@@ -9102,8 +9236,19 @@ else `default_mode`.
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
 is chosen and shows the answer: the log tail in an **Install output**
 disclosure, open when `error` is set, and **Install failed** with the error.
-Once the agent is installed it mounts an Environment dock. The login or
-install command appears above the dock. Use **Copy login command** or
+While **Install** or **Done** is filled, the phone’s **New** tab stays plain.
+Once Codex is installed, **Codex sign-in** replaces the step heading.
+**ChatGPT device code** and **OpenAI API key**
+open the same sign-in sheet with the chosen method selected. Setup mounts
+the sheet locally so it also works in onboarding without `AppShell`.
+Closing it refreshes **Check**. A gateway without a terminal can still
+serve the key method. Even a gateway that only lists agents offers setup
+for installed shipped agents so the CLI instructions stay reachable.
+
+For other agents setup mounts an Environment dock. Claude Code offers
+**Claude subscription** or **Anthropic Console** when both commands are
+available. The login or install command appears above the dock.
+Use **Copy login command** or
 **Copy install command**, paste at a shell prompt, review the command, then
 press Enter. Resize the dock by dragging its visible top grip or using the expand/shrink button;
 both stop at the space available to the dock. A gateway without a terminal
@@ -9828,7 +9973,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | Group | Category (`id`) | Sections and rows (anchor ids) |
 |---|---|---|
 | You | General (`general`) | Appearance: Theme (`theme`), Text size (`text-size`); Keyboard (`keyboard`); Profile (`profile`); Setup guide (`setup-guide`) |
-| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Always allow in all my sessions, on a server with `auto-allow`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"` and says since when it is on and how many running sessions it covers |
+| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Answer tool requests automatically, on a server with `permission-prompt-defaults`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"`; implicit allow has no `set_at` and offers **Allow in all my sessions** for existing sessions and custom commands. Explicit Allow clears ordinary Ask choices on running top-level sessions; explicit Ask is stored. Turning the switch back on also applies explicit Allow. The switch shows the number of running Enhanced sessions it covers when at least one qualifies. Native launch settings do not change. Servers with only `auto-allow` show **Always allow in all my sessions** |
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |

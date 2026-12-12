@@ -23,7 +23,7 @@ func (s *importSignInsServer) replies() map[string]*fakeReply {
 	signIns := []protocol.MemberSignInImport{
 		{Agent: "claude", Login: "imported", Kind: "subscription", Account: "max, ada@example.com", Moves: true, Outcome: protocol.SignInAdd},
 		{Agent: "claude", Login: "work", Kind: "subscription", Account: "team, ada@example.com, Work Org", Moves: true, Outcome: protocol.SignInAdd},
-		{Agent: "codex", Login: "default", Kind: "API key", Outcome: protocol.SignInSkip, Reason: "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin"},
+		{Agent: "codex", Login: "default", Kind: "API key", Outcome: protocol.SignInSkip, Reason: "sign in again here: run cloudfield agent login codex --with-api-key"},
 		{Agent: "github", Login: "octo-test", Kind: "gh token", Outcome: protocol.SignInSkip, Reason: "sign in again here: run cloudfield github connect"},
 		{Agent: "linear", Login: "default", Kind: "API key", Outcome: protocol.SignInAdd},
 	}
@@ -57,7 +57,7 @@ func TestImportLoginsPreviewsThenAdds(t *testing.T) {
 	wantPreview := "from: exported 2026-12-03, format 1, sha256 sha-test\n" +
 		"claude   imported   subscription; the file says max, ada@example.com  would add as login \"imported\", not shared; MOVES\n" +
 		"claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login \"work\", not shared; MOVES\n" +
-		"codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin\n" +
+		"codex    default    API key  would skip: sign in again here: run cloudfield agent login codex --with-api-key\n" +
 		"github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect\n" +
 		"linear   default    API key  would save as your Linear key\n" +
 		"sign in again here: codex, github\n" +
@@ -65,7 +65,7 @@ func TestImportLoginsPreviewsThenAdds(t *testing.T) {
 		"Import 3 sign-ins? [y/N]: "
 	wantDone := "claude   imported   subscription; the file says max, ada@example.com  added as login \"imported\", not shared; MOVES\n" +
 		"claude   work       subscription; the file says team, ada@example.com, Work Org  failed: the name \"work\" was taken meanwhile; nothing was added\n" +
-		"codex    default    API key  skipped: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin\n" +
+		"codex    default    API key  skipped: sign in again here: run cloudfield agent login codex --with-api-key\n" +
 		"github   octo-test  gh token  skipped: sign in again here: run cloudfield github connect\n" +
 		"linear   default    API key  saved as your Linear key\n" +
 		"added as logins: imported (claude)\n" +

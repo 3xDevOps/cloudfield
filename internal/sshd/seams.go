@@ -185,12 +185,11 @@ type RunController interface {
 	// held back, under one lock.
 	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 	Inject(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error)
-	// AskSideQuestion answers question from the conversation of an
-	// Enhanced run's agent without adding to it, history being the earlier
-	// side questions and their answers, oldest first.
-	AskSideQuestion(ctx context.Context, run domain.RunID, question string, history []scheduler.SideExchange) (string, error)
+	// AskSideQuestion answers beside the session without adding to the agent's conversation.
+	AskSideQuestion(ctx context.Context, run domain.RunID, request scheduler.SideQuestionRequest) (string, error)
 	ReadImage(ctx context.Context, runID domain.RunID, reference string) ([]byte, string, error)
 	ACPSubscribe(run domain.RunID, afterSeq int64) (scheduler.ACPStream, error)
+	DefaultAutoAllowActive(run *domain.Run) bool
 	// ACPPending lists an enhanced run's open requests with their options;
 	// nil without a live session.
 	ACPPending(run domain.RunID) []acphost.Request
@@ -220,6 +219,7 @@ type RunController interface {
 	ACPHistory(run domain.RunID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	ACPItem(run domain.RunID, seq int64) (acphost.Item, error)
 	AgentSwitchable(ctx context.Context, member, account domain.MemberID, harness string) (bool, error)
+	AgentOverridden(name string) bool
 	// WakeRefusal is why a run of agent that waits for mail cannot run in
 	// mode: Aether could not wake it when mail arrives.
 	WakeRefusal(agent string, mode domain.LaunchMode) error

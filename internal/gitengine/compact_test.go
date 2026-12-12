@@ -585,10 +585,16 @@ func TestStartupCompactionLeavesLooseFilesWithOtherLinks(t *testing.T) {
 		}
 		return len(matches)
 	}
-	linked, before := looseObjects(t, e, repo), packs()
+	// The checkout's owned marker leaves one loose file with no other link.
+	unlinked, err := countLooseObjects(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loose, before := looseObjects(t, e, repo), packs()
+	linked := loose - unlinked
 	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
-	if n, made := looseObjects(t, e, repo), packs()-before; n != linked || made != 0 {
-		t.Fatalf("a compaction of %d loose files with other links left %d loose and made %d packs, want them all left and no pack", linked, n, made)
+	if n, made := looseObjects(t, e, repo), packs()-before; n != loose || made != 0 {
+		t.Fatalf("a compaction of %d loose files, %d with other links, left %d loose and made %d packs, want them all left and no pack", loose, linked, n, made)
 	}
 
 	if err = os.Remove(filepath.Join(e.cfg.ReposDir, compactStamp)); err != nil {

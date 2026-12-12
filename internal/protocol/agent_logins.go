@@ -1,6 +1,9 @@
 package protocol
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // A member's logins of an agent: the default login in their home and the
 // logins they added. Only Claude Code has added logins. Every method acts on
@@ -25,6 +28,7 @@ const (
 	// login it refuses with CodeConflict, naming the caller's own sessions
 	// and counting their teammates'. It takes AgentLoginParams without a login id.
 	MethodAgentLoginCheck     = "agent.login.check"
+	MethodAgentLoginAPIKey    = "agent.login.api_key"
 	MethodAgentLoginRename    = "agent.login.rename"
 	MethodAgentLoginRemove    = "agent.login.remove"
 	MethodAgentLoginOrder     = "agent.login.order"
@@ -44,6 +48,27 @@ const (
 	AgentLoginSignInTimeout    = 15 * time.Minute
 	AgentLoginCancelWait       = AgentLoginSignInProvision + time.Minute
 )
+
+const MaxCodexAPIKeyBytes = 4096
+
+type AgentLoginAPIKeyParams struct {
+	Agent       string `json:"agent"`
+	APIKey      string `json:"api_key"`
+	Replace     bool   `json:"replace,omitempty"`
+	GatewayLink string `json:"gateway_link,omitempty"`
+}
+
+func ValidateCodexAPIKey(key string) error {
+	if len(key) == 0 || len(key) > MaxCodexAPIKeyBytes {
+		return errors.New("the OpenAI API key must be 1 to 4096 bytes")
+	}
+	for _, c := range key {
+		if c < '!' || c > '~' {
+			return errors.New("enter one OpenAI API key without spaces or line breaks")
+		}
+	}
+	return nil
+}
 
 // AgentLoginShareParams sets a login's use-for-shares switch; Shared is
 // required.

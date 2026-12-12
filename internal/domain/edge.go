@@ -62,6 +62,9 @@ type Device struct {
 	// ApprovedBy is the member who approved the device; empty when the
 	// machine's administrator did, by a claim code or on the console.
 	ApprovedBy MemberID
+	// SignedInAt is when, by the server's clock, the edge last vouched for
+	// the device: registered it, relayed it or claimed through it.
+	SignedInAt time.Time
 }
 
 // InvitationID identifies an Invitation.

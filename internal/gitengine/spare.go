@@ -59,7 +59,7 @@ func (e *Engine) reserveRunRef(ctx context.Context, repo, base string, run domai
 	if _, err = e.git(ctx, repo, "update-ref", ref, base, zeroObjectID); err != nil {
 		return "", "", err
 	}
-	return runBranch(prefix, "", shortID(run)), ref, nil
+	return branchNames(prefix, "", run)[0], ref, nil
 }
 
 // SwitchSpareBase makes spare session run, whose checkout is in its VM and
@@ -228,9 +228,7 @@ func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task strin
 	if err != nil {
 		return "", err
 	}
-	// The short name, then the full one, as uniqueRunBranch.
-	for _, id := range []string{shortID(run), string(run)} {
-		name := runBranch(prefix, task, id)
+	for _, name := range branchNames(prefix, task, run) {
 		taken, existsErr := e.branchExists(ctx, repo, name)
 		if existsErr != nil {
 			return "", existsErr
@@ -244,9 +242,12 @@ func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task strin
 		if err = e.writeRunMeta(run, meta); err != nil {
 			return "", err
 		}
-		transaction := "start\ncreate refs/heads/" + name + " " + tip + "\ndelete " + hidden + " " + tip + "\nprepare\ncommit\n"
-		if _, err = e.gitInput(ctx, repo, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); err != nil {
-			if taken, existsErr = e.branchExists(ctx, repo, name); existsErr == nil && taken {
+		marker, markerErr := e.markerObject(ctx, repo)
+		if markerErr != nil {
+			return "", markerErr
+		}
+		if err = e.updateRefs(ctx, repo, "", append(createRefLines("refs/heads/"+name, tip, marker), deleteRefLines(hidden, tip)...)...); err != nil {
+			if taken, existsErr = e.branchExists(ctx, repo, name); existsErr == nil && (taken || e.blockedName(ctx, repo, name)) {
 				continue
 			}
 			return "", fmt.Errorf("gitengine: name the branch of session %s: %w", run, err)
@@ -303,7 +304,7 @@ func (e *Engine) ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, 
 			return err
 		}
 	}
-	if _, err = e.git(ctx, repo, "update-ref", "-d", ref); err != nil {
+	if err = e.updateRefs(ctx, repo, "", deleteRefLines(ref, "")...); err != nil {
 		return fmt.Errorf("gitengine: release %s of spare session %s: %w", ref, run, err)
 	}
 	if !hidden {

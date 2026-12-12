@@ -89,7 +89,7 @@ export function listed(items: MemoryItem[]): MemoryItem[] {
 }
 
 /** One read pair's answer: the notes and whether either read stopped at the limit. */
-export type Listing = { items: MemoryItem[]; pinsFull: boolean; full: boolean }
+export type Listing = { items: MemoryItem[]; newestStart: number; pinsFull: boolean; full: boolean }
 
 /** Tab counts from the unfiltered All pair. A count is shown only while it is
  * exact: a read that stopped at the limit makes it "100+", and once the

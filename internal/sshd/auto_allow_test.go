@@ -16,7 +16,30 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
+
+func TestSuspendedDefaultAsksUntilExplicitlyEnabled(t *testing.T) {
+	e := newTestEnv(t, nil)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, AccountMemberID: e.member.ID,
+		Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, PromptPolicy: domain.PermissionPromptsAllow}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if a := autoAllowOf(t, e, run.ID); a.Source != domain.AutoAllowSourceDefault {
+		t.Fatalf("expected a default choice, got %+v", a)
+	}
+	if got := e.srv.runSnapshot(run); got.AutoAllow != nil || got.AutoAllowOff != "" {
+		t.Fatal("a suspended default must show as asking with no session override")
+	}
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{
+		RunID: string(run.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := e.srv.runSnapshot(run); got.AutoAllow == nil || got.AutoAllow.From != domain.AutoAllowSession {
+		t.Fatal("an explicit choice should still be visible")
+	}
+}
 
 func pendingPermission(e *testEnv, run domain.RunID) {
 	e.runs.mu.Lock()
@@ -121,6 +144,65 @@ func TestAnswerWithAlwaysTurnsAutoAllowOnForTheSession(t *testing.T) {
 	}
 }
 
+func TestAlwaysRequiresARunningEnhancedSessionBeforeAnswering(t *testing.T) {
+	for _, run := range []*domain.Run{
+		{Mode: domain.LaunchHeadless, ACP: true, Status: domain.RunNeedsAttention, PromptPolicy: domain.PermissionPromptsAsk},
+		{Mode: domain.LaunchACP, ACP: true, Status: domain.RunCompleted},
+	} {
+		t.Run(string(run.Mode), func(t *testing.T) {
+			s, member := newAgentTestServer(t)
+			s.cfg.Store = storetest.Unscoped{DB: testDB(s.cfg.Store)}
+			e := &testEnv{srv: s, store: s.cfg.Store, runs: s.cfg.Runs.(*fakeRuns)}
+			ws := &domain.Workspace{Name: "proj", BaseBranch: domain.DefaultBaseBranch}
+			if err := e.store.CreateWorkspace(t.Context(), ws); err != nil {
+				t.Fatal(err)
+			}
+			run.WorkspaceID, run.MemberID, run.Task, run.Harness = ws.ID, member.ID, "test", "codex"
+			if err := e.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			pendingPermission(e, run.ID)
+			p := protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow", Always: protocol.AlwaysMember}
+			if _, perr := cliCall(t, e, member.ID, protocol.MethodRunInputRespond, p); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Errorf("CLI member choice = %v, want CodeDenied", perr)
+			}
+			for _, method := range []string{protocol.MethodRunInputRespond, protocol.MethodRunInputAnswer} {
+				for _, scope := range []string{protocol.AlwaysSession, protocol.AlwaysMember} {
+					p.Always = scope
+					if _, perr := callJSON(t, e, member.ID, method, p); perr == nil || perr.Code != protocol.CodeInvalidState {
+						t.Errorf("%s with always %s = %v, want CodeInvalidState", method, scope, perr)
+					}
+				}
+			}
+			if calls := e.runs.Calls(); len(calls) != 0 {
+				t.Errorf("refused answers reached the agent: %v", calls)
+			}
+			if a := autoAllowOf(t, e, run.ID); a != (store.AutoAllow{}) {
+				t.Errorf("refused answers changed the session choice: %+v", a)
+			}
+			if a, err := e.store.MemberAutoAllow(t.Context(), member.ID); err != nil || a != (store.AutoAllowRow{}) {
+				t.Errorf("member setting after refusal = %+v, %v", a, err)
+			}
+			if run.Mode == domain.LaunchHeadless {
+				p.Always = ""
+				if _, perr := callJSON(t, e, member.ID, protocol.MethodRunInputRespond, p); perr != nil {
+					t.Fatal(perr)
+				}
+				if calls := e.runs.Calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "acp.answer:"+p.RunID+":r1:allow:") {
+					t.Fatalf("one-time answer reached the agent as %v", calls)
+				}
+			}
+			p.RequestID, p.Always = "gone", protocol.AlwaysSession
+			e.runs.setErr(acphost.ErrAlreadyAnswered)
+			raw, perr := callJSON(t, e, member.ID, protocol.MethodRunInputRespond, p)
+			var got protocol.RunInputRespondResult
+			if perr != nil || json.Unmarshal(raw, &got) != nil || got.Status != protocol.RunInputRespondAlreadyAnswered {
+				t.Fatalf("replayed answer = %s, %v", raw, perr)
+			}
+		})
+	}
+}
+
 func TestAutoAllowNeedsTheAuthorityToAnswer(t *testing.T) {
 	e, run := newACPEnv(t)
 	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
@@ -193,15 +275,6 @@ func TestAutoAllowNeedsTheAuthorityToAnswer(t *testing.T) {
 			t.Fatalf("a %s %s session was turned on: %+v", r.Status, r.Mode, a)
 		}
 	}
-	background, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Task: "t", Mode: string(domain.LaunchHeadless), PermissionPrompts: protocol.PermissionPromptsAsk})
-	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunLaunch, background); perr == nil || perr.Code != protocol.CodeInvalidParams {
-		t.Fatalf("a background launch with permission_prompts = %v, want CodeInvalidParams", perr)
-	}
-	terminal, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Task: "t", Mode: string(domain.LaunchTUI), PermissionPrompts: protocol.PermissionPromptsAllow})
-	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunLaunch, terminal); perr == nil || perr.Code != protocol.CodeInvalidParams ||
-		!strings.Contains(perr.Message, "needs an Enhanced session") {
-		t.Fatalf("a standard launch with permission_prompts allow = %v, want it refused", perr)
-	}
 }
 
 func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
@@ -209,14 +282,14 @@ func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
 	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
 	pendingPermission(e, run.ID)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	allow := protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}
+	allow := protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAllow, Client: protocol.ClientDashboard}
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
 		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
 	raw, _ := json.Marshal(allow)
 	always, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow", Always: protocol.AlwaysMember, Client: protocol.ClientDashboard})
 	sessionAlways, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow", Always: protocol.AlwaysSession})
 	on, _ := json.Marshal(protocol.RunAutoAllowSetParams{RunID: string(run.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit})
-	launch, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Task: "t", PermissionPrompts: protocol.PermissionPromptsAllow})
+	launch, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Task: "t", Mode: string(domain.LaunchHeadless), PermissionPrompts: protocol.PermissionPromptsAllow})
 	for name, call := range map[string]func() *protocol.Error{
 		"a connector sets the member's setting": func() *protocol.Error {
 			_, perr := connector.Call(t.Context(), protocol.MethodPermissionPromptsSet, raw)
@@ -257,7 +330,7 @@ func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
 			return perr
 		},
 		"the CLI sets the member's setting": func() *protocol.Error {
-			_, perr := cliCall(t, e, e.member.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk})
+			_, perr := cliCall(t, e, e.member.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAllow})
 			return perr
 		},
 		"a teammate answers for all sessions on a session they did not launch": func() *protocol.Error {
@@ -307,6 +380,13 @@ func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
 	if a := autoAllowOf(t, e, run.ID); a.On {
 		t.Fatalf("one session set back to ask while the setting is on = %+v", a)
 	}
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodPermissionPromptsSet, allow); perr != nil {
+		t.Fatal(perr)
+	}
+	if a := autoAllowOf(t, e, run.ID); a.On || a.From != domain.AutoAllowSession {
+		t.Fatalf("repeated allow replaced a later session ask: %+v", a)
+	}
+	allow.Was = protocol.PermissionPromptsAsk
 	ask := protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAsk, Was: protocol.PermissionPromptsAllow, Client: protocol.ClientDashboard}
 	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodPermissionPromptsSet, ask); perr != nil {
 		t.Fatal(perr)
@@ -583,7 +663,7 @@ func TestATurnOnWhoseNoteFailedStillJudgesWhatItCovers(t *testing.T) {
 		run    domain.RunID
 	}{
 		{alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
-			State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}, withLib.ID},
+			State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAllow, Client: protocol.ClientDashboard}, withLib.ID},
 		{bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}, child},
 	} {
 		if _, perr := callJSON(t, e.testEnv, c.who, c.method, c.params); perr == nil || !strings.Contains(perr.Message, "turned Always allow on for") ||
@@ -879,7 +959,7 @@ func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
 	if err := e.db.CreateRun(ctx, own); err != nil {
 		t.Fatal(err)
 	}
-	setting(protocol.PermissionPromptsAllow, protocol.PermissionPromptsAsk)
+	setting(protocol.PermissionPromptsAllow, protocol.PermissionPromptsAllow)
 	if a := autoAllowOf(t, e.testEnv, own.ID); !a.On || a.From != domain.AutoAllowMember {
 		t.Fatalf("Bob's setting on his session = %+v", a)
 	}
@@ -991,7 +1071,7 @@ func TestLosingTheRightToSteerOneSessionEndsTheSettingThereAlone(t *testing.T) {
 			t.Fatalf("%s: auto_allow %+v, want Alice's setting", when, r.AutoAllow)
 		}
 	}
-	setting(protocol.PermissionPromptsAllow, protocol.PermissionPromptsAsk)
+	setting(protocol.PermissionPromptsAllow, protocol.PermissionPromptsAllow)
 	covered(withLib, "before")
 	covered(plain, "before")
 	if err := e.db.RevokeWorkspaceGrant(ctx, e.lib.ID, alice.ID, e.member.ID); err != nil {
@@ -1057,7 +1137,7 @@ func TestAStandardSessionsChoiceEndsWhenItsMemberMayNotSteer(t *testing.T) {
 	lost(run, "protected and unprotected while Standard, then switched back")
 
 	call(bob, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
-		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard})
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAllow, Client: protocol.ClientDashboard})
 	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob, HomeMemberID: bob, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunRunning}
 	if err := e.db.CreateRun(ctx, own); err != nil {
 		t.Fatal(err)
@@ -1135,7 +1215,7 @@ func TestOnlyATurnOnRemovesAnEndedChoice(t *testing.T) {
 		t.Fatalf("inherit on a session whose choice ended = %v", perr)
 	}
 	must(call(alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
-		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}))
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAllow, Client: protocol.ClientDashboard}))
 	for _, run := range []domain.RunID{offed, inherited} {
 		if a := autoAllowOf(t, e.testEnv, run); a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
 			t.Fatalf("after Alice turned her setting on: %+v", a)
@@ -1179,7 +1259,7 @@ func TestATurnOnEndsItAtOnceWhereItsChooserMayNotSteer(t *testing.T) {
 	}
 	call(ada, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.lib.ID), MemberID: string(alice.ID)})
 	call(alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
-		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard})
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAllow, Client: protocol.ClientDashboard})
 	call(ada, protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{WorkspaceID: string(e.lib.ID), MemberIDs: []string{string(alice.ID)}})
 	if _, err := e.db.UpdateRunStatus(ctx, closed.ID, domain.RunRunning, "", "", nil, nil); err != nil {
 		t.Fatal(err)

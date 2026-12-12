@@ -61,7 +61,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 	}
 	if _, ierr := tx.ExecContext(ctx, `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
 		SELECT r.id, 'off', CASE WHEN covered THEN ?1 ELSE '' END, ?2, CASE WHEN covered THEN 'steer-lost' ELSE 'handoff' END, ''
-		FROM (SELECT r.id, r.member_id = ?1 AND r.home_member_id = ?1 AND EXISTS (SELECT 1 FROM member_auto_allow WHERE member_id = ?1)
+		FROM (SELECT r.id, r.member_id = ?1 AND `+memberAutoAllowCandidate+`
 				AND r.id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '') AS covered
 			FROM visible_runs r WHERE r.member_id = ?1 OR r.home_member_id = ?1) r
 		WHERE true

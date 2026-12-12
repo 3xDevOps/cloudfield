@@ -11,6 +11,7 @@ import (
 // assistant container, so it must not race a start or the member's removal.
 func (s *Service) SignIn(ctx context.Context, id domain.MemberID, start func(context.Context) error) error {
 	m := s.member(id)
+	defer m.blockSideQuestions(ErrNotRunning)()
 	m.op.Lock()
 	defer m.op.Unlock()
 	if m.removing {

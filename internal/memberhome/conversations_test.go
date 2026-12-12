@@ -194,3 +194,84 @@ func TestRemoveConversationRemovesOnlyItsFiles(t *testing.T) {
 		t.Errorf("removing from a member with no home: %v", err)
 	}
 }
+
+func TestNamedCodexConversationAndSetup(t *testing.T) {
+	logins := newTestLogins(t)
+	a := domain.Account{Member: "member", Login: "lgn-a"}
+	const id = "00000000-0000-0000-0000-000000000001"
+	const rollout = ".codex/sessions/2026/12/10/rollout-2026-12-10T10-00-00-" + id + ".jsonl"
+	dir, err := logins.Add(a.Member, "codex", a.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := logins.Add(a.Member, "codex", "lgn-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFiles(t, dir, map[string]string{rollout: "a", codexCredentialPath: `{"OPENAI_API_KEY":"invented"}`})
+	writeHomeFiles(t, other, map[string]string{rollout: "b"})
+	identity, err := logins.Inspect(a.Member, "codex", a.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = logins.Settle(a.Member, "codex", a.Login, identity); err != nil {
+		t.Fatal(err)
+	}
+	if err = CheckCodexSetup(dir); err != nil {
+		t.Fatal(err)
+	}
+	profile, _ := harness.Lookup("codex")
+	if err = logins.RemoveConversation(a, profile, id, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, rollout)); !os.IsNotExist(err) {
+		t.Fatal("selected history remained")
+	}
+	wantHomeFile(t, other, rollout, "b")
+	writeHomeFiles(t, dir, map[string]string{".codex/config.toml": "cli_auth_credentials_store = 'keyring'"})
+	if CheckCodexSetup(dir) == nil {
+		t.Fatal("changed credential store")
+	}
+	writeHomeFiles(t, dir, map[string]string{".codex/config.toml": "cli_auth_credentials_store = 'file'", codexCredentialPath: `{"OPENAI_API_KEY":"changed"}`})
+	if CheckCodexSetup(dir) == nil {
+		t.Fatal("changed key")
+	}
+	if err = os.Remove(filepath.Join(dir, codexCredentialPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("../identity.json", filepath.Join(dir, codexCredentialPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = logins.ReadCredential(a.Member, "codex", a.Login, 4096); err == nil {
+		t.Fatal("read a linked login")
+	}
+}
+
+func TestNamedCodexIdentityExactFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, original, changed string
+	}{
+		{"key", `{"OPENAI_API_KEY":"first"}`, `{"OPENAI_API_KEY":"other","openai_api_key":"first"}`},
+		{"account", `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"first"}}`, `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"other","ACCOUNT_ID":"first"}}`},
+		{"tokens", `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"first"}}`, `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"other"},"Tokens":{"account_id":"first"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, err := CodexIdentity([]byte(tc.original))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after, err := CodexIdentity([]byte(tc.changed)); err == nil && after == before {
+				t.Fatal("case variant masked a changed identity")
+			}
+		})
+	}
+	for _, data := range []string{
+		`{"auth_mode":"apikey","openai_api_key":"fabricated"}`,
+		`{"tokens":{"access_token":"a","refresh_token":"b","ACCOUNT_ID":"only"}}`,
+		`{"tokens":{"Access_Token":"a","refresh_token":"b","account_id":"only"}}`,
+	} {
+		if _, err := CodexIdentity([]byte(data)); err == nil {
+			t.Error("accepted an alias in place of a required field")
+		}
+	}
+}
