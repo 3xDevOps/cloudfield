@@ -966,6 +966,14 @@ func (g *fakeGit) RenameRunBranch(_ context.Context, run domain.RunID, prefix, n
 	return renamed, nil
 }
 
+// RunBranch is the branch CreateRunCheckoutAt, NameRunBranch or
+// RenameRunBranch last gave run.
+func (g *fakeGit) RunBranch(_ context.Context, run domain.RunID) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.branches[run], nil
+}
+
 func (g *fakeGit) releasedSpares() []domain.RunID {
 	g.mu.Lock()
 	defer g.mu.Unlock()

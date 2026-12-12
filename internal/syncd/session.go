@@ -22,7 +22,7 @@ func (d *Daemon) runSession(ctx context.Context, stream io.ReadWriteCloser) (boo
 	defer func() { _ = stream.Close() }()
 
 	req := protocol.SubscribeRequest{
-		Types: []string{string(events.TypeGitBranch)},
+		Types: []string{string(events.TypeGitBranch), string(events.TypeGitBranchRenamed)},
 		// Resume from the last seen cursor so nothing between sessions
 		// is missed; the catch-up fetch below covers the ref state, the
 		// replay covers events racing that fetch.
@@ -123,21 +123,22 @@ func (d *Daemon) runSession(ctx context.Context, stream io.ReadWriteCloser) (boo
 	}
 }
 
-// wantsFetch reports whether ev should trigger a run-branch fetch: a
-// git.branch event whose payload names our workspace (any workspace when
-// workspaceID is empty).
+// wantsFetch reports whether ev should trigger a session-branch fetch: a
+// git.branch event whose payload names our workspace, or a
+// git.branch.renamed event in it (any workspace when workspaceID is
+// empty).
 func wantsFetch(ev protocol.Event, workspaceID string) bool {
-	if ev.Type != string(events.TypeGitBranch) {
-		return false
+	switch ev.Type {
+	case string(events.TypeGitBranch):
+		if workspaceID == "" {
+			return true
+		}
+		var p events.GitBranchPayload
+		return json.Unmarshal(ev.Payload, &p) == nil && string(p.WorkspaceID) == workspaceID
+	case string(events.TypeGitBranchRenamed):
+		return workspaceID == "" || ev.WorkspaceID == workspaceID
 	}
-	if workspaceID == "" {
-		return true
-	}
-	var p events.GitBranchPayload
-	if err := json.Unmarshal(ev.Payload, &p); err != nil {
-		return false
-	}
-	return string(p.WorkspaceID) == workspaceID
+	return false
 }
 
 // syncAll is one full catch-up pass: fetch every run branch and push the

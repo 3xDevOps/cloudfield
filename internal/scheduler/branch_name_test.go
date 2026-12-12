@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -312,6 +313,34 @@ func TestEndedSessionKeepsItsBranchName(t *testing.T) {
 	if why, finalErr := e.db.BranchFinal(ctx, run.ID); finalErr != nil || !strings.Contains(why, "its session ended") {
 		t.Fatalf("BranchFinal of an ended session = %q, %v; want its name final", why, finalErr)
 	}
+}
+
+// A server that stopped after the repository's branch moved, before the
+// store and the checkout took the new name, brings both to it when the
+// name is next made final.
+func TestARenameAServerStoppedInReachesTheStoreAndCheckout(t *testing.T) {
+	t.Parallel()
+	e, _ := namingEnv(t)
+	ctx := t.Context()
+	sub := e.subscribe(t)
+	run := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
+	moved, err := e.sched.cfg.Git.RenameRunBranch(ctx, run.ID, gitengine.SessionBranchPrefix, "login/redirect", nil)
+	if err != nil {
+		t.Fatalf("RenameRunBranch: %v", err)
+	}
+	if err = e.sched.FinalizeBranch(ctx, run.ID); err != nil {
+		t.Fatalf("FinalizeBranch: %v", err)
+	}
+	if row, getErr := e.db.GetRun(ctx, run.ID); getErr != nil || row.Branch != moved {
+		t.Fatalf("stored branch = %v, %v; want %q", row, getErr, moved)
+	}
+	if head, cfg := runGit(t, run.Worktree, "rev-parse", "--abbrev-ref", "HEAD"), runGit(t, run.Worktree, "config", "cloudfield.branch"); head != moved || cfg != moved {
+		t.Fatalf("checkout on %q with cloudfield.branch %q, want %q", head, cfg, moved)
+	}
+	waitForEvent(t, sub, func(ev events.Event) bool {
+		p, ok := ev.Payload.(events.GitBranchRenamedPayload)
+		return ok && ev.RunID == run.ID && p.From == run.Branch && p.To == moved
+	})
 }
 
 // A request cancelled once the repository's branch moved still records the
