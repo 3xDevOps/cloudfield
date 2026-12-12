@@ -973,7 +973,7 @@ func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, prefix, tas
 }
 
 // RenameRunBranch renames run's branch to prefix+name.
-func (g *fakeGit) RenameRunBranch(_ context.Context, run domain.RunID, prefix, name string, inCheckout func(old, renamed string) error) (string, error) {
+func (g *fakeGit) RenameRunBranch(_ context.Context, run domain.RunID, prefix, name string, _ bool, inCheckout func(old, renamed string) error) (string, error) {
 	renamed := prefix + name
 	g.mu.Lock()
 	old := g.branches[run]

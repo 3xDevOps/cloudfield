@@ -88,6 +88,24 @@ func TestNamingTheBranchAgainUnderAFallbackPrefix(t *testing.T) {
 	}
 }
 
+// With no prefix, a first turn end whose title would name the branch main
+// gives it the session id form.
+func TestFirstTurnEndWithNoPrefixSkipsAReservedName(t *testing.T) {
+	t.Parallel()
+	e, _ := namingEnv(t)
+	ctx := t.Context()
+	if err := e.db.SetWorkspaceBranchPrefix(ctx, e.ws.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	run := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
+	if err := e.db.SetRunTitle(ctx, run.ID, "Main"); err != nil {
+		t.Fatal(err)
+	}
+	if row, want := e.endTurn(t, run.ID), "main-"+shortRunID(run.ID); row.Branch != want {
+		t.Fatalf("branch after the first turn = %q, want %q", row.Branch, want)
+	}
+}
+
 // An extra repository's branch takes the prefix of its own workspace.
 func TestAnExtraRepositoryTakesItsWorkspacePrefix(t *testing.T) {
 	t.Parallel()

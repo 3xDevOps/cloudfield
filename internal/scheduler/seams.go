@@ -76,9 +76,10 @@ type GitEngine interface {
 	// branch in the checkout is the caller's to rename.
 	NameRunBranch(ctx context.Context, run domain.RunID, prefix, task, named string) (branch string, err error)
 	// RenameRunBranch moves session run's branch to prefix+name, or that
-	// name with the session's id when it is taken, and has inCheckout
+	// name with the session's id when it is taken or, for an automatic
+	// name, reserved, and has inCheckout
 	// rename it in the session's checkout (gitengine.Engine.RenameRunBranch).
-	RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, inCheckout func(old, renamed string) error) (branch string, err error)
+	RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, automatic bool, inCheckout func(old, renamed string) error) (branch string, err error)
 	// RunBranch is session run's branch in the repository, after ending a
 	// rename a server stopped in (gitengine.Engine.RunBranch).
 	RunBranch(ctx context.Context, run domain.RunID) (string, error)

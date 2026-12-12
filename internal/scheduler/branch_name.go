@@ -218,7 +218,7 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 	if err != nil {
 		return "", err
 	}
-	branch, err := s.cfg.Git.RenameRunBranch(ctx, row.ID, ws.BranchPrefix, name, func(old, renamed string) error {
+	branch, err := s.cfg.Git.RenameRunBranch(ctx, row.ID, ws.BranchPrefix, name, source == domain.BranchFallback, func(old, renamed string) error {
 		return s.renameInCheckout(ctx, cid, old, renamed)
 	})
 	if branch == "" {

@@ -32,7 +32,7 @@ func TestRenameMovesTheBranchWithItsMarker(t *testing.T) {
 	ctx := t.Context()
 	old, tip := publishRun(t, e, "ws1", "run1", "artifact")
 
-	branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "Fix-Login", renameInCheckout(t, e, "run1"))
+	branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "Fix-Login", false, renameInCheckout(t, e, "run1"))
 	if err != nil || branch != "cloudfield/fix-login" {
 		t.Fatalf("RenameRunBranch = %q, %v, want cloudfield/fix-login", branch, err)
 	}
@@ -91,12 +91,12 @@ func TestRenameToATakenNameAddsTheSessionID(t *testing.T) {
 	}
 
 	// Naming the task's own name keeps the branch the session already has.
-	branch, err := e.RenameRunBranch(ctx, "run-bbbb2", domain.DefaultBranchPrefix, "fix-login", renameInCheckout(t, e, "run-bbbb2"))
+	branch, err := e.RenameRunBranch(ctx, "run-bbbb2", domain.DefaultBranchPrefix, "fix-login", false, renameInCheckout(t, e, "run-bbbb2"))
 	if err != nil || branch != second {
 		t.Fatalf("RenameRunBranch to its own task = %q, %v, want %q kept", branch, err, second)
 	}
 
-	branch, err = e.RenameRunBranch(ctx, "run-aaaa1", domain.DefaultBranchPrefix, "fix-login-bbbb2", renameInCheckout(t, e, "run-aaaa1"))
+	branch, err = e.RenameRunBranch(ctx, "run-aaaa1", domain.DefaultBranchPrefix, "fix-login-bbbb2", false, renameInCheckout(t, e, "run-aaaa1"))
 	if err != nil || branch != "cloudfield/fix-login-bbbb2-aaaa1" {
 		t.Fatalf("RenameRunBranch to another session's name = %q, %v, want the id added", branch, err)
 	}
@@ -119,7 +119,7 @@ func TestRenameRefusesANameThatCannotBeHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"fix/login", "team/login", "Not a name!"} {
-		branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, name, renameInCheckout(t, e, "run1"))
+		branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, name, false, renameInCheckout(t, e, "run1"))
 		if !errors.Is(err, ErrBranchName) {
 			t.Fatalf("RenameRunBranch(%q) = %q, %v, want ErrBranchName", name, branch, err)
 		}
@@ -188,7 +188,7 @@ func TestAPublishUnderTheOldNameIsRefusedAfterARename(t *testing.T) {
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
 	old, tip := publishRun(t, e, "ws1", "run1", "artifact")
-	if _, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "fix-login", renameInCheckout(t, e, "run1")); err != nil {
+	if _, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "fix-login", false, renameInCheckout(t, e, "run1")); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := e.existingRepoPath("ws1")
@@ -212,7 +212,7 @@ func TestALaunchUnderANestedBranchTakesTheIDName(t *testing.T) {
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
 	publishRun(t, e, "ws1", "run-aaaa1", "artifact")
-	if _, err := e.RenameRunBranch(ctx, "run-aaaa1", domain.DefaultBranchPrefix, "auth/login", renameInCheckout(t, e, "run-aaaa1")); err != nil {
+	if _, err := e.RenameRunBranch(ctx, "run-aaaa1", domain.DefaultBranchPrefix, "auth/login", false, renameInCheckout(t, e, "run-aaaa1")); err != nil {
 		t.Fatal(err)
 	}
 	if branch, _ := publishRun(t, e, "ws1", "run-bbbb2", "auth"); branch != "cloudfield/auth-bbbb2" {
@@ -235,7 +235,7 @@ func TestRenameThatTheCheckoutRefusesMovesBack(t *testing.T) {
 	if _, err = e.git(ctx, checkout, "branch", "cloudfield/redirect"); err != nil {
 		t.Fatal(err)
 	}
-	branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "redirect", renameInCheckout(t, e, "run1"))
+	branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "redirect", false, renameInCheckout(t, e, "run1"))
 	if err == nil || branch != "" {
 		t.Fatalf("RenameRunBranch with the name taken in the checkout = %q, %v, want an error and no name", branch, err)
 	}
@@ -286,7 +286,7 @@ func TestAnEditDuringARenameReachesASnapshot(t *testing.T) {
 		}
 		return os.WriteFile(note, []byte("first\nduring the rename\n"), 0o600)
 	}
-	if _, err = e.RenameRunBranch(t.Context(), run, domain.DefaultBranchPrefix, "fix-login", inCheckout); err != nil {
+	if _, err = e.RenameRunBranch(t.Context(), run, domain.DefaultBranchPrefix, "fix-login", false, inCheckout); err != nil {
 		t.Fatal(err)
 	}
 	awaitWatchPatch(t, e, diffs, run, "+during the rename")
@@ -306,7 +306,7 @@ func TestRenameInAWorkspaceWithACloudfieldBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	publishRun(t, e, "ws1", "run1", "artifact")
-	branch, err := e.RenameRunBranch(t.Context(), "run1", domain.DefaultBranchPrefix, "fix-login", renameInCheckout(t, e, "run1"))
+	branch, err := e.RenameRunBranch(t.Context(), "run1", domain.DefaultBranchPrefix, "fix-login", false, renameInCheckout(t, e, "run1"))
 	if err != nil || branch != "aether/run-fix-login" {
 		t.Fatalf("RenameRunBranch = %q, %v, want aether/run-fix-login", branch, err)
 	}

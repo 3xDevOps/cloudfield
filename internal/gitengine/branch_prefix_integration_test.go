@@ -86,7 +86,7 @@ func TestSessionBranchesTakeTheWorkspacePrefix(t *testing.T) {
 	if !ownedMarkerExists(t, e, "ws1", branch) {
 		t.Fatal("the launch's branch has no owned marker")
 	}
-	if renamed, renameErr := e.RenameRunBranch(ctx, "run-team1", "Team/", "auth/redirect", renameInCheckout(t, e, "run-team1")); renameErr != nil || renamed != "Team/auth/redirect" {
+	if renamed, renameErr := e.RenameRunBranch(ctx, "run-team1", "Team/", "auth/redirect", false, renameInCheckout(t, e, "run-team1")); renameErr != nil || renamed != "Team/auth/redirect" {
 		t.Fatalf("RenameRunBranch under Team/ = %q, %v", renamed, renameErr)
 	}
 	if !ownedMarkerExists(t, e, "ws1", "Team/auth/redirect") {
@@ -124,7 +124,8 @@ func TestSessionBranchesTakeTheWorkspacePrefix(t *testing.T) {
 
 // With no prefix, names are at the top level: a launch whose slug is a
 // protected name or an existing branch takes the id form, never that
-// branch, and an agent's name of main is refused.
+// branch, and an agent's name of main is refused while an automatic one
+// takes the id form too.
 func TestSessionBranchesWithNoPrefix(t *testing.T) {
 	e := newTestEngine(t, nil)
 	url := serveTransport(t, e)
@@ -153,13 +154,17 @@ func TestSessionBranchesWithNoPrefix(t *testing.T) {
 		t.Fatalf("launch with no prefix = %q, %v", branch, err)
 	}
 	for name, why := range map[string]string{"main": "it is a protected branch name", "refs/aether/x": "it starts with refs/"} {
-		if renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, renameInCheckout(t, e, "run-dddd4")); !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), why) {
+		if renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, false, renameInCheckout(t, e, "run-dddd4")); !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), why) {
 			t.Fatalf("RenameRunBranch to %q with no prefix = %q, %v; want ErrBranchName saying %q", name, renamed, renameErr, why)
 		}
 	}
-	renamed, err := e.RenameRunBranch(ctx, "run-dddd4", "", "develop", renameInCheckout(t, e, "run-dddd4"))
+	renamed, err := e.RenameRunBranch(ctx, "run-dddd4", "", "develop", false, renameInCheckout(t, e, "run-dddd4"))
 	if err != nil || renamed != "develop-dddd4" {
 		t.Fatalf("RenameRunBranch to an existing branch = %q, %v; want develop-dddd4", renamed, err)
+	}
+	renamed, err = e.RenameRunBranch(ctx, "run-dddd4", "", "main", true, renameInCheckout(t, e, "run-dddd4"))
+	if err != nil || renamed != "main-dddd4" {
+		t.Fatalf("automatic RenameRunBranch to main = %q, %v; want main-dddd4", renamed, err)
 	}
 }
 
@@ -182,7 +187,7 @@ func TestAnUnusablePrefixFallsBack(t *testing.T) {
 	if err != nil || branch != "aether/run-fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
 		t.Fatalf("launch under a blocked prefix = %q, %v; want aether/run-fix-login", branch, err)
 	}
-	renamed, err := e.RenameRunBranch(ctx, "run-team1", "team/", "auth", renameInCheckout(t, e, "run-team1"))
+	renamed, err := e.RenameRunBranch(ctx, "run-team1", "team/", "auth", false, renameInCheckout(t, e, "run-team1"))
 	if err != nil || renamed != "aether/run-auth" {
 		t.Fatalf("rename under a blocked prefix = %q, %v; want aether/run-auth", renamed, err)
 	}
@@ -207,7 +212,7 @@ func TestABlockedFallbackPrefixGivesNoPrefix(t *testing.T) {
 	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
 		t.Fatalf("launch under a blocked prefix and fallback = %q, %v; want fix-login", branch, err)
 	}
-	renamed, err := e.RenameRunBranch(ctx, "run-aeth1", "aether/", "auth", renameInCheckout(t, e, "run-aeth1"))
+	renamed, err := e.RenameRunBranch(ctx, "run-aeth1", "aether/", "auth", false, renameInCheckout(t, e, "run-aeth1"))
 	if err != nil || renamed != "auth" {
 		t.Fatalf("rename under a blocked prefix and fallback = %q, %v; want auth", renamed, err)
 	}

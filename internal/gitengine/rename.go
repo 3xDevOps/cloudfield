@@ -79,6 +79,8 @@ func reservedStart(name string) string {
 // that no ref of the workspace holds, at the tip the branch is at, and
 // returns the new name. name is normalized by NormalizeBranchName; a
 // prefix the repository cannot hold gives way as at launch (runPrefix).
+// A reserved prefix+name is refused, or, for an automatic name, skipped
+// as at launch.
 //
 // One ref transaction creates the new branch and deletes the old one at
 // that tip, each with its owned marker, so the old branch is never
@@ -89,7 +91,7 @@ func reservedStart(name string) string {
 // when it fails the repository's branch moves back and the name is "",
 // unless moving back failed too, when the new name is returned beside
 // both errors.
-func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, inCheckout func(old, renamed string) error) (branch string, err error) {
+func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, automatic bool, inCheckout func(old, renamed string) error) (branch string, err error) {
 	if name, err = NormalizeBranchName(name); err != nil {
 		return "", err
 	}
@@ -115,7 +117,11 @@ func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, 
 	if candidates[0] == old {
 		return old, nil
 	}
-	if why := e.reservedBranch(ctx, repo, candidates[0], meta.BaseBranch); why != "" {
+	why := e.reservedBranch(ctx, repo, candidates[0], meta.BaseBranch)
+	if why != "" && automatic {
+		candidates, why = candidates[1:], ""
+	}
+	if why != "" {
 		return "", fmt.Errorf("%w %q: %s", ErrBranchName, candidates[0], why)
 	}
 	// Git cannot hold x and x/y at once, and one ref transaction cannot
