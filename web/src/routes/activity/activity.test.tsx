@@ -387,6 +387,18 @@ describe('activity filter', () => {
     expect(screen.getByRole('button', { name: 'Filter, 1 active' })).toBeDefined()
   })
 
+  it('filters branch renames separately from branch moves', async () => {
+    const client = feedApi()
+    seed()
+    render(<ActivityRoute params={{}} client={client} />)
+    await screen.findByText(/waiting on a question/)
+    await openFilter()
+    await pickOption(screen.getByLabelText('Show'), eventLabel['git.branch.renamed'])
+    await vi.waitFor(() => expect(client.workspaceTimeline).toHaveBeenCalledWith(
+      expect.objectContaining({ types: ['git.branch.renamed'] }),
+    ))
+  })
+
   it('filters runtime retention separately from business status', async () => {
     const client = feedApi()
     seed()

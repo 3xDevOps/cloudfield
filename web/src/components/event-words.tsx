@@ -348,6 +348,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'workspace.presence': (p, e) => <><Who id={e.actor_id} /> {presenceWords[text(p.state)] ?? 'changed presence'}</>,
   'workspace.budget': (p) => budgetLine(p),
   'git.branch': (p) => `Branch ${text(p.branch) || 'of the session'} moved${text(p.commit) ? ` to ${text(p.commit).slice(0, 7)}` : ''}`,
+  'git.branch.renamed': (p) => <>Branch <Quote>{text(p.from)}</Quote> renamed to <Quote>{text(p.to)}</Quote></>,
   'run.pr': (p) => `Pull request${typeof p.number === 'number' ? ` #${p.number}` : ''} ${p.merged_at ? 'merged' : text(p.state).toLowerCase() || 'changed'}`,
   'sync.conflict': (p) => `Live sync paused: ${files(p.files)} changed on both sides`,
   'server.update': (p) => updateLine(p),
