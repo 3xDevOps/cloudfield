@@ -46,7 +46,7 @@ describe('the Standard and Enhanced comparison', () => {
     expect(standard.getAttribute('aria-checked')).toBe('true')
     expect(standard.getAttribute('aria-describedby')).toBeTruthy()
     expect(group.textContent).toContain("Your agent's own terminal, exactly as on your machine.")
-    expect(group.textContent).toContain('No structured view; the agent acts without asking, and anything it asks is answered in the terminal.')
+    expect(group.textContent).toContain('Answer any prompts in the terminal. There is no structured view.')
     expect(group.textContent).toContain('Runs through an adapter, not the agent\'s own screen; some agent-specific commands and screens are missing; starts a few seconds slower.')
     expect(enhanced.getAttribute('aria-disabled')).toBeNull()
 
@@ -84,6 +84,12 @@ describe('the Standard and Enhanced comparison', () => {
     expect(lines.textContent).toContain("OpenCode: supported by the agent's own CLI")
     expect(lines.textContent).toContain('If Enhanced fails to start, the session tells you why and offers the terminal')
     expect(lines.textContent).not.toContain('adapter')
+  })
+
+  it('distinguishes Cloudfield answers from the agent’s own bypass', () => {
+    useStore.setState({ info: { ...serverInfo, features: ['permission-prompt-defaults'] } })
+    render(<ModeComparison agent={codex} value="acp" onChange={vi.fn()} />)
+    expect(screen.getByRole('radio', { name: 'Enhanced' }).textContent).toContain('The agent keeps its permission bypass. Ask me only affects tool requests sent to Cloudfield.')
   })
 
   it.each([

@@ -1,6 +1,11 @@
-import type { AutoAllow, Run } from '@/lib/types'
+import type { AutoAllow, PermissionPrompts, Run } from '@/lib/types'
 
 export const autoAllowFeature = 'auto-allow'
+export const permissionPromptDefaultsFeature = 'permission-prompt-defaults'
+
+export function implicitAllow(prompts: PermissionPrompts | undefined, defaults: boolean | undefined): boolean {
+  return !!defaults && prompts?.state === 'allow' && !prompts.set_at
+}
 
 /**
  * Cloudfield's Always allow choices a permission card offers: the request's allow_once option, whether "all my sessions"
@@ -48,7 +53,7 @@ export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: s
   if (!supported || !autoAllowLive(run)) return undefined
   const optionID = toolRequest(request)
   if (!optionID) return undefined
-  const decided = !!run.auto_allow_lost_by || (!!run.auto_allow && run.auto_allow.set_by !== viewer)
+  const decided = !!run.auto_allow_lost_by || (!!run.auto_allow && run.auto_allow.source !== 'default' && run.auto_allow.set_by !== viewer)
   return { optionID, member: !!viewer && run.member_id === viewer && run.launched_by === viewer, ownChoice: decided }
 }
 
@@ -64,7 +69,10 @@ export function toolRequest(request: AlwaysRequest): string | undefined {
   return option.id
 }
 
-/** What Always allow never answers, said the same way on the card, at launch and in Settings. */
+export function autoAllowLabel(auto: AutoAllow): string {
+  return auto.source === 'default' ? 'Auto-allow' : 'Always allow on'
+}
+
 export const stillAsked = 'Sudo requests, plan approvals, questions and link requests still ask you.'
 
 export const sessionAlwaysNote = 'Allows this and every later tool request in this session and its subsessions, except any whose Always allow was ended, until you turn it off in the session\'s Details.'
@@ -77,6 +85,7 @@ export function memberAlwaysNote(sessions: number | undefined, ownChoice = false
 
 /** Where the choice that covers a session comes from, for "Always allow on · from …". */
 export function autoAllowSource(auto: AutoAllow, viewer: string | undefined, name: (id: string) => string): string {
+  if (auto.source === 'default') return 'Cloudfield default'
   switch (auto.from) {
     case 'session':
       return 'set on this session'
@@ -98,7 +107,7 @@ export function ownChoice(run: ChoiceRun): 'on' | 'off' | 'inherit' {
 type FollowRun = AutoAllowRun & ChoiceRun & Pick<Run, 'parent_run_id' | 'detached' | 'auto_allow_lost_by'>
 
 /** What removing a session's own `off` makes it follow: its parent session's choice, or the owner's setting. */
-export type Follow = { to: 'parent'; auto: AutoAllow } | { to: 'setting' }
+export type Follow = { to: 'parent'; auto: Exclude<AutoAllow, { source: 'default' }> } | { to: 'setting' }
 
 /**
  * Only the session's owner may remove its own `off`, and it is offered only when that would make the session stop

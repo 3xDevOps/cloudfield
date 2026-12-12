@@ -1,8 +1,8 @@
 import { useId } from 'react'
 import { Label } from '@/components/ui/label'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
-import type { PermissionPrompts } from '@/lib/types'
-import { stillAsked } from '@/routes/run/auto-allow'
+import type { AgentInfo, LaunchMode, PermissionPrompts } from '@/lib/types'
+import { implicitAllow, stillAsked } from '@/routes/run/auto-allow'
 
 type State = PermissionPrompts['state']
 
@@ -11,13 +11,39 @@ const choices: { value: State; label: string }[] = [
   { value: 'allow', label: 'Always allow' },
 ]
 
-/**
- * Whether Cloudfield answers the new session's agent permission requests.
- * `setting` is the member's own, which the choice starts from and which a
- * launch that keeps it does not send.
- */
-export function PermissionPromptsControl({ value, setting, onChange, disabled = false }: { value: State; setting: State; onChange: (state: State) => void; disabled?: boolean }) {
+function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: State | null, explicit: boolean) {
+  const native = agent?.source !== 'shipped'
+    ? 'Custom agents keep their own launch commands.'
+    : agent.name === 'pi'
+      ? 'Pi has no built-in permission prompts.'
+      : 'The agent can still act without asking.'
+  if (mode === 'tui') return `This choice only applies if you switch to Enhanced. ${native}`
+  const ask = 'Tool requests sent to Cloudfield wait in Needs you.'
+  if (mode === 'headless') {
+    const acp = choice === 'ask' ? ask : 'Cloudfield allows eligible adapter requests once each.'
+    return `${acp} This choice has no effect without an adapter. ${native}`
+  }
+  if (choice === 'ask') return `${ask} ${native}`
+  if (!choice && agent?.source !== 'shipped') return `${native} Choose Always allow to let Cloudfield answer eligible tool requests.`
+  if (explicit) return `Cloudfield chooses Allow once for each eligible tool request, even if you change your personal setting later. ${native} ${stillAsked}`
+  return `Cloudfield chooses Allow once for each eligible tool request on your own and shared accounts. This follows your personal setting. ${native} ${stillAsked}`
+}
+
+export function PermissionPromptsControl({ value, setting, mode, agent, defaults, onChange, disabled }: {
+  value: State | null
+  setting?: PermissionPrompts
+  mode: LaunchMode
+  agent?: AgentInfo
+  defaults: boolean
+  onChange: (state: State | null) => void
+  disabled: boolean
+}) {
   const id = useId()
+  const memberChoice = implicitAllow(setting, defaults) ? undefined : setting?.state
+  const selected = value ?? memberChoice ?? null
+  const detail = !setting && !value
+    ? 'The server will use your setting for tool requests sent to Cloudfield.'
+    : defaults ? promptDetail(agent, mode, selected, value !== null) : selected === 'allow' && stillAsked
   return (
     <div className="flex flex-col gap-1">
       <Label asChild>
@@ -25,11 +51,13 @@ export function PermissionPromptsControl({ value, setting, onChange, disabled = 
       </Label>
       <RadioPills
         aria-labelledby={`${id}-label`}
-        aria-describedby={value === 'allow' ? `${id}-detail` : undefined}
-        value={value}
-        onValueChange={(next) => onChange(next as State)}
+        aria-describedby={detail ? `${id}-detail` : undefined}
+        value={selected ?? 'default'}
+        onValueChange={(next) => onChange(next === 'default' ? null : next as State)}
         disabled={disabled}
+        className="w-full flex-wrap"
       >
+        {!memberChoice && <RadioPillsItem value="default">{mode === 'acp' && agent?.source === 'shipped' && setting ? 'Auto-allow' : 'Default'}</RadioPillsItem>}
         {choices.map((choice) => (
           <RadioPillsItem
             key={choice.value}
@@ -39,15 +67,11 @@ export function PermissionPromptsControl({ value, setting, onChange, disabled = 
             className="disabled:cursor-not-allowed disabled:opacity-50"
           >
             {choice.label}
-            {choice.value === setting && <span className="text-ui-sm font-normal text-muted">Your setting</span>}
+            {choice.value === memberChoice && <span className="text-ui-sm font-normal text-muted">Your setting</span>}
           </RadioPillsItem>
         ))}
       </RadioPills>
-      {value === 'allow' && (
-        <p id={`${id}-detail`} className="text-ui-sm text-muted">
-          {stillAsked}
-        </p>
-      )}
+      {detail && <p id={`${id}-detail`} className="text-ui-sm text-muted">{detail}</p>}
     </div>
   )
 }

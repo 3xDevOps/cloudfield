@@ -1595,9 +1595,11 @@ What gives way first:
   the reason and what follows it leave. A row that still overflows folds the
   state's label, then its pull request into **More**, then its panel switches
   into a **Panels** menu ([Header](#header)).
-  Above that the mode, the permission badge, the **Always allow on** badge
-  (while `auto_allow` is set; its title says who turned it on and when; a
-  phone's subtitle puts "· Always allow on" after the state instead),
+  Above that the mode, the permission badge, the **Auto-allow** (default) or
+  **Always allow on** (explicit) badge
+  (while `auto_allow` is set; its title names the source, and gives a time
+  for an explicit choice; a
+  phone's subtitle puts the same label after the state instead),
   the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
@@ -1922,6 +1924,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   never carries the state.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
+  Opening a live ACP stream or changing the agent mode also refreshes the
+  choice. If the agent refuses its bypass mode or leaves it, the implicit
+  default stops until the agent returns to that mode.
   The server ends a choice whose member can no longer steer the session, so
   the events that change who may steer read the state of every
   running Enhanced session using that workspace, as its own or an extra
@@ -3603,18 +3608,22 @@ each change through `launch.defaults.set` at once, and goes on the wire as
 `permission`. A server without the feature gets no field and no `permission`.
 
 **Permission prompts** (`PermissionPromptsControl` in
-`src/components/launch/permission-prompts-control.tsx`) follows it when
-`server.info` lists `auto-allow` and `launch.defaults.get` returned
-`permission_prompts`: **Ask me** or **Always allow**, starting on the member's
-setting, which is marked **Your setting**. While **Always allow** is chosen, a
-line under it says what still asks (`stillAsked` in `routes/run/auto-allow.ts`,
-the one sentence the card and Settings also use). The launch sends
-`permission_prompts` with `client: "dashboard"` whenever the person picked
-one, the setting's own value included, so the pick holds if the setting changes elsewhere; untouched, it
-sends neither and the session follows the setting. A
-launch that is not Enhanced hides the field and sends neither: the server
-refuses it for Background, and `allow` for Standard. It is not saved in the
-draft.
+`src/components/launch/permission-prompts-control.tsx`) follows it in every
+mode when `server.info` lists `permission-prompt-defaults`. Without a saved
+choice, **Auto-allow** in Enhanced starts with native bypass where available
+and automatic answers on the member’s own or a shared account, including after
+account fallback. It follows the launcher's setting. **Ask me** leaves
+eligible ACP tool requests for a person without changing the agent's native
+launch settings. A Standard session uses this choice if you switch to
+Enhanced. Background adapters answer eligible requests once on any account
+unless the person chooses Ask.
+A saved choice starts selected and is marked **Your setting**. In Enhanced
+mode, choosing **Always allow** shows a line naming what still asks
+(`stillAsked` in `routes/run/auto-allow.ts`). The launch sends
+`permission_prompts` with `client: "dashboard"` when the person picks one,
+including the shown setting value; untouched, it sends neither and the
+session follows the setting. It is not saved in the draft. A live change
+affects future Enhanced ACP cards only.
 
 Where the gateway offers `launch.defaults.get`, the form starts from the
 member's [saved launch choices](teams.md#saved-launch-choices) on the
@@ -7295,12 +7304,13 @@ and applies again once there is room. Sections (`details.tsx`):
   with `auto-allow`, while `auto_allow` is set or the session is a running
   Enhanced one: "Always allow on · set on this session", "inherited from its
   parent session", "from your setting" or "from *name*'s setting", "· turned
-  on by *name*" and when, with **Turn off in this session**, which sends
+  on by *name*" and when for an explicit choice, or "Auto-allow · Cloudfield default" with no time
+  for implicit allow, with **Turn off in this session**, which sends
   `run.auto_allow.set` `off`, and a line that the setting or the parent
   stays on for other sessions. When the server ended a choice because its
   member could no longer steer the session (`auto_allow_lost_by`), "Always
   allow was turned off: *name* could no longer steer this session." stands
-  in for "Asks you", with **Turn on** (`run.auto_allow.set` `on`) on a
+  in for "Asks you", with **Allow in this session** (`run.auto_allow.set` `on`) on a
   running Enhanced session for a viewer who may steer it by the same check
   as other steer controls (owner, protection and the workspace's
   steer-others rule, which the steer-others note reads again), and no
@@ -9931,7 +9941,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | Group | Category (`id`) | Sections and rows (anchor ids) |
 |---|---|---|
 | You | General (`general`) | Appearance: Theme (`theme`), Text size (`text-size`); Keyboard (`keyboard`); Profile (`profile`); Setup guide (`setup-guide`) |
-| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Always allow in all my sessions, on a server with `auto-allow`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"` and says since when it is on and how many running sessions it covers |
+| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Answer tool requests automatically, on a server with `permission-prompt-defaults`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"`; implicit allow has no `set_at` and offers **Allow in all my sessions** for existing sessions and custom commands. Explicit Allow clears ordinary Ask choices on running top-level sessions; explicit Ask is stored. Turning the switch back on also applies explicit Allow. The switch shows the number of running Enhanced sessions it covers when at least one qualifies. Native launch settings do not change |
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |

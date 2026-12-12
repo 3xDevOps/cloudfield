@@ -9,12 +9,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { FallbackPolicy, LaunchDefaultsResult, Member, SavedLaunchDefaults } from '@/lib/types'
-import { autoAllowFeature } from '@/routes/run/auto-allow'
+import { autoAllowFeature, implicitAllow, permissionPromptDefaultsFeature, stillAsked } from '@/routes/run/auto-allow'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import { refreshLaunchDefaults, saveLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { stillAsked } from '@/routes/run/auto-allow'
 
 const fallbackWords: Record<FallbackPolicy, string> = {
   automatic: 'Any account you may launch on',
@@ -25,13 +24,17 @@ const fallbackWords: Record<FallbackPolicy, string> = {
 const ownAccount = 'own'
 
 function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefaultsResult | null }) {
-  const supported = useStore((s) => !!s.info?.features?.includes(autoAllowFeature))
+  const features = useStore((s) => s.info?.features)
+  const defaults = features?.includes(permissionPromptDefaultsFeature)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const prompts = result?.permission_prompts
-  if (!supported || !prompts) return null
+  if (!(defaults || features?.includes(autoAllowFeature)) || !prompts) return null
   const on = prompts.state === 'allow'
+  const implicit = implicitAllow(prompts, defaults)
+  const since = prompts.set_at && new Date(prompts.set_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
   const sessions = `${prompts.sessions} running session${prompts.sessions === 1 ? '' : 's'}`
+  const status = implicit ? 'On by default' : since ? `On since ${since}` : 'On'
   const set = (allow: boolean) => {
     setBusy(true)
     setError(null)
@@ -49,13 +52,28 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
   }
   return (
     <SettingRow
-      label="Always allow in all my sessions"
+      label={defaults ? 'Answer tool requests automatically' : 'Always allow in all my sessions'}
       labelFor="settings-always-allow"
-      help={on
-        ? <>On since {prompts.set_at ? new Date(prompts.set_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'an unknown time'}. Cloudfield allows the agent&apos;s tool requests in your {sessions} and in every Enhanced session you launch. {stillAsked}</>
+      help={defaults ? (
+        <>
+          <p>{on
+            ? `${status}. Cloudfield allows eligible tool requests once each in new Enhanced sessions on your own and shared accounts and in Background with an adapter.`
+            : 'Off. Tool requests sent to Cloudfield wait in Needs you.'}</p>
+          <p>Agents can still act without asking. {stillAsked}</p>
+          {on && !implicit && prompts.sessions > 0 && <p>This covers {sessions}.</p>}
+        </>
+      ) : on
+        ? <>{status}. Cloudfield allows the agent&apos;s tool requests in your {sessions} and in every Enhanced session you launch. {stillAsked}</>
         : `Off: agents ask before each tool use that needs permission. Turning it on allows them in your ${sessions} and in every Enhanced session you launch. ${stillAsked}`}
       control={<Switch id="settings-always-allow" checked={on} disabled={busy} onCheckedChange={set} />}
     >
+      {defaults && (implicit || !on) && (
+        <p className="text-ui-sm text-muted">
+          {implicit ? 'Allow in all my sessions' : 'Turning this back on'} also covers custom commands{prompts.sessions > 0 && ` and ${sessions}`}.{' '}
+          {prompts.sessions > 0 && 'It clears your Ask choices on running top-level sessions. Pending requests stay open.'}
+        </p>
+      )}
+      {implicit && <Button variant="secondary" size="sm" className="self-start" disabled={busy} onClick={() => set(true)}>Allow in all my sessions</Button>}
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
     </SettingRow>
   )
