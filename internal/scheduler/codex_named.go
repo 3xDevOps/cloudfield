@@ -104,7 +104,7 @@ func (s *Scheduler) settleCodex(ctx context.Context, sign *loginSignIn, identity
 		return domain.AgentLogin{}, fmt.Errorf("the Codex device sign-in ended without saving a login in auth.json. Retry with %s", sign.codexDeviceCommand())
 	}
 	if identity.Kind != kind {
-		return domain.AgentLogin{}, errors.New("Codex did not save the requested login in auth.json")
+		return domain.AgentLogin{}, errors.New("the login in Codex auth.json does not match the requested sign-in method")
 	}
 	defer s.LockLogins(sign.member)()
 	if _, err := s.cfg.Logins.CodexConfig(domain.Account{Member: sign.member, Login: sign.id}); err != nil {
