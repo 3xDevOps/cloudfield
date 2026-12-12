@@ -872,10 +872,13 @@ snapshots and `run.sleep` events carry `sandbox`: `state` (`awake`,
 work and removes its sandbox), `step` while a start runs (`Saving earlier
 work`, `Starting sandbox`, `Checking out the branch`, `Running setup` or
 `Reopening the conversation`) or an end runs (`Saving work`, `Removing the
-sandbox`, or `Waiting to save earlier work` for an end that waits to go on;
+sandbox`, or, for an end that waits to go on, `Waiting for memory to save
+work` and `Waiting to save earlier work`;
 [How a session ends](failure-handling.md#how-a-session-ends)), `error`, why
 the last start failed or was refused, which no start but a person's resume
-clears, `released_at`, when an open session lost
+clears, or, while an end waits after a failed boot or sandbox removal, that
+failure, with `retry_at`, when the end tries again (RFC 3339),
+`released_at`, when an open session lost
 its sandbox, and `ended_before`, the status a resume reopened the session
 from, until a start succeeds. A session this server holds no record of,
 such as an ended one whose end is done, reads `none`.
@@ -1279,9 +1282,10 @@ On an ended Standard or Enhanced session it applies a launch's checks
 and reopens the same session row, which turns `needs-attention`. The call
 answers at once and a new sandbox is built on the session's branch; its
 `sandbox` block and `run.sleep` events report the build. In the response
-`finished_at` is null and `started_at` is the resume. A session whose end is
-removing its sandbox is `-32002` `session <id> is still ending; try again`,
-a Background session is `-32002`, and a row removed by `run.delete` returns
+`finished_at` is null and `started_at` is the resume. A session whose end
+runs is `-32002` `session <id> is still ending; try again`, while one whose
+end waits is taken over: the resume saves its sandbox's work first. A
+Background session is `-32002`, and a row removed by `run.delete` returns
 not found. An older server, without the `sandbox` feature, reopens only a
 session that kept its sandbox, and only through `run.relaunch`.
 

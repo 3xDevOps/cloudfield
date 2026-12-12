@@ -510,13 +510,19 @@ and in this order, until it is at most 80% full:
   ([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds.
 
 Those are the marks and the period of Kubernetes' image garbage collection.
-Prepared disks go only for the filesystem that holds them. An ended session
-has no sandbox to free: its end removed it
-([How a session ends](#how-a-session-ends)), and a checkout it keeps holds
-work its branch lacks, which no cleanup deletes. When free space drops below the growth line plus 4 GiB, Cloudfield
+Prepared disks go only for the filesystem that holds them. An ended session's
+sandbox goes with its end ([How a session ends](#how-a-session-ends)), and a
+checkout it keeps holds work its branch lacks, which no cleanup deletes. When free space drops below the growth line plus 4 GiB, Cloudfield
 first removes every [spare session](enhanced-sessions.md#spare-sessions),
-then frees the same prepared disks without waiting for the 5 minutes. It then frees
-what open sessions and members would lose, in this order, until it is back
+then frees the same prepared disks without waiting for the 5 minutes. Next
+come the ends that wait to go on, such as those of the sandboxes an earlier
+release kept
+([Upgrading to sandboxes removed at a session's end](install.md#upgrading-to-sandboxes-removed-at-a-sessions-end)):
+each saves its session's work before it removes the sandbox, and while free
+space stays below that line each starts the next as it finishes, one at a
+time. Once no such end can run, because none is left or each one left backs
+off after a refused boot or a failed sandbox removal, Cloudfield frees what
+open sessions and members would lose, in this order, until it is back
 above, and after them every cache, image and scratch directory nobody uses:
 
 1. The saved memory of sleeping Enhanced session VMs whose agent restores
@@ -545,8 +551,8 @@ A save of a session VM's memory may take free space below the growth line,
 and it starts this cleanup like any other fall below the growth line plus
 4 GiB. So after the memory guard or idle sleeps have saved VMs into the save
 band, the next pass deletes the saved memory of the sessions asleep longest
-(step 1) until that line is free again, once the spares and prepared disks
-are gone. The band comes back that way, and not
+(step 1) until that line is free again, once the spares, the prepared disks
+and the sandboxes of ends that can run are gone. The band comes back that way, and not
 as sleeping sessions wake: a woken VM keeps its memory file, which no
 cleanup frees, until its session sleeps again, stops or starts from its
 disks. While free space is below the growth line, the disk guard described
@@ -664,10 +670,10 @@ reserve being free. A negative `--min-free-disk` turns this off. The home of
 a Docker session is a bind mount and is not held to the reserve.
 
 Attaching, messaging, pulling, closing, killing and deleting sessions keep
-working below the reserve, and so does reopening a closed session whose container
-is still there. Waking a sleeping session, or starting a closed one's stopped
-container, creates no session disk, so it needs only 1 GiB free above what
-is booked by writes under way, not the reserve. With less it is refused with the
+working below the reserve. **Resume** of an ended session needs the
+growth line free, as a launch does, since it builds a new sandbox. Waking a
+sleeping session creates no session disk, so it needs only 1 GiB free above
+what is booked by writes under way, not the reserve. With less it is refused with the
 error above, which then names nothing kept free. Waking a saved VM writes
 nothing to the data filesystem: the VM's memory is mapped from its saved
 memory file, which stays on disk for as long as the woken session runs and
@@ -2714,26 +2720,39 @@ answers with the session ending, and the end goes on. `cfd close` and `cfd
 kill` then print `session <id> ending: <step>; the server finishes it, and
 cloudfield sessions <id> shows the outcome`. Until its sandbox is gone the
 session reads ending, with the step: `Saving work`, then `Removing the
-sandbox` once the status is written, or `Waiting to save earlier work` for
-an end that waits to go on. The dashboard reads **Closing…** with the step,
-`cfd sessions` marks the session `(ending)`, and `cfd sessions <session-id>`
-prints `sandbox  ending: <step>`.
+sandbox` once the status is written. An end that waits to go on (below)
+reads `Waiting for memory to save work` while its boot waits for host
+memory, and `Waiting to save earlier work` while it waits its turn, as a
+sandbox an earlier release kept does. The dashboard reads **Closing…** with
+the step, `cfd sessions` marks the session `(ending)`, and `cfd sessions
+<session-id>` prints `sandbox  ending: <step>`. While an end waits after a
+failed boot or sandbox removal, the dashboard's line and `cfd sessions
+<session-id>` also show that failure and when the end tries again, the
+latter as `end failed  <error>` and `tries again  from <time>`.
 Meanwhile a wake, a pause, a terminal, an exec or a port forward, a start
 and a second end are refused with `the session is ending: Cloudfield is
-saving its work and removing its sandbox`, and **Resume** with `session
-<id> is still ending; try again`. The dashboard offers no **Resume** until
-the end is done, except for an end that waits to go on, which a resume
-takes over.
+saving its work and removing its sandbox`. While the end runs, **Resume**
+is refused with `session <id> is still ending; try again`. An ended
+session whose end waits is not refused: the resume runs that end itself,
+saving the sandbox's work before it builds the new one
+([Resuming an ended session](#resuming-an-ended-session)). The
+dashboard offers **Resume** during the end of an ended session only once
+the end waits: on either `Waiting` step, or after a failed step, with its
+next try.
 
 An end that cannot go on now waits, and the server starts it again: one
 whose boot the host refused for want of memory, tried again 15 minutes
 later and then after twice as long each time, up to 6 hours; one whose
 sandbox removal it could not confirm; and one a server stop cut short.
 These go one at a time, at most one per poll (`--poll-interval`) and none
-while another end runs: an open session's first, then the end whose last
+while another end runs, though below the growth line plus 4 GiB free each
+starts the next as it finishes
+([Recover from disk pressure](#recover-from-disk-pressure)): an open
+session's first, then the end whose last
 try failed longest ago or that has not run yet, so a sandbox whose removal
-keeps failing does not hold up the others, then the sandbox that uses the
-most disk, then the session that started first.
+keeps failing does not hold up the others, then the VM that uses the most
+disk, then the session that started first. A container's disk use is not
+measured, so containers follow their sessions' start order.
 
 A delete of a session whose end waits is answered at once with `the session
 is ending: Cloudfield is saving its work and removing its sandbox; it tries
@@ -2805,7 +2824,7 @@ capture that fails, keeps them all:
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes
 `Cloudfield keeps this session's checkout of branch <branch>:` with the
-reason. The session's page shows it in a **Branch not published** box with
+reason. The session's page shows it in a **Checkout kept** box with
 **Resume** and **Discard…**, and `cfd sessions <session-id>` on an
 `unpublished` line, followed by the commands for both. An open session with
 no sandbox shows it too.

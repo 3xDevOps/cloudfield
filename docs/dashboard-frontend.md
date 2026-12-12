@@ -2979,7 +2979,8 @@ reported to its parent and closes with it:" and a link to the parent.
 archive it). One strip: what it ended as and when ("Marked complete 2 minutes
 ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
 is gone and nothing is kept where its work is ("· Work is on *branch* at
-*sha8*.", `closedWork` in `src/lib/status.ts`), then **Archive**
+*sha8*.", the branch and commit in the code face, `closedWork` in
+`src/lib/status.ts`), then **Archive**
 (the `archive` command). For a `completed` session the strip reads
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
@@ -3217,9 +3218,11 @@ the server's events with an RPC response.
   list, so an archived session's own page still offers Restore.
 - **Discard kept checkout…** opens the Discard dialog
   (`src/components/palette/discard-dialog.tsx`), "Discard this session's kept
-  checkout?". It reads the session again and lists each kept branch, with why
-  the server keeps its checkout and git's or the server's error, under "What
-  discarding deletes"; **Discard** is live only once that list is there. It
+  checkout?". It says that Resume then starts a new sandbox on the branch,
+  without the discarded work. It reads the session again and lists each kept
+  branch, with why the server keeps its checkout and git's or the server's
+  error (a kept checkout's reason without gitengine's opening clause), under
+  "What discarding deletes"; **Discard** is live only once that list is there. It
   calls `run.discard`, and a refusal shows the server's error in the dialog
   ([A kept checkout](failure-handling.md#a-kept-checkout)). It needs
   `run.discard`, the `discard` feature in `server.info`, the kill permission
@@ -3240,8 +3243,9 @@ the server's events with an RPC response.
   **Resume on its own…** is offered, and its confirm names the parent by ID.
   No resume is offered
   while another verb's prediction is pending, nor while the session's end
-  runs (`sandbox.state` `ending`), except an end that waits to go on (step
-  `Waiting to save earlier work`), which Resume takes over. On an open
+  runs (`sandbox.state` `ending`), except an end that waits to go on
+  (`endWaits`: step `Waiting to save earlier work` or `Waiting for memory to
+  save work`, or a `retry_at`), which Resume takes over. On an open
   session, **Resume session** shows while it is paused or has no sandbox,
   where it is the retry of a start that failed. The status event drops
   `finished_at` and `started_at` restarts.
@@ -3254,9 +3258,11 @@ the server's events with an RPC response.
 
 A command with a `confirm` field - Kill and Delete - opens
 the session-naming confirmation (`run-command-confirmation.tsx`) from More or the
-palette, with Cancel initially focused. The Kill confirm says the work is
-committed to the session branch, then the sandbox is removed with the files
-git ignores and the processes in it, and that Resume starts a new sandbox on
+palette, with Cancel initially focused. The Kill confirm says the agent
+stops now and the session ends as Closed without merging, without the
+outcome choice and the list of what closing affects that Close has; that
+the work is committed to the session's branch, by name, then the sandbox is
+removed with the files git ignores and the processes in it; and that Resume starts a new sandbox on
 that branch, or, on a server without the `sandbox` feature, that the session
 cannot be resumed. **Close session…** opens its own dialog,
 which asks whether the work was merged or abandoned; a choice sends the
@@ -4221,10 +4227,14 @@ not published** box per branch under the header
 a failed commit, a failed publish of a named commit, the bound's refusal with
 the command that raises it, a member who moved or deleted the branch, or a
 checkout the server keeps. Git's error of a failed one, and the server's
-for a kept checkout, is plain text in a wrapped monospace block. A box whose
+for a kept checkout, is plain text in a wrapped monospace block. A kept
+checkout's box (`checkout-kept`) is titled **Checkout kept**, shows the
+reason without gitengine's opening clause (**Copy error** copies it whole),
+adds the cause from the timeline note of a VM that did not boot, and says
+what **Resume** and **Discard…** do. A box whose
 entry has `retry` has **Publish again** for whoever may close the session
 (`allowed('kill', …)`), hidden while the session is ending; one without says
-the entry's `retry_reason` instead. When an entry is `kept`, the last box
+the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`, the last box
 adds two visible buttons for the whole checkout: **Resume**, which starts a
 new sandbox with it, and **Discard…**, which opens the Discard dialog, for
 whoever may close the session on a server with the `discard` feature
@@ -5463,9 +5473,17 @@ which a reload starts again; the session reads **Starting** with the step,
 and alone at the first step, `Starting sandbox`. A session whose end saves
 its work and removes its sandbox (`state` `ending`) reads **Closing** with
 the step, in the header, on board cards and rows, and as one line with a
-spinner, "Closing… *step*.", above Chat's message box and a Standard
-session's terminal; Details' Sandbox row reads "Closing"
-([How a session ends](failure-handling.md#how-a-session-ends)).
+spinner above Chat's message box and a Standard session's terminal:
+"Closing… *step*", with " to *branch*" at `Saving work`, then, while the
+end waits after a failed step (`error` and `retry_at`), ". The last try did
+not work: *error*. Cloudfield tries again at *time*." ("soon" once that time
+has passed), and otherwise, after 10 seconds, the time since this page first
+saw the end. Where the session will resume once the end is done, the line
+ends "Resume comes back when Cloudfield is done." The message box reads
+"The session is closing and takes no messages." unless it offers
+**Resume**, and the Finish box is hidden unless the session has ended and
+its end waits (`endWaits`). Details' Sandbox row reads
+"Closing" ([How a session ends](failure-handling.md#how-a-session-ends)).
 A start that failed is the row **Sandbox did not start** with the server's
 error and **Retry**, which calls `run.resume`, reads **Retrying… Starting a
 new sandbox.** until the session's next sandbox record arrives and shows a refusal as **Retry failed** above
@@ -5485,7 +5503,8 @@ sandbox.
 
 The message box of an ended session reads "This session has finished.
 Resume starts a new sandbox on its branch; running processes and installed
-packages do not come back.", with a plain
+packages do not come back.", or, with a `kept` entry, "with the checkout
+Cloudfield kept" in place of "on its branch", with a plain
 **Resume**, the same action as the header's. A viewer who cannot resume
 reads why: "Only its owner or an admin can resume it." on a protected
 session, "You can view it but not resume it." without the right to steer,
@@ -7702,9 +7721,9 @@ in **Needs you**.
   "Starting sandbox" with its step, or "Sandbox did not start" with the
   error. `run.retention`, which servers before this release sent, also sets
   `container_retained_until` and `cleanup_pending` on the session, which
-  Resume reads, and keeps its **Runtime retention** filter so older events
-  still read: the grace deadline, pending cleanup and its diagnostic. It
-  has no business-state dot.
+  Resume reads. Its older rows still read, with no business-state dot: the
+  grace deadline, pending cleanup and its diagnostic. **Show** no longer
+  lists them.
 - **The feed is virtualized.** `virtua` mounts only the rows near the
   viewport of the view's scroller (`routes/activity/virtual-list.tsx`); each
   row carries `aria-setsize` and `aria-posinset`, so a screen reader still

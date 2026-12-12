@@ -1918,22 +1918,33 @@ its work, and is kept otherwise
   for work a commit cannot carry, captures evidence, removes the sandbox and
   deletes the checkout where its branch holds everything. A kept VM is booted
   for this, without its agent. Sandboxes go one at a time, at most one
-  per poll, the one using the most disk first, and a close or kill a person
-  asks for goes ahead of them, so a server that kept many takes hours. Each
-  session's timeline notes `Cloudfield removed the sandbox this ended
+  per poll, VMs largest on disk first, containers by when their sessions
+  started, and a close or kill a person asks for goes ahead of them, so a
+  server that kept many takes hours. Below the growth line plus 4 GiB free,
+  each starts the next as it finishes, and they go before the saved memory
+  of sleeping sessions
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
+  Each session's timeline notes `Cloudfield removed the sandbox this ended
   session kept: it no longer keeps the sandbox of a session that has ended.`
   and where its work is. **Resume** works meanwhile: it saves that sandbox's
   work first.
-- **Checkouts with no sandbox** that the 72-hour cleanup had not reached yet
-  go through the hourly pass
-  ([A kept checkout](failure-handling.md#a-kept-checkout)). A directory checkout is checked like any
-  other. A VM checkout disk whose VM was already gone cannot be booted, so
-  it is judged by what the server recorded of it; what that can miss is
-  work the 72-hour cleanup would have deleted anyway.
-- **Files git ignores** in a kept sandbox, such as `.env` or build output,
-  go with it, as do installed packages and processes. Before updating,
-  **Resume** each closed session whose ignored files you still need and copy
-  them out: an open session keeps its sandbox.
+- **Checkouts with no sandbox.** The first start, and then an hourly pass,
+  checks the checkout of every ended session still on the server, however
+  old, so also those a negative or long `checkout-ttl` kept
+  ([A kept checkout](failure-handling.md#a-kept-checkout)). It deletes each
+  one whose branch holds all its work. A directory checkout is checked like
+  any other. A VM checkout disk whose VM was already gone cannot be booted,
+  so it is judged by what the server recorded of it; what that can miss is
+  work a commit cannot carry, such as a stash, which earlier releases did
+  not record.
+- **Files git ignores**, such as `.env` or build output, go with a kept
+  sandbox, as do installed packages and processes, and with a checkout the
+  pass above deletes. An Isolated session's changes to your home, its
+  agent's conversation among them, live in its sandbox and go too. Before
+  updating, **Resume** each closed session whose ignored files you still
+  need and copy them out, and each closed Isolated session whose
+  conversation you still need: an open session keeps its sandbox and its
+  checkout.
 - **Idle sessions.** A session closed after 7 days without activity loses
   its sandbox, and so its ignored files, at that close, not 30 days later.
 - **Retired options.** `checkout-ttl` and `run-container-ttl` are gone. A
