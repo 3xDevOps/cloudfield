@@ -131,6 +131,13 @@ describe('composerBlock for a finished run', () => {
     expect(composerBlock(finished('closed'), true, false)).toBe('This session has finished.')
   })
 
+  it('takes no message while the session closes, open or already ended, unless its end waits and Resume takes it over', () => {
+    const closing = 'The session is closing and takes no messages.'
+    expect(composerBlock(toRecord(run({ status: 'needs-attention', sandbox: { state: 'ending', step: 'Saving work' } })), true, false)).toBe(closing)
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Removing the sandbox' } })), true, false)).toBe(closing)
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } })), true, true)).toMatch(/^This session has finished\. Resume/)
+  })
+
   it('says why a viewer cannot resume it', () => {
     expect(composerBlock(toRecord(run({ status: 'merged', protected: true })), false, false)).toBe('This session has finished. Only its owner or an admin can resume it.')
     expect(composerBlock(finished('closed'), false, false)).toBe('This session has finished. You can view it but not resume it.')

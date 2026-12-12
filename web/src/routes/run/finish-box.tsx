@@ -3,11 +3,12 @@ import { toast } from 'sonner'
 import { byRisk, CloseWarningLines } from '@/components/close-warnings'
 import { ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Code } from '@/components/ui/code'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
-import { canResumeEnded, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
+import { canResumeEnded, closeCommand, completable, endWaits, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -38,8 +39,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   const cap = useCapability()
   const self = useSelf(run.workspace_id)
   const stale = useStale()
-  // The sandbox line and the header show an open session's end; nothing here would still apply.
-  if (!isTerminal(run.status) && run.sandbox?.state === 'ending') return null
+  // The sandbox line and the header show the end; an ended session's end that waits takes Resume, so its outcome stands meanwhile.
+  if (run.sandbox?.state === 'ending' && !(isTerminal(run.status) && endWaits(run.sandbox))) return null
   // The box shows with the session, so what the agent left is open.
   const commands = runCommands({ run: { ...run, finish_unopened: false }, paused, cap, members, self, steerOthers, predicting, stale })
   const find = (id: string) => commands.find((command) => command.id === id)
@@ -321,7 +322,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
     <>
       <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
       {failed && run.reason && <span className="break-words"> · {plainReason(run.reason)}</span>}
-      {onBranch && <span className="break-words"> · {onBranch}</span>}
+      {onBranch && <span className="break-words"> · Work is on <Code>{run.branch}</Code> at <Code>{run.last_commit!.slice(0, 8)}</Code>.</span>}
       {run.archived_at && ' · hidden from the sidebar and lists'}
     </>
   )

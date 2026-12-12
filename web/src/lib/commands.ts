@@ -140,8 +140,13 @@ export interface ClearDonePlan {
 
 const serves = (feature: string) => useStore.getState().info?.features?.includes(feature) === true
 
-// Mirrors protocol.SandboxStepWaitToSave: the one end a resume takes over, which waits its turn or for memory.
-const endWaits = 'Waiting to save earlier work'
+// Mirrors the server's steps of an end that waits: an earlier server's sandbox waiting its turn, and an end waiting for memory.
+const waitSteps = new Set(['Waiting to save earlier work', 'Waiting for memory to save work'])
+
+/** An end that waits to go on, for its turn, for memory or after a failed step, which a resume of the ended session takes over. */
+export function endWaits(sandbox: Run['sandbox']): boolean {
+  return sandbox?.state === 'ending' && (waitSteps.has(sandbox.step ?? '') || Boolean(sandbox.retry_at))
+}
 
 /**
  * Resume is offered on every ended session but a Background one, which the server refuses, and none whose end still
@@ -149,7 +154,7 @@ const endWaits = 'Waiting to save earlier work'
  */
 export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'sandbox' | 'container_retained_until' | 'cleanup_pending'>, cap: Capability): boolean {
   if (!(run.mode === 'tui' || run.mode === 'acp') || !isTerminal(run.status)) return false
-  if (run.sandbox?.state === 'ending' && run.sandbox.step !== endWaits) return false
+  if (run.sandbox?.state === 'ending' && !endWaits(run.sandbox)) return false
   return serves(sandboxFeature) ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
 }
 
@@ -448,7 +453,8 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Killed',
       confirm: {
         title: 'Kill this session?',
-        body: 'The agent stops immediately and the session normally ends as abandoned. Its work is committed to the session branch, then its sandbox is removed with the files git ignores and the processes in it. ' +
+        body: 'The agent stops now and the session ends as Closed without merging. Unlike Close, it does not ask for an outcome or show what closing affects. ' +
+          `Its work is committed to ${run.branch}, then its sandbox is removed with the files git ignores and the processes in it. ` +
           (canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap) ? 'Resume starts a new sandbox on that branch.' : 'The session cannot be resumed.'),
         action: 'Kill session',
         stopsChildren: true,

@@ -138,6 +138,7 @@ export const noSandboxHint = 'The session has no sandbox. Resume starts a new on
 export const typingStartsHint = 'The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.'
 
 export function composerBlock(run: RunRecord, maySteer: boolean, canResume: boolean): string | null {
+  if (run.sandbox?.state === 'ending' && !canResume) return 'The session is closing and takes no messages.'
   if (isTerminal(run.status)) {
     if (canResume) {
       return run.container_retained_until

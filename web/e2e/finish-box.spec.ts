@@ -107,7 +107,7 @@ const box = (page: Page) => page.getByRole('region', { name: 'Finish' })
 
 /** While the server saves the work the session reads Closing and the box steps aside; then it shows the status the close wrote and where the work is. */
 async function ends(page: Page, planted: Planted, words: string) {
-  await expect(page.locator('[data-slot="callout"]').filter({ hasText: 'Closing… Saving work.', visible: true })).toBeVisible()
+  await expect(page.locator('[data-slot="callout"]').filter({ hasText: 'Closing… Saving work to cloudfield/run-finish-1', visible: true })).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: /^Closing$/ })).toBeVisible()
   await expect(box(page)).toHaveCount(0)
   planted.finishEnd()

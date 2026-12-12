@@ -99,6 +99,16 @@ describe('FinishBox', () => {
     await act(async () => answer.resolve(reported({ sandbox: { state: 'ending', step: 'Saving work' } })))
     act(() => useStore.getState().patchRun('run_1', { status: 'completed', state: '', review: 'accepted', finished_at: '2026-08-14T10:20:00Z', last_commit: '9f3c2a1b7d4e', sandbox: { state: 'none', released_at: '2026-08-14T10:20:05Z' } }))
     expect(box()?.textContent).toMatch(/^Marked complete .* · Work is on cloudfield\/run_1 at 9f3c2a1b\./)
+    expect(within(box()!).getByText('cloudfield/run_1').tagName).toBe('CODE')
+    expect(within(box()!).getByText('9f3c2a1b').tagName).toBe('CODE')
+  })
+
+  it('steps aside for the whole end of an ended session, but not while its end waits and Resume takes it over', () => {
+    seed({ status: 'abandoned', state: '', review: '', finished_at: '2026-08-14T10:20:00Z', sandbox: { state: 'ending', step: 'Removing the sandbox' } })
+    render(<Box />)
+    expect(box()).toBeNull()
+    act(() => useStore.getState().patchRun('run_1', { sandbox: { state: 'ending', step: 'Waiting to save earlier work' } }))
+    expect(box()?.textContent).toMatch(/^Closed without merging/)
   })
 
   it('shows a session with no recorded review, which the sidebar lists as Finished: review, without a Review later that would do nothing', async () => {

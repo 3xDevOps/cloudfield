@@ -120,6 +120,13 @@ describe('Resume', () => {
     expect((await perform(waiting)).runResume).toHaveBeenCalledWith('run_1')
   })
 
+  it('offers Resume for an end that waits for memory or after a failed removal, which the server takes over', () => {
+    server(['sandbox'])
+    expect(find(commands({ ...ended, sandbox: { state: 'ending', step: 'Waiting for memory to save work', error: 'not enough memory', retry_at: '2026-08-14T10:05:00Z' } }), 'resume')).toBeDefined()
+    expect(find(commands({ ...ended, sandbox: { state: 'ending', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T10:05:00Z' } }), 'resume')).toBeDefined()
+    expect(find(commands({ ...ended, status: 'needs-attention', sandbox: { state: 'ending', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T10:05:00Z' } }), 'resume')).toBeUndefined()
+  })
+
   it('reopens only a kept sandbox, through run.relaunch, on a server without the sandbox feature', async () => {
     server([])
     const kept = { ...ended, container_retained_until: '2026-10-18T23:34:23Z' }

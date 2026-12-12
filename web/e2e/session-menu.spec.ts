@@ -68,7 +68,7 @@ test('right-click on Chat opens the session menu at the cursor, and the sidebar 
   await page.screenshot({ path: info.outputPath('sidebar-menu.png') })
   await rowMenu.getByRole('menuitem', { name: 'Kill session' }).click()
   const kill = page.getByRole('alertdialog', { name: 'Kill this session?' })
-  await expect(kill).toContainText('Its work is committed to the session branch, then its sandbox is removed with the files git ignores and the processes in it. Resume starts a new sandbox on that branch.')
+  await expect(kill).toContainText(/The agent stops now and the session ends as Closed without merging\. .*Its work is committed to \S+, then its sandbox is removed with the files git ignores and the processes in it\. Resume starts a new sandbox on that branch\./)
   await kill.getByRole('button', { name: 'Kill session' }).click()
   await expect(page.getByRole('region', { name: 'Finish' })).toContainText(/Closed without merging .*Work is on \S+ at [0-9a-f]{8}\./, { timeout: 60_000 })
   await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).click()

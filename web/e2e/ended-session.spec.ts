@@ -51,7 +51,7 @@ test.describe('a session closed from its header', () => {
     await header.getByRole('button', { name: /^More(,|$)/ }).click()
     await page.getByRole('menuitem', { name: 'Close session…', exact: true }).click()
     await page.getByRole('dialog', { name: 'Close this session?' }).getByRole('button', { name: 'Close as abandoned', exact: true }).click()
-    await expect(callout('Closing… Saving work.')).toBeVisible()
+    await expect(callout('Closing… Saving work to ')).toContainText('Resume comes back when Cloudfield is done.')
     await expect(page.getByRole('status').filter({ hasText: /^Closing$/ })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('session-closing-desktop.png'), animations: 'disabled' })
 

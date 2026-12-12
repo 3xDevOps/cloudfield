@@ -111,7 +111,11 @@ test('the kill confirmation says the work is committed before the sandbox goes, 
   render(<RunActions run={seed({ paused: false, features: ['sandbox'] })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
-  for (const said of ['normally ends as abandoned', 'Its work is committed to the session branch, then its sandbox is removed with the files git ignores', 'Resume starts a new sandbox on that branch.']) {
+  for (const said of [
+    'The agent stops now and the session ends as Closed without merging. Unlike Close, it does not ask for an outcome or show what closing affects.',
+    'Its work is committed to aether/run-1-checkout, then its sandbox is removed with the files git ignores',
+    'Resume starts a new sandbox on that branch.',
+  ]) {
     expect(dialog.textContent).toContain(said)
   }
   expect(dialog.textContent).not.toContain('keep the sandbox')
