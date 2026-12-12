@@ -1606,6 +1606,17 @@ describe('applyEvent', () => {
     expect(store.getState().lastSeq).toBe(6)
   })
 
+  it('reads a held run again on git.branch.renamed, so every view shows the new branch', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const renamed = { ...run(), branch: 'cloudfield/fix-login' }
+    const client = fakeApi({ runGet: vi.fn(async () => renamed), runList: vi.fn(async () => ({ runs: [renamed] })) })
+
+    await applyEvent(store, titleEvent({ id: 'evt_renamed', type: 'git.branch.renamed', payload: { from: run().branch, to: 'cloudfield/fix-login' } }), client)
+
+    expect(store.getState().runs.run_1.branch).toBe('cloudfield/fix-login')
+  })
+
   it('updates a run effort from a run.effort event', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

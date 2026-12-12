@@ -36,6 +36,8 @@ type Runs interface {
 	// removes one no subsession starts as.
 	ReserveSpare(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, task, harness string, mode domain.LaunchMode, launch func() (domain.MemberID, domain.LaunchOptions, error)) domain.RunID
 	DropReservedSpare(member domain.MemberID, run domain.RunID)
+	// FinalizeBranch makes run's branch name final as it stands.
+	FinalizeBranch(ctx context.Context, run domain.RunID) error
 	// SpareMissed reports whether a launch failed only because the spare
 	// session the subsession was reserved under differs from it and is
 	// being removed. AwaitSpare returns once it is gone, or after a

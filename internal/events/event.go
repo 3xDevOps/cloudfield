@@ -74,6 +74,9 @@ const (
 	// Wave 1 publishes it for run branches only; the envelope's RunID names
 	// the run whose branch moved.
 	TypeGitBranch Type = "git.branch"
+	// TypeGitBranchRenamed signals that a session's branch took another
+	// name; the envelope's RunID names the session.
+	TypeGitBranchRenamed Type = "git.branch.renamed"
 	// TypeAgentEvent carries structured agent activity translated from a
 	// harness's machine-readable output by its run adapter: tool calls,
 	// tool results, subagent spawns, and session metadata for timeline
@@ -544,6 +547,14 @@ func (GitBranchPayload) EventType() Type { return TypeGitBranch }
 
 func (p GitBranchPayload) RepoWorkspace() domain.WorkspaceID { return p.WorkspaceID }
 
+// GitBranchRenamedPayload names a session branch's old and new names.
+type GitBranchRenamedPayload struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func (GitBranchRenamedPayload) EventType() Type { return TypeGitBranchRenamed }
+
 // AgentEventKind classifies an agent activity event.
 type AgentEventKind string
 
@@ -683,21 +694,22 @@ func decodeAs[P Payload](data []byte) (Payload, error) {
 }
 
 var payloadCodecs = map[Type]func([]byte) (Payload, error){
-	TypeRunStatus:      decodeAs[RunStatusPayload],
-	TypeRunInput:       decodeAs[RunInputPayload],
-	TypeRunDeleted:     decodeAs[RunDeletedPayload],
-	TypeRunTitle:       decodeAs[RunTitlePayload],
-	TypeRunDiff:        decodeAs[RunDiffPayload],
-	TypeRunCost:        decodeAs[RunCostPayload],
-	TypePresence:       decodeAs[PresencePayload],
-	TypeTyping:         decodeAs[TypingPayload],
-	TypeTimeline:       decodeAs[TimelinePayload],
-	TypeGitBranch:      decodeAs[GitBranchPayload],
-	TypeAgentEvent:     decodeAs[AgentEventPayload],
-	TypeSyncConflict:   decodeAs[SyncConflictPayload],
-	TypeRoomMessage:    decodeAs[RoomMessagePayload],
-	TypeEvidencePacket: decodeAs[EvidencePacketPayload],
-	TypeMemoryChange:   decodeAs[MemoryChangePayload],
+	TypeRunStatus:        decodeAs[RunStatusPayload],
+	TypeRunInput:         decodeAs[RunInputPayload],
+	TypeRunDeleted:       decodeAs[RunDeletedPayload],
+	TypeRunTitle:         decodeAs[RunTitlePayload],
+	TypeRunDiff:          decodeAs[RunDiffPayload],
+	TypeRunCost:          decodeAs[RunCostPayload],
+	TypePresence:         decodeAs[PresencePayload],
+	TypeTyping:           decodeAs[TypingPayload],
+	TypeTimeline:         decodeAs[TimelinePayload],
+	TypeGitBranch:        decodeAs[GitBranchPayload],
+	TypeGitBranchRenamed: decodeAs[GitBranchRenamedPayload],
+	TypeAgentEvent:       decodeAs[AgentEventPayload],
+	TypeSyncConflict:     decodeAs[SyncConflictPayload],
+	TypeRoomMessage:      decodeAs[RoomMessagePayload],
+	TypeEvidencePacket:   decodeAs[EvidencePacketPayload],
+	TypeMemoryChange:     decodeAs[MemoryChangePayload],
 }
 
 // registerPayload registers the decoder for a payload type declared

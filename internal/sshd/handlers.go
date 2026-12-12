@@ -1207,13 +1207,24 @@ func (s *Server) runPull(ctx context.Context, member domain.MemberID, params jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	workspace, branch := run.WorkspaceID, run.Branch
+	var workspace domain.WorkspaceID
+	var branch string
 	if p.Repo != "" && domain.WorkspaceID(p.Repo) != run.WorkspaceID {
 		extra, ok := run.ExtraRepo(domain.WorkspaceID(p.Repo))
 		if !ok {
 			return nil, invalidParams("repo " + p.Repo + " is not one of the session's repos")
 		}
 		workspace, branch = extra.WorkspaceID, extra.Branch
+	} else {
+		// The member's copy keeps the name, so the session's agent may no
+		// longer change it; the name is read after that.
+		if err = s.cfg.Runs.FinalizeBranch(ctx, run.ID); err != nil {
+			return nil, rpcError(err)
+		}
+		if run, err = s.reachableRun(ctx, member, run.ID); err != nil {
+			return nil, rpcError(err)
+		}
+		workspace, branch = run.WorkspaceID, run.Branch
 	}
 	return protocol.RunPullResult{
 		Repo:        p.Repo,

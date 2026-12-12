@@ -232,6 +232,29 @@ func TestRunRepoHandlersRejectCallerExecutionFields(t *testing.T) {
 	}
 }
 
+// Push only makes the branch's name final before it pushes, as a pull
+// does: the pushed copy keeps that name.
+func TestRunGitPushMakesTheBranchNameFinal(t *testing.T) {
+	fixture, expected := newNativeRepoFixture(t)
+	e := newTestEnv(t, func(cfg *Config) { cfg.Services.RunRepo = fixture })
+	bare := t.TempDir()
+	repoGit(t, bare, "init", "--bare", "-b", "main")
+	repoGit(t, fixture.dir, "remote", "add", "origin", bare)
+	params := protocol.RunGitPushParams{RunID: string(e.run.ID), Expected: expected,
+		Target: protocol.RunGitPushTarget{Remote: "origin", Repository: bare, HeadBranch: "main"}}
+	value, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodRunGitPush, repoParams(t, params))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var pushed protocol.RunGitPushResult
+	if err := json.Unmarshal(value, &pushed); err != nil || !pushed.Pushed {
+		t.Fatalf("run.git.push = %+v, %v", pushed, err)
+	}
+	if calls := e.runs.Calls(); !slices.Contains(calls, "finalize-branch:"+string(e.run.ID)) {
+		t.Fatalf("RunController calls = %v, want the branch's name made final", calls)
+	}
+}
+
 func TestRunGitLogUsesTheRunsRecordedBase(t *testing.T) {
 	fixture, expected := newNativeRepoFixture(t)
 	e := newTestEnv(t, func(cfg *Config) { cfg.Services.RunRepo = fixture })
