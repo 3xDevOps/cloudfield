@@ -106,7 +106,7 @@ func TestASpareHasNoBranchUntilALaunchNamesIt(t *testing.T) {
 		t.Fatalf("StartDiffWatch: %v", err)
 	}
 	t.Cleanup(func() { e.StopDiffWatch("run-spare1") })
-	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug")
+	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug", "")
 	if err != nil {
 		t.Fatalf("NameRunBranch: %v", err)
 	}
@@ -141,10 +141,10 @@ func TestASpareHasNoBranchUntilALaunchNamesIt(t *testing.T) {
 
 	// A launch with no task keeps the name the spare's checkout is on.
 	_, made = newSpare(t, e, "run-spare2")
-	if branch, err = e.NameRunBranch(ctx, "run-spare2", ""); err != nil || branch != made {
+	if branch, err = e.NameRunBranch(ctx, "run-spare2", "", ""); err != nil || branch != made {
 		t.Fatalf("NameRunBranch with no task = %q, %v; want %q", branch, err, made)
 	}
-	if _, err = e.NameRunBranch(ctx, "run-cold1", "again"); err == nil {
+	if _, err = e.NameRunBranch(ctx, "run-cold1", "again", ""); err == nil {
 		t.Fatal("NameRunBranch named a session that is not a spare")
 	}
 }
@@ -159,7 +159,7 @@ func TestNamingASpareAddsTheIDWhenTheNameIsTaken(t *testing.T) {
 	theirs := names[0]
 	runCheckoutGit(t, repo, "update-ref", "refs/heads/"+theirs, "refs/heads/main")
 
-	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug")
+	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug", "")
 	if want := names[1]; err != nil || branch != want {
 		t.Fatalf("NameRunBranch = %q, %v; want %q", branch, err, want)
 	}
@@ -205,7 +205,7 @@ func TestRemovingASpareLeavesNoRefWhereverItsClaimStopped(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = e.NameRunBranch(t.Context(), run, "Fix login bug"); err != nil {
+			if _, err = e.NameRunBranch(t.Context(), run, "Fix login bug", ""); err != nil {
 				t.Fatalf("NameRunBranch: %v", err)
 			}
 			meta, err := e.readRunMeta(run)
@@ -223,7 +223,7 @@ func TestRemovingASpareLeavesNoRefWhereverItsClaimStopped(t *testing.T) {
 			}
 		},
 		"named, the session never claimed": func(t *testing.T, e *Engine, _ string) {
-			if _, err := e.NameRunBranch(t.Context(), run, "Fix login bug"); err != nil {
+			if _, err := e.NameRunBranch(t.Context(), run, "Fix login bug", ""); err != nil {
 				t.Fatalf("NameRunBranch: %v", err)
 			}
 		},

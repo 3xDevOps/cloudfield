@@ -41,14 +41,14 @@ func publishRefs(run domain.RunID, meta runMeta) (staged, ref string, err error)
 // task is not known yet: its checkout is on the branch a launch with no
 // task names, and the workspace's repository holds it under spareRefRoot.
 func (e *Engine) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects, true)
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", "", origin, copyObjects, true)
 }
 
 // reserveRunRef reserves at base the ref run publishes to, and returns it
 // with the branch run's checkout is on.
-func (e *Engine) reserveRunRef(ctx context.Context, repo, base string, run domain.RunID, task string, spare bool) (branch, ref string, err error) {
+func (e *Engine) reserveRunRef(ctx context.Context, repo, base, baseBranch string, run domain.RunID, task, named string, spare bool) (branch, ref string, err error) {
 	if !spare {
-		branch, err = e.uniqueRunBranch(ctx, repo, base, run, task)
+		branch, err = e.uniqueRunBranch(ctx, repo, base, baseBranch, run, task, named)
 		return branch, "refs/heads/" + branch, err
 	}
 	prefix, err := e.runPrefix(ctx, repo)
@@ -185,12 +185,13 @@ func (e *Engine) restartSpareHistory(ctx context.Context, run domain.RunID, repo
 }
 
 // NameRunBranch gives spare session run the branch a launch of task
-// reserves, at whatever the spare published, and returns its name. One ref
+// reserves, or named when a person gave it at launch, at whatever the spare
+// published, and returns its name. One ref
 // transaction creates the branch and deletes the spare's hidden ref, so the
 // branch recorded as run's claim is run's exactly when the hidden ref is
 // gone: ReleaseSpareBranch relies on that for a claim that did not finish.
 // The branch in the checkout is the caller's to rename.
-func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task string) (branch string, err error) {
+func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task, named string) (branch string, err error) {
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return "", err
@@ -224,11 +225,11 @@ func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task strin
 	if err != nil {
 		return "", fmt.Errorf("gitengine: name the branch of session %s: %w", run, err)
 	}
-	prefix, err := e.runPrefix(ctx, repo)
+	names, err := e.runBranchNames(ctx, repo, meta.BaseBranch, run, task, named)
 	if err != nil {
 		return "", err
 	}
-	for _, name := range branchNames(prefix, task, run) {
+	for _, name := range names {
 		taken, existsErr := e.branchExists(ctx, repo, name)
 		if existsErr != nil {
 			return "", existsErr
@@ -247,7 +248,7 @@ func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task strin
 			return "", markerErr
 		}
 		if err = e.updateRefs(ctx, repo, "", append(createRefLines("refs/heads/"+name, tip, marker), deleteRefLines(hidden, tip)...)...); err != nil {
-			if taken, existsErr = e.branchExists(ctx, repo, name); existsErr == nil && (taken || e.blockedName(ctx, repo, name)) {
+			if taken, existsErr = e.branchExists(ctx, repo, name); existsErr == nil && (taken || e.nestingBranch(ctx, repo, name) != "") {
 				continue
 			}
 			return "", fmt.Errorf("gitengine: name the branch of session %s: %w", run, err)
@@ -257,6 +258,11 @@ func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task strin
 			return "", err
 		}
 		return name, nil
+	}
+	if named != "" {
+		if err = e.launchBranchTaken(ctx, repo, names[0]); err != nil {
+			return "", err
+		}
 	}
 	return "", fmt.Errorf("gitengine: every branch name of session %s is taken", run)
 }

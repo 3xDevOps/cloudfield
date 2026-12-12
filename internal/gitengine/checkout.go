@@ -164,10 +164,10 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
 func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, copyObjects, false)
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, "", origin, copyObjects, false)
 }
 
-func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, named, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -190,7 +190,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return "", "", fmt.Errorf("gitengine: base commit %q for branch %q is not a commit", baseCommit, baseBranch)
 	}
 	if e.cfg.VM != nil {
-		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
+		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, named, origin, spare)
 	}
 
 	if cloneErr := e.cloneCheckout(ctx, ws, repo, checkoutPath, copyObjects); cloneErr != nil {
@@ -198,7 +198,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
 
-	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, run, task, spare)
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, baseBranch, run, task, named, spare)
 	if err != nil {
 		cleanup()
 		return "", "", err
@@ -258,7 +258,8 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 
 // uniqueRunBranch picks and reserves the run's branch name: the first of
 // branchNames that no ref of the workspace holds (cloudfield/<slug>, then
-// with the short id, then with the full one, unique by construction).
+// with the short id, then with the full one, unique by construction), or
+// named alone (runBranchNames).
 //
 // The reservation is a ref write in the workspace bare repo rather than a
 // read-then-use check. Publication is a forced fetch, so two runs that
@@ -271,19 +272,23 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 // A branch named cloudfield makes every cloudfield/* ref impossible,
 // because git stores refs/heads/cloudfield as a file where the directory
 // would go, so such a workspace keeps the aether/run- prefix.
-func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run domain.RunID, task string) (string, error) {
-	prefix, err := e.runPrefix(ctx, repo)
+func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base, baseBranch string, run domain.RunID, task, named string) (string, error) {
+	names, err := e.runBranchNames(ctx, repo, baseBranch, run, task, named)
 	if err != nil {
 		return "", err
 	}
-	names := branchNames(prefix, task, run)
 	for _, name := range names {
-		claimed, err := e.claimBranch(ctx, repo, name, base)
-		if err != nil {
-			return "", err
+		claimed, claimErr := e.claimBranch(ctx, repo, name, base)
+		if claimErr != nil {
+			return "", claimErr
 		}
 		if claimed {
 			return name, nil
+		}
+	}
+	if named != "" {
+		if err = e.launchBranchTaken(ctx, repo, names[0]); err != nil {
+			return "", err
 		}
 	}
 	return "", fmt.Errorf("gitengine: branch %s already exists for session %s", names[len(names)-1], run)
@@ -314,7 +319,7 @@ func (e *Engine) claimBranch(ctx context.Context, repo, branch, base string) (bo
 		return false, err
 	}
 	// Taken, or a branch nests with it (x for x/y), which git refuses too.
-	if exists || e.blockedName(ctx, repo, branch) {
+	if exists || e.nestingBranch(ctx, repo, branch) != "" {
 		return false, nil
 	}
 	return false, err

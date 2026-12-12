@@ -372,6 +372,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
+		if opts, err = s.launchBranch(ctx, run, opts); err != nil {
+			return nil, err
+		}
 		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, opts)
 		if claimed != nil && !opts.Scheduled {
 			target = &kind
@@ -407,6 +410,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	runtime.Step(ctx, "admission")
 	if run == nil {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
+			return nil, err
+		}
+		if opts, err = s.launchBranch(ctx, run, opts); err != nil {
 			return nil, err
 		}
 	}
@@ -456,7 +462,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		return nil, fmt.Errorf("session %s failed: %w", run.ID, choiceErr)
 	}
 	s.noteLaunchChoice(ctx, run, member, opts)
-	if err := s.provision(ctx, run, ws, actor, argv, profile, sp); err != nil {
+	if err := s.provision(ctx, run, ws, actor, argv, profile, sp, opts.Branch); err != nil {
 		return nil, err
 	}
 	runtime.LogSteps(ctx, "scheduler: launch steps", "run", run.ID)
@@ -466,7 +472,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 // provision registers the run in s.runs before any provisioning I/O so a
 // concurrent Kill takes the supervised path instead of transitioning the row
 // underneath the in-flight launch.
-func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, sp *spare) error {
+func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, sp *spare, branch string) error {
 	entry := &supervised{
 		spare:       sp,
 		runID:       run.ID,
@@ -497,7 +503,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		return err
 	}
 	run.Status = domain.RunProvisioning
-	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile); err != nil {
+	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
 		s.failProvisioning(run, actor.ID, err)
 		reason := publicRunStatusReason("provisioning: " + err.Error())
 		var setup *runtime.SetupError
@@ -518,8 +524,8 @@ type SetupFailure struct {
 
 func (e *SetupFailure) Error() string { return fmt.Sprintf("session %s failed: %s", e.run, e.reason) }
 
-func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile) error {
-	checkout, branch, err := s.createCheckouts(ctx, run, ws)
+func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, named string) error {
+	checkout, branch, err := s.createCheckouts(ctx, run, ws, named)
 	if err != nil {
 		return fmt.Errorf("create checkout: %w", err)
 	}

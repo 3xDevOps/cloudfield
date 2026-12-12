@@ -144,7 +144,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%s: switched a checkout of %d files to a commit %d files differ in, in %s", size.name, size.files, differ, time.Since(began).Round(time.Millisecond))
-			branch, err := h.git.NameRunBranch(t.Context(), spare, "a task")
+			branch, err := h.git.NameRunBranch(t.Context(), spare, "a task", "")
 			if err != nil {
 				t.Fatal(err)
 			}

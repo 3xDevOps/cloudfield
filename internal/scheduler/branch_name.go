@@ -214,10 +214,7 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 		return s.renameInCheckout(ctx, cid, old, renamed)
 	})
 	if branch == "" {
-		if errors.Is(err, gitengine.ErrBranchName) {
-			return "", &protocol.Error{Code: protocol.CodeInvalidParams, Message: strings.TrimPrefix(err.Error(), "gitengine: ")}
-		}
-		return "", err
+		return "", branchNameError(err)
 	}
 	if storeErr := s.cfg.Store.SetRunBranch(ctx, row.ID, branch, source); storeErr != nil {
 		return branch, errors.Join(err, storeErr)
@@ -228,6 +225,15 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 			Payload: events.GitBranchRenamedPayload{From: row.Branch, To: branch}})
 	}
 	return branch, err
+}
+
+// branchNameError is err as the caller who gave the name reads it: a
+// *protocol.Error when gitengine refused the name.
+func branchNameError(err error) error {
+	if errors.Is(err, gitengine.ErrBranchName) {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: strings.TrimPrefix(err.Error(), "gitengine: ")}
+	}
+	return err
 }
 
 // settleBranch brings the store and the checkout of row's session, entry's,

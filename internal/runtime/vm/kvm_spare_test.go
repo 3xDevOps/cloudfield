@@ -82,7 +82,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	advanced := time.Since(began) - resumed
-	branch, err := h.git.NameRunBranch(t.Context(), key, "a task")
+	branch, err := h.git.NameRunBranch(t.Context(), key, "a task", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,7 +55,8 @@ func (s *Scheduler) captureExtras(ctx context.Context, bases BaseCapture, repos 
 }
 
 // createCheckouts removes the checkouts it made when any fails, so a refused launch leaves none.
-func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *domain.Workspace) (checkout, branch string, err error) {
+// A non-empty named is the primary checkout's branch, as a person gave it.
+func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *domain.Workspace, named string) (checkout, branch string, err error) {
 	// On a server that is not root, sessions run as the server's own user, so
 	// isolated checkouts get their own object copy too.
 	copyObjects := run.Permission != domain.PermissionIsolated || serverUnprivileged
@@ -64,6 +65,10 @@ func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *do
 	wg.Go(func() {
 		if run.Spare {
 			checkout, branch, errs[0] = s.cfg.Git.CreateSpareCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.Origin, copyObjects)
+			return
+		}
+		if named != "" {
+			checkout, branch, errs[0] = s.cfg.Git.CreateNamedRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, named, ws.Origin, copyObjects)
 			return
 		}
 		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, run.Task, ws.Origin, copyObjects)

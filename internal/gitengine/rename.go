@@ -183,7 +183,7 @@ func (e *Engine) moveBranch(ctx context.Context, run domain.RunID, repo string, 
 		lines := append(createRefLines("refs/heads/"+name, tip, marker), deleteRefLines(oldRef, tip)...)
 		if err = e.updateRefs(ctx, repo, "cloudfield: rename session "+string(run)+" branch", lines...); err != nil {
 			// Taken, or a directory or file of that name is in the way.
-			if taken, existsErr := e.refExists(ctx, repo, "refs/heads/"+name); existsErr == nil && (taken || e.blockedName(ctx, repo, name)) {
+			if taken, existsErr := e.refExists(ctx, repo, "refs/heads/"+name); existsErr == nil && (taken || e.nestingBranch(ctx, repo, name) != "") {
 				continue
 			}
 			meta.Rename = ""
@@ -197,17 +197,21 @@ func (e *Engine) moveBranch(ctx context.Context, run domain.RunID, repo string, 
 	return "", errors.Join(fmt.Errorf("%w %q: it and its forms with the session's id are taken, or another branch is in their way", ErrBranchName, candidates[0]), e.writeRunMeta(run, meta))
 }
 
-// blockedName reports whether a branch of repo is a directory or file in
-// the way of name: x when name is x/y, or x/y when name is x.
-func (e *Engine) blockedName(ctx context.Context, repo, name string) bool {
+// nestingBranch is a branch of repo that is a directory or file in the way
+// of name, x when name is x/y or x/y when name is x, or "".
+func (e *Engine) nestingBranch(ctx context.Context, repo, name string) string {
 	parts := strings.Split(name, "/")
 	for i := 1; i < len(parts); i++ {
-		if held, err := e.refExists(ctx, repo, "refs/heads/"+strings.Join(parts[:i], "/")); err == nil && held {
-			return true
+		above := strings.Join(parts[:i], "/")
+		if held, err := e.refExists(ctx, repo, "refs/heads/"+above); err == nil && held {
+			return above
 		}
 	}
-	under, err := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/heads/"+name+"/")
-	return err == nil && under != ""
+	under, err := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname:lstrip=2)", "refs/heads/"+name+"/")
+	if err != nil {
+		return ""
+	}
+	return under
 }
 
 // renameStaged moves the branch ref in run's own snapshot store, which

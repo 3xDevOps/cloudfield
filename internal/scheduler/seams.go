@@ -64,10 +64,17 @@ type GitEngine interface {
 	// nothing has written to, the session a launch from commit on
 	// baseBranch would have made, and returns the steps it took.
 	SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) ([]guest.Step, error)
+	// CreateNamedRunCheckoutAt is CreateRunCheckoutAt on exactly the
+	// branch a person named at launch (gitengine.Engine.CreateNamedRunCheckoutAt).
+	CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (checkoutPath, made string, err error)
+	// CheckLaunchBranch returns the branch name a launch on baseBranch in
+	// ws gives its session, or why it refuses it
+	// (gitengine.Engine.CheckLaunchBranch).
+	CheckLaunchBranch(ctx context.Context, ws domain.WorkspaceID, baseBranch, name string) (string, error)
 	// NameRunBranch makes spare session run the branch a launch of task
-	// reserves and returns its name. The branch in the checkout is the
-	// caller's to rename.
-	NameRunBranch(ctx context.Context, run domain.RunID, task string) (branch string, err error)
+	// reserves, or named when a person gave it, and returns its name. The
+	// branch in the checkout is the caller's to rename.
+	NameRunBranch(ctx context.Context, run domain.RunID, task, named string) (branch string, err error)
 	// RenameRunBranch moves session run's branch to prefix+name, or that
 	// name with the session's id when it is taken, and has inCheckout
 	// rename it in the session's checkout (gitengine.Engine.RenameRunBranch).

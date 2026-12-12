@@ -693,6 +693,25 @@ func TestLaunchRefusesUnknownParams(t *testing.T) {
 	}
 }
 
+func TestControlLaunchCarriesTheBranchName(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	c := controlClient(t, e)
+	for _, branch := range []string{"Team/Login-Fix", ""} {
+		p := protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Mode: "tui", Task: "fix it", Branch: branch}
+		if err := c.Call(protocol.MethodRunLaunch, p, nil); err != nil {
+			t.Fatalf("launch with branch %q: %v", branch, err)
+		}
+	}
+	var got []string
+	for _, opts := range e.runs.LaunchOptions() {
+		got = append(got, opts.Branch)
+	}
+	if want := []string{"Team/Login-Fix", ""}; !slices.Equal(got, want) {
+		t.Fatalf("launched branch names = %q, want %q", got, want)
+	}
+}
+
 func TestControlLaunchLinksALinearIssue(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)

@@ -40,7 +40,7 @@ func TestAFetchThroughTheServerNeverSeesASpare(t *testing.T) {
 		t.Fatalf("a fetch after the spare published:\n%s\nwant what it saw before:\n%s", got, before)
 	}
 
-	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug")
+	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug", "")
 	if err != nil {
 		t.Fatalf("NameRunBranch: %v", err)
 	}
