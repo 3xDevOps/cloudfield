@@ -452,8 +452,8 @@ func TestAnEndCapturesBeforeItRemovesTheCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitEnded(t, run.ID)
-	if capture.beforeCalls != 1 || !capture.cleanupObserved {
-		t.Fatalf("before-cleanup capture = calls %d durable=%v", capture.beforeCalls, capture.cleanupObserved)
+	if capture.beforeCalls != 1 || !capture.cleanupObserved || capture.packetCount() != 1 {
+		t.Fatalf("before-cleanup capture = calls %d durable=%v packets=%d, want one packet", capture.beforeCalls, capture.cleanupObserved, capture.packetCount())
 	}
 	fresh, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil {

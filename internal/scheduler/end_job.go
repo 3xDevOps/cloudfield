@@ -230,7 +230,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 	if !s.writeEnd(ctx, entry, intent) {
 		return
 	}
-	s.captureEndEvidence(ctx, entry, saved)
+	evidenceKey := s.captureEndEvidence(ctx, entry, saved)
 	if !s.removeSandbox(ctx, entry, cid) {
 		return
 	}
@@ -238,7 +238,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 	freeVM = func() {}
 	// A spare's checkout is the spare's own to give back.
 	if !spare {
-		r, removed := s.dropCheckout(ctx, entry)
+		r, removed := s.dropCheckout(ctx, entry, evidenceKey)
 		if intent.Left && r != nil {
 			said := leftKeptNote
 			if removed {
@@ -503,22 +503,25 @@ func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised, intent 
 }
 
 // captureEndEvidence captures the session's final state once its status is
-// written. A failure is a note on the timeline: it never keeps the sandbox.
-func (s *Scheduler) captureEndEvidence(ctx context.Context, entry *supervised, saved bool) {
+// written, and returns the capture's idempotency key. A failure is a note on
+// the timeline: it never keeps the sandbox.
+func (s *Scheduler) captureEndEvidence(ctx context.Context, entry *supervised, saved bool) string {
 	s.mu.Lock()
 	status, identity := entry.status, entry.evidenceIdentity
 	s.mu.Unlock()
+	if identity == "" {
+		identity = evidenceCommitIdentity("", "", entry.exitCode)
+	}
+	key := finishEvidenceKey(entry.runID, status, identity)
 	err := errors.New("the session's VM did not boot")
 	if saved {
-		if identity == "" {
-			identity = evidenceCommitIdentity("", "", entry.exitCode)
-		}
-		err = s.captureFinishEvidence(ctx, entry.runID, status, identity)
+		err = s.captureEvidence(ctx, entry.runID, store.EvidenceFinish, key, nil)
 	}
 	if err != nil {
 		logEvidenceFailure(entry.runID, err)
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, endEvidenceNote+captureErrorText(err))
 	}
+	return key
 }
 
 // removeSandbox stops and removes entry's sandbox. A removal it cannot
@@ -543,10 +546,10 @@ func (s *Scheduler) removeSandbox(ctx context.Context, entry *supervised, cid ru
 // is listed with its reason and tried again by the hourly pass. It returns
 // the session's row, nil when it could not be read, and whether no checkout
 // of the session is kept.
-func (s *Scheduler) dropCheckout(ctx context.Context, entry *supervised) (*domain.Run, bool) {
+func (s *Scheduler) dropCheckout(ctx context.Context, entry *supervised, evidenceKey string) (*domain.Run, bool) {
 	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err == nil {
-		err = s.removeCheckoutByRule(ctx, r)
+		err = s.removeCheckoutByRule(ctx, r, evidenceKey)
 	}
 	if err != nil {
 		slog.Warn("scheduler: remove the checkout of an ended session", "run", entry.runID, "error", err)

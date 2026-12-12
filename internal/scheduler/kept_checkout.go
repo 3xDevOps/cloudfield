@@ -104,8 +104,10 @@ func (s *Scheduler) holdKept(ctx context.Context, run domain.RunID) (*domain.Run
 // check that fails keeps them all, as does an open session that works in
 // r's checkout. A kept one is a checkout-kept row of r with why; once none
 // is kept, every row of r goes and r's checkout is forgotten. The caller
-// holds the session, so nothing starts in a checkout meanwhile.
-func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run) error {
+// holds the session, so nothing starts in a checkout meanwhile. The
+// evidence service keeps one packet per evidenceKey and holds the session
+// from that capture through the removal.
+func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evidenceKey string) error {
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("scheduler: list the open sessions before removing session %s's checkout: %w", r.ID, err)
@@ -118,16 +120,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run) err
 	if err = s.cfg.Git.CheckUncarried(ctx, r.ID); err != nil {
 		return fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
 	}
-	identity := r.LastCommit
-	s.mu.Lock()
-	if entry := s.runs[r.ID]; entry != nil && entry.evidenceIdentity != "" {
-		identity = entry.evidenceIdentity
-	}
-	s.mu.Unlock()
-	if identity == "" {
-		identity = "none"
-	}
-	err = s.captureBeforeCleanupEvidence(ctx, r.ID, identity, func(cleanupCtx context.Context) error {
+	err = s.captureEvidence(ctx, r.ID, store.EvidenceFinish, evidenceKey, func(cleanupCtx context.Context) error {
 		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
 		defer cancel()
 		if devErr := s.deleteDevelopment(cleanupCtx, r.ID); devErr != nil {
@@ -272,7 +265,16 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	if r.Worktree == "" || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return s.removeCheckoutByRule(ctx, r)
+	identity := r.LastCommit
+	s.mu.Lock()
+	if entry := s.runs[r.ID]; entry != nil && entry.evidenceIdentity != "" {
+		identity = entry.evidenceIdentity
+	}
+	s.mu.Unlock()
+	if identity == "" {
+		identity = "none"
+	}
+	return s.removeCheckoutByRule(ctx, r, "cleanup:"+string(r.ID)+":"+identity)
 }
 
 // DiscardKept deletes, whatever they hold, the checkouts Cloudfield keeps

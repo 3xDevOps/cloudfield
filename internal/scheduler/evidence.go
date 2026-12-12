@@ -29,14 +29,11 @@ const (
 // The idempotency identity is derived from the published tip (or the durable
 // exit boundary when publication failed), never from an event sequence.
 func (s *Scheduler) captureFinishEvidence(ctx context.Context, run domain.RunID, outcome domain.RunStatus, identity string) error {
-	return s.captureEvidence(ctx, run, store.EvidenceFinish, "finish:"+string(run)+":"+identity+":"+string(outcome), nil)
+	return s.captureEvidence(ctx, run, store.EvidenceFinish, finishEvidenceKey(run, outcome, identity), nil)
 }
 
-// captureBeforeCleanupEvidence retains the final state before automatic
-// checkout/transcript cleanup. The evidence service owns a run lock spanning
-// retention and cleanup, so a concurrent finish cannot remove either source.
-func (s *Scheduler) captureBeforeCleanupEvidence(ctx context.Context, run domain.RunID, identity string, cleanup func(context.Context) error) error {
-	return s.captureEvidence(ctx, run, store.EvidenceFinish, "cleanup:"+string(run)+":"+identity, cleanup)
+func finishEvidenceKey(run domain.RunID, outcome domain.RunStatus, identity string) string {
+	return "finish:" + string(run) + ":" + identity + ":" + string(outcome)
 }
 
 const (
