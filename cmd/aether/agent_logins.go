@@ -33,7 +33,11 @@ func addLogin(out io.Writer, agent protocol.AgentInfo, name string, console, rep
 		var added protocol.AgentLoginAddResult
 		params := protocol.AgentLoginAddParams{Agent: agent.Name, Name: name, Console: console}
 		if replace {
-			id, err := launchLogin(c, "", agent.Name, "", name)
+			logins, err := listLogins(c, agent.Name)
+			if err != nil {
+				return err
+			}
+			id, err := codexReplacementID(logins, name, "subscription")
 			if err != nil {
 				return err
 			}
@@ -49,6 +53,22 @@ func addLogin(out io.Writer, agent protocol.AgentInfo, name string, console, rep
 		}
 		return signIn(out, cfg, conn, c, agent.Name, added.LoginID)
 	})
+}
+
+func codexReplacementID(logins []protocol.AgentLogin, name, kind string) (string, error) {
+	id, err := loginID(logins, "codex", name)
+	if err != nil {
+		return "", err
+	}
+	if !domain.LoginID(id).Added() {
+		return "", errors.New("the server did not return a named Codex login ID")
+	}
+	for _, login := range logins {
+		if login.ID == id && login.Kind != "" && login.Kind != kind {
+			return "", fmt.Errorf("replace Codex login %q with the same sign-in method or choose another name", name)
+		}
+	}
+	return id, nil
 }
 
 // attachLogin reopens the terminal of a sign-in addLogin started, naming

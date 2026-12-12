@@ -38,7 +38,7 @@ func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool,
 	}
 	params := protocol.AgentLoginAPIKeyParams{Agent: "codex", Name: name, Replace: replace}
 	if name != "" && replace {
-		id, lookupErr := launchLogin(c, "", "codex", "", name)
+		id, lookupErr := codexReplacementID(logins, name, "api_key")
 		if lookupErr != nil {
 			return lookupErr
 		}

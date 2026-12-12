@@ -16,6 +16,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// The fake returns a different ID to distinguish the settled login from
+// fields supplied by the caller.
+const requestedKeyLogin = "lgn-request000"
+
 type namedKeySeam struct {
 	codexKeySeam
 	calls int
@@ -23,7 +27,7 @@ type namedKeySeam struct {
 
 func (s *namedKeySeam) SignInCodexKey(_ context.Context, member domain.MemberID, name string, replace domain.LoginID, key string) (domain.AgentLogin, error) {
 	s.calls++
-	if key != "invented" || (name != "work" || replace != "") && (replace != "lgn-work000000" || name != "") {
+	if key != "invented" || (name != "work" || replace != "") && (replace != requestedKeyLogin || name != "") {
 		return domain.AgentLogin{}, errors.New("wrong named login")
 	}
 	return domain.AgentLogin{MemberID: member, Agent: "codex", Name: "work", ID: "lgn-work000000"}, nil
@@ -56,7 +60,11 @@ func TestCodexKeyInPersonOnly(t *testing.T) {
 		ctx context.Context
 	}{{e.srv.AssistantLocal(member), ctx}, {connector, ctx}, {local, domain.WithVia(ctx, "Slack")}} {
 		for _, method := range []string{protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginCheck} {
-			if _, perr := caller.c.Call(caller.ctx, method, json.RawMessage(`{"agent":"codex"}`)); perr == nil || perr.Code != protocol.CodeDenied {
+			raw := json.RawMessage(`{"agent":"codex"}`)
+			if method == protocol.MethodAgentLoginAPIKey {
+				raw = json.RawMessage(`{"agent":"codex","api_key":"fabricated-input","login_id":"lgn-request000","replace":true}`)
+			}
+			if _, perr := caller.c.Call(caller.ctx, method, raw); perr == nil || perr.Code != protocol.CodeDenied || strings.Contains(perr.Message, "fabricated-input") {
 				t.Fatalf("%s did not refuse an indirect caller", method)
 			}
 		}
@@ -81,7 +89,7 @@ func TestCodexKeyInPersonOnly(t *testing.T) {
 		t.Fatal("missing login audit")
 	}
 	for _, entry := range entries {
-		if entry.Method == protocol.MethodAgentLoginAPIKey && entry.Target != "" {
+		if entry.Method == MethodAgentLoginAdded || entry.Method == MethodAgentLoginReplaced || entry.Method == protocol.MethodAgentLoginAPIKey && (entry.Target != "" || entry.Security) {
 			t.Fatal("a key request populated the audit target")
 		}
 	}
@@ -136,9 +144,19 @@ func TestNamedCodexKeyWire(t *testing.T) {
 	if err = e.logins.Settle(member, "codex", id, identity); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []protocol.AgentLoginAPIKeyParams{{Agent: "codex", Name: "work", APIKey: "invented"}, {Agent: "codex", LoginID: id, Replace: true, APIKey: "invented"}} {
+	query := store.AuditQuery{Member: member, Limit: 50}
+	before, err := e.db.ListAudit(ctx, query)
+	if err != nil || len(before) == 0 {
+		t.Fatal("expected invalid requests to be audited")
+	}
+	for _, entry := range before {
+		if entry.Target != "" || entry.Security || entry.Method != protocol.MethodAgentLoginAPIKey || entry.Code == 0 {
+			t.Fatal("invalid request recorded a login or a change")
+		}
+	}
+	for _, p := range []protocol.AgentLoginAPIKeyParams{{Agent: "codex", Name: "work", APIKey: "invented"}, {Agent: "codex", LoginID: requestedKeyLogin, Replace: true, APIKey: "invented"}} {
 		if p.Replace {
-			if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "codex", ID: id, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+			if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "codex", ID: requestedKeyLogin, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -158,6 +176,22 @@ func TestNamedCodexKeyWire(t *testing.T) {
 		if perr != nil || json.Unmarshal(out, &result) != nil || result.ID != id || !result.PerUse || strings.Contains(string(out), "invented") {
 			t.Fatal("incorrect key result")
 		}
+		entries, listErr := e.db.ListAudit(ctx, query)
+		if listErr != nil || len(entries) != len(before)+1 {
+			t.Fatal("expected one audit entry per settled login")
+		}
+		want := MethodAgentLoginAdded
+		if p.Replace {
+			want = MethodAgentLoginReplaced
+		}
+		entry := entries[0]
+		if entry.Method != want || entry.Target != result.ID || entry.Member != member || entry.Via != ViaDashboard || !entry.Security || entry.Code != 0 {
+			t.Error("wrong named login audit event or target")
+		}
+		if data, marshalErr := json.Marshal(entry); marshalErr != nil || strings.Contains(string(data), p.APIKey) || strings.Contains(string(data), requestedKeyLogin) || strings.Contains(string(data), `"work"`) {
+			t.Error("audit contains request data")
+		}
+		before = entries
 	}
 	if seam.calls != 2 {
 		t.Fatal("wrong key sign-in count")
@@ -216,6 +250,10 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 	call("")
 	const saved = `{"OPENAI_API_KEY":"fabricated-input"}`
 	checkFile(saved)
+	entries, listErr := e.db.ListAudit(t.Context(), store.AuditQuery{Member: member, Limit: 1})
+	if listErr != nil || len(entries) != 1 || entries[0].Method != protocol.MethodAgentLoginAPIKey || entries[0].Target != "" || !entries[0].Security {
+		t.Fatal("wrong default key audit")
+	}
 	p.APIKey = "next"
 	seam.stage = func() { t.Fatal("vendor called before consent") }
 	call("--replace")

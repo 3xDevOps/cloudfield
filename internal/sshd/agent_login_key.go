@@ -81,6 +81,9 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 			return nil, rpcError(signInErr)
 		}
 		noteChange(ctx)
+		if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
+			note.loginID, note.loginReplaced = login.ID, p.Replace
+		}
 		return s.agentLoginWire(login), nil
 	}
 	previous, err := s.cfg.Homes.ReadExistingCredential(member, signinfile.CodexFile, signInFileLimit)
