@@ -145,6 +145,7 @@ describe('saved launch defaults settings', () => {
     show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 0 } }, info)
     expect(await screen.findByText(/Allow in all my sessions also covers custom commands/)).toBeDefined()
     expect(screen.queryByText(/0 running sessions/)).toBeNull()
+    expect(screen.getByText(/clears your Ask choices on running top-level sessions/)).toBeDefined()
   })
 
   it('shows no Always allow setting on a server without auto-allow', async () => {

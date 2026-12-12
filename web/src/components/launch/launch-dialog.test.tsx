@@ -1200,7 +1200,11 @@ describe('new run', () => {
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     await userEvent.click(group.getByRole('radio', { name: label }))
     if (state === 'ask') expect(screen.getByText(/can still act without asking/)).toBeDefined()
-    if (mode === 'tui') expect(screen.getByText(/only applies if you switch to Enhanced/)).toBeDefined()
+    if (mode === 'tui') {
+      expect(screen.getByText(/Attached subsessions can inherit this choice/)).toBeDefined()
+      expect(screen.queryByText(/if you switch to Enhanced/)).toBeNull()
+    }
+    if (mode === 'headless') expect(screen.getByText('Runs the task once without a chat composer.', { selector: 'p' })).toBeDefined()
     if (mode !== 'tui' && state === 'ask') expect(screen.getByText(/wait in Needs you/)).toBeDefined()
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ mode, permission_prompts: state, client: 'dashboard' })))

@@ -14,8 +14,8 @@ export type SetupMode = 'tui' | 'acp'
 const copy = {
   tui: {
     title: 'Standard',
-    description: "Your agent's own terminal, exactly as on your machine.",
-    tradeOff: 'Answer any prompts in the terminal. There is no structured view.',
+    description: "Your agent runs in its own terminal.",
+    tradeOff: 'Built-in agents can act without asking. Custom commands use their own settings.',
   },
   acp: {
     title: 'Enhanced',

@@ -70,7 +70,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
       {defaults && (implicit || !on) && (
         <p className="text-ui-sm text-muted">
           {implicit ? 'Allow in all my sessions' : 'Turning this back on'} also covers custom commands{prompts.sessions > 0 && ` and ${sessions}`}.{' '}
-          {prompts.sessions > 0 && 'It clears your Ask choices on running top-level sessions. Pending requests stay open.'}
+          It clears your Ask choices on running top-level sessions. Pending requests stay open.
         </p>
       )}
       {implicit && <Button variant="secondary" size="sm" className="self-start" disabled={busy} onClick={() => set(true)}>Allow in all my sessions</Button>}

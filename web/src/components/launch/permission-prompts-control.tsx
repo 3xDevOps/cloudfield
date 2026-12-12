@@ -17,7 +17,10 @@ function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: St
     : agent.name === 'pi'
       ? 'Pi has no built-in permission prompts.'
       : 'The agent can still act without asking.'
-  if (mode === 'tui') return `This choice only applies if you switch to Enhanced. ${native}`
+  if (mode === 'tui') {
+    const change = agent?.switchable ? ' It also applies if you switch to Enhanced.' : ''
+    return `This choice leaves terminal prompts unchanged. Attached subsessions can inherit this choice.${change} ${native}`
+  }
   const ask = 'Tool requests sent to Cloudfield wait in Needs you.'
   if (mode === 'headless') {
     const acp = choice === 'ask' ? ask : 'Cloudfield allows eligible adapter requests once each.'

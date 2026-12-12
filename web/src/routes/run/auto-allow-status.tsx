@@ -164,7 +164,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       {(auto || offers) && (
         <div className="flex flex-wrap gap-2">
           {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {offers && turnOn && <Button size="sm" variant="secondary" aria-label="Turn Always allow on in this session" title="Turn Always allow on in this session" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Allow in this session'}</Button>}
+          {offers && turnOn && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Allow in this session'}</Button>}
           {offers && follow && (
             <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
               {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
@@ -173,14 +173,13 @@ export function AutoAllowStatus({ run }: { run: Run }) {
         </div>
       )}
       {(turnOn || follow) && holder !== undefined && <p className="text-ui-sm text-muted">{holder} controls this session, so Always allow can be turned on only once they release it.</p>}
+      {offers && turnOn && <p className="text-ui-xs text-muted">Allow in this session also replaces Ask choices in attached subsessions.</p>}
       {defaults && <p className="text-ui-xs text-muted">Changes affect only future Enhanced tool requests. Pending requests and launch options stay unchanged.</p>}
-      {offers && (!defaults || follow) && (
+      {offers && follow && (
         <p className="text-ui-xs text-muted">
-          {!follow
-            ? 'Turning it on stops this session asking you for tool requests.'
-            : follow.to === 'parent'
-              ? "Following it, this session takes its parent session's choice instead of its own."
-              : 'Following it, this session stops asking you for tool requests.'}
+          {follow.to === 'parent'
+            ? "Following it, this session takes its parent session's choice instead of its own."
+            : 'Following it, this session stops asking you for tool requests.'}
         </p>
       )}
       {auto?.from === 'member' && auto.source !== 'default' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}

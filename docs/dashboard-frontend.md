@@ -3533,7 +3533,7 @@ way.
 [enhanced-sessions.md](enhanced-sessions.md)), **Standard** (`tui`) and
 **Background** (`headless`). A line under it describes the chosen one:
 "Native messages, approvals and progress.", "Your agent's own terminal." or
-"Runs the task once, no interaction.". Enhanced is disabled, with the reason
+"Runs the task once without a chat composer.". Enhanced is disabled, with the reason
 as its tooltip and under the control, when the agent reports
 `enhanced: none` ("<agent> has no Enhanced support.") or the adapter is not
 installed ("The Enhanced adapter for <agent> is not installed.", with
@@ -3609,14 +3609,16 @@ each change through `launch.defaults.set` at once, and goes on the wire as
 
 **Permission prompts** (`PermissionPromptsControl` in
 `src/components/launch/permission-prompts-control.tsx`) follows it in every
-mode when `server.info` lists `permission-prompt-defaults`. Without a saved
-choice, **Auto-allow** in Enhanced starts with native bypass where available
-and automatic answers on the member’s own or a shared account, including after
-account fallback. It follows the launcher's setting. **Ask me** leaves
+mode when `server.info` lists `permission-prompt-defaults`. A server with only
+`auto-allow` shows it in Enhanced only, with the member’s setting selected.
+Without a saved choice, **Auto-allow** in Enhanced starts with native
+bypass where available and automatic answers on the member’s own or a
+shared account, including after account fallback. It follows the launcher's setting. **Ask me** leaves
 eligible ACP tool requests for a person without changing the agent's native
-launch settings. A Standard session uses this choice if you switch to
-Enhanced. Background adapters answer eligible requests once on any account
-unless the person chooses Ask.
+launch settings. Attached subsessions can inherit a Standard session’s
+choice. If the agent supports switching to Enhanced, the choice also applies
+after the switch. Background adapters answer eligible requests once on any
+account unless the person chooses Ask.
 A saved choice starts selected and is marked **Your setting**. In Enhanced
 mode, choosing **Always allow** shows a line naming what still asks
 (`stillAsked` in `routes/run/auto-allow.ts`). The launch sends
@@ -7310,7 +7312,8 @@ and applies again once there is room. Sections (`details.tsx`):
   stays on for other sessions. When the server ended a choice because its
   member could no longer steer the session (`auto_allow_lost_by`), "Always
   allow was turned off: *name* could no longer steer this session." stands
-  in for "Asks you", with **Allow in this session** (`run.auto_allow.set` `on`) on a
+  in for "Asks you", with **Allow in this session** (`run.auto_allow.set` `on`), which replaces
+  Ask choices in attached subsessions, on a
   running Enhanced session for a viewer who may steer it by the same check
   as other steer controls (owner, protection and the workspace's
   steer-others rule, which the steer-others note reads again), and no
@@ -9941,7 +9944,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | Group | Category (`id`) | Sections and rows (anchor ids) |
 |---|---|---|
 | You | General (`general`) | Appearance: Theme (`theme`), Text size (`text-size`); Keyboard (`keyboard`); Profile (`profile`); Setup guide (`setup-guide`) |
-| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Answer tool requests automatically, on a server with `permission-prompt-defaults`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"`; implicit allow has no `set_at` and offers **Allow in all my sessions** for existing sessions and custom commands. Explicit Allow clears ordinary Ask choices on running top-level sessions; explicit Ask is stored. Turning the switch back on also applies explicit Allow. The switch shows the number of running Enhanced sessions it covers when at least one qualifies. Native launch settings do not change |
+| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Answer tool requests automatically, on a server with `permission-prompt-defaults`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"`; implicit allow has no `set_at` and offers **Allow in all my sessions** for existing sessions and custom commands. Explicit Allow clears ordinary Ask choices on running top-level sessions; explicit Ask is stored. Turning the switch back on also applies explicit Allow. The switch shows the number of running Enhanced sessions it covers when at least one qualifies. Native launch settings do not change. Servers with only `auto-allow` show **Always allow in all my sessions** |
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |

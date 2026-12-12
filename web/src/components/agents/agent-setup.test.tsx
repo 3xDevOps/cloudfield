@@ -45,8 +45,8 @@ describe('the Standard and Enhanced comparison', () => {
     const enhanced = within(group).getByRole('radio', { name: 'Enhanced' })
     expect(standard.getAttribute('aria-checked')).toBe('true')
     expect(standard.getAttribute('aria-describedby')).toBeTruthy()
-    expect(group.textContent).toContain("Your agent's own terminal, exactly as on your machine.")
-    expect(group.textContent).toContain('Answer any prompts in the terminal. There is no structured view.')
+    expect(group.textContent).toContain("Your agent runs in its own terminal.")
+    expect(group.textContent).toContain('Built-in agents can act without asking. Custom commands use their own settings.')
     expect(group.textContent).toContain('Runs through an adapter, not the agent\'s own screen; some agent-specific commands and screens are missing; starts a few seconds slower.')
     expect(enhanced.getAttribute('aria-disabled')).toBeNull()
 
