@@ -10,9 +10,6 @@ import type { Page } from '@playwright/test'
 import { expect, type Aether, type Member } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-/** Server flags that keep no closed session's sandbox. */
-export const noRetention = ['--run-container-ttl=-1s']
-
 /** What the failing setup script prints, which the session's start error never quotes. */
 export const setupRefusal = 'the package mirror did not answer'
 

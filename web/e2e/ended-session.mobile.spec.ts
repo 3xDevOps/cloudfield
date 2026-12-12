@@ -8,7 +8,7 @@
 import { endedReason, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
 import { expect, test } from './mobile'
-import { closedSession, failSetup, holdSetup, noRetention } from './new-sandbox'
+import { closedSession, failSetup, holdSetup } from './new-sandbox'
 
 test('a session the server ended is counted and listed on a phone until opened', async ({ page, aether }) => {
   const { url, planted } = await plantEnded(page, aether, false)
@@ -33,7 +33,7 @@ test('a session the server ended is counted and listed on a phone until opened',
 
 test.describe('a session that kept no sandbox', () => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-  test.use({ colorScheme: 'dark', serverOptions: { args: noRetention } })
+  test.use({ colorScheme: 'dark' })
 
   test('resumes from the phone header, and Retry after a failed start goes through its step to an answer', async ({ page, aether }, testInfo) => {
     const { member, workspace, home, read } = await closedSession(page, aether)

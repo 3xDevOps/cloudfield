@@ -7,7 +7,7 @@
 import { expect, test } from './fixtures'
 import { endedReason, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
-import { closedSession, failSetup, holdSetup, noRetention, setupRefusal } from './new-sandbox'
+import { closedSession, failSetup, holdSetup, setupRefusal } from './new-sandbox'
 
 test('a session the server ended asks to be opened, shows its unmerged work, and clears once opened', async ({ page, aether }) => {
   const { url } = await plantEnded(page, aether)
@@ -36,7 +36,7 @@ test('a session the server ended asks to be opened, shows its unmerged work, and
 
 test.describe('a session that kept no sandbox', () => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-  test.use({ colorScheme: 'dark', serverOptions: { args: noRetention } })
+  test.use({ colorScheme: 'dark' })
 
   test('resumes from the header in a new sandbox with its steps, and Close session after a failed start ends it as before', async ({ page, aether }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })

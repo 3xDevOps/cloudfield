@@ -6,7 +6,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
-import { holdSetup, noRetention, type Session } from './new-sandbox'
+import { holdSetup, type Session } from './new-sandbox'
 
 test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker daemon')
 
@@ -194,8 +194,6 @@ fi
 exec sleep 3600`
 
 test.describe('a session that kept no sandbox', () => {
-  test.use({ serverOptions: { args: noRetention } })
-
   test('the strip says the sandbox is gone, then starting through a reload, and the terminal comes back on the recorded conversation', async ({ page, aether }) => {
     const alice = await aether.member('alice')
     await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
