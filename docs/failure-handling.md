@@ -2721,7 +2721,9 @@ prints `sandbox  ending: <step>`.
 Meanwhile a wake, a pause, a terminal, an exec or a port forward, a start
 and a second end are refused with `the session is ending: Cloudfield is
 saving its work and removing its sandbox`, and **Resume** with `session
-<id> is still ending; try again`.
+<id> is still ending; try again`. The dashboard offers no **Resume** until
+the end is done, except for an end that waits to go on, which a resume
+takes over.
 
 An end that cannot go on now waits, and the server starts it again: one
 whose boot the host refused for want of memory, tried again 15 minutes

@@ -472,6 +472,9 @@ export interface Run {
   conversation_resumable?: boolean
   /** Absent from a server without the `sandbox` feature. */
   sandbox?: RunSandbox
+  /** Only a server without the `sandbox` feature sends these: until when it keeps an ended session's sandbox, and that its removal is pending. */
+  container_retained_until?: string
+  cleanup_pending?: boolean
   /** The branches Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. */
   publish_refusals?: PublishRefusal[]
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
@@ -1279,6 +1282,9 @@ export interface RunReviewPayload {
   review_changed_at?: string
   status_seq: number
 }
+
+/** A server without the `sandbox` feature replaces both fields with each event; an omitted one is cleared. */
+export type RunRetentionPayload = Pick<Run, 'container_retained_until' | 'cleanup_pending'>
 
 export interface GitBranchPayload {
   workspace_id: string

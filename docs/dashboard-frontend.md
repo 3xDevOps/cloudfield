@@ -3228,7 +3228,9 @@ the server's events with an RPC response.
   `lib/commands.ts`) is offered to a viewer who may steer, for every ended
   Standard or Enhanced session, and calls `run.resume`
   ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
-  A server without the `sandbox` feature in `server.info` is offered none.
+  A server without the `sandbox` feature in `server.info` reopens only a
+  session whose sandbox it still keeps (`container_retained_until` set,
+  `cleanup_pending` not), through `run.relaunch`.
   For a subsession whose
   parent has ended it is two commands: **Resume with its parent**, for a
   viewer who may steer the parent, resumes the parent and then the
@@ -3237,10 +3239,12 @@ the server's events with an RPC response.
   does not hold, deleted or out of the viewer's reach, counts as ended: only
   **Resume on its own…** is offered, and its confirm names the parent by ID.
   No resume is offered
-  while another verb's prediction is pending. On an open session,
-  **Resume session** shows while it is paused or has no sandbox, where it
-  is the retry of a start that failed. The status event drops `finished_at`
-  and `started_at` restarts.
+  while another verb's prediction is pending, nor while the session's end
+  runs (`sandbox.state` `ending`), except an end that waits to go on (step
+  `Waiting to save earlier work`), which Resume takes over. On an open
+  session, **Resume session** shows while it is paused or has no sandbox,
+  where it is the retry of a start that failed. The status event drops
+  `finished_at` and `started_at` restarts.
 - **Hand off** and **Protect** need the session's owner or an admin. Before
   hydration the caller's own record has not arrived, and the mirror answers
   yes rather than making the shell's buttons appear a beat late. **Pull
@@ -7694,10 +7698,11 @@ in **Needs you**.
   `run.sleep` rows that carry a `sandbox` block read it: "Closing: saving
   work" while the session's end runs, "Sandbox removed" once it is done,
   "Starting sandbox" with its step, or "Sandbox did not start" with the
-  error. `run.retention`, which servers before this release sent, keeps its
-  **Runtime retention** filter so older events still read: the grace
-  deadline, pending cleanup and its diagnostic. It has no business-state
-  dot.
+  error. `run.retention`, which servers before this release sent, also sets
+  `container_retained_until` and `cleanup_pending` on the session, which
+  Resume reads, and keeps its **Runtime retention** filter so older events
+  still read: the grace deadline, pending cleanup and its diagnostic. It
+  has no business-state dot.
 - **The feed is virtualized.** `virtua` mounts only the rows near the
   viewport of the view's scroller (`routes/activity/virtual-list.tsx`); each
   row carries `aria-setsize` and `aria-posinset`, so a screen reader still
@@ -11637,8 +11642,10 @@ notification frame and fallback timer.
 Session actions cover a session's end: Close chooses merged or abandoned,
 the Kill confirmation says the work is committed before the sandbox goes,
 and Resume session appears on every ended Standard or Enhanced session on a
-server with the `sandbox` feature. Sidebar tests cover group
-disclosure: every group starts expanded and closes when its header is pressed.
+server with the `sandbox` feature except while its end runs, and on a
+server without it only for a kept sandbox, through `run.relaunch`. Sidebar
+tests cover group disclosure: every group starts expanded and closes when
+its header is pressed.
 They also cover an unopened finish: the row and a nested subsession keep the text
 colour and say so in their names until `finish_unopened` clears. They also
 cover a session row's age, owner mark, people stack and details box.

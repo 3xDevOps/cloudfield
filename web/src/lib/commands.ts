@@ -140,9 +140,17 @@ export interface ClearDonePlan {
 
 const serves = (feature: string) => useStore.getState().info?.features?.includes(feature) === true
 
-/** Resume is offered on every ended session but a Background one, which the server refuses, on a server that starts a new sandbox for it. */
-export function canResumeEnded(run: Pick<Run, 'mode' | 'status'>, cap: Capability): boolean {
-  return (run.mode === 'tui' || run.mode === 'acp') && isTerminal(run.status) && serves(sandboxFeature) && cap.hasMethod('run.resume')
+// Mirrors protocol.SandboxStepWaitToSave: the one end a resume takes over, which waits its turn or for memory.
+const endWaits = 'Waiting to save earlier work'
+
+/**
+ * Resume is offered on every ended session but a Background one, which the server refuses, and none whose end still
+ * runs; a server without the `sandbox` feature reopens only one whose sandbox it still keeps.
+ */
+export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'sandbox' | 'container_retained_until' | 'cleanup_pending'>, cap: Capability): boolean {
+  if (!(run.mode === 'tui' || run.mode === 'acp') || !isTerminal(run.status)) return false
+  if (run.sandbox?.state === 'ending' && run.sandbox.step !== endWaits) return false
+  return serves(sandboxFeature) ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
 }
 
 /** Gated the same way as the single Archive command. */
@@ -270,7 +278,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   // A delete pending on the run may yet remove it.
   if (maySteer && !ctx.predicting && canResumeEnded(run, cap)) {
     // The server refuses to reopen a subsession whose parent ended unless the person chose how.
-    const held = outcomeHeld(run)
+    const held = serves(sandboxFeature) && outcomeHeld(run)
     // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
     const parent = held ? useStore.getState().runs[run.parent_run_id!] : undefined
     if (held && (!parent || isTerminal(parent.status))) {
@@ -311,7 +319,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         value: 'relaunch reopen restart continue',
         done: 'Resumed',
         failed: 'Resume',
-        perform: (d) => d.api.runResume(id),
+        perform: (d) => (serves(sandboxFeature) ? d.api.runResume(id) : d.api.runRelaunch(id)),
       })
     }
   }

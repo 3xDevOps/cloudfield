@@ -110,10 +110,27 @@ describe('Resume', () => {
     expect(find(commands(ended, { self: { id: vera.id, role: 'viewer' } }), 'resume')).toBeUndefined()
   })
 
-  it('offers no Resume of an ended session on a server that does not start a new sandbox for it', () => {
+  it('offers no Resume while the session\'s end runs, and one for an end that waits its turn', async () => {
+    server(['sandbox'])
+    for (const step of ['Saving work', 'Removing the sandbox']) {
+      expect(find(commands({ ...ended, sandbox: { state: 'ending', step } }), 'resume')).toBeUndefined()
+      expect(find(commands({ ...ended, parent_run_id: 'run_0', sandbox: { state: 'ending', step } }), 'resume-detached')).toBeUndefined()
+    }
+    const waiting = find(commands({ ...ended, sandbox: { state: 'ending', step: 'Waiting to save earlier work' } }), 'resume')
+    expect((await perform(waiting)).runResume).toHaveBeenCalledWith('run_1')
+  })
+
+  it('reopens only a kept sandbox, through run.relaunch, on a server without the sandbox feature', async () => {
     server([])
+    const kept = { ...ended, container_retained_until: '2026-10-18T23:34:23Z' }
+    const api = await perform(find(commands(kept), 'resume'))
+    expect(api.runRelaunch).toHaveBeenCalledWith('run_1')
+    expect(api.runResume).not.toHaveBeenCalled()
     expect(find(commands(ended), 'resume')).toBeUndefined()
+    expect(find(commands({ ...kept, cleanup_pending: true }), 'resume')).toBeUndefined()
     expect(find(commands({ ...ended, parent_run_id: 'run_0' }), 'resume-detached')).toBeUndefined()
+    server([], [run({ ...ended, id: 'run_0' })])
+    expect(find(commands({ ...kept, parent_run_id: 'run_0' }), 'resume')).toBeDefined()
   })
 
   it('resumes an open session with no sandbox, and none whose sandbox is starting', async () => {

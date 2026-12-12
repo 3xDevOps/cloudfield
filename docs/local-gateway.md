@@ -863,7 +863,8 @@ issue link in its own task, else its parent's link.
 Servers before this release also sent `container_retained_until`,
 `cleanup_pending` and `cleanup_error`, and `run.retention` events, for the
 sandbox a closed session kept. This server sends none; the event log keeps
-the old events.
+the old events. Against such a server the dashboard still reads them to
+offer **Resume** of a kept sandbox through `run.relaunch`.
 
 On a server whose `server.info` lists the `sandbox` feature, session
 snapshots and `run.sleep` events carry `sandbox`: `state` (`awake`,

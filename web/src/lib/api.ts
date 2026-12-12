@@ -1182,6 +1182,9 @@ export const api = {
     call<unknown>('run.protect', { run_id: runID, protected: protect }),
   runArchive: (runID: string, archived: boolean) =>
     call<{ run: Run }>('run.archive', { run_id: runID, archived }).then((r) => r.run),
+  /** A server without the `sandbox` feature reopens an ended session in the sandbox it keeps. */
+  runRelaunch: (runID: string) =>
+    call<{ run: Run }>('run.relaunch', { run_id: runID }).then((r) => r.run),
   /** Publishes an ended session's unpublished branches again now; answers those still unpublished. */
   runRepublish: (runID: string) =>
     call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),

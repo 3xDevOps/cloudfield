@@ -122,11 +122,12 @@ describe('a message taken back', () => {
 describe('composerBlock for a finished run', () => {
   const finished = (reason: string) => toRecord(run({ status: 'merged', reason }))
 
-  it('says Resume starts a new sandbox, whatever the server last kept', () => {
+  it('says Resume starts a new sandbox, or reopens the one a server without the sandbox feature keeps', () => {
     const gone = 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
     expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'none' } })), true, true)).toBe(gone)
     expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } })), true, true)).toBe(gone)
     expect(composerBlock(finished('closed; retained container'), true, true)).toBe(gone)
+    expect(composerBlock(toRecord(run({ status: 'merged', container_retained_until: '2026-10-18T23:34:23Z' })), true, true)).toBe('This session has finished. Resume reopens it in its kept sandbox.')
     expect(composerBlock(finished('closed'), true, false)).toBe('This session has finished.')
   })
 

@@ -1369,6 +1369,21 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1?.sandbox).toBeUndefined()
   })
 
+  it('takes the sandbox an older server keeps from run.retention, and forgets it when the session reopens', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const client = fakeApi()
+    await applyEvent(store, statusEvent({ seq: 1, payload: { to: 'completed', reason: 'agent reported success' } }), client)
+    const kept = { container_retained_until: '2030-01-02T03:04:05Z', cleanup_pending: true }
+    await applyEvent(store, statusEvent({ seq: 2, type: 'run.retention', payload: kept }), client)
+    expect(store.getState().runs.run_1).toMatchObject(kept)
+    await applyEvent(store, statusEvent({ seq: 3, type: 'run.retention', payload: {} }), client)
+    expect(store.getState().runs.run_1).toMatchObject({ container_retained_until: undefined, cleanup_pending: undefined })
+    await applyEvent(store, statusEvent({ seq: 4, type: 'run.retention', payload: kept }), client)
+    await applyEvent(store, statusEvent({ seq: 5, payload: { to: 'running' } }), client)
+    expect(store.getState().runs.run_1.container_retained_until).toBeUndefined()
+  })
+
   it('drops why a conversation was not restored when the session ends, for a page that missed its clear', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

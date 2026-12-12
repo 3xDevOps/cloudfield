@@ -495,7 +495,11 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         // No run.sleep clears these for a session that ends, but the one its end publishes once the sandbox is gone.
         delete next.conversation_error
         if (next.sandbox?.state !== 'ending') delete next.sandbox
-      } else next.finished_at = null
+      } else {
+        next.finished_at = null
+        delete next.container_retained_until
+        delete next.cleanup_pending
+      }
       return { runs: { ...s.runs, [runID]: next } }
     }),
   applyRunReview: (runID, { review, review_changed_at, status_seq }, time) =>

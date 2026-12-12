@@ -25,6 +25,7 @@ import type {
   RunPRPayload,
   RunModelPayload,
   RunProtectedPayload,
+  RunRetentionPayload,
   RunReviewPayload,
   RunStatusPayload,
   RunTitlePayload,
@@ -586,6 +587,13 @@ export async function applyEvent(
       // read it again when the session starts or stops running, or the page would say "Asks you" while requests are answered.
       const live = (status?: string) => status === 'running' || status === 'needs-attention'
       if (live(was) !== live(p.to) && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
+      break
+    }
+    case 'run.retention': {
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
+      const current = store.getState().runs[ev.run_id]
+      const p = ev.payload as RunRetentionPayload
+      if (current) store.getState().upsertRun({ ...current, container_retained_until: p.container_retained_until, cleanup_pending: p.cleanup_pending })
       break
     }
     case 'run.review':
