@@ -164,8 +164,8 @@ func (s *Service) sideQuestionLocked(ctx context.Context, m *member, live *sessi
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), turnOffTimeout)
 		defer cancel()
-		if err := s.cfg.Host.StopAssistantContainers(cleanup, m.id); err != nil {
-			slog.Warn("assistant: remove the side question container", "member", m.id, "error", err)
+		if stopErr := s.cfg.Host.StopAssistantContainers(cleanup, m.id); stopErr != nil {
+			slog.Warn("assistant: remove the side question container", "member", m.id, "error", stopErr)
 		}
 	}()
 	if startErr != nil || identity.ContainerID == "" || ctx.Err() != nil || s.ctx.Err() != nil {

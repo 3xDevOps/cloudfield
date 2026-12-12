@@ -65,7 +65,7 @@ func TestSideQuestionUsesLiveModelWithoutPromptingAssistant(t *testing.T) {
 		t.Fatal("mock adapter reported no model")
 	}
 	// A pending model choice must not be applied by a side question.
-	if err := s.cfg.Store.PutAssistantSettings(t.Context(), id, store.AssistantSettings{ModelAgent: "claude", Model: "pending"}); err != nil {
+	if err = s.cfg.Store.PutAssistantSettings(t.Context(), id, store.AssistantSettings{ModelAgent: "claude", Model: "pending"}); err != nil {
 		t.Fatal(err)
 	}
 	exec := h.started()[0]
@@ -335,8 +335,8 @@ func TestSideQuestionConcurrentCancellation(t *testing.T) {
 				defer stop()
 				sent := make(chan error, 1)
 				go func() {
-					_, err := s.Prompt(t.Context(), id, acpmock.PromptWait, "key", nil, Door(protocol.AssistantDoorPhone))
-					sent <- err
+					_, promptErr := s.Prompt(t.Context(), id, acpmock.PromptWait, "key", nil, Door(protocol.AssistantDoorPhone))
+					sent <- promptErr
 				}()
 				select {
 				case <-changes:
