@@ -24,8 +24,11 @@ func isBranchRef(ref string) bool {
 
 // markerObject returns the object a marker names, the empty tree, writing
 // it to repo: a marker pins no commit, so it changes nothing a prune, a
-// --contains or a size check of repo sees.
+// --contains or a size check of repo sees. Like the transaction it goes
+// into, it is not stopped by the caller's cancel.
 func (e *Engine) markerObject(ctx context.Context, repo string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refTransactionTimeout)
+	defer cancel()
 	return e.git(ctx, repo, "hash-object", "-t", "tree", "-w", os.DevNull)
 }
 
