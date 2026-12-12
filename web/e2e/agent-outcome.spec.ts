@@ -37,7 +37,6 @@ interface Reviewed {
   status: string
   started_at: string
   finished_at: string | null
-  container_retained_until?: string
   outcome_unseen?: boolean
   review?: string
   sandbox?: { state: string }
@@ -77,7 +76,6 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   const before = await read()
   expect(before.status).toBe('needs-attention')
   expect(before.finished_at).toBeNull()
-  expect(before.container_retained_until).toBeUndefined()
   await card('Finished').click({ position: { x: 16, y: 12 } })
   await new SessionViews(page).show('Chat')
   await prompt.getByRole('button', { name: 'Review now' }).click()
@@ -120,7 +118,7 @@ test('Mark complete closes a reported success as completed', async ({ page, aeth
   await expect(card('Finished').getByRole('img', { name: 'Completed' })).toBeVisible()
 })
 
-test('a completed session that kept its sandbox resumes in it from the message box and waits for its next turn', async ({ page, aether }) => {
+test('a completed session resumes in a new sandbox from the message box and waits for its next turn', async ({ page, aether }) => {
   const task = 'an agent that is resumed after completion'
   const { alice, run } = await launch(aether, task)
   const read = async () => (await alice.api.rpc<{ run: Reviewed }>('run.get', { run_id: run.id })).run
@@ -132,20 +130,20 @@ test('a completed session that kept its sandbox resumes in it from the message b
   await expect(card('Finished').getByRole('img', { name: 'Finished: review' })).toBeVisible({ timeout: 180_000 })
   await card('Finished').click({ position: { x: 16, y: 12 } })
   await page.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Mark complete' }).click()
-  await expect.poll(async () => (await read()).status, { timeout: 60_000 }).toBe('completed')
-  const closed = await read()
-  expect(closed.container_retained_until).toBeTruthy()
+  await expect.poll(async () => {
+    const closed = await read()
+    return [closed.status, closed.sandbox?.state]
+  }, { timeout: 60_000 }).toEqual(['completed', 'none'])
 
   await new SessionViews(page).show('Chat')
   const ended = page.getByRole('status').filter({ hasText: /^This session has finished\./ })
   await ended.locator('..').getByRole('button', { name: 'Resume', exact: true }).click()
   const composer = page.getByRole('textbox', { name: 'Message the agent' })
   await expect(composer).toBeVisible({ timeout: 60_000 })
-  await expect.poll(async () => (await read()).sandbox?.state, { timeout: 60_000 }).toBe('awake')
-  const live = await read()
-  expect(live.status).toBe('needs-attention')
-  expect(live.finished_at).toBeNull()
-  expect(live.container_retained_until).toBeUndefined()
+  await expect.poll(async () => {
+    const live = await read()
+    return [live.sandbox?.state, live.status, live.finished_at]
+  }, { timeout: 60_000 }).toEqual(['awake', 'needs-attention', null])
 
   await composer.fill('one more pass over the retry path')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
