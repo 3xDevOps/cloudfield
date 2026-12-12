@@ -867,7 +867,7 @@ type fakeGit struct {
 	publishHook func(run domain.RunID)
 	// moved runs once RenameRunBranch has moved the repository's branch,
 	// before the checkout's; renamed runs as it returns a name it moved.
-	moved func()
+	moved   func()
 	renamed func()
 	// vm makes every checkout a session VM's.
 	vm bool
